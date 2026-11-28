@@ -1,0 +1,94 @@
+# `logseq-advanced-task-manager`
+
+Standalone **Logseq OG** plugin providing a Linear/Notion-style **Tasks & Projects** workflow backed 100% by native Logseq Markdown pages and Block 1 page properties. Full product & UX specification lives in `REQUIREMENTS.md`.
+
+## Tech Stack & Commands
+
+- **Target platform:** Logseq OG (`@logseq/libs` `^0.0.17`, Markdown file graphs). **Never** use Logseq DB-only APIs (e.g., `logseq.Experiments.registerBlockRenderer`).
+- **Toolchain:** TypeScript 5.7 (`strict: true`), Vite 6, Vitest 2 + `jsdom`, vanilla TypeScript DOM UI (no React/framework dependency).
+
+Run all commands inside `logseq-advanced-task-manager/`:
+
+```bash
+npm install
+npm run typecheck   # tsc --noEmit
+npm test            # vitest run (unit + jsdom tests)
+npm run build       # emits dist/index.html + dist/assets/
+npm run dev         # vite dev server
+```
+
+To smoke-test in Logseq OG: build with `npm run build`, enable **Settings → Advanced → Developer mode**, then **Plugins → Load unpacked plugin** targeting `logseq-advanced-task-manager/`.
+
+## Core Data & Plugin Contracts
+
+Preserve these contracts unless explicitly asked to change them:
+
+- **Page-name identity (single source of truth):**
+  - Tasks: `Tasks/(T-<N>) <Title>`
+  - Projects: `Projects/(P-<N>) <Title>`
+  - Parse type, ticket ID, and display title exclusively from `page.originalName` (fallback `page.name`). Never add `task-type::`, `task-id::`, or `title::` properties.
+- **Block 1 native page properties:**
+  - Task: `status`, `project`, `priority`, `scheduled`, `due`, `parent-task`, `labels`, `created`, `edited`
+  - Project: `status`, `priority`, `start-date`, `target-date`, `labels`, `created`, `edited`
+  - Dates use `[[<Journal Date>]]` formatted with the graph's `preferredDateFormat`; `created` and `edited` store plaintext `<preferredDateFormat> HH:mm` timestamps without `[[...]]` links (both stamped on creation; `edited` updated on real entity edits, never on sort/reorder or housekeeping migrations).
+  - Clearing a field removes its property line cleanly; updating preserves all unrelated user properties and never touches Block 2+.
+- **Cross-platform graph state (`[[Tasks]]` metadata comment):**
+  - Graph-scoped state is persisted on the `[[Tasks]]` page inside a single-line HTML comment block: `<!-- latm-state: {"v":1,...} -->`.
+  - Stored in `[[Tasks]]`: `taskStatuses`, `projectStatuses`, `labelColors`, `savedViews`, `projectSavedViews`, `viewSorts` (keyed by `preset:<tab>`, `project:<P-N>`, and `task:<T-N>`, storing immutable `ticketId`s in `manualOrder` with no `[[...]]` wiki-links, and escaping `-->` inside strings), and `hubViewState` (persisting active Hub pane, status-group tab, layout `viewMode`, filters, grouping, sort, and subtask visibility across sessions).
+  - Remaining in machine-local `logseq.settings`: `hideRawPropertiesOnEntityPages`, `defaultHubGroupBy`, `showCompletedByDefault`, `enableLinkedTodoSync`.
+  - `DB.onChanged` watches `[[Tasks]]` to hot-reload external sync changes while suppressing self-writes by comparing serialized payloads.
+- **Plugin metadata & commands (`package.json` & `src/main.ts`):**
+  - `logseq.id`: `logseq-advanced-task-manager`
+  - Settings keys (`logseq.useSettingsSchema`): `hideRawPropertiesOnEntityPages`, `defaultHubGroupBy`, `showCompletedByDefault`, `enableLinkedTodoSync`
+  - Slash commands: `/New Task`, `/New Project`, `/Promote to Task`
+  - Block context menu: `Promote to Task`
+  - Command Palette: `Open Tasks Hub`, `New Task`, `New Project`, `Promote Current Block to Task`
+
+## Module Layout & Key Entry Points
+
+- `src/main.ts`: Plugin bootstrap, settings schema, style injection (`logseq.provideStyle`), commands, `onRouteChanged` / `DB.onChanged` / `onCurrentGraphChanged` / `onSettingsChanged` hooks, and `beforeunload` teardown.
+- `src/styles.ts`: All scoped `.latm-*` CSS using Logseq theme variables (`--ls-*`) with light/dark fallbacks.
+- `src/model/` (**100% pure — zero `@logseq/libs` or DOM imports**):
+  - `types.ts`, `graphState.ts` (`<!-- latm-state: ... -->` serialization/parsing/migration helpers), `naming.ts` (parse/format/sanitize/nextId), `properties.ts` (Block 1 parsing, non-destructive patching, rename link rewriting), `workflows.ts` (status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping), `dates.ts` (date formatting, natural-language & Org timestamp parsing, overdue logic), `hierarchy.ts` (cycle-safe subtask trees, cycle prevention, progress rollups excluding `canceled`), `query.ts` (filter/sort/group engine + manual-order materialization & reordering, keeping 0-task projects + `Unassigned`), `views.ts` (pure saved custom view snapshot/apply/dirty-check/sanitization helpers), `legacy.ts` (legacy `TODO` promotion & linked-block parsing).
+- `src/data/`:
+  - `graphState.ts`: Reads/writes `<!-- latm-state: ... -->` on `[[Tasks]]` with serialized write queueing and self-write suppression.
+  - `store.ts`: O(1) cache (`tasksByLower`, `projectsByLower`, `entitiesByTicketId`, monotonic `version`) hydrated via `getAllPages()` + batch Datalog `:block/pre-block?` query + `[[Tasks]]` graph state; incremental `refreshPages()` skips `notify()` on unchanged entities.
+  - `mutations.ts`: Conflict-checked CRUD, `project::` cascading to descendant subtasks, `renameEntity()` with property-link repair, and safe delete (detaching tasks / re-parenting subtasks).
+  - `promote.ts`: Block-to-Task promotion with recursive child-block migration via `insertBatchBlock`.
+  - `todoSync.ts`: Unpromoted legacy `TODO` discovery + TTL-suppressed (`1500ms`) 2-way sync on `TODO [[Tasks/(T-N) ...]]` blocks.
+- `src/host/`:
+  - `observer.ts`: Debounced `MutationObserver` on `parent.document.body`.
+  - `inlinePills.ts`: Graph-wide inline Task/Project pills in `#main-content-container` and `#right-sidebar`.
+  - `pageViews.ts`: Mounts `[[Tasks]]` Hub, Task Header, or Project Header above `.page-blocks-inner`.
+  - `sidebar.ts`: Injects `"Tasks"` shortcut into Logseq's left sidebar.
+- `src/ui/`: Vanilla TS components (`icons.ts`, `popoverPosition.ts`, `statusPopover.ts`, `datePicker.ts`, `pickers.ts`, `groupedList.ts`, `taskHeader.ts`, `projectHeader.ts`, `tasksHub.ts`, `modals.ts`, `legacyDrawer.ts`, `settingsDrawer.ts`, `context.ts`).
+- `src/__tests__/`: Vitest unit & jsdom tests (`naming`, `properties`, `workflows`, `dates`, `timestamps`, `hierarchy`, `query`, `views`, `legacy`, `inlinePills`, `tasksHub`, `pageViews`, `pageAutocomplete`, `reconcile`, `searchResults`).
+
+## Critical Logseq OG Host-DOM & Runtime Gotchas
+
+1. **Cross-realm `instanceof` trap (iframe vs host document):**
+   - Plugins execute inside a sandboxed `<iframe>` while manipulating `(window.top || window.parent).document`.
+   - `hostNode instanceof Element` is **always `false`** across realms. In `observer.ts` (and any host DOM utility), always check `node.nodeType === 1` and duck-type `typeof el.matches === 'function'` / `typeof el.closest === 'function'`. Using `instanceof Element` in `isPluginOnlyMutation` causes an infinite observer feedback loop.
+2. **Zero DOM churn on unchanged scans:**
+   - Never unconditionally clear `textContent = ''` inside `MutationObserver` scans or `pageViews.sync()`.
+   - `inlinePills.ts` diffs a `renderKey` per pill before touching DOM; `pageViews.ts` checks `mountedMain.renderedVersion !== store.version` and updates the `Legacy TODOs` badge in place. Rebuilding unchanged DOM breaks `:hover`, drops clicks between `mousedown` and `click`, and steals input focus.
+3. **Never destroy React-owned DOM nodes:**
+   - Hide Logseq's native elements via scoped CSS classes (`.latm-native-ref-hidden`, `.latm-hidden-native-title`, `.latm-hide-raw-props`) and insert plugin UI as sibling containers tagged with `data-latm-mount="..."` and class `forbid-edit`.
+4. **Prevent Logseq outliner interference & popover self-dismissal:**
+   - Stop `mousedown`, `mouseup`, and `click` propagation on mounted containers and interactive buttons (avoid `preventDefault()` on `<input>` / `<select>`).
+   - Attach popover outside-click `doc.addEventListener('mousedown', onOutside, true)` inside `setTimeout(..., 0)` so the opening click cannot immediately close the popover.
+5. **Non-destructive Block 1 handling:**
+   - Always check `isPropertiesBlock(firstBlock.content)` before applying `.latm-hide-raw-props` or patching Block 1 in place. On manually created Task/Project pages whose Block 1 is prose, prepend a new properties block above it so user notes move safely to Block 2.
+6. **2-way `TODO` sync loop prevention & status preservation:**
+   - Suppress both `block:<uuid>` and `page:<lowerName>` in `TodoSyncManager` around plugin-initiated writes.
+   - Only update Task `status::` from a linked `TODO` marker change when the semantic category differs (avoids clobbering custom statuses in the same category).
+7. **`@logseq/libs` typing quirk:**
+   - `logseq.Editor.getCurrentPage()` returns `PageEntity | BlockEntity | null`, so narrow `originalName` / `name` with `typeof ... === 'string'` before string operations.
+8. **Hot-reload & unload hygiene:**
+   - Every observer, timer, store/Logseq hook, popover, modal, drawer, sidebar item, injected mount, and `.latm-*` host class must be cleaned up in `logseq.beforeunload`.
+
+## Testing Expectations
+
+- Keep all new domain logic pure in `src/model/` with corresponding Vitest tests in `src/__tests__/`.
+- Keep host-DOM stability regressions (cross-realm observer filtering, zero DOM churn on repeated scans, popover interactions, cleanup) covered in `src/__tests__/inlinePills.test.ts`.
+- Always run `npm run typecheck && npm test && npm run build` inside `logseq-advanced-task-manager/` before finishing.

@@ -1,0 +1,28 @@
+{
+  "name": "logseq-advanced-task-manager",
+  "version": "0.1.0",
+  "description": "Linear/Notion-caliber Tasks & Projects system for Logseq OG backed by native Markdown pages and properties.",
+  "main": "dist/index.html",
+  "type": "module",
+  "logseq": {
+    "id": "logseq-advanced-task-manager",
+    "title": "Advanced Task Manager"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@logseq/libs": "^0.0.17"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0",
+    "vitest": "^2.1.8"
+  },
+  "license": "MIT"
+}

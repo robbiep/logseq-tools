@@ -1,0 +1,857 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TaskManagerStore } from '../data/store'
+import { PageViewsManager } from '../host/pageViews'
+import type { ProjectRecord, TaskRecord } from '../model/types'
+import { DEFAULT_SETTINGS } from '../model/workflows'
+import { STYLES } from '../styles'
+import type { UiContext } from '../ui/context'
+
+function makeTask(): TaskRecord {
+  const originalName = 'Tasks/(T-42) Call dad'
+  return {
+    entityType: 'task',
+    originalName,
+    lowerName: originalName.toLowerCase(),
+    ticketId: 'T-42',
+    numericId: 42,
+    title: 'Call dad',
+    status: 'Todo',
+    project: 'Projects/(P-5) Q4 Launch',
+    priority: 'High',
+    scheduled: null,
+    due: null,
+    parentTask: null,
+    labels: [],
+    rawBlock1Content: 'status:: Todo',
+    hasPropertiesBlock: true,
+  }
+}
+
+function makeProject(): ProjectRecord {
+  const originalName = 'Projects/(P-5) Q4 Launch'
+  return {
+    entityType: 'project',
+    originalName,
+    lowerName: originalName.toLowerCase(),
+    ticketId: 'P-5',
+    numericId: 5,
+    title: 'Q4 Launch',
+    status: 'Active',
+    priority: null,
+    startDate: null,
+    targetDate: null,
+    labels: [],
+    rawBlock1Content: 'status:: Active',
+    hasPropertiesBlock: true,
+  }
+}
+
+describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
+  let currentPage: { originalName?: string; name?: string } | null
+  let exitEditingModeSpy: ReturnType<typeof vi.fn>
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let task: TaskRecord
+  let project: ProjectRecord
+
+  beforeEach(() => {
+    task = makeTask()
+    project = makeProject()
+    currentPage = { originalName: 'Tasks', name: 'tasks' }
+    exitEditingModeSpy = vi.fn()
+
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: {
+        getCurrentPage: vi.fn(async () => currentPage),
+        exitEditingMode: exitEditingModeSpy,
+      },
+    }
+
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="cp__sidebar-main-content">
+          <div class="page relative">
+            <div class="relative">
+              <div class="ls-page-title"><span class="title">Tasks</span></div>
+              <div class="page-blocks-inner">
+                <div class="ls-block">
+                  <textarea class="native-block-editor"></textarea>
+                </div>
+              </div>
+              <div class="add-block">Add a block</div>
+            </div>
+            <div class="page-hierarchy mt-6">
+              <div class="foldable-title"><h2>Hierarchy</h2></div>
+              <div class="page-hierarchy-links">Tasks/(T-42) Call dad</div>
+            </div>
+            <div class="mt-6 custom-hierarchy-fallback">
+              <div class="foldable-title"><h2>Hierarchy</h2></div>
+              <div>Fallback hierarchy content</div>
+            </div>
+            <div class="references page-linked mt-6">
+              <div class="foldable-title"><h2>2 Linked References</h2></div>
+              <div class="references-blocks">Ref content</div>
+            </div>
+            <div class="references page-unlinked mt-6">
+              <div class="foldable-title"><h2>Unlinked References</h2></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="right-sidebar">
+        <div class="sidebar-item" data-test-item="task">
+          <div class="sidebar-item-header">
+            <a class="page-ref" data-ref="Tasks/(T-42) Call dad">Tasks/(T-42) Call dad</a>
+          </div>
+          <div class="page-hierarchy"><div class="foldable-title"><h2>Hierarchy</h2></div></div>
+          <div class="references page-linked"></div>
+          <textarea class="right-sidebar-editor"></textarea>
+        </div>
+        <div class="sidebar-item" data-test-item="regular">
+          <div class="sidebar-item-header">
+            <a class="page-ref" data-ref="Notes/Subpage">Notes/Subpage</a>
+          </div>
+          <div class="page-hierarchy"><div class="foldable-title"><h2>Hierarchy</h2></div></div>
+        </div>
+      </div>
+    `
+
+    const tasksByLower = new Map([[task.lowerName, task]])
+    const projectsByLower = new Map([[project.lowerName, project]])
+
+    ctx = {
+      doc: document,
+      store: {
+        version: 1,
+        settings: DEFAULT_SETTINGS,
+        dateFormat: 'MMM do, yyyy',
+        startOfWeek: 0,
+        allLabels: new Set<string>(),
+        tasksByLower,
+        projectsByLower,
+        getAllTasks: () => [task],
+        getAllProjects: () => [project],
+        getTask: (name: string | null | undefined) =>
+          name ? tasksByLower.get(name.toLowerCase()) ?? null : null,
+        getProject: (name: string | null | undefined) =>
+          name ? projectsByLower.get(name.toLowerCase()) ?? null : null,
+        getEntityByPageName: (name: string) =>
+          tasksByLower.get(name.toLowerCase()) ?? projectsByLower.get(name.toLowerCase()) ?? null,
+        getDuplicateTicketConflicts: () => [],
+        refreshPages: vi.fn(async () => {}),
+      } as unknown as UiContext['store'],
+      mutations: {
+        createTask: vi.fn(),
+        updateTaskFields: vi.fn(),
+        updateProjectFields: vi.fn(),
+        renameEntity: vi.fn(),
+      } as unknown as UiContext['mutations'],
+      todoSync: {
+        queryLegacyTodos: vi.fn(async () => []),
+      } as unknown as UiContext['todoSync'],
+      openPage: vi.fn(),
+      openTasksHub: (pane = 'tasks', shiftKey = false) => {
+        if (!shiftKey) {
+          manager.setHubPane(pane)
+        }
+        ctx.openPage('Tasks', shiftKey)
+      },
+      showToast: vi.fn(),
+      copyToClipboard: vi.fn(),
+      isRawPropsShownForPage: () => false,
+      toggleRawPropsForPage: vi.fn(),
+      openCreateTaskModal: vi.fn(),
+      openCreateProjectModal: vi.fn(),
+      openPromoteModalForBlock: vi.fn(),
+      openPromoteModalForItem: vi.fn(),
+      openConfirmDeleteTask: vi.fn(),
+      openConfirmDeleteProject: vi.fn(),
+      openLegacyDrawer: vi.fn(),
+      openSettingsDrawer: vi.fn(),
+      openTicketConflictModal: vi.fn(),
+    }
+
+    manager = new PageViewsManager(ctx)
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('includes CSS rules hiding hierarchy on managed pages and references/editor on Tasks Hub', () => {
+    expect(STYLES).toContain('.latm-hide-hierarchy .page-hierarchy')
+    expect(STYLES).toContain('.latm-hide-hierarchy .latm-hidden-hierarchy-section')
+    expect(STYLES).toContain('.latm-hub-page .page-linked')
+    expect(STYLES).toContain('.latm-hub-page .page-unlinked')
+    expect(STYLES).toContain('.latm-hub-page .references')
+    expect(STYLES).toContain('.latm-hub-page .page-blocks-inner')
+    expect(STYLES).toContain('.latm-hub-page .add-block')
+  })
+
+  it('hides Hierarchy, Page References, and blocks on Tasks Management Page while blocking native edits', async () => {
+    await manager.sync()
+
+    const mainEl = document.querySelector('#main-content-container') as HTMLElement
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    const fallbackHierarchy = document.querySelector('.custom-hierarchy-fallback') as HTMLElement
+    const linkedRefs = document.querySelector('.page-linked') as HTMLElement
+
+    expect(pageEl.classList.contains('latm-hide-hierarchy')).toBe(true)
+    expect(pageEl.classList.contains('latm-hub-page')).toBe(true)
+    expect(mainEl.classList.contains('latm-hide-hierarchy')).toBe(true)
+    expect(mainEl.classList.contains('latm-hub-main-container')).toBe(true)
+    expect(fallbackHierarchy.classList.contains('latm-hidden-hierarchy-section')).toBe(true)
+    // Linked references must NOT be misclassified as a hierarchy section
+    expect(linkedRefs.classList.contains('latm-hidden-hierarchy-section')).toBe(false)
+
+    // Clicking empty page area outside Tasks Hub is blocked from reaching Logseq click handlers
+    const nativeClickSpy = vi.fn()
+    pageEl.addEventListener('click', nativeClickSpy)
+    const outsideClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    pageEl.dispatchEvent(outsideClick)
+    expect(outsideClick.defaultPrevented).toBe(true)
+    expect(nativeClickSpy).not.toHaveBeenCalled()
+
+    // Clicking / typing inside Tasks Hub UI still works normally
+    const searchToggle = document.querySelector(
+      '.latm-hub [data-latm-open-search="true"]'
+    ) as HTMLButtonElement
+    expect(searchToggle).not.toBeNull()
+    searchToggle.click()
+    const hubSearch = document.querySelector('.latm-hub .latm-search-input') as HTMLInputElement
+    expect(hubSearch).not.toBeNull()
+    const hubClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    hubSearch.dispatchEvent(hubClick)
+    expect(hubClick.defaultPrevented).toBe(false)
+
+    const hubKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    hubSearch.dispatchEvent(hubKey)
+    expect(hubKey.defaultPrevented).toBe(false)
+
+    // Focusing native block editor inside #main-content-container is immediately blurred + exits edit mode
+    const nativeTextarea = document.querySelector('.native-block-editor') as HTMLTextAreaElement
+    const blurSpy = vi.spyOn(nativeTextarea, 'blur')
+    nativeTextarea.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(blurSpy).toHaveBeenCalled()
+    expect(exitEditingModeSpy).toHaveBeenCalledWith(false)
+
+    // Pressing edit-trigger keys on document.body is blocked on Tasks Management Page
+    const bodyEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(bodyEnter)
+    expect(bodyEnter.defaultPrevented).toBe(true)
+
+    // Global command shortcuts (Cmd+K) and Right Sidebar typing remain allowed
+    const cmdK = new KeyboardEvent('keydown', {
+      key: 'k',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    document.body.dispatchEvent(cmdK)
+    expect(cmdK.defaultPrevented).toBe(false)
+
+    const rightSidebarEditor = document.querySelector('.right-sidebar-editor') as HTMLTextAreaElement
+    const rightSidebarEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    rightSidebarEditor.dispatchEvent(rightSidebarEnter)
+    expect(rightSidebarEnter.defaultPrevented).toBe(false)
+  })
+
+  it('hides Hierarchy on Task and Project pages while preserving Page References and editing', async () => {
+    // Start on Hub, then navigate to Task page
+    await manager.sync()
+
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    await manager.sync()
+
+    const mainEl = document.querySelector('#main-content-container') as HTMLElement
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    const fallbackHierarchy = document.querySelector('.custom-hierarchy-fallback') as HTMLElement
+    const linkedRefs = document.querySelector('.page-linked') as HTMLElement
+
+    expect(pageEl.classList.contains('latm-hide-hierarchy')).toBe(true)
+    expect(mainEl.classList.contains('latm-hide-hierarchy')).toBe(true)
+    expect(fallbackHierarchy.classList.contains('latm-hidden-hierarchy-section')).toBe(true)
+    expect(linkedRefs.classList.contains('latm-hidden-hierarchy-section')).toBe(false)
+    // Hub-only restrictions must be removed on Task page
+    expect(pageEl.classList.contains('latm-hub-page')).toBe(false)
+    expect(mainEl.classList.contains('latm-hub-main-container')).toBe(false)
+
+    // Clicking page body and pressing Enter are allowed again on Task page
+    const clickEvt = new MouseEvent('click', { bubbles: true, cancelable: true })
+    pageEl.dispatchEvent(clickEvt)
+    expect(clickEvt.defaultPrevented).toBe(false)
+
+    const enterEvt = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(enterEvt)
+    expect(enterEvt.defaultPrevented).toBe(false)
+
+    // Navigate to Project page
+    currentPage = { originalName: project.originalName, name: project.lowerName }
+    await manager.sync()
+
+    expect(pageEl.classList.contains('latm-hide-hierarchy')).toBe(true)
+    expect(mainEl.classList.contains('latm-hide-hierarchy')).toBe(true)
+    expect(fallbackHierarchy.classList.contains('latm-hidden-hierarchy-section')).toBe(true)
+    expect(pageEl.classList.contains('latm-hub-page')).toBe(false)
+    expect(mainEl.classList.contains('latm-hub-main-container')).toBe(false)
+  })
+
+  it('hides Hierarchy on Task/Project pages in Right Sidebar without affecting regular pages, and cleans up on regular page / destroy', async () => {
+    await manager.sync()
+
+    const sidebarTask = document.querySelector('[data-test-item="task"]') as HTMLElement
+    const sidebarRegular = document.querySelector('[data-test-item="regular"]') as HTMLElement
+    expect(sidebarTask.classList.contains('latm-hide-hierarchy')).toBe(true)
+    expect(sidebarRegular.classList.contains('latm-hide-hierarchy')).toBe(false)
+
+    // Navigate to a regular page
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    await manager.sync()
+
+    const mainEl = document.querySelector('#main-content-container') as HTMLElement
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    const fallbackHierarchy = document.querySelector('.custom-hierarchy-fallback') as HTMLElement
+
+    expect(pageEl.classList.contains('latm-hide-hierarchy')).toBe(false)
+    expect(pageEl.classList.contains('latm-hub-page')).toBe(false)
+    expect(mainEl.classList.contains('latm-hide-hierarchy')).toBe(false)
+    expect(mainEl.classList.contains('latm-hub-main-container')).toBe(false)
+    expect(fallbackHierarchy.classList.contains('latm-hidden-hierarchy-section')).toBe(false)
+
+    // Destroy cleans up right sidebar classes too
+    manager.destroy()
+    expect(sidebarTask.classList.contains('latm-hide-hierarchy')).toBe(false)
+    expect(document.querySelectorAll('.latm-hidden-hierarchy-section').length).toBe(0)
+  })
+
+  it('opens Task Hub with the Projects tab selected when clicking the Projects backlink on a Project Detail Page', async () => {
+    // Start on Tasks Hub with Tasks tab selected by default
+    await manager.sync()
+    const initialTasksTab = document.querySelector('[data-latm-pane="tasks"]') as HTMLButtonElement
+    const initialProjectsTab = document.querySelector(
+      '[data-latm-pane="projects"]'
+    ) as HTMLButtonElement
+    expect(initialTasksTab.getAttribute('aria-selected')).toBe('true')
+    expect(initialProjectsTab.getAttribute('aria-selected')).toBe('false')
+
+    // Navigate to Project Detail Page
+    currentPage = { originalName: project.originalName, name: project.lowerName }
+    await manager.sync()
+
+    const projCrumb = document.querySelector(
+      '[data-latm-mount="project-header"] .latm-breadcrumb-btn'
+    ) as HTMLButtonElement
+    expect(projCrumb).not.toBeNull()
+    expect(projCrumb.textContent).toBe('Projects')
+
+    // Shift+click opens Tasks in right sidebar without switching the main hub pane
+    projCrumb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+    expect(ctx.openPage).toHaveBeenCalledWith('Tasks', true)
+
+    // Normal click sets hub pane to projects and navigates to Tasks
+    projCrumb.click()
+    expect(ctx.openPage).toHaveBeenCalledWith('Tasks', false)
+
+    currentPage = { originalName: 'Tasks', name: 'tasks' }
+    await manager.sync()
+
+    const tasksTab = document.querySelector('[data-latm-pane="tasks"]') as HTMLButtonElement
+    const projectsTab = document.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement
+    expect(projectsTab.getAttribute('aria-selected')).toBe('true')
+    expect(projectsTab.classList.contains('latm-seg-btn-active')).toBe(true)
+    expect(tasksTab.getAttribute('aria-selected')).toBe('false')
+    expect(tasksTab.classList.contains('latm-seg-btn-active')).toBe(false)
+    expect(document.querySelector('.latm-proj-table-header')).not.toBeNull()
+    expect(document.querySelector('.latm-proj-row')?.textContent).toContain('Q4 Launch')
+  })
+})
+
+describe('PageViewsManager (Page property hiding on Task & Project pages)', () => {
+  let currentPage: { originalName?: string; name?: string } | null
+  let rawPropsShown: Set<string>
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let task: TaskRecord
+  let project: ProjectRecord
+
+  function buildNestedEntityDom(): void {
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="cp__sidebar-main-content">
+          <div class="page relative">
+            <div class="relative">
+              <div class="ls-page-title"><span class="title">Page</span></div>
+              <div class="page-blocks-inner">
+                <div class="w-full">
+                  <div class="blocks-container flex-1">
+                    <div>
+                      <div class="ls-block pre-block" id="main-props-block">
+                        <div class="block-content-wrapper">
+                          <div class="block-content">
+                            <div class="block-properties page-properties">
+                              <div><span>status</span>: <span>Todo</span></div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="ls-block" id="main-note-block">
+                        <div class="block-content-wrapper">
+                          <div class="block-content">User notes</div>
+                        </div>
+                        <div class="block-children-container">
+                          <div class="embed-page" id="nested-embed">
+                            <div class="ls-block pre-block">
+                              <div class="block-properties page-properties" id="embed-props"></div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="add-block">Add a block</div>
+            </div>
+            <div class="references page-linked mt-6">
+              <div class="foldable-title"><h2>Linked References</h2></div>
+              <div class="references-blocks">
+                <div class="ls-block pre-block">
+                  <div class="block-properties page-properties" id="ref-props"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="right-sidebar">
+        <div class="sidebar-item" data-test-item="task">
+          <div class="sidebar-item-header">
+            <a class="page-ref" data-ref="Tasks/(T-42) Call dad">Tasks/(T-42) Call dad</a>
+          </div>
+          <div class="sidebar-item-content">
+            <div class="blocks-container">
+              <div>
+                <div class="ls-block pre-block" id="sidebar-task-props">
+                  <div class="block-properties page-properties">status:: Todo</div>
+                </div>
+                <div class="ls-block" id="sidebar-task-note">Note</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="sidebar-item" data-test-item="project">
+          <div class="sidebar-item-header">
+            <a class="page-ref" data-ref="Projects/(P-5) Q4 Launch">Projects/(P-5) Q4 Launch</a>
+          </div>
+          <div class="sidebar-item-content">
+            <div class="blocks-container">
+              <div>
+                <div class="ls-block pre-block" id="sidebar-proj-props">
+                  <div class="block-properties page-properties">status:: Active</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="sidebar-item" data-test-item="regular">
+          <div class="sidebar-item-header">
+            <a class="page-ref" data-ref="Notes/Regular">Notes/Regular</a>
+          </div>
+          <div class="sidebar-item-content">
+            <div class="blocks-container">
+              <div>
+                <div class="ls-block pre-block" id="sidebar-regular-props">
+                  <div class="block-properties page-properties">type:: Note</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+  }
+
+  beforeEach(() => {
+    task = makeTask()
+    project = makeProject()
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    rawPropsShown = new Set()
+
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: {
+        getCurrentPage: vi.fn(async () => currentPage),
+        exitEditingMode: vi.fn(),
+      },
+    }
+
+    buildNestedEntityDom()
+
+    const tasksByLower = new Map([[task.lowerName, task]])
+    const projectsByLower = new Map([[project.lowerName, project]])
+
+    ctx = {
+      doc: document,
+      store: {
+        version: 1,
+        settings: { ...DEFAULT_SETTINGS, hideRawPropertiesOnEntityPages: true },
+        dateFormat: 'MMM do, yyyy',
+        startOfWeek: 0,
+        allLabels: new Set<string>(),
+        tasksByLower,
+        projectsByLower,
+        getAllTasks: () => [task],
+        getAllProjects: () => [project],
+        getTask: (name: string | null | undefined) =>
+          name ? tasksByLower.get(name.toLowerCase()) ?? null : null,
+        getProject: (name: string | null | undefined) =>
+          name ? projectsByLower.get(name.toLowerCase()) ?? null : null,
+        getEntityByPageName: (name: string) =>
+          tasksByLower.get(name.toLowerCase()) ?? projectsByLower.get(name.toLowerCase()) ?? null,
+        getDuplicateTicketConflicts: () => [],
+        refreshPages: vi.fn(async () => {}),
+      } as unknown as UiContext['store'],
+      mutations: {
+        createTask: vi.fn(),
+        updateTaskFields: vi.fn(),
+        updateProjectFields: vi.fn(),
+        renameEntity: vi.fn(),
+      } as unknown as UiContext['mutations'],
+      todoSync: {
+        queryLegacyTodos: vi.fn(async () => []),
+      } as unknown as UiContext['todoSync'],
+      openPage: vi.fn(),
+      openTasksHub: (pane = 'tasks', shiftKey = false) => {
+        if (!shiftKey) {
+          manager.setHubPane(pane)
+        }
+        ctx.openPage('Tasks', shiftKey)
+      },
+      showToast: vi.fn(),
+      copyToClipboard: vi.fn(),
+      isRawPropsShownForPage: (lower: string) => rawPropsShown.has(lower),
+      toggleRawPropsForPage: (lower: string) => {
+        if (rawPropsShown.has(lower)) rawPropsShown.delete(lower)
+        else rawPropsShown.add(lower)
+        manager.refreshMounted()
+      },
+      openCreateTaskModal: vi.fn(),
+      openCreateProjectModal: vi.fn(),
+      openPromoteModalForBlock: vi.fn(),
+      openPromoteModalForItem: vi.fn(),
+      openConfirmDeleteTask: vi.fn(),
+      openConfirmDeleteProject: vi.fn(),
+      openLegacyDrawer: vi.fn(),
+      openSettingsDrawer: vi.fn(),
+      openTicketConflictModal: vi.fn(),
+    }
+
+    manager = new PageViewsManager(ctx)
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('includes CSS selectors for nested page properties and class fallback', () => {
+    expect(STYLES).toContain('.latm-hide-page-props')
+    expect(STYLES).toContain('.pre-block')
+    expect(STYLES).toContain('.page-properties')
+    expect(STYLES).toContain(':has(')
+    expect(STYLES).toContain('.latm-hidden-raw-props-block')
+  })
+
+  it('hides nested Block 1 page properties on Task and Project pages without affecting notes, embeds, or references', async () => {
+    await manager.sync()
+
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    const mainPropsBlock = document.querySelector('#main-props-block') as HTMLElement
+    const mainNoteBlock = document.querySelector('#main-note-block') as HTMLElement
+    const embedProps = document.querySelector('#embed-props') as HTMLElement
+    const embedBlock = embedProps.closest('.ls-block') as HTMLElement
+    const refProps = document.querySelector('#ref-props') as HTMLElement
+    const refBlock = refProps.closest('.ls-block') as HTMLElement
+
+    expect(pageEl.classList.contains('latm-hide-page-props')).toBe(true)
+    expect(pageEl.classList.contains('latm-hide-raw-props')).toBe(true)
+    expect(mainPropsBlock.classList.contains('latm-hidden-raw-props-block')).toBe(true)
+    expect(mainNoteBlock.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+    expect(embedBlock.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+    expect(refBlock.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+
+    // Navigate to Project page
+    currentPage = { originalName: project.originalName, name: project.lowerName }
+    await manager.sync()
+
+    expect(pageEl.classList.contains('latm-hide-page-props')).toBe(true)
+    expect(pageEl.classList.contains('latm-hide-raw-props')).toBe(true)
+    expect(mainPropsBlock.classList.contains('latm-hidden-raw-props-block')).toBe(true)
+
+    // Toggle "Show Raw Properties" on Project page
+    ctx.toggleRawPropsForPage(project.lowerName)
+    expect(pageEl.classList.contains('latm-hide-page-props')).toBe(false)
+    expect(pageEl.classList.contains('latm-hide-raw-props')).toBe(false)
+    expect(mainPropsBlock.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+
+    // Toggle back, then test global setting hideRawPropertiesOnEntityPages: false
+    ctx.toggleRawPropsForPage(project.lowerName)
+    expect(mainPropsBlock.classList.contains('latm-hidden-raw-props-block')).toBe(true)
+
+    ctx.store.settings = { ...DEFAULT_SETTINGS, hideRawPropertiesOnEntityPages: false }
+    manager.refreshMounted()
+    expect(pageEl.classList.contains('latm-hide-page-props')).toBe(false)
+    expect(pageEl.classList.contains('latm-hide-raw-props')).toBe(false)
+    expect(mainPropsBlock.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+
+    // Re-enable setting and navigate to a regular page -> cleans up all classes
+    ctx.store.settings = { ...DEFAULT_SETTINGS, hideRawPropertiesOnEntityPages: true }
+    manager.refreshMounted()
+    expect(mainPropsBlock.classList.contains('latm-hidden-raw-props-block')).toBe(true)
+
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    await manager.sync()
+    expect(pageEl.classList.contains('latm-hide-page-props')).toBe(false)
+    expect(pageEl.classList.contains('latm-hide-raw-props')).toBe(false)
+    expect(mainPropsBlock.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+  })
+
+  it('hides pure .block-properties Block 1 without .pre-block, while preserving prose Block 1', async () => {
+    const blocksContainer = document.querySelector('#main-content-container .blocks-container > div') as HTMLElement
+    blocksContainer.innerHTML = `
+      <div class="ls-block" id="pure-block-props">
+        <div class="block-content"><div class="block-properties">status:: Todo</div></div>
+      </div>
+      <div class="ls-block" id="second-block">
+        <div class="block-content">Notes</div>
+      </div>
+    `
+
+    await manager.sync()
+    const purePropsBlock = document.querySelector('#pure-block-props') as HTMLElement
+    const secondBlock = document.querySelector('#second-block') as HTMLElement
+    expect(purePropsBlock.classList.contains('latm-hidden-raw-props-block')).toBe(true)
+    expect(secondBlock.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+
+    // Manually created page whose Block 1 is prose (with an inline block property) and hasPropertiesBlock: false
+    task.hasPropertiesBlock = false
+    task.rawBlock1Content = 'Some user prose\ninline-prop:: value'
+    blocksContainer.innerHTML = `
+      <div class="ls-block" id="prose-block-1">
+        <div class="block-content">Some user prose <div class="block-properties">inline-prop:: value</div></div>
+      </div>
+    `
+    manager.refreshMounted()
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    const proseBlock = document.querySelector('#prose-block-1') as HTMLElement
+    expect(pageEl.classList.contains('latm-hide-page-props')).toBe(true)
+    expect(pageEl.classList.contains('latm-hide-raw-props')).toBe(false)
+    expect(proseBlock.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+  })
+
+  it('hides page properties for Task and Project items in Right Sidebar without affecting regular pages, and cleans up on destroy', async () => {
+    await manager.sync()
+
+    const sidebarTask = document.querySelector('[data-test-item="task"]') as HTMLElement
+    const sidebarProj = document.querySelector('[data-test-item="project"]') as HTMLElement
+    const sidebarRegular = document.querySelector('[data-test-item="regular"]') as HTMLElement
+    const sidebarTaskProps = document.querySelector('#sidebar-task-props') as HTMLElement
+    const sidebarTaskNote = document.querySelector('#sidebar-task-note') as HTMLElement
+    const sidebarProjProps = document.querySelector('#sidebar-proj-props') as HTMLElement
+    const sidebarRegularProps = document.querySelector('#sidebar-regular-props') as HTMLElement
+
+    expect(sidebarTask.classList.contains('latm-hide-page-props')).toBe(true)
+    expect(sidebarTask.classList.contains('latm-hide-raw-props')).toBe(true)
+    expect(sidebarTaskProps.classList.contains('latm-hidden-raw-props-block')).toBe(true)
+    expect(sidebarTaskNote.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+
+    expect(sidebarProj.classList.contains('latm-hide-page-props')).toBe(true)
+    expect(sidebarProj.classList.contains('latm-hide-raw-props')).toBe(true)
+    expect(sidebarProjProps.classList.contains('latm-hidden-raw-props-block')).toBe(true)
+
+    expect(sidebarRegular.classList.contains('latm-hide-page-props')).toBe(false)
+    expect(sidebarRegular.classList.contains('latm-hide-raw-props')).toBe(false)
+    expect(sidebarRegularProps.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+
+    // Per-page Show Raw Properties also updates Right Sidebar item immediately
+    ctx.toggleRawPropsForPage(project.lowerName)
+    expect(sidebarProj.classList.contains('latm-hide-page-props')).toBe(false)
+    expect(sidebarProjProps.classList.contains('latm-hidden-raw-props-block')).toBe(false)
+
+    manager.destroy()
+    expect(sidebarTask.classList.contains('latm-hide-page-props')).toBe(false)
+    expect(sidebarTask.classList.contains('latm-hide-raw-props')).toBe(false)
+    expect(document.querySelectorAll('.latm-hidden-raw-props-block').length).toBe(0)
+  })
+
+  it('infers hasPropertiesBlock from page fallback properties when pre-block query misses a page', async () => {
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      App: {
+        getUserConfigs: vi.fn(async () => ({ preferredDateFormat: 'MMM do, yyyy', preferredStartOfWeek: 0 })),
+      },
+      Editor: {
+        getAllPages: vi.fn(async () => [
+          {
+            uuid: 't-1',
+            originalName: 'Tasks/(T-1) Missed Preblock',
+            name: 'tasks/(t-1) missed preblock',
+            properties: { status: 'Todo' },
+          },
+          {
+            uuid: 'p-1',
+            originalName: 'Projects/(P-1) Empty Props',
+            name: 'projects/(p-1) empty props',
+            properties: { id: 123 },
+          },
+        ]),
+      },
+      DB: {
+        datascriptQuery: vi.fn(async () => []),
+      },
+    }
+
+    const store = new TaskManagerStore()
+    await store.hydrate()
+
+    expect(store.getTask('Tasks/(T-1) Missed Preblock')?.hasPropertiesBlock).toBe(true)
+    expect(store.getProject('Projects/(P-1) Empty Props')?.hasPropertiesBlock).toBe(false)
+  })
+
+  it('renders a direct trashcan delete button instead of the triple-dot overflow menu on Task and Project headers', async () => {
+    // Task page
+    await manager.sync()
+    const taskMount = document.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    expect(taskMount.querySelector('[aria-label="Task actions"]')).toBeNull()
+    const taskDeleteBtn = taskMount.querySelector('[aria-label="Delete Task"]') as HTMLButtonElement | null
+    expect(taskDeleteBtn).not.toBeNull()
+    taskDeleteBtn!.click()
+    expect(ctx.openConfirmDeleteTask).toHaveBeenCalledWith(task)
+
+    // Project page
+    currentPage = { originalName: project.originalName, name: project.lowerName }
+    await manager.sync()
+    const projMount = document.querySelector('[data-latm-mount="project-header"]') as HTMLElement
+    expect(projMount.querySelector('[aria-label="Project actions"]')).toBeNull()
+    const projDeleteBtn = projMount.querySelector('[aria-label="Delete Project"]') as HTMLButtonElement | null
+    expect(projDeleteBtn).not.toBeNull()
+    projDeleteBtn!.click()
+    expect(ctx.openConfirmDeleteProject).toHaveBeenCalledWith(project)
+  })
+
+  it('persists Tasks and Projects view settings in [[Tasks]] metadata and restores them across a simulated Logseq restart', async () => {
+    let persistedBlockContent = ''
+    const makeMockLogseq = () => ({
+      App: {
+        getCurrentGraph: vi.fn(async () => ({ url: 'graph-persist-views' })),
+        getUserConfigs: vi.fn(async () => ({ preferredDateFormat: 'MMM do, yyyy', preferredStartOfWeek: 0 })),
+      },
+      DB: {
+        datascriptQuery: vi.fn(async () => []),
+      },
+      Editor: {
+        getCurrentPage: vi.fn(async () => ({ originalName: 'Tasks', name: 'tasks' })),
+        exitEditingMode: vi.fn(),
+        getAllPages: vi.fn(async () => [
+          { uuid: 'p-tasks', name: 'tasks', originalName: 'Tasks' },
+          {
+            uuid: 'p-p5',
+            name: 'projects/(p-5) q4 launch',
+            originalName: 'Projects/(P-5) Q4 Launch',
+            properties: { status: 'Backlog' },
+          },
+          {
+            uuid: 'p-t42',
+            name: 'tasks/(t-42) call dad',
+            originalName: 'Tasks/(T-42) Call dad',
+            properties: { status: 'Todo' },
+          },
+        ]),
+        getPage: vi.fn(async (name: string) =>
+          name.toLowerCase() === 'tasks' ? { uuid: 'p-tasks', name: 'tasks' } : null
+        ),
+        getPageBlocksTree: vi.fn(async (uuid: string) =>
+          uuid === 'p-tasks'
+            ? [{ uuid: 'blk-tasks-state', content: persistedBlockContent }]
+            : []
+        ),
+        updateBlock: vi.fn(async (uuid: string, content: string) => {
+          if (uuid === 'blk-tasks-state') {
+            persistedBlockContent = content
+          }
+        }),
+        appendBlockInPage: vi.fn(async (_pageUuid: string, content: string) => {
+          persistedBlockContent = content
+        }),
+      },
+    })
+
+    // Session 1: Hydrate store, mount Hub, set Tasks -> Table and Projects -> Backlog + Grid
+    ;(globalThis as unknown as { logseq: unknown }).logseq = makeMockLogseq()
+    const store1 = new TaskManagerStore()
+    await store1.hydrate()
+
+    const ctx1: UiContext = {
+      ...ctx,
+      store: store1,
+      saveGraphState: (patch, opts) => store1.updateGraphState(patch, opts),
+      saveSavedViews: (views) => store1.updateGraphState({ savedViews: views }),
+    }
+    const mgr1 = new PageViewsManager(ctx1)
+    await mgr1.sync()
+
+    ;(document.querySelector('[data-latm-task-view="table"]') as HTMLButtonElement).click()
+    expect(document.querySelector('.latm-task-table-header')).not.toBeNull()
+
+    ;(document.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement).click()
+    ;(document.querySelector('[data-latm-project-preset="backlog"]') as HTMLButtonElement).click()
+    ;(document.querySelector('[data-latm-proj-view="grid"]') as HTMLButtonElement).click()
+
+    expect(document.querySelector('.latm-proj-card-title')?.textContent).toBe('Q4 Launch')
+
+    // Flush serialized write queue on [[Tasks]]
+    await new Promise((r) => setTimeout(r, 10))
+    expect(persistedBlockContent).toContain('<!-- latm-state:')
+    expect(persistedBlockContent).toContain('"activePane":"projects"')
+    expect(persistedBlockContent).toContain('"viewMode":"grid"')
+    mgr1.destroy()
+
+    // Session 2: Simulate Logseq restart with fresh TaskManagerStore and PageViewsManager
+    ;(globalThis as unknown as { logseq: unknown }).logseq = makeMockLogseq()
+    const store2 = new TaskManagerStore()
+    await store2.hydrate()
+
+    const ctx2: UiContext = {
+      ...ctx,
+      store: store2,
+      saveGraphState: (patch, opts) => store2.updateGraphState(patch, opts),
+      saveSavedViews: (views) => store2.updateGraphState({ savedViews: views }),
+    }
+    const mgr2 = new PageViewsManager(ctx2)
+    await mgr2.sync()
+
+    // Projects pane opens directly on Backlog + Grid
+    const projectsTab = document.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement
+    const backlogTab = document.querySelector(
+      '[data-latm-project-preset="backlog"]'
+    ) as HTMLButtonElement
+    const gridBtn = document.querySelector('[data-latm-proj-view="grid"]') as HTMLButtonElement
+    expect(projectsTab.classList.contains('latm-seg-btn-active')).toBe(true)
+    expect(backlogTab.classList.contains('latm-preset-tab-active')).toBe(true)
+    expect(gridBtn.classList.contains('latm-view-toggle-btn-active')).toBe(true)
+    expect(document.querySelector('.latm-proj-card-title')?.textContent).toBe('Q4 Launch')
+
+    // Switching back to Tasks restores Table view
+    ;(document.querySelector('[data-latm-pane="tasks"]') as HTMLButtonElement).click()
+    const taskTableBtn = document.querySelector('[data-latm-task-view="table"]') as HTMLButtonElement
+    expect(taskTableBtn.classList.contains('latm-view-toggle-btn-active')).toBe(true)
+    expect(document.querySelector('.latm-task-table-header')).not.toBeNull()
+
+    mgr2.destroy()
+  })
+})

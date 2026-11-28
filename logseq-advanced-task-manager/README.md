@@ -1,0 +1,72 @@
+# Logseq Advanced Task Manager
+
+A standalone **Logseq OG** plugin delivering a Linear/Notion-caliber **Tasks & Projects** system backed 100% by native Logseq Markdown pages and Block 1 page properties.
+
+## Features
+
+- **Page-Name-Driven Identity (No ID Collisions):**
+  - Tasks live on `Tasks/(T-<N>) <Title>` pages.
+  - Projects live on `Projects/(P-<N>) <Title>` pages.
+  - Identically named tasks receive unique sequential IDs (`T-1`, `T-2`, ...) and work cleanly with native `[[` search and backlinks.
+  - Task and Project names support `[[Page]]` links—typing `[[` in New Task, New Project, Promote, quick-add, or rename inputs opens an interactive page picker dialog, and linked pages render as clickable links in headers, lists, and inline pills.
+- **Interactive Inline Pills Graph-Wide:**
+  - Any `[[Tasks/(T-N) ...]]` or `[[Projects/(P-N) ...]]` link renders inline (main view, journals, Linked References, and Right Sidebar) as `<status indicator> [T-42] Title`.
+  - Click the status indicator to change status in place; click the title to open (`Shift+Click` opens in the Right Sidebar).
+- **Custom Workflow & Status Management:**
+  - Configure Task and Project statuses across fixed `Backlog`, `Active`, and `Closed` groups with custom icons, colors, and a **Default** status flag for new items.
+  - Renaming a status automatically bulk-updates `status::` on matching Task or Project pages (without modifying unrelated graph pages or blocks) and updates Saved Views.
+  - Deleting an in-use status prompts with the affected count and lets you reassign those tasks/projects to the default status or another status before deleting.
+- **Custom Task & Project Page Headers:**
+  - Clean header separating the `[T-N]`/`[P-N]` ticket badge from an inline-editable human title, interactive metadata pills (Status, Project, Priority, Scheduled/Due or Start/Target dates, Labels), read-only `Created` / `Edited` timestamps (both stamped on creation, updated on entity edits, isolated from sort changes), subtasks section, and embedded Project task list—hiding Logseq's redundant namespace **Hierarchy** section while keeping your freeform Markdown notes and Linked References intact below.
+- **`[[Tasks]]` Hub Workspace & Left Sidebar Shortcut:**
+  - Dedicated read-only management workspace (native Logseq Hierarchy, Page References, and outliner block editing are hidden/disabled on `[[Tasks]]`) with a top-bar segmented switcher separating **Tasks**, **Projects**, and **Logseq TODOs** (with live unpromoted count badge).
+  - **Tasks** pane: Fixed status-group tabs (`Active` | `Backlog` | `Closed` | `All`), **List / Table** view toggle (no Grid view), Notion-style **Saved Views** (save, switch, update, left-click active tab or right-click to rename/duplicate/delete, `"N more..."` searchable overflow picker with context menus, automatic promotion of active overflowed views to the last visible tab slot, and smart truncation guaranteeing at least 3 visible views), live search, `+ Filter` (including Status Group filter) and `Display` popovers (List / Table layout, grouping by `Status`, `Status Group`, `Project`, `Priority`, or `None`, default manual ordering with no sort selected plus optional sorting by `ID`, `Status`, `Priority`, `Due`, `Scheduled`, `Created Time`, `Edited Time`, or `Name` in `Asc`/`Desc`, plus nested subtasks toggle), hairline rows with drag-and-drop reordering & cross-group moves, Notion-style `"Would you like to remove sorting?"` confirmation when reordering a sorted list, row checkboxes with `Shift+Click`/drag multi-select + floating bulk-edit bar (`Status`, `Priority`, `Project`, `Due`, `Scheduled`, `Labels`, `Delete`) that exits on outside click or `Esc`, and inline quick-add.
+  - **Projects** pane: Matching status-group tabs (`Active` | `Backlog` | `Closed` | `All`), **Saved Views** (matching Notion-style overflow, search, rename/duplicate/delete, and layout/filter/sort presets), `+ Filter` (Status, Status Group, Priority, Target Date, Labels) and `Display` popovers (List / Table / Card Grid layout + project sorting including `Created Time` & `Edited Time`), **List / Table / Card Grid** toggle, inline status/priority/target date/labels pickers, and progress rollups.
+  - **Persistent Hub View Settings:** Active pane, status-group tab, layout (`List` / `Table` / `Card Grid`), filters, grouping, sorting, and subtask visibility persist per graph in `[[Tasks]]` so reopening Logseq restores your previous Hub view.
+  - **Logseq TODOs** pane: Embedded triage list of unpromoted open native `TODO`/`DOING`/`LATER`/`NOW`/`WAITING` blocks with marker tabs, search, jump-to-block, and one-click `Promote...`.
+- **Legacy `TODO` Interoperability:**
+  - Right-click **Promote to Task** (or `/Promote to Task`) converts existing `TODO`/`DOING`/`WAITING` blocks—stripping markers, `[#A]`/`[#B]`/`[#C]` priority cookies, and `SCHEDULED:`/`DEADLINE:` lines, and optionally moving nested child blocks into the new Task page.
+  - Loop-guarded **2-way marker sync** keeps `TODO [[Tasks/(T-N) ...]]` blocks synchronized with the Task page's `status::`.
+
+## Installation & Development
+
+```bash
+cd logseq-advanced-task-manager
+npm install
+npm run typecheck
+npm test
+npm run build
+```
+
+### Load Unpacked in Logseq OG
+
+1. Run `npm run build` to emit `dist/index.html`.
+2. In Logseq OG, enable **Settings → Advanced → Developer mode**.
+3. Open **Plugins → Load unpacked plugin** and select the `logseq-advanced-task-manager/` directory.
+
+## Graph-Synced State vs. Local Plugin Settings
+
+Cross-platform / graph-scoped state (`taskStatuses`, `projectStatuses`, `labelColors`, `savedViews`, `projectSavedViews`, `hubViewState`, and per-view sort configurations / `manualOrder` keyed by immutable `ticketId`) is stored inside the graph itself on `[[Tasks]]` (`pages/Tasks.md`) inside a single-line `<!-- latm-state: {"v":1,...} -->` comment block so it travels with Git / Logseq Sync and stays isolated per graph.
+
+Machine-local behavior preferences remain in Logseq's Plugin Settings (and the **Settings** drawer inside `[[Tasks]]`):
+
+- `hideRawPropertiesOnEntityPages`: Hide raw Block 1 properties on Task/Project pages by default (`true`).
+- `defaultHubGroupBy`: Default `[[Tasks]]` Hub grouping (`project` | `status` | `statusGroup` | `priority` | `none`).
+- `showCompletedByDefault`: Show completed/canceled items by default (`false`).
+- `enableLinkedTodoSync`: Enable 2-way sync on `TODO [[Tasks/(T-N) ...]]` blocks (`true`).
+
+## Manual Logseq OG Smoke-Test Checklist
+
+- [ ] Load unpacked plugin in Logseq OG (`Settings → Advanced → Developer mode` → `Plugins → Load unpacked plugin`).
+- [ ] Click **"Tasks"** in left sidebar → `[[Tasks]]` Hub renders cleanly in both light and dark themes.
+- [ ] Create two identically named tasks (e.g. `"Write tests"`) in two different projects → receive distinct IDs (`T-1`, `T-2`), zero collision, both searchable via native `[[Write tests`.
+- [ ] Create a Project with 0 tasks and a standalone Task with no Project → both appear properly in `[[Tasks]]` grouped by Project.
+- [ ] Open a Task page (`[[Tasks/(T-1) ...]]`) → custom header hides raw title bar, separates `[T-1]` from editable `"Write tests"` title; editing the title renames the page and updates links across the graph.
+- [ ] Open a Project page (`[[Projects/(P-1) ...]]`) → custom header, progress bar, and embedded project task list render above freeform project notes.
+- [ ] Link `[[Tasks/(T-1) ...]]` and `[[Projects/(P-1) ...]]` inside a Daily Journal → render as shaded pills `<status indicator> [T-1] ...` and `<status indicator> [P-1] ...`; clicking `<status indicator>` opens status picker and updates status live across all visible instances; `Shift+Click` opens in right sidebar.
+- [ ] Right-click a native `TODO` block with nested child bullets → `"Promote to Task"` dialog opens pre-filled → confirming creates the Task page, moves child bullets into the Task page, and replaces the journal line with the interactive Task pill.
+- [ ] Write `TODO [[Tasks/(T-1) ...]]` → toggling the `TODO` checkbox updates the Task page's status, and changing the Task page's status updates the `TODO` marker without looping.
+- [ ] Add custom statuses (e.g. `In Review`) in Settings → immediately available in all status pickers and grouping.
+- [ ] Drag a Task between Project/Status/Priority groups in `[[Tasks]]` → updates properties cleanly (cascading `project::` to subtasks).
+- [ ] Delete a Project that has tasks → confirmation dialog detaches tasks to Unassigned without deleting them.
+- [ ] Reload plugin → zero duplicate DOM mounts or console errors.

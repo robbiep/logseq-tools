@@ -46,11 +46,11 @@ function cloneTable(table: TableData): TableData {
     ...(typeof table.showCalc === 'boolean' ? { showCalc: table.showCalc } : {}),
     ...(table.rowMeta
       ? {
-          rowMeta: table.rows.map((_, i) => {
-            const m = table.rowMeta?.[i]
-            return m ? { ...m } : {}
-          }),
-        }
+        rowMeta: table.rows.map((_, i) => {
+          const m = table.rowMeta?.[i]
+          return m ? { ...m } : {}
+        }),
+      }
       : {}),
   }
 }
@@ -1007,7 +1007,7 @@ export function setColumnCalculation(
 }
 
 /**
- * Clear all active column calculations while preserving column types and options.
+ * Clear active column calculations while preserving column types and options.
  */
 export function clearAllColumnCalculations(table: TableData): TableData {
   if (!table.columns || !table.columns.some((c) => Boolean(c.calc && c.calc !== 'none'))) {

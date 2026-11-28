@@ -1,0 +1,279 @@
+import {
+  formatJournalDateLink,
+  formatLogseqDate,
+  getMonthCalendarGrid,
+  getMonthTitle,
+  getWeekdayShortHeaders,
+  isSameDay,
+  parsePlaintextDate,
+} from '../model/dates'
+import { createUiIcon } from './icons'
+import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+
+export interface DatePickerOptions {
+  currentRaw: string | null
+  dateFormat: string
+  startOfWeek: number
+  onSelect: (formattedLink: string) => void
+  onClear: () => void
+  onClose?: () => void
+}
+
+let activeDatePickerClose: (() => void) | null = null
+
+export function hasActiveDatePicker(): boolean {
+  return activeDatePickerClose !== null
+}
+
+export function closeActiveDatePicker(): void {
+  if (activeDatePickerClose) {
+    activeDatePickerClose()
+    activeDatePickerClose = null
+  }
+}
+
+export function openDatePicker(
+  doc: Document,
+  anchor: AnchorRect,
+  opts: DatePickerOptions
+): () => void {
+  closeActiveDatePicker()
+
+  const today = new Date()
+  const initialDate = parsePlaintextDate(opts.currentRaw, today)
+  let selectedDate: Date | null = initialDate
+  const initialView = initialDate || today
+  let viewYear = initialView.getFullYear()
+  let viewMonth = initialView.getMonth()
+
+  const pop = doc.createElement('div')
+  pop.className = 'latm-popover latm-date-popover forbid-edit'
+  pop.setAttribute('data-latm-mount', 'date-popover')
+  pop.setAttribute('role', 'dialog')
+  pop.setAttribute('aria-label', 'Date picker')
+
+  stopEvents(pop, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup', 'input'])
+
+  const inputWrap = doc.createElement('div')
+  inputWrap.className = 'latm-dp-input-wrap'
+
+  const input = doc.createElement('input')
+  input.type = 'text'
+  input.className = 'latm-dp-input forbid-edit'
+  input.placeholder = 'today, tomorrow, +3d, Dec 1...'
+  input.value = (opts.currentRaw ?? '').trim().replace(/^\[\[(.+)\]\]$/, '$1')
+
+  const preview = doc.createElement('div')
+  preview.className = 'latm-dp-preview'
+  inputWrap.append(input, preview)
+  pop.appendChild(inputWrap)
+
+  const headerEl = doc.createElement('div')
+  headerEl.className = 'latm-dp-cal-header'
+
+  const prevBtn = doc.createElement('button')
+  prevBtn.type = 'button'
+  prevBtn.className = 'latm-dp-nav-btn forbid-edit'
+  prevBtn.setAttribute('aria-label', 'Previous month')
+  prevBtn.appendChild(createUiIcon(doc, 'chevronLeft', 14))
+
+  const monthTitle = doc.createElement('span')
+  monthTitle.className = 'latm-dp-month-title'
+
+  const nextBtn = doc.createElement('button')
+  nextBtn.type = 'button'
+  nextBtn.className = 'latm-dp-nav-btn forbid-edit'
+  nextBtn.setAttribute('aria-label', 'Next month')
+  nextBtn.appendChild(createUiIcon(doc, 'chevronRight', 14))
+
+  headerEl.append(prevBtn, monthTitle, nextBtn)
+
+  const weekdaysEl = doc.createElement('div')
+  weekdaysEl.className = 'latm-dp-weekdays'
+  for (const wd of getWeekdayShortHeaders(opts.startOfWeek)) {
+    const cell = doc.createElement('span')
+    cell.className = 'latm-dp-weekday'
+    cell.textContent = wd
+    weekdaysEl.appendChild(cell)
+  }
+
+  const gridEl = doc.createElement('div')
+  gridEl.className = 'latm-dp-grid'
+
+  pop.append(headerEl, weekdaysEl, gridEl)
+
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    doc.removeEventListener('mousedown', onOutside, true)
+    doc.removeEventListener('keydown', onDocKey, true)
+    pop.remove()
+    if (activeDatePickerClose === close) activeDatePickerClose = null
+    opts.onClose?.()
+  }
+
+  const commitDate = (d: Date) => {
+    close()
+    opts.onSelect(formatJournalDateLink(d, opts.dateFormat))
+  }
+
+  const updatePreview = (parsed: Date | null, rawText: string) => {
+    if (!rawText.trim()) {
+      preview.textContent = `Format: ${formatLogseqDate(today, opts.dateFormat)}`
+      return
+    }
+    if (parsed) {
+      preview.textContent = `-> ${formatJournalDateLink(parsed, opts.dateFormat)}`
+    } else {
+      preview.textContent = 'Enter a date like tomorrow, +3d, or Dec 1'
+    }
+  }
+
+  const renderGrid = () => {
+    monthTitle.textContent = getMonthTitle(viewYear, viewMonth)
+    gridEl.textContent = ''
+    for (const item of getMonthCalendarGrid(viewYear, viewMonth, opts.startOfWeek)) {
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = 'latm-dp-day forbid-edit'
+      btn.textContent = String(item.date.getDate())
+      if (!item.inCurrentMonth) btn.classList.add('latm-dp-outside')
+      if (isSameDay(item.date, today)) btn.classList.add('latm-dp-today')
+      if (isSameDay(item.date, selectedDate)) btn.classList.add('latm-dp-selected')
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        commitDate(item.date)
+      })
+      gridEl.appendChild(btn)
+    }
+  }
+
+  prevBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    viewMonth--
+    if (viewMonth < 0) {
+      viewMonth = 11
+      viewYear--
+    }
+    renderGrid()
+  })
+
+  nextBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    viewMonth++
+    if (viewMonth > 11) {
+      viewMonth = 0
+      viewYear++
+    }
+    renderGrid()
+  })
+
+  input.addEventListener('input', () => {
+    const parsed = parsePlaintextDate(input.value, today)
+    updatePreview(parsed, input.value)
+    if (parsed) {
+      selectedDate = parsed
+      viewYear = parsed.getFullYear()
+      viewMonth = parsed.getMonth()
+      renderGrid()
+    }
+  })
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      const raw = input.value.trim()
+      if (!raw) {
+        close()
+        opts.onClear()
+        return
+      }
+      const parsed = parsePlaintextDate(raw, today)
+      if (parsed) {
+        commitDate(parsed)
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      close()
+    }
+  })
+
+  const footer = doc.createElement('div')
+  footer.className = 'latm-dp-footer'
+
+  const makeQuick = (label: string, onClick: () => void, danger = false) => {
+    const b = doc.createElement('button')
+    b.type = 'button'
+    b.className = 'latm-dp-quick-btn forbid-edit'
+    if (danger) b.classList.add('latm-text-danger')
+    b.textContent = label
+    b.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      onClick()
+    })
+    return b
+  }
+
+  footer.append(
+    makeQuick('Today', () => commitDate(today)),
+    makeQuick('Tomorrow', () =>
+      commitDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1))
+    ),
+    makeQuick('+1w', () =>
+      commitDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7))
+    ),
+    makeQuick(
+      'Clear',
+      () => {
+        close()
+        opts.onClear()
+      },
+      true
+    )
+  )
+  pop.appendChild(footer)
+
+  updatePreview(initialDate, input.value)
+  renderGrid()
+
+  const onOutside = (e: MouseEvent) => {
+    if (!pop.contains(e.target as Node)) close()
+  }
+  const onDocKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      close()
+    }
+  }
+
+  pop.style.visibility = 'hidden'
+  pop.style.left = '0px'
+  pop.style.top = '0px'
+  doc.body.appendChild(pop)
+  positionAnchoredElement(doc, pop, anchor)
+  pop.style.visibility = 'visible'
+
+  activeDatePickerClose = close
+  setTimeout(() => {
+    if (!closed) {
+      doc.addEventListener('mousedown', onOutside, true)
+      doc.addEventListener('keydown', onDocKey, true)
+      input.focus()
+      input.select()
+    }
+  }, 0)
+
+  return close
+}

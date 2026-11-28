@@ -1,0 +1,971 @@
+import {
+  ALL_STATUS_GROUP_TAB,
+  type DueFilter,
+  type FilterState,
+  type HubGroupBy,
+  type HubViewState,
+  type PluginSettings,
+  type Priority,
+  type ProjectFilterState,
+  type ProjectSavedView,
+  type ProjectSortBy,
+  type ProjectViewMode,
+  type SavedView,
+  type SortDirection,
+  type StatusGroupId,
+  type StatusGroupTab,
+  type TaskSortBy,
+  type TaskStatusCategory,
+  type TaskViewMode,
+  type ViewSortConfig,
+} from './types'
+
+const VALID_GROUP_BY = new Set<HubGroupBy>(['project', 'status', 'statusGroup', 'priority', 'none'])
+const VALID_SORT_BY = new Set<TaskSortBy>([
+  'custom',
+  'id',
+  'status',
+  'priority',
+  'due',
+  'scheduled',
+  'created',
+  'edited',
+  'name',
+])
+const VALID_STATUS_GROUPS = new Set<StatusGroupId>(['backlog', 'active', 'closed'])
+const VALID_TASK_CATEGORIES = new Set<TaskStatusCategory>([
+  'backlog',
+  'unstarted',
+  'started',
+  'blocked',
+  'completed',
+  'canceled',
+])
+const VALID_PRIORITIES = new Set<Priority | 'None'>(['Urgent', 'High', 'Medium', 'Low', 'None'])
+const VALID_DUE_FILTERS = new Set<DueFilter>(['overdue', 'today', 'upcoming', 'none'])
+
+export const DEFAULT_VIEW_SORT: ViewSortConfig = {
+  sortBy: 'custom',
+  sortDir: 'asc',
+  manualOrder: [],
+}
+
+export function normalizeTaskSortBy(raw: unknown): TaskSortBy {
+  if (typeof raw !== 'string') return 'custom'
+  const clean = raw.trim().toLowerCase()
+  if (clean === 'none') return 'id'
+  if (VALID_SORT_BY.has(clean as TaskSortBy)) {
+    return clean as TaskSortBy
+  }
+  return 'custom'
+}
+
+export function normalizeSortDirection(raw: unknown): SortDirection {
+  if (typeof raw === 'string' && raw.trim().toLowerCase() === 'desc') {
+    return 'desc'
+  }
+  return 'asc'
+}
+
+export function sanitizeManualOrder(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const clean = item.replace(/[\[\]]/g, '').trim().toUpperCase()
+    if (!clean || seen.has(clean)) continue
+    seen.add(clean)
+    out.push(clean)
+  }
+  return out
+}
+
+export function sanitizeViewSortConfig(raw: unknown): ViewSortConfig {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  return {
+    sortBy: normalizeTaskSortBy(src.sortBy),
+    sortDir: normalizeSortDirection(src.sortDir),
+    manualOrder: sanitizeManualOrder(src.manualOrder),
+  }
+}
+
+export function isDefaultViewSortConfig(cfg: ViewSortConfig): boolean {
+  return cfg.sortBy === 'custom' && cfg.sortDir === 'asc' && cfg.manualOrder.length === 0
+}
+
+export function sanitizeViewSortsMap(raw: unknown): Record<string, ViewSortConfig> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Record<string, ViewSortConfig> = {}
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanKey = key.trim()
+    if (!cleanKey) continue
+    if (!cleanKey.startsWith('preset:') && !cleanKey.startsWith('project:') && !cleanKey.startsWith('task:')) continue
+    const cfg = sanitizeViewSortConfig(val)
+    if (isDefaultViewSortConfig(cfg)) continue
+    out[cleanKey] = cfg
+  }
+  return out
+}
+
+function normalizeViewPreset(tabId: unknown): StatusGroupTab {
+  if (typeof tabId !== 'string') return 'active'
+  const clean = tabId.trim().toLowerCase()
+  if (clean === ALL_STATUS_GROUP_TAB) return ALL_STATUS_GROUP_TAB
+  if (clean === 'active' || clean === 'backlog' || clean === 'closed') return clean
+  if (clean === 'complete' || clean === 'completed') return 'closed'
+  return 'active'
+}
+
+function normalizeGroupByValue(val: unknown, fallback: HubGroupBy): HubGroupBy {
+  if (typeof val === 'string' && VALID_GROUP_BY.has(val as HubGroupBy)) {
+    return val as HubGroupBy
+  }
+  return fallback
+}
+
+function sanitizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    const lower = trimmed.toLowerCase()
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    out.push(trimmed)
+  }
+  return out
+}
+
+function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterState {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const statusGroups = sanitizeStringList(src.statusGroups).filter((g): g is StatusGroupId =>
+    VALID_STATUS_GROUPS.has(g as StatusGroupId)
+  )
+  const categories = sanitizeStringList(src.categories).filter((c): c is TaskStatusCategory =>
+    VALID_TASK_CATEGORIES.has(c as TaskStatusCategory)
+  )
+  const priorities = sanitizeStringList(src.priorities).filter((p): p is Priority | 'None' =>
+    VALID_PRIORITIES.has(p as Priority | 'None')
+  )
+  const dueStates = sanitizeStringList(src.dueStates).filter((d): d is DueFilter =>
+    VALID_DUE_FILTERS.has(d as DueFilter)
+  )
+
+  return {
+    search: typeof src.search === 'string' ? src.search : '',
+    groupBy: normalizeGroupByValue(src.groupBy, defaultGroupBy),
+    sortBy: normalizeTaskSortBy(src.sortBy),
+    sortDir: normalizeSortDirection(src.sortDir),
+    showCompleted: src.showCompleted === true,
+    statuses: sanitizeStringList(src.statuses),
+    statusGroups,
+    categories,
+    priorities,
+    labels: sanitizeStringList(src.labels),
+    projects: sanitizeStringList(src.projects),
+    dueStates,
+  }
+}
+
+export function cloneFilterState(filter: FilterState): FilterState {
+  return {
+    search: filter.search,
+    groupBy: filter.groupBy,
+    sortBy: normalizeTaskSortBy(filter.sortBy),
+    sortDir: normalizeSortDirection(filter.sortDir),
+    showCompleted: filter.showCompleted,
+    statuses: [...filter.statuses],
+    statusGroups: [...(filter.statusGroups ?? [])],
+    categories: [...filter.categories],
+    priorities: [...filter.priorities],
+    labels: [...filter.labels],
+    projects: [...filter.projects],
+    dueStates: [...filter.dueStates],
+  }
+}
+
+export function hasDuplicateSavedViewName(
+  views: ReadonlyArray<{ id: string; name: string }>,
+  candidateName: string,
+  excludeId?: string
+): boolean {
+  const target = candidateName.trim().toLowerCase()
+  if (!target) return false
+  return views.some((v) => v.id !== excludeId && v.name.trim().toLowerCase() === target)
+}
+
+export function createSavedViewId(existingViews: readonly SavedView[]): string {
+  const existingIds = new Set(existingViews.map((v) => v.id))
+  const stamp = Date.now().toString(36)
+  let seq = existingViews.length + 1
+  let candidate = `view-${stamp}-${seq}`
+  while (existingIds.has(candidate)) {
+    seq++
+    candidate = `view-${stamp}-${seq}`
+  }
+  return candidate
+}
+
+export interface ViewStateSnapshot {
+  preset: StatusGroupTab
+  viewMode?: TaskViewMode
+  filter: FilterState
+  showSubtasks: boolean
+  manualOrder?: string[]
+}
+
+export function normalizeTaskViewMode(raw: unknown): TaskViewMode {
+  return raw === 'table' ? 'table' : 'list'
+}
+
+export function createSavedViewFromState(
+  name: string,
+  snapshot: ViewStateSnapshot,
+  existingViews: readonly SavedView[],
+  id?: string
+): SavedView {
+  return {
+    id: id && id.trim() ? id.trim() : createSavedViewId(existingViews),
+    name: name.trim(),
+    preset: normalizeViewPreset(snapshot.preset),
+    viewMode: normalizeTaskViewMode(snapshot.viewMode),
+    filter: cloneFilterState(snapshot.filter),
+    showSubtasks: snapshot.showSubtasks,
+    manualOrder: sanitizeManualOrder(snapshot.manualOrder),
+  }
+}
+
+export function applySavedViewToState(
+  view: SavedView,
+  _settings: PluginSettings
+): ViewStateSnapshot {
+  return {
+    preset: normalizeViewPreset(view.preset),
+    viewMode: normalizeTaskViewMode(view.viewMode),
+    filter: cloneFilterState(view.filter),
+    showSubtasks: view.showSubtasks,
+    manualOrder: sanitizeManualOrder(view.manualOrder),
+  }
+}
+
+function sameStringSet(a: readonly string[], b: readonly string[], caseInsensitive: boolean): boolean {
+  const norm = (list: readonly string[]) => {
+    const out = new Set<string>()
+    for (const item of list) {
+      out.add(caseInsensitive ? item.toLowerCase() : item)
+    }
+    return out
+  }
+  const setA = norm(a)
+  const setB = norm(b)
+  if (setA.size !== setB.size) return false
+  for (const val of setA) {
+    if (!setB.has(val)) return false
+  }
+  return true
+}
+
+export function isSavedViewModified(
+  view: SavedView,
+  current: ViewStateSnapshot,
+  _settings: PluginSettings
+): boolean {
+  if (normalizeViewPreset(view.preset) !== normalizeViewPreset(current.preset)) return true
+  if (normalizeTaskViewMode(view.viewMode) !== normalizeTaskViewMode(current.viewMode)) return true
+  if (view.showSubtasks !== current.showSubtasks) return true
+  if (view.filter.search.trim() !== current.filter.search.trim()) return true
+  if (view.filter.groupBy !== current.filter.groupBy) return true
+  const viewSortBy = normalizeTaskSortBy(view.filter.sortBy)
+  const curSortBy = normalizeTaskSortBy(current.filter.sortBy)
+  if (viewSortBy !== curSortBy) return true
+  if (
+    viewSortBy !== 'custom' &&
+    normalizeSortDirection(view.filter.sortDir) !== normalizeSortDirection(current.filter.sortDir)
+  ) {
+    return true
+  }
+  if (view.filter.showCompleted !== current.filter.showCompleted) return true
+  if (!sameStringSet(view.filter.statuses, current.filter.statuses, true)) return true
+  if (!sameStringSet(view.filter.statusGroups ?? [], current.filter.statusGroups ?? [], true)) return true
+  if (!sameStringSet(view.filter.categories, current.filter.categories, false)) return true
+  if (!sameStringSet(view.filter.priorities, current.filter.priorities, false)) return true
+  if (!sameStringSet(view.filter.labels, current.filter.labels, true)) return true
+  if (!sameStringSet(view.filter.projects, current.filter.projects, true)) return true
+  if (!sameStringSet(view.filter.dueStates, current.filter.dueStates, false)) return true
+  return false
+}
+
+export function sanitizeSavedViews(raw: unknown, defaultGroupBy: HubGroupBy): SavedView[] {
+  let parsed: unknown = raw
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return []
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(parsed)) return []
+
+  const out: SavedView[] = []
+  const seenNames = new Set<string>()
+  const seenIds = new Set<string>()
+
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const name = typeof rec.name === 'string' ? rec.name.trim() : ''
+    if (!name) continue
+
+    const nameKey = name.toLowerCase()
+    if (seenNames.has(nameKey)) continue
+
+    let id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    if (!id || seenIds.has(id)) {
+      id = createSavedViewId(out)
+    }
+
+    seenNames.add(nameKey)
+    seenIds.add(id)
+    out.push({
+      id,
+      name,
+      preset: normalizeViewPreset(rec.preset),
+      viewMode: normalizeTaskViewMode(rec.viewMode),
+      filter: sanitizeFilterState(rec.filter, defaultGroupBy),
+      showSubtasks: rec.showSubtasks !== false,
+      manualOrder: sanitizeManualOrder(rec.manualOrder),
+    })
+  }
+
+  return out
+}
+
+export function upsertSavedView(views: readonly SavedView[], next: SavedView): SavedView[] {
+  const idx = views.findIndex((v) => v.id === next.id)
+  const cloned: SavedView = {
+    ...next,
+    viewMode: normalizeTaskViewMode(next.viewMode),
+    filter: cloneFilterState(next.filter),
+    manualOrder: sanitizeManualOrder(next.manualOrder),
+  }
+  if (idx >= 0) {
+    const copy = [...views]
+    copy[idx] = cloned
+    return copy
+  }
+  return [...views, cloned]
+}
+
+export function renameSavedView(
+  views: readonly SavedView[],
+  id: string,
+  nextName: string
+): SavedView[] {
+  const trimmed = nextName.trim()
+  if (!trimmed) return [...views]
+  return views.map((v) => (v.id === id ? { ...v, name: trimmed } : v))
+}
+
+export function deleteSavedView(views: readonly SavedView[], id: string): SavedView[] {
+  return views.filter((v) => v.id !== id)
+}
+
+export function createDuplicateSavedViewName(
+  views: ReadonlyArray<{ id: string; name: string }>,
+  sourceName: string
+): string {
+  const trimmed = sourceName.trim() || 'View'
+  const match = trimmed.match(/^(.*?)\s+\((\d{1,3})\)$/)
+  const base = match && match[1].trim() ? match[1].trim() : trimmed
+  let num = match ? Math.max(1, Number(match[2]) + 1) : 1
+  let candidate = `${base} (${num})`
+  while (hasDuplicateSavedViewName(views, candidate)) {
+    num++
+    candidate = `${base} (${num})`
+  }
+  return candidate
+}
+
+function insertDuplicateAfter<T extends { id: string; name: string }>(
+  views: readonly T[],
+  id: string,
+  cloneWith: (src: T, nextName: string) => T
+): { views: T[]; duplicated: T | null } {
+  const idx = views.findIndex((v) => v.id === id)
+  if (idx < 0) return { views: [...views], duplicated: null }
+  const src = views[idx]
+  const nextName = createDuplicateSavedViewName(views, src.name)
+  const duplicated = cloneWith(src, nextName)
+  const next = [...views]
+  next.splice(idx + 1, 0, duplicated)
+  return { views: next, duplicated }
+}
+
+export function duplicateSavedView(
+  views: readonly SavedView[],
+  id: string
+): { views: SavedView[]; duplicated: SavedView | null } {
+  return insertDuplicateAfter(views, id, (src, nextName) => ({
+    ...src,
+    id: createSavedViewId(views),
+    name: nextName,
+    viewMode: normalizeTaskViewMode(src.viewMode),
+    filter: cloneFilterState(src.filter),
+    manualOrder: sanitizeManualOrder(src.manualOrder),
+  }))
+}
+
+function rewriteStatusFilterList(
+  statuses: readonly string[],
+  renamedMap: ReadonlyMap<string, string>,
+  deletedLower: ReadonlySet<string>
+): { updated: string[]; changed: boolean } {
+  if (!statuses || statuses.length === 0) {
+    return { updated: [], changed: false }
+  }
+  const updated: string[] = []
+  const seen = new Set<string>()
+  let changed = false
+
+  for (const rawStatus of statuses) {
+    const lower = rawStatus.trim().toLowerCase()
+    if (!lower) {
+      changed = true
+      continue
+    }
+    if (deletedLower.has(lower)) {
+      changed = true
+      continue
+    }
+    const renamed = renamedMap.get(lower)
+    const finalName = renamed ?? rawStatus
+    if (renamed && renamed !== rawStatus) {
+      changed = true
+    }
+    const finalLower = finalName.trim().toLowerCase()
+    if (seen.has(finalLower)) {
+      changed = true
+      continue
+    }
+    seen.add(finalLower)
+    updated.push(finalName)
+  }
+
+  return { updated, changed }
+}
+
+export function rewriteSavedViewsForStatusChanges(
+  views: readonly SavedView[],
+  renamedMap: ReadonlyMap<string, string>,
+  deletedLower: ReadonlySet<string>
+): { views: SavedView[]; changed: boolean } {
+  if (renamedMap.size === 0 && deletedLower.size === 0) {
+    return { views: [...views], changed: false }
+  }
+
+  let changed = false
+  const nextViews = views.map((view) => {
+    const { updated, changed: viewChanged } = rewriteStatusFilterList(
+      view.filter.statuses,
+      renamedMap,
+      deletedLower
+    )
+    if (!viewChanged) return view
+    changed = true
+    return {
+      ...view,
+      filter: {
+        ...view.filter,
+        statuses: updated,
+      },
+    }
+  })
+
+  return { views: nextViews, changed }
+}
+
+// =============================================================================
+// Notion-Style Saved Views Overflow & Fixed-Length Label Truncation
+// =============================================================================
+
+export const MAX_SAVED_VIEW_LABEL_CHARS = 20
+export const MAX_TABLE_BADGE_CHARS = 20
+
+/**
+ * Truncates long saved view names at a fixed character length so short names
+ * (<= maxChars) are never truncated and long names always stay compact.
+ */
+export function formatSavedViewTabLabel(
+  name: string,
+  maxChars = MAX_SAVED_VIEW_LABEL_CHARS
+): string {
+  const trimmed = name.trim()
+  if (trimmed.length <= maxChars) return trimmed
+  if (maxChars <= 1) return '…'
+  return `${trimmed.slice(0, maxChars - 1).trimEnd()}…`
+}
+
+/**
+ * Truncates table column badge labels (such as project names and status names)
+ * to at most `maxChars` characters, ending with `...`, so fixed-width columns
+ * never wrap or overflow.
+ */
+export function formatTableBadgeLabel(
+  label: string,
+  maxChars = MAX_TABLE_BADGE_CHARS
+): string {
+  const trimmed = label.trim()
+  if (trimmed.length <= maxChars) return trimmed
+  if (maxChars <= 3) return '...'.slice(0, Math.max(0, maxChars))
+  return `${trimmed.slice(0, maxChars - 3).trimEnd()}...`
+}
+
+export interface SavedViewsOverflowInput {
+  viewIds: readonly string[]
+  naturalWidths: readonly number[]
+  availableWidth: number
+  inlineSaveWidth: number
+  compactSaveWidth: number
+  moreButtonWidth: number
+  gap: number
+  activeViewId: string | null
+  minVisible?: number
+}
+
+export interface SavedViewsOverflowResult {
+  visibleIndices: number[]
+  hiddenCount: number
+  isOverflowing: boolean
+  useCompactSave: boolean
+}
+
+/**
+ * Computes which saved view tabs fit at their full (non-shrunk) widths,
+ * collapsing excess views into the "N more..." menu and promoting an active
+ * overflowed view to the last visible tab slot.
+ */
+export function computeSavedViewsOverflowLayout(
+  input: SavedViewsOverflowInput
+): SavedViewsOverflowResult {
+  const k = input.viewIds.length
+  if (k === 0) {
+    return {
+      visibleIndices: [],
+      hiddenCount: 0,
+      isOverflowing: false,
+      useCompactSave: false,
+    }
+  }
+
+  if (input.availableWidth <= 0) {
+    return {
+      visibleIndices: input.viewIds.map((_, i) => i),
+      hiddenCount: 0,
+      isOverflowing: false,
+      useCompactSave: false,
+    }
+  }
+
+  const minVis = Math.max(1, Math.min(input.minVisible ?? 1, k))
+  const gap = Math.max(0, input.gap)
+  const nat = input.viewIds.map((_, i) => {
+    const w = input.naturalWidths[i]
+    return Number.isFinite(w) && w > 0 ? w : 0
+  })
+
+  const allIndices = input.viewIds.map((_, i) => i)
+  const sumAll = allIndices.reduce((acc, i) => acc + nat[i], 0)
+  const budgetAllFull = input.availableWidth - input.inlineSaveWidth - k * gap
+  const budgetAllCompact = input.availableWidth - input.compactSaveWidth - k * gap
+
+  if (sumAll <= budgetAllFull) {
+    return {
+      visibleIndices: allIndices,
+      hiddenCount: 0,
+      isOverflowing: false,
+      useCompactSave: false,
+    }
+  }
+
+  if (sumAll <= budgetAllCompact) {
+    return {
+      visibleIndices: allIndices,
+      hiddenCount: 0,
+      isOverflowing: false,
+      useCompactSave: true,
+    }
+  }
+
+  if (k <= minVis) {
+    return {
+      visibleIndices: allIndices,
+      hiddenCount: 0,
+      isOverflowing: false,
+      useCompactSave: true,
+    }
+  }
+
+  const activeIndex = input.activeViewId ? input.viewIds.indexOf(input.activeViewId) : -1
+  const buildCandidate = (n: number): number[] =>
+    activeIndex >= n
+      ? [...Array.from({ length: n - 1 }, (_, i) => i), activeIndex]
+      : Array.from({ length: n }, (_, i) => i)
+
+  let chosenN = minVis
+  for (let n = k - 1; n >= minVis; n--) {
+    const candidate = buildCandidate(n)
+    const tabsBudget =
+      input.availableWidth - input.moreButtonWidth - input.compactSaveWidth - (n + 1) * gap
+    const sumNat = candidate.reduce((acc, idx) => acc + nat[idx], 0)
+    if (sumNat <= tabsBudget) {
+      chosenN = n
+      break
+    }
+  }
+
+  const visibleIndices = buildCandidate(chosenN)
+  return {
+    visibleIndices,
+    hiddenCount: k - chosenN,
+    isOverflowing: true,
+    useCompactSave: true,
+  }
+}
+
+// =============================================================================
+// Project Saved Views Pure Helpers
+// =============================================================================
+
+const PROJECT_SORT_BY_MAP: Record<string, ProjectSortBy> = {
+  default: 'default',
+  none: 'default',
+  id: 'id',
+  status: 'status',
+  priority: 'priority',
+  targetdate: 'targetDate',
+  startdate: 'startDate',
+  created: 'created',
+  edited: 'edited',
+  name: 'name',
+}
+
+export function normalizeProjectSortBy(raw: unknown): ProjectSortBy {
+  if (typeof raw !== 'string') return 'default'
+  return PROJECT_SORT_BY_MAP[raw.trim().toLowerCase()] ?? 'default'
+}
+
+export function normalizeProjectViewMode(raw: unknown): ProjectViewMode {
+  if (raw === 'grid') return 'grid'
+  if (raw === 'list') return 'list'
+  return 'table'
+}
+
+function sanitizeProjectFilterState(raw: unknown): ProjectFilterState {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const statusGroups = sanitizeStringList(src.statusGroups).filter((g): g is StatusGroupId =>
+    VALID_STATUS_GROUPS.has(g as StatusGroupId)
+  )
+  const priorities = sanitizeStringList(src.priorities).filter((p): p is Priority | 'None' =>
+    VALID_PRIORITIES.has(p as Priority | 'None')
+  )
+  const targetDueStates = sanitizeStringList(src.targetDueStates).filter((d): d is DueFilter =>
+    VALID_DUE_FILTERS.has(d as DueFilter)
+  )
+
+  return {
+    search: typeof src.search === 'string' ? src.search : '',
+    sortBy: normalizeProjectSortBy(src.sortBy),
+    sortDir: normalizeSortDirection(src.sortDir),
+    statuses: sanitizeStringList(src.statuses),
+    statusGroups,
+    priorities,
+    labels: sanitizeStringList(src.labels),
+    targetDueStates,
+  }
+}
+
+export function cloneProjectFilterState(filter: ProjectFilterState): ProjectFilterState {
+  return {
+    search: filter.search,
+    sortBy: normalizeProjectSortBy(filter.sortBy),
+    sortDir: normalizeSortDirection(filter.sortDir),
+    statuses: [...filter.statuses],
+    statusGroups: [...filter.statusGroups],
+    priorities: [...filter.priorities],
+    labels: [...filter.labels],
+    targetDueStates: [...filter.targetDueStates],
+  }
+}
+
+export interface ProjectViewStateSnapshot {
+  preset: StatusGroupTab
+  viewMode: ProjectViewMode
+  filter: ProjectFilterState
+}
+
+export function hasDuplicateProjectSavedViewName(
+  views: readonly ProjectSavedView[],
+  candidateName: string,
+  excludeId?: string
+): boolean {
+  return hasDuplicateSavedViewName(views, candidateName, excludeId)
+}
+
+export function createProjectSavedViewId(existingViews: readonly ProjectSavedView[]): string {
+  const existingIds = new Set(existingViews.map((v) => v.id))
+  const stamp = Date.now().toString(36)
+  let seq = existingViews.length + 1
+  let candidate = `pview-${stamp}-${seq}`
+  while (existingIds.has(candidate)) {
+    seq++
+    candidate = `pview-${stamp}-${seq}`
+  }
+  return candidate
+}
+
+export function createProjectSavedViewFromState(
+  name: string,
+  snapshot: ProjectViewStateSnapshot,
+  existingViews: readonly ProjectSavedView[],
+  id?: string
+): ProjectSavedView {
+  return {
+    id: id && id.trim() ? id.trim() : createProjectSavedViewId(existingViews),
+    name: name.trim(),
+    preset: normalizeViewPreset(snapshot.preset),
+    viewMode: normalizeProjectViewMode(snapshot.viewMode),
+    filter: cloneProjectFilterState(snapshot.filter),
+  }
+}
+
+export function applyProjectSavedViewToState(view: ProjectSavedView): ProjectViewStateSnapshot {
+  return {
+    preset: normalizeViewPreset(view.preset),
+    viewMode: normalizeProjectViewMode(view.viewMode),
+    filter: cloneProjectFilterState(view.filter),
+  }
+}
+
+export function isProjectSavedViewModified(
+  view: ProjectSavedView,
+  current: ProjectViewStateSnapshot
+): boolean {
+  if (normalizeViewPreset(view.preset) !== normalizeViewPreset(current.preset)) return true
+  if (normalizeProjectViewMode(view.viewMode) !== normalizeProjectViewMode(current.viewMode)) return true
+  if (view.filter.search.trim() !== current.filter.search.trim()) return true
+  const viewSortBy = normalizeProjectSortBy(view.filter.sortBy)
+  const curSortBy = normalizeProjectSortBy(current.filter.sortBy)
+  if (viewSortBy !== curSortBy) return true
+  if (
+    viewSortBy !== 'default' &&
+    normalizeSortDirection(view.filter.sortDir) !== normalizeSortDirection(current.filter.sortDir)
+  ) {
+    return true
+  }
+  if (!sameStringSet(view.filter.statuses, current.filter.statuses, true)) return true
+  if (!sameStringSet(view.filter.statusGroups, current.filter.statusGroups, true)) return true
+  if (!sameStringSet(view.filter.priorities, current.filter.priorities, false)) return true
+  if (!sameStringSet(view.filter.labels, current.filter.labels, true)) return true
+  if (!sameStringSet(view.filter.targetDueStates, current.filter.targetDueStates, false)) return true
+  return false
+}
+
+export function sanitizeProjectSavedViews(raw: unknown): ProjectSavedView[] {
+  let parsed: unknown = raw
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!trimmed) return []
+    try {
+      parsed = JSON.parse(trimmed)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(parsed)) return []
+
+  const out: ProjectSavedView[] = []
+  const seenNames = new Set<string>()
+  const seenIds = new Set<string>()
+
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const name = typeof rec.name === 'string' ? rec.name.trim() : ''
+    if (!name) continue
+
+    const nameKey = name.toLowerCase()
+    if (seenNames.has(nameKey)) continue
+
+    let id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    if (!id || seenIds.has(id)) {
+      id = createProjectSavedViewId(out)
+    }
+
+    seenNames.add(nameKey)
+    seenIds.add(id)
+    out.push({
+      id,
+      name,
+      preset: normalizeViewPreset(rec.preset),
+      viewMode: normalizeProjectViewMode(rec.viewMode),
+      filter: sanitizeProjectFilterState(rec.filter),
+    })
+  }
+
+  return out
+}
+
+export function upsertProjectSavedView(
+  views: readonly ProjectSavedView[],
+  next: ProjectSavedView
+): ProjectSavedView[] {
+  const idx = views.findIndex((v) => v.id === next.id)
+  const cloned: ProjectSavedView = {
+    ...next,
+    filter: cloneProjectFilterState(next.filter),
+  }
+  if (idx >= 0) {
+    const copy = [...views]
+    copy[idx] = cloned
+    return copy
+  }
+  return [...views, cloned]
+}
+
+export function renameProjectSavedView(
+  views: readonly ProjectSavedView[],
+  id: string,
+  nextName: string
+): ProjectSavedView[] {
+  const trimmed = nextName.trim()
+  if (!trimmed) return [...views]
+  return views.map((v) => (v.id === id ? { ...v, name: trimmed } : v))
+}
+
+export function deleteProjectSavedView(
+  views: readonly ProjectSavedView[],
+  id: string
+): ProjectSavedView[] {
+  return views.filter((v) => v.id !== id)
+}
+
+export function duplicateProjectSavedView(
+  views: readonly ProjectSavedView[],
+  id: string
+): { views: ProjectSavedView[]; duplicated: ProjectSavedView | null } {
+  return insertDuplicateAfter(views, id, (src, nextName) => ({
+    ...src,
+    id: createProjectSavedViewId(views),
+    name: nextName,
+    filter: cloneProjectFilterState(src.filter),
+  }))
+}
+
+export function rewriteProjectSavedViewsForStatusChanges(
+  views: readonly ProjectSavedView[],
+  renamedMap: ReadonlyMap<string, string>,
+  deletedLower: ReadonlySet<string>
+): { views: ProjectSavedView[]; changed: boolean } {
+  if (renamedMap.size === 0 && deletedLower.size === 0) {
+    return { views: [...views], changed: false }
+  }
+
+  let changed = false
+  const nextViews = views.map((view) => {
+    const { updated, changed: viewChanged } = rewriteStatusFilterList(
+      view.filter.statuses,
+      renamedMap,
+      deletedLower
+    )
+    if (!viewChanged) return view
+    changed = true
+    return {
+      ...view,
+      filter: {
+        ...view.filter,
+        statuses: updated,
+      },
+    }
+  })
+
+  return { views: nextViews, changed }
+}
+
+// =============================================================================
+// Persisted Hub View State (Tasks & Projects across sessions)
+// =============================================================================
+
+export function cloneHubViewState(state: HubViewState): HubViewState {
+  return {
+    activePane: state.activePane === 'projects' ? 'projects' : 'tasks',
+    tasks: {
+      preset: normalizeViewPreset(state.tasks.preset),
+      activeViewId:
+        typeof state.tasks.activeViewId === 'string' && state.tasks.activeViewId.trim()
+          ? state.tasks.activeViewId.trim()
+          : null,
+      viewMode: normalizeTaskViewMode(state.tasks.viewMode),
+      showSubtasks: state.tasks.showSubtasks !== false,
+      filter: cloneFilterState(state.tasks.filter),
+    },
+    projects: {
+      preset: normalizeViewPreset(state.projects.preset),
+      activeViewId:
+        typeof state.projects.activeViewId === 'string' && state.projects.activeViewId.trim()
+          ? state.projects.activeViewId.trim()
+          : null,
+      viewMode: normalizeProjectViewMode(state.projects.viewMode),
+      filter: cloneProjectFilterState(state.projects.filter),
+    },
+  }
+}
+
+export function sanitizeHubViewState(
+  raw: unknown,
+  defaultGroupBy: HubGroupBy
+): HubViewState | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined
+  }
+  const src = raw as Record<string, unknown>
+  const tasksSrc =
+    src.tasks && typeof src.tasks === 'object' && !Array.isArray(src.tasks)
+      ? (src.tasks as Record<string, unknown>)
+      : {}
+  const projectsSrc =
+    src.projects && typeof src.projects === 'object' && !Array.isArray(src.projects)
+      ? (src.projects as Record<string, unknown>)
+      : {}
+
+  const activeTaskViewId =
+    typeof tasksSrc.activeViewId === 'string' && tasksSrc.activeViewId.trim()
+      ? tasksSrc.activeViewId.trim()
+      : null
+  const activeProjectViewId =
+    typeof projectsSrc.activeViewId === 'string' && projectsSrc.activeViewId.trim()
+      ? projectsSrc.activeViewId.trim()
+      : null
+
+  return {
+    activePane: src.activePane === 'projects' ? 'projects' : 'tasks',
+    tasks: {
+      preset: normalizeViewPreset(tasksSrc.preset),
+      activeViewId: activeTaskViewId,
+      viewMode: normalizeTaskViewMode(tasksSrc.viewMode),
+      showSubtasks: tasksSrc.showSubtasks !== false,
+      filter: sanitizeFilterState(tasksSrc.filter, defaultGroupBy),
+    },
+    projects: {
+      preset: normalizeViewPreset(projectsSrc.preset),
+      activeViewId: activeProjectViewId,
+      viewMode: normalizeProjectViewMode(projectsSrc.viewMode),
+      filter: sanitizeProjectFilterState(projectsSrc.filter),
+    },
+  }
+}

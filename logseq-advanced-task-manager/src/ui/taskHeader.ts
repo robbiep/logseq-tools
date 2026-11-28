@@ -1,0 +1,570 @@
+import {
+  formatShortDateDisplay,
+  formatShortTimestampDisplay,
+  isDateOverdue,
+} from '../model/dates'
+import { DEFAULT_VIEW_SORT, sanitizeViewSortsMap, taskViewSortKey } from '../model/graphState'
+import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
+import { formatRenameNotification, sanitizeTitleForPageName, toWikiLink } from '../model/naming'
+import { sortTasks } from '../model/query'
+import type { TaskRecord } from '../model/types'
+import {
+  getLabelColor,
+  isStatusClosed,
+  PRIORITY_COLORS,
+  resolveStatusDefinition,
+} from '../model/workflows'
+import type { UiContext } from './context'
+import { openDatePicker } from './datePicker'
+import { clearGroupedListResources, renderGroupedList } from './groupedList'
+import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { PageAutocompleteController } from './pageAutocomplete'
+import {
+  createProjectInline,
+  openLabelsPicker,
+  openPriorityPicker,
+  openProjectPicker,
+} from './pickers'
+import { stopEvents, toAnchorRect } from './popoverPosition'
+import { appendRichTitle } from './richTitle'
+import { handleTaskListReorder, persistGraphStatePatch } from './sortUi'
+import { openStatusPopover } from './statusPopover'
+
+export interface TaskViewState {
+  subtasksCollapsed: boolean
+  expandedSubtasks: Set<string>
+  selectedTasks?: Set<string>
+  selectionAnchor?: { current: string | null }
+}
+
+const taskHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
+
+function clearTaskHeaderControllers(container: HTMLElement): void {
+  const existing = taskHeaderControllers.get(container)
+  if (existing) {
+    for (const ctrl of existing) ctrl.destroy()
+    taskHeaderControllers.delete(container)
+  }
+}
+
+export function renderTaskHeader(
+  container: HTMLElement,
+  ctx: UiContext,
+  task: TaskRecord,
+  uiState: TaskViewState
+): void {
+  const { doc, store, mutations } = ctx
+  const settings = store.settings
+  const statusDef = resolveStatusDefinition('task', task.status, settings)
+
+  clearTaskHeaderControllers(container)
+  container
+    .querySelectorAll('[data-latm-grouped-list="true"]')
+    .forEach((el) => clearGroupedListResources(el as HTMLElement))
+  const activeControllers: PageAutocompleteController[] = []
+  taskHeaderControllers.set(container, activeControllers)
+  container.textContent = ''
+
+  const card = doc.createElement('div')
+  card.className = 'latm-entity-header forbid-edit'
+
+  // 1. Breadcrumb / Identity Row
+  const identityRow = doc.createElement('div')
+  identityRow.className = 'latm-identity-row'
+
+  const tasksCrumb = doc.createElement('button')
+  tasksCrumb.type = 'button'
+  tasksCrumb.className = 'latm-breadcrumb-btn forbid-edit'
+  tasksCrumb.textContent = 'Tasks'
+  tasksCrumb.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    ctx.openPage('Tasks', e.shiftKey)
+  })
+  identityRow.appendChild(tasksCrumb)
+
+  if (task.project) {
+    const sep = doc.createElement('span')
+    sep.className = 'latm-breadcrumb-sep'
+    sep.textContent = '/'
+    const proj = store.getProject(task.project)
+    const projCrumb = doc.createElement('button')
+    projCrumb.type = 'button'
+    projCrumb.className = 'latm-breadcrumb-btn forbid-edit'
+    projCrumb.appendChild(createUiIcon(doc, 'project', 12))
+    const pTxt = doc.createElement('span')
+    pTxt.textContent = proj ? `${proj.ticketId} ${proj.title}` : task.project
+    projCrumb.appendChild(pTxt)
+    projCrumb.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      ctx.openPage(proj ? proj.originalName : task.project!, e.shiftKey)
+    })
+    identityRow.append(sep, projCrumb)
+  }
+
+  if (task.parentTask) {
+    const sep = doc.createElement('span')
+    sep.className = 'latm-breadcrumb-sep'
+    sep.textContent = '/'
+    const parent = store.getTask(task.parentTask)
+    const parentCrumb = doc.createElement('button')
+    parentCrumb.type = 'button'
+    parentCrumb.className = 'latm-breadcrumb-btn forbid-edit'
+    parentCrumb.appendChild(createUiIcon(doc, 'subtask', 12))
+    const ptTxt = doc.createElement('span')
+    ptTxt.textContent = parent ? `${parent.ticketId} ${parent.title}` : task.parentTask
+    parentCrumb.appendChild(ptTxt)
+    parentCrumb.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      ctx.openPage(parent ? parent.originalName : task.parentTask!, e.shiftKey)
+    })
+    identityRow.append(sep, parentCrumb)
+  }
+
+  const ticketChip = doc.createElement('button')
+  ticketChip.type = 'button'
+  ticketChip.className = 'latm-ticket-chip forbid-edit'
+  ticketChip.title = 'Click to copy Markdown link'
+  ticketChip.textContent = task.ticketId
+  ticketChip.appendChild(createUiIcon(doc, 'copy', 11))
+  ticketChip.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    void ctx.copyToClipboard(toWikiLink(task.originalName))
+  })
+
+  const spacer = doc.createElement('div')
+  spacer.className = 'latm-identity-spacer'
+
+  const deleteBtn = doc.createElement('button')
+  deleteBtn.type = 'button'
+  deleteBtn.className = 'latm-icon-btn latm-icon-btn-danger forbid-edit'
+  deleteBtn.title = 'Delete Task'
+  deleteBtn.setAttribute('aria-label', 'Delete Task')
+  deleteBtn.appendChild(createUiIcon(doc, 'trash', 15))
+  deleteBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    ctx.openConfirmDeleteTask(task)
+  })
+
+  identityRow.append(ticketChip, spacer, deleteBtn)
+  card.appendChild(identityRow)
+
+  // 2. Editable Title Row
+  const titleRow = doc.createElement('div')
+  titleRow.className = 'latm-title-row'
+
+  const renderTitleDisplay = () => {
+    titleRow.textContent = ''
+    const h1 = doc.createElement('h1')
+    h1.className = 'latm-entity-title forbid-edit'
+    if (task.title) {
+      appendRichTitle(doc, h1, task.title, ctx.openPage)
+    } else {
+      h1.textContent = '(Untitled Task)'
+    }
+    h1.title = 'Click to rename task'
+    h1.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest?.('.latm-title-page-link')) return
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    h1.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest?.('.latm-title-page-link')) return
+      e.preventDefault()
+      e.stopPropagation()
+      startTitleEdit()
+    })
+    titleRow.appendChild(h1)
+  }
+
+  const startTitleEdit = () => {
+    titleRow.textContent = ''
+    const input = doc.createElement('input')
+    input.type = 'text'
+    input.className = 'latm-entity-title-input forbid-edit'
+    input.value = task.title
+    stopEvents(input, ['mousedown', 'mouseup', 'click'])
+
+    const titleAc = ctx.searchPages
+      ? new PageAutocompleteController({
+        doc,
+        input,
+        searchPages: ctx.searchPages,
+      })
+      : null
+    if (titleAc) activeControllers.push(titleAc)
+
+    let finished = false
+    const commit = async () => {
+      if (finished) return
+      finished = true
+      titleAc?.destroy()
+      const { sanitized } = sanitizeTitleForPageName(input.value)
+      if (!sanitized) {
+        ctx.showToast('Title cannot be empty.', 'warning')
+        renderTitleDisplay()
+        return
+      }
+      if (sanitized === task.title) {
+        renderTitleDisplay()
+        return
+      }
+      try {
+        const res = await mutations.renameEntity(task.originalName, input.value)
+        if (res.renamed) {
+          ctx.showToast(formatRenameNotification(task.ticketId, task.title, sanitized), 'success')
+          ctx.openPage(res.newPageName, false)
+        }
+      } catch (err) {
+        ctx.showToast((err as Error).message, 'error')
+        renderTitleDisplay()
+      }
+    }
+
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (titleAc?.handleKeyDown(e)) return
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        void commit()
+      } else if (e.key === 'Escape') {
+        e.preventDefault()
+        finished = true
+        titleAc?.destroy()
+        renderTitleDisplay()
+      }
+    })
+    input.addEventListener('blur', () => {
+      void commit()
+    })
+
+    titleRow.appendChild(input)
+    input.focus()
+    input.select()
+  }
+
+  renderTitleDisplay()
+  card.appendChild(titleRow)
+
+  // 3. Interactive Metadata Bar
+  const metaBar = doc.createElement('div')
+  metaBar.className = 'latm-meta-bar'
+
+  // Status
+  const statusPill = doc.createElement('button')
+  statusPill.type = 'button'
+  statusPill.className = 'latm-meta-pill forbid-edit'
+  statusPill.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
+  const stLbl = doc.createElement('span')
+  stLbl.textContent = statusDef.name
+  statusPill.appendChild(stLbl)
+  statusPill.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openStatusPopover(doc, toAnchorRect(statusPill), {
+      entityType: 'task',
+      statuses: settings.taskStatuses,
+      statusGroups: settings.taskStatusGroups,
+      currentStatus: task.status,
+      onSelect: (nextStatus) => {
+        void mutations.updateTaskFields(task.originalName, { status: nextStatus })
+      },
+    })
+  })
+  metaBar.appendChild(statusPill)
+
+  // Project
+  const currentProj = task.project ? store.getProject(task.project) : null
+  const projPill = doc.createElement('button')
+  projPill.type = 'button'
+  projPill.className = `latm-meta-pill ${currentProj ? '' : 'latm-meta-pill-muted'} forbid-edit`
+  projPill.appendChild(createUiIcon(doc, 'project', 13))
+  const projLbl = doc.createElement('span')
+  projLbl.textContent = currentProj ? `${currentProj.ticketId} ${currentProj.title}` : 'No Project'
+  projPill.appendChild(projLbl)
+  projPill.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openProjectPicker(doc, toAnchorRect(projPill), {
+      projects: store.getAllProjects(),
+      currentProject: task.project,
+      settings,
+      onSelect: (projName) => {
+        void mutations.updateTaskFields(task.originalName, { project: projName })
+      },
+      onCreateNewProject: (title) => {
+        void createProjectInline(ctx, title).then((created) => {
+          if (created) {
+            void mutations.updateTaskFields(task.originalName, { project: created.originalName })
+          }
+        })
+      },
+    })
+  })
+  metaBar.appendChild(projPill)
+
+  // Priority
+  const prioPill = doc.createElement('button')
+  prioPill.type = 'button'
+  prioPill.className = `latm-meta-pill ${task.priority ? '' : 'latm-meta-pill-muted'} forbid-edit`
+  prioPill.appendChild(createPriorityIcon(doc, task.priority, 13))
+  const prioLbl = doc.createElement('span')
+  prioLbl.textContent = task.priority ?? 'Priority'
+  if (task.priority) prioLbl.style.color = PRIORITY_COLORS[task.priority]
+  prioPill.appendChild(prioLbl)
+  prioPill.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openPriorityPicker(doc, toAnchorRect(prioPill), task.priority, (prio) => {
+      void mutations.updateTaskFields(task.originalName, { priority: prio })
+    })
+  })
+  metaBar.appendChild(prioPill)
+
+  // Scheduled
+  const schedPill = doc.createElement('button')
+  schedPill.type = 'button'
+  schedPill.className = `latm-meta-pill ${task.scheduled ? '' : 'latm-meta-pill-muted'} forbid-edit`
+  schedPill.appendChild(createUiIcon(doc, 'calendar', 13))
+  const schedLbl = doc.createElement('span')
+  schedLbl.textContent = task.scheduled
+    ? `Scheduled: ${formatShortDateDisplay(task.scheduled)}`
+    : 'Scheduled'
+  schedPill.appendChild(schedLbl)
+  schedPill.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openDatePicker(doc, toAnchorRect(schedPill), {
+      currentRaw: task.scheduled,
+      dateFormat: store.dateFormat,
+      startOfWeek: store.startOfWeek,
+      onSelect: (formatted) => {
+        void mutations.updateTaskFields(task.originalName, { scheduled: formatted })
+      },
+      onClear: () => {
+        void mutations.updateTaskFields(task.originalName, { scheduled: null })
+      },
+    })
+  })
+  metaBar.appendChild(schedPill)
+
+  // Due
+  const dueOverdue = isDateOverdue(task.due, isStatusClosed('task', statusDef, settings))
+  const duePill = doc.createElement('button')
+  duePill.type = 'button'
+  duePill.className = `latm-meta-pill ${dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted'} forbid-edit`
+  duePill.appendChild(createUiIcon(doc, 'calendar', 13))
+  const dueLbl = doc.createElement('span')
+  dueLbl.textContent = task.due ? `Due: ${formatShortDateDisplay(task.due)}` : 'Due Date'
+  duePill.appendChild(dueLbl)
+  duePill.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openDatePicker(doc, toAnchorRect(duePill), {
+      currentRaw: task.due,
+      dateFormat: store.dateFormat,
+      startOfWeek: store.startOfWeek,
+      onSelect: (formatted) => {
+        void mutations.updateTaskFields(task.originalName, { due: formatted })
+      },
+      onClear: () => {
+        void mutations.updateTaskFields(task.originalName, { due: null })
+      },
+    })
+  })
+  metaBar.appendChild(duePill)
+
+  // Labels
+  const labelsWrap = doc.createElement('div')
+  labelsWrap.className = 'latm-labels-wrap'
+  for (const label of task.labels) {
+    const color = getLabelColor(label, settings.labelColors)
+    const chip = doc.createElement('button')
+    chip.type = 'button'
+    chip.className = 'latm-label-chip forbid-edit'
+    chip.style.backgroundColor = `${color}20`
+    chip.style.color = color
+    chip.textContent = label
+    chip.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openLabelsPicker(doc, toAnchorRect(chip), {
+        selectedLabels: task.labels,
+        availableLabels: Array.from(store.allLabels),
+        labelColors: settings.labelColors,
+        onChange: (next) => void mutations.updateTaskFields(task.originalName, { labels: next }),
+      })
+    })
+    labelsWrap.appendChild(chip)
+  }
+
+  const addLabelBtn = doc.createElement('button')
+  addLabelBtn.type = 'button'
+  addLabelBtn.className = 'latm-meta-pill latm-meta-pill-muted forbid-edit'
+  addLabelBtn.appendChild(createUiIcon(doc, 'tag', 12))
+  const lblTxt = doc.createElement('span')
+  lblTxt.textContent = task.labels.length > 0 ? '+' : 'Labels'
+  addLabelBtn.appendChild(lblTxt)
+  addLabelBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openLabelsPicker(doc, toAnchorRect(addLabelBtn), {
+      selectedLabels: task.labels,
+      availableLabels: Array.from(store.allLabels),
+      labelColors: settings.labelColors,
+      onChange: (next) => void mutations.updateTaskFields(task.originalName, { labels: next }),
+    })
+  })
+  labelsWrap.appendChild(addLabelBtn)
+  metaBar.appendChild(labelsWrap)
+
+  card.appendChild(metaBar)
+
+  if (task.createdAt || task.editedAt) {
+    const tsRow = doc.createElement('div')
+    tsRow.className = 'latm-timestamps-row'
+    if (task.createdAt) {
+      const createdEl = doc.createElement('span')
+      createdEl.className = 'latm-timestamp-item latm-tabular-nums'
+      createdEl.setAttribute('data-latm-timestamp', 'created')
+      createdEl.title = `Created: ${task.createdAt}`
+      createdEl.textContent = `Created: ${formatShortTimestampDisplay(task.createdAt)}`
+      tsRow.appendChild(createdEl)
+    }
+    if (task.editedAt) {
+      const editedEl = doc.createElement('span')
+      editedEl.className = 'latm-timestamp-item latm-tabular-nums'
+      editedEl.setAttribute('data-latm-timestamp', 'edited')
+      editedEl.title = `Edited: ${task.editedAt}`
+      editedEl.textContent = `Edited: ${formatShortTimestampDisplay(task.editedAt)}`
+      tsRow.appendChild(editedEl)
+    }
+    card.appendChild(tsRow)
+  }
+
+  // 4. Subtasks Section (shared Grouped List subsection for this task)
+  const allTasks = store.getAllTasks()
+  const prog = getSubtaskProgress(task.lowerName, allTasks, settings)
+
+  const subCard = doc.createElement('div')
+  subCard.className = 'latm-subtasks-card'
+
+  const subHeader = doc.createElement('div')
+  subHeader.className = 'latm-subtasks-header'
+  subHeader.appendChild(
+    createUiIcon(doc, uiState.subtasksCollapsed ? 'chevronRight' : 'chevronDown', 13)
+  )
+  const subTitle = doc.createElement('span')
+  subTitle.textContent = 'Subtasks'
+  subHeader.appendChild(subTitle)
+
+  if (prog.allCount > 0) {
+    const pill = doc.createElement('span')
+    pill.className = 'latm-progress-pill'
+    pill.textContent = `${prog.completed}/${prog.total} done`
+    subHeader.appendChild(pill)
+  }
+
+  subHeader.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    uiState.subtasksCollapsed = !uiState.subtasksCollapsed
+    renderTaskHeader(container, ctx, task, uiState)
+  })
+  subCard.appendChild(subHeader)
+
+  if (!uiState.subtasksCollapsed) {
+    if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
+    if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
+
+    const listShell = doc.createElement('div')
+    listShell.className = 'latm-subtasks-list-shell'
+    const listWrap = doc.createElement('div')
+    listShell.appendChild(listWrap)
+
+    const sortKey = taskViewSortKey(task.ticketId)
+    let manualOrder = [...(settings.viewSorts?.[sortKey] ?? DEFAULT_VIEW_SORT).manualOrder]
+
+    const persistTaskSubtaskOrder = (nextOrder: string[]) => {
+      manualOrder = [...nextOrder]
+      const nextMap = sanitizeViewSortsMap({
+        ...(ctx.store.settings.viewSorts ?? {}),
+        [sortKey]: {
+          sortBy: 'custom',
+          sortDir: 'asc',
+          manualOrder: nextOrder,
+        },
+      })
+      persistGraphStatePatch(ctx, { viewSorts: nextMap })
+    }
+
+    const renderSubtasksList = () => {
+      const latestTasks = store.getAllTasks()
+      const latestSettings = store.settings
+      const descendants = getDescendantTasks(task.lowerName, latestTasks)
+      const sortedDescendants = sortTasks(descendants, latestSettings, {
+        sortBy: 'custom',
+        sortDir: 'asc',
+        manualOrder,
+      })
+      const projects = store.getAllProjects()
+      const collapsedGroups = new Set<string>()
+
+      renderGroupedList(listWrap, ctx, {
+        groupBy: 'none',
+        tasks: sortedDescendants,
+        projects,
+        showCompleted: true,
+        showSubtasks: true,
+        hideGroupHeader: true,
+        hideEmptyGroupMessage: true,
+        hideProjectPillOnRows: true,
+        lockedProjectName: task.project,
+        rootParentTaskName: task.originalName,
+        quickAddPlaceholder: 'Add subtask...',
+        collapsedGroups,
+        expandedSubtasks: uiState.expandedSubtasks,
+        selectedTasks: uiState.selectedTasks,
+        selectionAnchor: uiState.selectionAnchor,
+        dismissSelectionOnOutsideClick: true,
+        selectRowsOnClickWhenSelecting: true,
+        onReorderTasks: (req) => {
+          handleTaskListReorder({
+            ctx,
+            groupBy: 'none',
+            sortBy: 'custom',
+            sortDir: 'asc',
+            manualOrder,
+            visibleTasks: sortedDescendants,
+            projects,
+            showSubtasks: true,
+            collapsedGroups,
+            expandedSubtasks: uiState.expandedSubtasks,
+            rootParentTaskName: task.originalName,
+            req,
+            selectedTasks: uiState.selectedTasks!,
+            selectionAnchor: uiState.selectionAnchor!,
+            onApplyCustomSort: (materialized) => {
+              persistTaskSubtaskOrder(materialized)
+              if (listWrap.isConnected) renderSubtasksList()
+            },
+            onUpdateManualOrder: (nextOrder) => {
+              persistTaskSubtaskOrder(nextOrder)
+              if (listWrap.isConnected) renderSubtasksList()
+            },
+          })
+        },
+      })
+    }
+
+    renderSubtasksList()
+    subCard.appendChild(listShell)
+  }
+
+  card.appendChild(subCard)
+  container.appendChild(card)
+}

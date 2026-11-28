@@ -1,0 +1,435 @@
+import { sanitizeTitleForPageName } from '../model/naming'
+import type { PluginSettings, Priority, ProjectRecord } from '../model/types'
+import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition } from '../model/workflows'
+import type { UiContext } from './context'
+import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+
+let activePickerClose: (() => void) | null = null
+
+export function hasActivePicker(): boolean {
+  return activePickerClose !== null
+}
+
+export function closeActivePicker(): void {
+  if (activePickerClose) {
+    activePickerClose()
+    activePickerClose = null
+  }
+}
+
+function createBasePopover(
+  doc: Document,
+  anchor: AnchorRect,
+  ariaLabel: string,
+  extraClass = ''
+): { pop: HTMLDivElement; close: () => void; attachGlobalListeners: (onEscape?: () => void) => void } {
+  closeActivePicker()
+
+  const pop = doc.createElement('div')
+  pop.className = `latm-popover ${extraClass} forbid-edit`.trim()
+  pop.setAttribute('data-latm-mount', 'picker-popover')
+  pop.setAttribute('role', 'dialog')
+  pop.setAttribute('aria-label', ariaLabel)
+  stopEvents(pop, ['mousedown', 'mouseup', 'click'])
+
+  let closed = false
+  let cleanupListeners: (() => void) | null = null
+
+  const close = () => {
+    if (closed) return
+    closed = true
+    cleanupListeners?.()
+    pop.remove()
+    if (activePickerClose === close) activePickerClose = null
+  }
+
+  const attachGlobalListeners = (onEscape?: () => void) => {
+    const onOutside = (e: MouseEvent) => {
+      if (!pop.contains(e.target as Node)) close()
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        onEscape?.()
+        close()
+      }
+    }
+    doc.addEventListener('keydown', onKeyDown, true)
+    const timer = setTimeout(() => {
+      if (!closed) {
+        doc.addEventListener('mousedown', onOutside, true)
+      }
+    }, 0)
+    cleanupListeners = () => {
+      clearTimeout(timer)
+      doc.removeEventListener('mousedown', onOutside, true)
+      doc.removeEventListener('keydown', onKeyDown, true)
+    }
+  }
+
+  pop.style.visibility = 'hidden'
+  pop.style.left = '0px'
+  pop.style.top = '0px'
+  doc.body.appendChild(pop)
+  positionAnchoredElement(doc, pop, anchor)
+  pop.style.visibility = 'visible'
+  activePickerClose = close
+
+  return { pop, close, attachGlobalListeners }
+}
+
+export function openPriorityPicker(
+  doc: Document,
+  anchor: AnchorRect,
+  currentPriority: Priority | null,
+  onSelect: (priority: Priority | null) => void
+): () => void {
+  const { pop, close, attachGlobalListeners } = createBasePopover(
+    doc,
+    anchor,
+    'Select priority'
+  )
+
+  const header = doc.createElement('div')
+  header.className = 'latm-popover-header'
+  header.textContent = 'Priority'
+  pop.appendChild(header)
+
+  const list = doc.createElement('div')
+  list.className = 'latm-popover-list'
+  pop.appendChild(list)
+
+  const choices: Array<Priority | null> = [...PRIORITY_ORDER, null]
+  for (const prio of choices) {
+    const isCurrent = currentPriority === prio
+    const btn = doc.createElement('button')
+    btn.type = 'button'
+    btn.className = 'latm-popover-item forbid-edit'
+    if (isCurrent) btn.classList.add('latm-popover-item-selected')
+
+    btn.appendChild(createPriorityIcon(doc, prio, 13))
+    const label = doc.createElement('span')
+    label.className = 'latm-popover-item-label'
+    label.textContent = prio ?? 'No Priority'
+    btn.appendChild(label)
+
+    if (isCurrent) {
+      const ck = doc.createElement('span')
+      ck.className = 'latm-popover-item-check'
+      ck.appendChild(createUiIcon(doc, 'check', 13))
+      btn.appendChild(ck)
+    }
+
+    btn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      close()
+      onSelect(prio)
+    })
+    list.appendChild(btn)
+  }
+
+  attachGlobalListeners()
+  return close
+}
+
+export async function createProjectInline(
+  ctx: Pick<UiContext, 'mutations' | 'showToast'>,
+  title: string
+): Promise<ProjectRecord | null> {
+  const { sanitized } = sanitizeTitleForPageName(title)
+  if (!sanitized) {
+    ctx.showToast('Please enter a valid project name.', 'warning')
+    return null
+  }
+  try {
+    const res = await ctx.mutations.createProject({ title })
+    if (res.titleChanged) {
+      ctx.showToast(
+        `Created ${res.project.ticketId} (title adjusted to "${res.project.title}")`,
+        'info'
+      )
+    } else {
+      ctx.showToast(`Created ${res.project.ticketId}: ${res.project.title}`, 'success')
+    }
+    return res.project
+  } catch (err) {
+    ctx.showToast((err as Error).message, 'error')
+    return null
+  }
+}
+
+export function openProjectPicker(
+  doc: Document,
+  anchor: AnchorRect,
+  opts: {
+    projects: ProjectRecord[]
+    currentProject: string | null
+    settings: PluginSettings
+    onSelect: (projectPageName: string | null) => void
+    onCreateNewProject?: (title: string) => void
+  }
+): () => void {
+  const { pop, close, attachGlobalListeners } = createBasePopover(
+    doc,
+    anchor,
+    'Select project'
+  )
+
+  const searchWrap = doc.createElement('div')
+  searchWrap.className = 'latm-popover-search-wrap'
+  const searchInput = doc.createElement('input')
+  searchInput.type = 'text'
+  searchInput.className = 'latm-popover-search forbid-edit'
+  searchInput.placeholder = 'Search projects...'
+  stopEvents(searchInput, ['keydown', 'keyup', 'input'])
+  searchWrap.appendChild(searchInput)
+  pop.appendChild(searchWrap)
+
+  const list = doc.createElement('div')
+  list.className = 'latm-popover-list'
+  pop.appendChild(list)
+
+  const renderList = () => {
+    list.textContent = ''
+    const rawQuery = searchInput.value.trim()
+    const q = rawQuery.toLowerCase()
+
+    if (!q) {
+      const noneBtn = doc.createElement('button')
+      noneBtn.type = 'button'
+      noneBtn.className = 'latm-popover-item forbid-edit'
+      if (!opts.currentProject) noneBtn.classList.add('latm-popover-item-selected')
+      const noneLabel = doc.createElement('span')
+      noneLabel.className = 'latm-popover-item-label'
+      noneLabel.textContent = 'No Project'
+      noneBtn.appendChild(noneLabel)
+      if (!opts.currentProject) {
+        const ck = doc.createElement('span')
+        ck.className = 'latm-popover-item-check'
+        ck.appendChild(createUiIcon(doc, 'check', 13))
+        noneBtn.appendChild(ck)
+      }
+      noneBtn.addEventListener('click', () => {
+        close()
+        opts.onSelect(null)
+      })
+      list.appendChild(noneBtn)
+    }
+
+    const matched = opts.projects.filter(
+      (p) =>
+        !q ||
+        p.title.toLowerCase().includes(q) ||
+        p.ticketId.toLowerCase().includes(q)
+    )
+
+    for (const proj of matched) {
+      const isCurrent =
+        (opts.currentProject ?? '').toLowerCase() === proj.lowerName
+      const st = resolveStatusDefinition('project', proj.status, opts.settings)
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = 'latm-popover-item forbid-edit'
+      if (isCurrent) btn.classList.add('latm-popover-item-selected')
+
+      btn.appendChild(createStatusIcon(doc, st.icon, st.color, 13))
+      const label = doc.createElement('span')
+      label.className = 'latm-popover-item-label'
+      label.textContent = `[${proj.ticketId}] ${proj.title}`
+      btn.appendChild(label)
+
+      if (isCurrent) {
+        const ck = doc.createElement('span')
+        ck.className = 'latm-popover-item-check'
+        ck.appendChild(createUiIcon(doc, 'check', 13))
+        btn.appendChild(ck)
+      }
+
+      btn.addEventListener('click', () => {
+        close()
+        opts.onSelect(proj.originalName)
+      })
+      list.appendChild(btn)
+    }
+
+    const exactExists =
+      rawQuery.length > 0 &&
+      opts.projects.some(
+        (p) => p.title.toLowerCase() === q || p.ticketId.toLowerCase() === q
+      )
+    if (opts.onCreateNewProject && (!rawQuery || !exactExists)) {
+      const div = doc.createElement('div')
+      div.className = 'latm-popover-divider'
+      list.appendChild(div)
+
+      const newBtn = doc.createElement('button')
+      newBtn.type = 'button'
+      newBtn.className = 'latm-popover-item forbid-edit'
+      newBtn.dataset.latmCreateProject = 'true'
+      newBtn.appendChild(createUiIcon(doc, 'plus', 13))
+      const lbl = doc.createElement('span')
+      lbl.className = 'latm-popover-item-label'
+      lbl.textContent = rawQuery ? `Create "${rawQuery}"` : 'New Project...'
+      newBtn.appendChild(lbl)
+      newBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        const title = searchInput.value.trim()
+        if (!title) {
+          searchInput.placeholder = 'Type project name...'
+          searchInput.focus()
+          return
+        }
+        close()
+        opts.onCreateNewProject?.(title)
+      })
+      list.appendChild(newBtn)
+    }
+  }
+
+  searchInput.addEventListener('input', renderList)
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    }
+  })
+
+  renderList()
+  attachGlobalListeners()
+  setTimeout(() => searchInput.focus(), 0)
+  return close
+}
+
+export function openLabelsPicker(
+  doc: Document,
+  anchor: AnchorRect,
+  opts: {
+    selectedLabels: string[]
+    availableLabels: string[]
+    labelColors: Record<string, string>
+    onChange: (nextLabels: string[]) => void
+  }
+): () => void {
+  const { pop, close, attachGlobalListeners } = createBasePopover(
+    doc,
+    anchor,
+    'Select labels'
+  )
+
+  const selected = new Set<string>(opts.selectedLabels)
+  const known = new Set<string>([...opts.availableLabels, ...opts.selectedLabels])
+
+  const searchWrap = doc.createElement('div')
+  searchWrap.className = 'latm-popover-search-wrap'
+  const input = doc.createElement('input')
+  input.type = 'text'
+  input.className = 'latm-popover-search forbid-edit'
+  input.placeholder = 'Filter or create label...'
+  stopEvents(input, ['keydown', 'keyup', 'input'])
+  searchWrap.appendChild(input)
+  pop.appendChild(searchWrap)
+
+  const list = doc.createElement('div')
+  list.className = 'latm-popover-list'
+  pop.appendChild(list)
+
+  const commit = () => {
+    opts.onChange(Array.from(selected))
+  }
+
+  const render = () => {
+    list.textContent = ''
+    const q = input.value.trim()
+    const qLower = q.toLowerCase()
+
+    const sorted = Array.from(known).sort((a, b) => a.localeCompare(b))
+    const matching = sorted.filter((l) => !qLower || l.toLowerCase().includes(qLower))
+
+    for (const labelName of matching) {
+      const isSelected = selected.has(labelName)
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = 'latm-popover-item forbid-edit'
+      if (isSelected) btn.classList.add('latm-popover-item-selected')
+
+      const dot = doc.createElement('span')
+      dot.className = 'latm-label-dot'
+      dot.style.backgroundColor = getLabelColor(labelName, opts.labelColors)
+
+      const txt = doc.createElement('span')
+      txt.className = 'latm-popover-item-label'
+      txt.textContent = labelName
+      btn.append(dot, txt)
+
+      if (isSelected) {
+        const ck = doc.createElement('span')
+        ck.className = 'latm-popover-item-check'
+        ck.appendChild(createUiIcon(doc, 'check', 13))
+        btn.appendChild(ck)
+      }
+
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (selected.has(labelName)) {
+          selected.delete(labelName)
+        } else {
+          selected.add(labelName)
+        }
+        commit()
+        render()
+      })
+      list.appendChild(btn)
+    }
+
+    const exactExists = sorted.some((l) => l.toLowerCase() === qLower)
+    if (q && !exactExists) {
+      const createBtn = doc.createElement('button')
+      createBtn.type = 'button'
+      createBtn.className = 'latm-popover-item forbid-edit'
+      createBtn.appendChild(createUiIcon(doc, 'plus', 13))
+      const txt = doc.createElement('span')
+      txt.className = 'latm-popover-item-label'
+      txt.textContent = `Create "${q}"`
+      createBtn.appendChild(txt)
+      createBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        known.add(q)
+        selected.add(q)
+        input.value = ''
+        commit()
+        render()
+      })
+      list.appendChild(createBtn)
+    }
+  }
+
+  input.addEventListener('input', render)
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const q = input.value.trim()
+      if (q) {
+        e.preventDefault()
+        e.stopPropagation()
+        known.add(q)
+        selected.add(q)
+        input.value = ''
+        commit()
+        render()
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    }
+  })
+
+  render()
+  attachGlobalListeners()
+  setTimeout(() => input.focus(), 0)
+  return close
+}

@@ -433,4 +433,88 @@ describe('TableView column types end-to-end', () => {
       close()
     }
   })
+
+  it('deselects the selected option when clicked in "Select an option" for single-select', async () => {
+    const sampleOptions = [
+      { id: '1', label: 'Florida', color: 'blue' as const },
+      { id: '2', label: 'New York', color: 'green' as const },
+      { id: '3', label: 'Italy', color: 'orange' as const },
+    ]
+    const onChangeSelection = vi.fn()
+    const onClose = vi.fn()
+
+    openSelectPicker(
+      document,
+      { left: 10, top: 10, bottom: 30 },
+      {
+        multi: false,
+        currentRaw: 'New York',
+        options: sampleOptions,
+        onChangeSelection,
+        onUpdateOptions: vi.fn(),
+        onClose,
+      }
+    )
+
+    const pop = document.querySelector('.nt-select-popover') as HTMLElement
+    expect(pop).not.toBeNull()
+
+    const nyBtn = Array.from(pop.querySelectorAll('.nt-sp-row-btn')).find((b) =>
+      b.textContent?.includes('New York')
+    ) as HTMLButtonElement
+    expect(nyBtn).toBeDefined()
+    expect(nyBtn.querySelector('.nt-sp-check')).not.toBeNull()
+
+    nyBtn.click()
+    expect(onChangeSelection).toHaveBeenCalledWith('', sampleOptions)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('.nt-select-popover')).toBeNull()
+
+    // End-to-end with TableView select cell
+    const blocks: Record<string, string> = {
+      'uuid-sel-deselect': [
+        '| Name | Place |',
+        '| --- | --- |',
+        '| Row1 | New York |',
+        '<!-- nt-schema: {"v":1,"columns":[{"type":"text"},{"type":"select","options":[{"id":"1","label":"Florida","color":"blue"},{"id":"2","label":"New York","color":"green"}]}]} -->',
+      ].join('\n'),
+    }
+
+    document.body.appendChild(createBlockDom('uuid-sel-deselect'))
+    const updateBlock = vi.fn(async (uuid: string, content: string) => {
+      blocks[uuid] = content
+    })
+    const observer = new DomObserver(
+      document,
+      {
+        getBlock: async (uuid) => ({ uuid, content: blocks[uuid], format: 'markdown' }),
+        updateBlock,
+        editBlock: vi.fn(),
+        openPage: vi.fn(),
+      },
+      () => ({
+        autoSaveDelayMs: 0,
+        fullWidthByDefault: false,
+        monospaceRawSource: true,
+      })
+    )
+
+    await observer.scan()
+    const host = document.querySelector('.nt-host') as HTMLElement
+    const placeCell = host.querySelector('tbody tr td[data-col="1"]') as HTMLElement
+    expect(placeCell.textContent).toContain('New York')
+
+    placeCell.click()
+    const cellPop = document.querySelector('.nt-select-popover') as HTMLElement
+    const optBtn = Array.from(cellPop.querySelectorAll('.nt-sp-row-btn')).find((b) =>
+      b.textContent?.includes('New York')
+    ) as HTMLButtonElement
+    optBtn.click()
+
+    await new Promise((r) => setTimeout(r, 20))
+    expect(placeCell.querySelector('.nt-select-pill')).toBeNull()
+    expect(blocks['uuid-sel-deselect']).toContain('| Row1 |       |')
+
+    observer.destroy()
+  })
 })

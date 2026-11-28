@@ -1,0 +1,511 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EntityMutations } from '../data/mutations'
+import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
+import {
+  compareTimestampsWithNullsLast,
+  formatShortTimestampDisplay,
+  formatTimestamp,
+  parseTimestamp,
+} from '../model/dates'
+import { parseProjectProperties, parseTaskProperties } from '../model/properties'
+import { sortProjects, sortTasks } from '../model/query'
+import type { ProjectRecord, TaskRecord } from '../model/types'
+import { DEFAULT_SETTINGS } from '../model/workflows'
+import type { UiContext } from '../ui/context'
+import { renderGroupedList } from '../ui/groupedList'
+import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
+import { renderSortOptionsSection } from '../ui/sortUi'
+import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
+
+function makeTask(
+  id: number,
+  title: string,
+  extra: Partial<TaskRecord> = {}
+): TaskRecord {
+  const originalName = `Tasks/(T-${id}) ${title}`
+  return {
+    entityType: 'task',
+    uuid: `uuid-t-${id}`,
+    originalName,
+    lowerName: originalName.toLowerCase(),
+    ticketId: `T-${id}`,
+    numericId: id,
+    title,
+    status: 'TODO',
+    project: null,
+    priority: null,
+    scheduled: null,
+    due: null,
+    parentTask: null,
+    labels: [],
+    createdAt: null,
+    editedAt: null,
+    rawBlock1Content: 'status:: TODO',
+    hasPropertiesBlock: true,
+    ...extra,
+  }
+}
+
+function makeProject(
+  id: number,
+  title: string,
+  extra: Partial<ProjectRecord> = {}
+): ProjectRecord {
+  const originalName = `Projects/(P-${id}) ${title}`
+  return {
+    entityType: 'project',
+    uuid: `uuid-p-${id}`,
+    originalName,
+    lowerName: originalName.toLowerCase(),
+    ticketId: `P-${id}`,
+    numericId: id,
+    title,
+    status: 'Active',
+    priority: null,
+    startDate: null,
+    targetDate: null,
+    labels: [],
+    createdAt: null,
+    editedAt: null,
+    rawBlock1Content: 'status:: Active',
+    hasPropertiesBlock: true,
+    ...extra,
+  }
+}
+
+describe('Created and Edited timestamps', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    delete (globalThis as { logseq?: unknown }).logseq
+    document.body.innerHTML = ''
+  })
+
+  describe('model date/timestamp helpers', () => {
+    it('formats plaintext timestamps without [[...]] links across preferredDateFormat patterns', () => {
+      const dt = new Date(2026, 10, 27, 18, 24, 9)
+      expect(formatTimestamp(dt, 'MMM do, yyyy')).toBe('Nov 27th, 2026 18:24')
+      expect(formatTimestamp(dt, 'yyyy-MM-dd')).toBe('2026-11-27 18:24')
+      expect(formatTimestamp(dt, 'dd/MM/yyyy')).toBe('27/11/2026 18:24')
+      expect(formatTimestamp(dt, 'MMM do, yyyy')).not.toContain('[[')
+      expect(formatTimestamp(dt, 'MMM do, yyyy')).not.toContain(']]')
+    })
+
+    it('parses 24h, 12h AM/PM, ISO, and date-only timestamps', () => {
+      const d1 = parseTimestamp('Nov 27th, 2026 18:24')
+      expect(d1?.getFullYear()).toBe(2026)
+      expect(d1?.getMonth()).toBe(10)
+      expect(d1?.getDate()).toBe(27)
+      expect(d1?.getHours()).toBe(18)
+      expect(d1?.getMinutes()).toBe(24)
+
+      const d2 = parseTimestamp('2026-11-27 04:05 PM')
+      expect(d2?.getHours()).toBe(16)
+      expect(d2?.getMinutes()).toBe(5)
+
+      const d3 = parseTimestamp('2026-11-27T09:15:30')
+      expect(d3?.getHours()).toBe(9)
+      expect(d3?.getMinutes()).toBe(15)
+      expect(d3?.getSeconds()).toBe(30)
+
+      expect(parseTimestamp('not a timestamp')).toBeNull()
+    })
+
+    it('compares timestamps chronologically with nulls always last and formats short displays', () => {
+      const now = new Date(2026, 10, 27, 18, 30)
+      expect(formatShortTimestampDisplay('Nov 27th, 2026 09:05', now)).toBe('Today 09:05')
+      expect(formatShortTimestampDisplay('Nov 26th, 2026 14:15', now)).toBe('Yesterday 14:15')
+      expect(formatShortTimestampDisplay('Nov 20th, 2026 08:00', now)).toBe('Nov 20, 08:00')
+      expect(formatShortTimestampDisplay('Nov 20th, 2025 08:00', now)).toBe('Nov 20, 2025 08:00')
+
+      expect(
+        compareTimestampsWithNullsLast('Nov 27th, 2026 09:00', 'Nov 27th, 2026 18:00', 1, now)
+      ).toBeLessThan(0)
+      expect(
+        compareTimestampsWithNullsLast('Nov 27th, 2026 09:00', 'Nov 27th, 2026 18:00', -1, now)
+      ).toBeGreaterThan(0)
+      expect(compareTimestampsWithNullsLast(null, 'Nov 27th, 2026 18:00', 1, now)).toBe(1)
+      expect(compareTimestampsWithNullsLast(null, 'Nov 27th, 2026 18:00', -1, now)).toBe(1)
+    })
+  })
+
+  describe('Block 1 properties & chronological sorting', () => {
+    it('parses created:: and edited:: for tasks and projects', () => {
+      const taskFields = parseTaskProperties(
+        'status:: TODO\ncreated:: Nov 27th, 2026 09:00\nedited:: Nov 27th, 2026 10:30'
+      )
+      expect(taskFields.createdAt).toBe('Nov 27th, 2026 09:00')
+      expect(taskFields.editedAt).toBe('Nov 27th, 2026 10:30')
+
+      const projFields = parseProjectProperties(
+        'status:: Active\ncreated:: 2026-11-25 08:15\nedited:: 2026-11-26 17:45'
+      )
+      expect(projFields.createdAt).toBe('2026-11-25 08:15')
+      expect(projFields.editedAt).toBe('2026-11-26 17:45')
+    })
+
+    it('sorts tasks and projects chronologically by created and edited with nulls last and numericId tie-break', () => {
+      const t1 = makeTask(1, 'Later same day', {
+        createdAt: 'Nov 27th, 2026 16:00',
+        editedAt: 'Nov 27th, 2026 16:00',
+      })
+      const t2 = makeTask(2, 'Earlier month', {
+        createdAt: 'Feb 1st, 2026 23:00',
+        editedAt: 'Nov 27th, 2026 18:00',
+      })
+      const t3 = makeTask(3, 'Same created tie', {
+        createdAt: 'Nov 27th, 2026 16:00',
+        editedAt: 'Nov 27th, 2026 17:00',
+      })
+      const t4 = makeTask(4, 'Missing timestamp', {
+        createdAt: null,
+        editedAt: null,
+      })
+
+      expect(
+        sortTasks([t1, t2, t3, t4], DEFAULT_SETTINGS, { sortBy: 'created', sortDir: 'asc' }).map(
+          (t) => t.ticketId
+        )
+      ).toEqual(['T-2', 'T-1', 'T-3', 'T-4'])
+
+      expect(
+        sortTasks([t1, t2, t3, t4], DEFAULT_SETTINGS, { sortBy: 'edited', sortDir: 'desc' }).map(
+          (t) => t.ticketId
+        )
+      ).toEqual(['T-2', 'T-3', 'T-1', 'T-4'])
+
+      const p1 = makeProject(1, 'Proj A', {
+        createdAt: 'Nov 20th, 2026 12:00',
+        editedAt: 'Nov 27th, 2026 09:00',
+      })
+      const p2 = makeProject(2, 'Proj B', {
+        createdAt: 'Nov 10th, 2026 12:00',
+        editedAt: 'Nov 27th, 2026 15:00',
+      })
+      const p3 = makeProject(3, 'Proj None')
+
+      expect(
+        sortProjects([p1, p2, p3], DEFAULT_SETTINGS, { sortBy: 'created', sortDir: 'asc' }).map(
+          (p) => p.ticketId
+        )
+      ).toEqual(['P-2', 'P-1', 'P-3'])
+      expect(
+        sortProjects([p1, p2, p3], DEFAULT_SETTINGS, { sortBy: 'edited', sortDir: 'desc' }).map(
+          (p) => p.ticketId
+        )
+      ).toEqual(['P-2', 'P-1', 'P-3'])
+    })
+  })
+
+  describe('EntityMutations filesystem-style timestamp lifecycle', () => {
+    let store: TaskManagerStore
+    let todoSync: TodoSyncManager
+    let mutations: EntityMutations
+    let pages: Map<string, { uuid: string; originalName: string; name: string }>
+    let pageBlocks: Map<string, Array<{ uuid: string; content: string }>>
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 0))
+
+      store = new TaskManagerStore()
+      store.dateFormat = 'yyyy-MM-dd'
+      store.hasHydratedGraph = true
+      store.updateSettings({ ...DEFAULT_SETTINGS })
+      todoSync = new TodoSyncManager(store)
+      mutations = new EntityMutations(store, todoSync)
+
+      pages = new Map()
+      pageBlocks = new Map()
+      let blockSeq = 1
+
+      ;(globalThis as { logseq?: unknown }).logseq = {
+        DB: {
+          datascriptQuery: vi.fn(async () => []),
+        },
+        Editor: {
+          getAllPages: vi.fn(async () => Array.from(pages.values())),
+          getPage: vi.fn(async (nameOrUuid: string) => {
+            const lower = nameOrUuid.trim().toLowerCase()
+            for (const p of pages.values()) {
+              if (p.name === lower || p.uuid === nameOrUuid) return p
+            }
+            return null
+          }),
+          createPage: vi.fn(async (name: string) => {
+            const lower = name.trim().toLowerCase()
+            const uuid = `page-${pages.size + 1}`
+            const page = { uuid, originalName: name, name: lower }
+            pages.set(lower, page)
+            pageBlocks.set(lower, [{ uuid: `blk-${blockSeq++}`, content: '' }])
+            return page
+          }),
+          getPageBlocksTree: vi.fn(async (pageId: string) => {
+            const lower = pageId.trim().toLowerCase()
+            if (pageBlocks.has(lower)) return pageBlocks.get(lower)!
+            for (const p of pages.values()) {
+              if (p.uuid === pageId) return pageBlocks.get(p.name) ?? []
+            }
+            return []
+          }),
+          updateBlock: vi.fn(async (uuid: string, content: string) => {
+            for (const blocks of pageBlocks.values()) {
+              const blk = blocks.find((b) => b.uuid === uuid)
+              if (blk) blk.content = content
+            }
+          }),
+          prependBlockInPage: vi.fn(async (pageId: string, content: string) => {
+            const lower = pageId.trim().toLowerCase()
+            const targetKey = pageBlocks.has(lower)
+              ? lower
+              : Array.from(pages.values()).find((p) => p.uuid === pageId)?.name
+            if (!targetKey) return
+            const list = pageBlocks.get(targetKey) ?? []
+            list.unshift({ uuid: `blk-${blockSeq++}`, content })
+            pageBlocks.set(targetKey, list)
+          }),
+          appendBlockInPage: vi.fn(async (pageId: string, content: string) => {
+            const lower = pageId.trim().toLowerCase()
+            const targetKey = pageBlocks.has(lower)
+              ? lower
+              : Array.from(pages.values()).find((p) => p.uuid === pageId)?.name
+            if (!targetKey) return
+            const list = pageBlocks.get(targetKey) ?? []
+            list.push({ uuid: `blk-${blockSeq++}`, content })
+            pageBlocks.set(targetKey, list)
+          }),
+          renamePage: vi.fn(async (oldName: string, newName: string) => {
+            const oldLower = oldName.trim().toLowerCase()
+            const newLower = newName.trim().toLowerCase()
+            const page = pages.get(oldLower)
+            const blocks = pageBlocks.get(oldLower)
+            if (page) {
+              pages.delete(oldLower)
+              page.originalName = newName
+              page.name = newLower
+              pages.set(newLower, page)
+            }
+            if (blocks) {
+              pageBlocks.delete(oldLower)
+              pageBlocks.set(newLower, blocks)
+            }
+          }),
+          getCurrentPage: vi.fn(async () => null),
+        },
+        App: {
+          replaceState: vi.fn(),
+        },
+      }
+    })
+
+    it('stamps both created and edited on createTask and createProject, bumps edited only on real changes, and ignores no-ops', async () => {
+      const { task } = await mutations.createTask({ title: 'First Task' })
+      expect(task.createdAt).toBe('2026-11-27 09:00')
+      expect(task.editedAt).toBe('2026-11-27 09:00')
+      expect(task.rawBlock1Content).toContain('created:: 2026-11-27 09:00')
+      expect(task.rawBlock1Content).toContain('edited:: 2026-11-27 09:00')
+
+      const { project } = await mutations.createProject({ title: 'Alpha Project' })
+      expect(project.createdAt).toBe('2026-11-27 09:00')
+      expect(project.editedAt).toBe('2026-11-27 09:00')
+
+      // Advance clock; no-op update must NOT bump edited
+      vi.setSystemTime(new Date(2026, 10, 27, 10, 15))
+      await mutations.updateTaskFields(task.originalName, { status: task.status })
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:00')
+
+      await mutations.updateProjectFields(project.originalName, { status: project.status })
+      expect(store.getProject(project.originalName)?.editedAt).toBe('2026-11-27 09:00')
+
+      // Real field change bumps edited while keeping created intact
+      await mutations.updateTaskFields(task.originalName, { priority: 'High' })
+      const updatedTask = store.getTask(task.originalName)!
+      expect(updatedTask.createdAt).toBe('2026-11-27 09:00')
+      expect(updatedTask.editedAt).toBe('2026-11-27 10:15')
+
+      await mutations.updateProjectFields(project.originalName, { priority: 'Urgent' })
+      const updatedProj = store.getProject(project.originalName)!
+      expect(updatedProj.createdAt).toBe('2026-11-27 09:00')
+      expect(updatedProj.editedAt).toBe('2026-11-27 10:15')
+    })
+
+    it('updates edited on renameEntity without bumping child tasks during link repair or status migrations', async () => {
+      const { project } = await mutations.createProject({ title: 'Core' })
+      const { task } = await mutations.createTask({
+        title: 'Child Task',
+        project: project.originalName,
+      })
+
+      vi.setSystemTime(new Date(2026, 10, 27, 11, 30))
+      const renameRes = await mutations.renameEntity(project.originalName, 'Core V2')
+      expect(renameRes.renamed).toBe(true)
+
+      const renamedProj = store.getProject(renameRes.newPageName)!
+      expect(renamedProj.createdAt).toBe('2026-11-27 09:00')
+      expect(renamedProj.editedAt).toBe('2026-11-27 11:30')
+
+      // Child task's project:: link was repaired, but its editedAt stays at 09:00
+      const childAfter = store.getTask(task.originalName)!
+      expect(childAfter.project).toBe(renameRes.newPageName)
+      expect(childAfter.editedAt).toBe('2026-11-27 09:00')
+      expect(mutations.isEditedTouchSuppressed(task.originalName)).toBe(true)
+
+      // Status migration in Settings must not bump editedAt either
+      vi.setSystemTime(new Date(2026, 10, 27, 12, 0))
+      const statusMap = new Map([[task.status.toLowerCase(), 'In Progress']])
+      const migRes = await mutations.applyStatusMigrations('task', statusMap)
+      expect(migRes.updatedCount).toBe(1)
+      expect(store.getTask(task.originalName)?.status).toBe('In Progress')
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:00')
+    })
+
+    it('respects self-write suppression and same-minute deduplication in touchEditedTimeIfNeeded', async () => {
+      const { task } = await mutations.createTask({ title: 'Live Edit Task' })
+
+      // Immediately suppressed after createTask -> returns false
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 0, 1))
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(false)
+
+      // Still same minute even after TTL expires -> returns false
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 0, 30))
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(false)
+
+      // Next minute -> bumps editedAt
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 5))
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(true)
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:05')
+      expect(store.getTask(task.originalName)?.createdAt).toBe('2026-11-27 09:00')
+    })
+
+    it('never modifies editedAt when changing sort order in graph state', async () => {
+      const { task } = await mutations.createTask({ title: 'Sort Immutable' })
+      vi.setSystemTime(new Date(2026, 10, 27, 14, 0))
+
+      store.updateGraphState(
+        {
+          viewSorts: {
+            'preset:active': {
+              sortBy: 'edited',
+              sortDir: 'desc',
+              manualOrder: [task.ticketId],
+            },
+          },
+        },
+        { persist: false }
+      )
+
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:00')
+    })
+  })
+
+  describe('UI rendering for timestamps and sort options', () => {
+    it('shows Created Time and Edited Time in Sort options and renders read-only timestamps in headers and sorted rows', () => {
+      const sortSec = renderSortOptionsSection(document, {
+        sortBy: 'edited',
+        sortDir: 'desc',
+        onSelectSortBy: vi.fn(),
+        onSelectSortDir: vi.fn(),
+        onRemoveSort: vi.fn(),
+      })
+      const sortLabels = Array.from(sortSec.querySelectorAll('.latm-sort-item')).map((b) =>
+        b.textContent?.trim()
+      )
+      expect(sortLabels).toContain('Created Time')
+      expect(sortLabels).toContain('Edited Time')
+
+      const project = makeProject(1, 'UI Project', {
+        createdAt: 'Nov 25th, 2026 09:00',
+        editedAt: 'Nov 27th, 2026 18:00',
+      })
+      const task = makeTask(1, 'UI Task', {
+        project: project.originalName,
+        createdAt: 'Nov 26th, 2026 10:00',
+        editedAt: 'Nov 27th, 2026 18:15',
+      })
+
+      const store = new TaskManagerStore()
+      store.updateSettings({ ...DEFAULT_SETTINGS })
+      store.updateGraphState(
+        {
+          viewSorts: {
+            [`project:${project.ticketId}`]: {
+              sortBy: 'edited',
+              sortDir: 'desc',
+              manualOrder: [],
+            },
+          },
+        },
+        { persist: false }
+      )
+      store.upsertLocalEntity(project, false)
+      store.upsertLocalEntity(task, false)
+
+      const ctx = {
+        doc: document,
+        store,
+        mutations: {} as unknown as EntityMutations,
+        todoSync: {} as unknown as TodoSyncManager,
+        openPage: vi.fn(),
+        showToast: vi.fn(),
+        copyToClipboard: vi.fn(),
+        openCreateTaskModal: vi.fn(),
+        openCreateProjectModal: vi.fn(),
+        openPromoteModalForBlock: vi.fn(),
+        openPromoteModalForItem: vi.fn(),
+        openConfirmDeleteTask: vi.fn(),
+        openConfirmDeleteProject: vi.fn(),
+        openLegacyDrawer: vi.fn(),
+        openSettingsDrawer: vi.fn(),
+      } as unknown as UiContext
+
+      const taskContainer = document.createElement('div')
+      const taskUiState: TaskViewState = {
+        subtasksCollapsed: true,
+        expandedSubtasks: new Set(),
+      }
+      renderTaskHeader(taskContainer, ctx, task, taskUiState)
+      expect(taskContainer.querySelector('[data-latm-timestamp="created"]')?.getAttribute('title')).toBe(
+        'Created: Nov 26th, 2026 10:00'
+      )
+      expect(taskContainer.querySelector('[data-latm-timestamp="edited"]')?.getAttribute('title')).toBe(
+        'Edited: Nov 27th, 2026 18:15'
+      )
+
+      const projContainer = document.createElement('div')
+      const projUiState: ProjectViewState = {
+        search: '',
+        groupBy: 'none',
+        sortBy: 'edited',
+        sortDir: 'desc',
+        manualOrder: [],
+        showCompleted: true,
+        collapsedGroups: new Set(),
+        expandedSubtasks: new Set(),
+      }
+      renderProjectHeader(projContainer, ctx, project, projUiState)
+      expect(projContainer.querySelector('[data-latm-timestamp="created"]')?.getAttribute('title')).toBe(
+        'Created: Nov 25th, 2026 09:00'
+      )
+      expect(projContainer.querySelector('[data-latm-timestamp="edited"]')?.getAttribute('title')).toBe(
+        'Edited: Nov 27th, 2026 18:00'
+      )
+      expect(projContainer.querySelector('[data-latm-row-timestamp="edited"]')).not.toBeNull()
+
+      const listContainer = document.createElement('div')
+      renderGroupedList(listContainer, ctx, {
+        groupBy: 'none',
+        tasks: [task],
+        projects: [project],
+        showCompleted: true,
+        activeSortBy: 'created',
+        collapsedGroups: new Set(),
+        expandedSubtasks: new Set(),
+      })
+      expect(listContainer.querySelector('[data-latm-row-timestamp="created"]')?.getAttribute('title')).toBe(
+        'Created: Nov 26th, 2026 10:00'
+      )
+    })
+  })
+})

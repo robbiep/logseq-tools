@@ -1,0 +1,220 @@
+import { formatShortDateDisplay, isDateOverdue } from '../model/dates'
+import type { PageSearchResult } from '../model/pageIndex'
+import type {
+  EntityRecord,
+  EntityType,
+  PluginSettings,
+  ProjectRecord,
+  TaskRecord,
+} from '../model/types'
+import {
+  getStatusGroupList,
+  getStatusList,
+  isStatusClosed,
+  resolveStatusDefinition,
+} from '../model/workflows'
+import { createStatusIcon, createUiIcon } from './icons'
+import { toAnchorRect } from './popoverPosition'
+import { openRenamePopover } from './renamePopover'
+import { appendRichTitle } from './richTitle'
+import { openStatusPopover } from './statusPopover'
+
+export interface EntityPillFallback {
+  entityType: EntityType
+  ticketId: string
+  title: string
+  originalName: string
+  lowerName: string
+}
+
+export interface RenderEntityPillOptions {
+  doc: Document
+  entity: EntityRecord | null
+  fallback: EntityPillFallback
+  settings: PluginSettings
+  onUpdateStatus: (entity: EntityRecord, nextStatus: string) => Promise<void> | void
+  onOpenPage: (pageName: string, shiftKey: boolean) => void
+  onRename?: (entity: EntityRecord, newTitle: string) => Promise<void> | void
+  searchPages?: (query: string) => Promise<PageSearchResult[]>
+  onBeforeModalOrPopover?: () => void
+  onHoverStart?: () => void
+  onHoverEnd?: () => void
+}
+
+export function buildFallbackEntityRecord(fallback: EntityPillFallback, statusName: string): EntityRecord {
+  const numericId = Number(fallback.ticketId.split('-')[1] || 1)
+  return {
+    entityType: fallback.entityType,
+    originalName: fallback.originalName,
+    lowerName: fallback.lowerName,
+    ticketId: fallback.ticketId,
+    numericId: Number.isFinite(numericId) && numericId > 0 ? numericId : 1,
+    title: fallback.title,
+    status: statusName,
+    priority: null,
+    labels: [],
+    rawBlock1Content: null,
+    hasPropertiesBlock: false,
+    ...(fallback.entityType === 'task'
+      ? { project: null, scheduled: null, due: null, parentTask: null }
+      : { startDate: null, targetDate: null }),
+  } as EntityRecord
+}
+
+export function renderEntityPillContent(
+  pillEl: HTMLSpanElement,
+  opts: RenderEntityPillOptions
+): void {
+  const { doc, entity, fallback, settings } = opts
+  const entityType = entity?.entityType ?? fallback.entityType
+  const ticketId = entity?.ticketId ?? fallback.ticketId
+  const title = entity?.title ?? fallback.title
+  const originalName = entity?.originalName ?? fallback.originalName
+  const pageLower = entity?.lowerName ?? fallback.lowerName
+  const statusName = entity?.status ?? ''
+  const statusDef = resolveStatusDefinition(entityType, statusName, settings)
+  const doneOrCanceled = isStatusClosed(entityType, statusDef, settings)
+
+  pillEl.classList.toggle('latm-pill-project', entityType === 'project')
+  pillEl.classList.toggle('latm-pill-task', entityType === 'task')
+  pillEl.classList.toggle('latm-pill-completed', doneOrCanceled)
+  pillEl.setAttribute('data-latm-page', pageLower)
+
+  pillEl.textContent = ''
+
+  const statusBtn = doc.createElement('button')
+  statusBtn.type = 'button'
+  statusBtn.className = 'latm-pill-status-btn forbid-edit'
+  statusBtn.setAttribute('aria-label', `Change status (${statusDef.name})`)
+  statusBtn.title = `${statusDef.name} — click to change status`
+  statusBtn.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
+
+  const stopOnly = (e: Event) => {
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  statusBtn.addEventListener('mousedown', stopOnly)
+  statusBtn.addEventListener('mouseup', stopOnly)
+  statusBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    opts.onBeforeModalOrPopover?.()
+
+    const targetEntity = entity ?? buildFallbackEntityRecord(fallback, statusDef.name)
+
+    openStatusPopover(doc, toAnchorRect(statusBtn), {
+      entityType: targetEntity.entityType,
+      statuses: getStatusList(targetEntity.entityType, settings),
+      statusGroups: getStatusGroupList(targetEntity.entityType, settings),
+      currentStatus: targetEntity.status,
+      onSelect: (nextStatus) => {
+        void opts.onUpdateStatus(targetEntity, nextStatus)
+      },
+    })
+  })
+
+  const ticketSpan = doc.createElement('span')
+  ticketSpan.className = 'latm-pill-ticket'
+  ticketSpan.textContent = ticketId
+  pillEl.appendChild(ticketSpan)
+
+  pillEl.appendChild(statusBtn)
+
+  if (entityType === 'project') {
+    const projIcon = doc.createElement('span')
+    projIcon.className = 'latm-pill-project-icon'
+    projIcon.appendChild(createUiIcon(doc, 'project', 12))
+    pillEl.appendChild(projIcon)
+  }
+
+  const titleSpan = doc.createElement('span')
+  titleSpan.className = 'latm-pill-title'
+  appendRichTitle(doc, titleSpan, title || originalName, (pageName, shiftKey) => {
+    opts.onBeforeModalOrPopover?.()
+    opts.onOpenPage(pageName, Boolean(shiftKey))
+  })
+
+  pillEl.appendChild(titleSpan)
+
+  if (opts.onRename) {
+    const renameFn = opts.onRename
+    const editBtn = doc.createElement('button')
+    editBtn.type = 'button'
+    editBtn.className = 'latm-pill-edit-btn forbid-edit'
+    editBtn.setAttribute('aria-label', `Rename ${ticketId}`)
+    editBtn.title = `Rename ${ticketId}`
+    editBtn.appendChild(createUiIcon(doc, 'pencil', 12))
+
+    editBtn.addEventListener('mousedown', stopOnly)
+    editBtn.addEventListener('mouseup', stopOnly)
+    editBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      opts.onBeforeModalOrPopover?.()
+
+      const targetEntity = entity ?? buildFallbackEntityRecord(fallback, statusDef.name)
+
+      openRenamePopover(doc, toAnchorRect(editBtn), {
+        entityType: targetEntity.entityType,
+        ticketId: targetEntity.ticketId,
+        currentTitle: title,
+        searchPages: opts.searchPages,
+        onSave: (nextTitle) => renameFn(targetEntity, nextTitle),
+      })
+    })
+
+    pillEl.appendChild(editBtn)
+  }
+
+  // Click on pill body navigates to page (Shift+Click opens in right sidebar)
+  pillEl.onmousedown = (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null
+    if (target?.closest('.latm-pill-status-btn, .latm-pill-edit-btn, .latm-title-page-link')) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  pillEl.onclick = (e: MouseEvent) => {
+    const target = e.target as HTMLElement | null
+    if (target?.closest('.latm-pill-status-btn, .latm-pill-edit-btn, .latm-title-page-link')) return
+    e.preventDefault()
+    e.stopPropagation()
+    opts.onBeforeModalOrPopover?.()
+    opts.onOpenPage(originalName, e.shiftKey)
+  }
+  pillEl.onmouseenter = () => {
+    opts.onHoverStart?.()
+  }
+  pillEl.onmouseleave = () => {
+    opts.onHoverEnd?.()
+  }
+}
+
+export function buildEntityTooltipRows(
+  entity: EntityRecord,
+  getProject: (pageName: string) => ProjectRecord | null,
+  settings: PluginSettings
+): Array<[string, string, boolean?]> {
+  const statusDef = resolveStatusDefinition(entity.entityType, entity.status, settings)
+  const closed = isStatusClosed(entity.entityType, statusDef, settings)
+  const rows: Array<[string, string, boolean?]> = [['Status', statusDef.name]]
+  if (entity.entityType === 'task') {
+    const task = entity as TaskRecord
+    if (task.project) {
+      const proj = getProject(task.project)
+      rows.push(['Project', proj ? `${proj.ticketId} ${proj.title}` : task.project])
+    }
+    if (task.priority) rows.push(['Priority', task.priority])
+    if (task.due) {
+      const overdue = isDateOverdue(task.due, closed)
+      rows.push(['Due', formatShortDateDisplay(task.due), overdue])
+    }
+  } else {
+    const proj = entity as ProjectRecord
+    if (proj.priority) rows.push(['Priority', proj.priority])
+    if (proj.targetDate) {
+      const overdue = isDateOverdue(proj.targetDate, closed)
+      rows.push(['Target', formatShortDateDisplay(proj.targetDate), overdue])
+    }
+  }
+  return rows
+}

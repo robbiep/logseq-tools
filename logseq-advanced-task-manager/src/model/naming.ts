@@ -1,0 +1,245 @@
+import type { EntityType, ParsedEntityName } from './types'
+
+const TASK_NAME_STRICT_RE = /^Tasks\/\((T-(\d+))\)\s+(.+)$/i
+const TASK_NAME_RELAXED_RE = /^Tasks\/\((T-(\d+))\)\s*(.*)$/i
+const PROJECT_NAME_STRICT_RE = /^Projects\/\((P-(\d+))\)\s+(.+)$/i
+const PROJECT_NAME_RELAXED_RE = /^Projects\/\((P-(\d+))\)\s*(.*)$/i
+
+const UNSAFE_TITLE_CHARS_RE = /[/\\:?*"<>|[\]#\r\n\t]+/g
+const UNSAFE_WIKILINK_INNER_CHARS_RE = /[\\:?*"<>|[\]#\r\n\t]+/g
+
+export interface WikiLinkMatch {
+  full: string
+  inner: string
+  start: number
+  end: number
+}
+
+/**
+ * Scan `content` for balanced top-level `[[...]]` wiki-links, supporting nested
+ * `[[Page]]` links inside outer page names (e.g. `[[Tasks/(T-42) Call [[Alice]]]]`).
+ */
+export function findTopLevelWikiLinks(content: string): WikiLinkMatch[] {
+  const matches: WikiLinkMatch[] = []
+  if (!content) return matches
+
+  let i = 0
+  while (i < content.length - 1) {
+    if (content[i] === '[' && content[i + 1] === '[') {
+      const start = i
+      let depth = 1
+      let j = i + 2
+      while (j < content.length && depth > 0) {
+        if (content[j] === '[' && content[j + 1] === '[') {
+          depth++
+          j += 2
+        } else if (content[j] === ']' && content[j + 1] === ']') {
+          depth--
+          j += 2
+        } else {
+          j++
+        }
+      }
+      if (depth === 0) {
+        matches.push({
+          full: content.slice(start, j),
+          inner: content.slice(start + 2, j - 2),
+          start,
+          end: j,
+        })
+        i = j
+        continue
+      }
+      // Unclosed `[[`: advance past it so later valid links still match
+      i = start + 2
+      continue
+    }
+    i++
+  }
+
+  return matches
+}
+
+export function parseEntityPageName(pageName: string | undefined | null): ParsedEntityName | null {
+  if (!pageName || typeof pageName !== 'string') return null
+  const trimmed = pageName.trim()
+  if (!trimmed) return null
+
+  const taskMatch = trimmed.match(TASK_NAME_STRICT_RE) ?? trimmed.match(TASK_NAME_RELAXED_RE)
+  if (taskMatch) {
+    const numericId = Number.parseInt(taskMatch[2], 10)
+    if (!Number.isFinite(numericId) || numericId <= 0) return null
+    const ticketId = `T-${numericId}`
+    const title = (taskMatch[3] ?? '').trim()
+    return {
+      entityType: 'task',
+      ticketId,
+      numericId,
+      title,
+      originalName: trimmed,
+      lowerName: trimmed.toLowerCase(),
+    }
+  }
+
+  const projectMatch = trimmed.match(PROJECT_NAME_STRICT_RE) ?? trimmed.match(PROJECT_NAME_RELAXED_RE)
+  if (projectMatch) {
+    const numericId = Number.parseInt(projectMatch[2], 10)
+    if (!Number.isFinite(numericId) || numericId <= 0) return null
+    const ticketId = `P-${numericId}`
+    const title = (projectMatch[3] ?? '').trim()
+    return {
+      entityType: 'project',
+      ticketId,
+      numericId,
+      title,
+      originalName: trimmed,
+      lowerName: trimmed.toLowerCase(),
+    }
+  }
+
+  return null
+}
+
+export function formatTicketId(entityType: EntityType, numericId: number): string {
+  const prefix = entityType === 'task' ? 'T' : 'P'
+  return `${prefix}-${Math.max(1, Math.floor(numericId))}`
+}
+
+export function formatRenameNotification(
+  ticketId: string,
+  oldTitle: string,
+  newTitle: string
+): string {
+  return `Renamed ${ticketId} from "${oldTitle}" to "${newTitle}"`
+}
+
+export function formatEntityPageName(
+  entityType: EntityType,
+  numericId: number,
+  title: string
+): string {
+  const ns = entityType === 'task' ? 'Tasks' : 'Projects'
+  const ticketId = formatTicketId(entityType, numericId)
+  const cleanTitle = title.trim()
+  return cleanTitle ? `${ns}/(${ticketId}) ${cleanTitle}` : `${ns}/(${ticketId})`
+}
+
+export function sanitizeTitleForPageName(raw: string): { sanitized: string; changed: boolean } {
+  const normalizedInput = (raw ?? '').trim()
+  if (!normalizedInput) {
+    return { sanitized: '', changed: false }
+  }
+
+  const links = findTopLevelWikiLinks(normalizedInput)
+  let built = ''
+  let cursor = 0
+
+  for (const link of links) {
+    if (link.start > cursor) {
+      built += normalizedInput.slice(cursor, link.start).replace(UNSAFE_TITLE_CHARS_RE, ' ')
+    }
+    const cleanInner = link.inner
+      .replace(UNSAFE_WIKILINK_INNER_CHARS_RE, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\.+$/g, '')
+      .trim()
+    built += cleanInner ? `[[${cleanInner}]]` : ' '
+    cursor = link.end
+  }
+
+  if (cursor < normalizedInput.length) {
+    built += normalizedInput.slice(cursor).replace(UNSAFE_TITLE_CHARS_RE, ' ')
+  }
+
+  let sanitized = built.replace(/\s+/g, ' ').trim()
+  sanitized = sanitized.replace(/\.+$/g, '').trim()
+
+  return {
+    sanitized,
+    changed: sanitized !== normalizedInput,
+  }
+}
+
+export function computeNextNumericId(
+  existingPageNames: Iterable<string>,
+  entityType: EntityType
+): number {
+  let maxId = 0
+  for (const name of existingPageNames) {
+    const parsed = parseEntityPageName(name)
+    if (parsed && parsed.entityType === entityType && parsed.numericId > maxId) {
+      maxId = parsed.numericId
+    }
+  }
+  return maxId + 1
+}
+
+export function stripWikiLink(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return ''
+  let s = raw.trim()
+  if (s.startsWith('#[[') && s.endsWith(']]')) {
+    const body = s.slice(1)
+    const links = findTopLevelWikiLinks(body)
+    if (links.length === 1 && links[0].start === 0 && links[0].end === body.length) {
+      s = links[0].inner.trim()
+    }
+  } else if (s.startsWith('[[') && s.endsWith(']]')) {
+    const links = findTopLevelWikiLinks(s)
+    if (links.length === 1 && links[0].start === 0 && links[0].end === s.length) {
+      s = links[0].inner.trim()
+    }
+  }
+  return s
+}
+
+export function toWikiLink(pageName: string): string {
+  const clean = stripWikiLink(pageName)
+  return clean ? `[[${clean}]]` : ''
+}
+
+export function extractEntityLinksFromText(content: string): ParsedEntityName[] {
+  const results: ParsedEntityName[] = []
+  const seen = new Set<string>()
+  if (!content) return results
+
+  for (const link of findTopLevelWikiLinks(content)) {
+    const parsed = parseEntityPageName(link.inner)
+    if (parsed && !seen.has(parsed.lowerName)) {
+      seen.add(parsed.lowerName)
+      results.push(parsed)
+    }
+  }
+  return results
+}
+
+export function replaceWikiLinkTarget(
+  content: string,
+  oldPageName: string,
+  newPageName: string
+): { content: string; changed: boolean } {
+  if (!content) return { content, changed: false }
+  const oldLower = stripWikiLink(oldPageName).toLowerCase()
+  const newTarget = stripWikiLink(newPageName)
+  if (!oldLower || !newTarget) return { content, changed: false }
+
+  const links = findTopLevelWikiLinks(content)
+  if (links.length === 0) return { content, changed: false }
+
+  let changed = false
+  let out = ''
+  let cursor = 0
+  for (const link of links) {
+    out += content.slice(cursor, link.start)
+    if (link.inner.trim().toLowerCase() === oldLower) {
+      out += `[[${newTarget}]]`
+      changed = true
+    } else {
+      out += link.full
+    }
+    cursor = link.end
+  }
+  out += content.slice(cursor)
+
+  return { content: changed ? out : content, changed }
+}

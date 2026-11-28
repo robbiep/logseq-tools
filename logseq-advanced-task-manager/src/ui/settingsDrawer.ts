@@ -1,0 +1,1068 @@
+import type {
+  EntityType,
+  GraphState,
+  HubGroupBy,
+  StatusDefinition,
+  StatusGroupId,
+  StatusIconId,
+} from '../model/types'
+import {
+  rewriteProjectSavedViewsForStatusChanges,
+  rewriteSavedViewsForStatusChanges,
+} from '../model/views'
+import {
+  buildStatusMigrationPlan,
+  countEntitiesMatchingStatuses,
+  DEFAULT_SETTINGS,
+  defaultColorForGroup,
+  defaultIconForGroup,
+  type DeletedStatusTarget,
+  type DraftStatusSnapshot,
+  getDefaultStatusNameFromList,
+  getFunnelingOriginNamesForDraft,
+  hasDuplicateStatusName,
+  orderStatusesByGroup,
+  setDefaultStatus,
+  SETTINGS_STATUS_GROUP_ORDER,
+  syncCategoryForGroup,
+  validateStatusList,
+} from '../model/workflows'
+import type { UiContext } from './context'
+import { closeActiveIconPicker, openIconPicker } from './iconPicker'
+import { createStatusIcon, createUiIcon } from './icons'
+import { closeActiveModal, openDeleteStatusModal } from './modals'
+import { stopEvents, toAnchorRect } from './popoverPosition'
+
+let activeSettingsDrawerClose: (() => void) | null = null
+
+export function closeActiveSettingsDrawer(): void {
+  if (activeSettingsDrawerClose) {
+    activeSettingsDrawerClose()
+    activeSettingsDrawerClose = null
+  }
+}
+
+interface PendingAddState {
+  entityType: EntityType
+  groupId: StatusGroupId
+  name: string
+  icon: StatusIconId
+  color: string
+  error: string | null
+}
+
+export function openSettingsDrawer(ctx: UiContext): void {
+  closeActiveSettingsDrawer()
+  const { doc, store } = ctx
+
+  let nextDraftSeq = 1
+  const makeDraftId = () => `draft-status-${nextDraftSeq++}`
+  const toDraftList = (
+    statuses: readonly StatusDefinition[],
+    originLookup?: ReadonlyArray<StatusDefinition>
+  ): DraftStatusSnapshot[] =>
+    orderStatusesByGroup(statuses).map((s) => {
+      const origMatch = originLookup
+        ? originLookup.find((o) => o.name.trim().toLowerCase() === s.name.trim().toLowerCase())
+        : s
+      return {
+        ...s,
+        draftId: makeDraftId(),
+        originName: origMatch ? origMatch.name : null,
+      }
+    })
+
+  const initialTaskStatuses = orderStatusesByGroup(
+    store.settings.taskStatuses.map((s) => ({ ...s }))
+  )
+  const initialProjectStatuses = orderStatusesByGroup(
+    store.settings.projectStatuses.map((s) => ({ ...s }))
+  )
+
+  const deletedTaskTargets = new Map<string, DeletedStatusTarget>()
+  const deletedProjectTargets = new Map<string, DeletedStatusTarget>()
+
+  const draft: {
+    taskStatuses: DraftStatusSnapshot[]
+    projectStatuses: DraftStatusSnapshot[]
+    hideRawPropertiesOnEntityPages: boolean
+    defaultHubGroupBy: HubGroupBy
+    showCompletedByDefault: boolean
+    enableLinkedTodoSync: boolean
+  } = {
+    taskStatuses: toDraftList(initialTaskStatuses),
+    projectStatuses: toDraftList(initialProjectStatuses),
+    hideRawPropertiesOnEntityPages: store.settings.hideRawPropertiesOnEntityPages,
+    defaultHubGroupBy: store.settings.defaultHubGroupBy,
+    showCompletedByDefault: store.settings.showCompletedByDefault,
+    enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
+  }
+
+  let activeTab: EntityType = 'task'
+  let pendingAdd: PendingAddState | null = null
+  let dragSourceIndex: number | null = null
+
+  const backdrop = doc.createElement('div')
+  backdrop.className = 'latm-drawer-backdrop forbid-edit'
+  backdrop.setAttribute('data-latm-mount', 'settings-drawer')
+  stopEvents(backdrop, ['mousedown', 'mouseup', 'click'])
+
+  const drawer = doc.createElement('div')
+  drawer.className = 'latm-drawer forbid-edit'
+  drawer.setAttribute('role', 'dialog')
+  drawer.setAttribute('aria-label', 'Workflow Settings')
+  stopEvents(drawer, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup', 'input'])
+
+  const header = doc.createElement('div')
+  header.className = 'latm-drawer-header'
+  const title = doc.createElement('h2')
+  title.style.cssText = 'margin:0;font-size:16px;font-weight:700;'
+  title.textContent = 'Workflow & Status Settings'
+  const closeBtn = doc.createElement('button')
+  closeBtn.type = 'button'
+  closeBtn.className = 'latm-icon-btn forbid-edit'
+  closeBtn.setAttribute('aria-label', 'Close settings')
+  closeBtn.appendChild(createUiIcon(doc, 'close', 15))
+  header.append(title, closeBtn)
+
+  const body = doc.createElement('div')
+  body.className = 'latm-drawer-body'
+
+  drawer.append(header, body)
+  backdrop.appendChild(drawer)
+
+  let closed = false
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      // If an icon picker or modal is open, let its Escape listener close it first
+      if (doc.querySelector('[data-latm-mount="icon-picker"], [data-latm-mount="modal"]')) return
+      e.preventDefault()
+      close()
+    }
+  }
+  const close = () => {
+    if (closed) return
+    closed = true
+    closeActiveIconPicker()
+    closeActiveModal()
+    doc.removeEventListener('keydown', onEsc, true)
+    backdrop.remove()
+    if (activeSettingsDrawerClose === close) activeSettingsDrawerClose = null
+  }
+
+  closeBtn.addEventListener('click', close)
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close()
+  })
+  doc.addEventListener('keydown', onEsc, true)
+
+  const moveStatusToGroup = (
+    entityType: EntityType,
+    list: DraftStatusSnapshot[],
+    fromIndex: number,
+    targetGroup: StatusGroupId,
+    insertBeforeIndex?: number
+  ) => {
+    if (fromIndex < 0 || fromIndex >= list.length) return
+    const [moved] = list.splice(fromIndex, 1)
+    moved.group = targetGroup
+    moved.category = syncCategoryForGroup(entityType, moved.category, targetGroup, moved.icon)
+
+    if (insertBeforeIndex !== undefined && insertBeforeIndex >= 0) {
+      const adjusted = fromIndex < insertBeforeIndex ? insertBeforeIndex - 1 : insertBeforeIndex
+      const clamped = Math.max(0, Math.min(list.length, adjusted))
+      list.splice(clamped, 0, moved)
+    } else {
+      // Append at the end of the target group's contiguous region (or end of list)
+      let lastIdxInGroup = -1
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].group === targetGroup) lastIdxInGroup = i
+      }
+      if (lastIdxInGroup >= 0) {
+        list.splice(lastIdxInGroup + 1, 0, moved)
+      } else {
+        list.push(moved)
+      }
+    }
+  }
+
+  let saveBtnRef: HTMLButtonElement | null = null
+  let globalErrRef: HTMLDivElement | null = null
+  let migrationBannerRef: HTMLDivElement | null = null
+  const rowInputMap = new Map<number, { input: HTMLInputElement; errEl: HTMLDivElement }>()
+
+  const updateMigrationPreviewUi = () => {
+    if (!migrationBannerRef) return
+    const taskPlan = buildStatusMigrationPlan(
+      'task',
+      initialTaskStatuses,
+      draft.taskStatuses,
+      deletedTaskTargets
+    )
+    const projPlan = buildStatusMigrationPlan(
+      'project',
+      initialProjectStatuses,
+      draft.projectStatuses,
+      deletedProjectTargets
+    )
+
+    const parts: string[] = []
+    const allTasks = store.getAllTasks()
+    for (const entry of taskPlan.entries) {
+      const cnt = countEntitiesMatchingStatuses(
+        allTasks,
+        new Set([entry.fromName.trim().toLowerCase()])
+      )
+      if (cnt > 0) {
+        const noun = cnt === 1 ? 'task' : 'tasks'
+        const suffix = entry.kind === 'delete' ? `${cnt} ${noun}, deleted` : `${cnt} ${noun}`
+        parts.push(`Task "${entry.fromName}" -> "${entry.toName}" (${suffix})`)
+      }
+    }
+
+    const allProjects = store.getAllProjects()
+    for (const entry of projPlan.entries) {
+      const cnt = countEntitiesMatchingStatuses(
+        allProjects,
+        new Set([entry.fromName.trim().toLowerCase()])
+      )
+      if (cnt > 0) {
+        const noun = cnt === 1 ? 'project' : 'projects'
+        const suffix = entry.kind === 'delete' ? `${cnt} ${noun}, deleted` : `${cnt} ${noun}`
+        parts.push(`Project "${entry.fromName}" -> "${entry.toName}" (${suffix})`)
+      }
+    }
+
+    if (parts.length === 0) {
+      migrationBannerRef.textContent = ''
+      migrationBannerRef.style.display = 'none'
+    } else {
+      migrationBannerRef.textContent = `Saving will update: ${parts.join(' · ')}`
+      migrationBannerRef.style.display = 'block'
+    }
+  }
+
+  const updateValidationUi = () => {
+    const activeList = activeTab === 'task' ? draft.taskStatuses : draft.projectStatuses
+    const taskVal = validateStatusList(draft.taskStatuses)
+    const projVal = validateStatusList(draft.projectStatuses)
+    const activeVal = activeTab === 'task' ? taskVal : projVal
+
+    for (let i = 0; i < activeList.length; i++) {
+      const refs = rowInputMap.get(i)
+      if (!refs) continue
+      const msg = activeVal.errorsByIndex.get(i) ?? ''
+      refs.input.classList.toggle('latm-input-error', Boolean(msg))
+      refs.errEl.textContent = msg
+      refs.errEl.style.display = msg ? 'block' : 'none'
+    }
+
+    const allValid = taskVal.valid && projVal.valid
+    if (saveBtnRef) {
+      saveBtnRef.disabled = !allValid
+    }
+    if (globalErrRef) {
+      if (!allValid) {
+        const otherTabInvalid = activeTab === 'task' ? !projVal.valid : !taskVal.valid
+        globalErrRef.textContent = otherTabInvalid
+          ? `Fix duplicate or empty status names in ${activeTab === 'task' ? 'Project' : 'Task'} Workflow before saving.`
+          : 'Fix duplicate or empty status names before saving.'
+        globalErrRef.style.display = 'block'
+      } else {
+        globalErrRef.textContent = ''
+        globalErrRef.style.display = 'none'
+      }
+    }
+    updateMigrationPreviewUi()
+  }
+
+  const renderGroupBoard = (
+    entityType: EntityType,
+    list: DraftStatusSnapshot[],
+    deletedTargets: Map<string, DeletedStatusTarget>
+  ) => {
+    const wrap = doc.createElement('div')
+    wrap.className = 'latm-settings-groups-wrap'
+
+    const intro = doc.createElement('div')
+    intro.className = 'latm-settings-hint'
+    intro.style.marginBottom = '10px'
+    intro.textContent =
+      'Drag statuses between Backlog, Active, and Closed to change their grouping. Click any icon to customize its icon and color.'
+    wrap.appendChild(intro)
+
+    for (const groupDef of SETTINGS_STATUS_GROUP_ORDER) {
+      const card = doc.createElement('div')
+      card.className = 'latm-settings-group-card'
+      card.setAttribute('data-latm-settings-group', groupDef.id)
+
+      const itemsInGroup = list
+        .map((st, index) => ({ st, index }))
+        .filter(({ st }) => st.group === groupDef.id)
+
+      // Group drop target
+      card.addEventListener('dragover', (e) => {
+        if (dragSourceIndex === null) return
+        e.preventDefault()
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+        card.classList.add('latm-settings-group-drop-active')
+      })
+      card.addEventListener('dragleave', (e) => {
+        const related = e.relatedTarget as Node | null
+        if (related && card.contains(related)) return
+        card.classList.remove('latm-settings-group-drop-active')
+      })
+      card.addEventListener('drop', (e) => {
+        e.preventDefault()
+        card.classList.remove('latm-settings-group-drop-active')
+        const rawIdx = dragSourceIndex ?? Number(e.dataTransfer?.getData('text/plain') ?? NaN)
+        dragSourceIndex = null
+        if (!Number.isInteger(rawIdx) || rawIdx < 0 || rawIdx >= list.length) return
+        moveStatusToGroup(entityType, list, rawIdx, groupDef.id)
+        renderBody()
+      })
+
+      // Group header
+      const grpHeader = doc.createElement('div')
+      grpHeader.className = 'latm-settings-group-header'
+
+      const grpLeft = doc.createElement('div')
+      grpLeft.className = 'latm-settings-group-title'
+      const nameSpan = doc.createElement('strong')
+      nameSpan.textContent = groupDef.name
+      const cntSpan = doc.createElement('span')
+      cntSpan.className = 'latm-group-count'
+      cntSpan.textContent = String(itemsInGroup.length)
+      grpLeft.append(nameSpan, cntSpan)
+
+      const addBtn = doc.createElement('button')
+      addBtn.type = 'button'
+      addBtn.setAttribute('data-latm-add-status-in', groupDef.id)
+      addBtn.className = 'latm-subbar-btn forbid-edit'
+      addBtn.appendChild(createUiIcon(doc, 'plus', 11))
+      const addLbl = doc.createElement('span')
+      addLbl.textContent = 'Add Status'
+      addBtn.appendChild(addLbl)
+      addBtn.addEventListener('click', () => {
+        closeActiveIconPicker()
+        pendingAdd = {
+          entityType,
+          groupId: groupDef.id,
+          name: '',
+          icon: defaultIconForGroup(groupDef.id),
+          color: defaultColorForGroup(groupDef.id),
+          error: null,
+        }
+        renderBody()
+        const addInput = body.querySelector<HTMLInputElement>(
+          `[data-latm-add-input="${groupDef.id}"]`
+        )
+        addInput?.focus()
+      })
+
+      grpHeader.append(grpLeft, addBtn)
+      card.appendChild(grpHeader)
+
+      // Status rows
+      const listEl = doc.createElement('div')
+      listEl.className = 'latm-settings-group-list'
+
+      if (itemsInGroup.length === 0 && !(pendingAdd && pendingAdd.entityType === entityType && pendingAdd.groupId === groupDef.id)) {
+        const empty = doc.createElement('div')
+        empty.className = 'latm-settings-group-empty'
+        empty.textContent = 'Drop a status here or click "Add Status".'
+        listEl.appendChild(empty)
+      }
+
+      for (const { st, index } of itemsInGroup) {
+        const rowWrap = doc.createElement('div')
+        rowWrap.className = 'latm-status-row-wrap'
+
+        const row = doc.createElement('div')
+        row.className = 'latm-status-dnd-row'
+        row.setAttribute('data-latm-status-row', st.name)
+        row.setAttribute('data-latm-status-index', String(index))
+        row.draggable = true
+
+        row.addEventListener('dragstart', (e) => {
+          const target = e.target as HTMLElement | null
+          if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+            e.preventDefault()
+            return
+          }
+          closeActiveIconPicker()
+          dragSourceIndex = index
+          row.classList.add('latm-status-row-dragging')
+          e.dataTransfer?.setData('text/plain', String(index))
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+        })
+        row.addEventListener('dragend', () => {
+          dragSourceIndex = null
+          row.classList.remove('latm-status-row-dragging')
+          body
+            .querySelectorAll('.latm-settings-group-drop-active, .latm-status-row-drop-before')
+            .forEach((el) =>
+              el.classList.remove('latm-settings-group-drop-active', 'latm-status-row-drop-before')
+            )
+        })
+        row.addEventListener('dragover', (e) => {
+          if (dragSourceIndex === null || dragSourceIndex === index) return
+          e.preventDefault()
+          e.stopPropagation()
+          card.classList.add('latm-settings-group-drop-active')
+          row.classList.add('latm-status-row-drop-before')
+        })
+        row.addEventListener('dragleave', () => {
+          row.classList.remove('latm-status-row-drop-before')
+        })
+        row.addEventListener('drop', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          card.classList.remove('latm-settings-group-drop-active')
+          row.classList.remove('latm-status-row-drop-before')
+          const rawIdx = dragSourceIndex ?? Number(e.dataTransfer?.getData('text/plain') ?? NaN)
+          dragSourceIndex = null
+          if (!Number.isInteger(rawIdx) || rawIdx < 0 || rawIdx >= list.length || rawIdx === index) {
+            return
+          }
+          moveStatusToGroup(entityType, list, rawIdx, groupDef.id, index)
+          renderBody()
+        })
+
+        // 1. Drag grip
+        const grip = doc.createElement('span')
+        grip.className = 'latm-settings-grip'
+        grip.title = 'Drag to reorder or move between groups'
+        grip.appendChild(createUiIcon(doc, 'grip', 12))
+
+        // 2. Visual Icon & Color Picker button
+        const iconBtn = doc.createElement('button')
+        iconBtn.type = 'button'
+        iconBtn.className = 'latm-icon-picker-trigger forbid-edit'
+        iconBtn.setAttribute('data-latm-status-icon-btn', String(index))
+        iconBtn.title = 'Change icon & color'
+        iconBtn.setAttribute('aria-label', `Change icon and color for ${st.name || 'status'}`)
+        const refreshIconBtn = () => {
+          iconBtn.textContent = ''
+          iconBtn.appendChild(createStatusIcon(doc, st.icon, st.color, 15))
+          const caret = doc.createElement('span')
+          caret.className = 'latm-icon-picker-caret'
+          caret.appendChild(createUiIcon(doc, 'chevronDown', 9))
+          iconBtn.appendChild(caret)
+        }
+        refreshIconBtn()
+        iconBtn.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          openIconPicker(doc, toAnchorRect(iconBtn), {
+            currentIcon: st.icon,
+            currentColor: st.color,
+            onChange: ({ icon, color }) => {
+              st.icon = icon
+              st.color = color
+              st.category = syncCategoryForGroup(entityType, st.category, st.group, icon)
+              refreshIconBtn()
+            },
+          })
+        })
+
+        // 3. Name input
+        const nameInput = doc.createElement('input')
+        nameInput.type = 'text'
+        nameInput.className = 'latm-input forbid-edit'
+        nameInput.value = st.name
+        nameInput.placeholder = 'Status name...'
+        nameInput.setAttribute('data-latm-status-name-input', String(index))
+        nameInput.addEventListener('input', () => {
+          st.name = nameInput.value
+          updateValidationUi()
+        })
+
+        // 4. Default status flag button
+        const hasExplicitDefault = list.some((s) => s.isDefault === true)
+        const effectiveDefaultName = getDefaultStatusNameFromList(entityType, list)
+        const isDefault =
+          st.isDefault === true ||
+          (!hasExplicitDefault && st.name.trim().toLowerCase() === effectiveDefaultName.toLowerCase())
+
+        const defaultBtn = doc.createElement('button')
+        defaultBtn.type = 'button'
+        defaultBtn.className = `latm-status-default-btn forbid-edit${isDefault ? ' latm-status-default-btn-active' : ''}`
+        defaultBtn.setAttribute('data-latm-default-status-btn', String(index))
+        defaultBtn.setAttribute('data-latm-is-default', isDefault ? 'true' : 'false')
+        defaultBtn.setAttribute('aria-pressed', isDefault ? 'true' : 'false')
+        defaultBtn.title = isDefault
+          ? 'Default status for new items'
+          : 'Set as default status for new items'
+        defaultBtn.appendChild(createUiIcon(doc, 'star', 11))
+        const defLbl = doc.createElement('span')
+        defLbl.textContent = isDefault ? 'Default' : 'Set default'
+        defaultBtn.appendChild(defLbl)
+        defaultBtn.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          closeActiveIconPicker()
+          const next = setDefaultStatus(list, index)
+          list.splice(0, list.length, ...next)
+          renderBody()
+        })
+
+        // 5. Delete button
+        const delBtn = doc.createElement('button')
+        delBtn.type = 'button'
+        delBtn.className = 'latm-icon-btn latm-text-danger forbid-edit'
+        delBtn.setAttribute('data-latm-delete-status', String(index))
+        delBtn.title = 'Delete status'
+        delBtn.disabled = list.length <= 1
+        delBtn.appendChild(createUiIcon(doc, 'trash', 13))
+        delBtn.addEventListener('click', () => {
+          if (list.length <= 1) return
+          closeActiveIconPicker()
+
+          const funnelOrigins = getFunnelingOriginNamesForDraft(st, deletedTargets)
+          const entities = entityType === 'task' ? store.getAllTasks() : store.getAllProjects()
+          const affectedCount = countEntitiesMatchingStatuses(entities, funnelOrigins)
+          const remaining = list.filter((_, i) => i !== index)
+          const defaultTargetName = getDefaultStatusNameFromList(entityType, remaining)
+
+          const commitDelete = (replacementDraftId: string) => {
+            list.splice(index, 1)
+            if (st.originName) {
+              deletedTargets.set(st.originName.trim().toLowerCase(), {
+                originName: st.originName,
+                targetDraftId: replacementDraftId,
+              })
+            }
+            for (const del of deletedTargets.values()) {
+              if (del.targetDraftId === st.draftId) {
+                del.targetDraftId = replacementDraftId
+              }
+            }
+            renderBody()
+          }
+
+          if (affectedCount === 0) {
+            const fallbackTarget =
+              remaining.find(
+                (s) => s.name.trim().toLowerCase() === defaultTargetName.toLowerCase()
+              ) ?? remaining[0]
+            commitDelete(fallbackTarget.draftId)
+            return
+          }
+
+          const includesReassigned = Array.from(deletedTargets.values()).some(
+            (d) => d.targetDraftId === st.draftId
+          )
+          const displayName = st.originName ?? (st.name.trim() || 'Unnamed')
+
+          openDeleteStatusModal(ctx, {
+            entityType,
+            statusName: displayName,
+            affectedCount,
+            includesReassigned,
+            remainingStatuses: remaining,
+            defaultTargetName,
+            onConfirm: (chosenName) => {
+              const chosenTarget =
+                remaining.find(
+                  (s) => s.name.trim().toLowerCase() === chosenName.trim().toLowerCase()
+                ) ??
+                remaining.find(
+                  (s) => s.name.trim().toLowerCase() === defaultTargetName.toLowerCase()
+                ) ??
+                remaining[0]
+              commitDelete(chosenTarget.draftId)
+            },
+          })
+        })
+
+        const errEl = doc.createElement('div')
+        errEl.className = 'latm-inline-field-error'
+        errEl.style.display = 'none'
+        rowInputMap.set(index, { input: nameInput, errEl })
+
+        row.append(grip, iconBtn, nameInput, defaultBtn, delBtn)
+        rowWrap.append(row, errEl)
+        listEl.appendChild(rowWrap)
+      }
+
+      // Inline "Add Status" creator inside this group
+      if (pendingAdd && pendingAdd.entityType === entityType && pendingAdd.groupId === groupDef.id) {
+        const addDraft = pendingAdd
+        const addWrap = doc.createElement('div')
+        addWrap.className = 'latm-status-add-box'
+        addWrap.setAttribute('data-latm-add-box', groupDef.id)
+
+        const addRow = doc.createElement('div')
+        addRow.className = 'latm-status-add-row'
+
+        const addIconBtn = doc.createElement('button')
+        addIconBtn.type = 'button'
+        addIconBtn.className = 'latm-icon-picker-trigger forbid-edit'
+        addIconBtn.setAttribute('data-latm-add-icon-btn', groupDef.id)
+        addIconBtn.title = 'Choose icon & color'
+        const refreshAddIcon = () => {
+          addIconBtn.textContent = ''
+          addIconBtn.appendChild(createStatusIcon(doc, addDraft.icon, addDraft.color, 15))
+          const caret = doc.createElement('span')
+          caret.className = 'latm-icon-picker-caret'
+          caret.appendChild(createUiIcon(doc, 'chevronDown', 9))
+          addIconBtn.appendChild(caret)
+        }
+        refreshAddIcon()
+        addIconBtn.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          openIconPicker(doc, toAnchorRect(addIconBtn), {
+            currentIcon: addDraft.icon,
+            currentColor: addDraft.color,
+            onChange: ({ icon, color }) => {
+              addDraft.icon = icon
+              addDraft.color = color
+              refreshAddIcon()
+            },
+          })
+        })
+
+        const addInput = doc.createElement('input')
+        addInput.type = 'text'
+        addInput.className = 'latm-input forbid-edit'
+        addInput.setAttribute('data-latm-add-input', groupDef.id)
+        addInput.placeholder = `New ${groupDef.name.toLowerCase()} status...`
+        addInput.value = addDraft.name
+
+        const addErrEl = doc.createElement('div')
+        addErrEl.className = 'latm-inline-field-error'
+        addErrEl.setAttribute('data-latm-add-error', groupDef.id)
+        addErrEl.textContent = addDraft.error ?? ''
+        addErrEl.style.display = addDraft.error ? 'block' : 'none'
+
+        const confirmBtn = doc.createElement('button')
+        confirmBtn.type = 'button'
+        confirmBtn.className = 'latm-btn latm-btn-primary forbid-edit'
+        confirmBtn.setAttribute('data-latm-confirm-add', groupDef.id)
+        confirmBtn.textContent = 'Add'
+
+        const cancelAddBtn = doc.createElement('button')
+        cancelAddBtn.type = 'button'
+        cancelAddBtn.className = 'latm-icon-btn forbid-edit'
+        cancelAddBtn.title = 'Cancel'
+        cancelAddBtn.appendChild(createUiIcon(doc, 'close', 13))
+        cancelAddBtn.addEventListener('click', () => {
+          closeActiveIconPicker()
+          pendingAdd = null
+          renderBody()
+        })
+
+        const commitAdd = () => {
+          const trimmed = addInput.value.trim()
+          if (!trimmed) {
+            addDraft.error = 'Status name cannot be empty.'
+            addErrEl.textContent = addDraft.error
+            addErrEl.style.display = 'block'
+            addInput.classList.add('latm-input-error')
+            addInput.focus()
+            return
+          }
+          if (hasDuplicateStatusName(list, trimmed)) {
+            addDraft.error = `A status named "${trimmed}" already exists.`
+            addErrEl.textContent = addDraft.error
+            addErrEl.style.display = 'block'
+            addInput.classList.add('latm-input-error')
+            addInput.focus()
+            return
+          }
+
+          const newStatus: DraftStatusSnapshot = {
+            draftId: makeDraftId(),
+            originName: null,
+            name: trimmed,
+            group: groupDef.id,
+            icon: addDraft.icon,
+            color: addDraft.color,
+            category: syncCategoryForGroup(entityType, undefined, groupDef.id, addDraft.icon),
+          }
+
+          // Insert at end of this group
+          let lastIdx = -1
+          for (let i = 0; i < list.length; i++) {
+            if (list[i].group === groupDef.id) lastIdx = i
+          }
+          if (lastIdx >= 0) {
+            list.splice(lastIdx + 1, 0, newStatus)
+          } else {
+            list.push(newStatus)
+          }
+
+          closeActiveIconPicker()
+          pendingAdd = null
+          renderBody()
+        }
+
+        addInput.addEventListener('input', () => {
+          addDraft.name = addInput.value
+          const trimmed = addInput.value.trim()
+          if (trimmed && hasDuplicateStatusName(list, trimmed)) {
+            addDraft.error = `A status named "${trimmed}" already exists.`
+            addErrEl.textContent = addDraft.error
+            addErrEl.style.display = 'block'
+            addInput.classList.add('latm-input-error')
+          } else {
+            addDraft.error = null
+            addErrEl.textContent = ''
+            addErrEl.style.display = 'none'
+            addInput.classList.remove('latm-input-error')
+          }
+        })
+        addInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            commitAdd()
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            closeActiveIconPicker()
+            pendingAdd = null
+            renderBody()
+          }
+        })
+        confirmBtn.addEventListener('click', commitAdd)
+
+        addRow.append(addIconBtn, addInput, confirmBtn, cancelAddBtn)
+        addWrap.append(addRow, addErrEl)
+        listEl.appendChild(addWrap)
+      }
+
+      card.appendChild(listEl)
+      wrap.appendChild(card)
+    }
+
+    return wrap
+  }
+
+  const renderBody = () => {
+    body.textContent = ''
+    rowInputMap.clear()
+
+    // Segmented switcher: Task Workflow | Project Workflow
+    const tabBar = doc.createElement('div')
+    tabBar.className = 'latm-segmented latm-settings-tabs'
+    for (const [tabKey, label] of [
+      ['task', 'Task Workflow'],
+      ['project', 'Project Workflow'],
+    ] as const) {
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.setAttribute('data-latm-settings-tab', tabKey)
+      btn.className = `latm-seg-btn forbid-edit ${activeTab === tabKey ? 'latm-seg-btn-active' : ''}`
+      btn.textContent = label
+      btn.addEventListener('click', () => {
+        if (activeTab === tabKey) return
+        closeActiveIconPicker()
+        pendingAdd = null
+        activeTab = tabKey
+        renderBody()
+      })
+      tabBar.appendChild(btn)
+    }
+    body.appendChild(tabBar)
+
+    if (activeTab === 'task') {
+      body.appendChild(renderGroupBoard('task', draft.taskStatuses, deletedTaskTargets))
+    } else {
+      body.appendChild(renderGroupBoard('project', draft.projectStatuses, deletedProjectTargets))
+    }
+
+    const prefs = doc.createElement('div')
+    prefs.style.cssText =
+      'border-top:1px solid var(--ls-border-color,rgba(148,163,184,0.22));padding-top:14px;margin-top:8px;'
+
+    const makeCheckbox = (label: string, checked: boolean, onChange: (v: boolean) => void) => {
+      const lbl = doc.createElement('label')
+      lbl.style.cssText =
+        'display:flex;align-items:center;gap:8px;font-size:13px;margin-bottom:9px;cursor:pointer;'
+      const cb = doc.createElement('input')
+      cb.type = 'checkbox'
+      cb.checked = checked
+      cb.addEventListener('change', () => onChange(cb.checked))
+      const span = doc.createElement('span')
+      span.textContent = label
+      lbl.append(cb, span)
+      return lbl
+    }
+
+    prefs.append(
+      makeCheckbox(
+        'Hide raw Block 1 properties on Task & Project pages by default',
+        draft.hideRawPropertiesOnEntityPages,
+        (v) => {
+          draft.hideRawPropertiesOnEntityPages = v
+        }
+      ),
+      makeCheckbox(
+        'Show closed items by default in Tasks Hub',
+        draft.showCompletedByDefault,
+        (v) => {
+          draft.showCompletedByDefault = v
+        }
+      ),
+      makeCheckbox(
+        'Enable 2-way marker sync for linked TODO [[Tasks/(T-N) ...]] blocks',
+        draft.enableLinkedTodoSync,
+        (v) => {
+          draft.enableLinkedTodoSync = v
+        }
+      )
+    )
+
+    const groupField = doc.createElement('div')
+    groupField.className = 'latm-form-field'
+    const gl = doc.createElement('label')
+    gl.className = 'latm-form-label'
+    gl.textContent = 'Default Tasks Hub Grouping'
+    const gSel = doc.createElement('select')
+    gSel.className = 'latm-input forbid-edit'
+    for (const [val, label] of [
+      ['project', 'Project'],
+      ['status', 'Status'],
+      ['statusGroup', 'Status Group'],
+      ['priority', 'Priority'],
+      ['none', 'None'],
+    ] as const) {
+      const opt = doc.createElement('option')
+      opt.value = val
+      opt.textContent = label
+      if (draft.defaultHubGroupBy === val) opt.selected = true
+      gSel.appendChild(opt)
+    }
+    gSel.addEventListener('change', () => {
+      draft.defaultHubGroupBy = gSel.value as HubGroupBy
+    })
+    groupField.append(gl, gSel)
+    prefs.appendChild(groupField)
+    body.appendChild(prefs)
+
+    const globalErr = doc.createElement('div')
+    globalErr.className = 'latm-form-error'
+    globalErr.style.display = 'none'
+    globalErrRef = globalErr
+    body.appendChild(globalErr)
+
+    const migrationBanner = doc.createElement('div')
+    migrationBanner.className = 'latm-settings-migration-banner'
+    migrationBanner.setAttribute('data-latm-migration-summary', 'true')
+    migrationBanner.style.display = 'none'
+    migrationBannerRef = migrationBanner
+    body.appendChild(migrationBanner)
+
+    const footer = doc.createElement('div')
+    footer.className = 'latm-modal-footer'
+
+    const resetBtn = doc.createElement('button')
+    resetBtn.type = 'button'
+    resetBtn.className = 'latm-btn forbid-edit'
+    resetBtn.textContent = 'Reset Defaults'
+    resetBtn.addEventListener('click', () => {
+      closeActiveIconPicker()
+      closeActiveModal()
+      pendingAdd = null
+      deletedTaskTargets.clear()
+      deletedProjectTargets.clear()
+      draft.taskStatuses = toDraftList(DEFAULT_SETTINGS.taskStatuses, initialTaskStatuses)
+      draft.projectStatuses = toDraftList(DEFAULT_SETTINGS.projectStatuses, initialProjectStatuses)
+      draft.hideRawPropertiesOnEntityPages = DEFAULT_SETTINGS.hideRawPropertiesOnEntityPages
+      draft.defaultHubGroupBy = DEFAULT_SETTINGS.defaultHubGroupBy
+      draft.showCompletedByDefault = DEFAULT_SETTINGS.showCompletedByDefault
+      draft.enableLinkedTodoSync = DEFAULT_SETTINGS.enableLinkedTodoSync
+      renderBody()
+    })
+
+    const saveBtn = doc.createElement('button')
+    saveBtn.type = 'button'
+    saveBtn.className = 'latm-btn latm-btn-primary forbid-edit'
+    saveBtn.setAttribute('data-latm-save-settings', 'true')
+    saveBtn.textContent = 'Save Settings'
+    saveBtnRef = saveBtn
+
+    saveBtn.addEventListener('click', () => {
+      const taskVal = validateStatusList(draft.taskStatuses)
+      const projVal = validateStatusList(draft.projectStatuses)
+      if (!taskVal.valid || !projVal.valid) {
+        updateValidationUi()
+        return
+      }
+
+      const taskPlan = buildStatusMigrationPlan(
+        'task',
+        initialTaskStatuses,
+        draft.taskStatuses,
+        deletedTaskTargets
+      )
+      const projectPlan = buildStatusMigrationPlan(
+        'project',
+        initialProjectStatuses,
+        draft.projectStatuses,
+        deletedProjectTargets
+      )
+
+      const stripDraft = (s: DraftStatusSnapshot): StatusDefinition => ({
+        name: s.name.trim(),
+        category: s.category,
+        group: s.group,
+        icon: s.icon,
+        color: s.color,
+        ...(s.isDefault === true ? { isDefault: true } : {}),
+      })
+
+      const cleanedTasks = orderStatusesByGroup(draft.taskStatuses.map(stripDraft))
+      const cleanedProjects = orderStatusesByGroup(draft.projectStatuses.map(stripDraft))
+
+      const savedViewRewrite = rewriteSavedViewsForStatusChanges(
+        store.settings.savedViews,
+        taskPlan.renamedMap,
+        taskPlan.deletedLower
+      )
+      const projectViewRewrite = rewriteProjectSavedViewsForStatusChanges(
+        store.settings.projectSavedViews,
+        projectPlan.renamedMap,
+        projectPlan.deletedLower
+      )
+
+      const graphPatch: Partial<GraphState> = {
+        taskStatuses: cleanedTasks.length > 0 ? cleanedTasks : DEFAULT_SETTINGS.taskStatuses,
+        projectStatuses:
+          cleanedProjects.length > 0 ? cleanedProjects : DEFAULT_SETTINGS.projectStatuses,
+        ...(savedViewRewrite.changed ? { savedViews: savedViewRewrite.views } : {}),
+        ...(projectViewRewrite.changed ? { projectSavedViews: projectViewRewrite.views } : {}),
+      }
+      const localSettings = {
+        hideRawPropertiesOnEntityPages: draft.hideRawPropertiesOnEntityPages,
+        defaultHubGroupBy: draft.defaultHubGroupBy,
+        showCompletedByDefault: draft.showCompletedByDefault,
+        enableLinkedTodoSync: draft.enableLinkedTodoSync,
+      }
+
+      if (typeof logseq !== 'undefined' && typeof logseq.updateSettings === 'function') {
+        logseq.updateSettings(localSettings)
+      }
+      store.updateSettings({ ...store.settings, ...localSettings })
+      if (ctx.saveGraphState) {
+        ctx.saveGraphState(graphPatch)
+      } else if (typeof store.updateGraphState === 'function') {
+        store.updateGraphState(graphPatch)
+      } else {
+        store.updateSettings({ ...store.settings, ...graphPatch })
+      }
+
+      const affectedTasksCount = countEntitiesMatchingStatuses(
+        store.getAllTasks(),
+        new Set(taskPlan.statusMap.keys())
+      )
+      const affectedProjectsCount = countEntitiesMatchingStatuses(
+        store.getAllProjects(),
+        new Set(projectPlan.statusMap.keys())
+      )
+
+      if (affectedTasksCount === 0 && affectedProjectsCount === 0) {
+        ctx.showToast('Workflow settings saved.', 'success')
+        close()
+        return
+      }
+
+      saveBtn.disabled = true
+      resetBtn.disabled = true
+      saveBtn.textContent = 'Updating...'
+
+      void (async () => {
+        let totalUpdated = 0
+        const allFailed: string[] = []
+
+        const runTaskFallback = async () => {
+          let updated = 0
+          const failed: string[] = []
+          for (const task of store.getAllTasks()) {
+            const oldLower = task.status.trim().toLowerCase()
+            const nextStatus = taskPlan.statusMap.get(oldLower)
+            if (nextStatus && nextStatus !== task.status) {
+              try {
+                await ctx.mutations.updateTaskFields(
+                  task.originalName,
+                  { status: nextStatus },
+                  { syncTodos: taskPlan.categoryChangedLower.has(oldLower) }
+                )
+                updated++
+              } catch {
+                failed.push(task.originalName)
+              }
+            }
+          }
+          return { updatedCount: updated, failedPages: failed }
+        }
+
+        const runProjectFallback = async () => {
+          let updated = 0
+          const failed: string[] = []
+          for (const project of store.getAllProjects()) {
+            const oldLower = project.status.trim().toLowerCase()
+            const nextStatus = projectPlan.statusMap.get(oldLower)
+            if (nextStatus && nextStatus !== project.status) {
+              try {
+                await ctx.mutations.updateProjectFields(project.originalName, {
+                  status: nextStatus,
+                })
+                updated++
+              } catch {
+                failed.push(project.originalName)
+              }
+            }
+          }
+          return { updatedCount: updated, failedPages: failed }
+        }
+
+        if (affectedTasksCount > 0) {
+          const res =
+            typeof ctx.mutations?.applyStatusMigrations === 'function'
+              ? await ctx.mutations.applyStatusMigrations('task', taskPlan.statusMap, {
+                  categoryChangedLower: taskPlan.categoryChangedLower,
+                })
+              : await runTaskFallback()
+          totalUpdated += res.updatedCount
+          allFailed.push(...res.failedPages)
+        }
+
+        if (affectedProjectsCount > 0) {
+          const res =
+            typeof ctx.mutations?.applyStatusMigrations === 'function'
+              ? await ctx.mutations.applyStatusMigrations('project', projectPlan.statusMap, {
+                  categoryChangedLower: projectPlan.categoryChangedLower,
+                })
+              : await runProjectFallback()
+          totalUpdated += res.updatedCount
+          allFailed.push(...res.failedPages)
+        }
+
+        if (allFailed.length > 0) {
+          ctx.showToast(
+            `Workflow settings saved. Updated ${totalUpdated} item(s), ${allFailed.length} failed.`,
+            'warning'
+          )
+        } else {
+          ctx.showToast(
+            `Workflow settings saved. Updated ${totalUpdated} task/project status(es).`,
+            'success'
+          )
+        }
+        close()
+      })()
+    })
+
+    footer.append(resetBtn, saveBtn)
+    body.appendChild(footer)
+
+    updateValidationUi()
+  }
+
+  renderBody()
+  doc.body.appendChild(backdrop)
+  activeSettingsDrawerClose = close
+}

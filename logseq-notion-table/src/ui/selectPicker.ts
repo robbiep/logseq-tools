@@ -138,9 +138,13 @@ export function openSelectPicker(
       renderAll()
       input.focus()
     } else {
-      selected = [
-        { label: opt.label, isPage: Boolean(opt.isPage), raw: opt.isPage ? `[[${opt.label}]]` : opt.label },
-      ]
+      if (isLabelSelected(opt.label)) {
+        selected = []
+      } else {
+        selected = [
+          { label: opt.label, isPage: Boolean(opt.isPage), raw: opt.isPage ? `[[${opt.label}]]` : opt.label },
+        ]
+      }
       commitSelection()
       close()
     }

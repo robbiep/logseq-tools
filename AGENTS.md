@@ -12,6 +12,7 @@ This repository is a multi-project monorepo containing independent sub-projects 
 ## 2. Logseq Plugin Conventions
 
 - **Target platform:** Logseq plugins in this repo target **Logseq OG** (`@logseq/libs` 0.0.17 / Markdown graphs) unless a sub-project explicitly states otherwise.
+- **Cross-platform / graph-scoped state:** State that should travel with a graph across computers and stay isolated per graph (e.g., custom sort orders, saved views, custom statuses, label colors, table schemas) MUST be stored inside the graph as versioned HTML comment metadata (`<!-- <prefix>: {...} -->`) in an owning Markdown page/block—never solely in machine-local `logseq.settings` or `localStorage`. Keep only machine/user UI preferences in `logseq.settings`. Never embed `[[wiki-links]]` inside JSON metadata comments (to prevent phantom Logseq graph backlinks), and escape `-->` sequences inside serialized strings.
 - **Preserve plugin contracts:** Do not alter `package.json`'s `logseq` metadata block (`id`, `icon`, `main`, etc.), `useSettingsSchema` keys/defaults, slash commands, macro syntax, block property formats, persisted comment/metadata schemas, or host DOM/CSS hooks unless explicitly asked.
 - **Build artifacts:** Keep `dist/` and `node_modules/` gitignored/untracked; verify production builds generate `dist/` cleanly where applicable.
 

@@ -1,0 +1,3055 @@
+import {
+  formatShortDateDisplay,
+  formatShortTimestampDisplay,
+  isDateOverdue,
+} from '../model/dates'
+import { formatTableBadgeLabel } from '../model/views'
+import {
+  buildSubtaskIndex,
+  collectForbiddenDropTargets,
+  filterEffectiveMovedTasks,
+  getProjectProgress,
+  getSubtaskProgress,
+  wouldCreateCycle,
+} from '../model/hierarchy'
+import { groupTasks } from '../model/query'
+import type {
+  HubGroupBy,
+  Priority,
+  ProjectRecord,
+  TaskGroup,
+  TaskRecord,
+  TaskSortBy,
+  TaskViewMode,
+} from '../model/types'
+import {
+  getLabelColor,
+  getPrimaryStatusForGroup,
+  isStatusClosed,
+  PRIORITY_COLORS,
+  resolveStatusDefinition,
+  resolveStatusGroup,
+} from '../model/workflows'
+import type { UiContext } from './context'
+import { openDatePicker } from './datePicker'
+import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { openConfirmDeleteModal } from './modals'
+import { PageAutocompleteController } from './pageAutocomplete'
+import {
+  createProjectInline,
+  openLabelsPicker,
+  openPriorityPicker,
+  openProjectPicker,
+} from './pickers'
+import { stopEvents, toAnchorRect } from './popoverPosition'
+import { appendRichTitle } from './richTitle'
+import { openStatusPopover } from './statusPopover'
+
+const groupedListControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
+const groupedListCleanups = new WeakMap<HTMLElement, Array<() => void>>()
+const fallbackSelectionState = new WeakMap<
+  HTMLElement,
+  { selected: Set<string>; anchor: { current: string | null } }
+>()
+const keyboardGrabStateByDoc = new WeakMap<
+  Document,
+  { ticketId: string; refocus: boolean; announcement: string | null }
+>()
+
+const DRAG_THRESHOLD_PX = 4
+const INTERACTIVE_DESCENDANT_SELECTOR =
+  'button, input, a, select, textarea, [role="button"], .latm-row-select, .latm-drag-handle, .latm-title-page-link'
+const OVERLAY_CONTEXT_SELECTOR =
+  '[data-latm-mount="modal"], [data-latm-mount="hub-popover"], [data-latm-mount="status-popover"], [data-latm-mount="date-popover"], [data-latm-mount="picker-popover"], .latm-popover, .latm-modal-backdrop, .latm-drawer-backdrop, .latm-settings-drawer, .latm-autocomplete-menu'
+const SELECTION_CONTEXT_SELECTOR = `[data-latm-bulk-bar="true"], ${OVERLAY_CONTEXT_SELECTOR}`
+
+function asHostElement(target: EventTarget | null): Element | null {
+  if (!target || typeof target !== 'object') return null
+  const node = target as Node
+  if (node.nodeType === 1 && typeof (node as Element).closest === 'function') {
+    return node as Element
+  }
+  const parent = (node as { parentElement?: Element | null }).parentElement
+  if (parent && parent.nodeType === 1 && typeof parent.closest === 'function') {
+    return parent
+  }
+  return null
+}
+
+export function clearGroupedListResources(container: HTMLElement): void {
+  const controllers = groupedListControllers.get(container)
+  if (controllers) {
+    for (const ctrl of controllers) ctrl.destroy()
+    groupedListControllers.delete(container)
+  }
+  const cleanups = groupedListCleanups.get(container)
+  if (cleanups) {
+    for (const fn of cleanups) {
+      try {
+        fn()
+      } catch {
+        // Ignore cleanup error
+      }
+    }
+    groupedListCleanups.delete(container)
+  }
+}
+
+export interface ReorderTasksRequest {
+  draggedTaskNames: string[]
+  targetTaskName: string | null
+  position: 'before' | 'after' | 'inside'
+  targetGroup: TaskGroup
+  targetParentName: string | null
+  isCrossGroup: boolean
+  isParentChange: boolean
+}
+
+export interface GroupedListOptions {
+  groupBy: HubGroupBy
+  viewMode?: TaskViewMode
+  tasks: TaskRecord[]
+  projects: ProjectRecord[]
+  search?: string
+  showCompleted: boolean
+  showSubtasks?: boolean
+  activeSortBy?: TaskSortBy
+  hideProjectPillOnRows?: boolean
+  hideUnassignedIfEmpty?: boolean
+  hideGroupHeader?: boolean
+  hideEmptyGroupMessage?: boolean
+  lockedProjectName?: string | null
+  rootParentTaskName?: string | null
+  quickAddPlaceholder?: string
+  defaultStatusForQuickAdd?: string
+  emptyMessage?: string
+  collapsedGroups: Set<string>
+  expandedSubtasks: Set<string>
+  selectedTasks?: Set<string>
+  selectionAnchor?: { current: string | null }
+  dismissSelectionOnOutsideClick?: boolean
+  selectRowsOnClickWhenSelecting?: boolean
+  onSelectionChange?: () => void
+  onReorderTasks?: (req: ReorderTasksRequest) => void
+}
+
+interface RenderedTaskEntry {
+  lowerName: string
+  originalName: string
+  ticketId: string
+  title: string
+  rowEl: HTMLElement
+  handleEl: HTMLButtonElement | null
+  checkboxEl: HTMLInputElement
+  groupKey: string
+  depth: number
+  parentLowerName: string | null
+  parentOriginalName: string | null
+  hasExpandedChildrenArea: boolean
+  addSubtaskRowEl: HTMLElement | null
+}
+
+interface RenderedGroupEntry {
+  group: TaskGroup
+  groupEl: HTMLElement
+  checkboxEl: HTMLInputElement | null
+  rootLowerNames: string[]
+  entries: RenderedTaskEntry[]
+}
+
+export async function applyGroupPropertyDrop(
+  ctx: UiContext,
+  taskOriginalNames: readonly string[],
+  groupBy: HubGroupBy,
+  group: TaskGroup
+): Promise<void> {
+  for (const name of taskOriginalNames) {
+    await handleDropIntoGroup(ctx, name, groupBy, group)
+  }
+}
+
+export async function applyTaskDropMutations(
+  ctx: UiContext,
+  req: ReorderTasksRequest,
+  groupBy: HubGroupBy,
+  opts?: {
+    expandedSubtasks?: Set<string>
+    rootParentTaskName?: string | null
+  }
+): Promise<void> {
+  const effectiveNames = filterEffectiveMovedTasks(req.draggedTaskNames, ctx.store.tasksByLower)
+  if (effectiveNames.length === 0) return
+
+  if (req.targetParentName) {
+    const targetParent = ctx.store.getTask(req.targetParentName)
+    if (!targetParent) return
+    if (
+      opts?.expandedSubtasks &&
+      (opts.rootParentTaskName ?? '').toLowerCase() !== targetParent.lowerName
+    ) {
+      opts.expandedSubtasks.add(targetParent.lowerName)
+    }
+
+    for (const name of effectiveNames) {
+      const task = ctx.store.getTask(name)
+      if (!task) continue
+      if (wouldCreateCycle(task.lowerName, targetParent.originalName, ctx.store.tasksByLower)) {
+        continue
+      }
+      const patch: { parentTask?: string | null; project?: string | null } = {}
+      if ((task.parentTask ?? '').toLowerCase() !== targetParent.lowerName) {
+        patch.parentTask = targetParent.originalName
+      }
+      if ((task.project ?? '').toLowerCase() !== (targetParent.project ?? '').toLowerCase()) {
+        patch.project = targetParent.project
+      }
+      if (Object.keys(patch).length > 0) {
+        await ctx.mutations.updateTaskFields(task.originalName, patch)
+      }
+    }
+    return
+  }
+
+  for (const name of effectiveNames) {
+    const task = ctx.store.getTask(name)
+    if (!task) continue
+    const patch: {
+      parentTask?: string | null
+      project?: string | null
+      status?: string
+      priority?: Priority | null
+    } = {}
+
+    if (task.parentTask !== null) {
+      patch.parentTask = null
+    }
+
+    if (req.isCrossGroup || task.parentTask !== null) {
+      if (groupBy === 'project') {
+        const targetProject =
+          req.targetGroup.kind === 'project' && req.targetGroup.project
+            ? req.targetGroup.project.originalName
+            : null
+        if ((task.project ?? '').toLowerCase() !== (targetProject ?? '').toLowerCase()) {
+          patch.project = targetProject
+        }
+      } else if (groupBy === 'statusGroup' && req.targetGroup.statusGroupDef) {
+        const curGroup = resolveStatusGroup('task', task.status, ctx.store.settings)
+        if (curGroup.id !== req.targetGroup.statusGroupDef.id) {
+          patch.status = getPrimaryStatusForGroup(
+            'task',
+            req.targetGroup.statusGroupDef.id,
+            ctx.store.settings
+          )
+        }
+      } else if (groupBy === 'status' && req.targetGroup.statusDef) {
+        if (task.status.toLowerCase() !== req.targetGroup.statusDef.name.toLowerCase()) {
+          patch.status = req.targetGroup.statusDef.name
+        }
+      } else if (groupBy === 'priority') {
+        const targetPrio = req.targetGroup.priority ?? null
+        if (task.priority !== targetPrio) {
+          patch.priority = targetPrio
+        }
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      await ctx.mutations.updateTaskFields(task.originalName, patch)
+    }
+  }
+}
+
+export function renderGroupedList(
+  container: HTMLElement,
+  ctx: UiContext,
+  opts: GroupedListOptions
+): void {
+  const { doc, store, mutations } = ctx
+  const settings = store.settings
+  const showSubtasks = opts.showSubtasks !== false
+  const viewMode: TaskViewMode = opts.viewMode === 'table' ? 'table' : 'list'
+  const hideProjectColumn = Boolean(opts.hideProjectPillOnRows || opts.groupBy === 'project')
+  clearGroupedListResources(container)
+
+  const activeControllers: PageAutocompleteController[] = []
+  const activeCleanups: Array<() => void> = []
+  groupedListControllers.set(container, activeControllers)
+  groupedListCleanups.set(container, activeCleanups)
+  container.classList.add('latm-grouped-list')
+  container.classList.toggle('latm-grouped-list-table', viewMode === 'table')
+  container.classList.toggle('latm-task-table-no-project', viewMode === 'table' && hideProjectColumn)
+  container.setAttribute('data-latm-grouped-list', 'true')
+  container.removeAttribute('data-drop')
+  container.style.removeProperty('--latm-drop-x')
+  container.style.removeProperty('--latm-drop-y')
+  container.style.removeProperty('--latm-drop-w')
+  container.textContent = ''
+
+  let localSel = fallbackSelectionState.get(container)
+  if (!localSel) {
+    localSel = { selected: new Set<string>(), anchor: { current: null } }
+    fallbackSelectionState.set(container, localSel)
+  }
+  const selectedTasks = opts.selectedTasks ?? localSel.selected
+  const selectionAnchor = opts.selectionAnchor ?? localSel.anchor
+
+  const canDragBetweenGroups =
+    opts.groupBy === 'project' ||
+    opts.groupBy === 'status' ||
+    opts.groupBy === 'statusGroup' ||
+    opts.groupBy === 'priority'
+  const canDragRows = canDragBetweenGroups || Boolean(opts.onReorderTasks)
+
+  const allTasks = store.getAllTasks()
+  const subtaskIndex = buildSubtaskIndex(opts.tasks, { preserveOrder: true })
+  const rootParentOriginalName = opts.rootParentTaskName ?? null
+  const rootParentLowerName = rootParentOriginalName ? rootParentOriginalName.toLowerCase() : null
+
+  const visibleSet = new Set(opts.tasks.map((t) => t.lowerName))
+  const rootTasksInView = showSubtasks
+    ? opts.tasks.filter((t) => !t.parentTask || !visibleSet.has(t.parentTask.toLowerCase()))
+    : opts.tasks
+
+  const groups = groupTasks({
+    groupBy: opts.groupBy,
+    tasks: rootTasksInView,
+    projects: opts.projects,
+    settings,
+    search: opts.search,
+    includeEmptyGroups: false,
+    hideUnassignedIfEmpty: opts.hideUnassignedIfEmpty,
+  })
+
+  if (groups.length === 0) {
+    container.classList.remove('latm-has-selection')
+    keyboardGrabStateByDoc.delete(doc)
+    const empty = doc.createElement('div')
+    empty.className = 'latm-empty-state'
+    empty.textContent = opts.emptyMessage ?? 'No tasks match the current view and filters.'
+    container.appendChild(empty)
+    return
+  }
+
+  const liveRegion = doc.createElement('div')
+  liveRegion.className = 'latm-sr-only'
+  liveRegion.setAttribute('aria-live', 'polite')
+  liveRegion.setAttribute('aria-atomic', 'true')
+  container.appendChild(liveRegion)
+
+  let announceTimer: ReturnType<typeof setTimeout> | null = null
+  const announce = (message: string) => {
+    if (announceTimer !== null) {
+      clearTimeout(announceTimer)
+      announceTimer = null
+    }
+    liveRegion.textContent = ''
+    announceTimer = setTimeout(() => {
+      announceTimer = null
+      if (liveRegion.isConnected) {
+        liveRegion.textContent = message
+      }
+    }, 30)
+  }
+  activeCleanups.push(() => {
+    if (announceTimer !== null) {
+      clearTimeout(announceTimer)
+      announceTimer = null
+    }
+  })
+
+  const bulkBarHost = doc.createElement('div')
+  bulkBarHost.className = 'latm-bulk-bar-host'
+  container.appendChild(bulkBarHost)
+
+  let listHost: HTMLElement = container
+  if (viewMode === 'table') {
+    const scrollWrap = doc.createElement('div')
+    scrollWrap.className = 'latm-table-scroll-wrap'
+    scrollWrap.tabIndex = 0
+    scrollWrap.setAttribute('role', 'region')
+    scrollWrap.setAttribute('aria-label', 'Tasks table')
+
+    const headerRow = doc.createElement('div')
+    headerRow.className = 'latm-task-table-header'
+    headerRow.setAttribute('role', 'row')
+
+    const cols: Array<[string, string]> = [
+      ['latm-task-col-name', 'Task'],
+      ['latm-task-col-status', 'Status'],
+      ['latm-task-col-prio', 'Priority'],
+    ]
+    if (!hideProjectColumn) {
+      cols.push(['latm-task-col-proj', 'Project'])
+    }
+    cols.push(['latm-task-col-due', 'Due'], ['latm-task-col-labels', 'Labels'])
+
+    for (const [cls, label] of cols) {
+      const colEl = doc.createElement('div')
+      colEl.className = cls
+      colEl.setAttribute('role', 'columnheader')
+      colEl.textContent = label
+      headerRow.appendChild(colEl)
+    }
+
+    scrollWrap.appendChild(headerRow)
+    container.appendChild(scrollWrap)
+    listHost = scrollWrap
+  }
+
+  const renderedEntries: RenderedTaskEntry[] = []
+  const renderedGroups: RenderedGroupEntry[] = []
+  const win = doc.defaultView || window
+  let activeDragCleanup: (() => void) | null = null
+
+  const clearDropMarker = () => {
+    container.removeAttribute('data-drop')
+    container.style.removeProperty('--latm-drop-x')
+    container.style.removeProperty('--latm-drop-y')
+    container.style.removeProperty('--latm-drop-w')
+    for (const grpEntry of renderedGroups) {
+      grpEntry.groupEl.classList.remove('latm-group-drop-active')
+    }
+    for (const re of renderedEntries) {
+      re.rowEl.classList.remove('latm-task-row-drop-inside')
+    }
+  }
+
+  const findScrollContainer = (startEl: HTMLElement): HTMLElement | null => {
+    let cur = startEl.parentElement
+    while (cur && cur !== doc.body && cur !== doc.documentElement) {
+      try {
+        const oy = win.getComputedStyle(cur).overflowY
+        if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && cur.scrollHeight > cur.clientHeight + 1) {
+          return cur
+        }
+      } catch {
+        // Ignore computed style error
+      }
+      cur = cur.parentElement
+    }
+    return (doc.scrollingElement as HTMLElement | null) ?? null
+  }
+
+  const getTaskRecord = (lowerName: string, group: TaskGroup): TaskRecord | null => {
+    return (
+      store.getTask(lowerName) ??
+      opts.tasks.find((t) => t.lowerName === lowerName) ??
+      group.tasks.find((t) => t.lowerName === lowerName) ??
+      null
+    )
+  }
+
+  const startPointerDrag = (
+    downEv: PointerEvent,
+    entry: RenderedTaskEntry,
+    group: TaskGroup,
+    fromHandle: boolean
+  ) => {
+    if (downEv.button !== 0) return
+    if (activeDragCleanup) return
+    if (!fromHandle) {
+      const targetEl = asHostElement(downEv.target)
+      if (targetEl?.closest(INTERACTIVE_DESCENDANT_SELECTOR)) return
+    }
+
+    downEv.stopPropagation()
+    if (fromHandle) {
+      downEv.preventDefault()
+    }
+
+    const activePointerId = typeof downEv.pointerId === 'number' ? downEv.pointerId : null
+    const captureEl: HTMLElement = fromHandle && entry.handleEl ? entry.handleEl : entry.rowEl
+    if (fromHandle && activePointerId !== null && typeof captureEl.setPointerCapture === 'function') {
+      try {
+        captureEl.setPointerCapture(activePointerId)
+      } catch {
+        // Ignore capture failure on detached/synthetic nodes
+      }
+    }
+
+    const startX = typeof downEv.clientX === 'number' ? downEv.clientX : 0
+    const startY = typeof downEv.clientY === 'number' ? downEv.clientY : 0
+    let lastClientX = startX
+    let lastClientY = startY
+    const scrollEl = findScrollContainer(container)
+
+    let dragging = false
+    let currentDx = 0
+    let currentDy = 0
+    let draggingTaskNames: string[] = []
+    let draggingLowerSet = new Set<string>()
+    let dragOverlayEl: HTMLElement | null = null
+    let forbiddenTargetLowers = new Set<string>()
+    const draggingSourceGroupKey = group.key
+    let currentDrop: {
+      targetGroup: TaskGroup
+      targetTask: TaskRecord | null
+      position: 'before' | 'after' | 'inside'
+      targetParentName: string | null
+      isCrossGroup: boolean
+      isParentChange: boolean
+    } | null = null
+    let rafId: number | null = null
+    let lastFrameTime = 0
+
+    const isSamePointer = (ev: PointerEvent): boolean =>
+      activePointerId === null || typeof ev.pointerId !== 'number' || ev.pointerId === activePointerId
+
+    const findTargetGroupEntry = (clientY: number): RenderedGroupEntry | null => {
+      if (renderedGroups.length === 0) return null
+      let best = renderedGroups[0]
+      let bestDist = Infinity
+      for (const grpEntry of renderedGroups) {
+        const r = grpEntry.groupEl.getBoundingClientRect()
+        if (clientY >= r.top && clientY <= r.bottom) {
+          return grpEntry
+        }
+        const dist = clientY < r.top ? r.top - clientY : clientY - r.bottom
+        if (dist < bestDist) {
+          bestDist = dist
+          best = grpEntry
+        }
+      }
+      return best
+    }
+
+    const updateDropTarget = (clientX: number, clientY: number) => {
+      if (dragging && dragOverlayEl) {
+        currentDx = clientX - startX
+        currentDy = clientY - startY
+        dragOverlayEl.style.translate = `${currentDx}px ${currentDy}px`
+      }
+
+      clearDropMarker()
+      const targetGrpEntry = findTargetGroupEntry(clientY)
+      if (!targetGrpEntry) {
+        currentDrop = null
+        return
+      }
+
+      const isCrossGroup = targetGrpEntry.group.key !== draggingSourceGroupKey
+      const entries = targetGrpEntry.entries
+      const isParentForbidden = (parentLower: string | null): boolean =>
+        Boolean(parentLower && forbiddenTargetLowers.has(parentLower))
+
+      if (entries.length === 0) {
+        const draggedHasDiffParent = draggingTaskNames.some((n) => {
+          const curParent = getTaskRecord(n.toLowerCase(), group)?.parentTask?.toLowerCase() ?? null
+          return curParent !== rootParentLowerName
+        })
+        if (isCrossGroup || draggedHasDiffParent) {
+          targetGrpEntry.groupEl.classList.add('latm-group-drop-active')
+          currentDrop = {
+            targetGroup: targetGrpEntry.group,
+            targetTask: null,
+            position: 'after',
+            targetParentName: rootParentOriginalName,
+            isCrossGroup,
+            isParentChange: draggedHasDiffParent,
+          }
+        } else {
+          currentDrop = null
+        }
+        return
+      }
+
+      const rawRects = entries.map((re) => {
+        const r = re.rowEl.getBoundingClientRect()
+        return {
+          left: r.left,
+          right: r.right,
+          width: r.width,
+          top: r.top,
+          bottom: r.bottom,
+          height: r.height,
+        }
+      })
+
+      const addSubRects = entries.map((re) => {
+        if (!re.addSubtaskRowEl) return null
+        const ar = re.addSubtaskRowEl.getBoundingClientRect()
+        return {
+          left: ar.left,
+          right: ar.right,
+          width: ar.width,
+          top: ar.top,
+          bottom: ar.bottom,
+          height: ar.height,
+        }
+      })
+
+      type ResolvedDrop = {
+        targetEntry: RenderedTaskEntry | null
+        position: 'before' | 'after' | 'inside'
+        targetParentName: string | null
+        targetDepth: number
+        markerX: number
+        markerY: number
+        markerW: number
+        drawLine?: boolean
+      }
+      let resolved: ResolvedDrop | null = null
+
+      const hitRowIdx = rawRects.findIndex(
+        (r) => r.height > 0 && clientY >= r.top && clientY <= r.bottom
+      )
+
+      if (hitRowIdx !== -1) {
+        const re = entries[hitRowIdx]
+        const r = rawRects[hitRowIdx]
+        if (forbiddenTargetLowers.has(re.lowerName)) {
+          currentDrop = null
+          return
+        }
+        const relY = (clientY - r.top) / r.height
+        const topThreshold = showSubtasks ? 0.28 : 0.5
+        const bottomThreshold = showSubtasks ? 0.72 : 0.5
+
+        if (showSubtasks && relY > topThreshold && relY < bottomThreshold) {
+          if (!isCrossGroup && draggingTaskNames.length === 1) {
+            const dt = getTaskRecord(draggingTaskNames[0].toLowerCase(), group)
+            if (dt && (dt.parentTask ?? '').toLowerCase() === re.lowerName) {
+              currentDrop = null
+              return
+            }
+          }
+          resolved = {
+            targetEntry: re,
+            position: 'inside',
+            targetParentName: re.originalName,
+            targetDepth: re.depth + 1,
+            markerX: r.left,
+            markerY: r.top,
+            markerW: r.width,
+          }
+        } else if (relY <= topThreshold) {
+          if (isParentForbidden(re.parentLowerName)) {
+            currentDrop = null
+            return
+          }
+          const indentOffset = re.depth * 28
+          resolved = {
+            targetEntry: re,
+            position: 'before',
+            targetParentName: re.parentOriginalName,
+            targetDepth: re.depth,
+            markerX: r.left + 12 + indentOffset,
+            markerY: r.top,
+            markerW: Math.max(0, r.width - 24 - indentOffset),
+          }
+        } else if (re.hasExpandedChildrenArea && !forbiddenTargetLowers.has(re.lowerName)) {
+          const childDepth = re.depth + 1
+          const indentOffset = childDepth * 28
+          const firstChild = entries.find(
+            (e) => e.parentLowerName === re.lowerName && !draggingLowerSet.has(e.lowerName)
+          )
+          if (firstChild) {
+            resolved = {
+              targetEntry: firstChild,
+              position: 'before',
+              targetParentName: re.originalName,
+              targetDepth: childDepth,
+              markerX: r.left + 12 + indentOffset,
+              markerY: r.bottom,
+              markerW: Math.max(0, r.width - 24 - indentOffset),
+            }
+          } else {
+            resolved = {
+              targetEntry: re,
+              position: 'inside',
+              targetParentName: re.originalName,
+              targetDepth: childDepth,
+              markerX: r.left + 12 + indentOffset,
+              markerY: r.bottom,
+              markerW: Math.max(0, r.width - 24 - indentOffset),
+              drawLine: true,
+            }
+          }
+        } else {
+          if (isParentForbidden(re.parentLowerName)) {
+            currentDrop = null
+            return
+          }
+          const indentOffset = re.depth * 28
+          resolved = {
+            targetEntry: re,
+            position: 'after',
+            targetParentName: re.parentOriginalName,
+            targetDepth: re.depth,
+            markerX: r.left + 12 + indentOffset,
+            markerY: r.bottom,
+            markerW: Math.max(0, r.width - 24 - indentOffset),
+          }
+        }
+      } else {
+        const hitAddIdx = addSubRects.findIndex(
+          (ar) => ar !== null && ar.height > 0 && clientY >= ar.top && clientY <= ar.bottom
+        )
+        if (hitAddIdx !== -1) {
+          const owner = entries[hitAddIdx]
+          const ar = addSubRects[hitAddIdx]!
+          const isOutdent =
+            clientY > ar.top + ar.height * 0.65 || clientX < ar.left + 16 + owner.depth * 28 + 20
+          if (!isOutdent) {
+            if (forbiddenTargetLowers.has(owner.lowerName)) {
+              currentDrop = null
+              return
+            }
+            const childDepth = owner.depth + 1
+            const indentOffset = childDepth * 28
+            const ownerChildren = entries.filter(
+              (e) => e.parentLowerName === owner.lowerName && !draggingLowerSet.has(e.lowerName)
+            )
+            const lastChild = ownerChildren[ownerChildren.length - 1]
+            if (lastChild) {
+              resolved = {
+                targetEntry: lastChild,
+                position: 'after',
+                targetParentName: owner.originalName,
+                targetDepth: childDepth,
+                markerX: ar.left + 12 + indentOffset,
+                markerY: ar.top,
+                markerW: Math.max(0, ar.width - 24 - indentOffset),
+              }
+            } else {
+              resolved = {
+                targetEntry: owner,
+                position: 'inside',
+                targetParentName: owner.originalName,
+                targetDepth: childDepth,
+                markerX: ar.left + 12 + indentOffset,
+                markerY: ar.top,
+                markerW: Math.max(0, ar.width - 24 - indentOffset),
+                drawLine: true,
+              }
+            }
+          } else {
+            if (
+              forbiddenTargetLowers.has(owner.lowerName) ||
+              isParentForbidden(owner.parentLowerName)
+            ) {
+              currentDrop = null
+              return
+            }
+            const indentOffset = owner.depth * 28
+            resolved = {
+              targetEntry: owner,
+              position: 'after',
+              targetParentName: owner.parentOriginalName,
+              targetDepth: owner.depth,
+              markerX: ar.left + 12 + indentOffset,
+              markerY: ar.bottom,
+              markerW: Math.max(0, ar.width - 24 - indentOffset),
+            }
+          }
+        } else {
+          const firstRect = rawRects[0]
+          const lastRect = rawRects[rawRects.length - 1]
+          let maxBottom = lastRect.bottom
+          for (const ar of addSubRects) {
+            if (ar && ar.height > 0 && ar.bottom > maxBottom) {
+              maxBottom = ar.bottom
+            }
+          }
+
+          if (firstRect.height > 0 && clientY < firstRect.top) {
+            const firstRoot = entries.find(
+              (e) => e.depth === 0 && !draggingLowerSet.has(e.lowerName)
+            )
+            if (firstRoot) {
+              resolved = {
+                targetEntry: firstRoot,
+                position: 'before',
+                targetParentName: rootParentOriginalName,
+                targetDepth: 0,
+                markerX: firstRect.left + 12,
+                markerY: firstRect.top,
+                markerW: Math.max(0, firstRect.width - 24),
+              }
+            }
+          } else if (lastRect.height > 0 && clientY > maxBottom) {
+            let lastRoot: RenderedTaskEntry | null = null
+            for (let i = entries.length - 1; i >= 0; i--) {
+              if (entries[i].depth === 0 && !draggingLowerSet.has(entries[i].lowerName)) {
+                lastRoot = entries[i]
+                break
+              }
+            }
+            if (lastRoot) {
+              resolved = {
+                targetEntry: lastRoot,
+                position: 'after',
+                targetParentName: rootParentOriginalName,
+                targetDepth: 0,
+                markerX: lastRect.left + 12,
+                markerY: maxBottom,
+                markerW: Math.max(0, lastRect.width - 24),
+              }
+            }
+          } else {
+            let slotIdx = entries.length
+            for (let i = 0; i < rawRects.length; i++) {
+              const r = rawRects[i]
+              const mid = r.top + r.height / 2
+              if (clientY < mid) {
+                slotIdx = i
+                break
+              }
+            }
+            let refIdx = -1
+            let pos: 'before' | 'after' = 'before'
+            for (let i = slotIdx; i < entries.length; i++) {
+              if (!draggingLowerSet.has(entries[i].lowerName)) {
+                refIdx = i
+                pos = 'before'
+                break
+              }
+            }
+            if (refIdx === -1) {
+              for (let i = slotIdx - 1; i >= 0; i--) {
+                if (!draggingLowerSet.has(entries[i].lowerName)) {
+                  refIdx = i
+                  pos = 'after'
+                  break
+                }
+              }
+            }
+            if (refIdx !== -1) {
+              const refEntry = entries[refIdx]
+              const refRect = rawRects[refIdx]
+              if (isParentForbidden(refEntry.parentLowerName)) {
+                currentDrop = null
+                return
+              }
+              const indentOffset = refEntry.depth * 28
+              resolved = {
+                targetEntry: refEntry,
+                position: pos,
+                targetParentName: refEntry.parentOriginalName,
+                targetDepth: refEntry.depth,
+                markerX: refRect.left + 12 + indentOffset,
+                markerY: pos === 'before' ? refRect.top : refRect.bottom,
+                markerW: Math.max(0, refRect.width - 24 - indentOffset),
+              }
+            }
+          }
+        }
+      }
+
+      if (!resolved || !resolved.targetEntry) {
+        const draggedHasDiffParent = draggingTaskNames.some((n) => {
+          const curParent = getTaskRecord(n.toLowerCase(), group)?.parentTask?.toLowerCase() ?? null
+          return curParent !== rootParentLowerName
+        })
+        if (isCrossGroup || draggedHasDiffParent) {
+          targetGrpEntry.groupEl.classList.add('latm-group-drop-active')
+          currentDrop = {
+            targetGroup: targetGrpEntry.group,
+            targetTask: null,
+            position: 'after',
+            targetParentName: rootParentOriginalName,
+            isCrossGroup,
+            isParentChange: draggedHasDiffParent,
+          }
+        } else {
+          currentDrop = null
+        }
+        return
+      }
+
+      const targetParentLower = resolved.targetParentName?.toLowerCase() ?? null
+      const isParentChange = draggingTaskNames.some((n) => {
+        const curParent = getTaskRecord(n.toLowerCase(), group)?.parentTask?.toLowerCase() ?? null
+        return curParent !== targetParentLower
+      })
+
+      if (!isCrossGroup && !isParentChange && resolved.position !== 'inside') {
+        const siblings = entries.filter((e) => e.parentLowerName === targetParentLower)
+        const curOrder = siblings.map((e) => e.lowerName)
+        const movedSibs = siblings
+          .filter((e) => draggingLowerSet.has(e.lowerName))
+          .map((e) => e.lowerName)
+        if (movedSibs.length === draggingLowerSet.size && movedSibs.length > 0) {
+          const remaining = siblings
+            .filter((e) => !draggingLowerSet.has(e.lowerName))
+            .map((e) => e.lowerName)
+          const targetSibIdx = remaining.indexOf(resolved.targetEntry.lowerName)
+          if (targetSibIdx !== -1) {
+            const insertAt = resolved.position === 'before' ? targetSibIdx : targetSibIdx + 1
+            const simOrder = [...remaining]
+            simOrder.splice(insertAt, 0, ...movedSibs)
+            if (
+              simOrder.length === curOrder.length &&
+              simOrder.every((v, idx) => v === curOrder[idx])
+            ) {
+              currentDrop = null
+              return
+            }
+          }
+        }
+      }
+
+      if (resolved.position === 'inside' && !resolved.drawLine) {
+        resolved.targetEntry.rowEl.classList.add('latm-task-row-drop-inside')
+      } else {
+        container.setAttribute('data-drop', 'true')
+        container.style.setProperty('--latm-drop-x', `${resolved.markerX}px`)
+        container.style.setProperty('--latm-drop-y', `${resolved.markerY}px`)
+        container.style.setProperty('--latm-drop-w', `${resolved.markerW}px`)
+      }
+      if (isCrossGroup) {
+        targetGrpEntry.groupEl.classList.add('latm-group-drop-active')
+      }
+
+      const targetTask = getTaskRecord(resolved.targetEntry.lowerName, targetGrpEntry.group)
+      currentDrop = {
+        targetGroup: targetGrpEntry.group,
+        targetTask,
+        position: resolved.position,
+        targetParentName: resolved.targetParentName,
+        isCrossGroup,
+        isParentChange,
+      }
+    }
+
+    const stepAutoScroll = (now: number) => {
+      if (!dragging) return
+      if (lastFrameTime === 0) lastFrameTime = now
+      const dt = Math.min(48, Math.max(0, now - lastFrameTime))
+      lastFrameTime = now
+      if (scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight + 1) {
+        const sr = scrollEl.getBoundingClientRect()
+        const edgeZone = Math.min(48, sr.height / 3)
+        let delta = 0
+        if (edgeZone > 0 && sr.height > 0) {
+          if (lastClientY < sr.top + edgeZone) {
+            const intensity = Math.min(2, (sr.top + edgeZone - lastClientY) / edgeZone)
+            delta = -intensity * 0.45 * dt
+          } else if (lastClientY > sr.bottom - edgeZone) {
+            const intensity = Math.min(2, (lastClientY - (sr.bottom - edgeZone)) / edgeZone)
+            delta = intensity * 0.45 * dt
+          }
+        }
+        if (delta !== 0) {
+          const prevTop = scrollEl.scrollTop
+          scrollEl.scrollTop += delta
+          if (scrollEl.scrollTop !== prevTop) {
+            updateDropTarget(lastClientX, lastClientY)
+          }
+        }
+      }
+      if (typeof win.requestAnimationFrame === 'function') {
+        rafId = win.requestAnimationFrame(stepAutoScroll)
+      }
+    }
+
+    const animateSnapback = (
+      overlayEl: HTMLElement | null,
+      fromDx: number,
+      fromDy: number
+    ) => {
+      if (!overlayEl) return
+      const reducedMotion =
+        typeof win.matchMedia === 'function' &&
+        win.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (reducedMotion || (fromDx === 0 && fromDy === 0) || typeof overlayEl.animate !== 'function') {
+        overlayEl.remove()
+        return
+      }
+      overlayEl.style.translate = ''
+      try {
+        const anim = overlayEl.animate(
+          [{ translate: `${fromDx}px ${fromDy}px` }, { translate: '0px 0px' }],
+          { duration: 150, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
+        )
+        if (anim && typeof anim === 'object') {
+          anim.onfinish = () => overlayEl.remove()
+          anim.oncancel = () => overlayEl.remove()
+        } else {
+          overlayEl.remove()
+        }
+      } catch {
+        overlayEl.remove()
+      }
+    }
+
+    const cleanup = (keepOverlayForSnapback = false) => {
+      doc.removeEventListener('pointermove', onPointerMove as EventListener, true)
+      doc.removeEventListener('pointerup', onPointerUp as EventListener, true)
+      doc.removeEventListener('pointercancel', onPointerCancel as EventListener, true)
+      doc.removeEventListener('keydown', onDragEscape, true)
+      captureEl.removeEventListener('lostpointercapture', onLostCapture)
+      if (rafId !== null && typeof win.cancelAnimationFrame === 'function') {
+        win.cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      if (
+        activePointerId !== null &&
+        typeof captureEl.hasPointerCapture === 'function' &&
+        typeof captureEl.releasePointerCapture === 'function'
+      ) {
+        try {
+          if (captureEl.hasPointerCapture(activePointerId)) {
+            captureEl.releasePointerCapture(activePointerId)
+          }
+        } catch {
+          // Ignore release failure
+        }
+      }
+      doc.documentElement?.classList.remove('latm-dragging-active')
+      doc.body?.classList.remove('latm-dragging-active')
+      for (const r of renderedEntries) {
+        r.rowEl.classList.remove(
+          'latm-task-row-dragging',
+          'latm-task-row-dragging-source',
+          'latm-task-row-dragging-secondary'
+        )
+      }
+      if (!keepOverlayForSnapback && dragOverlayEl) {
+        dragOverlayEl.remove()
+      }
+      dragOverlayEl = null
+      clearDropMarker()
+      if (activeDragCleanup === cleanup) {
+        activeDragCleanup = null
+      }
+    }
+
+    const onPointerMove = (moveEv: PointerEvent) => {
+      if (!isSamePointer(moveEv)) return
+      const cx = typeof moveEv.clientX === 'number' ? moveEv.clientX : startX
+      const cy = typeof moveEv.clientY === 'number' ? moveEv.clientY : startY
+      lastClientX = cx
+      lastClientY = cy
+
+      if (!dragging) {
+        if (Math.hypot(cx - startX, cy - startY) < DRAG_THRESHOLD_PX) return
+        dragging = true
+        moveEv.preventDefault()
+
+        if (selectedTasks.has(entry.lowerName) && selectedTasks.size > 0) {
+          draggingTaskNames = renderedEntries
+            .filter((r) => selectedTasks.has(r.lowerName))
+            .map((r) => r.originalName)
+        } else {
+          draggingTaskNames = [entry.originalName]
+        }
+        draggingLowerSet = new Set(draggingTaskNames.map((n) => n.toLowerCase()))
+        const draggingEntries = renderedEntries.filter((r) => draggingLowerSet.has(r.lowerName))
+        forbiddenTargetLowers = collectForbiddenDropTargets(draggingLowerSet, allTasks)
+
+        if (activePointerId !== null && typeof captureEl.setPointerCapture === 'function') {
+          try {
+            if (typeof captureEl.hasPointerCapture !== 'function' || !captureEl.hasPointerCapture(activePointerId)) {
+              captureEl.setPointerCapture(activePointerId)
+            }
+          } catch {
+            // Ignore capture failure
+          }
+        }
+
+        for (const oldOverlay of Array.from(doc.querySelectorAll('[data-latm-mount="drag-overlay"]'))) {
+          oldOverlay.remove()
+        }
+        const overlay = doc.createElement('div')
+        overlay.className = 'latm-drag-overlay forbid-edit'
+        overlay.setAttribute('data-latm-mount', 'drag-overlay')
+        overlay.setAttribute('aria-hidden', 'true')
+        for (const draggedEntry of draggingEntries) {
+          const rect = draggedEntry.rowEl.getBoundingClientRect()
+          const ghost = draggedEntry.rowEl.cloneNode(true) as HTMLElement
+          ghost.removeAttribute('id')
+          ghost.removeAttribute('data-latm-task-ticket')
+          for (const attrEl of Array.from(
+            ghost.querySelectorAll('[id], [data-latm-task-ticket], [data-latm-drag-handle], [data-latm-row-select], [data-latm-subtask-toggle]')
+          )) {
+            attrEl.removeAttribute('id')
+            attrEl.removeAttribute('data-latm-task-ticket')
+            attrEl.removeAttribute('data-latm-drag-handle')
+            attrEl.removeAttribute('data-latm-row-select')
+            attrEl.removeAttribute('data-latm-subtask-toggle')
+          }
+          ghost.classList.remove(
+            'latm-task-row-dragging-source',
+            'latm-task-row-dragging-secondary',
+            'latm-task-row-kbd-grabbed'
+          )
+          ghost.classList.add('latm-task-row-dragging')
+          ghost.style.position = 'fixed'
+          ghost.style.left = `${rect.left}px`
+          ghost.style.top = `${rect.top}px`
+          ghost.style.width = `${rect.width}px`
+          ghost.style.height = `${rect.height}px`
+          ghost.style.margin = '0'
+          ghost.style.boxSizing = 'border-box'
+          overlay.appendChild(ghost)
+        }
+        doc.body.appendChild(overlay)
+        dragOverlayEl = overlay
+
+        doc.documentElement?.classList.add('latm-dragging-active')
+        doc.body?.classList.add('latm-dragging-active')
+        for (const r of renderedEntries) {
+          if (draggingLowerSet.has(r.lowerName)) {
+            r.rowEl.classList.add('latm-task-row-dragging-source')
+          } else if (forbiddenTargetLowers.has(r.lowerName)) {
+            r.rowEl.classList.add('latm-task-row-dragging-secondary')
+          }
+        }
+
+        if (typeof win.requestAnimationFrame === 'function') {
+          lastFrameTime = 0
+          rafId = win.requestAnimationFrame(stepAutoScroll)
+        }
+      }
+
+      moveEv.preventDefault()
+      updateDropTarget(cx, cy)
+    }
+
+    const onPointerUp = (upEv: PointerEvent) => {
+      if (!isSamePointer(upEv)) return
+      const wasDragging = dragging
+      const finalDrop = currentDrop
+      const finalDragged = [...draggingTaskNames]
+      const snapOverlay = dragOverlayEl
+      const snapDx = currentDx
+      const snapDy = currentDy
+      cleanup(wasDragging && !finalDrop)
+      if (!wasDragging) return
+
+      upEv.preventDefault()
+      upEv.stopPropagation()
+
+      let suppressNextClick = true
+      const onPostDragClick = (clickEv: MouseEvent) => {
+        if (!suppressNextClick) return
+        suppressNextClick = false
+        clickEv.preventDefault()
+        clickEv.stopPropagation()
+        entry.rowEl.removeEventListener('click', onPostDragClick, true)
+      }
+      entry.rowEl.addEventListener('click', onPostDragClick, true)
+      setTimeout(() => {
+        suppressNextClick = false
+        entry.rowEl.removeEventListener('click', onPostDragClick, true)
+      }, 0)
+
+      if (!finalDrop) {
+        animateSnapback(snapOverlay, snapDx, snapDy)
+        return
+      }
+      const req: ReorderTasksRequest = {
+        draggedTaskNames: finalDragged,
+        targetTaskName: finalDrop.targetTask?.originalName ?? null,
+        position: finalDrop.position,
+        targetGroup: finalDrop.targetGroup,
+        targetParentName: finalDrop.targetParentName,
+        isCrossGroup: finalDrop.isCrossGroup,
+        isParentChange: finalDrop.isParentChange,
+      }
+      if (opts.onReorderTasks) {
+        opts.onReorderTasks(req)
+      } else if (canDragBetweenGroups && (finalDrop.isCrossGroup || finalDrop.isParentChange)) {
+        void applyTaskDropMutations(ctx, req, opts.groupBy, {
+          expandedSubtasks: opts.expandedSubtasks,
+          rootParentTaskName: opts.rootParentTaskName,
+        })
+      }
+    }
+
+    const onPointerCancel = (cancelEv: PointerEvent) => {
+      if (!isSamePointer(cancelEv)) return
+      const wasDragging = dragging
+      const snapOverlay = dragOverlayEl
+      const snapDx = currentDx
+      const snapDy = currentDy
+      cleanup(wasDragging)
+      if (wasDragging) {
+        animateSnapback(snapOverlay, snapDx, snapDy)
+        announce('Reorder canceled.')
+      }
+    }
+
+    const onDragEscape = (keyEv: KeyboardEvent) => {
+      if (keyEv.key !== 'Escape') return
+      const wasDragging = dragging
+      const snapOverlay = dragOverlayEl
+      const snapDx = currentDx
+      const snapDy = currentDy
+      keyEv.preventDefault()
+      keyEv.stopPropagation()
+      cleanup(wasDragging)
+      if (wasDragging) {
+        animateSnapback(snapOverlay, snapDx, snapDy)
+        announce('Reorder canceled.')
+      }
+    }
+
+    const onLostCapture = () => {
+      if (!activeDragCleanup) return
+      const wasDragging = dragging
+      cleanup()
+      if (wasDragging) {
+        announce('Reorder canceled.')
+      }
+    }
+
+    activeDragCleanup = cleanup
+    doc.addEventListener('pointermove', onPointerMove as EventListener, true)
+    doc.addEventListener('pointerup', onPointerUp as EventListener, true)
+    doc.addEventListener('pointercancel', onPointerCancel as EventListener, true)
+    doc.addEventListener('keydown', onDragEscape, true)
+    captureEl.addEventListener('lostpointercapture', onLostCapture)
+  }
+
+  activeCleanups.push(() => {
+    activeDragCleanup?.()
+  })
+
+  const getSelectedOriginalNames = (): string[] => {
+    return renderedEntries
+      .filter((entry) => selectedTasks.has(entry.lowerName))
+      .map((entry) => entry.originalName)
+  }
+
+  const syncBulkBar = () => {
+    bulkBarHost.textContent = ''
+    const selectedNames = getSelectedOriginalNames()
+    if (selectedNames.length === 0) {
+      bulkBarHost.style.display = 'none'
+      return
+    }
+    bulkBarHost.style.display = 'flex'
+
+    const bar = doc.createElement('div')
+    bar.className = 'latm-bulk-bar forbid-edit'
+    bar.setAttribute('data-latm-bulk-bar', 'true')
+    bar.setAttribute('role', 'toolbar')
+    bar.setAttribute('aria-label', 'Bulk edit selected tasks')
+    stopEvents(bar, ['mousedown', 'mouseup', 'click'])
+
+    const countEl = doc.createElement('span')
+    countEl.className = 'latm-bulk-count latm-tabular-nums'
+    countEl.textContent = `${selectedNames.length} selected`
+    bar.appendChild(countEl)
+
+    const addSep = () => {
+      const sep = doc.createElement('span')
+      sep.className = 'latm-bulk-sep'
+      bar.appendChild(sep)
+    }
+
+    const makeActionBtn = (
+      actionKey: string,
+      label: string,
+      iconName: Parameters<typeof createUiIcon>[1],
+      onClick: (btn: HTMLButtonElement) => void,
+      extraClass?: string
+    ) => {
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = `latm-bulk-btn forbid-edit ${extraClass ?? ''}`
+      btn.setAttribute('data-latm-bulk-action', actionKey)
+      btn.title = label
+      btn.appendChild(createUiIcon(doc, iconName, 12))
+      const span = doc.createElement('span')
+      span.textContent = label
+      btn.appendChild(span)
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        onClick(btn)
+      })
+      return btn
+    }
+
+    addSep()
+
+    bar.appendChild(
+      makeActionBtn('status', 'Status', 'status', (btn) => {
+        const firstTask = store.getTask(selectedNames[0])
+        openStatusPopover(doc, toAnchorRect(btn), {
+          entityType: 'task',
+          statuses: settings.taskStatuses,
+          statusGroups: settings.taskStatusGroups,
+          currentStatus: firstTask?.status ?? '',
+          onSelect: (nextStatus) => {
+            void mutations.bulkUpdateTaskFields(selectedNames, { status: nextStatus })
+          },
+        })
+      })
+    )
+
+    bar.appendChild(
+      makeActionBtn('priority', 'Priority', 'flag', (btn) => {
+        const firstTask = store.getTask(selectedNames[0])
+        openPriorityPicker(doc, toAnchorRect(btn), firstTask?.priority ?? null, (prio) => {
+          void mutations.bulkUpdateTaskFields(selectedNames, { priority: prio })
+        })
+      })
+    )
+
+    if (!opts.lockedProjectName) {
+      bar.appendChild(
+        makeActionBtn('project', 'Project', 'project', (btn) => {
+          const firstTask = store.getTask(selectedNames[0])
+          openProjectPicker(doc, toAnchorRect(btn), {
+            projects: store.getAllProjects(),
+            currentProject: firstTask?.project ?? null,
+            settings,
+            onSelect: (projName) => {
+              void mutations.bulkUpdateTaskFields(selectedNames, { project: projName })
+            },
+            onCreateNewProject: (title) => {
+              void createProjectInline(ctx, title).then((created) => {
+                if (created) {
+                  void mutations.bulkUpdateTaskFields(selectedNames, {
+                    project: created.originalName,
+                  })
+                }
+              })
+            },
+          })
+        })
+      )
+    }
+
+    bar.appendChild(
+      makeActionBtn('due', 'Due', 'calendar', (btn) => {
+        const firstTask = store.getTask(selectedNames[0])
+        openDatePicker(doc, toAnchorRect(btn), {
+          currentRaw: firstTask?.due ?? null,
+          dateFormat: store.dateFormat,
+          startOfWeek: store.startOfWeek,
+          onSelect: (formatted) => {
+            void mutations.bulkUpdateTaskFields(selectedNames, { due: formatted })
+          },
+          onClear: () => {
+            void mutations.bulkUpdateTaskFields(selectedNames, { due: null })
+          },
+        })
+      })
+    )
+
+    bar.appendChild(
+      makeActionBtn('scheduled', 'Scheduled', 'clock', (btn) => {
+        const firstTask = store.getTask(selectedNames[0])
+        openDatePicker(doc, toAnchorRect(btn), {
+          currentRaw: firstTask?.scheduled ?? null,
+          dateFormat: store.dateFormat,
+          startOfWeek: store.startOfWeek,
+          onSelect: (formatted) => {
+            void mutations.bulkUpdateTaskFields(selectedNames, { scheduled: formatted })
+          },
+          onClear: () => {
+            void mutations.bulkUpdateTaskFields(selectedNames, { scheduled: null })
+          },
+        })
+      })
+    )
+
+    bar.appendChild(
+      makeActionBtn('labels', 'Labels', 'tag', (btn) => {
+        const selectedTaskRecords = selectedNames
+          .map((n) => store.getTask(n))
+          .filter((t): t is TaskRecord => Boolean(t))
+        // Common labels present on ALL selected tasks
+        let commonLabels: string[] = []
+        if (selectedTaskRecords.length > 0) {
+          commonLabels = selectedTaskRecords[0].labels.filter((lbl) =>
+            selectedTaskRecords.every((t) =>
+              t.labels.some((other) => other.toLowerCase() === lbl.toLowerCase())
+            )
+          )
+        }
+        let prevSelected = new Set(commonLabels.map((l) => l.toLowerCase()))
+
+        openLabelsPicker(doc, toAnchorRect(btn), {
+          selectedLabels: commonLabels,
+          availableLabels: Array.from(store.allLabels),
+          labelColors: settings.labelColors,
+          onChange: (nextLabels) => {
+            const nextLowerMap = new Map<string, string>()
+            for (const l of nextLabels) {
+              nextLowerMap.set(l.toLowerCase(), l)
+            }
+            for (const [lower, orig] of nextLowerMap.entries()) {
+              if (!prevSelected.has(lower)) {
+                void mutations.bulkModifyTaskLabels(selectedNames, { add: orig })
+              }
+            }
+            for (const prevLower of prevSelected) {
+              if (!nextLowerMap.has(prevLower)) {
+                void mutations.bulkModifyTaskLabels(selectedNames, { remove: prevLower })
+              }
+            }
+            prevSelected = new Set(nextLowerMap.keys())
+          },
+        })
+      })
+    )
+
+    addSep()
+
+    bar.appendChild(
+      makeActionBtn(
+        'delete',
+        'Delete',
+        'trash',
+        () => {
+          const count = selectedNames.length
+          openConfirmDeleteModal(ctx, {
+            title: `Delete ${count} task${count === 1 ? '' : 's'}?`,
+            message: `Are you sure you want to delete ${count} selected task${count === 1 ? '' : 's'}? Any direct subtasks will be re-parented automatically.`,
+            confirmLabel: `Delete ${count} Task${count === 1 ? '' : 's'}`,
+            onConfirm: async () => {
+              await mutations.bulkDeleteTasks(selectedNames)
+              selectedTasks.clear()
+              selectionAnchor.current = null
+              syncSelectionDom()
+              ctx.showToast(`Deleted ${count} task${count === 1 ? '' : 's'}`, 'info')
+            },
+          })
+        },
+        'latm-bulk-btn-danger'
+      )
+    )
+
+    const clearBtn = doc.createElement('button')
+    clearBtn.type = 'button'
+    clearBtn.className = 'latm-icon-btn latm-bulk-clear-btn forbid-edit'
+    clearBtn.setAttribute('data-latm-bulk-clear', 'true')
+    clearBtn.title = 'Clear selection (Esc)'
+    clearBtn.setAttribute('aria-label', 'Clear selection')
+    clearBtn.appendChild(createUiIcon(doc, 'close', 12))
+    clearBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    clearBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      selectedTasks.clear()
+      selectionAnchor.current = null
+      syncSelectionDom()
+    })
+    bar.appendChild(clearBtn)
+
+    bulkBarHost.appendChild(bar)
+  }
+
+  const syncSelectionDom = () => {
+    const hasSelection = selectedTasks.size > 0
+    container.classList.toggle('latm-has-selection', hasSelection)
+    container.classList.toggle(
+      'latm-selection-row-click',
+      Boolean(opts.selectRowsOnClickWhenSelecting && hasSelection)
+    )
+    for (const entry of renderedEntries) {
+      const isSel = selectedTasks.has(entry.lowerName)
+      entry.checkboxEl.checked = isSel
+      entry.rowEl.classList.toggle('latm-task-row-selected', isSel)
+    }
+    for (const grpEntry of renderedGroups) {
+      if (!grpEntry.checkboxEl) continue
+      const total = grpEntry.rootLowerNames.length
+      let selCount = 0
+      for (const lower of grpEntry.rootLowerNames) {
+        if (selectedTasks.has(lower)) selCount++
+      }
+      grpEntry.checkboxEl.disabled = total === 0
+      grpEntry.checkboxEl.checked = total > 0 && selCount === total
+      grpEntry.checkboxEl.indeterminate = selCount > 0 && selCount < total
+    }
+    syncBulkBar()
+    opts.onSelectionChange?.()
+  }
+
+  const selectRange = (fromLower: string, toLower: string, select: boolean) => {
+    const fromIdx = renderedEntries.findIndex((r) => r.lowerName === fromLower)
+    const toIdx = renderedEntries.findIndex((r) => r.lowerName === toLower)
+    if (fromIdx === -1 || toIdx === -1) return
+    const lo = Math.min(fromIdx, toIdx)
+    const hi = Math.max(fromIdx, toIdx)
+    for (let i = lo; i <= hi; i++) {
+      const key = renderedEntries[i].lowerName
+      if (select) selectedTasks.add(key)
+      else selectedTasks.delete(key)
+    }
+  }
+
+  const keyTargets: Array<Window | Document> = [win]
+  if (typeof window !== 'undefined' && window !== win) {
+    keyTargets.push(window)
+  }
+  if (!doc.defaultView) {
+    keyTargets.push(doc)
+  }
+
+  const onEscapeClear = (e: KeyboardEvent) => {
+    if (selectedTasks.size === 0) return
+    if (e.key !== 'Escape' && e.key !== 'Esc' && e.code !== 'Escape') return
+    const hasOpenOverlay = Boolean(doc.querySelector(OVERLAY_CONTEXT_SELECTOR))
+    const activeEl = asHostElement(doc.activeElement)
+    const inTextInput = Boolean(
+      activeEl && activeEl.matches('input:not([type="checkbox"]), textarea, select')
+    )
+    if (!hasOpenOverlay && !inTextInput && !activeDragCleanup) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    selectedTasks.clear()
+    selectionAnchor.current = null
+    syncSelectionDom()
+  }
+  for (const target of keyTargets) {
+    target.addEventListener('keydown', onEscapeClear as EventListener, true)
+  }
+  activeCleanups.push(() => {
+    for (const target of keyTargets) {
+      target.removeEventListener('keydown', onEscapeClear as EventListener, true)
+    }
+  })
+
+  if (opts.dismissSelectionOnOutsideClick) {
+    const pointerTarget: Window | Document = doc.defaultView || doc
+    const onOutsideSelectionPointerDown = (e: Event) => {
+      if (selectedTasks.size === 0) return
+      const targetEl = asHostElement(e.target)
+      const inSelectionTable = Boolean(
+        targetEl &&
+          container.contains(targetEl) &&
+          targetEl.closest('.latm-task-row, .latm-group-select')
+      )
+      const inContextDialog = Boolean(targetEl?.closest(SELECTION_CONTEXT_SELECTOR))
+      if (inSelectionTable || inContextDialog) {
+        return
+      }
+      selectedTasks.clear()
+      selectionAnchor.current = null
+      syncSelectionDom()
+    }
+    pointerTarget.addEventListener('pointerdown', onOutsideSelectionPointerDown, true)
+    pointerTarget.addEventListener('mousedown', onOutsideSelectionPointerDown, true)
+    activeCleanups.push(() => {
+      pointerTarget.removeEventListener('pointerdown', onOutsideSelectionPointerDown, true)
+      pointerTarget.removeEventListener('mousedown', onOutsideSelectionPointerDown, true)
+    })
+  }
+
+  {
+    const pointerTarget: Window | Document = doc.defaultView || doc
+    const onQuickAddOutsidePointerDown = (e: Event) => {
+      const activeEl = asHostElement(doc.activeElement)
+      if (
+        !activeEl ||
+        !container.contains(activeEl) ||
+        typeof activeEl.matches !== 'function' ||
+        !activeEl.matches('.latm-quick-add-input')
+      ) {
+        return
+      }
+      const targetEl = asHostElement(e.target)
+      if (targetEl && (targetEl === activeEl || targetEl.closest('.latm-page-ac'))) {
+        return
+      }
+      if (typeof (activeEl as HTMLElement).blur === 'function') {
+        ;(activeEl as HTMLElement).blur()
+      }
+    }
+    pointerTarget.addEventListener('pointerdown', onQuickAddOutsidePointerDown, true)
+    pointerTarget.addEventListener('mousedown', onQuickAddOutsidePointerDown, true)
+    activeCleanups.push(() => {
+      pointerTarget.removeEventListener('pointerdown', onQuickAddOutsidePointerDown, true)
+      pointerTarget.removeEventListener('mousedown', onQuickAddOutsidePointerDown, true)
+    })
+  }
+
+  for (const group of groups) {
+    const groupEl = doc.createElement('div')
+    groupEl.className = 'latm-group forbid-edit'
+    groupEl.setAttribute('data-latm-group-key', group.key)
+    const isCollapsed = !opts.hideGroupHeader && opts.collapsedGroups.has(group.key)
+    if (isCollapsed) groupEl.classList.add('latm-group-collapsed')
+
+    const groupRootLowers: string[] = []
+    const groupEntries: RenderedTaskEntry[] = []
+    let groupChk: HTMLInputElement | null = null
+    let quickInputRef: HTMLInputElement | null = null
+
+    if (!opts.hideGroupHeader) {
+      // Flat Linear-style hairline section header
+      const header = doc.createElement('div')
+      header.className = 'latm-group-header'
+
+      const leftPart = doc.createElement('div')
+      leftPart.className = 'latm-group-header-left'
+
+      groupChk = doc.createElement('input')
+      groupChk.type = 'checkbox'
+      groupChk.className = 'latm-row-select latm-group-select forbid-edit'
+      groupChk.setAttribute('data-latm-group-select', group.key)
+      groupChk.title = `Select all tasks in ${group.label}`
+      groupChk.setAttribute('aria-label', `Select all tasks in ${group.label}`)
+      let skipGroupChkClick = false
+      const toggleGroupSelection = () => {
+        if (groupRootLowers.length === 0) return
+        const allSelected = groupRootLowers.every((lower) => selectedTasks.has(lower))
+        if (allSelected) {
+          for (const lower of groupRootLowers) selectedTasks.delete(lower)
+        } else {
+          for (const lower of groupRootLowers) selectedTasks.add(lower)
+          selectionAnchor.current = groupRootLowers[0]
+        }
+        syncSelectionDom()
+      }
+      groupChk.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        skipGroupChkClick = true
+        toggleGroupSelection()
+      })
+      groupChk.addEventListener('click', (e) => {
+        e.stopPropagation()
+        if (skipGroupChkClick) {
+          skipGroupChkClick = false
+          e.preventDefault()
+          return
+        }
+        toggleGroupSelection()
+      })
+      leftPart.appendChild(groupChk)
+
+      const chevBtn = doc.createElement('button')
+      chevBtn.type = 'button'
+      chevBtn.className = 'latm-icon-btn latm-group-toggle forbid-edit'
+      chevBtn.setAttribute('aria-label', isCollapsed ? 'Expand group' : 'Collapse group')
+      chevBtn.appendChild(createUiIcon(doc, isCollapsed ? 'chevronRight' : 'chevronDown', 12))
+      chevBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      chevBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (opts.collapsedGroups.has(group.key)) {
+          opts.collapsedGroups.delete(group.key)
+        } else {
+          opts.collapsedGroups.add(group.key)
+        }
+        renderGroupedList(container, ctx, opts)
+      })
+      leftPart.appendChild(chevBtn)
+
+      const meta = doc.createElement('div')
+      meta.className = 'latm-group-meta'
+
+      if (group.kind === 'project' && group.project) {
+        const proj = group.project
+        const st = resolveStatusDefinition('project', proj.status, settings)
+
+        const statusBtn = doc.createElement('button')
+        statusBtn.type = 'button'
+        statusBtn.className = 'latm-pill-status-btn forbid-edit'
+        statusBtn.title = `Project Status: ${st.name}`
+        statusBtn.appendChild(createStatusIcon(doc, st.icon, st.color, 14))
+        statusBtn.addEventListener('mousedown', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        })
+        statusBtn.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          openStatusPopover(doc, toAnchorRect(statusBtn), {
+            entityType: 'project',
+            statuses: settings.projectStatuses,
+            statusGroups: settings.projectStatusGroups,
+            currentStatus: proj.status,
+            onSelect: (nextStatus) => {
+              void mutations.updateProjectFields(proj.originalName, { status: nextStatus })
+            },
+          })
+        })
+
+        const ticket = doc.createElement('span')
+        ticket.className = 'latm-group-ticket'
+        ticket.textContent = proj.ticketId
+
+        const titleBtn = doc.createElement('button')
+        titleBtn.type = 'button'
+        titleBtn.className = 'latm-group-title-btn forbid-edit'
+        appendRichTitle(doc, titleBtn, proj.title, ctx.openPage)
+        titleBtn.addEventListener('mousedown', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        })
+        titleBtn.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          ctx.openPage(proj.originalName, e.shiftKey)
+        })
+
+        const countSpan = doc.createElement('span')
+        countSpan.className = 'latm-group-count'
+        countSpan.textContent = String(group.tasks.length)
+
+        leftPart.append(ticket, statusBtn, titleBtn, countSpan)
+
+        const prog = getProjectProgress(proj.lowerName, allTasks, settings)
+        const progWrap = doc.createElement('span')
+        progWrap.className = 'latm-progress-bar-wrap'
+        const track = doc.createElement('span')
+        track.className = 'latm-progress-track'
+        const fill = doc.createElement('span')
+        fill.className = 'latm-progress-fill'
+        fill.style.width = `${prog.percent}%`
+        track.appendChild(fill)
+        const cnt = doc.createElement('span')
+        cnt.className = 'latm-tabular-nums'
+        cnt.textContent = `${prog.completed}/${prog.total}`
+        progWrap.append(track, cnt)
+        meta.appendChild(progWrap)
+
+        if (proj.targetDate) {
+          const dueBadge = doc.createElement('span')
+          const overdue = isDateOverdue(proj.targetDate, isStatusClosed('project', st, settings))
+          dueBadge.className = `latm-tabular-nums ${overdue ? 'latm-text-danger' : ''}`
+          dueBadge.textContent = formatShortDateDisplay(proj.targetDate)
+          meta.appendChild(dueBadge)
+        }
+      } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
+        const sampleStatus = settings.taskStatuses.find(
+          (s) => s.group.toLowerCase() === group.statusGroupDef!.id.toLowerCase()
+        )
+        if (sampleStatus) {
+          leftPart.appendChild(createStatusIcon(doc, sampleStatus.icon, sampleStatus.color, 14))
+        } else {
+          leftPart.appendChild(createUiIcon(doc, 'layers', 13))
+        }
+        const lbl = doc.createElement('span')
+        lbl.className = 'latm-group-label'
+        lbl.textContent = group.label
+        const countSpan = doc.createElement('span')
+        countSpan.className = 'latm-group-count'
+        countSpan.textContent = String(group.tasks.length)
+        leftPart.append(lbl, countSpan)
+      } else if (group.kind === 'status' && group.statusDef) {
+        leftPart.appendChild(
+          createStatusIcon(doc, group.statusDef.icon, group.statusDef.color, 14)
+        )
+        const lbl = doc.createElement('span')
+        lbl.className = 'latm-group-label'
+        lbl.textContent = group.label
+        const countSpan = doc.createElement('span')
+        countSpan.className = 'latm-group-count'
+        countSpan.textContent = String(group.tasks.length)
+        leftPart.append(lbl, countSpan)
+      } else if (group.kind === 'priority') {
+        leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
+        const lbl = doc.createElement('span')
+        lbl.className = 'latm-group-label'
+        lbl.textContent = group.label
+        const countSpan = doc.createElement('span')
+        countSpan.className = 'latm-group-count'
+        countSpan.textContent = String(group.tasks.length)
+        leftPart.append(lbl, countSpan)
+      } else {
+        leftPart.appendChild(createUiIcon(doc, 'tasks', 13))
+        const lbl = doc.createElement('span')
+        lbl.className = 'latm-group-label'
+        lbl.textContent = group.label
+        const countSpan = doc.createElement('span')
+        countSpan.className = 'latm-group-count'
+        countSpan.textContent = String(group.tasks.length)
+        leftPart.append(lbl, countSpan)
+      }
+
+      const addBtn = doc.createElement('button')
+      addBtn.type = 'button'
+      addBtn.className = 'latm-icon-btn forbid-edit'
+      addBtn.title = `Add task to ${group.label}`
+      addBtn.appendChild(createUiIcon(doc, 'plus', 13))
+      addBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      addBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (quickInputRef && !isCollapsed) {
+          quickInputRef.focus()
+        } else {
+          const defaults = getGroupDefaults(
+            group,
+            opts.lockedProjectName ?? null,
+            settings,
+            opts.defaultStatusForQuickAdd
+          )
+          ctx.openCreateTaskModal({
+            project: defaults.project,
+            status: defaults.status,
+            priority: defaults.priority,
+            parentTask: rootParentOriginalName ?? undefined,
+          })
+        }
+      })
+      meta.appendChild(addBtn)
+
+      header.append(leftPart, meta)
+      groupEl.appendChild(header)
+    }
+
+    renderedGroups.push({
+      group,
+      groupEl,
+      checkboxEl: groupChk,
+      rootLowerNames: groupRootLowers,
+      entries: groupEntries,
+    })
+
+    if (!isCollapsed) {
+      const body = doc.createElement('div')
+      body.className = 'latm-group-body'
+
+      if (group.tasks.length === 0) {
+        if (!opts.hideEmptyGroupMessage) {
+          const emptyMsg = doc.createElement('div')
+          emptyMsg.className = 'latm-empty-group-msg'
+          emptyMsg.textContent = 'No tasks in this group yet.'
+          body.appendChild(emptyMsg)
+        }
+      } else {
+        for (const task of group.tasks) {
+          renderTaskRowAndSubtasks(body, ctx, task, {
+            depth: 0,
+            parentOriginalName: rootParentOriginalName,
+            group,
+            subtaskIndex,
+            allTasks,
+            showSubtasks,
+            viewMode,
+            activeSortBy: opts.activeSortBy,
+            hideProjectPill: hideProjectColumn,
+            lockedProjectName: opts.lockedProjectName ?? null,
+            defaultStatusForQuickAdd: opts.defaultStatusForQuickAdd,
+            expandedSubtasks: opts.expandedSubtasks,
+            canDrag: canDragRows,
+            activeControllers,
+            onSelectRowWhenSelecting: opts.selectRowsOnClickWhenSelecting
+              ? (targetLowerName, shiftKey) => {
+                  if (selectedTasks.size === 0) return false
+                  if (shiftKey && selectionAnchor.current) {
+                    selectRange(selectionAnchor.current, targetLowerName, true)
+                  } else {
+                    selectedTasks.add(targetLowerName)
+                    selectionAnchor.current = targetLowerName
+                  }
+                  syncSelectionDom()
+                  return true
+                }
+              : undefined,
+            onRegisterEntry: (entry) => {
+              renderedEntries.push(entry)
+              groupEntries.push(entry)
+              groupRootLowers.push(entry.lowerName)
+              const chk = entry.checkboxEl
+              let skipClick = false
+
+              if (opts.selectRowsOnClickWhenSelecting) {
+                entry.rowEl.addEventListener(
+                  'click',
+                  (e) => {
+                    if (selectedTasks.size === 0) return
+                    const targetEl = asHostElement(e.target)
+                    if (targetEl?.closest('.latm-row-select, .latm-drag-handle')) return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    if (e.shiftKey && selectionAnchor.current) {
+                      selectRange(selectionAnchor.current, entry.lowerName, true)
+                    } else {
+                      selectedTasks.add(entry.lowerName)
+                      selectionAnchor.current = entry.lowerName
+                    }
+                    syncSelectionDom()
+                  },
+                  true
+                )
+              }
+
+              chk.addEventListener('mousedown', (downEv) => {
+                if (downEv.button !== 0) return
+                downEv.preventDefault()
+                downEv.stopPropagation()
+                skipClick = true
+
+                if (downEv.shiftKey && selectionAnchor.current) {
+                  selectRange(selectionAnchor.current, entry.lowerName, true)
+                  syncSelectionDom()
+                  return
+                }
+
+                const startIdx = renderedEntries.findIndex((r) => r.lowerName === entry.lowerName)
+                const willSelect = !selectedTasks.has(entry.lowerName)
+                const baseSelected = new Set(selectedTasks)
+
+                if (willSelect) selectedTasks.add(entry.lowerName)
+                else selectedTasks.delete(entry.lowerName)
+                selectionAnchor.current = entry.lowerName
+                syncSelectionDom()
+
+                const onMove = (moveEv: MouseEvent) => {
+                  if (startIdx === -1 || renderedEntries.length === 0) return
+                  let hoverIdx = renderedEntries.length - 1
+                  for (let i = 0; i < renderedEntries.length; i++) {
+                    const rect = renderedEntries[i].rowEl.getBoundingClientRect()
+                    if (moveEv.clientY <= rect.bottom) {
+                      hoverIdx = i
+                      break
+                    }
+                  }
+                  selectedTasks.clear()
+                  for (const item of baseSelected) selectedTasks.add(item)
+                  const lo = Math.min(startIdx, hoverIdx)
+                  const hi = Math.max(startIdx, hoverIdx)
+                  for (let i = lo; i <= hi; i++) {
+                    const key = renderedEntries[i].lowerName
+                    if (willSelect) selectedTasks.add(key)
+                    else selectedTasks.delete(key)
+                  }
+                  syncSelectionDom()
+                }
+                const cleanupDrag = () => {
+                  win.removeEventListener('mousemove', onMove, true)
+                  win.removeEventListener('mouseup', onUp, true)
+                }
+                const onUp = () => {
+                  cleanupDrag()
+                }
+                win.addEventListener('mousemove', onMove, true)
+                win.addEventListener('mouseup', onUp, true)
+                activeCleanups.push(cleanupDrag)
+              })
+
+              chk.addEventListener('click', (e) => {
+                e.stopPropagation()
+                if (skipClick) {
+                  skipClick = false
+                  e.preventDefault()
+                  return
+                }
+                if (e.shiftKey && selectionAnchor.current) {
+                  selectRange(selectionAnchor.current, entry.lowerName, true)
+                } else {
+                  if (selectedTasks.has(entry.lowerName)) {
+                    selectedTasks.delete(entry.lowerName)
+                  } else {
+                    selectedTasks.add(entry.lowerName)
+                  }
+                  selectionAnchor.current = entry.lowerName
+                }
+                syncSelectionDom()
+              })
+
+              if (canDragRows) {
+                const handleEl = entry.handleEl
+                if (handleEl) {
+                  const activeKbd = keyboardGrabStateByDoc.get(doc)
+                  const isGrabbed = activeKbd?.ticketId === entry.ticketId
+                  handleEl.setAttribute('aria-pressed', String(isGrabbed))
+                  if (isGrabbed) {
+                    entry.rowEl.classList.add('latm-task-row-kbd-grabbed')
+                  }
+
+                  handleEl.addEventListener('mousedown', (e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                  })
+                  handleEl.addEventListener('click', (e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                  })
+                  handleEl.addEventListener('pointerdown', (e) => {
+                    startPointerDrag(e, entry, group, true)
+                  })
+                  handleEl.addEventListener('keydown', (e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      const cur = keyboardGrabStateByDoc.get(doc)
+                      if (cur?.ticketId === entry.ticketId) {
+                        keyboardGrabStateByDoc.delete(doc)
+                        handleEl.setAttribute('aria-pressed', 'false')
+                        entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
+                        announce(`Dropped ${entry.ticketId} ${entry.title}.`)
+                      } else {
+                        keyboardGrabStateByDoc.set(doc, {
+                          ticketId: entry.ticketId,
+                          refocus: false,
+                          announcement: null,
+                        })
+                        handleEl.setAttribute('aria-pressed', 'true')
+                        entry.rowEl.classList.add('latm-task-row-kbd-grabbed')
+                        announce(
+                          `Picked up ${entry.ticketId} ${entry.title}. Use Up and Down arrow keys to move, Left and Right to nest or promote, Space or Enter to drop, Escape to cancel.`
+                        )
+                      }
+                      return
+                    }
+
+                    const cur = keyboardGrabStateByDoc.get(doc)
+                    if (!cur || cur.ticketId !== entry.ticketId) return
+
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      keyboardGrabStateByDoc.delete(doc)
+                      handleEl.setAttribute('aria-pressed', 'false')
+                      entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
+                      announce(`Reorder canceled for ${entry.ticketId}.`)
+                      return
+                    }
+
+                    const dispatchKeyboardMove = (
+                      req: ReorderTasksRequest,
+                      msg: string
+                    ) => {
+                      cur.refocus = true
+                      cur.announcement = msg
+                      if (opts.onReorderTasks) {
+                        opts.onReorderTasks(req)
+                      } else if (canDragBetweenGroups && (req.isCrossGroup || req.isParentChange)) {
+                        void applyTaskDropMutations(ctx, req, opts.groupBy, {
+                          expandedSubtasks: opts.expandedSubtasks,
+                          rootParentTaskName: opts.rootParentTaskName,
+                        })
+                      }
+
+                      if (doc.querySelector('[data-latm-modal]') || handleEl.isConnected) {
+                        if (doc.querySelector('[data-latm-modal]')) {
+                          keyboardGrabStateByDoc.delete(doc)
+                          handleEl.setAttribute('aria-pressed', 'false')
+                          entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
+                        } else {
+                          cur.refocus = false
+                        }
+                      }
+                    }
+
+                    const curIdx = renderedEntries.findIndex((r) => r.lowerName === entry.lowerName)
+                    if (curIdx === -1) return
+                    const forbidden = collectForbiddenDropTargets([entry.lowerName], allTasks)
+
+                    if (e.key === 'ArrowRight' && showSubtasks) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      let prevSibling: RenderedTaskEntry | null = null
+                      for (let i = curIdx - 1; i >= 0; i--) {
+                        const cand = renderedEntries[i]
+                        if (cand.groupKey !== entry.groupKey || cand.depth < entry.depth) break
+                        if (cand.parentLowerName === entry.parentLowerName) {
+                          prevSibling = cand
+                          break
+                        }
+                      }
+                      if (!prevSibling || forbidden.has(prevSibling.lowerName)) {
+                        announce(`Cannot nest ${entry.ticketId} further here.`)
+                        return
+                      }
+                      dispatchKeyboardMove(
+                        {
+                          draggedTaskNames: [entry.originalName],
+                          targetTaskName: prevSibling.originalName,
+                          position: 'inside',
+                          targetGroup: group,
+                          targetParentName: prevSibling.originalName,
+                          isCrossGroup: false,
+                          isParentChange: true,
+                        },
+                        `Nested ${entry.ticketId} under ${prevSibling.ticketId}.`
+                      )
+                      return
+                    }
+
+                    if (e.key === 'ArrowLeft' && showSubtasks && entry.depth > 0 && entry.parentLowerName) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      const parentEntry = renderedEntries.find(
+                        (r) => r.lowerName === entry.parentLowerName && r.groupKey === entry.groupKey
+                      )
+                      if (!parentEntry) return
+                      dispatchKeyboardMove(
+                        {
+                          draggedTaskNames: [entry.originalName],
+                          targetTaskName: parentEntry.originalName,
+                          position: 'after',
+                          targetGroup: group,
+                          targetParentName: parentEntry.parentOriginalName,
+                          isCrossGroup: false,
+                          isParentChange: true,
+                        },
+                        `Moved ${entry.ticketId} out of ${parentEntry.ticketId}.`
+                      )
+                      return
+                    }
+
+                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      const step = e.key === 'ArrowUp' ? -1 : 1
+                      let nextIdx = curIdx + step
+                      while (
+                        nextIdx >= 0 &&
+                        nextIdx < renderedEntries.length &&
+                        (forbidden.has(renderedEntries[nextIdx].lowerName) ||
+                          Boolean(
+                            renderedEntries[nextIdx].parentLowerName &&
+                              forbidden.has(renderedEntries[nextIdx].parentLowerName!)
+                          ))
+                      ) {
+                        nextIdx += step
+                      }
+                      if (nextIdx < 0 || nextIdx >= renderedEntries.length) {
+                        announce(
+                          e.key === 'ArrowUp'
+                            ? `${entry.ticketId} is at the top of the list.`
+                            : `${entry.ticketId} is at the bottom of the list.`
+                        )
+                        return
+                      }
+
+                      const targetEntry = renderedEntries[nextIdx]
+                      const targetGroupEntry = renderedGroups.find(
+                        (g) => g.group.key === targetEntry.groupKey
+                      )
+                      const targetTask = targetGroupEntry
+                        ? getTaskRecord(targetEntry.lowerName, targetGroupEntry.group)
+                        : null
+                      if (!targetGroupEntry || !targetTask) return
+
+                      const position = e.key === 'ArrowUp' ? 'before' : 'after'
+                      const isCrossGroup = targetEntry.groupKey !== entry.groupKey
+                      const isParentChange =
+                        (entry.parentLowerName ?? null) !== (targetEntry.parentLowerName ?? null)
+                      dispatchKeyboardMove(
+                        {
+                          draggedTaskNames: [entry.originalName],
+                          targetTaskName: targetTask.originalName,
+                          position,
+                          targetGroup: targetGroupEntry.group,
+                          targetParentName: targetEntry.parentOriginalName,
+                          isCrossGroup,
+                          isParentChange,
+                        },
+                        `Moved ${entry.ticketId} to position ${nextIdx + 1} of ${renderedEntries.length}.`
+                      )
+                    }
+                  })
+                  handleEl.addEventListener('blur', () => {
+                    const cur = keyboardGrabStateByDoc.get(doc)
+                    if (cur && cur.ticketId === entry.ticketId && !cur.refocus) {
+                      keyboardGrabStateByDoc.delete(doc)
+                      handleEl.setAttribute('aria-pressed', 'false')
+                      entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
+                    }
+                  })
+                }
+
+                entry.rowEl.addEventListener('pointerdown', (e) => {
+                  if (entry.handleEl && entry.handleEl.contains(e.target as Node | null)) return
+                  startPointerDrag(e, entry, group, false)
+                })
+              }
+            },
+            onToggleSubtasks: () => renderGroupedList(container, ctx, opts),
+          })
+        }
+      }
+
+      // Inline Quick-Add Hairline Row
+      const quickRow = doc.createElement('div')
+      quickRow.className = 'latm-quick-add-row forbid-edit'
+      const plusBtn = doc.createElement('button')
+      plusBtn.type = 'button'
+      plusBtn.className = 'latm-icon-btn latm-quick-add-icon forbid-edit'
+      plusBtn.setAttribute('data-latm-quick-add-modal-btn', group.key)
+      plusBtn.title = rootParentOriginalName
+        ? 'Open New Subtask dialog'
+        : `Open New Task dialog for ${group.label}`
+      plusBtn.setAttribute('aria-label', plusBtn.title)
+      plusBtn.appendChild(createUiIcon(doc, 'plus', 12))
+      plusBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      plusBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        const defaults = getGroupDefaults(
+          group,
+          opts.lockedProjectName ?? null,
+          settings,
+          opts.defaultStatusForQuickAdd
+        )
+        ctx.openCreateTaskModal({
+          project: defaults.project,
+          status: defaults.status,
+          priority: defaults.priority,
+          parentTask: rootParentOriginalName ?? undefined,
+        })
+      })
+
+      const quickInput = doc.createElement('input')
+      quickInput.type = 'text'
+      quickInput.className = 'latm-quick-add-input forbid-edit'
+      quickInput.placeholder =
+        opts.quickAddPlaceholder ??
+        (rootParentOriginalName ? 'Add subtask...' : `Add task to ${group.label}...`)
+      quickInputRef = quickInput
+      const quickAc = ctx.searchPages
+        ? new PageAutocompleteController({
+            doc,
+            input: quickInput,
+            searchPages: ctx.searchPages,
+          })
+        : null
+      if (quickAc) activeControllers.push(quickAc)
+      quickInput.addEventListener('mousedown', (e) => e.stopPropagation())
+      quickInput.addEventListener('click', (e) => e.stopPropagation())
+      quickInput.addEventListener('keydown', async (e) => {
+        e.stopPropagation()
+        if (quickAc?.handleKeyDown(e)) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          quickInput.blur()
+          return
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          const rawTitle = quickInput.value.trim()
+          if (!rawTitle) return
+          try {
+            const defaults = getGroupDefaults(
+              group,
+              opts.lockedProjectName ?? null,
+              settings,
+              opts.defaultStatusForQuickAdd
+            )
+            quickInput.disabled = true
+            const res = await mutations.createTask({
+              title: rawTitle,
+              ...defaults,
+              ...(rootParentOriginalName ? { parentTask: rootParentOriginalName } : {}),
+            })
+            quickInput.value = ''
+            if (res.titleChanged) {
+              ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
+            }
+          } catch (err) {
+            ctx.showToast((err as Error).message, 'warning')
+          } finally {
+            quickInput.disabled = false
+          }
+        }
+      })
+      quickRow.append(plusBtn, quickInput)
+      body.appendChild(quickRow)
+
+      groupEl.appendChild(body)
+    }
+
+    listHost.appendChild(groupEl)
+  }
+
+  // Prune selections that are no longer visible in the rendered tree
+  const renderedLowerSet = new Set(renderedEntries.map((e) => e.lowerName))
+  for (const lower of Array.from(selectedTasks)) {
+    if (!renderedLowerSet.has(lower)) {
+      selectedTasks.delete(lower)
+    }
+  }
+  if (selectionAnchor.current && !renderedLowerSet.has(selectionAnchor.current)) {
+    selectionAnchor.current = null
+  }
+
+  syncSelectionDom()
+
+  // Reveal whole row when keyboard focus enters a drag handle
+  const onContainerFocusIn = (e: FocusEvent) => {
+    const target = asHostElement(e.target)
+    if (!target || typeof target.matches !== 'function') return
+    try {
+      if (!target.matches('.latm-drag-handle:focus-visible')) return
+    } catch {
+      if (!target.matches('.latm-drag-handle')) return
+    }
+    const rowEl = target.closest('.latm-task-row') as HTMLElement | null
+    rowEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }
+  container.addEventListener('focusin', onContainerFocusIn)
+  activeCleanups.push(() => {
+    container.removeEventListener('focusin', onContainerFocusIn)
+  })
+
+  // Restore focus + announce after keyboard grab-move-drop re-render
+  const pendingKbd = keyboardGrabStateByDoc.get(doc)
+  if (pendingKbd) {
+    const grabbedEntry = renderedEntries.find((r) => r.ticketId === pendingKbd.ticketId)
+    if (grabbedEntry && pendingKbd.refocus) {
+      if (grabbedEntry.handleEl) {
+        grabbedEntry.rowEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        grabbedEntry.handleEl.focus({ preventScroll: true })
+      }
+      pendingKbd.refocus = false
+    } else if (!grabbedEntry) {
+      keyboardGrabStateByDoc.delete(doc)
+    }
+    if (pendingKbd.announcement) {
+      const msg = pendingKbd.announcement
+      pendingKbd.announcement = null
+      announce(msg)
+    }
+  }
+}
+
+function getGroupDefaults(
+  group: TaskGroup,
+  lockedProjectName: string | null,
+  settings: UiContext['store']['settings'],
+  defaultStatusForQuickAdd?: string
+): { project?: string | null; status?: string; priority?: Priority | null } {
+  const defaults: { project?: string | null; status?: string; priority?: Priority | null } = {}
+  if (defaultStatusForQuickAdd) {
+    defaults.status = defaultStatusForQuickAdd
+  }
+  if (lockedProjectName) {
+    defaults.project = lockedProjectName
+  }
+  if (group.kind === 'project' && group.project) {
+    defaults.project = group.project.originalName
+  } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
+    defaults.status = getPrimaryStatusForGroup('task', group.statusGroupDef.id, settings)
+  } else if (group.kind === 'status' && group.statusDef) {
+    defaults.status = group.statusDef.name
+  } else if (group.kind === 'priority') {
+    defaults.priority = group.priority ?? null
+  }
+  return defaults
+}
+
+async function handleDropIntoGroup(
+  ctx: UiContext,
+  taskOriginalName: string,
+  groupBy: HubGroupBy,
+  group: TaskGroup
+): Promise<void> {
+  const task = ctx.store.getTask(taskOriginalName)
+  if (!task) return
+
+  if (groupBy === 'project') {
+    const targetProject =
+      group.kind === 'project' && group.project ? group.project.originalName : null
+    if ((task.project ?? '').toLowerCase() === (targetProject ?? '').toLowerCase()) return
+    await ctx.mutations.updateTaskFields(task.originalName, { project: targetProject })
+  } else if (groupBy === 'statusGroup' && group.statusGroupDef) {
+    const curGroup = resolveStatusGroup('task', task.status, ctx.store.settings)
+    if (curGroup.id === group.statusGroupDef.id) return
+    const nextStatus = getPrimaryStatusForGroup(
+      'task',
+      group.statusGroupDef.id,
+      ctx.store.settings
+    )
+    await ctx.mutations.updateTaskFields(task.originalName, { status: nextStatus })
+  } else if (groupBy === 'status' && group.statusDef) {
+    if (task.status.toLowerCase() === group.statusDef.name.toLowerCase()) return
+    await ctx.mutations.updateTaskFields(task.originalName, { status: group.statusDef.name })
+  } else if (groupBy === 'priority') {
+    const targetPrio = group.priority ?? null
+    if (task.priority === targetPrio) return
+    await ctx.mutations.updateTaskFields(task.originalName, { priority: targetPrio })
+  }
+}
+
+function renderTaskRowAndSubtasks(
+  parentEl: HTMLElement,
+  ctx: UiContext,
+  task: TaskRecord,
+  opts: {
+    depth: number
+    parentOriginalName: string | null
+    group: TaskGroup
+    subtaskIndex: ReturnType<typeof buildSubtaskIndex>
+    allTasks: TaskRecord[]
+    showSubtasks: boolean
+    viewMode: TaskViewMode
+    activeSortBy?: TaskSortBy
+    hideProjectPill: boolean
+    lockedProjectName: string | null
+    defaultStatusForQuickAdd?: string
+    expandedSubtasks: Set<string>
+    canDrag: boolean
+    activeControllers: PageAutocompleteController[]
+    onSelectRowWhenSelecting?: (taskLowerName: string, shiftKey: boolean) => boolean
+    onRegisterEntry: (entry: RenderedTaskEntry) => void
+    onToggleSubtasks: () => void
+  }
+): void {
+  const { doc, store, mutations } = ctx
+  const settings = store.settings
+  const statusDef = resolveStatusDefinition('task', task.status, settings)
+  const doneOrCanceled = isStatusClosed('task', statusDef, settings)
+  const directChildren = opts.showSubtasks
+    ? opts.subtaskIndex.childrenByParent.get(task.lowerName) ?? []
+    : []
+  const isExpanded = opts.showSubtasks && opts.expandedSubtasks.has(task.lowerName)
+  const isTable = opts.viewMode === 'table'
+
+  const row = doc.createElement('div')
+  row.className = isTable ? 'latm-task-row latm-task-row-table forbid-edit' : 'latm-task-row forbid-edit'
+  row.setAttribute('data-latm-task-ticket', task.ticketId)
+  if (doneOrCanceled) row.classList.add('latm-task-row-done')
+  if (opts.depth > 0) {
+    row.classList.add('latm-task-row-subtask')
+    row.setAttribute('data-latm-subtask-depth', String(opts.depth))
+    if (!isTable) {
+      const indentPx = 16 + opts.depth * 28
+      row.style.paddingLeft = `${indentPx}px`
+    }
+  }
+  if (opts.onSelectRowWhenSelecting && opts.depth > 0) {
+    row.addEventListener(
+      'click',
+      (e) => {
+        const targetEl = asHostElement(e.target)
+        if (targetEl?.closest('.latm-row-select, .latm-drag-handle')) return
+        if (opts.onSelectRowWhenSelecting?.(task.lowerName, e.shiftKey)) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      },
+      true
+    )
+  }
+
+  row.addEventListener('click', (e) => {
+    if (e.defaultPrevented) return
+    const targetEl = asHostElement(e.target)
+    if (targetEl?.closest(INTERACTIVE_DESCENDANT_SELECTOR)) return
+    e.preventDefault()
+    e.stopPropagation()
+    ctx.openPage(task.originalName, e.shiftKey)
+  })
+
+  const chkEl = doc.createElement('input')
+  chkEl.type = 'checkbox'
+  chkEl.className = 'latm-row-select forbid-edit'
+  chkEl.setAttribute('data-latm-row-select', task.ticketId)
+  chkEl.title = `Select ${task.ticketId}`
+  chkEl.setAttribute('aria-label', `Select ${task.ticketId} ${task.title}`)
+
+  let handleEl: HTMLButtonElement | null = null
+  if (opts.canDrag) {
+    handleEl = doc.createElement('button')
+    handleEl.type = 'button'
+    handleEl.className = 'latm-drag-handle forbid-edit'
+    handleEl.setAttribute('data-latm-drag-handle', task.ticketId)
+    handleEl.setAttribute('aria-label', `Drag to reorder ${task.ticketId} ${task.title}`)
+    handleEl.setAttribute('aria-pressed', 'false')
+    handleEl.title = 'Drag to reorder (or Space/Enter + Arrow keys)'
+    handleEl.appendChild(createUiIcon(doc, 'grip', 11))
+  }
+
+  const entry: RenderedTaskEntry = {
+    lowerName: task.lowerName,
+    originalName: task.originalName,
+    ticketId: task.ticketId,
+    title: task.title,
+    rowEl: row,
+    handleEl,
+    checkboxEl: chkEl,
+    groupKey: opts.group.key,
+    depth: opts.depth,
+    parentLowerName: opts.parentOriginalName ? opts.parentOriginalName.toLowerCase() : null,
+    parentOriginalName: opts.parentOriginalName,
+    hasExpandedChildrenArea: isExpanded,
+    addSubtaskRowEl: null,
+  }
+  opts.onRegisterEntry(entry)
+
+  let subChev: HTMLButtonElement | null = null
+  if (opts.showSubtasks) {
+    subChev = doc.createElement('button')
+    subChev.type = 'button'
+    subChev.className = `latm-icon-btn latm-subtask-toggle forbid-edit ${directChildren.length === 0 ? 'latm-subtask-toggle-empty' : ''}`
+    subChev.setAttribute('data-latm-subtask-toggle', task.ticketId)
+    subChev.setAttribute('aria-expanded', String(isExpanded))
+    subChev.setAttribute('aria-label', isExpanded ? 'Collapse subtasks' : 'Expand subtasks')
+    subChev.title = isExpanded ? 'Collapse subtasks' : 'Expand subtasks'
+    subChev.appendChild(createUiIcon(doc, isExpanded ? 'chevronDown' : 'chevronRight', 12))
+    subChev.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    subChev.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (opts.expandedSubtasks.has(task.lowerName)) {
+        opts.expandedSubtasks.delete(task.lowerName)
+      } else {
+        opts.expandedSubtasks.add(task.lowerName)
+      }
+      opts.onToggleSubtasks()
+    })
+  }
+
+  const openRowStatusPopover = (anchorEl: HTMLElement) => {
+    openStatusPopover(doc, toAnchorRect(anchorEl), {
+      entityType: 'task',
+      statuses: settings.taskStatuses,
+      statusGroups: settings.taskStatusGroups,
+      currentStatus: task.status,
+      onSelect: (nextStatus) => {
+        void mutations.updateTaskFields(task.originalName, { status: nextStatus })
+      },
+    })
+  }
+
+  const openRowPriorityPicker = (anchorEl: HTMLElement) => {
+    openPriorityPicker(doc, toAnchorRect(anchorEl), task.priority, (prio) => {
+      void mutations.updateTaskFields(task.originalName, { priority: prio })
+    })
+  }
+
+  const openRowDatePicker = (anchorEl: HTMLElement) => {
+    openDatePicker(doc, toAnchorRect(anchorEl), {
+      currentRaw: task.due,
+      dateFormat: store.dateFormat,
+      startOfWeek: store.startOfWeek,
+      onSelect: (formatted) => {
+        void mutations.updateTaskFields(task.originalName, { due: formatted })
+      },
+      onClear: () => {
+        void mutations.updateTaskFields(task.originalName, { due: null })
+      },
+    })
+  }
+
+  const openRowLabelsPicker = (anchorEl: HTMLElement) => {
+    openLabelsPicker(doc, toAnchorRect(anchorEl), {
+      selectedLabels: task.labels,
+      availableLabels: Array.from(store.allLabels),
+      labelColors: settings.labelColors,
+      onChange: (nextLabels) => {
+        void mutations.updateTaskFields(task.originalName, { labels: nextLabels })
+      },
+    })
+  }
+
+  const openRowProjectPicker = (anchorEl: HTMLElement) => {
+    openProjectPicker(doc, toAnchorRect(anchorEl), {
+      projects: store.getAllProjects(),
+      currentProject: task.project,
+      settings,
+      onSelect: (projName) => {
+        void mutations.updateTaskFields(task.originalName, { project: projName })
+      },
+      onCreateNewProject: (title) => {
+        void createProjectInline(ctx, title).then((created) => {
+          if (created) {
+            void mutations.updateTaskFields(task.originalName, {
+              project: created.originalName,
+            })
+          }
+        })
+      },
+    })
+  }
+
+  const createProjectCellContent = (): HTMLElement => {
+    const proj = task.project ? store.getProject(task.project) : null
+    if (proj) {
+      const projPill = doc.createElement('span')
+      projPill.className = 'latm-row-proj-pill forbid-edit'
+
+      const pSt = resolveStatusDefinition('project', proj.status, settings)
+      const projLinkBtn = doc.createElement('button')
+      projLinkBtn.type = 'button'
+      projLinkBtn.className = 'latm-row-proj-link forbid-edit'
+      projLinkBtn.title = `${proj.ticketId} ${proj.title} (Shift+Click for right sidebar)`
+      const dot = doc.createElement('span')
+      dot.className = 'latm-dot'
+      dot.style.backgroundColor = pSt.color
+      const txt = doc.createElement('span')
+      txt.className = 'latm-truncate'
+      txt.textContent = formatTableBadgeLabel(proj.title)
+      projLinkBtn.append(dot, txt)
+      projLinkBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      projLinkBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        ctx.openPage(proj.originalName, e.shiftKey)
+      })
+
+      const editBtn = doc.createElement('button')
+      editBtn.type = 'button'
+      editBtn.className = 'latm-row-proj-edit-btn forbid-edit'
+      editBtn.setAttribute('aria-label', `Change project from ${proj.title}`)
+      editBtn.title = 'Change project'
+      editBtn.appendChild(createUiIcon(doc, 'pencil', 11))
+      editBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      editBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        openRowProjectPicker(projPill)
+      })
+
+      projPill.append(projLinkBtn, editBtn)
+      return projPill
+    }
+
+    const projBtn = doc.createElement('button')
+    projBtn.type = 'button'
+    projBtn.className = isTable
+      ? 'latm-proj-cell-btn forbid-edit'
+      : 'latm-row-ghost-btn latm-hover-reveal forbid-edit'
+    projBtn.textContent = isTable ? '—' : '+ Project'
+    projBtn.title = 'Assign project'
+    projBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    projBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openRowProjectPicker(projBtn)
+    })
+    return projBtn
+  }
+
+  const dateText = task.due ?? task.scheduled
+  const dueOverdue = isDateOverdue(task.due, doneOrCanceled)
+  const rawTs =
+    opts.activeSortBy === 'created'
+      ? task.createdAt
+      : opts.activeSortBy === 'edited'
+        ? task.editedAt
+        : null
+
+  if (isTable) {
+    // Col 1: Checkbox + Drag Handle + Subtask Chevron + Ticket ID + Title + Subtask Progress + Timestamp
+    const nameCol = doc.createElement('div')
+    nameCol.className = 'latm-task-col-name'
+    if (opts.depth > 0) {
+      nameCol.style.paddingLeft = `${opts.depth * 24}px`
+    }
+    nameCol.appendChild(chkEl)
+    if (handleEl) nameCol.appendChild(handleEl)
+    if (subChev) nameCol.appendChild(subChev)
+
+    const ticket = doc.createElement('span')
+    ticket.className = 'latm-task-row-ticket'
+    ticket.textContent = task.ticketId
+
+    const titleEl = doc.createElement('span')
+    titleEl.className = 'latm-task-row-title'
+    appendRichTitle(doc, titleEl, task.title, ctx.openPage)
+
+    nameCol.append(ticket, titleEl)
+
+    if (directChildren.length > 0) {
+      const subProg = getSubtaskProgress(task.lowerName, opts.allTasks, settings)
+      const progPill = doc.createElement('span')
+      progPill.className = 'latm-progress-pill latm-tabular-nums'
+      progPill.appendChild(createUiIcon(doc, 'subtask', 11))
+      const txt = doc.createElement('span')
+      txt.textContent = `${subProg.completed}/${subProg.total}`
+      progPill.appendChild(txt)
+      nameCol.appendChild(progPill)
+    }
+
+    if (rawTs) {
+      const tsBadge = doc.createElement('span')
+      tsBadge.className = 'latm-row-timestamp latm-tabular-nums'
+      tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
+      const labelPrefix = opts.activeSortBy === 'created' ? 'Created' : 'Edited'
+      tsBadge.title = `${labelPrefix}: ${rawTs}`
+      tsBadge.textContent = formatShortTimestampDisplay(rawTs)
+      nameCol.appendChild(tsBadge)
+    }
+
+    // Col 2: Status Pill
+    const statusCol = doc.createElement('div')
+    statusCol.className = 'latm-task-col-status'
+    const statusPill = doc.createElement('button')
+    statusPill.type = 'button'
+    statusPill.className = 'latm-proj-status-pill forbid-edit'
+    statusPill.title = `Status: ${statusDef.name}`
+    statusPill.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 13))
+    const stTxt = doc.createElement('span')
+    stTxt.className = 'latm-truncate'
+    stTxt.textContent = formatTableBadgeLabel(statusDef.name)
+    statusPill.appendChild(stTxt)
+    statusPill.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    statusPill.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openRowStatusPopover(statusPill)
+    })
+    statusCol.appendChild(statusPill)
+
+    // Col 3: Priority
+    const prioCol = doc.createElement('div')
+    prioCol.className = 'latm-task-col-prio'
+    const prioBtn = doc.createElement('button')
+    prioBtn.type = 'button'
+    prioBtn.className = 'latm-proj-cell-btn forbid-edit'
+    prioBtn.title = task.priority ? `Priority: ${task.priority}` : 'Set priority'
+    prioBtn.appendChild(createPriorityIcon(doc, task.priority, 13))
+    const prioLbl = doc.createElement('span')
+    prioLbl.textContent = task.priority ?? '—'
+    if (task.priority) prioLbl.style.color = PRIORITY_COLORS[task.priority]
+    prioBtn.appendChild(prioLbl)
+    prioBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    prioBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openRowPriorityPicker(prioBtn)
+    })
+    prioCol.appendChild(prioBtn)
+
+    // Col 4: Project (optional)
+    let projCol: HTMLDivElement | null = null
+    if (!opts.hideProjectPill) {
+      projCol = doc.createElement('div')
+      projCol.className = 'latm-task-col-proj'
+      projCol.appendChild(createProjectCellContent())
+    }
+
+    // Col 5: Due / Scheduled Date
+    const dueCol = doc.createElement('div')
+    dueCol.className = 'latm-task-col-due'
+    const dateBtn = doc.createElement('button')
+    dateBtn.type = 'button'
+    dateBtn.className = `latm-proj-cell-btn latm-tabular-nums forbid-edit ${dueOverdue ? 'latm-text-danger' : ''}`
+    dateBtn.title = task.due
+      ? `Due: ${task.due}`
+      : task.scheduled
+        ? `Scheduled: ${task.scheduled}`
+        : 'Set due date'
+    dateBtn.textContent = dateText ? formatShortDateDisplay(dateText) : '—'
+    dateBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    dateBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openRowDatePicker(dateBtn)
+    })
+    dueCol.appendChild(dateBtn)
+
+    // Col 6: Labels
+    const labelsCol = doc.createElement('div')
+    labelsCol.className = 'latm-task-col-labels'
+    const lblTrigger = doc.createElement('button')
+    lblTrigger.type = 'button'
+    lblTrigger.className = 'latm-proj-labels-btn forbid-edit'
+    lblTrigger.title = task.labels.length > 0 ? task.labels.join(', ') : 'Add labels'
+    if (task.labels.length > 0) {
+      for (const lb of task.labels.slice(0, 2)) {
+        const chip = doc.createElement('span')
+        chip.className = 'latm-row-label-chip'
+        const dot = doc.createElement('span')
+        dot.className = 'latm-dot'
+        dot.style.backgroundColor = getLabelColor(lb, settings.labelColors)
+        const txt = doc.createElement('span')
+        txt.className = 'latm-truncate'
+        txt.textContent = lb
+        chip.append(dot, txt)
+        lblTrigger.appendChild(chip)
+      }
+      if (task.labels.length > 2) {
+        const extra = doc.createElement('span')
+        extra.className = 'latm-proj-prog-count'
+        extra.textContent = `+${task.labels.length - 2}`
+        lblTrigger.appendChild(extra)
+      }
+    } else {
+      const dash = doc.createElement('span')
+      dash.className = 'latm-proj-prog-count'
+      dash.textContent = '—'
+      lblTrigger.appendChild(dash)
+    }
+    lblTrigger.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    lblTrigger.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openRowLabelsPicker(lblTrigger)
+    })
+    labelsCol.appendChild(lblTrigger)
+
+    if (projCol) {
+      row.append(nameCol, statusCol, prioCol, projCol, dueCol, labelsCol)
+    } else {
+      row.append(nameCol, statusCol, prioCol, dueCol, labelsCol)
+    }
+    parentEl.appendChild(row)
+  } else {
+    // List view: Left cluster + Right cluster
+    const left = doc.createElement('div')
+    left.className = 'latm-task-row-left'
+    left.appendChild(chkEl)
+    if (handleEl) left.appendChild(handleEl)
+    if (subChev) left.appendChild(subChev)
+
+    // Priority icon (Linear Classic places priority cleanly on the left)
+    const prioBtn = doc.createElement('button')
+    prioBtn.type = 'button'
+    prioBtn.className = 'latm-row-icon-btn forbid-edit'
+    prioBtn.title = task.priority ? `Priority: ${task.priority}` : 'Set priority'
+    prioBtn.appendChild(createPriorityIcon(doc, task.priority, 13))
+    if (task.priority) {
+      prioBtn.style.color = PRIORITY_COLORS[task.priority]
+    }
+    prioBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    prioBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openRowPriorityPicker(prioBtn)
+    })
+    left.appendChild(prioBtn)
+
+    // Status indicator
+    const statusBtn = doc.createElement('button')
+    statusBtn.type = 'button'
+    statusBtn.className = 'latm-pill-status-btn forbid-edit'
+    statusBtn.title = `Status: ${statusDef.name}`
+    statusBtn.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
+    statusBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    statusBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openRowStatusPopover(statusBtn)
+    })
+
+    const ticket = doc.createElement('span')
+    ticket.className = 'latm-task-row-ticket'
+    ticket.textContent = task.ticketId
+
+    const titleEl = doc.createElement('span')
+    titleEl.className = 'latm-task-row-title'
+    appendRichTitle(doc, titleEl, task.title, ctx.openPage)
+
+    left.append(ticket, statusBtn, titleEl)
+
+    if (directChildren.length > 0) {
+      const subProg = getSubtaskProgress(task.lowerName, opts.allTasks, settings)
+      const progPill = doc.createElement('span')
+      progPill.className = 'latm-progress-pill latm-tabular-nums'
+      progPill.appendChild(createUiIcon(doc, 'subtask', 11))
+      const txt = doc.createElement('span')
+      txt.textContent = `${subProg.completed}/${subProg.total}`
+      progPill.appendChild(txt)
+      left.appendChild(progPill)
+    }
+
+    // Right cluster: Labels (dot + text), Project badge, Due date
+    const right = doc.createElement('div')
+    right.className = 'latm-task-row-right'
+
+    if (task.labels.length > 0) {
+      for (const label of task.labels.slice(0, 2)) {
+        const color = getLabelColor(label, settings.labelColors)
+        const chip = doc.createElement('button')
+        chip.type = 'button'
+        chip.className = 'latm-row-label-chip forbid-edit'
+        const dot = doc.createElement('span')
+        dot.className = 'latm-dot'
+        dot.style.backgroundColor = color
+        const txt = doc.createElement('span')
+        txt.textContent = label
+        chip.append(dot, txt)
+        chip.addEventListener('mousedown', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        })
+        chip.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          openRowLabelsPicker(chip)
+        })
+        right.appendChild(chip)
+      }
+      if (task.labels.length > 2) {
+        const more = doc.createElement('span')
+        more.className = 'latm-progress-pill'
+        more.textContent = `+${task.labels.length - 2}`
+        right.appendChild(more)
+      }
+    }
+
+    if (!opts.hideProjectPill) {
+      right.appendChild(createProjectCellContent())
+    }
+
+    const dateBtn = doc.createElement('button')
+    dateBtn.type = 'button'
+    dateBtn.className = dateText
+      ? 'latm-row-date-btn forbid-edit'
+      : 'latm-row-ghost-btn latm-hover-reveal forbid-edit'
+    if (dueOverdue) dateBtn.classList.add('latm-text-danger')
+    dateBtn.title = task.due
+      ? `Due: ${task.due}`
+      : task.scheduled
+        ? `Scheduled: ${task.scheduled}`
+        : 'Set due date'
+    dateBtn.appendChild(createUiIcon(doc, 'calendar', 11))
+    if (dateText) {
+      const dateLbl = doc.createElement('span')
+      dateLbl.className = 'latm-tabular-nums'
+      dateLbl.textContent = formatShortDateDisplay(dateText)
+      dateBtn.appendChild(dateLbl)
+    }
+    dateBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    dateBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openRowDatePicker(dateBtn)
+    })
+    right.appendChild(dateBtn)
+
+    if (rawTs) {
+      const tsBadge = doc.createElement('span')
+      tsBadge.className = 'latm-row-timestamp latm-tabular-nums'
+      tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
+      const labelPrefix = opts.activeSortBy === 'created' ? 'Created' : 'Edited'
+      tsBadge.title = `${labelPrefix}: ${rawTs}`
+      tsBadge.textContent = formatShortTimestampDisplay(rawTs)
+      right.appendChild(tsBadge)
+    }
+
+    row.append(left, right)
+    parentEl.appendChild(row)
+  }
+
+  if (opts.showSubtasks && isExpanded) {
+    const childDepth = opts.depth + 1
+    for (const child of directChildren) {
+      renderTaskRowAndSubtasks(parentEl, ctx, child, {
+        ...opts,
+        parentOriginalName: task.originalName,
+        depth: childDepth,
+      })
+    }
+
+    const addSubRow = doc.createElement('div')
+    addSubRow.className = 'latm-quick-add-row latm-subtask-quick-add-row forbid-edit'
+    addSubRow.setAttribute('data-latm-add-subtask-for', task.ticketId)
+    addSubRow.setAttribute('data-latm-subtask-depth', String(childDepth))
+    addSubRow.style.paddingLeft = isTable ? `${16 + childDepth * 24}px` : `${37 + childDepth * 28}px`
+
+    const plusBtn = doc.createElement('button')
+    plusBtn.type = 'button'
+    plusBtn.className = 'latm-icon-btn latm-quick-add-icon forbid-edit'
+    plusBtn.setAttribute('data-latm-add-subtask-modal-btn', task.ticketId)
+    plusBtn.title = `Open New Subtask dialog for ${task.ticketId}`
+    plusBtn.setAttribute('aria-label', plusBtn.title)
+    plusBtn.appendChild(createUiIcon(doc, 'plus', 12))
+    plusBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    plusBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      ctx.openCreateTaskModal({
+        parentTask: task.originalName,
+        project: task.project ?? opts.lockedProjectName ?? null,
+        status: opts.defaultStatusForQuickAdd,
+      })
+    })
+
+    const addSubInput = doc.createElement('input')
+    addSubInput.type = 'text'
+    addSubInput.className = 'latm-quick-add-input forbid-edit'
+    addSubInput.placeholder = 'Add subtask...'
+    addSubInput.setAttribute('data-latm-add-subtask-input', task.ticketId)
+
+    const addSubAc = ctx.searchPages
+      ? new PageAutocompleteController({
+          doc,
+          input: addSubInput,
+          searchPages: ctx.searchPages,
+        })
+      : null
+    if (addSubAc) opts.activeControllers.push(addSubAc)
+
+    addSubInput.addEventListener('mousedown', (e) => e.stopPropagation())
+    addSubInput.addEventListener('click', (e) => e.stopPropagation())
+    addSubInput.addEventListener('keydown', async (e) => {
+      e.stopPropagation()
+      if (addSubAc?.handleKeyDown(e)) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        addSubInput.blur()
+        return
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        const rawTitle = addSubInput.value.trim()
+        if (!rawTitle) return
+        try {
+          addSubInput.disabled = true
+          const res = await mutations.createTask({
+            title: rawTitle,
+            parentTask: task.originalName,
+            project: task.project ?? opts.lockedProjectName ?? null,
+            status: opts.defaultStatusForQuickAdd,
+          })
+          addSubInput.value = ''
+          if (res.titleChanged) {
+            ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
+          }
+        } catch (err) {
+          ctx.showToast((err as Error).message, 'warning')
+        } finally {
+          addSubInput.disabled = false
+        }
+      }
+    })
+
+    addSubRow.append(plusBtn, addSubInput)
+    parentEl.appendChild(addSubRow)
+    entry.addSubtaskRowEl = addSubRow
+  }
+}

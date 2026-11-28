@@ -1,0 +1,677 @@
+import type { PageEntity } from '@logseq/libs/dist/LSPlugin'
+import { normalizeLogseqStartOfWeek } from '../model/dates'
+import {
+  createEmptyGraphState,
+  extractGraphStateFromSettings,
+  sanitizeGraphState,
+} from '../model/graphState'
+import { parseEntityPageName } from '../model/naming'
+import {
+  isPropertiesBlock,
+  parseProjectProperties,
+  parseTaskProperties,
+} from '../model/properties'
+import {
+  chooseCanonicalEntity,
+  detectTicketConflicts,
+  type TicketConflict,
+} from '../model/reconcile'
+import type {
+  EntityRecord,
+  GraphState,
+  PluginSettings,
+  ProjectRecord,
+  TaskRecord,
+} from '../model/types'
+import {
+  buildMergedSettings,
+  DEFAULT_SETTINGS,
+  getDefaultStatusName,
+} from '../model/workflows'
+import { GraphStatePersistence, type ReadGraphStateStatus } from './graphState'
+
+type StoreListener = () => void
+
+interface PreBlockRow {
+  pageLower: string
+  content: string
+}
+
+export interface HydrateResult {
+  ok: boolean
+  graphUrl: string | null
+  totalPages: number
+  taskCount: number
+  projectCount: number
+  preBlockCount: number
+  preBlocksOk: boolean
+  changed: boolean
+  graphStateFound: boolean
+  graphStateStatus: ReadGraphStateStatus
+  tasksPageExists: boolean
+}
+
+function areRecordMapsEqual<T extends EntityRecord>(
+  a: Map<string, T>,
+  b: Map<string, T>
+): boolean {
+  if (a.size !== b.size) return false
+  for (const [key, valA] of a.entries()) {
+    const valB = b.get(key)
+    if (!valB) return false
+    if (JSON.stringify(valA) !== JSON.stringify(valB)) return false
+  }
+  return true
+}
+
+export class TaskManagerStore {
+  public tasksByLower = new Map<string, TaskRecord>()
+  public projectsByLower = new Map<string, ProjectRecord>()
+  public entitiesByTicketId = new Map<string, EntityRecord>()
+  private entitiesByTicketIdAll = new Map<string, EntityRecord[]>()
+  public allLabels = new Set<string>()
+  public dateFormat = 'MMM do, yyyy'
+  public startOfWeek = 0
+  public settings: PluginSettings = DEFAULT_SETTINGS
+  public version = 0
+  public hasHydratedGraph = false
+  public lastHydratedGraphUrl: string | null = null
+  public isInitialLoading = false
+
+  private listeners = new Set<StoreListener>()
+  private hydrating: Promise<HydrateResult> | null = null
+  private rehydrateRequested = false
+  private rawLocalSettings: Record<string, unknown> = {}
+  private graphState: GraphState | null = null
+  private graphStateLoadedFromPage = false
+  private lastDedupeKey = ''
+  private lastDedupeAt = 0
+  private graphPersistence = new GraphStatePersistence()
+
+  public get hasLoadedGraphStateFromPage(): boolean {
+    return this.graphStateLoadedFromPage
+  }
+
+  private deduplicateGraphStateIfNeeded(state: GraphState, duplicateCount: number): void {
+    const key = `${duplicateCount}:${JSON.stringify(state)}`
+    const now = Date.now()
+    if (this.lastDedupeKey === key && now - this.lastDedupeAt < 10_000) {
+      return
+    }
+    this.lastDedupeKey = key
+    this.lastDedupeAt = now
+    void this.graphPersistence.writeToTasksPage(state)
+  }
+
+  public subscribe(listener: StoreListener): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  public notify(): void {
+    this.version++
+    for (const fn of this.listeners) {
+      try {
+        fn()
+      } catch (err) {
+        console.error('[logseq-advanced-task-manager] store listener error:', err)
+      }
+    }
+  }
+
+  public updateSettings(raw: Record<string, unknown> | undefined | null): void {
+    const src = raw ?? {}
+    this.rawLocalSettings = {
+      hideRawPropertiesOnEntityPages: src.hideRawPropertiesOnEntityPages,
+      defaultHubGroupBy: src.defaultHubGroupBy,
+      showCompletedByDefault: src.showCompletedByDefault,
+      enableLinkedTodoSync: src.enableLinkedTodoSync,
+    }
+    this.settings = buildMergedSettings(this.rawLocalSettings, this.graphState)
+    this.rebuildLabels()
+    this.notify()
+  }
+
+  public getGraphState(): GraphState {
+    return this.graphState
+      ? extractGraphStateFromSettings(buildMergedSettings(this.rawLocalSettings, this.graphState))
+      : extractGraphStateFromSettings(this.settings)
+  }
+
+  public updateGraphState(
+    patch: Partial<GraphState>,
+    opts: { persist?: boolean; notify?: boolean } = {}
+  ): void {
+    const current = this.getGraphState()
+    const next = sanitizeGraphState(
+      {
+        ...current,
+        ...patch,
+      },
+      this.settings.defaultHubGroupBy
+    )
+    this.graphState = next
+    this.graphStateLoadedFromPage = true
+    this.settings = buildMergedSettings(this.rawLocalSettings, next)
+    this.rebuildLabels()
+    if (opts.persist !== false) {
+      void this.graphPersistence.writeToTasksPage(next)
+    }
+    if (opts.notify !== false) {
+      this.notify()
+    }
+  }
+
+  public async refreshGraphStateFromTasksPage(): Promise<boolean> {
+    const readRes = await this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy)
+    if (!readRes.found || !readRes.state) return false
+    if (!readRes.hasDuplicates && this.graphPersistence.isSelfWrite(readRes.rawComment, this.graphState)) {
+      return false
+    }
+    const prevJson = JSON.stringify(this.getGraphState())
+    const nextJson = JSON.stringify(readRes.state)
+    this.graphState = readRes.state
+    this.graphStateLoadedFromPage = true
+    this.settings = buildMergedSettings(this.rawLocalSettings, readRes.state)
+    if (readRes.hasDuplicates) {
+      this.deduplicateGraphStateIfNeeded(readRes.state, readRes.duplicateCount)
+    }
+    if (prevJson === nextJson) {
+      return false
+    }
+    this.rebuildLabels()
+    this.notify()
+    return true
+  }
+
+  public getEntityByPageName(pageName: string | null | undefined): EntityRecord | null {
+    if (!pageName) return null
+    const lower = pageName.trim().toLowerCase()
+    return this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower) ?? null
+  }
+
+  public getTask(pageName: string | null | undefined): TaskRecord | null {
+    if (!pageName) return null
+    return this.tasksByLower.get(pageName.trim().toLowerCase()) ?? null
+  }
+
+  public getProject(pageName: string | null | undefined): ProjectRecord | null {
+    if (!pageName) return null
+    return this.projectsByLower.get(pageName.trim().toLowerCase()) ?? null
+  }
+
+  public getAllTasks(): TaskRecord[] {
+    return Array.from(this.tasksByLower.values())
+  }
+
+  public getAllProjects(): ProjectRecord[] {
+    return Array.from(this.projectsByLower.values()).sort((a, b) => a.numericId - b.numericId)
+  }
+
+  public getAllEntityPageNames(): string[] {
+    const names: string[] = []
+    for (const t of this.tasksByLower.values()) names.push(t.originalName)
+    for (const p of this.projectsByLower.values()) names.push(p.originalName)
+    return names
+  }
+
+  public getEntitiesByTicketId(ticketId: string): EntityRecord[] {
+    if (!ticketId) return []
+    return [...(this.entitiesByTicketIdAll.get(ticketId.trim().toUpperCase()) ?? [])]
+  }
+
+  public getDuplicateTicketConflicts(): TicketConflict[] {
+    return detectTicketConflicts([...this.tasksByLower.values(), ...this.projectsByLower.values()])
+  }
+
+  public async refreshUserConfigs(): Promise<void> {
+    try {
+      const configs = await logseq.App.getUserConfigs()
+      if (configs?.preferredDateFormat) {
+        this.dateFormat = configs.preferredDateFormat
+      }
+      if (configs && configs.preferredStartOfWeek !== undefined) {
+        this.startOfWeek = normalizeLogseqStartOfWeek(configs.preferredStartOfWeek)
+      }
+    } catch {
+      // Keep cached defaults if unavailable
+    }
+  }
+
+  public setInitialLoading(loading: boolean): void {
+    if (this.isInitialLoading === loading) return
+    this.isInitialLoading = loading
+    this.notify()
+  }
+
+  public resetForGraphChange(): void {
+    const hadEntities = this.tasksByLower.size > 0 || this.projectsByLower.size > 0
+    const hadGraphState = this.graphState !== null
+    this.tasksByLower.clear()
+    this.projectsByLower.clear()
+    this.entitiesByTicketId.clear()
+    this.entitiesByTicketIdAll.clear()
+    this.hasHydratedGraph = false
+    this.lastHydratedGraphUrl = null
+    this.graphState = null
+    this.graphStateLoadedFromPage = false
+    this.lastDedupeKey = ''
+    this.lastDedupeAt = 0
+    this.graphPersistence.reset()
+    this.settings = buildMergedSettings(this.rawLocalSettings, null)
+    this.rebuildLabels()
+    if (hadEntities || hadGraphState) {
+      this.notify()
+    }
+  }
+
+  public hydrate(): Promise<HydrateResult> {
+    if (this.hydrating) {
+      this.rehydrateRequested = true
+      return this.hydrating
+    }
+    this.hydrating = this.runHydrateLoop()
+    return this.hydrating
+  }
+
+  private async runHydrateLoop(): Promise<HydrateResult> {
+    let lastResult: HydrateResult = {
+      ok: false,
+      graphUrl: this.lastHydratedGraphUrl,
+      totalPages: 0,
+      taskCount: this.tasksByLower.size,
+      projectCount: this.projectsByLower.size,
+      preBlockCount: 0,
+      preBlocksOk: false,
+      changed: false,
+      graphStateFound: false,
+      graphStateStatus: 'unavailable',
+      tasksPageExists: false,
+    }
+    try {
+      do {
+        this.rehydrateRequested = false
+        lastResult = await this.performHydrateOnce()
+      } while (this.rehydrateRequested)
+      return lastResult
+    } finally {
+      this.hydrating = null
+    }
+  }
+
+  private async performHydrateOnce(): Promise<HydrateResult> {
+    const hasGraphApi = typeof logseq.App?.getCurrentGraph === 'function'
+    let graphUrl: string | null = null
+
+    try {
+      if (hasGraphApi) {
+        const graph = await logseq.App.getCurrentGraph()
+        graphUrl = graph?.url || graph?.path || graph?.name || null
+      }
+
+      const prevDateFormat = this.dateFormat
+      const prevStartOfWeek = this.startOfWeek
+      const prevSettingsJson = JSON.stringify(this.settings)
+
+      await this.refreshUserConfigs()
+      const [pages, preBlocksResult, tasksGraphState] = await Promise.all([
+        logseq.Editor.getAllPages(),
+        this.queryPreBlocks(),
+        this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy),
+      ])
+
+      if (pages == null || (hasGraphApi && graphUrl === null && pages.length === 0)) {
+        return {
+          ok: false,
+          graphUrl,
+          totalPages: 0,
+          taskCount: this.tasksByLower.size,
+          projectCount: this.projectsByLower.size,
+          preBlockCount: preBlocksResult.map.size,
+          preBlocksOk: preBlocksResult.ok,
+          changed: false,
+          graphStateFound: tasksGraphState.found,
+          graphStateStatus: tasksGraphState.status,
+          tasksPageExists: false,
+        }
+      }
+
+      const tasksPageExists = pages.some(
+        (p) => (p.originalName || p.name || '').trim().toLowerCase() === 'tasks'
+      )
+
+      if (
+        pages.length === 0 &&
+        this.tasksByLower.size + this.projectsByLower.size > 0 &&
+        graphUrl !== null &&
+        graphUrl === this.lastHydratedGraphUrl
+      ) {
+        return {
+          ok: false,
+          graphUrl,
+          totalPages: 0,
+          taskCount: this.tasksByLower.size,
+          projectCount: this.projectsByLower.size,
+          preBlockCount: preBlocksResult.map.size,
+          preBlocksOk: preBlocksResult.ok,
+          changed: false,
+          graphStateFound: tasksGraphState.found,
+          graphStateStatus: tasksGraphState.status,
+          tasksPageExists,
+        }
+      }
+
+      // Apply graph-scoped state from [[Tasks]] BEFORE building entity records so
+      // omitted status:: defaults and label colors reflect the graph's workflow.
+      if (tasksGraphState.found && tasksGraphState.state) {
+        this.graphState = tasksGraphState.state
+        this.graphStateLoadedFromPage = true
+        this.settings = buildMergedSettings(this.rawLocalSettings, tasksGraphState.state)
+        if (tasksGraphState.hasDuplicates) {
+          this.deduplicateGraphStateIfNeeded(
+            tasksGraphState.state,
+            tasksGraphState.duplicateCount
+          )
+        }
+      } else if (pages.length > 0 && !this.graphStateLoadedFromPage && !this.graphState) {
+        const cleanGraphState = createEmptyGraphState()
+        this.graphState = cleanGraphState
+        this.settings = buildMergedSettings(this.rawLocalSettings, cleanGraphState)
+      }
+
+      const nextTasks = new Map<string, TaskRecord>()
+      const nextProjects = new Map<string, ProjectRecord>()
+
+      for (const page of pages) {
+        const originalName = page.originalName || page.name
+        const parsed = parseEntityPageName(originalName)
+        if (!parsed) continue
+
+        const block1Content = preBlocksResult.map.get(parsed.lowerName) ?? null
+        const record = this.buildEntityRecord(page, block1Content)
+        if (!record) continue
+
+        if (record.entityType === 'task') {
+          nextTasks.set(record.lowerName, record)
+        } else {
+          nextProjects.set(record.lowerName, record)
+        }
+      }
+
+      const changed =
+        !areRecordMapsEqual(this.tasksByLower, nextTasks) ||
+        !areRecordMapsEqual(this.projectsByLower, nextProjects) ||
+        this.dateFormat !== prevDateFormat ||
+        this.startOfWeek !== prevStartOfWeek ||
+        JSON.stringify(this.settings) !== prevSettingsJson
+
+      this.tasksByLower = nextTasks
+      this.projectsByLower = nextProjects
+      this.rebuildTicketIndex()
+      this.rebuildLabels()
+
+      if (pages.length > 0) {
+        this.hasHydratedGraph = true
+        this.lastHydratedGraphUrl = graphUrl
+      }
+
+      if (changed) {
+        this.notify()
+      }
+
+      return {
+        ok: true,
+        graphUrl,
+        totalPages: pages.length,
+        taskCount: nextTasks.size,
+        projectCount: nextProjects.size,
+        preBlockCount: preBlocksResult.map.size,
+        preBlocksOk: preBlocksResult.ok,
+        changed,
+        graphStateFound: tasksGraphState.found,
+        graphStateStatus: tasksGraphState.status,
+        tasksPageExists,
+      }
+    } catch (err) {
+      console.error('[logseq-advanced-task-manager] hydrate failed:', err)
+      return {
+        ok: false,
+        graphUrl: this.lastHydratedGraphUrl,
+        totalPages: 0,
+        taskCount: this.tasksByLower.size,
+        projectCount: this.projectsByLower.size,
+        preBlockCount: 0,
+        preBlocksOk: false,
+        changed: false,
+        graphStateFound: false,
+        graphStateStatus: 'error',
+        tasksPageExists: false,
+      }
+    }
+  }
+
+  public async refreshPages(pageNames: string[]): Promise<void> {
+    const unique = Array.from(new Set(pageNames.map((n) => n.trim()).filter(Boolean)))
+    let changed = false
+
+    for (const name of unique) {
+      const parsed = parseEntityPageName(name)
+      if (!parsed) continue
+      const page = await logseq.Editor.getPage(name)
+      if (!page) {
+        if (this.removeLocalEntity(name, false)) {
+          changed = true
+        }
+        continue
+      }
+      const blocks = await logseq.Editor.getPageBlocksTree(page.uuid)
+      const block1Content = blocks?.[0]?.content ?? null
+      const record = this.buildEntityRecord(page, block1Content)
+      if (record) {
+        const prev = this.getEntityByPageName(record.lowerName)
+        if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
+          this.upsertLocalEntity(record, false)
+          changed = true
+        }
+      }
+    }
+
+    if (changed) {
+      this.rebuildLabels()
+      this.notify()
+    }
+  }
+
+  public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
+    if (record.entityType === 'task') {
+      this.projectsByLower.delete(record.lowerName)
+      this.tasksByLower.set(record.lowerName, record)
+    } else {
+      this.tasksByLower.delete(record.lowerName)
+      this.projectsByLower.set(record.lowerName, record)
+    }
+    this.rebuildTicketIndex()
+    if (notifyListeners) {
+      this.rebuildLabels()
+      this.notify()
+    }
+  }
+
+  public removeLocalEntity(pageName: string, notifyListeners = true): boolean {
+    const lower = pageName.trim().toLowerCase()
+    const existing = this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower)
+    if (!existing) return false
+    this.tasksByLower.delete(lower)
+    this.projectsByLower.delete(lower)
+    this.rebuildTicketIndex()
+    if (notifyListeners) {
+      this.rebuildLabels()
+      this.notify()
+    }
+    return true
+  }
+
+  public renameLocalEntity(oldPageName: string, newPageName: string): void {
+    const oldLower = oldPageName.trim().toLowerCase()
+    const existing = this.tasksByLower.get(oldLower) ?? this.projectsByLower.get(oldLower)
+    const parsedNew = parseEntityPageName(newPageName)
+    if (!existing || !parsedNew) return
+
+    this.tasksByLower.delete(oldLower)
+    this.projectsByLower.delete(oldLower)
+
+    const updated: EntityRecord = {
+      ...existing,
+      originalName: parsedNew.originalName,
+      lowerName: parsedNew.lowerName,
+      title: parsedNew.title,
+      ticketId: parsedNew.ticketId,
+      numericId: parsedNew.numericId,
+    }
+    if (updated.entityType === 'task') {
+      this.tasksByLower.set(updated.lowerName, updated)
+    } else {
+      this.projectsByLower.set(updated.lowerName, updated)
+    }
+    this.rebuildTicketIndex()
+    this.notify()
+  }
+
+  private buildEntityRecord(
+    page: PageEntity,
+    block1Content: string | null
+  ): EntityRecord | null {
+    const originalName = page.originalName || page.name
+    const parsed = parseEntityPageName(originalName)
+    if (!parsed) return null
+
+    const pageRec = page as unknown as Record<string, unknown>
+    const fallbackProps =
+      (pageRec.propertiesTextValues as Record<string, unknown> | undefined) ??
+      (page.properties as Record<string, unknown> | undefined) ??
+      null
+
+    const hasFallbackProps = Boolean(
+      fallbackProps &&
+        Object.entries(fallbackProps).some(
+          ([key, val]) =>
+            key !== 'id' && val !== undefined && val !== null && String(val).trim() !== ''
+        )
+    )
+    const hasPropertiesBlock =
+      block1Content !== null ? isPropertiesBlock(block1Content) : hasFallbackProps
+
+    if (parsed.entityType === 'task') {
+      const fields = parseTaskProperties(block1Content, fallbackProps)
+      return {
+        entityType: 'task',
+        uuid: page.uuid,
+        originalName: parsed.originalName,
+        lowerName: parsed.lowerName,
+        ticketId: parsed.ticketId,
+        numericId: parsed.numericId,
+        title: parsed.title,
+        status: fields.status ?? getDefaultStatusName('task', this.settings),
+        project: fields.project,
+        priority: fields.priority,
+        scheduled: fields.scheduled,
+        due: fields.due,
+        parentTask: fields.parentTask,
+        labels: fields.labels,
+        createdAt: fields.createdAt,
+        editedAt: fields.editedAt,
+        rawBlock1Content: block1Content,
+        hasPropertiesBlock,
+      }
+    }
+
+    const fields = parseProjectProperties(block1Content, fallbackProps)
+    return {
+      entityType: 'project',
+      uuid: page.uuid,
+      originalName: parsed.originalName,
+      lowerName: parsed.lowerName,
+      ticketId: parsed.ticketId,
+      numericId: parsed.numericId,
+      title: parsed.title,
+      status: fields.status ?? getDefaultStatusName('project', this.settings),
+      priority: fields.priority,
+      startDate: fields.startDate,
+      targetDate: fields.targetDate,
+      labels: fields.labels,
+      createdAt: fields.createdAt,
+      editedAt: fields.editedAt,
+      rawBlock1Content: block1Content,
+      hasPropertiesBlock,
+    }
+  }
+
+  private async queryPreBlocks(): Promise<{ map: Map<string, string>; ok: boolean }> {
+    const map = new Map<string, string>()
+    try {
+      const rows = (await logseq.DB.datascriptQuery(`
+        [:find ?page-name ?content
+         :where
+         [?b :block/pre-block? true]
+         [?b :block/content ?content]
+         [?b :block/page ?p]
+         [?p :block/name ?page-name]
+         [(clojure.string/starts-with? ?page-name "tasks/(t-")]]
+      `)) as Array<[string, string]> | null
+
+      const projRows = (await logseq.DB.datascriptQuery(`
+        [:find ?page-name ?content
+         :where
+         [?b :block/pre-block? true]
+         [?b :block/content ?content]
+         [?b :block/page ?p]
+         [?p :block/name ?page-name]
+         [(clojure.string/starts-with? ?page-name "projects/(p-")]]
+      `)) as Array<[string, string]> | null
+
+      const combined: PreBlockRow[] = [
+        ...(rows ?? []).map(([pageLower, content]) => ({ pageLower, content })),
+        ...(projRows ?? []).map(([pageLower, content]) => ({ pageLower, content })),
+      ]
+      for (const row of combined) {
+        if (typeof row.pageLower === 'string' && typeof row.content === 'string') {
+          map.set(row.pageLower.toLowerCase(), row.content)
+        }
+      }
+      return { map, ok: true }
+    } catch (err) {
+      console.warn('[logseq-advanced-task-manager] pre-block batch query fallback:', err)
+      return { map, ok: false }
+    }
+  }
+
+  private rebuildTicketIndex(): void {
+    const allByTicket = new Map<string, EntityRecord[]>()
+    for (const record of [...this.tasksByLower.values(), ...this.projectsByLower.values()]) {
+      const list = allByTicket.get(record.ticketId) ?? []
+      list.push(record)
+      allByTicket.set(record.ticketId, list)
+    }
+
+    const canonicalByTicket = new Map<string, EntityRecord>()
+    for (const [ticketId, list] of allByTicket.entries()) {
+      canonicalByTicket.set(ticketId, chooseCanonicalEntity(list))
+    }
+
+    this.entitiesByTicketIdAll = allByTicket
+    this.entitiesByTicketId = canonicalByTicket
+  }
+
+  private rebuildLabels(): void {
+    const labels = new Set<string>(Object.keys(this.settings.labelColors))
+    for (const t of this.tasksByLower.values()) {
+      for (const l of t.labels) labels.add(l)
+    }
+    for (const p of this.projectsByLower.values()) {
+      for (const l of p.labels) labels.add(l)
+    }
+    this.allLabels = labels
+  }
+}

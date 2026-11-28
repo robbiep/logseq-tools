@@ -1,0 +1,503 @@
+import type { BlockEntity, IBatchBlock } from '@logseq/libs/dist/LSPlugin'
+import {
+  extractEntityLinksFromText,
+  formatRenameNotification,
+  replaceWikiLinkTarget,
+  sanitizeTitleForPageName,
+} from '../model/naming'
+import { isPropertiesBlock } from '../model/properties'
+import {
+  type BlockLike,
+  classifyEditedLinkCollision,
+  isPageBlocksEmpty,
+} from '../model/reconcile'
+import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
+import type { EntityMutations } from './mutations'
+import type { TaskManagerStore } from './store'
+
+export interface LiveTicketConflict {
+  ticketId: string
+  canonical: EntityRecord
+  duplicate: ParsedEntityName
+  reason: 'same-block-both' | 'non-empty-duplicate' | 'empty-title'
+  triggeringBlockUuid?: string
+}
+
+export interface TicketReconcilerCallbacks {
+  showToast: (msg: string, status?: 'success' | 'info' | 'warning' | 'error') => void
+  onConflictDetected?: (conflict: LiveTicketConflict) => void
+  onRenameCompleted?: (oldLowerName: string, newPageName: string) => void
+}
+
+function toBatchBlocks(blocks: BlockEntity[]): IBatchBlock[] {
+  const out: IBatchBlock[] = []
+  for (const blk of blocks) {
+    const content = typeof blk.content === 'string' ? blk.content : ''
+    const rawChildren = Array.isArray(blk.children) ? (blk.children as BlockEntity[]) : []
+    const children = toBatchBlocks(rawChildren)
+    if (!content.trim() && children.length === 0) continue
+    out.push({
+      content,
+      children: children.length > 0 ? children : undefined,
+    })
+  }
+  return out
+}
+
+export class TicketReconciler {
+  private store: TaskManagerStore
+  private mutations: EntityMutations
+  private callbacks: TicketReconcilerCallbacks
+
+  private suppressedBlocks = new Map<string, number>()
+  private reconcilingTickets = new Set<string>()
+  private deferredBlockUuids = new Set<string>()
+  private deferredTimer: ReturnType<typeof setTimeout> | null = null
+  private destroyed = false
+
+  constructor(
+    store: TaskManagerStore,
+    mutations: EntityMutations,
+    callbacks: TicketReconcilerCallbacks
+  ) {
+    this.store = store
+    this.mutations = mutations
+    this.callbacks = callbacks
+  }
+
+  public suppressBlock(uuid: string, ttlMs = 3000): void {
+    if (!uuid) return
+    this.suppressedBlocks.set(uuid.toLowerCase(), Date.now() + ttlMs)
+  }
+
+  public isBlockSuppressed(uuid: string): boolean {
+    const key = uuid.toLowerCase()
+    const expiresAt = this.suppressedBlocks.get(key)
+    if (!expiresAt) return false
+    if (Date.now() > expiresAt) {
+      this.suppressedBlocks.delete(key)
+      return false
+    }
+    return true
+  }
+
+  public async handleChangedBlocks(
+    blocks: BlockEntity[],
+    hostDoc: Document | null
+  ): Promise<void> {
+    if (this.destroyed || !Array.isArray(blocks) || blocks.length === 0) return
+
+    const candidateUuids = new Set<string>()
+    for (const blk of blocks) {
+      if (!blk?.uuid || typeof blk.content !== 'string') continue
+      if (this.isBlockSuppressed(blk.uuid)) continue
+      const links = extractEntityLinksFromText(blk.content)
+      if (links.length > 0) {
+        candidateUuids.add(blk.uuid)
+      }
+    }
+
+    for (const uuid of candidateUuids) {
+      await this.processBlockUuid(uuid, hostDoc)
+    }
+
+    if (this.deferredBlockUuids.size > 0) {
+      await this.flushDeferred(hostDoc)
+    }
+  }
+
+  public scheduleFlushDeferred(hostDoc: Document | null, delayMs = 240): void {
+    if (this.destroyed || this.deferredBlockUuids.size === 0) return
+    if (this.deferredTimer) clearTimeout(this.deferredTimer)
+    this.deferredTimer = setTimeout(() => {
+      this.deferredTimer = null
+      void this.flushDeferred(hostDoc)
+    }, delayMs)
+  }
+
+  public async flushDeferred(hostDoc: Document | null): Promise<void> {
+    if (this.destroyed || this.deferredBlockUuids.size === 0) return
+    const uuids = Array.from(this.deferredBlockUuids)
+    for (const uuid of uuids) {
+      if (await this.isBlockActivelyEditing(uuid, hostDoc)) {
+        continue
+      }
+      this.deferredBlockUuids.delete(uuid)
+      await this.reconcileCommittedBlock(uuid)
+    }
+    // If any blocks are still being edited, schedule a gentle follow-up check
+    // in case Logseq exits edit mode without firing a bubbling focusout event.
+    if (!this.destroyed && this.deferredBlockUuids.size > 0 && !this.deferredTimer) {
+      this.deferredTimer = setTimeout(() => {
+        this.deferredTimer = null
+        void this.flushDeferred(hostDoc)
+      }, 650)
+    }
+  }
+
+  public destroy(): void {
+    this.destroyed = true
+    if (this.deferredTimer) {
+      clearTimeout(this.deferredTimer)
+      this.deferredTimer = null
+    }
+    this.deferredBlockUuids.clear()
+    this.suppressedBlocks.clear()
+    this.reconcilingTickets.clear()
+  }
+
+  public async resolveByRenamingCanonical(
+    canonical: EntityRecord,
+    duplicatePageName: string,
+    nextRawTitle: string,
+    triggeringBlockUuid?: string
+  ): Promise<void> {
+    const ticketId = canonical.ticketId
+    if (this.reconcilingTickets.has(ticketId)) return
+    this.reconcilingTickets.add(ticketId)
+    try {
+      const dupPage = await logseq.Editor.getPage(duplicatePageName)
+      const actualDupName = dupPage?.originalName || dupPage?.name || duplicatePageName
+
+      // If duplicate has non-empty content blocks (other than pure properties), preserve them on canonical
+      if (dupPage) {
+        const dupBlocks = (await logseq.Editor.getPageBlocksTree(dupPage.uuid)) ?? []
+        const contentBlocks = dupBlocks.filter(
+          (b, idx) => !(idx === 0 && isPropertiesBlock(b.content))
+        )
+        const batch = toBatchBlocks(contentBlocks)
+        if (batch.length > 0) {
+          const canonPage = await logseq.Editor.getPage(canonical.originalName)
+          const targetId = canonPage?.uuid ?? canonical.originalName
+          const canonBlocks = (await logseq.Editor.getPageBlocksTree(targetId)) ?? []
+          const lastBlock = canonBlocks[canonBlocks.length - 1]
+          if (lastBlock?.uuid) {
+            await logseq.Editor.insertBatchBlock(lastBlock.uuid, batch, { sibling: true })
+          } else {
+            const first = batch[0]
+            const inserted = await logseq.Editor.appendBlockInPage(targetId, first.content)
+            if (inserted?.uuid && first.children && first.children.length > 0) {
+              await logseq.Editor.insertBatchBlock(inserted.uuid, first.children, {
+                sibling: false,
+              })
+            }
+            if (inserted?.uuid && batch.length > 1) {
+              await logseq.Editor.insertBatchBlock(inserted.uuid, batch.slice(1), {
+                sibling: true,
+              })
+            }
+          }
+        }
+      }
+
+      await this.renameCanonicalOverStub(canonical, actualDupName, nextRawTitle, triggeringBlockUuid)
+    } finally {
+      this.reconcilingTickets.delete(ticketId)
+    }
+  }
+
+  public async resolveByReassigningNewId(
+    duplicatePageName: string,
+    entityType: EntityType,
+    rawTitle: string
+  ): Promise<{ newPageName: string; ticketId: string }> {
+    const alloc = await this.mutations.allocateUniquePageName(entityType, rawTitle || 'Untitled')
+    const dupPage = await logseq.Editor.getPage(duplicatePageName)
+    const actualDupName = dupPage?.originalName || dupPage?.name || duplicatePageName
+
+    await this.mutations.renamePagePreservingRoute(actualDupName, alloc.pageName)
+    await this.mutations.repairReferencesAfterRename(entityType, actualDupName, alloc.pageName)
+    this.store.removeLocalEntity(actualDupName, false)
+    await this.store.refreshPages([alloc.pageName])
+
+    this.callbacks.showToast(
+      `Reassigned duplicate to ${alloc.ticketId} "${alloc.sanitizedTitle}"`,
+      'success'
+    )
+    return { newPageName: alloc.pageName, ticketId: alloc.ticketId }
+  }
+
+  public async resolveByKeepingCanonical(
+    canonical: EntityRecord,
+    duplicatePageName: string,
+    triggeringBlockUuid?: string
+  ): Promise<void> {
+    const ticketId = canonical.ticketId
+    if (this.reconcilingTickets.has(ticketId)) return
+    this.reconcilingTickets.add(ticketId)
+    try {
+      const dupPage = await logseq.Editor.getPage(duplicatePageName)
+      const actualDupName = dupPage?.originalName || dupPage?.name || duplicatePageName
+
+      await this.rewriteAllReferences(actualDupName, canonical.originalName, triggeringBlockUuid)
+
+      if (dupPage) {
+        const blocks = (await logseq.Editor.getPageBlocksTree(dupPage.uuid)) ?? []
+        if (isPageBlocksEmpty(blocks as BlockLike[])) {
+          await logseq.Editor.deletePage(actualDupName)
+          this.store.removeLocalEntity(actualDupName)
+          this.callbacks.showToast(
+            `Restored links to ${canonical.ticketId} "${canonical.title}"`,
+            'info'
+          )
+          return
+        }
+      }
+
+      await this.store.refreshPages([actualDupName, canonical.originalName])
+      this.callbacks.showToast(
+        `Updated links to ${canonical.ticketId} "${canonical.title}" (kept non-empty duplicate page)`,
+        'info'
+      )
+    } finally {
+      this.reconcilingTickets.delete(ticketId)
+    }
+  }
+
+  private async processBlockUuid(uuid: string, hostDoc: Document | null): Promise<void> {
+    if (this.isBlockSuppressed(uuid)) return
+    if (await this.isBlockActivelyEditing(uuid, hostDoc)) {
+      this.deferredBlockUuids.add(uuid)
+      this.scheduleFlushDeferred(hostDoc, 450)
+      return
+    }
+    await this.reconcileCommittedBlock(uuid)
+  }
+
+  private async isBlockActivelyEditing(
+    blockUuid: string,
+    hostDoc: Document | null
+  ): Promise<boolean> {
+    if (hostDoc) {
+      const active = hostDoc.activeElement as HTMLElement | null
+      if (active && active.tagName === 'TEXTAREA' && active.closest?.('.editor-wrapper')) {
+        const activeBlockEl = active.closest('[blockid]') as HTMLElement | null
+        const activeBlockId = activeBlockEl?.getAttribute('blockid')
+        if (!activeBlockId || activeBlockId === blockUuid) {
+          return true
+        }
+      }
+    }
+    try {
+      const editing = await logseq.Editor.checkEditing()
+      if (typeof editing === 'string' && editing === blockUuid) {
+        return true
+      }
+    } catch {
+      // Ignore if unavailable
+    }
+    return false
+  }
+
+  private async reconcileCommittedBlock(blockUuid: string): Promise<void> {
+    if (this.destroyed || this.isBlockSuppressed(blockUuid)) return
+
+    const latestBlock = await logseq.Editor.getBlock(blockUuid)
+    if (!latestBlock || typeof latestBlock.content !== 'string') return
+
+    const allLinksInBlock = extractEntityLinksFromText(latestBlock.content)
+    if (allLinksInBlock.length === 0) return
+
+    for (const link of allLinksInBlock) {
+      if (this.reconcilingTickets.has(link.ticketId)) continue
+
+      const existingForTicket = this.store.getEntitiesByTicketId(link.ticketId)
+      if (existingForTicket.length === 0) {
+        await this.store.refreshPages([link.originalName])
+        continue
+      }
+
+      if (
+        existingForTicket.length === 1 &&
+        existingForTicket[0].lowerName === link.lowerName
+      ) {
+        continue
+      }
+
+      const otherCandidates = existingForTicket.filter((e) => e.lowerName !== link.lowerName)
+      if (otherCandidates.length === 0) continue
+
+      const canonical =
+        otherCandidates.find((c) => c.hasPropertiesBlock) ?? otherCandidates[0]
+
+      const [canonicalPage, targetPage] = await Promise.all([
+        logseq.Editor.getPage(canonical.originalName),
+        logseq.Editor.getPage(link.originalName),
+      ])
+
+      let targetPageIsEmpty = true
+      if (targetPage) {
+        const targetBlocks = (await logseq.Editor.getPageBlocksTree(targetPage.uuid)) ?? []
+        targetPageIsEmpty = isPageBlocksEmpty(targetBlocks as BlockLike[])
+      }
+
+      const decision = classifyEditedLinkCollision({
+        parsedLink: link,
+        allLinksInBlock,
+        existingForTicket,
+        canonicalStillExists: Boolean(canonicalPage),
+        targetPageIsEmpty,
+      })
+
+      if (decision.action === 'none') continue
+
+      if (decision.action === 'external-rename') {
+        this.reconcilingTickets.add(link.ticketId)
+        try {
+          await this.mutations.repairReferencesAfterRename(
+            decision.from.entityType,
+            decision.from.originalName,
+            decision.to.originalName
+          )
+          this.store.renameLocalEntity(decision.from.originalName, decision.to.originalName)
+          await this.store.refreshPages([decision.to.originalName])
+          this.callbacks.onRenameCompleted?.(decision.from.lowerName, decision.to.originalName)
+        } finally {
+          this.reconcilingTickets.delete(link.ticketId)
+        }
+        continue
+      }
+
+      if (decision.action === 'auto-rename-stub') {
+        this.reconcilingTickets.add(link.ticketId)
+        try {
+          const actualStubName = targetPage?.originalName || targetPage?.name || decision.to.originalName
+          await this.renameCanonicalOverStub(
+            decision.from,
+            actualStubName,
+            decision.to.title,
+            blockUuid
+          )
+        } catch (err) {
+          console.error('[logseq-advanced-task-manager] auto-reconcile failed:', err)
+          this.callbacks.showToast(
+            err instanceof Error ? err.message : `Failed to rename ${link.ticketId}`,
+            'error'
+          )
+        } finally {
+          this.reconcilingTickets.delete(link.ticketId)
+        }
+        continue
+      }
+
+      if (decision.action === 'conflict') {
+        await this.store.refreshPages([link.originalName])
+        this.callbacks.onConflictDetected?.({
+          ticketId: decision.canonical.ticketId,
+          canonical: decision.canonical,
+          duplicate: decision.duplicate,
+          reason: decision.reason,
+          triggeringBlockUuid: blockUuid,
+        })
+      }
+    }
+  }
+
+  private async renameCanonicalOverStub(
+    canonical: EntityRecord,
+    stubPageName: string,
+    nextRawTitle: string,
+    triggeringBlockUuid?: string
+  ): Promise<void> {
+    // Step 1: Temporarily point all blocks referencing the stub back to canonical
+    // so Logseq has zero dangling references to the stub page before deletion.
+    const touchedUuids = await this.rewriteAllReferences(
+      stubPageName,
+      canonical.originalName,
+      triggeringBlockUuid
+    )
+
+    // Step 2: Delete the empty stub page so Logseq's renamePage cannot collide with it.
+    if (stubPageName.trim().toLowerCase() !== canonical.lowerName) {
+      const stubPage = await logseq.Editor.getPage(stubPageName)
+      if (stubPage) {
+        await logseq.Editor.deletePage(stubPage.originalName || stubPage.name || stubPageName)
+      }
+      this.store.removeLocalEntity(stubPageName, false)
+    }
+
+    // Step 3: Rename canonical cleanly across the entire graph.
+    const { sanitized } = sanitizeTitleForPageName(nextRawTitle)
+    const res = await this.mutations.renameEntity(canonical.originalName, nextRawTitle)
+
+    // Step 4: Safety verification — ensure every touched block reflects the new page name.
+    for (const uuid of touchedUuids) {
+      this.suppressBlock(uuid, 3000)
+      const blk = await logseq.Editor.getBlock(uuid)
+      if (!blk || typeof blk.content !== 'string') continue
+      let nextContent = blk.content
+      let changed = false
+      for (const oldName of [canonical.originalName, stubPageName]) {
+        if (!oldName || oldName.toLowerCase() === res.newPageName.toLowerCase()) continue
+        const r = replaceWikiLinkTarget(nextContent, oldName, res.newPageName)
+        if (r.changed) {
+          nextContent = r.content
+          changed = true
+        }
+      }
+      if (changed) {
+        await logseq.Editor.updateBlock(uuid, nextContent)
+      }
+    }
+
+    if (res.renamed) {
+      this.callbacks.showToast(
+        formatRenameNotification(canonical.ticketId, canonical.title, sanitized),
+        'success'
+      )
+      this.callbacks.onRenameCompleted?.(canonical.lowerName, res.newPageName)
+    }
+  }
+
+  private async rewriteAllReferences(
+    fromPageName: string,
+    toPageName: string,
+    extraBlockUuid?: string
+  ): Promise<string[]> {
+    const targetLower = fromPageName.trim().toLowerCase()
+    const candidateBlocks = new Map<string, string>()
+
+    try {
+      const rows = (await logseq.DB.datascriptQuery(
+        `
+        [:find ?uuid ?content
+         :in $ ?target-page
+         :where
+         [?p :block/name ?target-page]
+         [?b :block/refs ?p]
+         [?b :block/uuid ?uuid]
+         [?b :block/content ?content]]
+      `,
+        targetLower
+      )) as Array<[unknown, string]> | null
+
+      for (const row of rows ?? []) {
+        const uuid = typeof row[0] === 'string' ? row[0] : String(row[0] ?? '')
+        const content = row[1]
+        if (uuid && typeof content === 'string') {
+          candidateBlocks.set(uuid, content)
+        }
+      }
+    } catch (err) {
+      console.warn('[logseq-advanced-task-manager] reference query fallback:', err)
+    }
+
+    if (extraBlockUuid && !candidateBlocks.has(extraBlockUuid)) {
+      const blk = await logseq.Editor.getBlock(extraBlockUuid)
+      if (blk?.uuid && typeof blk.content === 'string') {
+        candidateBlocks.set(blk.uuid, blk.content)
+      }
+    }
+
+    const touchedUuids: string[] = []
+    for (const [uuid, content] of candidateBlocks.entries()) {
+      const replaced = replaceWikiLinkTarget(content, fromPageName, toPageName)
+      if (!replaced.changed) continue
+      this.suppressBlock(uuid, 3000)
+      await logseq.Editor.updateBlock(uuid, replaced.content)
+      touchedUuids.push(uuid)
+    }
+
+    return touchedUuids
+  }
+}
