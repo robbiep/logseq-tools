@@ -77,7 +77,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
   let openPageSpy: Mock<UiContext['openPage']>
   let createTaskModalSpy: Mock<UiContext['openCreateTaskModal']>
   let createProjectModalSpy: Mock<UiContext['openCreateProjectModal']>
-  let queryLegacySpy: ReturnType<typeof vi.fn>
+  let queryLegacySpy: Mock<UiContext['todoSync']['queryLegacyTodos']>
 
   beforeEach(() => {
     document.body.innerHTML = ''
