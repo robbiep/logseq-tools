@@ -78,19 +78,7 @@ export function persistGraphStatePatch(
     ctx.saveGraphState(patch, opts)
     return
   }
-  if (typeof ctx.store.updateGraphState === 'function') {
-    ctx.store.updateGraphState(patch, opts)
-    return
-  }
-  if (patch.savedViews && ctx.saveSavedViews) {
-    ctx.saveSavedViews(patch.savedViews)
-    return
-  }
-  if (opts?.notify === false) {
-    ctx.store.settings = { ...ctx.store.settings, ...patch }
-    return
-  }
-  ctx.store.updateSettings({ ...ctx.store.settings, ...patch })
+  ctx.store.updateGraphState(patch, opts)
 }
 
 export function renderSortOptionsSection<TSort extends string = TaskSortBy>(

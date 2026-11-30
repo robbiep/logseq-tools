@@ -1036,11 +1036,7 @@ export class EntityMutations {
       }
     }
     if (changed) {
-      if (typeof this.store.updateGraphState === 'function') {
-        this.store.updateGraphState({ labelColors: currentColors })
-      } else {
-        this.store.updateSettings({ ...this.store.settings, labelColors: currentColors })
-      }
+      this.store.updateGraphState({ labelColors: currentColors })
     }
   }
 

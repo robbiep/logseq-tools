@@ -6,7 +6,7 @@ import { createEmptyGraphState, serializeGraphStateComment } from '../model/grap
 import { createDefaultFilterState } from '../model/query'
 import { createSavedViewFromState } from '../model/views'
 import { DEFAULT_SETTINGS } from '../model/workflows'
-import type { UiContext } from '../ui/context'
+import { createMockUiContext } from './helpers/factories'
 
 interface MockPage {
   uuid: string
@@ -568,28 +568,7 @@ describe('PageViewsManager + TasksHub loading & hydration integration', () => {
     const ensureHydratedSpy = vi.fn()
 
     let manager!: PageViewsManager
-    const ctx: UiContext = {
-      doc: document,
-      store,
-      mutations: {} as unknown as UiContext['mutations'],
-      todoSync: {
-        queryLegacyTodos: vi.fn(async () => []),
-      } as unknown as UiContext['todoSync'],
-      openPage: vi.fn(),
-      showToast: vi.fn(),
-      copyToClipboard: vi.fn(),
-      isRawPropsShownForPage: () => false,
-      toggleRawPropsForPage: vi.fn(),
-      openCreateTaskModal: vi.fn(),
-      openCreateProjectModal: vi.fn(),
-      openPromoteModalForBlock: vi.fn(),
-      openPromoteModalForItem: vi.fn(),
-      openConfirmDeleteTask: vi.fn(),
-      openConfirmDeleteProject: vi.fn(),
-      openSettingsDrawer: vi.fn(),
-      openTicketConflictModal: vi.fn(),
-      ensureHydrated: ensureHydratedSpy,
-    }
+    const ctx = createMockUiContext({ store, ensureHydrated: ensureHydratedSpy })
 
     manager = new PageViewsManager(ctx)
     store.subscribe(() => {

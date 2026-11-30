@@ -277,14 +277,8 @@ export function openCreateTaskModal(
   let selectedDue: string | null = null
   let selectedLabels: string[] = []
 
-  const resolveProject = (projName: string | null): ProjectRecord | null => {
-    if (!projName) return null
-    if (typeof store.getProject === 'function') {
-      return store.getProject(projName)
-    }
-    const lower = projName.toLowerCase()
-    return store.getAllProjects().find((p) => p.lowerName === lower) ?? null
-  }
+  const resolveProject = (projName: string | null): ProjectRecord | null =>
+    projName ? store.getProject(projName) : null
 
   const appendChevron = (btn: HTMLButtonElement) => {
     const chev = doc.createElement('span')

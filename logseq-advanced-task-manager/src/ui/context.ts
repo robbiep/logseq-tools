@@ -8,7 +8,6 @@ import type {
   HubPane,
   LegacyTodoItem,
   ProjectRecord,
-  SavedView,
   TaskRecord,
 } from '../model/types'
 
@@ -40,7 +39,6 @@ export interface UiContext {
   openConfirmDeleteTask: (task: TaskRecord) => void
   openConfirmDeleteProject: (project: ProjectRecord) => void
   openSettingsDrawer: () => void
-  saveSavedViews?: (views: SavedView[]) => void
   saveGraphState?: (
     patch: Partial<GraphState>,
     opts?: { persist?: boolean; notify?: boolean }

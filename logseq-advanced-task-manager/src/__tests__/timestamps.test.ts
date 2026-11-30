@@ -14,11 +14,11 @@ import { sortProjects, sortTasks } from '../model/query'
 import { normalizeProjectSortBy, normalizeTaskSortBy } from '../model/views'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
-import type { UiContext } from '../ui/context'
 import { renderGroupedList } from '../ui/groupedList'
 import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
 import { renderSortOptionsSection } from '../ui/sortUi'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
+import { createMockUiContext } from './helpers/factories'
 
 function makeTask(
   id: number,
@@ -615,22 +615,7 @@ describe('Created and Edited timestamps', () => {
       store.upsertLocalEntity(project, false)
       store.upsertLocalEntity(task, false)
 
-      const ctx = {
-        doc: document,
-        store,
-        mutations: {} as unknown as EntityMutations,
-        todoSync: {} as unknown as TodoSyncManager,
-        openPage: vi.fn(),
-        showToast: vi.fn(),
-        copyToClipboard: vi.fn(),
-        openCreateTaskModal: vi.fn(),
-        openCreateProjectModal: vi.fn(),
-        openPromoteModalForBlock: vi.fn(),
-        openPromoteModalForItem: vi.fn(),
-        openConfirmDeleteTask: vi.fn(),
-        openConfirmDeleteProject: vi.fn(),
-        openSettingsDrawer: vi.fn(),
-      } as unknown as UiContext
+      const ctx = createMockUiContext({ store })
 
       const taskContainer = document.createElement('div')
       const taskUiState: TaskViewState = {

@@ -948,10 +948,8 @@ export function openSettingsDrawer(ctx: UiContext): void {
       store.updateSettings({ ...store.settings, ...localSettings })
       if (ctx.saveGraphState) {
         ctx.saveGraphState(graphPatch)
-      } else if (typeof store.updateGraphState === 'function') {
-        store.updateGraphState(graphPatch)
       } else {
-        store.updateSettings({ ...store.settings, ...graphPatch })
+        store.updateGraphState(graphPatch)
       }
 
       const affectedTasksCount = countEntitiesMatchingStatuses(
@@ -977,66 +975,20 @@ export function openSettingsDrawer(ctx: UiContext): void {
         let totalUpdated = 0
         const allFailed: string[] = []
 
-        const runTaskFallback = async () => {
-          let updated = 0
-          const failed: string[] = []
-          for (const task of store.getAllTasks()) {
-            const oldLower = task.status.trim().toLowerCase()
-            const nextStatus = taskPlan.statusMap.get(oldLower)
-            if (nextStatus && nextStatus !== task.status) {
-              try {
-                await ctx.mutations.updateTaskFields(
-                  task.originalName,
-                  { status: nextStatus },
-                  { syncTodos: taskPlan.categoryChangedLower.has(oldLower) }
-                )
-                updated++
-              } catch {
-                failed.push(task.originalName)
-              }
-            }
-          }
-          return { updatedCount: updated, failedPages: failed }
-        }
-
-        const runProjectFallback = async () => {
-          let updated = 0
-          const failed: string[] = []
-          for (const project of store.getAllProjects()) {
-            const oldLower = project.status.trim().toLowerCase()
-            const nextStatus = projectPlan.statusMap.get(oldLower)
-            if (nextStatus && nextStatus !== project.status) {
-              try {
-                await ctx.mutations.updateProjectFields(project.originalName, {
-                  status: nextStatus,
-                })
-                updated++
-              } catch {
-                failed.push(project.originalName)
-              }
-            }
-          }
-          return { updatedCount: updated, failedPages: failed }
-        }
-
         if (affectedTasksCount > 0) {
-          const res =
-            typeof ctx.mutations?.applyStatusMigrations === 'function'
-              ? await ctx.mutations.applyStatusMigrations('task', taskPlan.statusMap, {
-                  categoryChangedLower: taskPlan.categoryChangedLower,
-                })
-              : await runTaskFallback()
+          const res = await ctx.mutations.applyStatusMigrations('task', taskPlan.statusMap, {
+            categoryChangedLower: taskPlan.categoryChangedLower,
+          })
           totalUpdated += res.updatedCount
           allFailed.push(...res.failedPages)
         }
 
         if (affectedProjectsCount > 0) {
-          const res =
-            typeof ctx.mutations?.applyStatusMigrations === 'function'
-              ? await ctx.mutations.applyStatusMigrations('project', projectPlan.statusMap, {
-                  categoryChangedLower: projectPlan.categoryChangedLower,
-                })
-              : await runProjectFallback()
+          const res = await ctx.mutations.applyStatusMigrations(
+            'project',
+            projectPlan.statusMap,
+            { categoryChangedLower: projectPlan.categoryChangedLower }
+          )
           totalUpdated += res.updatedCount
           allFailed.push(...res.failedPages)
         }
