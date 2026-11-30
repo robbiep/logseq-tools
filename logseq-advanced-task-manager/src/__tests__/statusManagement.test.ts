@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
@@ -286,7 +286,7 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
     let store: TaskManagerStore
     let ctx: UiContext
     let applyStatusMigrationsSpy: ReturnType<typeof vi.fn>
-    let showToastSpy: ReturnType<typeof vi.fn>
+    let showToastSpy: Mock<UiContext['showToast']>
 
     beforeEach(() => {
       store = new TaskManagerStore()

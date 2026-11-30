@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { StatusHistoryStore } from '../data/statusHistory'
 import {
   appendStatusTransition,
@@ -83,7 +83,7 @@ describe('StatusHistoryStore persistence on [[Tasks]]', () => {
   let tasksPageExists: boolean
   let seq: number
   let editor: Record<string, ReturnType<typeof vi.fn>>
-  let onChange: ReturnType<typeof vi.fn>
+  let onChange: Mock<() => void>
   let history: StatusHistoryStore
 
   beforeEach(() => {

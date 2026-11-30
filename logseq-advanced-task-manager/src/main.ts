@@ -382,17 +382,31 @@ async function main(): Promise<void> {
     () => void openTasksHubPage()
   )
 
+  // Logseq never awaits command palette or route callbacks, so their rejections
+  // have to be caught here.
+  const logFailure = (action: string) => (err: unknown) => {
+    console.error(`[logseq-advanced-task-manager] ${action} failed:`, err)
+  }
+  const reportCommandFailure = (command: string) => (err: unknown) => {
+    logFailure(command)(err)
+    showToast(`${command} failed. See the developer console for details.`, 'error')
+  }
+
+  const newTaskFromPalette = async () => {
+    const cur = await logseq.Editor.getCurrentBlock()
+    openCreateTaskModal(ctx, {
+      onCreated: (task) => {
+        if (cur?.uuid) {
+          void insertLinkIntoBlock(cur.uuid, task.originalName)
+        }
+      },
+    })
+  }
+
   logseq.App.registerCommandPalette(
     { key: 'latm-new-task', label: 'Advanced Task Manager: New Task' },
-    async () => {
-      const cur = await logseq.Editor.getCurrentBlock()
-      openCreateTaskModal(ctx, {
-        onCreated: (task) => {
-          if (cur?.uuid) {
-            void insertLinkIntoBlock(cur.uuid, task.originalName)
-          }
-        },
-      })
+    () => {
+      newTaskFromPalette().catch(reportCommandFailure('New Task'))
     }
   )
 
@@ -403,18 +417,22 @@ async function main(): Promise<void> {
     }
   )
 
+  const promoteCurrentBlockFromPalette = async () => {
+    const cur = await logseq.Editor.getCurrentBlock()
+    if (!cur?.uuid) {
+      showToast('Place cursor inside a block to promote it.', 'warning')
+      return
+    }
+    await ctx.openPromoteModalForBlock(cur.uuid, cur.content)
+  }
+
   logseq.App.registerCommandPalette(
     {
       key: 'latm-promote-block',
       label: 'Advanced Task Manager: Promote Current Block to Task',
     },
-    async () => {
-      const cur = await logseq.Editor.getCurrentBlock()
-      if (!cur?.uuid) {
-        showToast('Place cursor inside a block to promote it.', 'warning')
-        return
-      }
-      await ctx.openPromoteModalForBlock(cur.uuid, cur.content)
+    () => {
+      promoteCurrentBlockFromPalette().catch(reportCommandFailure('Promote Current Block to Task'))
     }
   )
 
@@ -434,7 +452,7 @@ async function main(): Promise<void> {
   }
   hostDoc.addEventListener('focusout', onEditorFocusOut, true)
 
-  const offRoute = logseq.App.onRouteChanged(async () => {
+  const handleRouteChanged = async () => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
     // The replacement route re-enters this handler for [[Tasks]].
     if (await redirectProjectsPage()) return
@@ -454,6 +472,10 @@ async function main(): Promise<void> {
       forceIfEmpty: lower === 'tasks' || Boolean(parseEntityPageName(pageName)),
     })
     observer.scheduleScan(60)
+  }
+
+  const offRoute = logseq.App.onRouteChanged(() => {
+    handleRouteChanged().catch(logFailure('Route change handling'))
   })
 
   const offDb = logseq.DB.onChanged(({ blocks }) => {

@@ -2239,7 +2239,7 @@ export function renderGroupedList(
       if (quickAc) activeControllers.push(quickAc)
       quickInput.addEventListener('mousedown', (e) => e.stopPropagation())
       quickInput.addEventListener('click', (e) => e.stopPropagation())
-      quickInput.addEventListener('keydown', async (e) => {
+      const onQuickAddKeydown = async (e: KeyboardEvent) => {
         e.stopPropagation()
         if (quickAc?.handleKeyDown(e)) return
         if (e.key === 'Escape') {
@@ -2274,7 +2274,8 @@ export function renderGroupedList(
             quickInput.disabled = false
           }
         }
-      })
+      }
+      quickInput.addEventListener('keydown', (e) => void onQuickAddKeydown(e))
       quickRow.append(plusBtn, quickInput)
       body.appendChild(quickRow)
 
@@ -3081,7 +3082,7 @@ function renderTaskRowAndSubtasks(
 
     addSubInput.addEventListener('mousedown', (e) => e.stopPropagation())
     addSubInput.addEventListener('click', (e) => e.stopPropagation())
-    addSubInput.addEventListener('keydown', async (e) => {
+    const onAddSubtaskKeydown = async (e: KeyboardEvent) => {
       e.stopPropagation()
       if (addSubAc?.handleKeyDown(e)) return
       if (e.key === 'Escape') {
@@ -3111,7 +3112,8 @@ function renderTaskRowAndSubtasks(
           addSubInput.disabled = false
         }
       }
-    })
+    }
+    addSubInput.addEventListener('keydown', (e) => void onAddSubtaskKeydown(e))
 
     addSubRow.append(plusBtn, addSubInput)
     parentEl.appendChild(addSubRow)

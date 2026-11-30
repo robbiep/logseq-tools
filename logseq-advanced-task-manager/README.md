@@ -32,13 +32,24 @@ A standalone **Logseq OG** plugin delivering a Linear/Notion-caliber **Tasks & P
 
 ## Installation & Development
 
+Development requires Node `^22.13.0`, `^24`, or `>=26`.
+
 ```bash
 cd logseq-advanced-task-manager
 npm install
-npm run typecheck
-npm test
-npm run build
+npm run check
 ```
+
+`npm run check` runs these in order and stops at the first failure:
+
+| Command | What it does |
+| --- | --- |
+| `npm run typecheck` | Type-checks `src/` with `tsc --noEmit` |
+| `npm run lint` | Runs ESLint with type-aware, bug-catching rules (no style or formatting rules) |
+| `npm test` | Runs the Vitest unit and jsdom tests |
+| `npm run build` | Builds the plugin into `dist/` |
+
+GitHub Actions runs the same check on pull requests and pushes to `main` that touch this plugin.
 
 ### Load Unpacked in Logseq OG
 

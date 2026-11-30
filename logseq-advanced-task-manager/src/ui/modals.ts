@@ -946,7 +946,7 @@ export function openConfirmDeleteModal(
   delBtn.type = 'button'
   delBtn.className = 'latm-btn latm-btn-danger forbid-edit'
   delBtn.textContent = opts.confirmLabel
-  delBtn.addEventListener('click', async () => {
+  const confirmDelete = async () => {
     delBtn.disabled = true
     try {
       await opts.onConfirm()
@@ -955,7 +955,8 @@ export function openConfirmDeleteModal(
       ctx.showToast((err as Error).message, 'error')
       delBtn.disabled = false
     }
-  })
+  }
+  delBtn.addEventListener('click', () => void confirmDelete())
 
   footer.append(cancelBtn, delBtn)
   body.appendChild(footer)
