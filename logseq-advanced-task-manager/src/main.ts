@@ -24,7 +24,6 @@ import { STYLES } from './styles'
 import type { UiContext } from './ui/context'
 import { closeActiveDatePicker } from './ui/datePicker'
 import { closeActiveIconPicker } from './ui/iconPicker'
-import { closeActiveLegacyDrawer, openLegacyDrawer } from './ui/legacyDrawer'
 import {
   closeActiveModal,
   openConfirmDeleteModal,
@@ -222,10 +221,6 @@ async function main(): Promise<void> {
         },
       })
     },
-    openLegacyDrawer: () =>
-      void openLegacyDrawer(ctx, (count) => {
-        pageViews.setLegacyCount(count)
-      }),
     openSettingsDrawer: () => openSettingsDrawer(ctx),
     saveSavedViews: (views) => store.updateGraphState({ savedViews: views }),
     saveGraphState: (patch, opts) => store.updateGraphState(patch, opts),
@@ -580,7 +575,6 @@ async function main(): Promise<void> {
     closeActiveHubPopover()
     closeActiveProjectSortPopover()
     closeActiveModal()
-    closeActiveLegacyDrawer()
     closeActiveSettingsDrawer()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')

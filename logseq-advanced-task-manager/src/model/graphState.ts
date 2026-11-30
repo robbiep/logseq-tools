@@ -5,7 +5,6 @@ import {
   normalizeSortDirection,
   normalizeTaskSortBy,
   sanitizeManualOrder,
-  sanitizeProjectSavedViews,
   sanitizeViewSortConfig,
   sanitizeViewSortsMap,
 } from './views'

@@ -586,7 +586,6 @@ describe('PageViewsManager + TasksHub loading & hydration integration', () => {
       openPromoteModalForItem: vi.fn(),
       openConfirmDeleteTask: vi.fn(),
       openConfirmDeleteProject: vi.fn(),
-      openLegacyDrawer: vi.fn(),
       openSettingsDrawer: vi.fn(),
       openTicketConflictModal: vi.fn(),
       ensureHydrated: ensureHydratedSpy,

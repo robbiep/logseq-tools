@@ -200,7 +200,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       openPromoteModalForItem: vi.fn(),
       openConfirmDeleteTask: vi.fn(),
       openConfirmDeleteProject: vi.fn(),
-      openLegacyDrawer: vi.fn(),
       openSettingsDrawer: vi.fn(),
       openTicketConflictModal: vi.fn(),
     }

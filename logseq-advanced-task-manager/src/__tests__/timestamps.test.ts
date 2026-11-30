@@ -629,7 +629,6 @@ describe('Created and Edited timestamps', () => {
         openPromoteModalForItem: vi.fn(),
         openConfirmDeleteTask: vi.fn(),
         openConfirmDeleteProject: vi.fn(),
-        openLegacyDrawer: vi.fn(),
         openSettingsDrawer: vi.fn(),
       } as unknown as UiContext
 

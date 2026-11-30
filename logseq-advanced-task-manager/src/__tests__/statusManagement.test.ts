@@ -337,7 +337,6 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
         openPromoteModalForItem: vi.fn(),
         openConfirmDeleteTask: vi.fn(),
         openConfirmDeleteProject: vi.fn(),
-        openLegacyDrawer: vi.fn(),
         openSettingsDrawer: vi.fn(),
         saveGraphState: (patch) => store.updateGraphState(patch, { persist: false }),
         openTicketConflictModal: vi.fn(),

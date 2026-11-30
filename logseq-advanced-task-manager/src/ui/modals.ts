@@ -1,6 +1,6 @@
 import { formatJournalDateLink, formatShortDateDisplay, parsePlaintextDate } from '../model/dates'
 import { parseBlockForPromotion } from '../model/legacy'
-import { sanitizeTitleForPageName, toWikiLink } from '../model/naming'
+import { sanitizeTitleForPageName } from '../model/naming'
 import type {
   EntityType,
   LegacyTodoItem,
@@ -1228,8 +1228,4 @@ export function openDeleteStatusModal(
   footer.append(cancelBtn, confirmBtn)
   body.appendChild(footer)
   setTimeout(() => sel.focus(), 0)
-}
-
-export function buildTaskWikiLink(pageName: string): string {
-  return toWikiLink(pageName)
 }
