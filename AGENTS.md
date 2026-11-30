@@ -31,6 +31,7 @@ This repository is a multi-project monorepo containing independent sub-projects 
 - **Minimal, scoped diffs:** Match the sub-project's existing conventions, style, and tooling. Avoid drive-by refactors, unrelated formatting, and speculative abstractions.
 - **Testing:** Write or update automated tests for non-trivial logic changes in sub-projects that have a test runner (e.g., Vitest in `logseq-notion-table`, `e2e_test.sh` in `LogSeqToObsidian`). For single-file vanilla JS/DOM Logseq plugins without a test runner, do not force a test framework unless introducing non-trivial pure logic; verify with available checks and document manual Logseq smoke tests.
 - **Verification:** Run relevant build, lint, typecheck, test, or smoke checks in the touched sub-project before finishing. Never claim unverified results; explicitly state what was run and what could not be verified.
+- **Build:** Once verified, built the latest version to expedite manual testing.
 - **Dependencies & shared config:** Reuse existing libraries and tooling. Keep new dependencies justified, and ask before adding heavy dependencies or changing shared/root configuration.
 - **Docs in sync:** Update the sub-project's `README.md` alongside behavioral, setup, or CLI/usage changes.
 - **Secrets & hygiene:** Never read, print, hardcode, or commit secrets (`.env`, API keys, tokens, credentials). Clean up or `.gitignore` temporary and generated artifacts.

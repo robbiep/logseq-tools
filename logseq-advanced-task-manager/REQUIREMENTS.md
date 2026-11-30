@@ -328,6 +328,7 @@ When the user navigates to any Project page:
 - **Navigation entry points:**
   - Inject a clean **"Tasks"** item into Logseq's left sidebar navigation (alongside Journals / Flashcards / All Pages), plus Command Palette command `Open Tasks Hub`.
   - Navigating to the `[[Tasks]]` page (creating it if it does not yet exist) mounts the full-width **Tasks Hub** UI inside the page.
+  - Loading the `[[Projects]]` namespace page in the main view redirects (route replace) to `[[Tasks]]`.
 - **Toolbar:**
   - **Search box:** Live instant filter matching Task/Project title, ticket ID (`T-42` / `P-5`), project name, and labels.
   - **Group By selector:** `Project` *(default)* | `Status` | `Priority` | `None`.

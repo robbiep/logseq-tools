@@ -62,9 +62,10 @@ Preserve these contracts unless explicitly asked to change them:
   - `observer.ts`: Debounced `MutationObserver` on `parent.document.body`.
   - `inlinePills.ts`: Graph-wide inline Task/Project pills in `#main-content-container` and `#right-sidebar`.
   - `pageViews.ts`: Mounts `[[Tasks]]` Hub, Task Header, or Project Header above `.page-blocks-inner`, plus the `data-latm-mount="status-history"` section directly above the first top-level `.references` (Linked References), falling back to after the page blocks until Logseq lazy-renders references.
+  - `projectsRedirect.ts`: Replaces the main-view `[[Projects]]` route with `[[Tasks]]` (on route change and plugin load).
   - `sidebar.ts`: Injects `"Tasks"` shortcut into Logseq's left sidebar.
 - `src/ui/`: Vanilla TS components (`icons.ts`, `popoverPosition.ts`, `statusPopover.ts`, `datePicker.ts`, `pickers.ts`, `groupedList.ts`, `taskHeader.ts`, `projectHeader.ts`, `tasksHub.ts`, `projectSelection.ts` (Projects pane multi-select + bulk bar), `statusHistory.ts` (collapsible Status Change History section), `modals.ts`, `legacyDrawer.ts`, `settingsDrawer.ts`, `context.ts`).
-- `src/__tests__/`: Vitest unit & jsdom tests (`naming`, `properties`, `workflows`, `dates`, `timestamps`, `hierarchy`, `query`, `views`, `legacy`, `statusHistory`, `inlinePills`, `tasksHub`, `pageViews`, `pageAutocomplete`, `reconcile`, `searchResults`).
+- `src/__tests__/`: Vitest unit & jsdom tests (`naming`, `properties`, `workflows`, `dates`, `timestamps`, `hierarchy`, `query`, `views`, `legacy`, `statusHistory`, `inlinePills`, `tasksHub`, `pageViews`, `projectsRedirect`, `pageAutocomplete`, `reconcile`, `searchResults`).
 
 ## Critical Logseq OG Host-DOM & Runtime Gotchas
 

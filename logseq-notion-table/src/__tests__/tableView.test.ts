@@ -278,7 +278,7 @@ describe('DomObserver + TableView integration', () => {
     await observer.scan()
     const host = document.querySelector('.nt-host') as HTMLElement
     const openDialog = () => {
-      ;(host.querySelector('.nt-add-col-bar') as HTMLButtonElement).click()
+      ; (host.querySelector('.nt-add-col-bar') as HTMLButtonElement).click()
       return document.querySelector('.nt-add-col-dialog') as HTMLElement
     }
 
@@ -423,10 +423,10 @@ describe('DomObserver + TableView integration', () => {
     expect(host.querySelector('.nt-col-resizer')).toBeNull()
     expect(host.querySelector('.nt-cell-edit-btn')).toBeNull()
 
-    // Table cells are read-only: clicking text/date/checkbox cells does not edit or toggle
-    ;(host.querySelector('tbody td[data-col="0"]') as HTMLElement).click()
+      // Table cells are read-only: clicking text/date/checkbox cells does not edit or toggle
+      ; (host.querySelector('tbody td[data-col="0"]') as HTMLElement).click()
     expect(host.querySelector('textarea.nt-cell-editor')).toBeNull()
-    ;(host.querySelector('tbody td[data-col="2"]') as HTMLElement).click()
+      ; (host.querySelector('tbody td[data-col="2"]') as HTMLElement).click()
     expect(document.querySelector('.nt-date-popover')).toBeNull()
     const colCb = host.querySelector('input.nt-col-checkbox') as HTMLInputElement
     expect(colCb.disabled).toBe(true)
@@ -438,10 +438,10 @@ describe('DomObserver + TableView integration', () => {
     pageLink.click()
     expect(openPage).toHaveBeenCalled()
 
-    // Sorting and filtering remain enabled while locked
-    ;(host.querySelector('tbody td[data-col="0"]') as HTMLElement).dispatchEvent(
-      new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40 })
-    )
+      // Sorting and filtering remain enabled while locked
+      ; (host.querySelector('tbody td[data-col="0"]') as HTMLElement).dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40 })
+      )
     const sortAscItem = Array.from(document.querySelectorAll('.nt-popover-item')).find(
       (b) => b.textContent?.includes('Sort A → Z')
     ) as HTMLButtonElement
@@ -465,7 +465,7 @@ describe('DomObserver + TableView integration', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(host.querySelectorAll('tbody tr')).toHaveLength(1)
     expect(host.querySelector('tbody tr td[data-col="0"]')?.textContent).toBe('Zebra')
-    ;(host.querySelector('.nt-filter-clear-btn') as HTMLButtonElement).click()
+      ; (host.querySelector('.nt-filter-clear-btn') as HTMLButtonElement).click()
     await new Promise((r) => setTimeout(r, 20))
     expect(host.querySelectorAll('tbody tr')).toHaveLength(2)
 
@@ -477,15 +477,15 @@ describe('DomObserver + TableView integration', () => {
     expect(host.classList.contains('nt-locked')).toBe(true)
     expect(host.querySelector('.nt-lock-badge')).not.toBeNull()
 
-    // Clicking the lock icon unlocks the table and restores editing
-    ;(host.querySelector('.nt-lock-badge') as HTMLButtonElement).click()
+      // Clicking the lock icon unlocks the table and restores editing
+      ; (host.querySelector('.nt-lock-badge') as HTMLButtonElement).click()
     await new Promise((r) => setTimeout(r, 20))
     expect(host.classList.contains('nt-locked')).toBe(false)
     expect(host.querySelector('.nt-lock-badge')).toBeNull()
     expect(blocks['uuid-lock']).not.toContain('"locked"')
     expect(host.querySelector('.nt-add-col-bar')).not.toBeNull()
 
-    ;(host.querySelector('tbody td[data-col="0"]') as HTMLElement).click()
+      ; (host.querySelector('tbody td[data-col="0"]') as HTMLElement).click()
     expect(host.querySelector('textarea.nt-cell-editor')).not.toBeNull()
 
     observer.destroy()
@@ -891,7 +891,7 @@ describe('DomObserver + TableView integration', () => {
 
     // 2. Bulk-change Date column ("Due") -> "2026-12-01" across selected rows
     const bulkBar2 = host.querySelector('.nt-bulk-bar') as HTMLElement
-    ;(bulkBar2.querySelector('.nt-bulk-btn[data-col="2"]') as HTMLButtonElement).click()
+      ; (bulkBar2.querySelector('.nt-bulk-btn[data-col="2"]') as HTMLButtonElement).click()
     const datePop = document.querySelector('.nt-date-popover') as HTMLElement
     expect(datePop).not.toBeNull()
     const dpInput = datePop.querySelector('.nt-dp-input') as HTMLInputElement
@@ -907,7 +907,7 @@ describe('DomObserver + TableView integration', () => {
 
     // 3. Bulk-change Checkbox column ("Done") -> Checked across selected rows
     const bulkBar3 = host.querySelector('.nt-bulk-bar') as HTMLElement
-    ;(bulkBar3.querySelector('.nt-bulk-btn[data-col="3"]') as HTMLButtonElement).click()
+      ; (bulkBar3.querySelector('.nt-bulk-btn[data-col="3"]') as HTMLButtonElement).click()
     const checkedItem = Array.from(document.querySelectorAll('.nt-popover-item')).find(
       (b) => b.textContent?.trim() === 'Checked'
     ) as HTMLButtonElement
@@ -921,12 +921,65 @@ describe('DomObserver + TableView integration', () => {
 
     // 4. Clicking trashcan deletes selected rows and hides bulk bar
     const bulkBar4 = host.querySelector('.nt-bulk-bar') as HTMLElement
-    ;(bulkBar4.querySelector('.nt-bulk-delete') as HTMLButtonElement).click()
+      ; (bulkBar4.querySelector('.nt-bulk-delete') as HTMLButtonElement).click()
     await new Promise((r) => setTimeout(r, 20))
 
     expect(host.querySelectorAll('tbody tr[data-body-idx]')).toHaveLength(1)
     expect(host.querySelector('tbody tr[data-body-idx="0"] td[data-col="0"]')?.textContent).toBe('Three')
     expect(host.querySelector('.nt-bulk-bar')).toBeNull()
+
+    observer.destroy()
+  })
+
+  it('mounts and edits a markdown table lacking a header divider row', async () => {
+    const blocks: Record<string, string> = {
+      'uuid-no-divider': '| col1 | col2 |\n| val1 | val 2 |',
+    }
+    const updateBlock = vi.fn(async (uuid: string, content: string) => {
+      blocks[uuid] = content
+    })
+
+    const blockEl = createLogseqBlockDom('uuid-no-divider')
+    document.body.appendChild(blockEl)
+
+    const observer = new DomObserver(
+      document,
+      {
+        getBlock: async (uuid) => ({ uuid, content: blocks[uuid], format: 'markdown' }),
+        updateBlock,
+        editBlock: vi.fn(),
+        openPage: vi.fn(),
+      },
+      () => ({ autoSaveDelayMs: 0, fullWidthByDefault: false, monospaceRawSource: true })
+    )
+
+    await observer.scan()
+
+    const host = document.querySelector('.nt-host') as HTMLElement
+    expect(host).not.toBeNull()
+    expect(blockEl.querySelector('.table-wrapper')?.getAttribute('data-nt-hidden')).toBe('true')
+
+    const headerCells = Array.from(host.querySelectorAll('thead th[data-col]')).map((th) =>
+      th.textContent?.trim()
+    )
+    expect(headerCells).toEqual(['col1', 'col2'])
+
+    const bodyCell = host.querySelector('tbody tr[data-body-idx="0"] td[data-col="1"]') as HTMLElement
+    expect(bodyCell.textContent?.trim()).toBe('val 2')
+
+    // Editing a cell commits valid GFM markdown with a header divider
+    bodyCell.click()
+    const editor = host.querySelector('textarea.nt-cell-editor') as HTMLTextAreaElement
+    expect(editor).not.toBeNull()
+    editor.value = 'val 2 updated'
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await new Promise((r) => setTimeout(r, 20))
+
+    expect(updateBlock).toHaveBeenCalled()
+    expect(blocks['uuid-no-divider']).toContain('| col1 | col2          |')
+    expect(blocks['uuid-no-divider']).toContain('| ---- | ------------- |')
+    expect(blocks['uuid-no-divider']).toContain('| val1 | val 2 updated |')
 
     observer.destroy()
   })

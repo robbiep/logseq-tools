@@ -9,6 +9,7 @@ import { TodoSyncManager } from './data/todoSync'
 import { InlinePillsManager } from './host/inlinePills'
 import { HostDomObserver } from './host/observer'
 import { PageViewsManager } from './host/pageViews'
+import { redirectProjectsPageToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
 import {
@@ -126,6 +127,9 @@ async function main(): Promise<void> {
       logseq.App.pushState('page', { name: 'Tasks' })
     }
   }
+
+  const redirectProjectsPage = () =>
+    redirectProjectsPageToTasksHub(() => mutations.ensureTasksHubPage())
 
   const showToast = (
     msg: string,
@@ -437,6 +441,8 @@ async function main(): Promise<void> {
 
   const offRoute = logseq.App.onRouteChanged(async () => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
+    // The replacement route re-enters this handler for [[Tasks]].
+    if (await redirectProjectsPage()) return
     const page = (await logseq.Editor.getCurrentPage()) as {
       originalName?: string
       name?: string
@@ -582,6 +588,8 @@ async function main(): Promise<void> {
 
   observer.start()
   void hydration.trigger('startup')
+  // onRouteChanged doesn't fire for the page already open when the plugin loads.
+  void redirectProjectsPage()
 }
 
 logseq.ready(main).catch((err) => {

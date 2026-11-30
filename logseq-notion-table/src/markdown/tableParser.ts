@@ -211,9 +211,44 @@ function isTableHeaderPair(headerLine: string, delimLine: string): boolean {
   return headerCells.length === alignments.length
 }
 
+function endsWithUnescapedPipe(trimmed: string): boolean {
+  if (!trimmed.endsWith('|')) return false
+  let backslashes = 0
+  for (let i = trimmed.length - 2; i >= 0 && trimmed[i] === '\\'; i--) {
+    backslashes++
+  }
+  return backslashes % 2 === 0
+}
+
 /**
- * Fast synchronous check for whether block content contains at least one GFM table
- * outside of fenced code blocks.
+ * Check whether a line is a pipe-delimited table row (starts and ends with an
+ * unescaped `|`) and is not a GFM delimiter row or code fence.
+ */
+function isPipeTableRow(line: string): boolean {
+  if (!line || FENCE_RE.test(line)) return false
+  const trimmed = line.trim()
+  if (trimmed.length < 2) return false
+  if (trimmed[0] !== '|' || !endsWithUnescapedPipe(trimmed)) return false
+  return !isDelimiterRow(trimmed)
+}
+
+/**
+ * Check whether `lines[index]` starts a dividerless pipe table (a markdown/Logseq
+ * table lacking a GFM `| --- |` separator row).
+ * Matches either 2+ consecutive pipe rows, or a single pipe row with >= 2 cells.
+ */
+function isDividerlessTableStart(lines: string[], index: number): boolean {
+  const line = lines[index]
+  if (!isPipeTableRow(line)) return false
+  if (index + 1 < lines.length && isPipeTableRow(lines[index + 1])) {
+    return true
+  }
+  return splitRowCells(line).length >= 2
+}
+
+/**
+ * Fast synchronous check for whether block content contains at least one GFM
+ * or dividerless pipe table outside of fenced code blocks.
  */
 export function looksLikeMarkdownTable(content: string): boolean {
   if (!content || typeof content !== 'string') return false
@@ -235,6 +270,9 @@ export function looksLikeMarkdownTable(content: string): boolean {
     if (activeFence) continue
 
     if (i + 1 < lines.length && isTableHeaderPair(line, lines[i + 1])) {
+      return true
+    }
+    if (isDividerlessTableStart(lines, i)) {
       return true
     }
   }
@@ -338,19 +376,30 @@ export function parseBlockSegments(content: string): BlockSegment[] {
       continue
     }
 
-    if (!activeFence && i + 1 < lines.length && isTableHeaderPair(line, lines[i + 1])) {
+    const isGfmHeader =
+      !activeFence && i + 1 < lines.length && isTableHeaderPair(line, lines[i + 1])
+    const isDividerless = !activeFence && !isGfmHeader && isDividerlessTableStart(lines, i)
+
+    if (isGfmHeader || isDividerless) {
       flushText()
       const start = i
       const headers = splitRowCells(line)
-      const alignments = parseAlignments(lines[i + 1])
+      const alignments: Alignment[] = isGfmHeader
+        ? parseAlignments(lines[i + 1])
+        : new Array<Alignment>(headers.length).fill(null)
       const rows: string[][] = []
-      i += 2
+      i += isGfmHeader ? 2 : 1
 
       while (i < lines.length) {
         const bodyLine = lines[i]
-        const trimmed = bodyLine.trim()
-        if (!trimmed || !trimmed.includes('|')) break
-        if (FENCE_RE.test(bodyLine)) break
+        if (isGfmHeader) {
+          const trimmed = bodyLine.trim()
+          if (!trimmed || !trimmed.includes('|')) break
+          if (FENCE_RE.test(bodyLine)) break
+        } else {
+          if (!isPipeTableRow(bodyLine)) break
+          if (i + 1 < lines.length && isTableHeaderPair(bodyLine, lines[i + 1])) break
+        }
         rows.push(splitRowCells(bodyLine))
         i++
       }

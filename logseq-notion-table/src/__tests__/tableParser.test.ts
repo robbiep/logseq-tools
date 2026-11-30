@@ -99,4 +99,69 @@ describe('tableParser', () => {
       ['', '', ''],
     ])
   })
+
+  it('parses markdown tables that lack a header divider row', () => {
+    const md = ['| col1 | col2 |', '| val1 | val 2 |'].join('\n')
+
+    expect(looksLikeMarkdownTable(md)).toBe(true)
+    const segments = parseBlockSegments(md)
+    expect(segments).toHaveLength(1)
+    expect(segments[0].type).toBe('table')
+    if (segments[0].type !== 'table') throw new Error('Expected table segment')
+    expect(segments[0].table.headers).toEqual(['col1', 'col2'])
+    expect(segments[0].table.alignments).toEqual([null, null])
+    expect(segments[0].table.rows).toEqual([['val1', 'val 2']])
+
+    // Serializing upgrades to valid GFM with a delimiter row
+    const serialized = serializeBlockSegments(segments)
+    expect(serialized).toContain('| col1 | col2  |')
+    expect(serialized).toContain('| ---- | ----- |')
+    expect(serialized).toContain('| val1 | val 2 |')
+  })
+
+  it('parses dividerless tables with surrounding text, single-row, and 1-column variants without false positives', () => {
+    // Dividerless table surrounded by text and non-table pipe prose
+    const md = [
+      'Option A | Option B',
+      '[[Page|Alias]]',
+      '',
+      '| col1 | col2 |',
+      '| val1 | val 2 |',
+      '| val3 | val 4 |',
+      '',
+      'After text | still text',
+    ].join('\n')
+    expect(looksLikeMarkdownTable(md)).toBe(true)
+    const segments = parseBlockSegments(md)
+    expect(segments.map((s) => s.type)).toEqual(['text', 'table', 'text'])
+    if (segments[1].type !== 'table') throw new Error('Expected table segment')
+    expect(segments[1].table.headers).toEqual(['col1', 'col2'])
+    expect(segments[1].table.rows).toEqual([
+      ['val1', 'val 2'],
+      ['val3', 'val 4'],
+    ])
+
+    // Single-row multi-column pipe table
+    const singleRow = '| col1 | col2 |'
+    expect(looksLikeMarkdownTable(singleRow)).toBe(true)
+    const singleSegs = parseBlockSegments(singleRow)
+    expect(singleSegs).toHaveLength(1)
+    expect(singleSegs[0].type).toBe('table')
+    if (singleSegs[0].type !== 'table') throw new Error('Expected table segment')
+    expect(singleSegs[0].table.headers).toEqual(['col1', 'col2'])
+    expect(singleSegs[0].table.rows).toEqual([])
+
+    // 1-column 2-row pipe table
+    const oneCol = '| col1 |\n| val1 |'
+    expect(looksLikeMarkdownTable(oneCol)).toBe(true)
+    const oneColSegs = parseBlockSegments(oneCol)
+    expect(oneColSegs).toHaveLength(1)
+    expect(oneColSegs[0].type).toBe('table')
+
+    // Non-tables: prose with pipes, single |x|, escaped trailing pipe, fenced dividerless table
+    expect(looksLikeMarkdownTable('Option A | Option B\nOption C | Option D')).toBe(false)
+    expect(looksLikeMarkdownTable('|x|')).toBe(false)
+    expect(looksLikeMarkdownTable('| not a table \\|')).toBe(false)
+    expect(looksLikeMarkdownTable('```\n| col1 | col2 |\n| val1 | val 2 |\n```')).toBe(false)
+  })
 })

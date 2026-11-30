@@ -193,8 +193,8 @@ export const STYLES = `
 
 .nt-lock-badge {
   position: absolute;
-  top: 0;
-  left: 0;
+  top: 0px;
+  left: 9px;
   z-index: 15;
   display: inline-flex;
   align-items: center;
@@ -242,7 +242,7 @@ export const STYLES = `
   overflow-x: auto;
   overflow-y: auto;
   max-height: 75vh;
-  padding: 10px 16px 8px 26px;
+  padding: 10px 16px 8px 16px;
   margin: 0;
   box-sizing: border-box;
 }
