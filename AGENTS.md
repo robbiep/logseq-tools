@@ -33,7 +33,7 @@ This repository is a multi-project monorepo containing independent sub-projects 
 - **Verification:** Run relevant build, lint, typecheck, test, or smoke checks in the touched sub-project before finishing. Never claim unverified results; explicitly state what was run and what could not be verified.
 - **Build:** Once verified, built the latest version to expedite manual testing.
 - **Dependencies & shared config:** Reuse existing libraries and tooling. Keep new dependencies justified, and ask before adding heavy dependencies or changing shared/root configuration.
-- **Docs in sync:** Update the sub-project's `README.md` alongside behavioral, setup, or CLI/usage changes.
+- **Docs in sync:** Update the sub-project's `README.md` when changes affect its behavior, setup, configuration, CLI, or usage. Document meaningful functionality in the relevant source files, particularly non-obvious runtime behavior, API contracts, data schemas, configuration options, UI hooks, and integration points. Add or update code comments where they clarify intent, explain non-obvious logic, document constraints, or describe expected behavior. Avoid redundant comments that merely restate what the code already makes clear. Documentation must accurately reflect the current implementation.
 - **Secrets & hygiene:** Never read, print, hardcode, or commit secrets (`.env`, API keys, tokens, credentials). Clean up or `.gitignore` temporary and generated artifacts.
 
 ## 6. Git Guardrails
