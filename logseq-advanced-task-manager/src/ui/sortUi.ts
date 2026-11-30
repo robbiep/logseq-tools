@@ -1,6 +1,6 @@
-import { buildSubtaskIndex } from '../model/hierarchy'
+import { buildFilteredTaskTree } from '../model/hierarchy'
 import {
-  groupTasks,
+  groupFilteredTaskTree,
   materializeManualOrder,
   reorderManualOrder,
 } from '../model/query'
@@ -30,6 +30,7 @@ export const TASK_SORT_OPTIONS: ReadonlyArray<{
   { value: 'scheduled', label: 'Scheduled', icon: 'clock' },
   { value: 'created', label: 'Created Time', icon: 'clock' },
   { value: 'edited', label: 'Edited Time', icon: 'pencil' },
+  { value: 'statusChanged', label: 'Status Changed Time', icon: 'refresh' },
   { value: 'name', label: 'Name', icon: 'text' },
 ]
 
@@ -45,6 +46,7 @@ export const PROJECT_SORT_OPTIONS: ReadonlyArray<{
   { value: 'startDate', label: 'Start Date', icon: 'clock' },
   { value: 'created', label: 'Created Time', icon: 'clock' },
   { value: 'edited', label: 'Edited Time', icon: 'pencil' },
+  { value: 'statusChanged', label: 'Status Changed Time', icon: 'refresh' },
   { value: 'name', label: 'Name', icon: 'text' },
 ]
 
@@ -200,6 +202,8 @@ export function handleTaskListReorder(opts: {
   sortDir: SortDirection
   manualOrder: readonly string[]
   visibleTasks: TaskRecord[]
+  /** Direct matches among visibleTasks (see GroupedListOptions.primaryLowerNames). */
+  primaryLowerNames?: ReadonlySet<string>
   projects: ProjectRecord[]
   search?: string
   showSubtasks: boolean
@@ -215,15 +219,16 @@ export function handleTaskListReorder(opts: {
 }): void {
   const { ctx, req } = opts
   const settings = ctx.store.settings
-  const visibleSet = new Set(opts.visibleTasks.map((t) => t.lowerName))
-  const subtaskIndex = buildSubtaskIndex(opts.visibleTasks, { preserveOrder: true })
-  const rootTasks = opts.showSubtasks
-    ? opts.visibleTasks.filter((t) => !t.parentTask || !visibleSet.has(t.parentTask.toLowerCase()))
-    : opts.visibleTasks
+  // Mirror renderGroupedList: filtered-out ancestors stay as context rows (always expanded)
+  const filteredTree = buildFilteredTaskTree(opts.visibleTasks, ctx.store.tasksByLower, {
+    includeContext: opts.showSubtasks,
+    rootParentLowerName: opts.rootParentTaskName?.toLowerCase() ?? null,
+    primaryLowerNames: opts.primaryLowerNames,
+  })
+  const subtaskIndex = filteredTree.subtaskIndex
 
-  const groups = groupTasks({
+  const groups = groupFilteredTaskTree(filteredTree, {
     groupBy: opts.groupBy,
-    tasks: rootTasks,
     projects: opts.projects,
     settings,
     search: opts.search,
@@ -234,7 +239,11 @@ export function handleTaskListReorder(opts: {
   const collectTreeIds = (tasks: readonly TaskRecord[], out: string[]) => {
     for (const t of tasks) {
       out.push(t.ticketId)
-      if (opts.showSubtasks && opts.expandedSubtasks?.has(t.lowerName)) {
+      if (
+        opts.showSubtasks &&
+        (filteredTree.forcedExpandedLowerNames.has(t.lowerName) ||
+          opts.expandedSubtasks?.has(t.lowerName))
+      ) {
         const children = subtaskIndex.childrenByParent.get(t.lowerName) ?? []
         if (children.length > 0) {
           collectTreeIds(children, out)

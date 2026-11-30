@@ -466,6 +466,7 @@ describe('graphState model & hydration', () => {
         activeViewId: null,
         viewMode: 'table',
         showSubtasks: false,
+        showClosedSubtasks: true,
         filter: {
           ...createDefaultFilterState(DEFAULT_SETTINGS),
           groupBy: 'priority',

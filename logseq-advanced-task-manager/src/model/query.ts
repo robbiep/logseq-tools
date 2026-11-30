@@ -6,6 +6,7 @@ import {
   parsePlaintextDate,
   startOfLocalDay,
 } from './dates'
+import { type FilteredTaskTree, withAnchorGroupingFields } from './hierarchy'
 import {
   ALL_STATUS_GROUP_TAB,
   type DueFilter,
@@ -14,6 +15,8 @@ import {
   type PluginSettings,
   type Priority,
   type ProjectFilterState,
+  type ProjectGroup,
+  type ProjectGroupBy,
   type ProjectRecord,
   type ProjectSortBy,
   type SortDirection,
@@ -29,13 +32,14 @@ import {
   sanitizeManualOrder,
 } from './views'
 import {
+  FIXED_STATUS_GROUPS,
   getStatusGroupList,
+  groupStatusesByStatusGroup,
   isStatusClosed,
   orderStatusesByGroup,
   PRIORITY_ORDER,
   resolveStatusDefinition,
   resolveStatusGroup,
-  SETTINGS_STATUS_GROUP_ORDER,
 } from './workflows'
 
 const PRIORITY_RANK: Record<Priority | 'None', number> = {
@@ -66,6 +70,7 @@ export function createDefaultFilterState(settings: PluginSettings): FilterState 
 export function createDefaultProjectFilterState(): ProjectFilterState {
   return {
     search: '',
+    groupBy: 'none',
     sortBy: 'default',
     sortDir: 'asc',
     statuses: [],
@@ -346,6 +351,12 @@ export function sortTasks(
         return a.numericId - b.numericId
       }
 
+      case 'statusChanged': {
+        const cmp = compareTimestampsWithNullsLast(a.statusChangedAt, b.statusChangedAt, dir, today)
+        if (cmp !== 0) return cmp
+        return a.numericId - b.numericId
+      }
+
       case 'name': {
         const cmp = dir * a.title.localeCompare(b.title, undefined, {
           numeric: true,
@@ -539,7 +550,7 @@ export function groupTasks(opts: GroupTasksOptions): TaskGroup[] {
       byGroupId.set(groupDef.id, list)
     }
 
-    for (const groupDef of [...SETTINGS_STATUS_GROUP_ORDER].reverse()) {
+    for (const groupDef of FIXED_STATUS_GROUPS) {
       const bucket = byGroupId.get(groupDef.id) ?? []
       if (!includeEmptyGroups && bucket.length === 0) continue
       groups.push({
@@ -574,7 +585,11 @@ export function groupTasks(opts: GroupTasksOptions): TaskGroup[] {
       }
     }
 
-    const orderedStatuses = [...orderStatusesByGroup(settings.taskStatuses)].reverse()
+    const orderedStatuses = groupStatusesByStatusGroup(
+      'task',
+      orderStatusesByGroup(settings.taskStatuses),
+      FIXED_STATUS_GROUPS
+    ).flatMap((section) => [...section.statuses].reverse())
     for (const statusDef of orderedStatuses) {
       const bucket = byStatus.get(statusDef.name.toLowerCase()) ?? []
       if (!includeEmptyGroups && bucket.length === 0) continue
@@ -623,6 +638,40 @@ export function groupTasks(opts: GroupTasksOptions): TaskGroup[] {
     })
   }
   return groups
+}
+
+/**
+ * Groups the root rows of a filtered task tree. Non-primary roots (shown only to
+ * preserve hierarchy) are placed in the group of their first matching descendant,
+ * so e.g. a Complete parent of an In Progress subtask shows up under "In Progress"
+ * on the Active tab rather than creating a Complete group.
+ */
+export function groupFilteredTaskTree(
+  tree: FilteredTaskTree,
+  opts: Omit<GroupTasksOptions, 'tasks'>
+): TaskGroup[] {
+  const realByLower = new Map(tree.rootTasks.map((t) => [t.lowerName, t] as const))
+  let proxied = false
+  const groupingRoots = tree.rootTasks.map((t) => {
+    if (tree.primaryLowerNames.has(t.lowerName)) return t
+    const anchor = tree.anchorByRoot.get(t.lowerName)
+    if (!anchor) return t
+    proxied = true
+    return withAnchorGroupingFields(t, anchor)
+  })
+  const groups = groupTasks({ ...opts, tasks: groupingRoots })
+  if (!proxied) return groups
+  return groups.map((g) => ({
+    ...g,
+    tasks: g.tasks.map((t) => realByLower.get(t.lowerName) ?? t),
+  }))
+}
+
+/** Number of direct matches represented by a group's root rows (hierarchy-only roots count their matching descendants). */
+export function countMatchingGroupTasks(group: TaskGroup, tree: FilteredTaskTree): number {
+  let count = 0
+  for (const t of group.tasks) count += tree.matchCountByRoot.get(t.lowerName) ?? 0
+  return count
 }
 
 export function matchesStatusGroupTab(
@@ -676,6 +725,110 @@ export function filterTasksByStatusGroupTab(
     today,
     manualOrder
   )
+}
+
+export interface HierarchicalTabFilterOptions {
+  projectsByLower?: ReadonlyMap<string, ProjectRecord>
+  today?: Date
+  manualOrder?: readonly string[]
+  /** Nested subtask display; when false the result is the flat tab match list. */
+  showSubtasks: boolean
+  /** Show subtasks in the Closed status group (ignored on Closed-group tabs, which always show them). */
+  showClosedSubtasks: boolean
+}
+
+export interface HierarchicalTabFilterResult {
+  /** Tasks to render, in sorted display order. */
+  tasks: TaskRecord[]
+  /** Tasks that directly match the tab + filters (the rest are shown to preserve hierarchy). */
+  primaryLowerNames: Set<string>
+}
+
+/**
+ * Status-group tab filtering that preserves hierarchy across tabs: a task matching
+ * the tab pulls in its ancestors and descendants even when they belong to another
+ * status group (e.g. a Complete parent of an In Progress subtask on the Active tab).
+ * Explicit filters (search, priority, labels, ...) stay strict: related tasks failing
+ * them are not pulled in (failing ancestors render as read-only context rows instead).
+ * Closed-group subtasks are hidden unless `showClosedSubtasks` is on or the tab is
+ * itself a Closed group, except when needed as an ancestor of a visible match.
+ */
+export function filterTasksForHierarchicalTab(
+  tasks: Iterable<TaskRecord>,
+  tabId: StatusGroupTab,
+  filters: FilterState,
+  settings: PluginSettings,
+  opts: HierarchicalTabFilterOptions
+): HierarchicalTabFilterResult {
+  const all = Array.from(tasks)
+  const byLower = new Map(all.map((t) => [t.lowerName, t] as const))
+  const passing = filterTasks(
+    all,
+    { ...filters, showCompleted: true },
+    settings,
+    opts.projectsByLower,
+    opts.today ?? new Date(),
+    opts.manualOrder
+  )
+  const passingSet = new Set(passing.map((t) => t.lowerName))
+
+  const tabGroup =
+    tabId === ALL_STATUS_GROUP_TAB ? null : settings.taskStatusGroups.find((g) => g.id === tabId)
+  const hideClosedSubtasks = !opts.showClosedSubtasks && !tabGroup?.isClosed
+  const parentLowerOf = (t: TaskRecord): string | null => {
+    const lower = t.parentTask?.toLowerCase() ?? null
+    return lower && lower !== t.lowerName && byLower.has(lower) ? lower : null
+  }
+  const isHiddenClosedSubtask = (t: TaskRecord) =>
+    hideClosedSubtasks &&
+    parentLowerOf(t) !== null &&
+    resolveStatusGroup('task', t.status, settings).isClosed === true
+
+  const primary = passing.filter(
+    (t) => matchesStatusGroupTab('task', t.status, tabId, settings) && !isHiddenClosedSubtask(t)
+  )
+  const primaryLowerNames = new Set(primary.map((t) => t.lowerName))
+  if (!opts.showSubtasks) {
+    return { tasks: primary, primaryLowerNames }
+  }
+
+  const visible = new Set(primaryLowerNames)
+
+  // Ancestors: always kept when they pass explicit filters (closed or not)
+  for (const task of primary) {
+    const seen = new Set<string>([task.lowerName])
+    let cur = parentLowerOf(task)
+    while (cur && !seen.has(cur)) {
+      seen.add(cur)
+      if (passingSet.has(cur)) visible.add(cur)
+      const rec = byLower.get(cur)
+      cur = rec ? parentLowerOf(rec) : null
+    }
+  }
+
+  // Descendants: kept when they pass explicit filters; hidden Closed subtasks prune their subtree
+  const childrenByParent = new Map<string, TaskRecord[]>()
+  for (const t of all) {
+    const parent = parentLowerOf(t)
+    if (!parent) continue
+    const list = childrenByParent.get(parent) ?? []
+    list.push(t)
+    childrenByParent.set(parent, list)
+  }
+  const expanded = new Set<string>()
+  const stack = primary.map((t) => t.lowerName)
+  while (stack.length > 0) {
+    const lower = stack.pop()!
+    if (expanded.has(lower)) continue
+    expanded.add(lower)
+    for (const child of childrenByParent.get(lower) ?? []) {
+      if (!passingSet.has(child.lowerName) || isHiddenClosedSubtask(child)) continue
+      visible.add(child.lowerName)
+      stack.push(child.lowerName)
+    }
+  }
+
+  return { tasks: passing.filter((t) => visible.has(t.lowerName)), primaryLowerNames }
 }
 
 export function filterProjectsByStatusGroupTab(
@@ -783,6 +936,12 @@ export function sortProjects(
         return a.numericId - b.numericId
       }
 
+      case 'statusChanged': {
+        const cmp = compareTimestampsWithNullsLast(a.statusChangedAt, b.statusChangedAt, dir, today)
+        if (cmp !== 0) return cmp
+        return a.numericId - b.numericId
+      }
+
       case 'name': {
         const cmp = dir * a.title.localeCompare(b.title, undefined, {
           numeric: true,
@@ -845,4 +1004,105 @@ export function filterAndSortProjectsByStatusGroupTab(
     sortDir: filters.sortDir,
     today,
   })
+}
+
+/**
+ * Buckets already filtered & sorted projects into display groups, preserving the
+ * incoming order within each bucket. Empty buckets are omitted.
+ */
+export function groupProjects(
+  projects: readonly ProjectRecord[],
+  groupBy: ProjectGroupBy,
+  settings: PluginSettings
+): ProjectGroup[] {
+  if (groupBy === 'none') {
+    return [{ key: 'all', label: 'All Projects', kind: 'all', projects: [...projects] }]
+  }
+
+  if (groupBy === 'statusGroup') {
+    const byGroupId = new Map<string, ProjectRecord[]>()
+    for (const project of projects) {
+      const groupDef = resolveStatusGroup('project', project.status, settings)
+      const list = byGroupId.get(groupDef.id) ?? []
+      list.push(project)
+      byGroupId.set(groupDef.id, list)
+    }
+    const groups: ProjectGroup[] = []
+    for (const groupDef of FIXED_STATUS_GROUPS) {
+      const bucket = byGroupId.get(groupDef.id) ?? []
+      if (bucket.length === 0) continue
+      groups.push({
+        key: `statusGroup:${groupDef.id}`,
+        label: groupDef.name,
+        kind: 'statusGroup',
+        statusGroupDef: groupDef,
+        projects: bucket,
+      })
+    }
+    return groups
+  }
+
+  if (groupBy === 'status') {
+    const byStatus = new Map<string, ProjectRecord[]>()
+    const unknownBuckets = new Map<string, ProjectRecord[]>()
+    const configuredLower = new Set(settings.projectStatuses.map((s) => s.name.toLowerCase()))
+    for (const project of projects) {
+      const def = resolveStatusDefinition('project', project.status, settings)
+      const lower = def.name.toLowerCase()
+      const target = configuredLower.has(lower) ? byStatus : unknownBuckets
+      const key = configuredLower.has(lower) ? lower : def.name
+      const list = target.get(key) ?? []
+      list.push(project)
+      target.set(key, list)
+    }
+    const orderedStatuses = groupStatusesByStatusGroup(
+      'project',
+      orderStatusesByGroup(settings.projectStatuses),
+      FIXED_STATUS_GROUPS
+    ).flatMap((section) => [...section.statuses].reverse())
+    const groups: ProjectGroup[] = []
+    for (const statusDef of orderedStatuses) {
+      const bucket = byStatus.get(statusDef.name.toLowerCase()) ?? []
+      if (bucket.length === 0) continue
+      groups.push({
+        key: `status:${statusDef.name}`,
+        label: statusDef.name,
+        kind: 'status',
+        statusDef,
+        projects: bucket,
+      })
+    }
+    for (const [name, bucket] of unknownBuckets.entries()) {
+      groups.push({
+        key: `status:${name}`,
+        label: name,
+        kind: 'status',
+        statusDef: resolveStatusDefinition('project', name, settings),
+        projects: bucket,
+      })
+    }
+    return groups
+  }
+
+  // groupBy === 'priority'
+  const byPrio = new Map<Priority | 'None', ProjectRecord[]>()
+  for (const project of projects) {
+    const key: Priority | 'None' = project.priority ?? 'None'
+    const list = byPrio.get(key) ?? []
+    list.push(project)
+    byPrio.set(key, list)
+  }
+  const groups: ProjectGroup[] = []
+  for (const prio of [...PRIORITY_ORDER, 'None'] as Array<Priority | 'None'>) {
+    const bucket = byPrio.get(prio) ?? []
+    if (bucket.length === 0) continue
+    groups.push({
+      key: `priority:${prio}`,
+      label: prio === 'None' ? 'No Priority' : prio,
+      kind: 'priority',
+      priority: prio === 'None' ? null : prio,
+      projects: bucket,
+    })
+  }
+  return groups
 }

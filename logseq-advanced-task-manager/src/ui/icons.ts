@@ -404,6 +404,7 @@ export type UiIconName =
   | 'flag'
   | 'status'
   | 'star'
+  | 'openPanel'
 
 export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVGElement {
   const svg = makeSvg(doc, size)
@@ -623,6 +624,26 @@ export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVG
         { ...common, 'stroke-width': '1.4' }
       )
       break
+    case 'openPanel': {
+      const rect = doc.createElementNS(SVG_NS, 'rect')
+      rect.setAttribute('x', '2')
+      rect.setAttribute('y', '3')
+      rect.setAttribute('width', '12')
+      rect.setAttribute('height', '10')
+      rect.setAttribute('rx', '1.8')
+      rect.setAttribute('stroke', 'currentColor')
+      rect.setAttribute('stroke-width', '1.35')
+      svg.appendChild(rect)
+      const pane = doc.createElementNS(SVG_NS, 'rect')
+      pane.setAttribute('x', '8.2')
+      pane.setAttribute('y', '4.2')
+      pane.setAttribute('width', '4.6')
+      pane.setAttribute('height', '7.6')
+      pane.setAttribute('rx', '0.8')
+      pane.setAttribute('fill', 'currentColor')
+      svg.appendChild(pane)
+      break
+    }
   }
   return svg
 }

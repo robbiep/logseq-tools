@@ -7,6 +7,7 @@ import {
   type PluginSettings,
   type Priority,
   type ProjectFilterState,
+  type ProjectGroupBy,
   type ProjectSavedView,
   type ProjectSortBy,
   type ProjectViewMode,
@@ -21,6 +22,13 @@ import {
 } from './types'
 
 const VALID_GROUP_BY = new Set<HubGroupBy>(['project', 'status', 'statusGroup', 'priority', 'none'])
+const VALID_PROJECT_GROUP_BY = new Set<ProjectGroupBy>(['status', 'statusGroup', 'priority', 'none'])
+
+export function normalizeProjectGroupBy(raw: unknown): ProjectGroupBy {
+  return typeof raw === 'string' && VALID_PROJECT_GROUP_BY.has(raw as ProjectGroupBy)
+    ? (raw as ProjectGroupBy)
+    : 'none'
+}
 const VALID_SORT_BY = new Set<TaskSortBy>([
   'custom',
   'id',
@@ -30,6 +38,7 @@ const VALID_SORT_BY = new Set<TaskSortBy>([
   'scheduled',
   'created',
   'edited',
+  'statusChanged',
   'name',
 ])
 const VALID_STATUS_GROUPS = new Set<StatusGroupId>(['backlog', 'active', 'closed'])
@@ -54,6 +63,7 @@ export function normalizeTaskSortBy(raw: unknown): TaskSortBy {
   if (typeof raw !== 'string') return 'custom'
   const clean = raw.trim().toLowerCase()
   if (clean === 'none') return 'id'
+  if (clean === 'statuschanged') return 'statusChanged'
   if (VALID_SORT_BY.has(clean as TaskSortBy)) {
     return clean as TaskSortBy
   }
@@ -215,6 +225,7 @@ export interface ViewStateSnapshot {
   viewMode?: TaskViewMode
   filter: FilterState
   showSubtasks: boolean
+  showClosedSubtasks?: boolean
   manualOrder?: string[]
 }
 
@@ -235,6 +246,7 @@ export function createSavedViewFromState(
     viewMode: normalizeTaskViewMode(snapshot.viewMode),
     filter: cloneFilterState(snapshot.filter),
     showSubtasks: snapshot.showSubtasks,
+    showClosedSubtasks: snapshot.showClosedSubtasks === true,
     manualOrder: sanitizeManualOrder(snapshot.manualOrder),
   }
 }
@@ -248,6 +260,7 @@ export function applySavedViewToState(
     viewMode: normalizeTaskViewMode(view.viewMode),
     filter: cloneFilterState(view.filter),
     showSubtasks: view.showSubtasks,
+    showClosedSubtasks: view.showClosedSubtasks === true,
     manualOrder: sanitizeManualOrder(view.manualOrder),
   }
 }
@@ -277,6 +290,7 @@ export function isSavedViewModified(
   if (normalizeViewPreset(view.preset) !== normalizeViewPreset(current.preset)) return true
   if (normalizeTaskViewMode(view.viewMode) !== normalizeTaskViewMode(current.viewMode)) return true
   if (view.showSubtasks !== current.showSubtasks) return true
+  if ((view.showClosedSubtasks === true) !== (current.showClosedSubtasks === true)) return true
   if (view.filter.search.trim() !== current.filter.search.trim()) return true
   if (view.filter.groupBy !== current.filter.groupBy) return true
   const viewSortBy = normalizeTaskSortBy(view.filter.sortBy)
@@ -339,6 +353,7 @@ export function sanitizeSavedViews(raw: unknown, defaultGroupBy: HubGroupBy): Sa
       viewMode: normalizeTaskViewMode(rec.viewMode),
       filter: sanitizeFilterState(rec.filter, defaultGroupBy),
       showSubtasks: rec.showSubtasks !== false,
+      showClosedSubtasks: rec.showClosedSubtasks === true,
       manualOrder: sanitizeManualOrder(rec.manualOrder),
     })
   }
@@ -652,6 +667,7 @@ const PROJECT_SORT_BY_MAP: Record<string, ProjectSortBy> = {
   startdate: 'startDate',
   created: 'created',
   edited: 'edited',
+  statuschanged: 'statusChanged',
   name: 'name',
 }
 
@@ -680,6 +696,7 @@ function sanitizeProjectFilterState(raw: unknown): ProjectFilterState {
 
   return {
     search: typeof src.search === 'string' ? src.search : '',
+    groupBy: normalizeProjectGroupBy(src.groupBy),
     sortBy: normalizeProjectSortBy(src.sortBy),
     sortDir: normalizeSortDirection(src.sortDir),
     statuses: sanitizeStringList(src.statuses),
@@ -693,6 +710,7 @@ function sanitizeProjectFilterState(raw: unknown): ProjectFilterState {
 export function cloneProjectFilterState(filter: ProjectFilterState): ProjectFilterState {
   return {
     search: filter.search,
+    groupBy: normalizeProjectGroupBy(filter.groupBy),
     sortBy: normalizeProjectSortBy(filter.sortBy),
     sortDir: normalizeSortDirection(filter.sortDir),
     statuses: [...filter.statuses],
@@ -759,6 +777,9 @@ export function isProjectSavedViewModified(
   if (normalizeViewPreset(view.preset) !== normalizeViewPreset(current.preset)) return true
   if (normalizeProjectViewMode(view.viewMode) !== normalizeProjectViewMode(current.viewMode)) return true
   if (view.filter.search.trim() !== current.filter.search.trim()) return true
+  if (normalizeProjectGroupBy(view.filter.groupBy) !== normalizeProjectGroupBy(current.filter.groupBy)) {
+    return true
+  }
   const viewSortBy = normalizeProjectSortBy(view.filter.sortBy)
   const curSortBy = normalizeProjectSortBy(current.filter.sortBy)
   if (viewSortBy !== curSortBy) return true
@@ -912,6 +933,7 @@ export function cloneHubViewState(state: HubViewState): HubViewState {
           : null,
       viewMode: normalizeTaskViewMode(state.tasks.viewMode),
       showSubtasks: state.tasks.showSubtasks !== false,
+      showClosedSubtasks: state.tasks.showClosedSubtasks === true,
       filter: cloneFilterState(state.tasks.filter),
     },
     projects: {
@@ -959,6 +981,7 @@ export function sanitizeHubViewState(
       activeViewId: activeTaskViewId,
       viewMode: normalizeTaskViewMode(tasksSrc.viewMode),
       showSubtasks: tasksSrc.showSubtasks !== false,
+      showClosedSubtasks: tasksSrc.showClosedSubtasks === true,
       filter: sanitizeFilterState(tasksSrc.filter, defaultGroupBy),
     },
     projects: {

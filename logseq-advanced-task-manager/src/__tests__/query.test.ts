@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { buildFilteredTaskTree } from '../model/hierarchy'
 import {
   computeStatusGroupTabCounts,
+  countMatchingGroupTasks,
   createDefaultFilterState,
   createDefaultProjectFilterState,
   filterAndSortProjectsByStatusGroupTab,
@@ -8,6 +10,9 @@ import {
   filterProjectsByStatusGroupTab,
   filterTasks,
   filterTasksByStatusGroupTab,
+  filterTasksForHierarchicalTab,
+  groupFilteredTaskTree,
+  groupProjects,
   groupTasks,
   materializeManualOrder,
   reorderManualOrder,
@@ -147,23 +152,38 @@ describe('query & grouping', () => {
     expect(byStatus.map((g) => g.label)).toEqual(['In Review', 'TODO'])
 
     const tBacklog = makeTask(4, 'Backlog idea', { status: 'Backlog' })
+    const tCanceled = makeTask(5, 'Dropped item', { status: 'Canceled' })
     const allVis = filterTasks(
-      [...tasks, tBacklog],
+      [...tasks, tBacklog, tCanceled],
       { ...def, showCompleted: true },
       DEFAULT_SETTINGS,
       projectsByLower,
       today
     )
+    const allByStatus = groupTasks({
+      groupBy: 'status',
+      tasks: allVis,
+      projects: [],
+      settings: DEFAULT_SETTINGS,
+    })
+    expect(allByStatus.map((g) => g.label)).toEqual([
+      'In Review',
+      'TODO',
+      'Backlog',
+      'Complete',
+      'Canceled',
+    ])
+
     const byStatusGroup = groupTasks({
       groupBy: 'statusGroup',
       tasks: allVis,
       projects: [],
       settings: DEFAULT_SETTINGS,
     })
-    expect(byStatusGroup.map((g) => g.label)).toEqual(['Closed', 'Active', 'Backlog'])
-    expect(byStatusGroup[0].tasks.map((t) => t.ticketId)).toEqual(['T-3'])
-    expect(byStatusGroup[1].tasks.map((t) => t.ticketId)).toEqual(['T-2', 'T-1'])
-    expect(byStatusGroup[2].tasks.map((t) => t.ticketId)).toEqual(['T-4'])
+    expect(byStatusGroup.map((g) => g.label)).toEqual(['Active', 'Backlog', 'Closed'])
+    expect(byStatusGroup[0].tasks.map((t) => t.ticketId)).toEqual(['T-2', 'T-1'])
+    expect(byStatusGroup[1].tasks.map((t) => t.ticketId)).toEqual(['T-4'])
+    expect(byStatusGroup[2].tasks.map((t) => t.ticketId)).toEqual(['T-3', 'T-5'])
 
     const byPriority = groupTasks({
       groupBy: 'priority',
@@ -487,5 +507,145 @@ describe('query & grouping', () => {
         (p) => p.ticketId
       )
     ).toEqual(['P-2', 'P-1', 'P-3'])
+  })
+})
+
+describe('groupFilteredTaskTree', () => {
+  it('places context parents in the group of their matching descendant and counts only matches', () => {
+    const parent = makeTask(1, 'Done parent', { status: 'Complete', priority: 'Low' })
+    const child = makeTask(2, 'Active child', {
+      status: 'In Progress',
+      priority: 'High',
+      parentTask: parent.originalName,
+    })
+    const other = makeTask(3, 'Other', { status: 'In Progress', priority: 'High' })
+    const byLower = new Map([parent, child, other].map((t) => [t.lowerName, t]))
+    const tree = buildFilteredTaskTree([child, other], byLower, { includeContext: true })
+
+    const byStatus = groupFilteredTaskTree(tree, {
+      groupBy: 'status',
+      projects: [],
+      settings: DEFAULT_SETTINGS,
+    })
+    expect(byStatus.map((g) => g.label)).toEqual(['In Progress'])
+    expect(byStatus[0].tasks.map((t) => t.ticketId)).toEqual(['T-1', 'T-3'])
+    // Group rows carry the real record (original status), not the grouping proxy
+    expect(byStatus[0].tasks[0].status).toBe('Complete')
+    expect(countMatchingGroupTasks(byStatus[0], tree)).toBe(2)
+
+    const byPriority = groupFilteredTaskTree(tree, {
+      groupBy: 'priority',
+      projects: [],
+      settings: DEFAULT_SETTINGS,
+    })
+    expect(byPriority.map((g) => g.label)).toEqual(['High'])
+  })
+})
+
+describe('filterTasksForHierarchicalTab', () => {
+  const parent = makeTask(1, 'Parent', { status: 'Complete' })
+  const active = makeTask(2, 'Active child', { status: 'In Progress', parentTask: parent.originalName })
+  const closedSib = makeTask(3, 'Closed sibling', { status: 'Complete', parentTask: parent.originalName })
+  const backlogKid = makeTask(4, 'Backlog kid', { status: 'Backlog', parentTask: active.originalName })
+  const closedKid = makeTask(5, 'Closed kid', { status: 'Complete', parentTask: active.originalName })
+  const closedRoot = makeTask(6, 'Closed root', { status: 'Complete' })
+  const all = [parent, active, closedSib, backlogKid, closedKid, closedRoot]
+  const filters = { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'none' as const }
+  const ids = (res: { tasks: TaskRecord[] }) => res.tasks.map((t) => t.ticketId).sort()
+
+  it('pulls in mismatched ancestors and descendants, hiding Closed sub-tasks by default', () => {
+    const res = filterTasksForHierarchicalTab(all, 'active', filters, DEFAULT_SETTINGS, {
+      showSubtasks: true,
+      showClosedSubtasks: false,
+    })
+    expect(ids(res)).toEqual(['T-1', 'T-2', 'T-4'])
+    expect([...res.primaryLowerNames]).toEqual([active.lowerName])
+
+    const withClosed = filterTasksForHierarchicalTab(all, 'active', filters, DEFAULT_SETTINGS, {
+      showSubtasks: true,
+      showClosedSubtasks: true,
+    })
+    // Closed descendants of the match appear; siblings of the match do not
+    expect(ids(withClosed)).toEqual(['T-1', 'T-2', 'T-4', 'T-5'])
+  })
+
+  it('works the same from the Backlog tab and always shows Closed sub-tasks on Closed tabs', () => {
+    const backlog = filterTasksForHierarchicalTab(all, 'backlog', filters, DEFAULT_SETTINGS, {
+      showSubtasks: true,
+      showClosedSubtasks: false,
+    })
+    expect(ids(backlog)).toEqual(['T-1', 'T-2', 'T-4'])
+
+    const closed = filterTasksForHierarchicalTab(all, 'closed', filters, DEFAULT_SETTINGS, {
+      showSubtasks: true,
+      showClosedSubtasks: false,
+    })
+    expect(ids(closed)).toEqual(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6'])
+  })
+
+  it('hides Closed sub-tasks on the All tab unless toggled, and stays flat without nested subtasks', () => {
+    const allTab = filterTasksForHierarchicalTab(all, 'all', filters, DEFAULT_SETTINGS, {
+      showSubtasks: true,
+      showClosedSubtasks: false,
+    })
+    expect(ids(allTab)).toEqual(['T-1', 'T-2', 'T-4', 'T-6'])
+
+    const flat = filterTasksForHierarchicalTab(all, 'active', filters, DEFAULT_SETTINGS, {
+      showSubtasks: false,
+      showClosedSubtasks: false,
+    })
+    expect(ids(flat)).toEqual(['T-2'])
+  })
+
+  it('keeps explicit filters strict for pulled-in relatives', () => {
+    const res = filterTasksForHierarchicalTab(
+      all,
+      'active',
+      { ...filters, search: 'active child' },
+      DEFAULT_SETTINGS,
+      { showSubtasks: true, showClosedSubtasks: true }
+    )
+    // Parent and kids fail the search, so only the match remains (the parent renders as a context row)
+    expect(ids(res)).toEqual(['T-2'])
+  })
+})
+
+
+describe('groupProjects', () => {
+  const pool: ProjectRecord[] = [
+    { ...makeProject(1, 'One', 'Active'), priority: 'Low' },
+    { ...makeProject(2, 'Two', 'Complete'), priority: 'Urgent' },
+    { ...makeProject(3, 'Three', 'Active'), priority: null },
+    { ...makeProject(4, 'Four', 'Backlog'), priority: 'Low' },
+  ]
+
+  it('returns a single bucket for none', () => {
+    const groups = groupProjects(pool, 'none', DEFAULT_SETTINGS)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].kind).toBe('all')
+    expect(groups[0].projects.map((p) => p.ticketId)).toEqual(['P-1', 'P-2', 'P-3', 'P-4'])
+  })
+
+  it('groups by status preserving incoming order and omitting empty statuses', () => {
+    const groups = groupProjects(pool, 'status', DEFAULT_SETTINGS)
+    const byLabel = Object.fromEntries(groups.map((g) => [g.label, g.projects.map((p) => p.ticketId)]))
+    expect(byLabel).toEqual({ Active: ['P-1', 'P-3'], Complete: ['P-2'], Backlog: ['P-4'] })
+    expect(groups.every((g) => g.projects.length > 0 && g.statusDef)).toBe(true)
+  })
+
+  it('groups by status group in fixed group order', () => {
+    const groups = groupProjects(pool, 'statusGroup', DEFAULT_SETTINGS)
+    expect(groups.map((g) => g.statusGroupDef?.id)).toEqual(['active', 'backlog', 'closed'])
+    expect(groups.find((g) => g.statusGroupDef?.id === 'active')!.projects.map((p) => p.ticketId)).toEqual([
+      'P-1',
+      'P-3',
+    ])
+  })
+
+  it('groups by priority with No Priority last', () => {
+    const groups = groupProjects(pool, 'priority', DEFAULT_SETTINGS)
+    expect(groups.map((g) => g.label)).toEqual(['Urgent', 'Low', 'No Priority'])
+    expect(groups[1].projects.map((p) => p.ticketId)).toEqual(['P-1', 'P-4'])
+    expect(groups[2].priority).toBeNull()
   })
 })

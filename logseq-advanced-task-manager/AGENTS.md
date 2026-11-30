@@ -28,13 +28,13 @@ Preserve these contracts unless explicitly asked to change them:
   - Projects: `Projects/(P-<N>) <Title>`
   - Parse type, ticket ID, and display title exclusively from `page.originalName` (fallback `page.name`). Never add `task-type::`, `task-id::`, or `title::` properties.
 - **Block 1 native page properties:**
-  - Task: `status`, `project`, `priority`, `scheduled`, `due`, `parent-task`, `labels`, `created`, `edited`
-  - Project: `status`, `priority`, `start-date`, `target-date`, `labels`, `created`, `edited`
-  - Dates use `[[<Journal Date>]]` formatted with the graph's `preferredDateFormat`; `created` and `edited` store plaintext `<preferredDateFormat> HH:mm` timestamps without `[[...]]` links (both stamped on creation; `edited` updated on real entity edits, never on sort/reorder or housekeeping migrations).
+  - Task: `status`, `project`, `priority`, `scheduled`, `due`, `parent-task`, `labels`, `created`, `edited`, `status-changed`
+  - Project: `status`, `priority`, `start-date`, `target-date`, `labels`, `created`, `edited`, `status-changed`
+  - Dates use `[[<Journal Date>]]` formatted with the graph's `preferredDateFormat`; `created`, `edited`, and `status-changed` store plaintext `<preferredDateFormat> HH:mm` timestamps without `[[...]]` links (all stamped on creation; `edited` updated on real entity edits; `status-changed` updated only when `status` actually changes, via plugin UI, linked `TODO` sync, or a hand-edit of `status::`; neither touched by sort/reorder or housekeeping such as Settings status migrations). After every hydration, `EntityMutations.backfillStatusChangedTimestamps()` idempotently fills a missing `status-changed` from `edited` (falling back to `created`) without bumping `edited`. All three are read-only in the UI and sortable (`created`, `edited`, `statusChanged`).
   - Clearing a field removes its property line cleanly; updating preserves all unrelated user properties and never touches Block 2+.
 - **Cross-platform graph state (`[[Tasks]]` metadata comment):**
   - Graph-scoped state is persisted on the `[[Tasks]]` page inside a single-line HTML comment block: `<!-- latm-state: {"v":1,...} -->`.
-  - Stored in `[[Tasks]]`: `taskStatuses`, `projectStatuses`, `labelColors`, `savedViews`, `projectSavedViews`, `viewSorts` (keyed by `preset:<tab>`, `project:<P-N>`, and `task:<T-N>`, storing immutable `ticketId`s in `manualOrder` with no `[[...]]` wiki-links, and escaping `-->` inside strings), and `hubViewState` (persisting active Hub pane, status-group tab, layout `viewMode`, filters, grouping, sort, and subtask visibility across sessions).
+  - Stored in `[[Tasks]]`: `taskStatuses`, `projectStatuses`, `labelColors`, `savedViews`, `projectSavedViews`, `viewSorts` (keyed by `preset:<tab>`, `project:<P-N>`, and `task:<T-N>`, storing immutable `ticketId`s in `manualOrder` with no `[[...]]` wiki-links, and escaping `-->` inside strings), and `hubViewState` (persisting active Hub pane, status-group tab, layout `viewMode`, filters, grouping, sort, nested-subtask and `showClosedSubtasks` visibility across sessions; `showClosedSubtasks` is also stored per saved view, default `false`).
   - Remaining in machine-local `logseq.settings`: `hideRawPropertiesOnEntityPages`, `defaultHubGroupBy`, `showCompletedByDefault`, `enableLinkedTodoSync`.
   - `DB.onChanged` watches `[[Tasks]]` to hot-reload external sync changes while suppressing self-writes by comparing serialized payloads.
 - **Plugin metadata & commands (`package.json` & `src/main.ts`):**
@@ -49,11 +49,11 @@ Preserve these contracts unless explicitly asked to change them:
 - `src/main.ts`: Plugin bootstrap, settings schema, style injection (`logseq.provideStyle`), commands, `onRouteChanged` / `DB.onChanged` / `onCurrentGraphChanged` / `onSettingsChanged` hooks, and `beforeunload` teardown.
 - `src/styles.ts`: All scoped `.latm-*` CSS using Logseq theme variables (`--ls-*`) with light/dark fallbacks.
 - `src/model/` (**100% pure — zero `@logseq/libs` or DOM imports**):
-  - `types.ts`, `graphState.ts` (`<!-- latm-state: ... -->` serialization/parsing/migration helpers), `naming.ts` (parse/format/sanitize/nextId), `properties.ts` (Block 1 parsing, non-destructive patching, rename link rewriting), `workflows.ts` (status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping), `dates.ts` (date formatting, natural-language & Org timestamp parsing, overdue logic), `hierarchy.ts` (cycle-safe subtask trees, cycle prevention, progress rollups excluding `canceled`), `query.ts` (filter/sort/group engine + manual-order materialization & reordering, keeping 0-task projects + `Unassigned`), `views.ts` (pure saved custom view snapshot/apply/dirty-check/sanitization helpers), `legacy.ts` (legacy `TODO` promotion & linked-block parsing).
+  - `types.ts`, `graphState.ts` (`<!-- latm-state: ... -->` serialization/parsing/migration helpers), `naming.ts` (parse/format/sanitize/nextId), `properties.ts` (Block 1 parsing, non-destructive patching, rename link rewriting), `workflows.ts` (status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping), `dates.ts` (date formatting, natural-language & Org timestamp parsing, overdue logic), `hierarchy.ts` (cycle-safe subtask trees, `buildFilteredTaskTree` keeping filtered-out ancestors as read-only context rows, cycle prevention, progress rollups excluding `canceled`), `query.ts` (filter/sort/group engine, hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab` + manual-order materialization & reordering, keeping 0-task projects + `Unassigned`), `views.ts` (pure saved custom view snapshot/apply/dirty-check/sanitization helpers), `legacy.ts` (legacy `TODO` promotion & linked-block parsing).
 - `src/data/`:
   - `graphState.ts`: Reads/writes `<!-- latm-state: ... -->` on `[[Tasks]]` with serialized write queueing and self-write suppression.
   - `store.ts`: O(1) cache (`tasksByLower`, `projectsByLower`, `entitiesByTicketId`, monotonic `version`) hydrated via `getAllPages()` + batch Datalog `:block/pre-block?` query + `[[Tasks]]` graph state; incremental `refreshPages()` skips `notify()` on unchanged entities.
-  - `mutations.ts`: Conflict-checked CRUD, `project::` cascading to descendant subtasks, `renameEntity()` with property-link repair, and safe delete (detaching tasks / re-parenting subtasks).
+  - `mutations.ts`: Conflict-checked CRUD, bulk Task/Project field, label & delete helpers, `project::` cascading to descendant subtasks, `renameEntity()` with property-link repair, and safe delete (detaching tasks / re-parenting subtasks).
   - `promote.ts`: Block-to-Task promotion with recursive child-block migration via `insertBatchBlock`.
   - `todoSync.ts`: Unpromoted legacy `TODO` discovery + TTL-suppressed (`1500ms`) 2-way sync on `TODO [[Tasks/(T-N) ...]]` blocks.
 - `src/host/`:
@@ -61,7 +61,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `inlinePills.ts`: Graph-wide inline Task/Project pills in `#main-content-container` and `#right-sidebar`.
   - `pageViews.ts`: Mounts `[[Tasks]]` Hub, Task Header, or Project Header above `.page-blocks-inner`.
   - `sidebar.ts`: Injects `"Tasks"` shortcut into Logseq's left sidebar.
-- `src/ui/`: Vanilla TS components (`icons.ts`, `popoverPosition.ts`, `statusPopover.ts`, `datePicker.ts`, `pickers.ts`, `groupedList.ts`, `taskHeader.ts`, `projectHeader.ts`, `tasksHub.ts`, `modals.ts`, `legacyDrawer.ts`, `settingsDrawer.ts`, `context.ts`).
+- `src/ui/`: Vanilla TS components (`icons.ts`, `popoverPosition.ts`, `statusPopover.ts`, `datePicker.ts`, `pickers.ts`, `groupedList.ts`, `taskHeader.ts`, `projectHeader.ts`, `tasksHub.ts`, `projectSelection.ts` (Projects pane multi-select + bulk bar), `modals.ts`, `legacyDrawer.ts`, `settingsDrawer.ts`, `context.ts`).
 - `src/__tests__/`: Vitest unit & jsdom tests (`naming`, `properties`, `workflows`, `dates`, `timestamps`, `hierarchy`, `query`, `views`, `legacy`, `inlinePills`, `tasksHub`, `pageViews`, `pageAutocomplete`, `reconcile`, `searchResults`).
 
 ## Critical Logseq OG Host-DOM & Runtime Gotchas

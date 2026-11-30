@@ -11,6 +11,7 @@ import {
 } from '../model/dates'
 import { parseProjectProperties, parseTaskProperties } from '../model/properties'
 import { sortProjects, sortTasks } from '../model/query'
+import { normalizeProjectSortBy, normalizeTaskSortBy } from '../model/views'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
@@ -196,6 +197,49 @@ describe('Created and Edited timestamps', () => {
           (p) => p.ticketId
         )
       ).toEqual(['P-2', 'P-1', 'P-3'])
+    })
+  })
+
+  describe('Status Changed timestamp parsing & sorting', () => {
+    it('parses status-changed:: for tasks and projects', () => {
+      expect(
+        parseTaskProperties('status:: TODO\nstatus-changed:: 2026-11-27 10:30').statusChangedAt
+      ).toBe('2026-11-27 10:30')
+      expect(
+        parseProjectProperties('status:: Active\nstatus-changed:: 2026-11-26 17:45').statusChangedAt
+      ).toBe('2026-11-26 17:45')
+      expect(parseTaskProperties('status:: TODO').statusChangedAt).toBeNull()
+    })
+
+    it('sorts tasks and projects by statusChanged with nulls last and numericId tie-break', () => {
+      const t1 = makeTask(1, 'A', { statusChangedAt: '2026-11-27 16:00' })
+      const t2 = makeTask(2, 'B', { statusChangedAt: '2026-11-20 08:00' })
+      const t3 = makeTask(3, 'C', { statusChangedAt: '2026-11-27 16:00' })
+      const t4 = makeTask(4, 'D')
+      expect(
+        sortTasks([t1, t2, t3, t4], DEFAULT_SETTINGS, { sortBy: 'statusChanged', sortDir: 'asc' }).map(
+          (t) => t.ticketId
+        )
+      ).toEqual(['T-2', 'T-1', 'T-3', 'T-4'])
+      expect(
+        sortTasks([t1, t2, t3, t4], DEFAULT_SETTINGS, { sortBy: 'statusChanged', sortDir: 'desc' }).map(
+          (t) => t.ticketId
+        )
+      ).toEqual(['T-1', 'T-3', 'T-2', 'T-4'])
+
+      const p1 = makeProject(1, 'P A', { statusChangedAt: '2026-11-27 09:00' })
+      const p2 = makeProject(2, 'P B', { statusChangedAt: '2026-11-27 15:00' })
+      const p3 = makeProject(3, 'P None')
+      expect(
+        sortProjects([p1, p2, p3], DEFAULT_SETTINGS, { sortBy: 'statusChanged', sortDir: 'desc' }).map(
+          (p) => p.ticketId
+        )
+      ).toEqual(['P-2', 'P-1', 'P-3'])
+    })
+
+    it('normalizes persisted statusChanged sort keys', () => {
+      expect(normalizeTaskSortBy('statusChanged')).toBe('statusChanged')
+      expect(normalizeProjectSortBy('statusChanged')).toBe('statusChanged')
     })
   })
 
@@ -398,6 +442,113 @@ describe('Created and Edited timestamps', () => {
 
       expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:00')
     })
+    it('stamps status-changed on create and only on real status changes', async () => {
+      const { task } = await mutations.createTask({ title: 'Status Task' })
+      expect(task.statusChangedAt).toBe('2026-11-27 09:00')
+      expect(task.rawBlock1Content).toContain('status-changed:: 2026-11-27 09:00')
+      const { project } = await mutations.createProject({ title: 'Status Project' })
+      expect(project.statusChangedAt).toBe('2026-11-27 09:00')
+
+      // Non-status field change bumps edited but not status-changed
+      vi.setSystemTime(new Date(2026, 10, 27, 10, 0))
+      await mutations.updateTaskFields(task.originalName, { priority: 'High' })
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 10:00')
+      expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
+
+      // No-op status update does not stamp
+      await mutations.updateTaskFields(task.originalName, { status: task.status })
+      expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
+
+      // Real status change stamps both
+      vi.setSystemTime(new Date(2026, 10, 27, 11, 0))
+      await mutations.updateTaskFields(task.originalName, { status: 'In Progress' }, { syncTodos: false })
+      const t = store.getTask(task.originalName)!
+      expect(t.statusChangedAt).toBe('2026-11-27 11:00')
+      expect(t.editedAt).toBe('2026-11-27 11:00')
+      expect(t.rawBlock1Content).toContain('status-changed:: 2026-11-27 11:00')
+
+      // touchEdited: false still stamps status-changed with the current time
+      vi.setSystemTime(new Date(2026, 10, 27, 11, 30))
+      await mutations.updateTaskFields(
+        task.originalName,
+        { status: 'Done' },
+        { syncTodos: false, touchEdited: false }
+      )
+      expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 11:30')
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 11:00')
+
+      vi.setSystemTime(new Date(2026, 10, 27, 12, 0))
+      await mutations.updateProjectFields(project.originalName, { status: 'Completed' })
+      expect(store.getProject(project.originalName)?.statusChangedAt).toBe('2026-11-27 12:00')
+    })
+
+    it('does not stamp status-changed during Settings status migrations', async () => {
+      const { task } = await mutations.createTask({ title: 'Migrated' })
+      vi.setSystemTime(new Date(2026, 10, 27, 12, 0))
+      const statusMap = new Map([[task.status.toLowerCase(), 'Renamed Status']])
+      await mutations.applyStatusMigrations('task', statusMap)
+      expect(store.getTask(task.originalName)?.status).toBe('Renamed Status')
+      expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
+    })
+
+    it('backfills missing status-changed from edited (then created) without bumping edited', async () => {
+      const withEdited = makeTask(50, 'Legacy Edited', {
+        createdAt: '2026-11-01 08:00',
+        editedAt: '2026-11-20 14:30',
+        rawBlock1Content: 'status:: TODO\ncreated:: 2026-11-01 08:00\nedited:: 2026-11-20 14:30',
+      })
+      const createdOnly = makeProject(51, 'Legacy Created', {
+        createdAt: '2026-10-05 09:15',
+        rawBlock1Content: 'status:: Active\ncreated:: 2026-10-05 09:15',
+      })
+      const noStamps = makeTask(52, 'No Stamps', { rawBlock1Content: 'status:: TODO' })
+      const alreadySet = makeTask(53, 'Already Set', {
+        editedAt: '2026-11-25 10:00',
+        statusChangedAt: '2026-11-02 07:00',
+        rawBlock1Content: 'status:: TODO\nedited:: 2026-11-25 10:00\nstatus-changed:: 2026-11-02 07:00',
+      })
+      for (const e of [withEdited, createdOnly, noStamps, alreadySet]) {
+        pages.set(e.lowerName, { uuid: e.uuid!, originalName: e.originalName, name: e.lowerName })
+        pageBlocks.set(e.lowerName, [{ uuid: `blk-${e.ticketId}`, content: e.rawBlock1Content! }])
+        store.upsertLocalEntity(e, false)
+      }
+
+      vi.setSystemTime(new Date(2026, 10, 27, 15, 0))
+      const res = await mutations.backfillStatusChangedTimestamps()
+      expect(res).toEqual({ updatedCount: 2, failedPages: [] })
+
+      const t = store.getTask(withEdited.originalName)!
+      expect(t.statusChangedAt).toBe('2026-11-20 14:30')
+      expect(t.editedAt).toBe('2026-11-20 14:30')
+      expect(pageBlocks.get(withEdited.lowerName)![0].content).toContain(
+        'status-changed:: 2026-11-20 14:30'
+      )
+      expect(mutations.isEditedTouchSuppressed(withEdited.originalName)).toBe(true)
+
+      expect(store.getProject(createdOnly.originalName)?.statusChangedAt).toBe('2026-10-05 09:15')
+      expect(store.getTask(noStamps.originalName)?.statusChangedAt ?? null).toBeNull()
+      expect(store.getTask(alreadySet.originalName)?.statusChangedAt).toBe('2026-11-02 07:00')
+
+      // Idempotent
+      expect((await mutations.backfillStatusChangedTimestamps()).updatedCount).toBe(0)
+    })
+
+    it('stamps status-changed from touchEditedTimeIfNeeded only when a manual status edit is flagged', async () => {
+      const { task } = await mutations.createTask({ title: 'Manual Edit' })
+
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 5))
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(true)
+      expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
+
+      // Same minute as edited, but a status change still needs stamping
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 5, 30))
+      expect(
+        await mutations.touchEditedTimeIfNeeded(task.originalName, { statusChanged: true })
+      ).toBe(true)
+      const t = store.getTask(task.originalName)!
+      expect(t.statusChangedAt).toBe('2026-11-27 09:05')
+      expect(t.rawBlock1Content).toContain('status-changed:: 2026-11-27 09:05')
+    })
   })
 
   describe('UI rendering for timestamps and sort options', () => {
@@ -506,6 +657,43 @@ describe('Created and Edited timestamps', () => {
       expect(listContainer.querySelector('[data-latm-row-timestamp="created"]')?.getAttribute('title')).toBe(
         'Created: Nov 26th, 2026 10:00'
       )
+
+      expect(sortLabels).toContain('Status Changed Time')
+
+      const statusTask = makeTask(2, 'Status UI Task', {
+        statusChangedAt: 'Nov 27th, 2026 08:45',
+      })
+      const statusHeader = document.createElement('div')
+      renderTaskHeader(statusHeader, ctx, statusTask, {
+        subtasksCollapsed: true,
+        expandedSubtasks: new Set(),
+      })
+      expect(
+        statusHeader.querySelector('[data-latm-timestamp="status-changed"]')?.getAttribute('title')
+      ).toBe('Status changed: Nov 27th, 2026 08:45')
+
+      const statusProject = makeProject(2, 'Status UI Project', {
+        statusChangedAt: 'Nov 27th, 2026 07:30',
+      })
+      const statusProjHeader = document.createElement('div')
+      renderProjectHeader(statusProjHeader, ctx, statusProject, { ...projUiState })
+      expect(
+        statusProjHeader.querySelector('[data-latm-timestamp="status-changed"]')?.getAttribute('title')
+      ).toBe('Status changed: Nov 27th, 2026 07:30')
+
+      const statusList = document.createElement('div')
+      renderGroupedList(statusList, ctx, {
+        groupBy: 'none',
+        tasks: [statusTask],
+        projects: [project],
+        showCompleted: true,
+        activeSortBy: 'statusChanged',
+        collapsedGroups: new Set(),
+        expandedSubtasks: new Set(),
+      })
+      expect(
+        statusList.querySelector('[data-latm-row-timestamp="statusChanged"]')?.getAttribute('title')
+      ).toBe('Status changed: Nov 27th, 2026 08:45')
     })
   })
 })

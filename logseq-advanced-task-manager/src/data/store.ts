@@ -582,6 +582,7 @@ export class TaskManagerStore {
         labels: fields.labels,
         createdAt: fields.createdAt,
         editedAt: fields.editedAt,
+        statusChangedAt: fields.statusChangedAt,
         rawBlock1Content: block1Content,
         hasPropertiesBlock,
       }
@@ -603,6 +604,7 @@ export class TaskManagerStore {
       labels: fields.labels,
       createdAt: fields.createdAt,
       editedAt: fields.editedAt,
+      statusChangedAt: fields.statusChangedAt,
       rawBlock1Content: block1Content,
       hasPropertiesBlock,
     }

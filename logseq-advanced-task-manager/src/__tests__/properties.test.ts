@@ -36,6 +36,7 @@ describe('properties', () => {
       labels: ['backend', 'release'],
       createdAt: null,
       editedAt: null,
+      statusChangedAt: null,
     })
 
     const projFields = parseProjectProperties('', {
@@ -53,6 +54,7 @@ describe('properties', () => {
       labels: ['eng', 'q4'],
       createdAt: null,
       editedAt: null,
+      statusChangedAt: null,
     })
   })
 

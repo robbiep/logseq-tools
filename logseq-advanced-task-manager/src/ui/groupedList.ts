@@ -5,6 +5,7 @@ import {
 } from '../model/dates'
 import { formatTableBadgeLabel } from '../model/views'
 import {
+  buildFilteredTaskTree,
   buildSubtaskIndex,
   collectForbiddenDropTargets,
   filterEffectiveMovedTasks,
@@ -12,7 +13,7 @@ import {
   getSubtaskProgress,
   wouldCreateCycle,
 } from '../model/hierarchy'
-import { groupTasks } from '../model/query'
+import { countMatchingGroupTasks, groupFilteredTaskTree } from '../model/query'
 import type {
   HubGroupBy,
   Priority,
@@ -33,6 +34,7 @@ import {
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createInlineTitleArea } from './inlineTitleCell'
 import { openConfirmDeleteModal } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -42,6 +44,7 @@ import {
   openProjectPicker,
 } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
+import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import { appendRichTitle } from './richTitle'
 import { openStatusPopover } from './statusPopover'
 
@@ -57,6 +60,9 @@ const keyboardGrabStateByDoc = new WeakMap<
 >()
 
 const DRAG_THRESHOLD_PX = 4
+// Per-depth list-mode indent: drag handle width (18px) + `.latm-task-row-left` gap (7px),
+// so a subtask's drag handle lines up directly under its parent's subtask caret.
+const LIST_SUBTASK_INDENT_PX = 25
 const INTERACTIVE_DESCENDANT_SELECTOR =
   'button, input, a, select, textarea, [role="button"], .latm-row-select, .latm-drag-handle, .latm-title-page-link'
 const OVERLAY_CONTEXT_SELECTOR =
@@ -113,6 +119,11 @@ export interface GroupedListOptions {
   search?: string
   showCompleted: boolean
   showSubtasks?: boolean
+  /**
+   * Tasks that directly match the view; others in `tasks` are shown only to preserve
+   * hierarchy (grouped/counted by their matches). Defaults to every task in `tasks`.
+   */
+  primaryLowerNames?: ReadonlySet<string>
   activeSortBy?: TaskSortBy
   hideProjectPillOnRows?: boolean
   hideUnassignedIfEmpty?: boolean
@@ -302,18 +313,22 @@ export function renderGroupedList(
   const canDragRows = canDragBetweenGroups || Boolean(opts.onReorderTasks)
 
   const allTasks = store.getAllTasks()
-  const subtaskIndex = buildSubtaskIndex(opts.tasks, { preserveOrder: true })
   const rootParentOriginalName = opts.rootParentTaskName ?? null
   const rootParentLowerName = rootParentOriginalName ? rootParentOriginalName.toLowerCase() : null
 
-  const visibleSet = new Set(opts.tasks.map((t) => t.lowerName))
-  const rootTasksInView = showSubtasks
-    ? opts.tasks.filter((t) => !t.parentTask || !visibleSet.has(t.parentTask.toLowerCase()))
-    : opts.tasks
+  // Notion-style filtered hierarchy: ancestors excluded by filters stay visible as
+  // de-emphasized context rows so matching subtasks keep their nested position.
+  const filteredTree = buildFilteredTaskTree(opts.tasks, store.tasksByLower, {
+    includeContext: showSubtasks,
+    rootParentLowerName,
+    primaryLowerNames: opts.primaryLowerNames,
+  })
+  const subtaskIndex = filteredTree.subtaskIndex
+  const contextLowerNames = filteredTree.contextLowerNames
+  const forcedExpandedLowerNames = filteredTree.forcedExpandedLowerNames
 
-  const groups = groupTasks({
+  const groups = groupFilteredTaskTree(filteredTree, {
     groupBy: opts.groupBy,
-    tasks: rootTasksInView,
     projects: opts.projects,
     settings,
     search: opts.search,
@@ -628,7 +643,7 @@ export function renderGroupedList(
             currentDrop = null
             return
           }
-          const indentOffset = re.depth * 28
+          const indentOffset = re.depth * LIST_SUBTASK_INDENT_PX
           resolved = {
             targetEntry: re,
             position: 'before',
@@ -640,7 +655,7 @@ export function renderGroupedList(
           }
         } else if (re.hasExpandedChildrenArea && !forbiddenTargetLowers.has(re.lowerName)) {
           const childDepth = re.depth + 1
-          const indentOffset = childDepth * 28
+          const indentOffset = childDepth * LIST_SUBTASK_INDENT_PX
           const firstChild = entries.find(
             (e) => e.parentLowerName === re.lowerName && !draggingLowerSet.has(e.lowerName)
           )
@@ -671,7 +686,7 @@ export function renderGroupedList(
             currentDrop = null
             return
           }
-          const indentOffset = re.depth * 28
+          const indentOffset = re.depth * LIST_SUBTASK_INDENT_PX
           resolved = {
             targetEntry: re,
             position: 'after',
@@ -690,14 +705,14 @@ export function renderGroupedList(
           const owner = entries[hitAddIdx]
           const ar = addSubRects[hitAddIdx]!
           const isOutdent =
-            clientY > ar.top + ar.height * 0.65 || clientX < ar.left + 16 + owner.depth * 28 + 20
+            clientY > ar.top + ar.height * 0.65 || clientX < ar.left + 16 + owner.depth * LIST_SUBTASK_INDENT_PX + 20
           if (!isOutdent) {
             if (forbiddenTargetLowers.has(owner.lowerName)) {
               currentDrop = null
               return
             }
             const childDepth = owner.depth + 1
-            const indentOffset = childDepth * 28
+            const indentOffset = childDepth * LIST_SUBTASK_INDENT_PX
             const ownerChildren = entries.filter(
               (e) => e.parentLowerName === owner.lowerName && !draggingLowerSet.has(e.lowerName)
             )
@@ -732,7 +747,7 @@ export function renderGroupedList(
               currentDrop = null
               return
             }
-            const indentOffset = owner.depth * 28
+            const indentOffset = owner.depth * LIST_SUBTASK_INDENT_PX
             resolved = {
               targetEntry: owner,
               position: 'after',
@@ -822,7 +837,7 @@ export function renderGroupedList(
                 currentDrop = null
                 return
               }
-              const indentOffset = refEntry.depth * 28
+              const indentOffset = refEntry.depth * LIST_SUBTASK_INDENT_PX
               resolved = {
                 targetEntry: refEntry,
                 position: pos,
@@ -1524,8 +1539,8 @@ export function renderGroupedList(
       const targetEl = asHostElement(e.target)
       const inSelectionTable = Boolean(
         targetEl &&
-          container.contains(targetEl) &&
-          targetEl.closest('.latm-task-row, .latm-group-select')
+        container.contains(targetEl) &&
+        targetEl.closest('.latm-task-row, .latm-group-select')
       )
       const inContextDialog = Boolean(targetEl?.closest(SELECTION_CONTEXT_SELECTOR))
       if (inSelectionTable || inContextDialog) {
@@ -1560,7 +1575,7 @@ export function renderGroupedList(
         return
       }
       if (typeof (activeEl as HTMLElement).blur === 'function') {
-        ;(activeEl as HTMLElement).blur()
+        ; (activeEl as HTMLElement).blur()
       }
     }
     pointerTarget.addEventListener('pointerdown', onQuickAddOutsidePointerDown, true)
@@ -1698,7 +1713,7 @@ export function renderGroupedList(
 
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(group.tasks.length)
+        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
 
         leftPart.append(ticket, statusBtn, titleBtn, countSpan)
 
@@ -1738,7 +1753,7 @@ export function renderGroupedList(
         lbl.textContent = group.label
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(group.tasks.length)
+        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
         leftPart.append(lbl, countSpan)
       } else if (group.kind === 'status' && group.statusDef) {
         leftPart.appendChild(
@@ -1749,7 +1764,7 @@ export function renderGroupedList(
         lbl.textContent = group.label
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(group.tasks.length)
+        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
         leftPart.append(lbl, countSpan)
       } else if (group.kind === 'priority') {
         leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
@@ -1758,7 +1773,7 @@ export function renderGroupedList(
         lbl.textContent = group.label
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(group.tasks.length)
+        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
         leftPart.append(lbl, countSpan)
       } else {
         leftPart.appendChild(createUiIcon(doc, 'tasks', 13))
@@ -1767,7 +1782,7 @@ export function renderGroupedList(
         lbl.textContent = group.label
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(group.tasks.length)
+        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
         leftPart.append(lbl, countSpan)
       }
 
@@ -1832,6 +1847,8 @@ export function renderGroupedList(
             parentOriginalName: rootParentOriginalName,
             group,
             subtaskIndex,
+            contextLowerNames,
+            forcedExpandedLowerNames,
             allTasks,
             showSubtasks,
             viewMode,
@@ -1844,16 +1861,16 @@ export function renderGroupedList(
             activeControllers,
             onSelectRowWhenSelecting: opts.selectRowsOnClickWhenSelecting
               ? (targetLowerName, shiftKey) => {
-                  if (selectedTasks.size === 0) return false
-                  if (shiftKey && selectionAnchor.current) {
-                    selectRange(selectionAnchor.current, targetLowerName, true)
-                  } else {
-                    selectedTasks.add(targetLowerName)
-                    selectionAnchor.current = targetLowerName
-                  }
-                  syncSelectionDom()
-                  return true
+                if (selectedTasks.size === 0) return false
+                if (shiftKey && selectionAnchor.current) {
+                  selectRange(selectionAnchor.current, targetLowerName, true)
+                } else {
+                  selectedTasks.add(targetLowerName)
+                  selectionAnchor.current = targetLowerName
                 }
+                syncSelectionDom()
+                return true
+              }
               : undefined,
             onRegisterEntry: (entry) => {
               renderedEntries.push(entry)
@@ -1868,7 +1885,7 @@ export function renderGroupedList(
                   (e) => {
                     if (selectedTasks.size === 0) return
                     const targetEl = asHostElement(e.target)
-                    if (targetEl?.closest('.latm-row-select, .latm-drag-handle')) return
+                    if (targetEl?.closest('.latm-row-select, .latm-drag-handle, .latm-subtask-toggle')) return
                     e.preventDefault()
                     e.stopPropagation()
                     if (e.shiftKey && selectionAnchor.current) {
@@ -2110,7 +2127,7 @@ export function renderGroupedList(
                         (forbidden.has(renderedEntries[nextIdx].lowerName) ||
                           Boolean(
                             renderedEntries[nextIdx].parentLowerName &&
-                              forbidden.has(renderedEntries[nextIdx].parentLowerName!)
+                            forbidden.has(renderedEntries[nextIdx].parentLowerName!)
                           ))
                       ) {
                         nextIdx += step
@@ -2214,10 +2231,10 @@ export function renderGroupedList(
       quickInputRef = quickInput
       const quickAc = ctx.searchPages
         ? new PageAutocompleteController({
-            doc,
-            input: quickInput,
-            searchPages: ctx.searchPages,
-          })
+          doc,
+          input: quickInput,
+          searchPages: ctx.searchPages,
+        })
         : null
       if (quickAc) activeControllers.push(quickAc)
       quickInput.addEventListener('mousedown', (e) => e.stopPropagation())
@@ -2316,6 +2333,8 @@ export function renderGroupedList(
       announce(msg)
     }
   }
+
+  syncTicketColumnWidth(container)
 }
 
 function getGroupDefaults(
@@ -2385,6 +2404,8 @@ function renderTaskRowAndSubtasks(
     parentOriginalName: string | null
     group: TaskGroup
     subtaskIndex: ReturnType<typeof buildSubtaskIndex>
+    contextLowerNames: ReadonlySet<string>
+    forcedExpandedLowerNames: ReadonlySet<string>
     allTasks: TaskRecord[]
     showSubtasks: boolean
     viewMode: TaskViewMode
@@ -2407,27 +2428,41 @@ function renderTaskRowAndSubtasks(
   const directChildren = opts.showSubtasks
     ? opts.subtaskIndex.childrenByParent.get(task.lowerName) ?? []
     : []
-  const isExpanded = opts.showSubtasks && opts.expandedSubtasks.has(task.lowerName)
+  // Context rows are ancestors excluded by the explicit filters, kept only to preserve
+  // hierarchy: read-only and excluded from selection, keyboard navigation and drag-and-drop.
+  // Forced-expanded rows (context rows and other ancestors shown only for a matching
+  // descendant) always render their children so the matches stay visible.
+  const isContext = opts.contextLowerNames.has(task.lowerName)
+  const isForcedExpanded = opts.forcedExpandedLowerNames.has(task.lowerName)
+  const isExpanded =
+    opts.showSubtasks && (isForcedExpanded || opts.expandedSubtasks.has(task.lowerName))
+  const inClosedGroup = resolveStatusGroup('task', task.status, settings).isClosed === true
   const isTable = opts.viewMode === 'table'
 
   const row = doc.createElement('div')
   row.className = isTable ? 'latm-task-row latm-task-row-table forbid-edit' : 'latm-task-row forbid-edit'
   row.setAttribute('data-latm-task-ticket', task.ticketId)
   if (doneOrCanceled) row.classList.add('latm-task-row-done')
+  if (inClosedGroup) row.classList.add('latm-task-row-closed')
+  if (isContext) {
+    row.classList.add('latm-task-row-context')
+    row.setAttribute('data-latm-context-row', 'true')
+    row.title = 'Shown for context: this parent task does not match the current filters'
+  }
   if (opts.depth > 0) {
     row.classList.add('latm-task-row-subtask')
     row.setAttribute('data-latm-subtask-depth', String(opts.depth))
     if (!isTable) {
-      const indentPx = 16 + opts.depth * 28
+      const indentPx = 16 + opts.depth * LIST_SUBTASK_INDENT_PX
       row.style.paddingLeft = `${indentPx}px`
     }
   }
-  if (opts.onSelectRowWhenSelecting && opts.depth > 0) {
+  if (opts.onSelectRowWhenSelecting && opts.depth > 0 && !isContext) {
     row.addEventListener(
       'click',
       (e) => {
         const targetEl = asHostElement(e.target)
-        if (targetEl?.closest('.latm-row-select, .latm-drag-handle')) return
+        if (targetEl?.closest('.latm-row-select, .latm-drag-handle, .latm-subtask-toggle')) return
         if (opts.onSelectRowWhenSelecting?.(task.lowerName, e.shiftKey)) {
           e.preventDefault()
           e.stopPropagation()
@@ -2437,15 +2472,6 @@ function renderTaskRowAndSubtasks(
     )
   }
 
-  row.addEventListener('click', (e) => {
-    if (e.defaultPrevented) return
-    const targetEl = asHostElement(e.target)
-    if (targetEl?.closest(INTERACTIVE_DESCENDANT_SELECTOR)) return
-    e.preventDefault()
-    e.stopPropagation()
-    ctx.openPage(task.originalName, e.shiftKey)
-  })
-
   const chkEl = doc.createElement('input')
   chkEl.type = 'checkbox'
   chkEl.className = 'latm-row-select forbid-edit'
@@ -2453,8 +2479,14 @@ function renderTaskRowAndSubtasks(
   chkEl.title = `Select ${task.ticketId}`
   chkEl.setAttribute('aria-label', `Select ${task.ticketId} ${task.title}`)
 
+  if (isContext) {
+    chkEl.disabled = true
+    chkEl.tabIndex = -1
+    chkEl.setAttribute('aria-hidden', 'true')
+  }
+
   let handleEl: HTMLButtonElement | null = null
-  if (opts.canDrag) {
+  if (opts.canDrag && !isContext) {
     handleEl = doc.createElement('button')
     handleEl.type = 'button'
     handleEl.className = 'latm-drag-handle forbid-edit'
@@ -2480,7 +2512,7 @@ function renderTaskRowAndSubtasks(
     hasExpandedChildrenArea: isExpanded,
     addSubtaskRowEl: null,
   }
-  opts.onRegisterEntry(entry)
+  if (!isContext) opts.onRegisterEntry(entry)
 
   let subChev: HTMLButtonElement | null = null
   if (opts.showSubtasks) {
@@ -2496,9 +2528,16 @@ function renderTaskRowAndSubtasks(
       e.preventDefault()
       e.stopPropagation()
     })
+    if (isForcedExpanded) {
+      subChev.disabled = true
+      subChev.tabIndex = -1
+      subChev.title = 'Expanded to show matching subtasks'
+      subChev.setAttribute('aria-label', subChev.title)
+    }
     subChev.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
+      if (isForcedExpanded) return
       if (opts.expandedSubtasks.has(task.lowerName)) {
         opts.expandedSubtasks.delete(task.lowerName)
       } else {
@@ -2645,7 +2684,9 @@ function renderTaskRowAndSubtasks(
       ? task.createdAt
       : opts.activeSortBy === 'edited'
         ? task.editedAt
-        : null
+        : opts.activeSortBy === 'statusChanged'
+          ? task.statusChangedAt
+          : null
 
   if (isTable) {
     // Col 1: Checkbox + Drag Handle + Subtask Chevron + Ticket ID + Title + Subtask Progress + Timestamp
@@ -2658,15 +2699,22 @@ function renderTaskRowAndSubtasks(
     if (handleEl) nameCol.appendChild(handleEl)
     if (subChev) nameCol.appendChild(subChev)
 
-    const ticket = doc.createElement('span')
-    ticket.className = 'latm-task-row-ticket'
-    ticket.textContent = task.ticketId
+    const ticket = createTicketColumn(doc, task.ticketId)
 
-    const titleEl = doc.createElement('span')
-    titleEl.className = 'latm-task-row-title'
-    appendRichTitle(doc, titleEl, task.title, ctx.openPage)
+    const titleArea = createInlineTitleArea({
+      doc,
+      ctx,
+      entityType: 'task',
+      ticketId: task.ticketId,
+      originalName: task.originalName,
+      title: task.title,
+      titleClassName: 'latm-task-row-title',
+      rowEl: row,
+      activeControllers: opts.activeControllers,
+      readOnly: isContext,
+    })
 
-    nameCol.append(ticket, titleEl)
+    nameCol.append(ticket, titleArea)
 
     if (directChildren.length > 0) {
       const subProg = getSubtaskProgress(task.lowerName, opts.allTasks, settings)
@@ -2683,7 +2731,7 @@ function renderTaskRowAndSubtasks(
       const tsBadge = doc.createElement('span')
       tsBadge.className = 'latm-row-timestamp latm-tabular-nums'
       tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
-      const labelPrefix = opts.activeSortBy === 'created' ? 'Created' : 'Edited'
+      const labelPrefix = getTimestampLabel(opts.activeSortBy)
       tsBadge.title = `${labelPrefix}: ${rawTs}`
       tsBadge.textContent = formatShortTimestampDisplay(rawTs)
       nameCol.appendChild(tsBadge)
@@ -2859,15 +2907,22 @@ function renderTaskRowAndSubtasks(
       openRowStatusPopover(statusBtn)
     })
 
-    const ticket = doc.createElement('span')
-    ticket.className = 'latm-task-row-ticket'
-    ticket.textContent = task.ticketId
+    const ticket = createTicketColumn(doc, task.ticketId)
 
-    const titleEl = doc.createElement('span')
-    titleEl.className = 'latm-task-row-title'
-    appendRichTitle(doc, titleEl, task.title, ctx.openPage)
+    const titleArea = createInlineTitleArea({
+      doc,
+      ctx,
+      entityType: 'task',
+      ticketId: task.ticketId,
+      originalName: task.originalName,
+      title: task.title,
+      titleClassName: 'latm-task-row-title',
+      rowEl: row,
+      activeControllers: opts.activeControllers,
+      readOnly: isContext,
+    })
 
-    left.append(ticket, statusBtn, titleEl)
+    left.append(ticket, statusBtn, titleArea)
 
     if (directChildren.length > 0) {
       const subProg = getSubtaskProgress(task.lowerName, opts.allTasks, settings)
@@ -2952,7 +3007,7 @@ function renderTaskRowAndSubtasks(
       const tsBadge = doc.createElement('span')
       tsBadge.className = 'latm-row-timestamp latm-tabular-nums'
       tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
-      const labelPrefix = opts.activeSortBy === 'created' ? 'Created' : 'Edited'
+      const labelPrefix = getTimestampLabel(opts.activeSortBy)
       tsBadge.title = `${labelPrefix}: ${rawTs}`
       tsBadge.textContent = formatShortTimestampDisplay(rawTs)
       right.appendChild(tsBadge)
@@ -2960,6 +3015,14 @@ function renderTaskRowAndSubtasks(
 
     row.append(left, right)
     parentEl.appendChild(row)
+  }
+
+  if (isContext) {
+    for (const ctl of Array.from(row.querySelectorAll<HTMLButtonElement>('button'))) {
+      if (ctl.closest('.latm-row-title-area')) continue
+      ctl.disabled = true
+      ctl.tabIndex = -1
+    }
   }
 
   if (opts.showSubtasks && isExpanded) {
@@ -2972,11 +3035,13 @@ function renderTaskRowAndSubtasks(
       })
     }
 
+    if (isContext) return
+
     const addSubRow = doc.createElement('div')
     addSubRow.className = 'latm-quick-add-row latm-subtask-quick-add-row forbid-edit'
     addSubRow.setAttribute('data-latm-add-subtask-for', task.ticketId)
     addSubRow.setAttribute('data-latm-subtask-depth', String(childDepth))
-    addSubRow.style.paddingLeft = isTable ? `${16 + childDepth * 24}px` : `${37 + childDepth * 28}px`
+    addSubRow.style.paddingLeft = isTable ? `${16 + childDepth * 24}px` : `${37 + childDepth * LIST_SUBTASK_INDENT_PX}px`
 
     const plusBtn = doc.createElement('button')
     plusBtn.type = 'button'
@@ -3007,10 +3072,10 @@ function renderTaskRowAndSubtasks(
 
     const addSubAc = ctx.searchPages
       ? new PageAutocompleteController({
-          doc,
-          input: addSubInput,
-          searchPages: ctx.searchPages,
-        })
+        doc,
+        input: addSubInput,
+        searchPages: ctx.searchPages,
+      })
       : null
     if (addSubAc) opts.activeControllers.push(addSubAc)
 
@@ -3052,4 +3117,10 @@ function renderTaskRowAndSubtasks(
     parentEl.appendChild(addSubRow)
     entry.addSubtaskRowEl = addSubRow
   }
+}
+
+function getTimestampLabel(sortBy: TaskSortBy | undefined): string {
+  if (sortBy === 'created') return 'Created'
+  if (sortBy === 'statusChanged') return 'Status changed'
+  return 'Edited'
 }

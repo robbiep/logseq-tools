@@ -16,6 +16,7 @@ import {
   serializeProperties,
 } from '../model/properties'
 import type {
+  EntityRecord,
   EntityType,
   Priority,
   ProjectRecord,
@@ -163,6 +164,7 @@ export class EntityMutations {
       labels: labels.length > 0 ? labels.join(', ') : null,
       created: nowTs,
       edited: nowTs,
+      'status-changed': nowTs,
     }
     const block1Content = serializeProperties(propsMap)
 
@@ -203,6 +205,7 @@ export class EntityMutations {
       labels,
       createdAt: nowTs,
       editedAt: nowTs,
+      statusChangedAt: nowTs,
       rawBlock1Content: block1Content,
       hasPropertiesBlock: Boolean(block1Content),
     }
@@ -231,6 +234,7 @@ export class EntityMutations {
       labels: labels.length > 0 ? labels.join(', ') : null,
       created: nowTs,
       edited: nowTs,
+      'status-changed': nowTs,
     }
     const block1Content = serializeProperties(propsMap)
 
@@ -261,6 +265,7 @@ export class EntityMutations {
       labels,
       createdAt: nowTs,
       editedAt: nowTs,
+      statusChangedAt: nowTs,
       rawBlock1Content: block1Content,
       hasPropertiesBlock: Boolean(block1Content),
     }
@@ -346,6 +351,14 @@ export class EntityMutations {
       propUpdates.edited = nextEditedAt
     }
 
+    const statusChanged = patch.status !== undefined && patch.status !== existing.status
+    const nextStatusChangedAt = statusChanged
+      ? (shouldTouchEdited && nextEditedAt) || this.formatNowTimestamp()
+      : existing.statusChangedAt ?? null
+    if (statusChanged && nextStatusChangedAt) {
+      propUpdates['status-changed'] = nextStatusChangedAt
+    }
+
     this.suppressEditedTouch(existing.originalName)
     this.todoSync.suppress(`page:${existing.lowerName}`)
     const nextBlock1 = await this.patchPageBlock1(existing.originalName, propUpdates)
@@ -364,6 +377,7 @@ export class EntityMutations {
           ? patch.labels.map((l) => l.trim()).filter(Boolean)
           : existing.labels,
       editedAt: nextEditedAt,
+      statusChangedAt: nextStatusChangedAt,
       rawBlock1Content: nextBlock1,
       hasPropertiesBlock: isPropertiesBlock(nextBlock1),
     }
@@ -449,6 +463,14 @@ export class EntityMutations {
       propUpdates.edited = nextEditedAt
     }
 
+    const statusChanged = patch.status !== undefined && patch.status !== existing.status
+    const nextStatusChangedAt = statusChanged
+      ? (shouldTouchEdited && nextEditedAt) || this.formatNowTimestamp()
+      : existing.statusChangedAt ?? null
+    if (statusChanged && nextStatusChangedAt) {
+      propUpdates['status-changed'] = nextStatusChangedAt
+    }
+
     this.suppressEditedTouch(existing.originalName)
     const nextBlock1 = await this.patchPageBlock1(existing.originalName, propUpdates)
 
@@ -465,6 +487,7 @@ export class EntityMutations {
           ? patch.labels.map((l) => l.trim()).filter(Boolean)
           : existing.labels,
       editedAt: nextEditedAt,
+      statusChangedAt: nextStatusChangedAt,
       rawBlock1Content: nextBlock1,
       hasPropertiesBlock: isPropertiesBlock(nextBlock1),
     }
@@ -783,6 +806,52 @@ export class EntityMutations {
     }
   }
 
+  public async bulkUpdateProjectFields(
+    projectPageNames: string[],
+    patch: Partial<{
+      status: string
+      priority: Priority | null
+      startDate: string | null
+      targetDate: string | null
+      labels: string[]
+    }>
+  ): Promise<void> {
+    const unique = Array.from(new Set(projectPageNames.map((n) => n.trim()).filter(Boolean)))
+    for (const pageName of unique) {
+      await this.updateProjectFields(pageName, patch)
+    }
+  }
+
+  public async bulkModifyProjectLabels(
+    projectPageNames: string[],
+    change: { add?: string; remove?: string }
+  ): Promise<void> {
+    const unique = Array.from(new Set(projectPageNames.map((n) => n.trim()).filter(Boolean)))
+    const addClean = change.add?.trim()
+    const removeLower = change.remove?.trim().toLowerCase()
+    for (const pageName of unique) {
+      const project = this.store.getProject(pageName)
+      if (!project) continue
+      let nextLabels = [...project.labels]
+      if (addClean && !nextLabels.some((l) => l.toLowerCase() === addClean.toLowerCase())) {
+        nextLabels.push(addClean)
+      }
+      if (removeLower) {
+        nextLabels = nextLabels.filter((l) => l.toLowerCase() !== removeLower)
+      }
+      if (JSON.stringify(nextLabels) !== JSON.stringify(project.labels)) {
+        await this.updateProjectFields(pageName, { labels: nextLabels })
+      }
+    }
+  }
+
+  public async bulkDeleteProjects(projectPageNames: string[]): Promise<void> {
+    const unique = Array.from(new Set(projectPageNames.map((n) => n.trim()).filter(Boolean)))
+    for (const pageName of unique) {
+      await this.deleteProject(pageName)
+    }
+  }
+
   public async applyStatusMigrations(
     entityType: EntityType,
     statusMap: ReadonlyMap<string, string>,
@@ -872,6 +941,70 @@ export class EntityMutations {
     return { updatedCount, failedPages }
   }
 
+  private statusChangedBackfillRunning = false
+
+  /**
+   * Housekeeping: copy `edited::` (falling back to `created::`) into a missing
+   * `status-changed::` on existing Tasks/Projects. Idempotent; never bumps `edited::`.
+   */
+  public async backfillStatusChangedTimestamps(): Promise<{
+    updatedCount: number
+    failedPages: string[]
+  }> {
+    const failedPages: string[] = []
+    let updatedCount = 0
+    if (this.statusChangedBackfillRunning || !this.store.hasHydratedGraph) {
+      return { updatedCount, failedPages }
+    }
+    this.statusChangedBackfillRunning = true
+    try {
+      const targets: EntityRecord[] = [
+        ...this.store.getAllTasks(),
+        ...this.store.getAllProjects(),
+      ].filter((e) => !e.statusChangedAt && Boolean(e.editedAt || e.createdAt))
+
+      for (const entity of targets) {
+        // Re-read in case the entity changed while earlier pages were being patched.
+        const current = this.store.getEntityByPageName(entity.originalName)
+        if (!current || current.statusChangedAt) continue
+        const stamp = current.editedAt || current.createdAt
+        if (!stamp) continue
+        try {
+          this.suppressEditedTouch(current.originalName)
+          if (current.entityType === 'task') {
+            this.todoSync.suppress(`page:${current.lowerName}`)
+          }
+          const nextBlock1 = await this.patchPageBlock1(current.originalName, {
+            'status-changed': stamp,
+          })
+          this.store.upsertLocalEntity(
+            {
+              ...current,
+              statusChangedAt: stamp,
+              rawBlock1Content: nextBlock1,
+              hasPropertiesBlock: isPropertiesBlock(nextBlock1),
+            },
+            false
+          )
+          updatedCount++
+        } catch (err) {
+          console.error(
+            `[logseq-advanced-task-manager] failed to backfill status-changed on "${current.originalName}":`,
+            err
+          )
+          failedPages.push(current.originalName)
+        }
+      }
+    } finally {
+      this.statusChangedBackfillRunning = false
+    }
+
+    if (updatedCount > 0) {
+      this.store.notify()
+    }
+    return { updatedCount, failedPages }
+  }
+
   private async ensureLabelColors(labels: string[]): Promise<void> {
     if (labels.length === 0) return
     const currentColors = { ...this.store.settings.labelColors }
@@ -940,23 +1073,36 @@ export class EntityMutations {
     return next
   }
 
-  public async touchEditedTimeIfNeeded(pageName: string): Promise<boolean> {
+  /**
+   * Stamp `edited::` after a user edit made directly in the page Markdown.
+   * When `statusChanged` is set (the user hand-edited `status::`), also stamp
+   * `status-changed::`.
+   */
+  public async touchEditedTimeIfNeeded(
+    pageName: string,
+    opts: { statusChanged?: boolean } = {}
+  ): Promise<boolean> {
     if (!this.store.hasHydratedGraph) return false
     if (this.isEditedTouchSuppressed(pageName)) return false
     const existing = this.store.getEntityByPageName(pageName)
     if (!existing) return false
 
     const nowTs = this.formatNowTimestamp()
-    if (existing.editedAt === nowTs) return false
+    const stampStatus = opts.statusChanged === true && existing.statusChangedAt !== nowTs
+    if (existing.editedAt === nowTs && !stampStatus) return false
+
+    const updates: Record<string, string | null> = { edited: nowTs }
+    if (stampStatus) updates['status-changed'] = nowTs
 
     this.suppressEditedTouch(existing.originalName)
     if (existing.entityType === 'task') {
       this.todoSync.suppress(`page:${existing.lowerName}`)
     }
-    const nextBlock1 = await this.patchPageBlock1(existing.originalName, { edited: nowTs })
+    const nextBlock1 = await this.patchPageBlock1(existing.originalName, updates)
     this.store.upsertLocalEntity({
       ...existing,
       editedAt: nowTs,
+      ...(stampStatus ? { statusChangedAt: nowTs } : {}),
       rawBlock1Content: nextBlock1,
       hasPropertiesBlock: isPropertiesBlock(nextBlock1),
     })

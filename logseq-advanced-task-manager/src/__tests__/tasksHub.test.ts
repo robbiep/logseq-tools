@@ -12,6 +12,7 @@ import { closeActiveModal } from '../ui/modals'
 import { closeActiveProjectSortPopover, renderProjectHeader } from '../ui/projectHeader'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import { closeActiveHubPopover, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
+import { syncTicketColumnWidth } from '../ui/ticketColumn'
 
 function makePointerEvent(
   type: string,
@@ -181,6 +182,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         bulkUpdateTaskFields: vi.fn(),
         bulkModifyTaskLabels: vi.fn(),
         bulkDeleteTasks: vi.fn(),
+        bulkUpdateProjectFields: vi.fn(),
+        bulkModifyProjectLabels: vi.fn(),
+        bulkDeleteProjects: vi.fn().mockResolvedValue(undefined),
       } as unknown as UiContext['mutations'],
       todoSync: {
         queryLegacyTodos: queryLegacySpy,
@@ -332,7 +336,19 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const groupLabels = Array.from(container.querySelectorAll('.latm-group-label')).map(
       (el) => el.textContent
     )
-    expect(groupLabels).toEqual(['Closed', 'Active', 'Backlog'])
+    expect(groupLabels).toEqual(['Active', 'Backlog', 'Closed'])
+
+    // Grouping by Status on All tab also orders groups Active -> Backlog -> Closed
+    // while preserving inverse status order within each group
+    const displayBtn2 = container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement
+    displayBtn2.click()
+    const pop2 = document.querySelector('[data-latm-mount="hub-popover"]')
+    const byStatusBtn = pop2!.querySelector('[data-latm-group-opt="status"]') as HTMLButtonElement
+    byStatusBtn.click()
+    expect(state.filter.groupBy).toBe('status')
+    expect(
+      Array.from(container.querySelectorAll('.latm-group-label')).map((el) => el.textContent)
+    ).toEqual(['In Progress', 'TODO', 'Backlog', 'Complete'])
 
     const filterBtn = container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement
     filterBtn.click()
@@ -471,7 +487,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(container.querySelectorAll('.latm-legacy-row').length).toBe(2)
     })
 
-    ;(container.querySelector('[data-latm-open-search="true"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-open-search="true"]') as HTMLButtonElement).click()
     const searchInput = container.querySelector('.latm-search-input') as HTMLInputElement
     searchInput.value = 'coffee'
     searchInput.dispatchEvent(new Event('input'))
@@ -490,7 +506,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const displayBtn = container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement
     displayBtn.click()
     const displayPop = document.querySelector('[data-latm-mount="hub-popover"]')!
-    ;(displayPop.querySelector('[data-latm-group-opt="priority"]') as HTMLButtonElement).click()
+      ; (displayPop.querySelector('[data-latm-group-opt="priority"]') as HTMLButtonElement).click()
 
     displayBtn.click()
     const subChk = document.querySelector(
@@ -504,7 +520,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const filterBtn = container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement
     filterBtn.click()
     const filterPop = document.querySelector('[data-latm-mount="hub-popover"]')!
-    ;(filterPop.querySelector('[data-latm-filter-group="backlog"]') as HTMLButtonElement).click()
+      ; (filterPop.querySelector('[data-latm-filter-group="backlog"]') as HTMLButtonElement).click()
     closeActiveHubPopover()
 
     const saveViewBtn = container.querySelector(
@@ -551,14 +567,14 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(savedTab.textContent).toContain('Backlog Priority')
     expect(savedTab.textContent).toContain('1')
 
-    // Duplicate name validation when saving another view
-    ;(container.querySelector('[data-latm-open-views="true"]') as HTMLButtonElement).click()
+      // Duplicate name validation when saving another view
+      ; (container.querySelector('[data-latm-open-views="true"]') as HTMLButtonElement).click()
     const pop2 = document.querySelector('[data-latm-mount="hub-popover"]')!
-    ;(pop2.querySelector('[data-latm-popover-save-view="true"]') as HTMLButtonElement).click()
+      ; (pop2.querySelector('[data-latm-popover-save-view="true"]') as HTMLButtonElement).click()
     const nameInput2 = pop2.querySelector('[data-latm-view-name-input="true"]') as HTMLInputElement
     nameInput2.value = 'backlog priority'
     nameInput2.dispatchEvent(new Event('input'))
-    ;(pop2.querySelector('[data-latm-confirm-save-view="true"]') as HTMLButtonElement).click()
+      ; (pop2.querySelector('[data-latm-confirm-save-view="true"]') as HTMLButtonElement).click()
     expect(pop2.querySelector('[data-latm-view-name-error="true"]')?.textContent).toContain(
       'already exists'
     )
@@ -610,8 +626,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       Array.from(container.querySelectorAll('.latm-task-row-title')).map((el) => el.textContent)
     ).toEqual(['Build top segmented bar', 'Todo active task'])
 
-    // Clicking saved view tab again restores everything
-    ;(container.querySelector('[data-latm-saved-view="view-backlog"]') as HTMLButtonElement).click()
+      // Clicking saved view tab again restores everything
+      ; (container.querySelector('[data-latm-saved-view="view-backlog"]') as HTMLButtonElement).click()
     expect(state.activeViewId).toBe('view-backlog')
     expect(
       Array.from(container.querySelectorAll('.latm-task-row-title')).map((el) => el.textContent)
@@ -637,15 +653,15 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     })
 
     renderTasksHub(container, ctx, state)
-    ;(container.querySelector('[data-latm-saved-view="view-high"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-saved-view="view-high"]') as HTMLButtonElement).click()
 
     // Selecting view does NOT show "View: <name>" badge, while filter strip shows active filter chip
     expect(container.querySelector('[data-latm-active-view-badge="true"]')).toBeNull()
     expect(container.querySelector('.latm-hub-filters-strip')?.textContent).toContain('Priority: High')
     expect(container.querySelector('[data-latm-update-view-btn="true"]')).toBeNull()
 
-    // Modify search -> marks modified and reveals Update/Save as new/Reset without losing input focus
-    ;(container.querySelector('[data-latm-open-search="true"]') as HTMLButtonElement).click()
+      // Modify search -> marks modified and reveals Update/Save as new/Reset without losing input focus
+      ; (container.querySelector('[data-latm-open-search="true"]') as HTMLButtonElement).click()
     const searchInput = container.querySelector('.latm-search-input') as HTMLInputElement
     searchInput.value = 'segmented'
     searchInput.dispatchEvent(new Event('input'))
@@ -658,43 +674,43 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(container.querySelector('[data-latm-active-view-badge="true"]')).toBeNull()
     expect(container.querySelector('[data-latm-update-view-btn="true"]')).toBeTruthy()
 
-    // Reset reverts search back to saved view state
-    ;(container.querySelector('[data-latm-reset-view-btn="true"]') as HTMLButtonElement).click()
+      // Reset reverts search back to saved view state
+      ; (container.querySelector('[data-latm-reset-view-btn="true"]') as HTMLButtonElement).click()
     expect(state.filter.search).toBe('')
     expect(container.querySelector('[data-latm-update-view-btn="true"]')).toBeNull()
 
-    // Modify again and click Update view -> persists updated criteria
-    ;(container.querySelector('[data-latm-open-search="true"]') as HTMLButtonElement).click()
+      // Modify again and click Update view -> persists updated criteria
+      ; (container.querySelector('[data-latm-open-search="true"]') as HTMLButtonElement).click()
     const searchInputAfterReset = container.querySelector('.latm-search-input') as HTMLInputElement
     searchInputAfterReset.value = 'segmented'
     searchInputAfterReset.dispatchEvent(new Event('input'))
-    ;(container.querySelector('[data-latm-update-view-btn="true"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-update-view-btn="true"]') as HTMLButtonElement).click()
 
     expect(ctx.store.settings.savedViews[0].filter.search).toBe('segmented')
     expect(container.querySelector('[data-latm-update-view-btn="true"]')).toBeNull()
 
-    // Rename & Delete from Views dialog via row "..." context menu
-    ;(container.querySelector('[data-latm-open-views="true"]') as HTMLButtonElement).click()
+      // Rename & Delete from Views dialog via row "..." context menu
+      ; (container.querySelector('[data-latm-open-views="true"]') as HTMLButtonElement).click()
     const pop = document.querySelector('[data-latm-mount="hub-popover"]')!
-    ;(pop.querySelector('[data-latm-view-row-menu="view-high"]') as HTMLButtonElement).click()
+      ; (pop.querySelector('[data-latm-view-row-menu="view-high"]') as HTMLButtonElement).click()
     const subPop = document.querySelector('[data-latm-mount="hub-subpopover"]')!
-    ;(subPop.querySelector('[data-latm-ctx-rename-view="view-high"]') as HTMLButtonElement).click()
+      ; (subPop.querySelector('[data-latm-ctx-rename-view="view-high"]') as HTMLButtonElement).click()
     const renameInput = pop.querySelector(
       '[data-latm-rename-view-input="view-high"]'
     ) as HTMLInputElement
     renameInput.value = 'Top Priority'
     renameInput.dispatchEvent(new Event('input'))
-    ;(pop.querySelector('[data-latm-confirm-rename-view="view-high"]') as HTMLButtonElement).click()
+      ; (pop.querySelector('[data-latm-confirm-rename-view="view-high"]') as HTMLButtonElement).click()
 
     expect(ctx.store.settings.savedViews[0].name).toBe('Top Priority')
     expect(
       container.querySelector('[data-latm-saved-view="view-high"]')?.textContent
     ).toContain('Top Priority')
 
-    // Delete active view via row "..." context menu
-    ;(pop.querySelector('[data-latm-view-row-menu="view-high"]') as HTMLButtonElement).click()
+      // Delete active view via row "..." context menu
+      ; (pop.querySelector('[data-latm-view-row-menu="view-high"]') as HTMLButtonElement).click()
     const subPop2 = document.querySelector('[data-latm-mount="hub-subpopover"]')!
-    ;(subPop2.querySelector('[data-latm-ctx-delete-view="view-high"]') as HTMLButtonElement).click()
+      ; (subPop2.querySelector('[data-latm-ctx-delete-view="view-high"]') as HTMLButtonElement).click()
     expect(ctx.store.settings.savedViews).toEqual([])
     expect(state.activeViewId).toBeNull()
     expect(container.querySelector('[data-latm-saved-view="view-high"]')).toBeNull()
@@ -735,8 +751,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(container.querySelector('.latm-topbar-search')).toBeNull()
     expect(topActions.querySelector('[data-latm-open-search="true"]')).toBeTruthy()
 
-    // Escape also collapses inflated search
-    ;(topActions.querySelector('[data-latm-open-search="true"]') as HTMLButtonElement).click()
+      // Escape also collapses inflated search
+      ; (topActions.querySelector('[data-latm-open-search="true"]') as HTMLButtonElement).click()
     const input2 = topActions.querySelector('.latm-search-input') as HTMLInputElement
     input2.value = 'todo'
     input2.dispatchEvent(new Event('input'))
@@ -744,10 +760,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(state.filter.search).toBe('')
     expect(container.querySelector('.latm-topbar-search')).toBeNull()
 
-    // Active filter updates badge on topbar Filter icon button
-    ;(topActions.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+      // Active filter updates badge on topbar Filter icon button
+      ; (topActions.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
     const filterPop = document.querySelector('[data-latm-mount="hub-popover"]')!
-    ;(filterPop.querySelector('[data-latm-filter-group="active"]') as HTMLButtonElement).click()
+      ; (filterPop.querySelector('[data-latm-filter-group="active"]') as HTMLButtonElement).click()
     const badge = topActions.querySelector(
       '[data-latm-open-filter="true"] .latm-icon-action-badge'
     ) as HTMLElement
@@ -790,7 +806,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       ],
     })
     renderTasksHub(container, ctx, state)
-    ;(container.querySelector('[data-latm-saved-view="view-one"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-saved-view="view-one"]') as HTMLButtonElement).click()
     expect(state.activeViewId).toBe('view-one')
 
     // Right-click view-one -> opens context menu with Rename and Delete
@@ -801,8 +817,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(ctxMenu.querySelector('[data-latm-ctx-rename-view="view-one"]')).toBeTruthy()
     expect(ctxMenu.querySelector('[data-latm-ctx-delete-view="view-one"]')).toBeTruthy()
 
-    // Rename validation: empty and duplicate rejected
-    ;(ctxMenu.querySelector('[data-latm-ctx-rename-view="view-one"]') as HTMLButtonElement).click()
+      // Rename validation: empty and duplicate rejected
+      ; (ctxMenu.querySelector('[data-latm-ctx-rename-view="view-one"]') as HTMLButtonElement).click()
     const renameInput = ctxMenu.querySelector(
       '[data-latm-ctx-rename-input="view-one"]'
     ) as HTMLInputElement
@@ -840,7 +856,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ) as HTMLButtonElement
     tabOneUpdated.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     const ctxMenu2 = document.querySelector('[data-latm-mount="hub-popover"].latm-view-context-menu')!
-    ;(ctxMenu2.querySelector('[data-latm-ctx-delete-view="view-one"]') as HTMLButtonElement).click()
+      ; (ctxMenu2.querySelector('[data-latm-ctx-delete-view="view-one"]') as HTMLButtonElement).click()
     expect(ctx.store.settings.savedViews.map((v) => v.id)).toEqual(['view-two'])
     expect(state.activeViewId).toBeNull()
     expect(container.querySelector('[data-latm-saved-view="view-one"]')).toBeNull()
@@ -907,8 +923,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(rows).toHaveLength(1)
       expect(rows[0].getAttribute('data-latm-view-row')).toBe('v-10')
 
-      // Select View 10 -> closes dialog, promotes View 10 to last visible tab slot, marks active, and truncates long name only
-      ;(pop.querySelector('[data-latm-select-view="v-10"]') as HTMLButtonElement).click()
+        // Select View 10 -> closes dialog, promotes View 10 to last visible tab slot, marks active, and truncates long name only
+        ; (pop.querySelector('[data-latm-select-view="v-10"]') as HTMLButtonElement).click()
       expect(document.querySelector('[data-latm-mount="hub-popover"]')).toBeNull()
       expect(state.activeViewId).toBe('v-10')
       expect(visibleTabIds()).toEqual(['v-1', 'v-2', 'v-10'])
@@ -923,25 +939,25 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(STYLES).toMatch(/\.latm-saved-view-tab\s*\{[^}]*flex:\s*0 0 auto;/s)
       expect(container.querySelector('[data-latm-views-more="true"]')?.textContent).toBe('7 more...')
 
-      // Re-open "7 more..." -> interact with "..." context menu on View 4 to rename and then delete
-      ;(container.querySelector('[data-latm-views-more="true"]') as HTMLButtonElement).click()
+        // Re-open "7 more..." -> interact with "..." context menu on View 4 to rename and then delete
+        ; (container.querySelector('[data-latm-views-more="true"]') as HTMLButtonElement).click()
       const pop2 = document.querySelector('[data-latm-mount="hub-popover"]')!
-      ;(pop2.querySelector('[data-latm-view-row-menu="v-4"]') as HTMLButtonElement).click()
+        ; (pop2.querySelector('[data-latm-view-row-menu="v-4"]') as HTMLButtonElement).click()
       const subPop = document.querySelector('[data-latm-mount="hub-subpopover"]')!
       expect(subPop).toBeTruthy()
-      ;(subPop.querySelector('[data-latm-ctx-rename-view="v-4"]') as HTMLButtonElement).click()
+        ; (subPop.querySelector('[data-latm-ctx-rename-view="v-4"]') as HTMLButtonElement).click()
 
       const rInput = pop2.querySelector('[data-latm-rename-view-input="v-4"]') as HTMLInputElement
       rInput.value = 'View Four Renamed'
       rInput.dispatchEvent(new Event('input'))
-      ;(pop2.querySelector('[data-latm-confirm-rename-view="v-4"]') as HTMLButtonElement).click()
+        ; (pop2.querySelector('[data-latm-confirm-rename-view="v-4"]') as HTMLButtonElement).click()
       expect(ctx.store.settings.savedViews.find((v) => v.id === 'v-4')?.name).toBe(
         'View Four Renamed'
       )
 
-      ;(pop2.querySelector('[data-latm-view-row-menu="v-4"]') as HTMLButtonElement).click()
+        ; (pop2.querySelector('[data-latm-view-row-menu="v-4"]') as HTMLButtonElement).click()
       const subPop2 = document.querySelector('[data-latm-mount="hub-subpopover"]')!
-      ;(subPop2.querySelector('[data-latm-ctx-duplicate-view="v-4"]') as HTMLButtonElement).click()
+        ; (subPop2.querySelector('[data-latm-ctx-duplicate-view="v-4"]') as HTMLButtonElement).click()
       const duplicatedV4 = ctx.store.settings.savedViews.find(
         (v) => v.name === 'View Four Renamed (1)'
       )
@@ -950,9 +966,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(pop2.querySelector(`[data-latm-view-row="${duplicatedV4!.id}"]`)).toBeTruthy()
       expect(container.querySelector('[data-latm-views-more="true"]')?.textContent).toBe('8 more...')
 
-      ;(pop2.querySelector('[data-latm-view-row-menu="v-4"]') as HTMLButtonElement).click()
+        ; (pop2.querySelector('[data-latm-view-row-menu="v-4"]') as HTMLButtonElement).click()
       const subPop3 = document.querySelector('[data-latm-mount="hub-subpopover"]')!
-      ;(subPop3.querySelector('[data-latm-ctx-delete-view="v-4"]') as HTMLButtonElement).click()
+        ; (subPop3.querySelector('[data-latm-ctx-delete-view="v-4"]') as HTMLButtonElement).click()
       expect(ctx.store.settings.savedViews.some((v) => v.id === 'v-4')).toBe(false)
       expect(container.querySelector('[data-latm-views-more="true"]')?.textContent).toBe('7 more...')
     } finally {
@@ -1009,8 +1025,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       ).toEqual(['sdfadsf', 'COW', 'COW (1)', 'COW (2)'])
       expect(container.querySelector('[data-latm-views-more="true"]')?.textContent).toBe('2 more...')
 
-      // Switching active tab to COW must still show 4 untruncated views + "2 more..."
-      ;(container.querySelector('[data-latm-saved-view="sv-2"]') as HTMLButtonElement).click()
+        // Switching active tab to COW must still show 4 untruncated views + "2 more..."
+        ; (container.querySelector('[data-latm-saved-view="sv-2"]') as HTMLButtonElement).click()
       expect(state.activeViewId).toBe('sv-2')
       expect(
         Array.from(container.querySelectorAll('.latm-saved-view-label')).map((el) => el.textContent)
@@ -1082,10 +1098,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     activePlainTab.click()
     expect(document.querySelector('[data-latm-mount="hub-popover"]')).toBeNull()
 
-    // Left-click active view -> Duplicate creates "Clean View (1)" and activates it
-    ;(container.querySelector('[data-latm-saved-view="view-plain"]') as HTMLButtonElement).click()
+      // Left-click active view -> Duplicate creates "Clean View (1)" and activates it
+      ; (container.querySelector('[data-latm-saved-view="view-plain"]') as HTMLButtonElement).click()
     const dupMenu = document.querySelector('[data-latm-mount="hub-popover"].latm-view-context-menu')!
-    ;(dupMenu.querySelector('[data-latm-ctx-duplicate-view="view-plain"]') as HTMLButtonElement).click()
+      ; (dupMenu.querySelector('[data-latm-ctx-duplicate-view="view-plain"]') as HTMLButtonElement).click()
     expect(document.querySelector('[data-latm-mount="hub-popover"]')).toBeNull()
     const dupTaskView = ctx.store.settings.savedViews.find((v) => v.name === 'Clean View (1)')
     expect(dupTaskView).toBeTruthy()
@@ -1096,8 +1112,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         ?.classList.contains('latm-preset-tab-active')
     ).toBe(true)
 
-    // 3. Selecting view with active sort shows filter/sort strip WITHOUT "View: Sorted View" badge
-    ;(container.querySelector('[data-latm-saved-view="view-sorted"]') as HTMLButtonElement).click()
+      // 3. Selecting view with active sort shows filter/sort strip WITHOUT "View: Sorted View" badge
+      ; (container.querySelector('[data-latm-saved-view="view-sorted"]') as HTMLButtonElement).click()
     const strip2 = container.querySelector('.latm-hub-filters-strip') as HTMLElement
     expect(strip2.style.display).toBe('flex')
     expect(strip2.textContent).toContain('Sort: Priority ↑')
@@ -1111,19 +1127,19 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const projectsTab = container.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement
     projectsTab.click()
 
-    // Filter projects by Status Group = closed on All preset, and sort by Name desc
-    ;(container.querySelector('[data-latm-project-preset="all"]') as HTMLButtonElement).click()
-    ;(container.querySelector('[data-latm-proj-view="grid"]') as HTMLButtonElement).click()
+      // Filter projects by Status Group = closed on All preset, and sort by Name desc
+      ; (container.querySelector('[data-latm-project-preset="all"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-proj-view="grid"]') as HTMLButtonElement).click()
 
-    ;(container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
     const dispPop = document.querySelector('[data-latm-mount="hub-popover"]')!
-    ;(dispPop.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
-    ;(dispPop.querySelector('[data-latm-sort-dir="desc"]') as HTMLButtonElement).click()
+      ; (dispPop.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
+      ; (dispPop.querySelector('[data-latm-sort-dir="desc"]') as HTMLButtonElement).click()
     closeActiveHubPopover()
 
-    ;(container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
     const filterPop = document.querySelector('[data-latm-mount="hub-popover"]')!
-    ;(filterPop.querySelector('[data-latm-filter-group="active"]') as HTMLButtonElement).click()
+      ; (filterPop.querySelector('[data-latm-filter-group="active"]') as HTMLButtonElement).click()
     closeActiveHubPopover()
 
     // Save project view
@@ -1134,7 +1150,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const nameInput = savePop.querySelector('[data-latm-view-name-input="true"]') as HTMLInputElement
     nameInput.value = 'Active Reverse Grid'
     nameInput.dispatchEvent(new Event('input'))
-    ;(savePop.querySelector('[data-latm-confirm-save-view="true"]') as HTMLButtonElement).click()
+      ; (savePop.querySelector('[data-latm-confirm-save-view="true"]') as HTMLButtonElement).click()
 
     expect(ctx.store.settings.projectSavedViews).toHaveLength(1)
     const saved = ctx.store.settings.projectSavedViews[0]
@@ -1153,50 +1169,50 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       Array.from(container.querySelectorAll('.latm-proj-card-title')).map((el) => el.textContent)
     ).toEqual(['Upcoming Initiative', 'Linear Redesign'])
 
-    // Switching to built-in project tab clears activeProjectViewId and filters
-    ;(container.querySelector('[data-latm-project-preset="backlog"]') as HTMLButtonElement).click()
+      // Switching to built-in project tab clears activeProjectViewId and filters
+      ; (container.querySelector('[data-latm-project-preset="backlog"]') as HTMLButtonElement).click()
     expect(state.activeProjectViewId).toBeNull()
     expect(
       Array.from(container.querySelectorAll('.latm-proj-card-title')).map((el) => el.textContent)
     ).toEqual(['Someday Idea'])
 
-    // Clicking saved project view restores Grid + filters + sort
-    ;(container.querySelector(`[data-latm-saved-view="${saved.id}"]`) as HTMLButtonElement).click()
+      // Clicking saved project view restores Grid + filters + sort
+      ; (container.querySelector(`[data-latm-saved-view="${saved.id}"]`) as HTMLButtonElement).click()
     expect(state.activeProjectViewId).toBe(saved.id)
     expect(state.projectViewMode).toBe('grid')
     expect(
       Array.from(container.querySelectorAll('.latm-proj-card-title')).map((el) => el.textContent)
     ).toEqual(['Upcoming Initiative', 'Linear Redesign'])
 
-    // Switching layout to List marks view dirty -> Reset restores Grid
-    ;(container.querySelector('[data-latm-proj-view="list"]') as HTMLButtonElement).click()
+      // Switching layout to List marks view dirty -> Reset restores Grid
+      ; (container.querySelector('[data-latm-proj-view="list"]') as HTMLButtonElement).click()
     expect(container.querySelector('[data-latm-update-view-btn="true"]')).toBeTruthy()
-    ;(container.querySelector('[data-latm-reset-view-btn="true"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-reset-view-btn="true"]') as HTMLButtonElement).click()
     expect(state.projectViewMode).toBe('grid')
     expect(container.querySelector('[data-latm-update-view-btn="true"]')).toBeNull()
 
-    // Left-clicking already-active project view opens rename/delete context menu
-    ;(container.querySelector(`[data-latm-saved-view="${saved.id}"]`) as HTMLButtonElement).click()
+      // Left-clicking already-active project view opens rename/delete context menu
+      ; (container.querySelector(`[data-latm-saved-view="${saved.id}"]`) as HTMLButtonElement).click()
     const ctxMenu = document.querySelector('[data-latm-mount="hub-popover"].latm-view-context-menu')!
     expect(ctxMenu).toBeTruthy()
-    ;(ctxMenu.querySelector(`[data-latm-ctx-rename-view="${saved.id}"]`) as HTMLButtonElement).click()
+      ; (ctxMenu.querySelector(`[data-latm-ctx-rename-view="${saved.id}"]`) as HTMLButtonElement).click()
     const rInput = ctxMenu.querySelector(
       `[data-latm-ctx-rename-input="${saved.id}"]`
     ) as HTMLInputElement
     rInput.value = 'Renamed Project View'
     rInput.dispatchEvent(new Event('input'))
-    ;(ctxMenu.querySelector(`[data-latm-ctx-confirm-rename="${saved.id}"]`) as HTMLButtonElement).click()
+      ; (ctxMenu.querySelector(`[data-latm-ctx-confirm-rename="${saved.id}"]`) as HTMLButtonElement).click()
 
     expect(ctx.store.settings.projectSavedViews[0].name).toBe('Renamed Project View')
     expect(
       container.querySelector(`[data-latm-saved-view="${saved.id}"]`)?.textContent
     ).toContain('Renamed Project View')
 
-    // Left-clicking active project view -> Duplicate creates "Renamed Project View (1)" and activates it
-    ;(container.querySelector(`[data-latm-saved-view="${saved.id}"]`) as HTMLButtonElement).click()
+      // Left-clicking active project view -> Duplicate creates "Renamed Project View (1)" and activates it
+      ; (container.querySelector(`[data-latm-saved-view="${saved.id}"]`) as HTMLButtonElement).click()
     const ctxMenuDup = document.querySelector('[data-latm-mount="hub-popover"].latm-view-context-menu')!
     expect(ctxMenuDup.querySelector(`[data-latm-ctx-duplicate-view="${saved.id}"]`)).toBeTruthy()
-    ;(ctxMenuDup.querySelector(`[data-latm-ctx-duplicate-view="${saved.id}"]`) as HTMLButtonElement).click()
+      ; (ctxMenuDup.querySelector(`[data-latm-ctx-duplicate-view="${saved.id}"]`) as HTMLButtonElement).click()
     const dupProjView = ctx.store.settings.projectSavedViews.find(
       (v) => v.name === 'Renamed Project View (1)'
     )
@@ -1204,23 +1220,28 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(state.activeProjectViewId).toBe(dupProjView!.id)
     expect(dupProjView!.viewMode).toBe('grid')
 
-    // Right-clicking non-active original view tab -> Delete removes original view while keeping duplicate active
-    ;(container.querySelector(`[data-latm-saved-view="${saved.id}"]`) as HTMLButtonElement).dispatchEvent(
-      new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
-    )
+      // Right-clicking non-active original view tab -> Delete removes original view while keeping duplicate active
+      ; (container.querySelector(`[data-latm-saved-view="${saved.id}"]`) as HTMLButtonElement).dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      )
     const ctxMenu2 = document.querySelector('[data-latm-mount="hub-popover"].latm-view-context-menu')!
-    ;(ctxMenu2.querySelector(`[data-latm-ctx-delete-view="${saved.id}"]`) as HTMLButtonElement).click()
+      ; (ctxMenu2.querySelector(`[data-latm-ctx-delete-view="${saved.id}"]`) as HTMLButtonElement).click()
     expect(ctx.store.settings.projectSavedViews.map((v) => v.id)).toEqual([dupProjView!.id])
     expect(state.activeProjectViewId).toBe(dupProjView!.id)
   })
 
-  it('opens the task from any non-interactive row area while preserving interactable properties, checkbox, and [[Page]] link clicks', () => {
+  it('edits task title inline when clicking anywhere in the title area, opens via hover Open button, and preserves [[Page]] links and property clicks', async () => {
     const richTask = makeTask(5, 'Review [[Architecture Doc]] before launch', {
       status: 'TODO',
     })
     const tasks = [...ctx.store.getAllTasks(), richTask]
     ctx.store.getAllTasks = () => tasks
     ctx.store.tasksByLower.set(richTask.lowerName, richTask)
+    const renameSpy = vi.fn().mockResolvedValue({
+      renamed: true,
+      newPageName: 'Tasks/(T-5) Ship updated architecture',
+    })
+    ctx.mutations.renameEntity = renameSpy
 
     renderTasksHub(container, ctx, state)
 
@@ -1228,103 +1249,131 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       el.textContent?.includes('T-5')
     ) as HTMLElement
     expect(targetRow).toBeTruthy()
-    expect(targetRow.querySelector('.latm-task-row-link')).toBeNull()
 
-    const ticketEl = targetRow.querySelector('.latm-task-row-ticket') as HTMLElement
-    const titleEl = targetRow.querySelector('.latm-task-row-title') as HTMLElement
-    const rightCluster = targetRow.querySelector('.latm-task-row-right') as HTMLElement
+    const titleArea = targetRow.querySelector('[data-latm-row-title-area="T-5"]') as HTMLElement
+    const openBtn = targetRow.querySelector('[data-latm-row-open="T-5"]') as HTMLButtonElement
     const pageLink = targetRow.querySelector('.latm-title-page-link') as HTMLElement
     const checkbox = targetRow.querySelector('[data-latm-row-select="T-5"]') as HTMLInputElement
     const statusBtn = targetRow.querySelector('.latm-pill-status-btn') as HTMLButtonElement
-    const prioBtn = targetRow.querySelector('.latm-row-icon-btn') as HTMLButtonElement
-    expect(ticketEl.textContent).toBe('T-5')
+    expect(titleArea).toBeTruthy()
+    expect(openBtn).toBeTruthy()
+    expect(openBtn.textContent).toBe('Open')
     expect(pageLink.textContent).toBe('Architecture Doc')
 
-    // 1. Clicking Task ID opens the task
-    ticketEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(1)
-    expect(openPageSpy).toHaveBeenLastCalledWith(richTask.originalName, false)
-
-    // 2. Clicking plain text inside the title opens the task
-    titleEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(2)
-    expect(openPageSpy).toHaveBeenLastCalledWith(richTask.originalName, false)
-
-    // 3. Clicking trailing empty row area or right cluster opens the task (and Shift+Click opens in right sidebar)
-    targetRow.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(3)
-    expect(openPageSpy).toHaveBeenLastCalledWith(richTask.originalName, true)
-
-    rightCluster.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(4)
-    expect(openPageSpy).toHaveBeenLastCalledWith(richTask.originalName, false)
-
-    // 4. Clicking [[Page]] inside the task title opens that page instead of the task
+    // 1. Clicking [[Page]] inside the task title opens that page without entering edit mode
     pageLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(5)
+    expect(openPageSpy).toHaveBeenCalledTimes(1)
     expect(openPageSpy).toHaveBeenLastCalledWith('Architecture Doc', false)
+    expect(targetRow.querySelector('[data-latm-row-title-input="T-5"]')).toBeNull()
 
     pageLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(6)
+    expect(openPageSpy).toHaveBeenCalledTimes(2)
     expect(openPageSpy).toHaveBeenLastCalledWith('Architecture Doc', true)
 
-    // 5. Clicking interactable property buttons or checkbox does NOT open the task
+    // 2. Clicking the hover "Open" button opens the task detail page (and Shift+Click opens right sidebar)
+    openBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(openPageSpy).toHaveBeenCalledTimes(3)
+    expect(openPageSpy).toHaveBeenLastCalledWith(richTask.originalName, false)
+
+    openBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+    expect(openPageSpy).toHaveBeenCalledTimes(4)
+    expect(openPageSpy).toHaveBeenLastCalledWith(richTask.originalName, true)
+    expect(targetRow.querySelector('[data-latm-row-title-input="T-5"]')).toBeNull()
+
+    // 3. Clicking interactable properties or checkbox does not open task or enter inline edit mode
     statusBtn.click()
-    prioBtn.click()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     checkbox.click()
-    expect(openPageSpy).toHaveBeenCalledTimes(6)
-    // Clear checkbox selection so it doesn't affect other assertions
+    expect(openPageSpy).toHaveBeenCalledTimes(4)
+    expect(targetRow.querySelector('[data-latm-row-title-input="T-5"]')).toBeNull()
     checkbox.click()
+
+    // 4. Clicking trailing empty area of the title area opens inline input; Escape cancels
+    titleArea.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    const input1 = targetRow.querySelector('[data-latm-row-title-input="T-5"]') as HTMLInputElement
+    expect(input1).toBeTruthy()
+    expect(input1.value).toBe('Review [[Architecture Doc]] before launch')
+    expect(targetRow.classList.contains('latm-row-editing')).toBe(true)
+
+    input1.value = 'Canceled edit'
+    input1.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(renameSpy).not.toHaveBeenCalled()
+    expect(targetRow.querySelector('[data-latm-row-title-input="T-5"]')).toBeNull()
+    expect(targetRow.classList.contains('latm-row-editing')).toBe(false)
+
+    // 5. Clicking the title text opens inline input; Enter commits rename
+    const titleSpan = targetRow.querySelector('.latm-task-row-title') as HTMLElement
+    titleSpan.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    const input2 = targetRow.querySelector('[data-latm-row-title-input="T-5"]') as HTMLInputElement
+    expect(input2).toBeTruthy()
+    input2.value = 'Ship updated architecture'
+    input2.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(renameSpy).toHaveBeenCalledWith(richTask.originalName, 'Ship updated architecture')
+    expect(targetRow.querySelector('.latm-task-row-title')?.textContent).toBe('Ship updated architecture')
   })
 
-  it('opens the project from any non-interactive project row area while preserving interactable properties and [[Page]] links', () => {
+  it('edits project title inline when clicking anywhere in the title area on the Projects tab and opens via hover Open button', async () => {
     const richProj = makeProject(5, 'Ship [[API v2]] Platform', { status: 'In Progress' })
     const projs = [...ctx.store.getAllProjects(), richProj]
     ctx.store.getAllProjects = () => projs
     ctx.store.projectsByLower.set(richProj.lowerName, richProj)
+    const renameSpy = vi.fn().mockResolvedValue({
+      renamed: true,
+      newPageName: 'Projects/(P-5) Ship API v3 Platform',
+    })
+    ctx.mutations.renameEntity = renameSpy
 
     renderTasksHub(container, ctx, state)
-    ;(container.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement).click()
 
     const projRow = Array.from(container.querySelectorAll('.latm-proj-row')).find((el) =>
       el.textContent?.includes('P-5')
     ) as HTMLElement
     expect(projRow).toBeTruthy()
-    expect(projRow.querySelector('.latm-proj-title-btn')).toBeNull()
 
-    const ticketEl = projRow.querySelector('.latm-task-row-ticket') as HTMLElement
-    const titleEl = projRow.querySelector('.latm-proj-title') as HTMLElement
-    const progCol = projRow.querySelector('.latm-proj-col-prog') as HTMLElement
+    const titleArea = projRow.querySelector('[data-latm-row-title-area="P-5"]') as HTMLElement
+    const openBtn = projRow.querySelector('[data-latm-row-open="P-5"]') as HTMLButtonElement
     const pageLink = projRow.querySelector('.latm-title-page-link') as HTMLElement
     const statusPill = projRow.querySelector('.latm-proj-status-pill') as HTMLButtonElement
-    const prioBtn = projRow.querySelector('.latm-proj-col-prio button') as HTMLButtonElement
+    expect(titleArea).toBeTruthy()
+    expect(openBtn).toBeTruthy()
+    expect(openBtn.textContent).toBe('Open')
 
-    // 1. Clicking ticket ID, title, progress column, or empty row opens the project
-    ticketEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    // 1. Clicking [[Page]] inside project title opens that page instead of editing
+    pageLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     expect(openPageSpy).toHaveBeenCalledTimes(1)
-    expect(openPageSpy).toHaveBeenLastCalledWith(richProj.originalName, false)
+    expect(openPageSpy).toHaveBeenLastCalledWith('API v2', false)
+    expect(projRow.querySelector('[data-latm-row-title-input="P-5"]')).toBeNull()
 
-    titleEl.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    // 2. Clicking Open button opens the project detail page (and Shift+Click opens right sidebar)
+    openBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     expect(openPageSpy).toHaveBeenCalledTimes(2)
     expect(openPageSpy).toHaveBeenLastCalledWith(richProj.originalName, false)
 
-    progCol.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+    openBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
     expect(openPageSpy).toHaveBeenCalledTimes(3)
     expect(openPageSpy).toHaveBeenLastCalledWith(richProj.originalName, true)
 
-    projRow.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(4)
-    expect(openPageSpy).toHaveBeenLastCalledWith(richProj.originalName, false)
-
-    // 2. Clicking [[Page]] inside project title opens that page instead
-    pageLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(5)
-    expect(openPageSpy).toHaveBeenLastCalledWith('API v2', false)
-
-    // 3. Clicking interactable property buttons does NOT open the project
+    // 3. Clicking interactable property buttons does not open project or enter edit mode
     statusPill.click()
-    prioBtn.click()
-    expect(openPageSpy).toHaveBeenCalledTimes(5)
+    expect(openPageSpy).toHaveBeenCalledTimes(3)
+    expect(projRow.querySelector('[data-latm-row-title-input="P-5"]')).toBeNull()
+
+    // 4. Clicking trailing empty area of project title cell enters inline edit; blur commits rename
+    titleArea.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    const input = projRow.querySelector('[data-latm-row-title-input="P-5"]') as HTMLInputElement
+    expect(input).toBeTruthy()
+    expect(input.value).toBe('Ship [[API v2]] Platform')
+    input.value = 'Ship API v3 Platform'
+    input.dispatchEvent(new FocusEvent('blur'))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(renameSpy).toHaveBeenCalledWith(richProj.originalName, 'Ship API v3 Platform')
+    expect(projRow.querySelector('.latm-proj-title')?.textContent).toBe('Ship API v3 Platform')
   })
 
   it('navigates to assigned project on click and opens project picker from the edit icon while keeping unassigned + Project picker', () => {
@@ -1479,8 +1528,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     const childPad = parseInt(childRow.style.paddingLeft, 10)
     const grandchildPad = parseInt(grandchildRow.style.paddingLeft, 10)
-    expect(childPad).toBe(44)
-    expect(grandchildPad).toBe(72)
+    expect(childPad).toBe(41)
+    expect(grandchildPad).toBe(66)
     expect(grandchildPad).toBeGreaterThan(childPad)
     expect(childRow.classList.contains('latm-task-row-subtask')).toBe(true)
     expect(grandchildRow.classList.contains('latm-task-row-subtask')).toBe(true)
@@ -1488,6 +1537,132 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(childRow.querySelector('[data-latm-drag-handle="T-11"]')).toBeTruthy()
     expect(childRow.querySelector('[data-latm-subtask-toggle="T-11"]')).toBeTruthy()
     expect(grandchildRow.querySelector('[data-latm-subtask-toggle="T-12"]')).toBeTruthy()
+  })
+
+  it('preserves hierarchy across status tabs: mismatched parents and children both show, Closed rows de-emphasized', () => {
+    const parent = makeTask(20, 'Finished parent', { status: 'Complete' })
+    const child = makeTask(21, 'Active child', {
+      status: 'In Progress',
+      parentTask: parent.originalName,
+    })
+    const doneSibling = makeTask(22, 'Done sibling', {
+      status: 'Complete',
+      parentTask: parent.originalName,
+    })
+    const backlogGrandchild = makeTask(23, 'Backlog grandchild', {
+      status: 'Backlog',
+      parentTask: child.originalName,
+    })
+    for (const item of [parent, child, doneSibling, backlogGrandchild]) {
+      ctx.store.getAllTasks().push(item)
+      ctx.store.tasksByLower.set(item.lowerName, item)
+    }
+    state.expandedSubtasks.add(child.lowerName)
+
+    renderTasksHub(container, ctx, state)
+
+    const rowFor = (ticket: string) =>
+      container.querySelector(`.latm-task-row[data-latm-task-ticket="${ticket}"]`) as HTMLElement | null
+    const parentRow = rowFor('T-20')!
+    const childRow = rowFor('T-21')!
+    const grandchildRow = rowFor('T-23')!
+    expect(parentRow).toBeTruthy()
+    expect(childRow).toBeTruthy()
+    // Backlog descendant of an Active match is shown on the Active tab
+    expect(grandchildRow).toBeTruthy()
+    // Closed sub-tasks are hidden by default
+    expect(rowFor('T-22')).toBeNull()
+
+    // Mismatched parent is a normal, interactive row; only its Closed status de-emphasizes it
+    expect(parentRow.classList.contains('latm-task-row-context')).toBe(false)
+    expect(parentRow.classList.contains('latm-task-row-closed')).toBe(true)
+    expect(childRow.classList.contains('latm-task-row-closed')).toBe(false)
+    expect(parentRow.querySelector('[data-latm-drag-handle="T-20"]')).toBeTruthy()
+    const parentToggle = parentRow.querySelector('[data-latm-subtask-toggle="T-20"]') as HTMLButtonElement
+    expect(parentToggle.getAttribute('aria-expanded')).toBe('true')
+
+    // Hierarchy and order are preserved
+    const rows = Array.from(container.querySelectorAll('.latm-task-row')) as HTMLElement[]
+    expect(rows.indexOf(childRow)).toBe(rows.indexOf(parentRow) + 1)
+    expect(rows.indexOf(grandchildRow)).toBe(rows.indexOf(childRow) + 1)
+    expect(childRow.getAttribute('data-latm-subtask-depth')).toBe('1')
+    expect(grandchildRow.getAttribute('data-latm-subtask-depth')).toBe('2')
+
+    // Parent is grouped with its matching child; count reflects direct matches only
+    const group = parentRow.closest('.latm-group') as HTMLElement
+    expect(group.querySelector('.latm-group-label')?.textContent).toBe('In Progress')
+    expect(group.querySelector('.latm-group-count')?.textContent).toBe('2')
+    expect(
+      Array.from(container.querySelectorAll('.latm-group-label')).map((el) => el.textContent)
+    ).not.toContain('Complete')
+
+      // Backlog tab shows the same family via the Backlog grandchild
+      ; (container.querySelector('[data-latm-preset="backlog"]') as HTMLButtonElement).click()
+    expect(rowFor('T-20')).toBeTruthy()
+    expect(rowFor('T-21')).toBeTruthy()
+    expect(rowFor('T-23')).toBeTruthy()
+    expect(rowFor('T-22')).toBeNull()
+
+    // Closed tab always shows Closed sub-tasks (the parent matches here, so it follows the user's expand toggle)
+    state.expandedSubtasks.add(parent.lowerName)
+      ; (container.querySelector('[data-latm-preset="closed"]') as HTMLButtonElement).click()
+    expect(rowFor('T-20')).toBeTruthy()
+    expect(rowFor('T-22')).toBeTruthy()
+  })
+
+  it('toggles and persists "Show Closed sub-tasks" from Display options', () => {
+    const parent = makeTask(30, 'Open parent', { status: 'In Progress' })
+    const closedChild = makeTask(31, 'Closed child', {
+      status: 'Complete',
+      parentTask: parent.originalName,
+    })
+    for (const item of [parent, closedChild]) {
+      ctx.store.getAllTasks().push(item)
+      ctx.store.tasksByLower.set(item.lowerName, item)
+    }
+    state.expandedSubtasks.add(parent.lowerName)
+    renderTasksHub(container, ctx, state)
+
+    const closedRow = () => container.querySelector('.latm-task-row[data-latm-task-ticket="T-31"]')
+    expect(closedRow()).toBeNull()
+
+      ; (container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
+    const toggle = document.body.querySelector(
+      '[data-latm-show-closed-subtasks="true"]'
+    ) as HTMLInputElement
+    expect(toggle).toBeTruthy()
+    expect(toggle.checked).toBe(false)
+    toggle.checked = true
+    toggle.dispatchEvent(new Event('change'))
+
+    expect(state.showClosedSubtasks).toBe(true)
+    expect(closedRow()).toBeTruthy()
+    expect(closedRow()!.classList.contains('latm-task-row-closed')).toBe(true)
+  })
+
+  it('keeps an ancestor failing explicit filters as a read-only context row', () => {
+    const parent = makeTask(40, 'Unrelated parent', { status: 'In Progress' })
+    const child = makeTask(41, 'Needle child', {
+      status: 'In Progress',
+      parentTask: parent.originalName,
+    })
+    for (const item of [parent, child]) {
+      ctx.store.getAllTasks().push(item)
+      ctx.store.tasksByLower.set(item.lowerName, item)
+    }
+    state.filter.search = 'needle'
+    renderTasksHub(container, ctx, state)
+
+    const parentRow = container.querySelector('.latm-task-row[data-latm-task-ticket="T-40"]') as HTMLElement
+    const childRow = container.querySelector('.latm-task-row[data-latm-task-ticket="T-41"]') as HTMLElement
+    expect(parentRow.classList.contains('latm-task-row-context')).toBe(true)
+    expect(parentRow.querySelector('[data-latm-drag-handle="T-40"]')).toBeNull()
+    expect((parentRow.querySelector('[data-latm-row-select="T-40"]') as HTMLInputElement).disabled).toBe(true)
+    expect(container.querySelector('[data-latm-add-subtask-for="T-40"]')).toBeNull()
+      ; (parentRow.querySelector('.latm-row-title-area') as HTMLElement).click()
+    expect(parentRow.querySelector('.latm-row-title-input')).toBeNull()
+    expect(childRow.getAttribute('data-latm-subtask-depth')).toBe('1')
+    expect(childRow.querySelector('[data-latm-drag-handle="T-41"]')).toBeTruthy()
   })
 
   it('omits Custom (Manual) from sort list, reflects active sort in Display Options, and reverts to manual on cancel', () => {
@@ -1538,25 +1713,25 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       sortDir: 'desc',
     })
 
-    // 1) Re-clicking the active sort option cancels and reverts to default
-    ;(document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
+      // 1) Re-clicking the active sort option cancels and reverts to default
+      ; (document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
     expect(state.filter.sortBy).toBe('custom')
     expect(ctx.store.settings.viewSorts['preset:active']).toBeUndefined()
     expect(document.body.querySelectorAll('.latm-sort-item-active')).toHaveLength(0)
     expect(getDisplayBtn().classList.contains('latm-hub-icon-action-active')).toBe(false)
     expect(getDisplayDot().style.display).toBe('none')
 
-    // 2) Selecting ID sort and clicking "Remove sort" reverts to default
-    ;(document.body.querySelector('[data-latm-sort-opt="id"]') as HTMLButtonElement).click()
+      // 2) Selecting ID sort and clicking "Remove sort" reverts to default
+      ; (document.body.querySelector('[data-latm-sort-opt="id"]') as HTMLButtonElement).click()
     expect(state.filter.sortBy).toBe('id')
     expect(getDisplayBtn().classList.contains('latm-hub-icon-action-active')).toBe(true)
-    ;(document.body.querySelector('[data-latm-remove-sort-btn="true"]') as HTMLButtonElement).click()
+      ; (document.body.querySelector('[data-latm-remove-sort-btn="true"]') as HTMLButtonElement).click()
     expect(state.filter.sortBy).toBe('custom')
     expect(ctx.store.settings.viewSorts['preset:active']).toBeUndefined()
     expect(getDisplayBtn().classList.contains('latm-hub-icon-action-active')).toBe(false)
 
-    // 3) Selecting ID sort and clicking Sort chip remove button reverts to default
-    ;(document.body.querySelector('[data-latm-sort-opt="id"]') as HTMLButtonElement).click()
+      // 3) Selecting ID sort and clicking Sort chip remove button reverts to default
+      ; (document.body.querySelector('[data-latm-sort-opt="id"]') as HTMLButtonElement).click()
     getDisplayBtn().click() // close popover
     const sortChipRm = container.querySelector(
       '.latm-filter-chip button[aria-label*="Sort:"]'
@@ -1569,7 +1744,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     // 4) Selecting ID sort and clicking "Clear" in chips strip also clears the sort
     getDisplayBtn().click()
-    ;(document.body.querySelector('[data-latm-sort-opt="id"]') as HTMLButtonElement).click()
+      ; (document.body.querySelector('[data-latm-sort-opt="id"]') as HTMLButtonElement).click()
     getDisplayBtn().click() // close popover
     const clearBtn = container.querySelector('.latm-clear-filters-btn') as HTMLButtonElement
     expect(clearBtn).toBeTruthy()
@@ -1604,11 +1779,11 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(document.body.querySelector('[data-latm-sort-opt="custom"]')).toBeNull()
     expect(document.body.querySelectorAll('.latm-sort-item-active')).toHaveLength(0)
 
-    ;(document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
+      ; (document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
     expect(sortBtn.textContent).toBe('Sort: Name ↑')
     expect(sortBtn.classList.contains('latm-toggle-pill-active')).toBe(true)
 
-    ;(document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
+      ; (document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
     expect(sortBtn.textContent).toBe('Sort')
     expect(sortBtn.classList.contains('latm-toggle-pill-active')).toBe(false)
 
@@ -1643,8 +1818,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(modal).toBeTruthy()
     expect(modal.textContent).toContain('Would you like to remove sorting?')
 
-    // Clicking "Don't remove" preserves sort
-    ;(modal.querySelector('[data-latm-remove-sort-cancel="true"]') as HTMLButtonElement).click()
+      // Clicking "Don't remove" preserves sort
+      ; (modal.querySelector('[data-latm-remove-sort-cancel="true"]') as HTMLButtonElement).click()
     expect(state.filter.sortBy).toBe('id')
     expect(document.body.querySelector('[data-latm-modal="remove-sort"]')).toBeNull()
 
@@ -1786,9 +1961,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       'T-3',
     ])
 
-    // Select T-1 and T-2, then drag T-1 handle past T-3
-    ;(container.querySelector('[data-latm-row-select="T-1"]') as HTMLInputElement).click()
-    ;(container.querySelector('[data-latm-row-select="T-2"]') as HTMLInputElement).click()
+      // Select T-1 and T-2, then drag T-1 handle past T-3
+      ; (container.querySelector('[data-latm-row-select="T-1"]') as HTMLInputElement).click()
+      ; (container.querySelector('[data-latm-row-select="T-2"]') as HTMLInputElement).click()
 
     const groupEl = container.querySelector('[data-latm-group-key="all"]') as HTMLElement
     mockRect(groupEl, 0, 160)
@@ -1833,8 +2008,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     renderTasksHub(container, ctx, state)
 
     const rows = Array.from(container.querySelectorAll('.latm-task-row')) as HTMLElement[]
-    ;(container.querySelector('[data-latm-row-select="T-1"]') as HTMLInputElement).click()
-    ;(container.querySelector('[data-latm-row-select="T-4"]') as HTMLInputElement).click()
+      ; (container.querySelector('[data-latm-row-select="T-1"]') as HTMLInputElement).click()
+      ; (container.querySelector('[data-latm-row-select="T-4"]') as HTMLInputElement).click()
 
     const groupEl = container.querySelector('[data-latm-group-key="all"]') as HTMLElement
     mockRect(groupEl, 0, 160)
@@ -1993,6 +2168,157 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(container.querySelector('[data-latm-bulk-bar="true"]')).toBeNull()
   })
 
+  it('expands and collapses subtasks via the caret while checkbox multi-select is active', () => {
+    state.filter.groupBy = 'none'
+    const parent = makeTask(50, 'Caret parent', { status: 'TODO' })
+    const child = makeTask(51, 'Caret child', { status: 'TODO', parentTask: parent.originalName })
+    for (const item of [parent, child]) {
+      ctx.store.getAllTasks().push(item)
+      ctx.store.tasksByLower.set(item.lowerName, item)
+    }
+    renderTasksHub(container, ctx, state)
+
+    ; (container.querySelector('[data-latm-row-select="T-1"]') as HTMLInputElement).click()
+    expect(container.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain('1 selected')
+    expect(container.querySelector('[data-latm-row-select="T-51"]')).toBeNull()
+
+    ; (container.querySelector('[data-latm-subtask-toggle="T-50"]') as HTMLButtonElement).click()
+    expect(state.expandedSubtasks.has(parent.lowerName)).toBe(true)
+    expect(container.querySelector('[data-latm-row-select="T-51"]')).toBeTruthy()
+    // Caret click must not add its row to the selection.
+    expect(container.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain('1 selected')
+
+    ; (container.querySelector('[data-latm-subtask-toggle="T-50"]') as HTMLButtonElement).click()
+    expect(state.expandedSubtasks.has(parent.lowerName)).toBe(false)
+    expect(container.querySelector('[data-latm-row-select="T-51"]')).toBeNull()
+    expect(container.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain('1 selected')
+  })
+
+  it.each(['list', 'table', 'grid'] as const)(
+    'supports project checkbox multi-select, Shift+Click range, Escape clear, and Bulk Action Bar in %s layout',
+    (layout) => {
+      state.activePane = 'projects'
+      state.projectPreset = 'all'
+      state.projectViewMode = layout
+      renderTasksHub(container, ctx, state)
+
+      const bulkBar = () => container.querySelector('[data-latm-bulk-bar="true"]')
+      const chk = (id: string) =>
+        container.querySelector(`[data-latm-project-select="${id}"]`) as HTMLInputElement
+      expect(container.querySelectorAll('[data-latm-project-select]').length).toBe(4)
+      const order = Array.from(container.querySelectorAll('[data-latm-project-select]')).map((el) =>
+        el.getAttribute('data-latm-project-select')
+      )
+      expect(bulkBar()).toBeNull()
+
+      chk(order[0]!).click()
+      expect(bulkBar()?.textContent).toContain('1 selected')
+      expect(bulkBar()?.getAttribute('aria-label')).toBe('Bulk edit selected projects')
+      expect(chk(order[0]!).checked).toBe(true)
+      expect(container.querySelector('.latm-proj-item-selected')).toBeTruthy()
+
+      chk(order[2]!).dispatchEvent(
+        new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true })
+      )
+      expect(bulkBar()?.textContent).toContain('3 selected')
+
+      const actions = Array.from(bulkBar()!.querySelectorAll('[data-latm-bulk-action]')).map((el) =>
+        el.getAttribute('data-latm-bulk-action')
+      )
+      expect(actions).toEqual(['status', 'priority', 'start', 'target', 'labels', 'delete'])
+
+      const projByTicket = new Map(
+        ctx.store.getAllProjects().map((p) => [p.ticketId, p.originalName])
+      )
+      const expectedNames = order.slice(0, 3).map((id) => projByTicket.get(id!))
+
+      ; (bulkBar()!.querySelector('[data-latm-bulk-action="priority"]') as HTMLButtonElement).click()
+      const urgentOpt = Array.from(document.body.querySelectorAll('.latm-popover-item')).find((el) =>
+        el.textContent?.includes('Urgent')
+      ) as HTMLButtonElement
+      urgentOpt.click()
+      expect(ctx.mutations.bulkUpdateProjectFields).toHaveBeenCalledWith(expectedNames, {
+        priority: 'Urgent',
+      })
+
+      ; (bulkBar()!.querySelector('[data-latm-bulk-action="labels"]') as HTMLButtonElement).click()
+      const uxOpt = Array.from(document.body.querySelectorAll('.latm-popover-item')).find((el) =>
+        el.textContent?.includes('ux')
+      ) as HTMLButtonElement
+      uxOpt.click()
+      expect(ctx.mutations.bulkModifyProjectLabels).toHaveBeenCalledWith(expectedNames, { add: 'ux' })
+
+      // Escape clears selection even while the labels popover is open.
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(bulkBar()).toBeNull()
+      expect(chk(order[0]!).checked).toBe(false)
+    }
+  )
+
+  it('selects project rows on click while selecting, supports group select-all, outside-click dismissal, and bulk delete', async () => {
+    state.activePane = 'projects'
+    state.projectPreset = 'all'
+    state.projectViewMode = 'list'
+    state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'statusGroup' }
+    renderTasksHub(container, ctx, state)
+
+    const bulkBar = () => container.querySelector('[data-latm-bulk-bar="true"]')
+    const p1Chk = container.querySelector('[data-latm-project-select="P-1"]') as HTMLInputElement
+    const p4Row = container.querySelector('[data-latm-project-ticket="P-4"]') as HTMLElement
+    p1Chk.click()
+    expect(bulkBar()?.textContent).toContain('1 selected')
+
+    // Clicking another row's control selects that row instead of opening its status popover.
+    ; (p4Row.querySelector('.latm-pill-status-btn') as HTMLButtonElement).click()
+    expect(document.body.querySelector('.latm-status-popover')).toBeNull()
+    expect(bulkBar()?.textContent).toContain('2 selected')
+
+    // Selection survives a full hub re-render (e.g. after a store change).
+    renderTasksHub(container, ctx, state)
+    expect(container.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain('2 selected')
+
+    // Clicking empty hub space dismisses selection.
+    const hubBody = container.querySelector('.latm-hub-body') as HTMLElement
+    hubBody.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    expect(container.querySelector('[data-latm-bulk-bar="true"]')).toBeNull()
+
+    // Group select-all toggles every project in the group.
+    const groupChks = Array.from(
+      container.querySelectorAll('[data-latm-project-group-select]')
+    ) as HTMLInputElement[]
+    expect(groupChks.length).toBeGreaterThan(1)
+    const firstGroup = groupChks[0].closest('.latm-proj-group') as HTMLElement
+    const groupCount = firstGroup.querySelectorAll('[data-latm-project-select]').length
+    groupChks[0].click()
+    expect(container.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain(
+      `${groupCount} selected`
+    )
+    expect(groupChks[0].checked).toBe(true)
+    const selectedNames = Array.from(
+      firstGroup.querySelectorAll('[data-latm-project-ticket]')
+    ).map((el) =>
+      ctx.store.getAllProjects().find((p) => p.ticketId === el.getAttribute('data-latm-project-ticket'))!
+        .originalName
+    )
+
+    // Bulk delete goes through the confirm modal.
+    ; (container.querySelector('[data-latm-bulk-action="delete"]') as HTMLButtonElement).click()
+    const confirmBtn = document.body.querySelector('.latm-btn-danger') as HTMLButtonElement
+    expect(confirmBtn.textContent).toBe(`Delete ${groupCount} Project${groupCount === 1 ? '' : 's'}`)
+    confirmBtn.click()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(ctx.mutations.bulkDeleteProjects).toHaveBeenCalledWith(selectedNames)
+    expect(container.querySelector('[data-latm-bulk-bar="true"]')).toBeNull()
+
+    // Leaving the Projects pane tears down the selection listeners.
+    groupChks[0].click()
+    ; (container.querySelector('[data-latm-pane="tasks"]') as HTMLButtonElement).click()
+    expect(state.selectedProjects?.size).toBeGreaterThan(0)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(state.selectedProjects?.size).toBeGreaterThan(0)
+  })
+
   it('keeps the bulk selection overlay floating (zero-height sticky) without breaking scroll stickiness', () => {
     expect(STYLES).toMatch(/\.latm-hub-shell\s*\{[^}]*overflow:\s*clip;/s)
     expect(STYLES).toMatch(
@@ -2012,19 +2338,19 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
   it('renders subtask dropdown toggle on all tasks (including 0-subtask and subtask rows) and creates subtasks via inline "Add subtask..." row', async () => {
     let nextId = 20
-    ;(ctx.mutations.createTask as ReturnType<typeof vi.fn>).mockImplementation(
-      async (input: { title: string; parentTask?: string | null; project?: string | null; status?: string }) => {
-        const created = makeTask(nextId++, input.title, {
-          status: input.status ?? 'TODO',
-          parentTask: input.parentTask ?? null,
-          project: input.project ?? null,
-        })
-        ctx.store.getAllTasks().push(created)
-        ctx.store.tasksByLower.set(created.lowerName, created)
-        renderTasksHub(container, ctx, state)
-        return { task: created, titleChanged: false }
-      }
-    )
+      ; (ctx.mutations.createTask as ReturnType<typeof vi.fn>).mockImplementation(
+        async (input: { title: string; parentTask?: string | null; project?: string | null; status?: string }) => {
+          const created = makeTask(nextId++, input.title, {
+            status: input.status ?? 'TODO',
+            parentTask: input.parentTask ?? null,
+            project: input.project ?? null,
+          })
+          ctx.store.getAllTasks().push(created)
+          ctx.store.tasksByLower.set(created.lowerName, created)
+          renderTasksHub(container, ctx, state)
+          return { task: created, titleChanged: false }
+        }
+      )
 
     renderTasksHub(container, ctx, state)
 
@@ -2037,7 +2363,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(t1Toggle.classList.contains('latm-subtask-toggle-empty')).toBe(true)
     expect(STYLES).toMatch(/\.latm-subtask-toggle\s*\{[^}]*color:\s*var\(--ls-primary-text-color/s)
     expect(STYLES).toMatch(/\.latm-subtask-toggle-empty,\s*\.latm-subtask-toggle-empty:hover\s*\{[^}]*color:\s*var\(--ls-secondary-text-color/s)
-    expect(STYLES).toMatch(/\.latm-subtask-toggle-empty\s*\{[^}]*opacity:\s*0;/s)
+    expect(STYLES).toMatch(/\.latm-subtask-toggle-empty\s*\{[^}]*opacity:\s*10%;/s)
     expect(STYLES).toContain('.latm-task-row:hover .latm-subtask-toggle-empty')
 
     // Expanding T-1 reveals an "Add subtask..." row directly underneath
@@ -2112,16 +2438,16 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ctx.store.tasksByLower.clear()
     for (const t of tasks) ctx.store.tasksByLower.set(t.lowerName, t)
 
-    ;(ctx.mutations.updateTaskFields as ReturnType<typeof vi.fn>).mockImplementation(
-      async (pageName: string, patch: Partial<TaskRecord>) => {
-        const rec = ctx.store.getTask(pageName)
-        if (!rec) return
-        if (patch.parentTask !== undefined) rec.parentTask = patch.parentTask
-        if (patch.project !== undefined) rec.project = patch.project
-        if (patch.status !== undefined) rec.status = patch.status
-        renderTasksHub(container, ctx, state)
-      }
-    )
+      ; (ctx.mutations.updateTaskFields as ReturnType<typeof vi.fn>).mockImplementation(
+        async (pageName: string, patch: Partial<TaskRecord>) => {
+          const rec = ctx.store.getTask(pageName)
+          if (!rec) return
+          if (patch.parentTask !== undefined) rec.parentTask = patch.parentTask
+          if (patch.project !== undefined) rec.project = patch.project
+          if (patch.status !== undefined) rec.status = patch.status
+          renderTasksHub(container, ctx, state)
+        }
+      )
 
     state.filter.groupBy = 'none'
     state.expandedSubtasks.add(p1.lowerName)
@@ -2268,28 +2594,28 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     for (const t of tasks) ctx.store.tasksByLower.set(t.lowerName, t)
 
     let nextId = 83
-    ;(ctx.mutations.createTask as ReturnType<typeof vi.fn>).mockImplementation(
-      async (input: { title: string; parentTask?: string | null; project?: string | null }) => {
-        const created = makeTask(nextId++, input.title, {
-          status: 'TODO',
-          parentTask: input.parentTask ?? null,
-          project: input.project ?? null,
-        })
-        tasks.push(created)
-        ctx.store.tasksByLower.set(created.lowerName, created)
-        renderTaskHeader(taskContainer, ctx, parentTask, uiState)
-        return { task: created, titleChanged: false }
-      }
-    )
-    ;(ctx.mutations.updateTaskFields as ReturnType<typeof vi.fn>).mockImplementation(
-      async (pageName: string, patch: Partial<TaskRecord>) => {
-        const rec = ctx.store.getTask(pageName)
-        if (!rec) return
-        if (patch.parentTask !== undefined) rec.parentTask = patch.parentTask
-        if (patch.project !== undefined) rec.project = patch.project
-        renderTaskHeader(taskContainer, ctx, parentTask, uiState)
-      }
-    )
+      ; (ctx.mutations.createTask as ReturnType<typeof vi.fn>).mockImplementation(
+        async (input: { title: string; parentTask?: string | null; project?: string | null }) => {
+          const created = makeTask(nextId++, input.title, {
+            status: 'TODO',
+            parentTask: input.parentTask ?? null,
+            project: input.project ?? null,
+          })
+          tasks.push(created)
+          ctx.store.tasksByLower.set(created.lowerName, created)
+          renderTaskHeader(taskContainer, ctx, parentTask, uiState)
+          return { task: created, titleChanged: false }
+        }
+      )
+      ; (ctx.mutations.updateTaskFields as ReturnType<typeof vi.fn>).mockImplementation(
+        async (pageName: string, patch: Partial<TaskRecord>) => {
+          const rec = ctx.store.getTask(pageName)
+          if (!rec) return
+          if (patch.parentTask !== undefined) rec.parentTask = patch.parentTask
+          if (patch.project !== undefined) rec.project = patch.project
+          renderTaskHeader(taskContainer, ctx, parentTask, uiState)
+        }
+      )
 
     const taskContainer = document.createElement('div')
     document.body.appendChild(taskContainer)
@@ -2389,9 +2715,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const groupCaret = container.querySelector('.latm-group-toggle') as HTMLButtonElement
     expect(groupCaret).toBeTruthy()
     expect(STYLES).toMatch(/\.latm-group-toggle\s*\{[^}]*width:\s*18px;[^}]*height:\s*22px;[^}]*padding:\s*0;/s)
-    expect(STYLES).toMatch(/\.latm-quick-add-row\s*\{[^}]*gap:\s*7px;[^}]*padding:\s*7px 16px 7px 37px;[^}]*font-size:\s*13px;/s)
+    expect(STYLES).toMatch(/\.latm-quick-add-row\s*\{[^}]*gap:\s*7px;[^}]*padding:\s*7px 16px 7px 37px;[^}]*font-size:\s*16px;/s)
     expect(STYLES).toMatch(/\.latm-quick-add-icon\s*\{[^}]*width:\s*18px;[^}]*height:\s*22px;[^}]*padding:\s*0;/s)
-    expect(STYLES).toMatch(/\.latm-quick-add-input\s*\{[^}]*height:\s*22px;[^}]*padding:\s*0 !important;[^}]*font-size:\s*13px;[^}]*line-height:\s*22px;/s)
+    expect(STYLES).toMatch(/\.latm-quick-add-input\s*\{[^}]*height:\s*22px;[^}]*padding:\s*0 !important;[^}]*font-size:\s*16px;[^}]*line-height:\s*22px;/s)
 
     // 2. Clicking the + button on the group "Add task to..." row opens the New Task modal with group defaults
     const inProgPlus = container.querySelector(
@@ -2442,8 +2768,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     expect(document.activeElement).not.toBe(quickInput)
 
-    // 3. Escape and outside click also blur inline add-subtask input
-    ;(container.querySelector('[data-latm-subtask-toggle="T-1"]') as HTMLButtonElement).click()
+      // 3. Escape and outside click also blur inline add-subtask input
+      ; (container.querySelector('[data-latm-subtask-toggle="T-1"]') as HTMLButtonElement).click()
     const subInput = container.querySelector('[data-latm-add-subtask-input="T-1"]') as HTMLInputElement
     expect(subInput).toBeTruthy()
 
@@ -2478,19 +2804,19 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(container.querySelector('[data-latm-task-view="grid"]')).toBeNull()
     expect(container.querySelector('.latm-task-table-header')).toBeNull()
 
-    // Switch Tasks to Table view via subbar toggle
-    ;(container.querySelector('[data-latm-task-view="table"]') as HTMLButtonElement).click()
+      // Switch Tasks to Table view via subbar toggle
+      ; (container.querySelector('[data-latm-task-view="table"]') as HTMLButtonElement).click()
     expect(state.taskViewMode).toBe('table')
     expect(container.querySelector('.latm-task-table-header')).toBeTruthy()
     expect(container.querySelectorAll('.latm-task-row-table').length).toBe(1)
 
-    // Grouping by Project omits the Project column header
-    ;(container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
+      // Grouping by Project omits the Project column header
+      ; (container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
     const taskDispPop = document.querySelector('[data-latm-mount="hub-popover"]')!
     expect(taskDispPop.querySelector('[data-latm-task-layout-opt="list"]')).toBeTruthy()
     expect(taskDispPop.querySelector('[data-latm-task-layout-opt="table"]')).toBeTruthy()
     expect(taskDispPop.querySelector('[data-latm-task-layout-opt="grid"]')).toBeNull()
-    ;(taskDispPop.querySelector('[data-latm-group-opt="project"]') as HTMLButtonElement).click()
+      ; (taskDispPop.querySelector('[data-latm-group-opt="project"]') as HTMLButtonElement).click()
     const colHeaders = Array.from(
       container.querySelectorAll('.latm-task-table-header [role="columnheader"]')
     ).map((el) => el.textContent)
@@ -2510,27 +2836,27 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(childRow.style.paddingLeft).toBe('')
     expect((childRow.querySelector('.latm-task-col-name') as HTMLElement).style.paddingLeft).toBe('24px')
 
-    // Saved view captures and restores taskViewMode
-    ;(container.querySelector('[data-latm-inline-save-view="true"]') as HTMLButtonElement).click()
+      // Saved view captures and restores taskViewMode
+      ; (container.querySelector('[data-latm-inline-save-view="true"]') as HTMLButtonElement).click()
     const savePop = document.querySelector('[data-latm-mount="hub-popover"]')!
     const nameInput = savePop.querySelector('[data-latm-view-name-input="true"]') as HTMLInputElement
     nameInput.value = 'Tasks Table View'
     nameInput.dispatchEvent(new Event('input'))
-    ;(savePop.querySelector('[data-latm-confirm-save-view="true"]') as HTMLButtonElement).click()
+      ; (savePop.querySelector('[data-latm-confirm-save-view="true"]') as HTMLButtonElement).click()
     expect(ctx.store.settings.savedViews[0].viewMode).toBe('table')
 
-    // Switch back to List via Display popover -> marks saved view dirty
-    ;(container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
-    ;(
-      document.querySelector('[data-latm-task-layout-opt="list"]') as HTMLButtonElement
-    ).click()
+      // Switch back to List via Display popover -> marks saved view dirty
+      ; (container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
+      ; (
+        document.querySelector('[data-latm-task-layout-opt="list"]') as HTMLButtonElement
+      ).click()
     expect(state.taskViewMode).toBe('list')
     expect(container.querySelector('[data-latm-update-view-btn="true"]')).toBeTruthy()
-    ;(container.querySelector('[data-latm-reset-view-btn="true"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-reset-view-btn="true"]') as HTMLButtonElement).click()
     expect(state.taskViewMode).toBe('table')
 
-    // Switch to Projects pane -> offers List, Table, and Grid
-    ;(container.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement).click()
+      // Switch to Projects pane -> offers List, Table, and Grid
+      ; (container.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement).click()
     expect(container.querySelector('[data-latm-proj-view="list"]')).toBeTruthy()
     expect(container.querySelector('[data-latm-proj-view="table"]')).toBeTruthy()
     expect(container.querySelector('[data-latm-proj-view="grid"]')).toBeTruthy()
@@ -2539,20 +2865,20 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(container.querySelector('.latm-proj-table-header')).toBeTruthy()
     expect(container.querySelectorAll('.latm-proj-row').length).toBe(2)
 
-    // Switch Projects to List -> renders .latm-proj-list-row
-    ;(container.querySelector('[data-latm-proj-view="list"]') as HTMLButtonElement).click()
+      // Switch Projects to List -> renders .latm-proj-list-row
+      ; (container.querySelector('[data-latm-proj-view="list"]') as HTMLButtonElement).click()
     expect(state.projectViewMode).toBe('list')
     expect(container.querySelectorAll('.latm-proj-list-row').length).toBe(2)
     expect(container.querySelector('.latm-proj-table-header')).toBeNull()
 
-    // Switch Projects to Backlog + Grid via Display popover
-    ;(container.querySelector('[data-latm-project-preset="backlog"]') as HTMLButtonElement).click()
-    ;(container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
+      // Switch Projects to Backlog + Grid via Display popover
+      ; (container.querySelector('[data-latm-project-preset="backlog"]') as HTMLButtonElement).click()
+      ; (container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
     const projDispPop = document.querySelector('[data-latm-mount="hub-popover"]')!
     expect(projDispPop.querySelector('[data-latm-proj-layout-opt="list"]')).toBeTruthy()
     expect(projDispPop.querySelector('[data-latm-proj-layout-opt="table"]')).toBeTruthy()
     expect(projDispPop.querySelector('[data-latm-proj-layout-opt="grid"]')).toBeTruthy()
-    ;(projDispPop.querySelector('[data-latm-proj-layout-opt="grid"]') as HTMLButtonElement).click()
+      ; (projDispPop.querySelector('[data-latm-proj-layout-opt="grid"]') as HTMLButtonElement).click()
     expect(state.projectViewMode).toBe('grid')
     expect(container.querySelectorAll('.latm-proj-card').length).toBe(1)
 
@@ -2566,10 +2892,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       projects: { preset: 'backlog', viewMode: 'grid' },
     })
 
-    // Opening Filter popover and clicking a filter keeps popover open while persisting hubViewState
-    ;(container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+      // Opening Filter popover and clicking a filter keeps popover open while persisting hubViewState
+      ; (container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
     const filterPop = document.querySelector('[data-latm-mount="hub-popover"]')!
-    ;(filterPop.querySelector('[data-latm-filter-group="backlog"]') as HTMLButtonElement).click()
+      ; (filterPop.querySelector('[data-latm-filter-group="backlog"]') as HTMLButtonElement).click()
     expect(document.querySelector('[data-latm-mount="hub-popover"]')).toBe(filterPop)
   })
 
@@ -2642,8 +2968,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       '12345678901234567890'
     )
 
-    // Projects table also truncates status > 20 chars with ... and keeps full tooltip
-    ;(container.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement).click()
+      // Projects table also truncates status > 20 chars with ... and keeps full tooltip
+      ; (container.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement).click()
     const longProjRow = Array.from(container.querySelectorAll('.latm-proj-row')).find((el) =>
       el.textContent?.includes('P-9')
     ) as HTMLElement
@@ -2660,22 +2986,63 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(STYLES).toMatch(/\.latm-proj-cell-btn\s*\{[^}]*white-space:\s*nowrap/s)
   })
 
+  it('groups the Projects pane via Display options across list, table, and grid layouts', () => {
+    state.activePane = 'projects'
+    state.projectPreset = 'all'
+    state.projectViewMode = 'list'
+    renderTasksHub(container, ctx, state)
+    expect(container.querySelector('.latm-proj-group')).toBeNull()
+
+    ;(container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
+    const pop = document.querySelector('[data-latm-mount="hub-popover"]')!
+    expect(pop.querySelector('[data-latm-proj-group-opt="none"]')!.className).toContain(
+      'latm-pop-grid-btn-active'
+    )
+    expect(pop.querySelector('[data-latm-proj-group-opt="project"]')).toBeNull()
+    ;(pop.querySelector('[data-latm-proj-group-opt="statusGroup"]') as HTMLButtonElement).click()
+
+    expect(state.projectFilter!.groupBy).toBe('statusGroup')
+    const groupKeys = Array.from(container.querySelectorAll('.latm-proj-group')).map((el) =>
+      el.getAttribute('data-latm-project-group-key')
+    )
+    expect(groupKeys).toEqual(['statusGroup:active', 'statusGroup:backlog', 'statusGroup:closed'])
+    expect(container.querySelectorAll('.latm-proj-list-row').length).toBe(4)
+
+    // Collapsing a group hides its rows and uses a key that cannot collide with Tasks groups
+    const closedGroup = container.querySelector(
+      '[data-latm-project-group-key="statusGroup:closed"]'
+    ) as HTMLElement
+    ;(closedGroup.querySelector('.latm-group-toggle') as HTMLButtonElement).click()
+    expect(state.collapsedGroups.has('project-group:statusGroup:closed')).toBe(true)
+    expect(container.querySelectorAll('.latm-proj-list-row').length).toBe(3)
+
+    state.projectViewMode = 'table'
+    renderTasksHub(container, ctx, state)
+    expect(container.querySelectorAll('.latm-proj-group .latm-proj-row').length).toBe(3)
+
+    state.projectViewMode = 'grid'
+    renderTasksHub(container, ctx, state)
+    expect(container.querySelectorAll('.latm-proj-group .latm-proj-card').length).toBe(3)
+  })
+
   it('orders ticket number, status, and title as <Ticket Number> <Status> <Title> across Hub views', () => {
     state.activePane = 'tasks'
     state.taskViewMode = 'list'
     state.filter.groupBy = 'project'
     renderTasksHub(container, ctx, state)
 
-    // Task row in list view: priority icon, ticket, status, title
+    // Task row in list view: priority icon, ticket column, status, title area
     const taskRowLeft = container.querySelector('.latm-task-row .latm-task-row-left') as HTMLElement
     expect(taskRowLeft).toBeTruthy()
     const taskClasses = Array.from(taskRowLeft.children).map((el) => el.className.split(' ')[0])
-    expect(taskClasses.indexOf('latm-task-row-ticket')).toBeLessThan(
+    expect(taskClasses.indexOf('latm-task-row-ticket-col')).toBeLessThan(
       taskClasses.indexOf('latm-pill-status-btn')
     )
     expect(taskClasses.indexOf('latm-pill-status-btn')).toBeLessThan(
-      taskClasses.indexOf('latm-task-row-title')
+      taskClasses.indexOf('latm-row-title-area')
     )
+    expect(taskRowLeft.querySelector('.latm-task-row-ticket-col .latm-task-row-ticket')).toBeTruthy()
+    expect(taskRowLeft.querySelector('.latm-row-title-area .latm-task-row-title')).toBeTruthy()
 
     // Project group header: ticket, status, title
     const projGroupLeft = container.querySelector('.latm-group-header-left') as HTMLElement
@@ -2688,7 +3055,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       groupClasses.indexOf('latm-group-title-btn')
     )
 
-    // Projects table view: ticket, status, title
+    // Projects table view: ticket column, status, title area
     state.activePane = 'projects'
     state.projectViewMode = 'table'
     renderTasksHub(container, ctx, state)
@@ -2696,20 +3063,24 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projTableCol).toBeTruthy()
     expect(
       Array.from(projTableCol.children).map((el) => el.className.split(' ')[0])
-    ).toEqual(['latm-task-row-ticket', 'latm-pill-status-btn', 'latm-proj-title'])
+    ).toEqual(['latm-row-select', 'latm-task-row-ticket-col', 'latm-pill-status-btn', 'latm-row-title-area'])
+    expect(projTableCol.querySelector('.latm-task-row-ticket-col .latm-task-row-ticket')).toBeTruthy()
+    expect(projTableCol.querySelector('.latm-row-title-area .latm-proj-title')).toBeTruthy()
 
-    // Projects list view: priority icon, ticket, status, title
+    // Projects list view: priority icon, ticket column, status, title area
     state.projectViewMode = 'list'
     renderTasksHub(container, ctx, state)
     const projListLeft = container.querySelector('.latm-proj-list-row .latm-proj-list-left') as HTMLElement
     expect(projListLeft).toBeTruthy()
     const projListClasses = Array.from(projListLeft.children).map((el) => el.className.split(' ')[0])
-    expect(projListClasses.indexOf('latm-task-row-ticket')).toBeLessThan(
+    expect(projListClasses.indexOf('latm-task-row-ticket-col')).toBeLessThan(
       projListClasses.indexOf('latm-pill-status-btn')
     )
     expect(projListClasses.indexOf('latm-pill-status-btn')).toBeLessThan(
-      projListClasses.indexOf('latm-proj-title')
+      projListClasses.indexOf('latm-row-title-area')
     )
+    expect(projListLeft.querySelector('.latm-task-row-ticket-col .latm-task-row-ticket')).toBeTruthy()
+    expect(projListLeft.querySelector('.latm-row-title-area .latm-proj-title')).toBeTruthy()
 
     // Projects grid view: ticket, status
     state.projectViewMode = 'grid'
@@ -2718,10 +3089,37 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projCardId).toBeTruthy()
     expect(
       Array.from(projCardId.children).map((el) => el.className.split(' ')[0])
-    ).toEqual(['latm-task-row-ticket', 'latm-pill-status-btn'])
+    ).toEqual(['latm-row-select', 'latm-task-row-ticket', 'latm-pill-status-btn'])
 
-    // Task ID styles match inline pill badge style
+    // Task ID styles match inline pill badge style and define uniform ticket column width
+    expect(STYLES).toMatch(
+      /\.latm-task-row-ticket-col\s*\{[^}]*width:\s*var\(--latm-ticket-col-width,\s*auto\);/s
+    )
     expect(STYLES).toMatch(/\.latm-task-row-ticket\s*\{[^}]*border-radius:\s*4px;[^}]*background:\s*var\(--ls-primary-background-color/s)
     expect(STYLES).toMatch(/\.latm-group-ticket\s*\{[^}]*border-radius:\s*4px;[^}]*background:\s*var\(--ls-primary-background-color/s)
+  })
+
+  it('sizes --latm-ticket-col-width to the widest ticket pill without stretching narrower pills', () => {
+    const customTasks = [makeTask(1, 'Short ID'), makeTask(10000, 'Long ID')]
+    ctx.store.getAllTasks = () => customTasks
+    state.activePane = 'tasks'
+    state.taskViewMode = 'list'
+    renderTasksHub(container, ctx, state)
+
+    const listBody = container.querySelector('.latm-hub-body') as HTMLElement
+    expect(listBody).toBeTruthy()
+    // In jsdom (no layout engine), fallback uses the widest ticket string length (7 chars for "T-10000")
+    expect(listBody.style.getPropertyValue('--latm-ticket-col-width')).toBe('max(34px, calc(7ch + 12px))')
+
+    // When layout widths are available, --latm-ticket-col-width uses the widest measured pill in px
+    const pills = Array.from(listBody.querySelectorAll<HTMLElement>('.latm-task-row-ticket'))
+    expect(pills.length).toBe(2)
+    pills[0]!.getBoundingClientRect = () => ({ width: 34 }) as DOMRect
+    pills[1]!.getBoundingClientRect = () => ({ width: 63.4 }) as DOMRect
+
+    syncTicketColumnWidth(listBody)
+    expect(listBody.style.getPropertyValue('--latm-ticket-col-width')).toBe('64px')
+    expect(pills[0]!.parentElement?.className).toBe('latm-task-row-ticket-col')
+    expect(pills[1]!.parentElement?.className).toBe('latm-task-row-ticket-col')
   })
 })

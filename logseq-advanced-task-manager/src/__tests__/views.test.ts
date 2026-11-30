@@ -455,6 +455,31 @@ describe('saved views model', () => {
     })
   })
 
+  it('persists and dirty-checks Project groupBy, defaulting unknown/legacy values to none', () => {
+    const filter = { ...createDefaultProjectFilterState(), groupBy: 'priority' as const }
+    const view = createProjectSavedViewFromState('By Priority', { preset: 'all', viewMode: 'list', filter }, [])
+    expect(view.filter.groupBy).toBe('priority')
+    const applied = applyProjectSavedViewToState(view)
+    expect(applied.filter.groupBy).toBe('priority')
+    expect(isProjectSavedViewModified(view, applied)).toBe(false)
+    expect(
+      isProjectSavedViewModified(view, { ...applied, filter: { ...applied.filter, groupBy: 'status' } })
+    ).toBe(true)
+
+    const legacy = sanitizeProjectSavedViews([{ id: 'v1', name: 'Old', preset: 'all', filter: {} }])
+    expect(legacy[0].filter.groupBy).toBe('none')
+    const bogus = sanitizeProjectSavedViews([
+      { id: 'v2', name: 'Bad', preset: 'all', filter: { groupBy: 'project' } },
+    ])
+    expect(bogus[0].filter.groupBy).toBe('none')
+
+    const hub = sanitizeHubViewState(
+      { projects: { filter: { groupBy: 'statusGroup' } } },
+      'project'
+    )
+    expect(hub?.projects.filter.groupBy).toBe('statusGroup')
+  })
+
   it('supports Project saved views lifecycle, dirty check, sanitization, and status rewrites', () => {
     const baseFilter = createDefaultProjectFilterState()
     baseFilter.sortBy = 'targetDate'
@@ -675,3 +700,40 @@ describe('saved views model', () => {
     expect(formatTableBadgeLabel('Very Long Word   With Spaces')).toBe('Very Long Word...')
   })
 })
+
+describe('showClosedSubtasks persistence', () => {
+  it('stores showClosedSubtasks on saved views, defaults to false, and marks views dirty when changed', () => {
+    const filter = createDefaultFilterState(DEFAULT_SETTINGS)
+    const created = createSavedViewFromState(
+      'Closed visible',
+      { preset: 'active', filter, showSubtasks: true, showClosedSubtasks: true },
+      []
+    )
+    expect(created.showClosedSubtasks).toBe(true)
+    expect(applySavedViewToState(created, DEFAULT_SETTINGS).showClosedSubtasks).toBe(true)
+    expect(
+      isSavedViewModified(
+        created,
+        { preset: 'active', filter, showSubtasks: true, showClosedSubtasks: false },
+        DEFAULT_SETTINGS
+      )
+    ).toBe(true)
+
+    const [legacy] = sanitizeSavedViews(
+      [{ id: 'v1', name: 'Old', preset: 'active', filter, showSubtasks: true }],
+      'status'
+    )
+    expect(legacy.showClosedSubtasks).toBe(false)
+    expect(applySavedViewToState(legacy, DEFAULT_SETTINGS).showClosedSubtasks).toBe(false)
+    const [roundTrip] = sanitizeSavedViews(JSON.parse(JSON.stringify([created])), 'status')
+    expect(roundTrip.showClosedSubtasks).toBe(true)
+  })
+
+  it('sanitizes showClosedSubtasks in persisted hub view state (default false)', () => {
+    expect(sanitizeHubViewState({ tasks: {} }, 'status')?.tasks.showClosedSubtasks).toBe(false)
+    expect(
+      sanitizeHubViewState({ tasks: { showClosedSubtasks: true } }, 'status')?.tasks.showClosedSubtasks
+    ).toBe(true)
+  })
+})
+

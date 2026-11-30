@@ -320,6 +320,7 @@ async function main(): Promise<void> {
       pageIndex.invalidate()
       observer.scheduleScan(40)
       void pageViews.refreshLegacyCount()
+      void mutations.backfillStatusChangedTimestamps()
     },
   })
 
@@ -490,11 +491,20 @@ async function main(): Promise<void> {
         if (shouldRefreshTasksState) {
           await store.refreshGraphStateFromTasksPage()
         }
+        const statusBefore = new Map<string, string | undefined>()
+        for (const pageName of editedPageBatch) {
+          statusBefore.set(pageName, store.getEntityByPageName(pageName)?.status)
+        }
         if (pageBatch.length > 0) {
           await store.refreshPages(pageBatch)
         }
         for (const pageName of editedPageBatch) {
-          await mutations.touchEditedTimeIfNeeded(pageName)
+          const prevStatus = statusBefore.get(pageName)
+          const nextStatus = store.getEntityByPageName(pageName)?.status
+          await mutations.touchEditedTimeIfNeeded(pageName, {
+            statusChanged:
+              prevStatus !== undefined && nextStatus !== undefined && prevStatus !== nextStatus,
+          })
         }
         if (blockBatch.length > 0) {
           await todoSync.handleDbChangedBlocks(blockBatch, async (taskName, nextStatus, opts) => {

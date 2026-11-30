@@ -7,6 +7,8 @@ import {
   filterAndSortProjectsByStatusGroupTab,
   filterProjects,
   filterTasksByStatusGroupTab,
+  filterTasksForHierarchicalTab,
+  groupProjects,
 } from '../model/query'
 import {
   ALL_STATUS_GROUP_TAB,
@@ -17,6 +19,7 @@ import {
   type HubViewState,
   type LegacyTodoItem,
   type ProjectFilterState,
+  type ProjectGroupBy,
   type ProjectRecord,
   type ProjectSavedView,
   type ProjectSortBy,
@@ -66,6 +69,12 @@ import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { clearGroupedListResources, renderGroupedList } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createInlineTitleArea } from './inlineTitleCell'
+import {
+  clearProjectSelectionResources,
+  createProjectSelectionController,
+  type ProjectSelectionController,
+} from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
 import {
@@ -75,6 +84,7 @@ import {
   toAnchorRect,
 } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
+import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import { createSavedViewsBar, type SavedViewsBarHandle } from './savedViewsBar'
 import {
   formatSortChipLabel,
@@ -98,6 +108,8 @@ export interface TasksHubState {
   projectFilter?: ProjectFilterState
   showCompletedProjects: boolean
   showSubtasks: boolean
+  /** Show subtasks in the Closed status group (persisted; default false). */
+  showClosedSubtasks?: boolean
   filter: FilterState
   manualOrder?: string[]
   projectSearch: string
@@ -109,6 +121,8 @@ export interface TasksHubState {
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
   selectionAnchor?: { current: string | null }
+  selectedProjects?: Set<string>
+  projectSelectionAnchor?: { current: string | null }
   legacyCount: number
 }
 
@@ -229,6 +243,7 @@ function buildHubViewStateSnapshot(
       activeViewId,
       viewMode: normalizeTaskViewMode(state.taskViewMode),
       showSubtasks: state.showSubtasks !== false,
+      showClosedSubtasks: state.showClosedSubtasks === true,
       filter: {
         ...cloneFilterState(state.filter),
         search: activeViewId ? state.filter.search : '',
@@ -260,6 +275,7 @@ function toTaskViewSnapshot(state: TasksHubState) {
     viewMode: normalizeTaskViewMode(state.taskViewMode),
     filter: state.filter,
     showSubtasks: state.showSubtasks,
+    showClosedSubtasks: state.showClosedSubtasks === true,
     manualOrder: state.manualOrder,
   }
 }
@@ -281,6 +297,9 @@ function describeCurrentProjectViewSummary(
   if (activeCount > 0) {
     parts.push(`${activeCount} filter${activeCount === 1 ? '' : 's'}`)
   }
+  if (filter.groupBy !== 'none') {
+    parts.push(`Group: ${PROJECT_GROUP_LABELS[filter.groupBy] ?? filter.groupBy}`)
+  }
   if (filter.sortBy !== 'default') {
     parts.push(`Sort: ${formatSortChipLabel(filter.sortBy, filter.sortDir)}`)
   }
@@ -288,6 +307,13 @@ function describeCurrentProjectViewSummary(
     parts.push(`Search: "${filter.search.trim()}"`)
   }
   return parts.join(' · ')
+}
+
+const PROJECT_GROUP_LABELS: Record<ProjectGroupBy, string> = {
+  status: 'Status',
+  statusGroup: 'Status Group',
+  priority: 'Priority',
+  none: 'No Grouping',
 }
 
 function getPresetSortConfig(settings: UiContext['store']['settings'], preset: StatusGroupTab) {
@@ -676,6 +702,7 @@ export function renderTasksHub(
   const { doc, store } = ctx
   const settings = store.settings
   clearViewsBarCleanup(container)
+  clearProjectSelectionResources(container)
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
     .forEach((el) => clearGroupedListResources(el as HTMLElement))
@@ -982,6 +1009,7 @@ function renderTasksPane(
       state.taskViewMode = normalizeTaskViewMode(applied.viewMode)
       state.filter = applied.filter
       state.showSubtasks = applied.showSubtasks
+      state.showClosedSubtasks = applied.showClosedSubtasks
       state.manualOrder = [...(applied.manualOrder ?? [])]
       state.searchExpanded = applied.filter.search.length > 0
       state.selectedTasks?.clear()
@@ -1018,6 +1046,7 @@ function renderTasksPane(
       state.taskViewMode = normalizeTaskViewMode(applied.viewMode)
       state.filter = applied.filter
       state.showSubtasks = applied.showSubtasks
+      state.showClosedSubtasks = applied.showClosedSubtasks
       state.manualOrder = [...(applied.manualOrder ?? [])]
       state.searchExpanded = applied.filter.search.length > 0
       state.selectedTasks?.clear()
@@ -1387,6 +1416,7 @@ function renderTasksPane(
           state.taskViewMode = normalizeTaskViewMode(restored.viewMode)
           state.filter = restored.filter
           state.showSubtasks = restored.showSubtasks
+          state.showClosedSubtasks = restored.showClosedSubtasks
           state.manualOrder = [...(restored.manualOrder ?? [])]
           state.searchExpanded = state.filter.search.length > 0
           searchCtrl.setValue(state.filter.search)
@@ -1429,14 +1459,17 @@ function renderTasksPane(
       ? state.manualOrder ?? activeView.manualOrder ?? []
       : state.manualOrder ?? getPresetSortConfig(settings, state.preset).manualOrder
 
-    const tasks = filterTasksByStatusGroupTab(
+    const { tasks, primaryLowerNames } = filterTasksForHierarchicalTab(
       store.getAllTasks(),
       state.preset,
       state.filter,
       settings,
-      store.projectsByLower,
-      undefined,
-      activeManualOrder
+      {
+        projectsByLower: store.projectsByLower,
+        manualOrder: activeManualOrder,
+        showSubtasks: state.showSubtasks !== false,
+        showClosedSubtasks: state.showClosedSubtasks === true,
+      }
     )
     const projects = filterProjects(
       store.getAllProjects(),
@@ -1458,6 +1491,7 @@ function renderTasksPane(
       search: state.filter.search,
       showCompleted: includesClosed,
       showSubtasks: state.showSubtasks,
+      primaryLowerNames,
       activeSortBy: state.filter.sortBy,
       defaultStatusForQuickAdd,
       emptyMessage:
@@ -1480,6 +1514,7 @@ function renderTasksPane(
           sortDir: state.filter.sortDir,
           manualOrder: activeManualOrder,
           visibleTasks: tasks,
+          primaryLowerNames,
           projects,
           search: state.filter.search,
           showSubtasks: state.showSubtasks,
@@ -1637,9 +1672,7 @@ function openTasksFilterPopover(
         state.filter.projects = toggleInArray(state.filter.projects, proj.lowerName)
         onChanged()
       })
-      const idSpan = doc.createElement('span')
-      idSpan.className = 'latm-task-row-ticket'
-      idSpan.textContent = proj.ticketId
+      const idSpan = createTicketColumn(doc, proj.ticketId)
       const nameSpan = doc.createElement('span')
       nameSpan.className = 'latm-truncate'
       nameSpan.textContent = proj.title
@@ -1660,6 +1693,7 @@ function openTasksFilterPopover(
     unTxt.textContent = 'No Project (Standalone)'
     unLbl.append(unChk, unTxt)
     projList.appendChild(unLbl)
+    syncTicketColumnWidth(projList)
     projSec.appendChild(projList)
     body.appendChild(projSec)
 
@@ -1954,6 +1988,21 @@ function openTasksDisplayPopover(
     subRow.append(subTxt, subChk)
     body.appendChild(subRow)
 
+    const closedSubRow = doc.createElement('label')
+    closedSubRow.className = 'latm-pop-toggle-row'
+    const closedSubTxt = doc.createElement('span')
+    closedSubTxt.textContent = 'Show Closed sub-tasks'
+    const closedSubChk = doc.createElement('input')
+    closedSubChk.type = 'checkbox'
+    closedSubChk.setAttribute('data-latm-show-closed-subtasks', 'true')
+    closedSubChk.checked = state.showClosedSubtasks === true
+    closedSubChk.addEventListener('change', () => {
+      state.showClosedSubtasks = closedSubChk.checked
+      onChanged()
+    })
+    closedSubRow.append(closedSubTxt, closedSubChk)
+    body.appendChild(closedSubRow)
+
     pop.appendChild(body)
   }
 
@@ -1984,6 +2033,12 @@ function renderProjectsPane(
   const allProjects = store.getAllProjects()
   state.projectPreset = normalizeStatusGroupTab('project', state.projectPreset, settings)
   state.projectViewMode = normalizeProjectViewMode(state.projectViewMode)
+  if (!state.selectedProjects) state.selectedProjects = new Set<string>()
+  if (!state.projectSelectionAnchor) state.projectSelectionAnchor = { current: null }
+  const clearProjectSelectionState = () => {
+    state.selectedProjects?.clear()
+    if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
+  }
 
   const projectSavedViews = settings.projectSavedViews ?? []
   const activeProjectView = state.activeProjectViewId
@@ -2049,6 +2104,7 @@ function renderProjectsPane(
         projectFilter.sortDir = 'asc'
         state.projectSearch = ''
         state.projectPreset = tab.key
+        clearProjectSelectionState()
         closeActiveHubPopover()
         persistHubViewState(ctx, state)
         renderTasksHub(hubContainer, ctx, state, opts)
@@ -2056,6 +2112,7 @@ function renderProjectsPane(
       }
       if (state.projectPreset === tab.key) return
       state.projectPreset = tab.key
+      clearProjectSelectionState()
       closeActiveHubPopover()
       persistHubViewState(ctx, state)
       renderTasksHub(hubContainer, ctx, state, opts)
@@ -2096,6 +2153,7 @@ function renderProjectsPane(
       state.projectFilter = applied.filter
       state.projectSearch = applied.filter.search
       state.searchExpanded = applied.filter.search.length > 0
+      clearProjectSelectionState()
       closeActiveHubPopover()
       persistHubViewState(ctx, state)
       renderTasksHub(hubContainer, ctx, state, opts)
@@ -2137,6 +2195,7 @@ function renderProjectsPane(
       state.projectFilter = applied.filter
       state.projectSearch = applied.filter.search
       state.searchExpanded = applied.filter.search.length > 0
+      clearProjectSelectionState()
       persistHubViewState(ctx, state)
       ctx.showToast(`Duplicated view "${duplicated.name}"`, 'success')
       renderTasksHub(hubContainer, ctx, state, opts)
@@ -2246,6 +2305,14 @@ function renderProjectsPane(
   const body = doc.createElement('div')
   body.className = 'latm-hub-body'
   shell.appendChild(body)
+
+  const selection = createProjectSelectionController({
+    ctx,
+    hubContainer,
+    rootEl: body,
+    selected: state.selectedProjects,
+    anchor: state.projectSelectionAnchor,
+  })
 
   const updateProjectFilterButtonLabel = () => {
     const n = countActiveProjectFilters(projectFilter)
@@ -2468,7 +2535,14 @@ function renderProjectsPane(
     tableBtn.classList.toggle('latm-view-toggle-btn-active', state.projectViewMode === 'table')
     gridBtn.classList.toggle('latm-view-toggle-btn-active', state.projectViewMode === 'grid')
 
+    body
+      .querySelectorAll('[data-latm-project-group-body="true"]')
+      .forEach((el) => runProjectRendererCleanups(el as HTMLElement))
     body.textContent = ''
+    const bulkBarHost = doc.createElement('div')
+    bulkBarHost.className = 'latm-bulk-bar-host'
+    body.appendChild(bulkBarHost)
+    selection.beginRender(bulkBarHost)
     if (projects.length === 0) {
       const empty = doc.createElement('div')
       empty.className = 'latm-empty-state'
@@ -2479,17 +2553,96 @@ function renderProjectsPane(
             ? 'No projects match the current filter.'
             : 'No projects in this status group yet.'
       body.appendChild(empty)
+      selection.endRender()
       return
     }
 
     const allTasks = store.getAllTasks()
-    if (state.projectViewMode === 'grid') {
-      renderProjectsGrid(body, projects, allTasks, ctx)
-    } else if (state.projectViewMode === 'table') {
-      renderProjectsTable(body, projects, allTasks, ctx)
-    } else {
-      renderProjectsList(body, projects, allTasks, ctx)
+    const renderProjectsInto = (target: HTMLElement, items: ProjectRecord[]) => {
+      if (state.projectViewMode === 'grid') {
+        renderProjectsGrid(target, items, allTasks, ctx, selection)
+      } else if (state.projectViewMode === 'table') {
+        renderProjectsTable(target, items, allTasks, ctx, selection)
+      } else {
+        renderProjectsList(target, items, allTasks, ctx, selection)
+      }
     }
+
+    if (projectFilter.groupBy === 'none') {
+      renderProjectsInto(body, projects)
+      selection.endRender()
+      return
+    }
+
+    for (const group of groupProjects(projects, projectFilter.groupBy, settings)) {
+      // Prefix keys so project group collapse state never collides with Tasks groups.
+      const collapseKey = `project-group:${group.key}`
+      const isCollapsed = state.collapsedGroups.has(collapseKey)
+      const groupEl = doc.createElement('div')
+      groupEl.className = `latm-group latm-proj-group forbid-edit${isCollapsed ? ' latm-group-collapsed' : ''}`
+      groupEl.setAttribute('data-latm-project-group-key', group.key)
+
+      const header = doc.createElement('div')
+      header.className = 'latm-group-header'
+      const leftPart = doc.createElement('div')
+      leftPart.className = 'latm-group-header-left'
+
+      // Collapsed groups render no rows, so their select-all stays disabled (as on Tasks).
+      leftPart.appendChild(
+        selection.registerGroup(group.key, group.label, isCollapsed ? [] : group.projects)
+      )
+
+      const chevBtn = doc.createElement('button')
+      chevBtn.type = 'button'
+      chevBtn.className = 'latm-icon-btn latm-group-toggle forbid-edit'
+      chevBtn.setAttribute('aria-label', isCollapsed ? 'Expand group' : 'Collapse group')
+      chevBtn.appendChild(createUiIcon(doc, isCollapsed ? 'chevronRight' : 'chevronDown', 12))
+      chevBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+      chevBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (state.collapsedGroups.has(collapseKey)) state.collapsedGroups.delete(collapseKey)
+        else state.collapsedGroups.add(collapseKey)
+        renderProjectsBody()
+      })
+      leftPart.appendChild(chevBtn)
+
+      if (group.kind === 'status' && group.statusDef) {
+        leftPart.appendChild(createStatusIcon(doc, group.statusDef.icon, group.statusDef.color, 14))
+      } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
+        const groupId = group.statusGroupDef.id.toLowerCase()
+        const sample = settings.projectStatuses.find((st) => st.group.toLowerCase() === groupId)
+        leftPart.appendChild(
+          sample
+            ? createStatusIcon(doc, sample.icon, sample.color, 14)
+            : createUiIcon(doc, 'layers', 13)
+        )
+      } else if (group.kind === 'priority') {
+        leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
+      }
+      const lbl = doc.createElement('span')
+      lbl.className = 'latm-group-label'
+      lbl.textContent = group.label
+      const countSpan = doc.createElement('span')
+      countSpan.className = 'latm-group-count'
+      countSpan.textContent = String(group.projects.length)
+      leftPart.append(lbl, countSpan)
+      header.appendChild(leftPart)
+      groupEl.appendChild(header)
+
+      if (!isCollapsed) {
+        const groupBody = doc.createElement('div')
+        groupBody.className = 'latm-group-body latm-proj-group-body'
+        groupBody.setAttribute('data-latm-project-group-body', 'true')
+        renderProjectsInto(groupBody, group.projects)
+        groupEl.appendChild(groupBody)
+      }
+      body.appendChild(groupEl)
+    }
+    selection.endRender()
   }
 
   listBtn.addEventListener('mousedown', (e) => {
@@ -2590,6 +2743,32 @@ function renderProjectsPane(
       }
       layoutSec.appendChild(grid)
       pBody.appendChild(layoutSec)
+
+      const groupSec = doc.createElement('div')
+      groupSec.className = 'latm-hub-pop-section'
+      const groupLbl = doc.createElement('div')
+      groupLbl.className = 'latm-hub-pop-label'
+      groupLbl.textContent = 'Group by'
+      groupSec.appendChild(groupLbl)
+      const groupGrid = doc.createElement('div')
+      groupGrid.className = 'latm-pop-grid-2'
+      const groupChoices: ProjectGroupBy[] = ['status', 'statusGroup', 'priority', 'none']
+      for (const val of groupChoices) {
+        const btn = doc.createElement('button')
+        btn.type = 'button'
+        btn.setAttribute('data-latm-proj-group-opt', val)
+        btn.className = `latm-pop-grid-btn forbid-edit ${projectFilter.groupBy === val ? 'latm-pop-grid-btn-active' : ''}`
+        btn.textContent = PROJECT_GROUP_LABELS[val]
+        btn.addEventListener('click', () => {
+          projectFilter.groupBy = val
+          persistHubViewState(ctx, state)
+          renderProjectsBody()
+          close()
+        })
+        groupGrid.appendChild(btn)
+      }
+      groupSec.appendChild(groupGrid)
+      pBody.appendChild(groupSec)
 
       pBody.appendChild(
         renderSortOptionsSection<ProjectSortBy>(doc, {
@@ -2839,14 +3018,30 @@ function openProjectsFilterPopover(
   )
 }
 
+const projectTableCleanups = new WeakMap<HTMLElement, (() => void)[]>()
+
+function runProjectRendererCleanups(container: HTMLElement): void {
+  const fns = projectTableCleanups.get(container)
+  if (!fns) return
+  projectTableCleanups.delete(container)
+  for (const fn of fns) fn()
+}
+
 function renderProjectsTable(
   container: HTMLElement,
   projects: ProjectRecord[],
   allTasks: ReturnType<UiContext['store']['getAllTasks']>,
-  ctx: UiContext
+  ctx: UiContext,
+  selection?: ProjectSelectionController
 ): void {
   const { doc, store, mutations } = ctx
   const settings = store.settings
+  const prevCleanups = projectTableCleanups.get(container)
+  if (prevCleanups) {
+    for (const fn of prevCleanups) fn()
+  }
+  const activeCleanups: (() => void)[] = []
+  projectTableCleanups.set(container, activeCleanups)
 
   const scrollWrap = doc.createElement('div')
   scrollWrap.className = 'latm-table-scroll-wrap'
@@ -2880,30 +3075,6 @@ function renderProjectsTable(
 
     const row = doc.createElement('div')
     row.className = 'latm-proj-row forbid-edit'
-    row.addEventListener('click', (e) => {
-      if (e.defaultPrevented) return
-      const target = e.target as (Node & { parentElement?: Element | null }) | null
-      const targetEl =
-        target && typeof target === 'object'
-          ? target.nodeType === 1 && typeof (target as unknown as Element).closest === 'function'
-            ? (target as unknown as Element)
-            : target.parentElement &&
-                target.parentElement.nodeType === 1 &&
-                typeof target.parentElement.closest === 'function'
-              ? target.parentElement
-              : null
-          : null
-      if (
-        targetEl?.closest(
-          'button, input, a, select, textarea, [role="button"], .latm-title-page-link'
-        )
-      ) {
-        return
-      }
-      e.preventDefault()
-      e.stopPropagation()
-      ctx.openPage(proj.originalName, e.shiftKey)
-    })
 
     // Col 1: P-N + Status icon + Title
     const nameCol = doc.createElement('div')
@@ -2930,15 +3101,22 @@ function renderProjectsTable(
       })
     })
 
-    const ticket = doc.createElement('span')
-    ticket.className = 'latm-task-row-ticket'
-    ticket.textContent = proj.ticketId
+    const ticket = createTicketColumn(doc, proj.ticketId)
 
-    const titleEl = doc.createElement('span')
-    titleEl.className = 'latm-proj-title'
-    appendRichTitle(doc, titleEl, proj.title, ctx.openPage)
+    const titleArea = createInlineTitleArea({
+      doc,
+      ctx,
+      entityType: 'project',
+      ticketId: proj.ticketId,
+      originalName: proj.originalName,
+      title: proj.title,
+      titleClassName: 'latm-proj-title',
+      rowEl: row,
+      onRegisterCleanup: (fn) => activeCleanups.push(fn),
+    })
 
-    nameCol.append(ticket, statusIconBtn, titleEl)
+    if (selection) nameCol.appendChild(selection.registerItem(proj, row))
+    nameCol.append(ticket, statusIconBtn, titleArea)
 
     // Col 2: Status pill
     const statusCol = doc.createElement('div')
@@ -3085,16 +3263,24 @@ function renderProjectsTable(
   }
 
   container.appendChild(scrollWrap)
+  syncTicketColumnWidth(scrollWrap)
 }
 
 function renderProjectsList(
   container: HTMLElement,
   projects: ProjectRecord[],
   allTasks: ReturnType<UiContext['store']['getAllTasks']>,
-  ctx: UiContext
+  ctx: UiContext,
+  selection?: ProjectSelectionController
 ): void {
   const { doc, store, mutations } = ctx
   const settings = store.settings
+  const prevCleanups = projectTableCleanups.get(container)
+  if (prevCleanups) {
+    for (const fn of prevCleanups) fn()
+  }
+  const activeCleanups: (() => void)[] = []
+  projectTableCleanups.set(container, activeCleanups)
 
   const listWrap = doc.createElement('div')
   listWrap.className = 'latm-proj-list'
@@ -3107,30 +3293,6 @@ function renderProjectsList(
     const row = doc.createElement('div')
     row.className = 'latm-proj-list-row forbid-edit'
     row.setAttribute('data-latm-project-ticket', proj.ticketId)
-    row.addEventListener('click', (e) => {
-      if (e.defaultPrevented) return
-      const target = e.target as (Node & { parentElement?: Element | null }) | null
-      const targetEl =
-        target && typeof target === 'object'
-          ? target.nodeType === 1 && typeof (target as unknown as Element).closest === 'function'
-            ? (target as unknown as Element)
-            : target.parentElement &&
-                target.parentElement.nodeType === 1 &&
-                typeof target.parentElement.closest === 'function'
-              ? target.parentElement
-              : null
-          : null
-      if (
-        targetEl?.closest(
-          'button, input, a, select, textarea, [role="button"], .latm-title-page-link'
-        )
-      ) {
-        return
-      }
-      e.preventDefault()
-      e.stopPropagation()
-      ctx.openPage(proj.originalName, e.shiftKey)
-    })
 
     // Left cluster: Priority icon + P-N + Status icon + Title + Progress pill
     const left = doc.createElement('div')
@@ -3177,19 +3339,26 @@ function renderProjectsList(
       })
     })
 
-    const ticket = doc.createElement('span')
-    ticket.className = 'latm-task-row-ticket'
-    ticket.textContent = proj.ticketId
+    const ticket = createTicketColumn(doc, proj.ticketId)
 
-    const titleEl = doc.createElement('span')
-    titleEl.className = 'latm-proj-title'
-    appendRichTitle(doc, titleEl, proj.title, ctx.openPage)
+    const titleArea = createInlineTitleArea({
+      doc,
+      ctx,
+      entityType: 'project',
+      ticketId: proj.ticketId,
+      originalName: proj.originalName,
+      title: proj.title,
+      titleClassName: 'latm-proj-title',
+      rowEl: row,
+      onRegisterCleanup: (fn) => activeCleanups.push(fn),
+    })
 
     const progPill = doc.createElement('span')
     progPill.className = 'latm-progress-pill latm-tabular-nums'
     progPill.textContent = `${prog.completed}/${prog.total}`
 
-    left.append(prioBtn, ticket, statusBtn, titleEl, progPill)
+    if (selection) left.appendChild(selection.registerItem(proj, row))
+    left.append(prioBtn, ticket, statusBtn, titleArea, progPill)
 
     // Right cluster: Labels (up to 2 + +N) + Target Date + Quick +Task
     const right = doc.createElement('div')
@@ -3288,13 +3457,15 @@ function renderProjectsList(
   }
 
   container.appendChild(listWrap)
+  syncTicketColumnWidth(listWrap)
 }
 
 function renderProjectsGrid(
   container: HTMLElement,
   projects: ProjectRecord[],
   allTasks: ReturnType<UiContext['store']['getAllTasks']>,
-  ctx: UiContext
+  ctx: UiContext,
+  selection?: ProjectSelectionController
 ): void {
   const { doc, store, mutations } = ctx
   const settings = store.settings
@@ -3344,6 +3515,7 @@ function renderProjectsGrid(
     ticket.className = 'latm-task-row-ticket'
     ticket.textContent = proj.ticketId
 
+    if (selection) idWrap.appendChild(selection.registerItem(proj, card))
     idWrap.append(ticket, stBtn)
 
     const rightMeta = doc.createElement('div')

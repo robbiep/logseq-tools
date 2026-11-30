@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildFilteredTaskTree,
   buildSubtaskIndex,
   collectForbiddenDropTargets,
   filterEffectiveMovedTasks,
@@ -119,5 +120,80 @@ describe('hierarchy', () => {
         byLower
       )
     ).toEqual([p.originalName, other.originalName])
+  })
+
+  it('keeps filtered-out ancestors as context rows so matching subtasks stay nested', () => {
+    const grand = makeTask(1, { status: 'Complete' })
+    const parent = makeTask(2, { status: 'Complete', parentTask: grand.originalName })
+    const child = makeTask(3, { status: 'In Progress', parentTask: parent.originalName })
+    const sibling = makeTask(4, { status: 'In Progress', parentTask: parent.originalName })
+    const loner = makeTask(5, { status: 'In Progress' })
+    const all = [grand, parent, child, sibling, loner]
+    const byLower = new Map(all.map((t) => [t.lowerName, t]))
+
+    const tree = buildFilteredTaskTree([loner, sibling, child], byLower, { includeContext: true })
+    expect(tree.tasks.map((t) => t.ticketId)).toEqual(['T-5', 'T-1', 'T-2', 'T-4', 'T-3'])
+    expect([...tree.contextLowerNames]).toEqual([grand.lowerName, parent.lowerName])
+    expect(tree.rootTasks.map((t) => t.ticketId)).toEqual(['T-5', 'T-1'])
+    expect(tree.subtaskIndex.childrenByParent.get(grand.lowerName)?.map((t) => t.ticketId)).toEqual(['T-2'])
+    expect(tree.subtaskIndex.childrenByParent.get(parent.lowerName)?.map((t) => t.ticketId)).toEqual([
+      'T-4',
+      'T-3',
+    ])
+    expect(tree.anchorByRoot.get(grand.lowerName)?.ticketId).toBe('T-4')
+    expect(tree.matchCountByRoot.get(grand.lowerName)).toBe(2)
+    expect(tree.matchCountByRoot.get(loner.lowerName)).toBe(1)
+    expect([...tree.forcedExpandedLowerNames].sort()).toEqual([grand.lowerName, parent.lowerName].sort())
+
+    // Flat mode (subtasks hidden): no context, every match is a root
+    const flat = buildFilteredTaskTree([loner, child], byLower, { includeContext: false })
+    expect(flat.contextLowerNames.size).toBe(0)
+    expect(flat.rootTasks.map((t) => t.ticketId)).toEqual(['T-5', 'T-3'])
+  })
+
+  it('stops context ancestor walks at the root parent, matching ancestors, and cycles', () => {
+    const root = makeTask(1)
+    const mid = makeTask(2, { parentTask: root.originalName })
+    const leaf = makeTask(3, { parentTask: mid.originalName })
+    const byLower = new Map([root, mid, leaf].map((t) => [t.lowerName, t]))
+
+    const scoped = buildFilteredTaskTree([leaf], byLower, {
+      includeContext: true,
+      rootParentLowerName: root.lowerName,
+    })
+    expect([...scoped.contextLowerNames]).toEqual([mid.lowerName])
+    expect(scoped.rootTasks.map((t) => t.ticketId)).toEqual(['T-2'])
+
+    const withMatchingRoot = buildFilteredTaskTree([root, leaf], byLower, { includeContext: true })
+    expect([...withMatchingRoot.contextLowerNames]).toEqual([mid.lowerName])
+    expect(withMatchingRoot.rootTasks.map((t) => t.ticketId)).toEqual(['T-1'])
+    expect([...withMatchingRoot.matchCountByRoot]).toEqual([[root.lowerName, 1]])
+
+    const a = makeTask(10, { parentTask: 'Tasks/(T-11) Task 11' })
+    const b = makeTask(11, { parentTask: a.originalName })
+    const c = makeTask(12, { parentTask: a.originalName })
+    const cyc = new Map([a, b, c].map((t) => [t.lowerName, t]))
+    const cyclic = buildFilteredTaskTree([c], cyc, { includeContext: true })
+    expect(cyclic.tasks.map((t) => t.ticketId).sort()).toEqual(['T-10', 'T-11', 'T-12'])
+    // Cycle-broken nodes surface as roots so nothing vanishes from the view
+    expect(cyclic.rootTasks.length).toBeGreaterThan(0)
+  })
+
+  it('treats visible non-primary rows as hierarchy-only: grouped by their matches and force-expanded', () => {
+    const parent = makeTask(1, { status: 'Backlog' })
+    const child = makeTask(2, { status: 'In Progress', parentTask: parent.originalName })
+    const grandchild = makeTask(3, { status: 'Backlog', parentTask: child.originalName })
+    const byLower = new Map([parent, child, grandchild].map((t) => [t.lowerName, t]))
+
+    const tree = buildFilteredTaskTree([parent, child, grandchild], byLower, {
+      includeContext: true,
+      primaryLowerNames: new Set([child.lowerName]),
+    })
+    expect(tree.contextLowerNames.size).toBe(0)
+    expect(tree.rootTasks.map((t) => t.ticketId)).toEqual(['T-1'])
+    expect(tree.anchorByRoot.get(parent.lowerName)?.ticketId).toBe('T-2')
+    expect(tree.matchCountByRoot.get(parent.lowerName)).toBe(1)
+    // Only the ancestor of the match is forced open; the match's own children follow user toggles
+    expect([...tree.forcedExpandedLowerNames]).toEqual([parent.lowerName])
   })
 })

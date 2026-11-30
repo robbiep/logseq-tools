@@ -387,7 +387,7 @@ export function renderProjectHeader(
 
   card.appendChild(metaBar)
 
-  if (project.createdAt || project.editedAt) {
+  if (project.createdAt || project.editedAt || project.statusChangedAt) {
     const tsRow = doc.createElement('div')
     tsRow.className = 'latm-timestamps-row'
     if (project.createdAt) {
@@ -405,6 +405,14 @@ export function renderProjectHeader(
       editedEl.title = `Edited: ${project.editedAt}`
       editedEl.textContent = `Edited: ${formatShortTimestampDisplay(project.editedAt)}`
       tsRow.appendChild(editedEl)
+    }
+    if (project.statusChangedAt) {
+      const statusChangedEl = doc.createElement('span')
+      statusChangedEl.className = 'latm-timestamp-item latm-tabular-nums'
+      statusChangedEl.setAttribute('data-latm-timestamp', 'status-changed')
+      statusChangedEl.title = `Status changed: ${project.statusChangedAt}`
+      statusChangedEl.textContent = `Status changed: ${formatShortTimestampDisplay(project.statusChangedAt)}`
+      tsRow.appendChild(statusChangedEl)
     }
     card.appendChild(tsRow)
   }

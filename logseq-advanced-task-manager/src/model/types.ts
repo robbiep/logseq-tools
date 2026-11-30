@@ -89,6 +89,7 @@ export type TaskSortBy =
   | 'scheduled'
   | 'created'
   | 'edited'
+  | 'statusChanged'
   | 'name'
 
 export type SortDirection = 'asc' | 'desc'
@@ -118,12 +119,16 @@ export type ProjectSortBy =
   | 'startDate'
   | 'created'
   | 'edited'
+  | 'statusChanged'
   | 'name'
 
 export type DueFilter = 'overdue' | 'today' | 'upcoming' | 'none'
 
+export type ProjectGroupBy = 'status' | 'statusGroup' | 'priority' | 'none'
+
 export interface ProjectFilterState {
   search: string
+  groupBy: ProjectGroupBy
   sortBy: ProjectSortBy
   sortDir: SortDirection
   statuses: string[]
@@ -148,6 +153,8 @@ export interface SavedView {
   viewMode?: TaskViewMode
   filter: FilterState
   showSubtasks: boolean
+  /** Show subtasks in the Closed status group (default false; absent on older views). */
+  showClosedSubtasks?: boolean
   manualOrder?: string[]
 }
 
@@ -156,6 +163,7 @@ export interface HubTasksViewState {
   activeViewId: string | null
   viewMode: TaskViewMode
   showSubtasks: boolean
+  showClosedSubtasks?: boolean
   filter: FilterState
 }
 
@@ -224,6 +232,7 @@ export interface TaskRecord {
   labels: string[]
   createdAt?: string | null
   editedAt?: string | null
+  statusChangedAt?: string | null
   rawBlock1Content: string | null
   hasPropertiesBlock: boolean
 }
@@ -243,6 +252,7 @@ export interface ProjectRecord {
   labels: string[]
   createdAt?: string | null
   editedAt?: string | null
+  statusChangedAt?: string | null
   rawBlock1Content: string | null
   hasPropertiesBlock: boolean
 }
@@ -273,6 +283,16 @@ export interface TaskGroup {
   statusGroupDef?: StatusGroupDefinition
   priority?: Priority | null
   tasks: TaskRecord[]
+}
+
+export interface ProjectGroup {
+  key: string
+  label: string
+  kind: 'status' | 'statusGroup' | 'priority' | 'all'
+  statusDef?: StatusDefinition
+  statusGroupDef?: StatusGroupDefinition
+  priority?: Priority | null
+  projects: ProjectRecord[]
 }
 
 export interface LegacyTodoItem {

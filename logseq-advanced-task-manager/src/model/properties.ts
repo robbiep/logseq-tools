@@ -110,6 +110,7 @@ export interface ParsedTaskFields {
   labels: string[]
   createdAt: string | null
   editedAt: string | null
+  statusChangedAt: string | null
 }
 
 export function parseTaskProperties(
@@ -134,6 +135,7 @@ export function parseTaskProperties(
     labels: parseLabelsValue(getVal('labels')),
     createdAt: parsePageLinkValue(getVal('created')),
     editedAt: parsePageLinkValue(getVal('edited')),
+    statusChangedAt: parsePageLinkValue(getVal('status-changed')),
   }
 }
 
@@ -145,6 +147,7 @@ export interface ParsedProjectFields {
   labels: string[]
   createdAt: string | null
   editedAt: string | null
+  statusChangedAt: string | null
 }
 
 export function parseProjectProperties(
@@ -167,6 +170,7 @@ export function parseProjectProperties(
     labels: parseLabelsValue(getVal('labels')),
     createdAt: parsePageLinkValue(getVal('created')),
     editedAt: parsePageLinkValue(getVal('edited')),
+    statusChangedAt: parsePageLinkValue(getVal('status-changed')),
   }
 }
 

@@ -24,6 +24,7 @@ import {
   type TasksHubState,
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
+import { clearProjectSelectionResources } from '../ui/projectSelection'
 
 type MountedKind = 'task' | 'project' | 'hub'
 
@@ -108,6 +109,7 @@ export class PageViewsManager {
       projectFilter: createDefaultProjectFilterState(),
       showCompletedProjects: this.ctx.store.settings.showCompletedByDefault,
       showSubtasks: true,
+      showClosedSubtasks: false,
       filter: {
         ...baseFilter,
         groupBy: 'status',
@@ -141,6 +143,7 @@ export class PageViewsManager {
     this.hubState.preset = taskPreset
     this.hubState.taskViewMode = normalizeTaskViewMode(persisted.tasks.viewMode)
     this.hubState.showSubtasks = persisted.tasks.showSubtasks !== false
+    this.hubState.showClosedSubtasks = persisted.tasks.showClosedSubtasks === true
     this.hubState.activeViewId = taskActiveView ? taskActiveView.id : null
     this.hubState.filter = cloneFilterState(persisted.tasks.filter)
     this.hubState.manualOrder = taskActiveView
@@ -910,6 +913,7 @@ export class PageViewsManager {
     this.detachHubReadOnlyGuards()
     if (this.mountedMain?.mountEl) {
       clearGroupedListResources(this.mountedMain.mountEl)
+      clearProjectSelectionResources(this.mountedMain.mountEl)
       this.mountedMain.mountEl
         .querySelectorAll('[data-latm-grouped-list="true"], .latm-hub-body, .latm-subtasks-card > div')
         .forEach((el) => clearGroupedListResources(el as HTMLElement))
