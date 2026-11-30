@@ -1,4 +1,5 @@
 import type { ProjectRecord } from '../model/types'
+import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { createUiIcon } from './icons'
@@ -174,10 +175,13 @@ export function createProjectSelectionController(opts: {
           dateFormat: store.dateFormat,
           startOfWeek: store.startOfWeek,
           onSelect: (formatted) => {
-            void mutations.bulkUpdateProjectFields(selectedNames, { [field]: formatted })
+            reportFailure(
+              ctx,
+              mutations.bulkUpdateProjectFields(selectedNames, { [field]: formatted })
+            )
           },
           onClear: () => {
-            void mutations.bulkUpdateProjectFields(selectedNames, { [field]: null })
+            reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [field]: null }))
           },
         })
       })
@@ -191,14 +195,17 @@ export function createProjectSelectionController(opts: {
         statusGroups: settings.projectStatusGroups,
         currentStatus: firstProject?.status ?? '',
         onSelect: (nextStatus) => {
-          void mutations.bulkUpdateProjectFields(selectedNames, { status: nextStatus })
+          reportFailure(
+            ctx,
+            mutations.bulkUpdateProjectFields(selectedNames, { status: nextStatus })
+          )
         },
       })
     })
 
     addActionBtn('priority', 'Priority', 'flag', (btn) => {
       openPriorityPicker(doc, toAnchorRect(btn), firstProject?.priority ?? null, (prio) => {
-        void mutations.bulkUpdateProjectFields(selectedNames, { priority: prio })
+        reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { priority: prio }))
       })
     })
 
@@ -226,12 +233,15 @@ export function createProjectSelectionController(opts: {
           for (const l of nextLabels) nextLowerMap.set(l.toLowerCase(), l)
           for (const [lower, orig] of nextLowerMap.entries()) {
             if (!prevSelected.has(lower)) {
-              void mutations.bulkModifyProjectLabels(selectedNames, { add: orig })
+              reportFailure(ctx, mutations.bulkModifyProjectLabels(selectedNames, { add: orig }))
             }
           }
           for (const prevLower of prevSelected) {
             if (!nextLowerMap.has(prevLower)) {
-              void mutations.bulkModifyProjectLabels(selectedNames, { remove: prevLower })
+              reportFailure(
+                ctx,
+                mutations.bulkModifyProjectLabels(selectedNames, { remove: prevLower })
+              )
             }
           }
           prevSelected = new Set(nextLowerMap.keys())

@@ -12,6 +12,7 @@ import {
   isPageBlocksEmpty,
 } from '../model/reconcile'
 import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
+import { reportFailure } from '../reportFailure'
 import type { EntityMutations } from './mutations'
 import type { TaskManagerStore } from './store'
 
@@ -111,7 +112,7 @@ export class TicketReconciler {
     if (this.deferredTimer) clearTimeout(this.deferredTimer)
     this.deferredTimer = setTimeout(() => {
       this.deferredTimer = null
-      void this.flushDeferred(hostDoc)
+      reportFailure(this.callbacks, this.flushDeferred(hostDoc), 'Ticket link check failed')
     }, delayMs)
   }
 
@@ -130,7 +131,7 @@ export class TicketReconciler {
     if (!this.destroyed && this.deferredBlockUuids.size > 0 && !this.deferredTimer) {
       this.deferredTimer = setTimeout(() => {
         this.deferredTimer = null
-        void this.flushDeferred(hostDoc)
+        reportFailure(this.callbacks, this.flushDeferred(hostDoc), 'Ticket link check failed')
       }, 650)
     }
   }

@@ -27,6 +27,7 @@ import {
   syncCategoryForGroup,
   validateStatusList,
 } from '../model/workflows'
+import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { closeActiveIconPicker, openIconPicker } from './iconPicker'
 import { createStatusIcon, createUiIcon } from './icons'
@@ -971,7 +972,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
       resetBtn.disabled = true
       saveBtn.textContent = 'Updating...'
 
-      void (async () => {
+      const migrate = async () => {
         let totalUpdated = 0
         const allFailed: string[] = []
 
@@ -1005,7 +1006,8 @@ export function openSettingsDrawer(ctx: UiContext): void {
           )
         }
         close()
-      })()
+      }
+      reportFailure(ctx, migrate(), 'Status migration failed')
     })
 
     footer.append(resetBtn, saveBtn)
