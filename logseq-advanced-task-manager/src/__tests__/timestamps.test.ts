@@ -480,6 +480,17 @@ describe('Created and Edited timestamps', () => {
       vi.setSystemTime(new Date(2026, 10, 27, 12, 0))
       await mutations.updateProjectFields(project.originalName, { status: 'Completed' })
       expect(store.getProject(project.originalName)?.statusChangedAt).toBe('2026-11-27 12:00')
+
+      // Every transition is recorded in history; non-status edits and no-ops are not
+      expect(store.statusHistory.get(task.ticketId)).toEqual([
+        { at: '2026-11-27 09:00', from: null, to: task.status },
+        { at: '2026-11-27 11:00', from: task.status, to: 'In Progress' },
+        { at: '2026-11-27 11:30', from: 'In Progress', to: 'Done' },
+      ])
+      expect(store.statusHistory.get(project.ticketId)).toEqual([
+        { at: '2026-11-27 09:00', from: null, to: project.status },
+        { at: '2026-11-27 12:00', from: project.status, to: 'Completed' },
+      ])
     })
 
     it('does not stamp status-changed during Settings status migrations', async () => {
@@ -489,6 +500,8 @@ describe('Created and Edited timestamps', () => {
       await mutations.applyStatusMigrations('task', statusMap)
       expect(store.getTask(task.originalName)?.status).toBe('Renamed Status')
       expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
+      // A status rename is not a transition: history keeps only the creation entry
+      expect(store.statusHistory.get(task.ticketId)).toHaveLength(1)
     })
 
     it('backfills missing status-changed from edited (then created) without bumping edited', async () => {
@@ -533,21 +546,30 @@ describe('Created and Edited timestamps', () => {
       expect((await mutations.backfillStatusChangedTimestamps()).updatedCount).toBe(0)
     })
 
-    it('stamps status-changed from touchEditedTimeIfNeeded only when a manual status edit is flagged', async () => {
+    it('stamps status-changed and records history from touchEditedTimeIfNeeded only for real manual status edits', async () => {
       const { task } = await mutations.createTask({ title: 'Manual Edit' })
 
       vi.setSystemTime(new Date(2026, 10, 27, 9, 5))
       expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(true)
       expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
 
+      // previousStatus equal to the current status is not a transition
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 6))
+      await mutations.touchEditedTimeIfNeeded(task.originalName, { previousStatus: task.status })
+      expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
+
       // Same minute as edited, but a status change still needs stamping
-      vi.setSystemTime(new Date(2026, 10, 27, 9, 5, 30))
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 6, 30))
       expect(
-        await mutations.touchEditedTimeIfNeeded(task.originalName, { statusChanged: true })
+        await mutations.touchEditedTimeIfNeeded(task.originalName, { previousStatus: 'Backlog' })
       ).toBe(true)
       const t = store.getTask(task.originalName)!
-      expect(t.statusChangedAt).toBe('2026-11-27 09:05')
-      expect(t.rawBlock1Content).toContain('status-changed:: 2026-11-27 09:05')
+      expect(t.statusChangedAt).toBe('2026-11-27 09:06')
+      expect(t.rawBlock1Content).toContain('status-changed:: 2026-11-27 09:06')
+      expect(store.statusHistory.get(task.ticketId)).toEqual([
+        { at: '2026-11-27 09:00', from: null, to: task.status },
+        { at: '2026-11-27 09:06', from: 'Backlog', to: task.status },
+      ])
     })
   })
 

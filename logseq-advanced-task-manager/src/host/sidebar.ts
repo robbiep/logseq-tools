@@ -2,10 +2,10 @@ import { createUiIcon } from '../ui/icons'
 
 export class SidebarShortcutManager {
   private doc: Document
-  private onOpenTasksHub: () => void
+  private onOpenTasksHub: (shiftKey?: boolean) => void
   private itemEl: HTMLButtonElement | null = null
 
-  constructor(doc: Document, onOpenTasksHub: () => void) {
+  constructor(doc: Document, onOpenTasksHub: (shiftKey?: boolean) => void) {
     this.doc = doc
     this.onOpenTasksHub = onOpenTasksHub
   }
@@ -28,6 +28,7 @@ export class SidebarShortcutManager {
     item.type = 'button'
     item.className = 'latm-sidebar-item forbid-edit'
     item.setAttribute('data-latm-mount', 'sidebar-tasks')
+    item.title = 'Open Tasks Hub (Shift+Click for Right Sidebar)'
     item.style.width = 'calc(100% - 16px)'
     item.style.border = 'none'
     item.style.background = 'transparent'
@@ -45,7 +46,7 @@ export class SidebarShortcutManager {
     item.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      this.onOpenTasksHub()
+      this.onOpenTasksHub(e.shiftKey)
     })
 
     navContainer.appendChild(item)

@@ -55,7 +55,7 @@ function normalizeUuid(raw: unknown): string {
   return raw != null ? String(raw) : ''
 }
 
-async function queryTasksBlocksViaDatascript(): Promise<Array<{ uuid: string; content: string }> | null> {
+export async function queryTasksBlocksViaDatascript(): Promise<Array<{ uuid: string; content: string }> | null> {
   const db = getDbApi()
   if (!db || typeof db.datascriptQuery !== 'function') return null
   try {

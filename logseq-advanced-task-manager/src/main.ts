@@ -118,9 +118,13 @@ async function main(): Promise<void> {
     }
   }
 
-  const openTasksHubPage = async () => {
+  const openTasksHubPage = async (shiftKey = false) => {
     await mutations.ensureTasksHubPage()
-    logseq.App.pushState('page', { name: 'Tasks' })
+    if (shiftKey) {
+      openPage('Tasks', true)
+    } else {
+      logseq.App.pushState('page', { name: 'Tasks' })
+    }
   }
 
   const showToast = (
@@ -151,7 +155,9 @@ async function main(): Promise<void> {
     searchPages: (query) => pageIndex.search(query),
     openPage,
     openTasksHub: (pane = 'tasks', shiftKey = false) => {
-      if (!shiftKey) {
+      if (shiftKey) {
+        pageViews.setPendingSidebarHubPane(pane)
+      } else {
         pageViews.setHubPane(pane)
       }
       openPage('Tasks', shiftKey)
@@ -294,8 +300,8 @@ async function main(): Promise<void> {
     getSettings: () => store.settings,
   })
 
-  const sidebar = new SidebarShortcutManager(hostDoc, () => {
-    void openTasksHubPage()
+  const sidebar = new SidebarShortcutManager(hostDoc, (shiftKey) => {
+    void openTasksHubPage(shiftKey)
   })
 
   const observer = new HostDomObserver(hostDoc, inlinePills, pageViews, sidebar, searchResults)
@@ -320,6 +326,7 @@ async function main(): Promise<void> {
       pageIndex.invalidate()
       observer.scheduleScan(40)
       void pageViews.refreshLegacyCount()
+      void store.statusHistory.load()
       void mutations.backfillStatusChangedTimestamps()
     },
   })
@@ -465,7 +472,10 @@ async function main(): Promise<void> {
               pendingEditedPages.add(pageName)
             }
           }
-        } else if (typeof blk.content === 'string' && blk.content.includes('latm-state:')) {
+        } else if (
+          typeof blk.content === 'string' &&
+          (blk.content.includes('latm-state:') || blk.content.includes('latm-status-history:'))
+        ) {
           pendingTasksPageChanged = true
         }
       }
@@ -490,6 +500,7 @@ async function main(): Promise<void> {
         }
         if (shouldRefreshTasksState) {
           await store.refreshGraphStateFromTasksPage()
+          await store.statusHistory.load()
         }
         const statusBefore = new Map<string, string | undefined>()
         for (const pageName of editedPageBatch) {
@@ -502,8 +513,10 @@ async function main(): Promise<void> {
           const prevStatus = statusBefore.get(pageName)
           const nextStatus = store.getEntityByPageName(pageName)?.status
           await mutations.touchEditedTimeIfNeeded(pageName, {
-            statusChanged:
-              prevStatus !== undefined && nextStatus !== undefined && prevStatus !== nextStatus,
+            previousStatus:
+              prevStatus !== undefined && nextStatus !== undefined && prevStatus !== nextStatus
+                ? prevStatus
+                : null,
           })
         }
         if (blockBatch.length > 0) {

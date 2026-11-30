@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TaskManagerStore } from '../data/store'
+import { InlinePillsManager } from '../host/inlinePills'
+import { HostDomObserver } from '../host/observer'
 import { PageViewsManager } from '../host/pageViews'
+import { SidebarShortcutManager } from '../host/sidebar'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { STYLES } from '../styles'
@@ -139,6 +142,16 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
           tasksByLower.get(name.toLowerCase()) ?? projectsByLower.get(name.toLowerCase()) ?? null,
         getDuplicateTicketConflicts: () => [],
         refreshPages: vi.fn(async () => {}),
+        statusHistory: {
+          get: (ticketId: string) =>
+            ticketId === 'T-42'
+              ? [
+                  { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+                  { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
+                  { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
+                ]
+              : [],
+        },
       } as unknown as UiContext['store'],
       mutations: {
         createTask: vi.fn(),
@@ -178,6 +191,62 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     manager.destroy()
     document.body.innerHTML = ''
     delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('mounts a collapsed Status Change History section directly above Linked References without churn', async () => {
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    await manager.sync()
+
+    const section = document.querySelector('[data-latm-mount="status-history"]') as HTMLElement
+    expect(section).not.toBeNull()
+    expect(section.classList.contains('forbid-edit')).toBe(true)
+    const linkedRefs = document.querySelector('#main-content-container .references.page-linked')
+    expect(section.nextElementSibling).toBe(linkedRefs)
+    expect(section.textContent).toContain('Status Change History')
+    // Collapsed by default: header + count only
+    expect(section.querySelectorAll('[data-latm-status-history-row]').length).toBe(0)
+    expect(
+      section.querySelector('.latm-status-history-header')?.getAttribute('aria-expanded')
+    ).toBe('false')
+    expect(section.querySelector('h2.font-medium')?.textContent).toContain('Status Change History')
+    expect(section.querySelector('.block-control .rotating-arrow.collapsed svg')).not.toBeNull()
+    // Logseq centers `.foldable-title` (margin: 0 auto) unless it sits in a block `.content` wrapper
+    expect(section.querySelector('.foldable-title')?.parentElement?.className).toBe('content')
+    expect(section.querySelector('h2 .latm-progress-pill')?.textContent).toBe('3')
+
+    ;(section.querySelector('.latm-status-history-header') as HTMLElement).click()
+    expect(section.querySelector('.rotating-arrow.not-collapsed')).not.toBeNull()
+    const rows = Array.from(section.querySelectorAll('[data-latm-status-history-row]'))
+    expect(rows.length).toBe(3)
+    // Newest first
+    expect(rows[0].textContent).toContain('In Progress')
+    expect(rows[0].querySelector('.latm-status-history-time')?.getAttribute('title')).toBe(
+      'Nov 22nd, 2026 11:00'
+    )
+    expect(rows[2].textContent).toContain('Created as')
+
+    // Repeated syncs keep the same node in place and preserve expanded state
+    await manager.sync()
+    await manager.sync()
+    expect(document.querySelectorAll('[data-latm-mount="status-history"]').length).toBe(1)
+    expect(document.querySelector('[data-latm-mount="status-history"]')).toBe(section)
+    expect(section.querySelectorAll('[data-latm-status-history-row]').length).toBe(3)
+
+    // Navigating away removes the section
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    await manager.sync()
+    expect(document.querySelector('[data-latm-mount="status-history"]')).toBeNull()
+  })
+
+  it('mounts Status Change History on Project pages too, with an empty state', async () => {
+    currentPage = { originalName: project.originalName, name: project.lowerName }
+    await manager.sync()
+    const section = document.querySelector('[data-latm-mount="status-history"]') as HTMLElement
+    expect(section).not.toBeNull()
+    ;(section.querySelector('.latm-status-history-header') as HTMLElement).click()
+    expect(section.querySelector('.latm-status-history-empty')?.textContent).toContain(
+      'No transitions recorded yet'
+    )
   })
 
   it('includes CSS rules hiding hierarchy on managed pages and references/editor on Tasks Hub', () => {
@@ -515,6 +584,16 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
           tasksByLower.get(name.toLowerCase()) ?? projectsByLower.get(name.toLowerCase()) ?? null,
         getDuplicateTicketConflicts: () => [],
         refreshPages: vi.fn(async () => {}),
+        statusHistory: {
+          get: (ticketId: string) =>
+            ticketId === 'T-42'
+              ? [
+                  { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+                  { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
+                  { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
+                ]
+              : [],
+        },
       } as unknown as UiContext['store'],
       mutations: {
         createTask: vi.fn(),
@@ -853,5 +932,444 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
     expect(document.querySelector('.latm-task-table-header')).not.toBeNull()
 
     mgr2.destroy()
+  })
+})
+
+describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
+  let currentPage: { originalName?: string; name?: string } | null
+  let exitEditingModeSpy: ReturnType<typeof vi.fn>
+  let saveGraphStateSpy: ReturnType<typeof vi.fn>
+  let ensureHydratedSpy: ReturnType<typeof vi.fn>
+  let task: TaskRecord
+  let project: ProjectRecord
+  let ctx: UiContext
+  let manager: PageViewsManager
+
+  function buildSidebarTasksItem(opts?: {
+    itemType?: 'page' | 'block'
+    title?: string
+    panelId?: string
+    usePageTitleClass?: boolean
+  }): HTMLElement {
+    const itemType = opts?.itemType ?? 'page'
+    const title = opts?.title ?? 'Tasks'
+    const panelId = opts?.panelId ?? 'sidebar-panel-content-0'
+    const item = document.createElement('div')
+    item.className = `flex sidebar-item content color-level rounded-md shadow-lg item-type-${itemType}`
+    item.innerHTML = `
+      <div class="flex flex-col w-full relative">
+        <div class="flex flex-row justify-between pr-2 sidebar-item-header">
+          <button id="sidebar-panel-header-0" type="button" class="sidebar-collapse-btn">
+            <div class="flex items-center page-title"><span>${title}</span></div>
+          </button>
+          <button type="button" class="sidebar-close-btn">×</button>
+        </div>
+        <div role="region" id="${panelId}" class="initial">
+          <div class="page relative">
+            <div class="relative">
+              <div class="ls-page-title"><span class="title">${title}</span></div>
+              <div class="page-blocks-inner">
+                <div class="ls-block">
+                  <textarea class="native-sidebar-tasks-editor"></textarea>
+                </div>
+              </div>
+              <div class="add-block">Add a block</div>
+            </div>
+            <div class="page-hierarchy mt-6">
+              <div class="foldable-title"><h2>Hierarchy</h2></div>
+              <div class="page-hierarchy-links">Tasks/(T-42) Call dad</div>
+            </div>
+            <div class="references page-linked mt-6">
+              <div class="foldable-title"><h2>2 Linked References</h2></div>
+              <div class="references-blocks">Ref content</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+    if (opts?.usePageTitleClass === false) {
+      const titleDiv = item.querySelector('.page-title')
+      titleDiv?.remove()
+    }
+    return item
+  }
+
+  beforeEach(() => {
+    task = makeTask()
+    project = makeProject()
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    exitEditingModeSpy = vi.fn()
+    saveGraphStateSpy = vi.fn()
+    ensureHydratedSpy = vi.fn()
+
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: {
+        getCurrentPage: vi.fn(async () => currentPage),
+        exitEditingMode: exitEditingModeSpy,
+      },
+    }
+
+    document.body.innerHTML = `
+      <div id="left-sidebar">
+        <div class="nav-header"></div>
+      </div>
+      <div id="main-content-container">
+        <div class="cp__sidebar-main-content">
+          <div class="page relative">
+            <div class="relative">
+              <div class="ls-page-title"><span class="title">Daily Notes</span></div>
+              <div class="page-blocks-inner"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="right-sidebar">
+        <div class="sidebar-item-list">
+          <div class="sidebar-item item-type-page" data-test-item="regular">
+            <div class="sidebar-item-header">
+              <a class="page-ref" data-ref="Notes/Regular">Notes/Regular</a>
+            </div>
+            <div role="region" id="sidebar-panel-content-1">
+              <div class="page relative">
+                <div class="page-blocks-inner">
+                  <textarea class="regular-sidebar-editor"></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+
+    const tasksByLower = new Map([[task.lowerName, task]])
+    const projectsByLower = new Map([[project.lowerName, project]])
+
+    ctx = {
+      doc: document,
+      store: {
+        version: 1,
+        hasLoadedGraphStateFromPage: true,
+        settings: {
+          ...DEFAULT_SETTINGS,
+          hubViewState: {
+            activePane: 'tasks',
+            tasks: {
+              preset: 'active',
+              activeViewId: null,
+              viewMode: 'table',
+              showSubtasks: true,
+              showClosedSubtasks: false,
+              filter: {
+                search: '',
+                statuses: [],
+                statusGroups: [],
+                categories: [],
+                priorities: [],
+                labels: [],
+                projects: [],
+                dueStates: [],
+                groupBy: 'project',
+                sortBy: 'custom',
+                sortDir: 'asc',
+              },
+            },
+            projects: {
+              preset: 'active',
+              activeViewId: null,
+              viewMode: 'grid',
+              filter: {
+                search: '',
+                statuses: [],
+                statusGroups: [],
+                priorities: [],
+                labels: [],
+                targetDueStates: [],
+                groupBy: 'none',
+                sortBy: 'default',
+                sortDir: 'asc',
+              },
+            },
+          },
+        },
+        dateFormat: 'MMM do, yyyy',
+        startOfWeek: 0,
+        allLabels: new Set<string>(),
+        tasksByLower,
+        projectsByLower,
+        getAllTasks: () => Array.from(tasksByLower.values()),
+        getAllProjects: () => Array.from(projectsByLower.values()),
+        getTask: (name: string | null | undefined) =>
+          name ? tasksByLower.get(name.toLowerCase()) ?? null : null,
+        getProject: (name: string | null | undefined) =>
+          name ? projectsByLower.get(name.toLowerCase()) ?? null : null,
+        getEntityByPageName: (name: string) =>
+          tasksByLower.get(name.toLowerCase()) ?? projectsByLower.get(name.toLowerCase()) ?? null,
+        getDuplicateTicketConflicts: () => [],
+        refreshPages: vi.fn(async () => {}),
+        statusHistory: {
+          get: (ticketId: string) =>
+            ticketId === 'T-42'
+              ? [
+                  { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+                  { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
+                  { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
+                ]
+              : [],
+        },
+      } as unknown as UiContext['store'],
+      mutations: {
+        createTask: vi.fn(),
+        updateTaskFields: vi.fn(),
+        updateProjectFields: vi.fn(),
+        renameEntity: vi.fn(),
+      } as unknown as UiContext['mutations'],
+      todoSync: {
+        queryLegacyTodos: vi.fn(async () => []),
+      } as unknown as UiContext['todoSync'],
+      openPage: vi.fn(),
+      openTasksHub: (pane = 'tasks', shiftKey = false) => {
+        if (shiftKey) {
+          manager.setPendingSidebarHubPane(pane)
+        } else {
+          manager.setHubPane(pane)
+        }
+        ctx.openPage('Tasks', shiftKey)
+      },
+      showToast: vi.fn(),
+      copyToClipboard: vi.fn(),
+      isRawPropsShownForPage: () => false,
+      toggleRawPropsForPage: vi.fn(),
+      openCreateTaskModal: vi.fn(),
+      openCreateProjectModal: vi.fn(),
+      openPromoteModalForBlock: vi.fn(),
+      openPromoteModalForItem: vi.fn(),
+      openConfirmDeleteTask: vi.fn(),
+      openConfirmDeleteProject: vi.fn(),
+      openLegacyDrawer: vi.fn(),
+      openSettingsDrawer: vi.fn(),
+      openTicketConflictModal: vi.fn(),
+      saveGraphState: saveGraphStateSpy,
+      ensureHydrated: ensureHydratedSpy,
+    }
+
+    manager = new PageViewsManager(ctx)
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('mounts a compact Tasks Hub inside the collapsible right-sidebar content region and defaults to list mode', async () => {
+    const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+    const tasksItem = buildSidebarTasksItem()
+    sidebarList.prepend(tasksItem)
+
+    await manager.sync()
+
+    expect(tasksItem.classList.contains('latm-hub-page')).toBe(true)
+    expect(tasksItem.classList.contains('latm-hide-hierarchy')).toBe(true)
+    expect(ensureHydratedSpy).toHaveBeenCalledWith('hub-mount', { forceIfEmpty: true })
+
+    const panelContent = tasksItem.querySelector('#sidebar-panel-content-0') as HTMLElement
+    const mountEl = panelContent.querySelector('[data-latm-mount="tasks-hub"]') as HTMLElement
+    expect(mountEl).not.toBeNull()
+    // Mounted directly inside the collapsible region before .page-blocks-inner (not in header)
+    expect(mountEl.nextElementSibling?.classList.contains('page-blocks-inner')).toBe(true)
+
+    const hubEl = mountEl.querySelector('.latm-hub') as HTMLElement
+    expect(hubEl).not.toBeNull()
+    expect(hubEl.classList.contains('latm-hub-compact')).toBe(true)
+    expect(hubEl.getAttribute('data-latm-hub-variant')).toBe('compact')
+
+    // Compact sidebar defaults to list mode even when main hub is configured for table mode
+    expect(hubEl.querySelector('.latm-task-table-header')).toBeNull()
+    expect(hubEl.querySelector('.latm-task-row-title')?.textContent).toContain('Call dad')
+
+    // Native Linked References inside the sidebar card are NOT misclassified as hierarchy
+    expect(tasksItem.querySelector('.page-linked')?.classList.contains('latm-hidden-hierarchy-section')).toBe(false)
+  })
+
+  it('mounts synchronously in the HostDomObserver MutationObserver microtask before any debounce or getCurrentPage IPC', async () => {
+    // Make getCurrentPage hang to prove right-sidebar mounting does not wait on it
+    ;(globalThis as unknown as { logseq: { Editor: { getCurrentPage: ReturnType<typeof vi.fn> } } }).logseq.Editor.getCurrentPage =
+      vi.fn(() => new Promise(() => {}))
+
+    const inlinePills = new InlinePillsManager(document, {
+      getEntity: () => null,
+      getProject: () => null,
+      getSettings: () => ctx.store.settings,
+      updateStatus: vi.fn(),
+      openPage: vi.fn(),
+    })
+    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+    const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
+    observer.start()
+
+    const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+    const tasksItem = buildSidebarTasksItem()
+    sidebarList.appendChild(tasksItem)
+
+    // Flush microtask queue only (less than 80ms debounce)
+    await Promise.resolve()
+
+    expect(tasksItem.classList.contains('latm-hub-page')).toBe(true)
+    const mountedHub = tasksItem.querySelector('[data-latm-mount="tasks-hub"] .latm-hub-compact')
+    expect(mountedHub).not.toBeNull()
+
+    observer.destroy()
+    inlinePills.destroy()
+    sidebarShortcut.destroy()
+  })
+
+  it('enforces scoped read-only guards on the sidebar Tasks card without blocking plugin UI, header buttons, or other sidebar cards', async () => {
+    const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+    const tasksItem = buildSidebarTasksItem()
+    sidebarList.prepend(tasksItem)
+
+    await manager.sync()
+
+    // 1. Clicking native area inside #sidebar-panel-content-0 is blocked
+    const nativeArea = tasksItem.querySelector('.page-blocks-inner') as HTMLElement
+    const nativeClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    nativeArea.dispatchEvent(nativeClick)
+    expect(nativeClick.defaultPrevented).toBe(true)
+
+    // 2. Focusing native editor inside the sidebar Tasks card immediately blurs + exits editing mode
+    const nativeEditor = tasksItem.querySelector('.native-sidebar-tasks-editor') as HTMLTextAreaElement
+    const blurSpy = vi.spyOn(nativeEditor, 'blur')
+    nativeEditor.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    expect(blurSpy).toHaveBeenCalled()
+    expect(exitEditingModeSpy).toHaveBeenCalledWith(false)
+
+    // 3. Typing Enter inside the native area of the Tasks card is blocked
+    const nativeKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    nativeEditor.dispatchEvent(nativeKey)
+    expect(nativeKey.defaultPrevented).toBe(true)
+
+    // 4. Clicking / typing inside the compact Tasks Hub works normally
+    const searchToggle = tasksItem.querySelector('.latm-hub-compact [data-latm-open-search="true"]') as HTMLButtonElement
+    searchToggle.click()
+    const hubSearch = tasksItem.querySelector('.latm-hub-compact .latm-search-input') as HTMLInputElement
+    expect(hubSearch).not.toBeNull()
+    const hubClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    hubSearch.dispatchEvent(hubClick)
+    expect(hubClick.defaultPrevented).toBe(false)
+    const hubKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    hubSearch.dispatchEvent(hubKey)
+    expect(hubKey.defaultPrevented).toBe(false)
+
+    // 5. Clicking collapse/close buttons in .sidebar-item-header is NOT blocked
+    const collapseBtn = tasksItem.querySelector('.sidebar-collapse-btn') as HTMLButtonElement
+    const headerClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    collapseBtn.dispatchEvent(headerClick)
+    expect(headerClick.defaultPrevented).toBe(false)
+
+    // 6. Editing another regular page in #right-sidebar remains completely allowed
+    const regularEditor = document.querySelector('.regular-sidebar-editor') as HTMLTextAreaElement
+    const regularClick = new MouseEvent('click', { bubbles: true, cancelable: true })
+    regularEditor.dispatchEvent(regularClick)
+    expect(regularClick.defaultPrevented).toBe(false)
+    const regularKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    regularEditor.dispatchEvent(regularKey)
+    expect(regularKey.defaultPrevented).toBe(false)
+  })
+
+  it('supports Main + Right Sidebar Hubs simultaneously with independent state, scoped popovers, zero DOM churn, and live store updates', async () => {
+    currentPage = { originalName: 'Tasks', name: 'tasks' }
+    const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+    const tasksItem = buildSidebarTasksItem()
+    sidebarList.prepend(tasksItem)
+
+    await manager.sync()
+
+    const mainMount = document.querySelector('#main-content-container [data-latm-mount="tasks-hub"]') as HTMLElement
+    const sideMount = tasksItem.querySelector('[data-latm-mount="tasks-hub"]') as HTMLElement
+    expect(mainMount).not.toBeNull()
+    expect(sideMount).not.toBeNull()
+
+    // Main Hub uses persisted table mode; Sidebar Hub uses compact list mode
+    expect(mainMount.querySelector('.latm-task-table-header')).not.toBeNull()
+    expect(sideMount.querySelector('.latm-task-table-header')).toBeNull()
+    expect(mainMount.querySelector('.latm-hub')?.classList.contains('latm-hub-compact')).toBe(false)
+    expect(sideMount.querySelector('.latm-hub')?.classList.contains('latm-hub-compact')).toBe(true)
+
+    // Switching pane in Sidebar Hub does NOT mutate Main Hub or persist to hubViewState
+    saveGraphStateSpy.mockClear()
+    ;(sideMount.querySelector('[data-latm-pane="projects"]') as HTMLButtonElement).click()
+    expect(saveGraphStateSpy).not.toHaveBeenCalled()
+    expect(sideMount.querySelector('[data-latm-pane="projects"]')?.getAttribute('aria-selected')).toBe('true')
+    expect(mainMount.querySelector('[data-latm-pane="tasks"]')?.getAttribute('aria-selected')).toBe('true')
+
+    // Opening Filter popover in Main, then clicking Filter in Sidebar opens a Sidebar-anchored popover instead of only toggling Main closed
+    ;(mainMount.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+    expect(document.querySelectorAll('[data-latm-mount="hub-popover"]').length).toBe(1)
+    ;(sideMount.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+    const pop = document.querySelector('[data-latm-mount="hub-popover"]') as HTMLElement
+    expect(pop).not.toBeNull()
+    expect(sideMount.querySelector('[data-latm-open-filter="true"]')?.getAttribute('aria-expanded')).toBe('true')
+
+    // Zero DOM churn on repeated sync() when store.version has not changed
+    const mainHubBefore = mainMount.querySelector('.latm-hub')
+    const sideHubBefore = sideMount.querySelector('.latm-hub')
+    await manager.sync()
+    expect(mainMount.querySelector('.latm-hub')).toBe(mainHubBefore)
+    expect(sideMount.querySelector('.latm-hub')).toBe(sideHubBefore)
+
+    // Store updates refresh both Main and Sidebar Hubs
+    ;(ctx.store as unknown as { version: number }).version = 2
+    ctx.store.tasksByLower.set('tasks/(t-43) ship fix', {
+      ...task,
+      originalName: 'Tasks/(T-43) Ship fix',
+      lowerName: 'tasks/(t-43) ship fix',
+      ticketId: 'T-43',
+      numericId: 43,
+      title: 'Ship fix',
+    })
+    manager.refreshMounted()
+    expect(mainMount.textContent).toContain('Ship fix')
+    ;(sideMount.querySelector('[data-latm-pane="tasks"]') as HTMLButtonElement).click()
+    expect(sideMount.textContent).toContain('Ship fix')
+
+    // Removing the sidebar item or destroying cleans up cleanly
+    tasksItem.remove()
+    await manager.sync()
+    manager.destroy()
+    expect(document.querySelectorAll('[data-latm-mount="tasks-hub"]').length).toBe(0)
+  })
+
+  it('ignores non-page sidebar items titled Tasks and forwards Shift+Click from left-sidebar Tasks shortcut', async () => {
+    const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+    const blockItem = buildSidebarTasksItem({ itemType: 'block', title: 'Tasks' })
+    sidebarList.prepend(blockItem)
+
+    await manager.sync()
+
+    expect(blockItem.classList.contains('latm-hub-page')).toBe(false)
+    expect(blockItem.querySelector('[data-latm-mount="tasks-hub"]')).toBeNull()
+
+    // Shift+Click on left-sidebar shortcut forwards shiftKey=true
+    const onOpenSpy = vi.fn()
+    const shortcut = new SidebarShortcutManager(document, onOpenSpy)
+    shortcut.ensureInjected()
+    const btn = document.querySelector('[data-latm-mount="sidebar-tasks"]') as HTMLButtonElement
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: false }))
+    expect(onOpenSpy).toHaveBeenLastCalledWith(false)
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+    expect(onOpenSpy).toHaveBeenLastCalledWith(true)
+    shortcut.destroy()
+
+    // Pending sidebar pane from Shift+Click on Projects breadcrumb opens sidebar Hub on Projects pane
+    ctx.openTasksHub?.('projects', true)
+    expect(ctx.openPage).toHaveBeenCalledWith('Tasks', true)
+    const pageItem = buildSidebarTasksItem({ itemType: 'page', title: 'Tasks' })
+    sidebarList.prepend(pageItem)
+    await manager.sync()
+    expect(
+      pageItem.querySelector('[data-latm-mount="tasks-hub"] [data-latm-pane="projects"]')?.getAttribute(
+        'aria-selected'
+      )
+    ).toBe('true')
   })
 })

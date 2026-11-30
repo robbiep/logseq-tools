@@ -1,7 +1,7 @@
 import { presetViewSortKey } from '../model/graphState'
 import { parseEntityPageName } from '../model/naming'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
-import type { HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
+import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
 import {
   cloneFilterState,
   cloneProjectFilterState,
@@ -16,8 +16,10 @@ import {
   renderProjectHeader,
   type ProjectViewState,
 } from '../ui/projectHeader'
+import { renderStatusHistorySection, type StatusHistoryViewState } from '../ui/statusHistory'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import {
+  clearTasksHubResources,
   closeActiveHubPopover,
   persistHubViewState,
   renderTasksHub,
@@ -34,6 +36,18 @@ interface MountedView {
   containerEl: HTMLElement
   mountEl: HTMLDivElement
   renderedVersion: number
+  /** Task/Project pages only: "Status Change History" section above Linked References. */
+  historyEl?: HTMLDivElement
+  historyRenderedVersion?: number
+}
+
+interface MountedSidebarHub {
+  itemEl: HTMLElement
+  contentEl: HTMLElement
+  mountEl: HTMLDivElement
+  state: TasksHubState
+  renderedVersion: number
+  cleanupReadOnly: () => void
 }
 
 const PLUGIN_UI_SELECTOR =
@@ -77,9 +91,12 @@ function isInsidePluginUi(target: EventTarget | null): boolean {
 export class PageViewsManager {
   private ctx: UiContext
   private mountedMain: MountedView | null = null
+  private mountedSidebarHubs = new Map<HTMLElement, MountedSidebarHub>()
+  private pendingSidebarHubPane: HubPane | null = null
   private hubReadOnlyCleanup: (() => void) | null = null
   private taskSubtaskState = new Map<string, TaskViewState>()
   private projectViewState = new Map<string, ProjectViewState>()
+  private statusHistoryViewState = new Map<string, StatusHistoryViewState>()
   private hubState: TasksHubState
   private hasHydratedHubViewState = false
   private syncing = false
@@ -182,7 +199,67 @@ export class PageViewsManager {
 
   public resetForGraphChange(): void {
     this.hasHydratedHubViewState = false
+    this.pendingSidebarHubPane = null
+    for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
+      this.unmountSidebarHub(itemEl)
+    }
     this.hubState = this.createInitialHubState()
+  }
+
+  private createSidebarHubState(): TasksHubState {
+    this.hydrateHubViewStateIfNeeded()
+    const nextPane = this.pendingSidebarHubPane ?? this.hubState.activePane
+    this.pendingSidebarHubPane = null
+    return {
+      activePane: nextPane,
+      preset: this.hubState.preset,
+      taskViewMode: 'list',
+      activeViewId: this.hubState.activeViewId ?? null,
+      activeProjectViewId: this.hubState.activeProjectViewId ?? null,
+      searchExpanded: false,
+      viewsScrollLeft: 0,
+      projectPreset: this.hubState.projectPreset,
+      projectViewMode: 'list',
+      projectFilter: this.hubState.projectFilter
+        ? cloneProjectFilterState(this.hubState.projectFilter)
+        : createDefaultProjectFilterState(),
+      showCompletedProjects: this.hubState.showCompletedProjects,
+      showSubtasks: this.hubState.showSubtasks,
+      showClosedSubtasks: this.hubState.showClosedSubtasks === true,
+      filter: cloneFilterState(this.hubState.filter),
+      manualOrder: [...(this.hubState.manualOrder ?? [])],
+      projectSearch: this.hubState.projectSearch,
+      legacySearch: '',
+      legacyMarkerFilter: null,
+      legacyItems: this.hubState.legacyItems,
+      legacyLoading: false,
+      collapsedGroups: new Set<string>(),
+      expandedSubtasks: new Set<string>(),
+      selectedTasks: new Set<string>(),
+      selectionAnchor: { current: null },
+      selectedProjects: new Set<string>(),
+      projectSelectionAnchor: { current: null },
+      legacyCount: this.hubState.legacyCount,
+      ephemeralViewState: true,
+      compact: true,
+    }
+  }
+
+  public setPendingSidebarHubPane(pane: HubPane): void {
+    let updatedExisting = false
+    for (const entry of this.mountedSidebarHubs.values()) {
+      if (!entry.mountEl.isConnected) continue
+      entry.state.activePane = pane
+      entry.state.searchExpanded = false
+      entry.renderedVersion = this.ctx.store.version
+      renderTasksHub(entry.mountEl, this.ctx, entry.state, { compact: true })
+      updatedExisting = true
+    }
+    if (!updatedExisting) {
+      this.pendingSidebarHubPane = pane
+    } else {
+      this.pendingSidebarHubPane = null
+    }
   }
 
   public setHubPane(pane: HubPane): void {
@@ -200,26 +277,39 @@ export class PageViewsManager {
     }
   }
 
-  public setLegacyCount(count: number): void {
-    if (this.hubState.legacyCount === count) return
-    this.hubState.legacyCount = count
-    if (this.mountedMain?.kind === 'hub' && this.mountedMain.mountEl.isConnected) {
-      const btn = this.mountedMain.mountEl.querySelector('[data-latm-legacy-btn="true"]')
-      if (btn) {
-        let badge = btn.querySelector('.latm-badge-count') as HTMLSpanElement | null
-        if (count > 0) {
-          if (!badge) {
-            badge = this.ctx.doc.createElement('span')
-            badge.className = 'latm-badge-count'
-            btn.appendChild(badge)
-          }
-          badge.textContent = String(count)
-        } else if (badge) {
-          badge.remove()
-        }
-        return
+  private updateLegacyBadgeInMount(mountEl: HTMLElement, count: number): boolean {
+    const btn = mountEl.querySelector('[data-latm-legacy-btn="true"]')
+    if (!btn) return false
+    let badge = btn.querySelector('.latm-badge-count') as HTMLSpanElement | null
+    if (count > 0) {
+      if (!badge) {
+        badge = this.ctx.doc.createElement('span')
+        badge.className = 'latm-badge-count'
+        btn.appendChild(badge)
       }
-      renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
+      badge.textContent = String(count)
+    } else if (badge) {
+      badge.remove()
+    }
+    return true
+  }
+
+  public setLegacyCount(count: number): void {
+    const changed = this.hubState.legacyCount !== count
+    this.hubState.legacyCount = count
+    if (changed && this.mountedMain?.kind === 'hub' && this.mountedMain.mountEl.isConnected) {
+      if (!this.updateLegacyBadgeInMount(this.mountedMain.mountEl, count)) {
+        renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
+      }
+    }
+    for (const entry of this.mountedSidebarHubs.values()) {
+      const entryChanged = entry.state.legacyCount !== count
+      entry.state.legacyCount = count
+      if (entryChanged && entry.mountEl.isConnected) {
+        if (!this.updateLegacyBadgeInMount(entry.mountEl, count)) {
+          renderTasksHub(entry.mountEl, this.ctx, entry.state, { compact: true })
+        }
+      }
     }
   }
 
@@ -234,6 +324,12 @@ export class PageViewsManager {
     ) {
       renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
     }
+    for (const entry of this.mountedSidebarHubs.values()) {
+      entry.state.legacyItems = items
+      if (entry.mountEl.isConnected && entry.state.activePane === 'legacy') {
+        renderTasksHub(entry.mountEl, this.ctx, entry.state, { compact: true })
+      }
+    }
   }
 
   public async sync(): Promise<void> {
@@ -243,6 +339,8 @@ export class PageViewsManager {
     }
     this.syncing = true
     try {
+      this.syncRightSidebarPages()
+
       const currentPage = (await logseq.Editor.getCurrentPage()) as {
         originalName?: string
         name?: string
@@ -256,7 +354,6 @@ export class PageViewsManager {
       const lowerName = rawName.trim().toLowerCase()
 
       const mainPageEl = this.findMainPageContainer()
-      this.syncRightSidebarPages()
       if (!mainPageEl || !lowerName) {
         this.unmountMain()
         return
@@ -305,6 +402,11 @@ export class PageViewsManager {
 
   public refreshMounted(): void {
     this.syncRightSidebarPages()
+    for (const entry of this.mountedSidebarHubs.values()) {
+      if (!entry.mountEl.isConnected) continue
+      entry.renderedVersion = this.ctx.store.version
+      renderTasksHub(entry.mountEl, this.ctx, entry.state, { compact: true })
+    }
     if (!this.mountedMain) return
     if (!this.mountedMain.mountEl.isConnected) {
       void this.sync()
@@ -341,13 +443,17 @@ export class PageViewsManager {
         this.getProjectUiState(entity.lowerName)
       )
     }
+    this.syncStatusHistory(this.mountedMain.containerEl, entity)
   }
 
   public destroy(): void {
     this.unmountMain()
+    for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
+      this.unmountSidebarHub(itemEl)
+    }
     this.ctx.doc
       .querySelectorAll(
-        '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"]'
+        '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"], [data-latm-mount="status-history"]'
       )
       .forEach((el) => el.remove())
     this.ctx.doc
@@ -382,7 +488,9 @@ export class PageViewsManager {
     return this.ctx.doc.querySelector('#main-content-container') as HTMLElement | null
   }
 
-  private createMountElement(mountType: 'tasks-hub' | 'task-header' | 'project-header'): HTMLDivElement {
+  private createMountElement(
+    mountType: 'tasks-hub' | 'task-header' | 'project-header' | 'status-history'
+  ): HTMLDivElement {
     const mountEl = this.ctx.doc.createElement('div')
     mountEl.setAttribute('data-latm-mount', mountType)
     mountEl.className = 'forbid-edit'
@@ -457,6 +565,7 @@ export class PageViewsManager {
           this.getTaskUiState(task.lowerName)
         )
       }
+      this.syncStatusHistory(pageEl, task)
       return
     }
 
@@ -480,6 +589,7 @@ export class PageViewsManager {
 
     this.applyPageClasses(pageEl, task)
     renderTaskHeader(mountEl, this.ctx, task, this.getTaskUiState(task.lowerName))
+    this.syncStatusHistory(pageEl, task)
   }
 
   private mountProjectView(pageEl: HTMLElement, project: ProjectRecord): void {
@@ -502,6 +612,7 @@ export class PageViewsManager {
           this.getProjectUiState(project.lowerName)
         )
       }
+      this.syncStatusHistory(pageEl, project)
       return
     }
 
@@ -525,6 +636,63 @@ export class PageViewsManager {
 
     this.applyPageClasses(pageEl, project)
     renderProjectHeader(mountEl, this.ctx, project, this.getProjectUiState(project.lowerName))
+    this.syncStatusHistory(pageEl, project)
+  }
+
+  /**
+   * Keep the "Status Change History" section mounted directly above the page's
+   * Linked References. Only moves/re-renders when placement or store version changed.
+   */
+  private syncStatusHistory(pageEl: HTMLElement, entity: EntityRecord): void {
+    const mounted = this.mountedMain
+    if (!mounted || mounted.kind === 'hub') return
+    let el = mounted.historyEl
+    if (!el) {
+      el = this.createMountElement('status-history')
+      // Same layout classes as Logseq's `.references.page-linked` sibling.
+      el.classList.add('flex-1', 'flex-row')
+      mounted.historyEl = el
+      mounted.historyRenderedVersion = undefined
+    }
+
+    const refs = this.findLinkedReferencesEl(pageEl)
+    if (refs?.parentElement) {
+      if (el.nextElementSibling !== refs) refs.parentElement.insertBefore(el, refs)
+    } else if (!pageEl.contains(el)) {
+      // Linked References not rendered yet (Logseq lazy-loads them): sit after the page blocks.
+      const blocksInner = pageEl.querySelector('.page-blocks-inner') as HTMLElement | null
+      const blocksWrapper = blocksInner?.parentElement
+      if (blocksWrapper && blocksWrapper !== pageEl && blocksWrapper.parentElement) {
+        blocksWrapper.parentElement.insertBefore(el, blocksWrapper.nextSibling)
+      } else {
+        pageEl.appendChild(el)
+      }
+    }
+
+    if (mounted.historyRenderedVersion !== this.ctx.store.version) {
+      mounted.historyRenderedVersion = this.ctx.store.version
+      renderStatusHistorySection(el, this.ctx, entity, this.getStatusHistoryUiState(entity.lowerName))
+    }
+  }
+
+  private findLinkedReferencesEl(pageEl: HTMLElement): HTMLElement | null {
+    const candidates = Array.from(pageEl.querySelectorAll<HTMLElement>('.references'))
+    return (
+      candidates.find(
+        (el) =>
+          !el.closest('[data-latm-mount], .page-blocks-inner, .embed-page') &&
+          !el.parentElement?.closest('.references')
+      ) ?? null
+    )
+  }
+
+  private getStatusHistoryUiState(lowerName: string): StatusHistoryViewState {
+    let state = this.statusHistoryViewState.get(lowerName)
+    if (!state) {
+      state = { collapsed: true }
+      this.statusHistoryViewState.set(lowerName, state)
+    }
+    return state
   }
 
   private applyHubPageClasses(pageEl: HTMLElement): void {
@@ -714,7 +882,13 @@ export class PageViewsManager {
     })
   }
 
-  private syncRightSidebarPages(): void {
+  public syncRightSidebarPages(): void {
+    for (const [itemEl] of this.mountedSidebarHubs) {
+      if (!itemEl.isConnected) {
+        this.unmountSidebarHub(itemEl)
+      }
+    }
+
     const sidebar = this.ctx.doc.querySelector('#right-sidebar')
     if (!sidebar) return
 
@@ -725,8 +899,10 @@ export class PageViewsManager {
       const titleNode = header?.querySelector('a.page-ref[data-ref], .page-title') as HTMLElement | null
       const rawName = (titleNode?.getAttribute('data-ref') || titleNode?.textContent || '').trim()
       const lower = rawName.toLowerCase()
-      const isHub = lower === 'tasks'
-      const isEntity = Boolean(rawName && parseEntityPageName(rawName))
+      const hasItemTypeClass = Array.from(itemEl.classList).some((c) => c.startsWith('item-type-'))
+      const isPageItem = !hasItemTypeClass || itemEl.classList.contains('item-type-page')
+      const isHub = isPageItem && lower === 'tasks'
+      const isEntity = isPageItem && Boolean(rawName && parseEntityPageName(rawName))
       const shouldHideHierarchy = isHub || isEntity
       const entity = isEntity ? this.ctx.store.getEntityByPageName(rawName) : null
       const shouldHidePageProps =
@@ -756,26 +932,97 @@ export class PageViewsManager {
           .querySelectorAll('.latm-hidden-hierarchy-section')
           .forEach((el) => el.classList.remove('latm-hidden-hierarchy-section'))
       }
+
+      if (isHub) {
+        this.mountSidebarHub(itemEl)
+      } else if (this.mountedSidebarHubs.has(itemEl)) {
+        this.unmountSidebarHub(itemEl)
+      }
     })
   }
 
-  private attachHubReadOnlyGuards(): void {
-    if (this.hubReadOnlyCleanup) return
-    const { doc } = this.ctx
-    const mainEl = this.getMainContentContainer()
-    if (!mainEl) return
+  private mountSidebarHub(itemEl: HTMLElement): void {
+    const blocksInner = itemEl.querySelector('.page-blocks-inner') as HTMLElement | null
+    const contentRegion = (itemEl.querySelector(
+      '[id^="sidebar-panel-content-"], .sidebar-item-content, .page'
+    ) ??
+      blocksInner?.parentElement ??
+      null) as HTMLElement | null
+    if (!contentRegion) return
 
-    const onMainMouseEvent = (e: Event) => {
-      if (this.mountedMain?.kind !== 'hub') return
+    const insertParent = blocksInner?.parentElement ?? contentRegion
+    const existing = this.mountedSidebarHubs.get(itemEl)
+    if (existing && existing.mountEl.isConnected && existing.contentEl === contentRegion) {
+      if (existing.renderedVersion !== this.ctx.store.version) {
+        existing.renderedVersion = this.ctx.store.version
+        renderTasksHub(existing.mountEl, this.ctx, existing.state, { compact: true })
+      }
+      return
+    }
+
+    if (existing) {
+      this.unmountSidebarHub(itemEl)
+    }
+
+    this.ctx.ensureHydrated?.('hub-mount', { forceIfEmpty: true })
+
+    const mountEl = this.createMountElement('tasks-hub')
+    if (blocksInner) {
+      insertParent.insertBefore(mountEl, blocksInner)
+    } else {
+      insertParent.prepend(mountEl)
+    }
+
+    const cleanupReadOnly = this.attachScopedHubReadOnlyGuards(
+      contentRegion,
+      () => this.mountedSidebarHubs.get(itemEl)?.mountEl.isConnected === true,
+      { listenKeydownOnDoc: false }
+    )
+    this.blurNativeEditorIfFocused(contentRegion)
+
+    const state = this.createSidebarHubState()
+    const entry: MountedSidebarHub = {
+      itemEl,
+      contentEl: contentRegion,
+      mountEl,
+      state,
+      renderedVersion: this.ctx.store.version,
+      cleanupReadOnly,
+    }
+    this.mountedSidebarHubs.set(itemEl, entry)
+    renderTasksHub(mountEl, this.ctx, state, { compact: true })
+    if (this.hubState.legacyItems === null) {
+      void this.refreshLegacyCount()
+    }
+  }
+
+  private unmountSidebarHub(itemEl: HTMLElement): void {
+    const entry = this.mountedSidebarHubs.get(itemEl)
+    if (!entry) return
+    entry.cleanupReadOnly()
+    clearTasksHubResources(entry.mountEl)
+    entry.mountEl.remove()
+    this.mountedSidebarHubs.delete(itemEl)
+  }
+
+  private attachScopedHubReadOnlyGuards(
+    rootEl: HTMLElement,
+    isActive: () => boolean,
+    opts: { listenKeydownOnDoc: boolean }
+  ): () => void {
+    const { doc } = this.ctx
+
+    const onMouseEvent = (e: Event) => {
+      if (!isActive()) return
       if (isInsidePluginUi(e.target)) return
 
       const mouseEvt = e as MouseEvent
-      if (e.target === mainEl) {
-        const rect = mainEl.getBoundingClientRect()
+      if (e.target === rootEl) {
+        const rect = rootEl.getBoundingClientRect()
         const onVerticalScrollbar =
-          mainEl.clientWidth > 0 && mouseEvt.clientX >= rect.left + mainEl.clientWidth
+          rootEl.clientWidth > 0 && mouseEvt.clientX >= rect.left + rootEl.clientWidth
         const onHorizontalScrollbar =
-          mainEl.clientHeight > 0 && mouseEvt.clientY >= rect.top + mainEl.clientHeight
+          rootEl.clientHeight > 0 && mouseEvt.clientY >= rect.top + rootEl.clientHeight
         if (onVerticalScrollbar || onHorizontalScrollbar) {
           return
         }
@@ -792,8 +1039,8 @@ export class PageViewsManager {
       e.stopImmediatePropagation()
     }
 
-    const onMainFocusIn = (e: Event) => {
-      if (this.mountedMain?.kind !== 'hub') return
+    const onFocusIn = (e: Event) => {
+      if (!isActive()) return
       if (isInsidePluginUi(e.target)) return
       e.stopImmediatePropagation()
       const el = asHostElement(e.target)
@@ -803,8 +1050,8 @@ export class PageViewsManager {
       this.safeExitEditingMode()
     }
 
-    const onMainEditEvent = (e: Event) => {
-      if (this.mountedMain?.kind !== 'hub') return
+    const onEditEvent = (e: Event) => {
+      if (!isActive()) return
       if (isInsidePluginUi(e.target)) return
       if (e.type === 'mousedown') {
         const active = asHostElement(doc.activeElement)
@@ -817,23 +1064,26 @@ export class PageViewsManager {
       e.stopImmediatePropagation()
     }
 
-    const onDocKeyDown = (e: KeyboardEvent) => {
-      if (this.mountedMain?.kind !== 'hub') return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!isActive()) return
       if (isInsidePluginUi(e.target)) return
 
       const el = asHostElement(e.target)
-      if (
-        el &&
-        !mainEl.contains(el) &&
-        (el.closest(EXTERNAL_EDITABLE_CONTEXT_SELECTOR) ||
-          el.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""]'))
-      ) {
+      if (opts.listenKeydownOnDoc) {
+        if (
+          el &&
+          !rootEl.contains(el) &&
+          (el.closest(EXTERNAL_EDITABLE_CONTEXT_SELECTOR) ||
+            el.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""]'))
+        ) {
+          return
+        }
+        const targetInRoot = Boolean(el && rootEl.contains(el))
+        const targetIsBodyOrRoot = !el || el === doc.body || el === doc.documentElement
+        if (!targetInRoot && !targetIsBodyOrRoot) return
+      } else if (!el || !rootEl.contains(el)) {
         return
       }
-
-      const targetInMain = Boolean(el && mainEl.contains(el))
-      const targetIsBodyOrRoot = !el || el === doc.body || el === doc.documentElement
-      if (!targetInMain && !targetIsBodyOrRoot) return
 
       if (e.metaKey || e.ctrlKey) {
         if (BLOCKED_HUB_MOD_KEYS.has(e.key)) {
@@ -852,26 +1102,38 @@ export class PageViewsManager {
 
     const mouseEvents = ['mousedown', 'mouseup', 'click', 'dblclick'] as const
     const editEvents = ['beforeinput', 'input', 'paste', 'cut', 'drop', 'dragover'] as const
+    const keyTarget: HTMLElement | Document = opts.listenKeydownOnDoc ? doc : rootEl
 
     for (const evt of mouseEvents) {
-      mainEl.addEventListener(evt, onMainMouseEvent, true)
+      rootEl.addEventListener(evt, onMouseEvent, true)
     }
-    mainEl.addEventListener('focusin', onMainFocusIn, true)
+    rootEl.addEventListener('focusin', onFocusIn, true)
     for (const evt of editEvents) {
-      mainEl.addEventListener(evt, onMainEditEvent, true)
+      rootEl.addEventListener(evt, onEditEvent, true)
     }
-    doc.addEventListener('keydown', onDocKeyDown, true)
+    keyTarget.addEventListener('keydown', onKeyDown as EventListener, true)
 
-    this.hubReadOnlyCleanup = () => {
+    return () => {
       for (const evt of mouseEvents) {
-        mainEl.removeEventListener(evt, onMainMouseEvent, true)
+        rootEl.removeEventListener(evt, onMouseEvent, true)
       }
-      mainEl.removeEventListener('focusin', onMainFocusIn, true)
+      rootEl.removeEventListener('focusin', onFocusIn, true)
       for (const evt of editEvents) {
-        mainEl.removeEventListener(evt, onMainEditEvent, true)
+        rootEl.removeEventListener(evt, onEditEvent, true)
       }
-      doc.removeEventListener('keydown', onDocKeyDown, true)
+      keyTarget.removeEventListener('keydown', onKeyDown as EventListener, true)
     }
+  }
+
+  private attachHubReadOnlyGuards(): void {
+    if (this.hubReadOnlyCleanup) return
+    const mainEl = this.getMainContentContainer()
+    if (!mainEl) return
+    this.hubReadOnlyCleanup = this.attachScopedHubReadOnlyGuards(
+      mainEl,
+      () => this.mountedMain?.kind === 'hub',
+      { listenKeydownOnDoc: true }
+    )
   }
 
   private detachHubReadOnlyGuards(): void {
@@ -881,15 +1143,18 @@ export class PageViewsManager {
     }
   }
 
-  private blurNativeMainEditorIfFocused(): void {
-    const mainEl = this.getMainContentContainer()
+  private blurNativeEditorIfFocused(containerEl: HTMLElement | null): void {
     const active = asHostElement(this.ctx.doc.activeElement)
-    if (mainEl && active && mainEl.contains(active) && !isInsidePluginUi(active)) {
+    if (containerEl && active && containerEl.contains(active) && !isInsidePluginUi(active)) {
       if (typeof active.blur === 'function') {
         active.blur()
       }
       this.safeExitEditingMode()
     }
+  }
+
+  private blurNativeMainEditorIfFocused(): void {
+    this.blurNativeEditorIfFocused(this.getMainContentContainer())
   }
 
   private safeExitEditingMode(): void {
@@ -912,6 +1177,7 @@ export class PageViewsManager {
     closeActiveProjectSortPopover()
     this.detachHubReadOnlyGuards()
     if (this.mountedMain?.mountEl) {
+      clearTasksHubResources(this.mountedMain.mountEl)
       clearGroupedListResources(this.mountedMain.mountEl)
       clearProjectSelectionResources(this.mountedMain.mountEl)
       this.mountedMain.mountEl
@@ -939,6 +1205,7 @@ export class PageViewsManager {
         el.classList.remove('latm-hidden-hierarchy-section', 'latm-hidden-raw-props-block')
       })
     this.mountedMain.mountEl.remove()
+    this.mountedMain.historyEl?.remove()
     this.mountedMain = null
   }
 

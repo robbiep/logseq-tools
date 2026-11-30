@@ -124,11 +124,16 @@ export interface TasksHubState {
   selectedProjects?: Set<string>
   projectSelectionAnchor?: { current: string | null }
   legacyCount: number
+  /** When true, UI pane/tab/layout/filter changes stay local to this instance and do not overwrite [[Tasks]] hubViewState. */
+  ephemeralViewState?: boolean
+  /** Renders the compact variant (used inside Logseq's right sidebar). */
+  compact?: boolean
 }
 
 let activeHubPopoverClose: (() => void) | null = null
 let activeHubPopoverAnchor: HTMLElement | null = null
 let activeHubPopoverAnchorSelector: string | null = null
+let activeHubPopoverRoot: HTMLElement | null = null
 let activeHubPopoverEl: HTMLElement | null = null
 let activeHubSubPopoverClose: (() => void) | null = null
 let activeHubSubPopoverAnchor: HTMLElement | null = null
@@ -145,6 +150,14 @@ function clearViewsBarCleanup(hubContainer: HTMLElement): void {
     existing()
     viewsBarCleanups.delete(hubContainer)
   }
+}
+
+export function clearTasksHubResources(container: HTMLElement): void {
+  clearViewsBarCleanup(container)
+  clearProjectSelectionResources(container)
+  container
+    .querySelectorAll('[data-latm-grouped-list="true"]')
+    .forEach((el) => clearGroupedListResources(el as HTMLElement))
 }
 
 export function closeActiveHubSubPopover(): void {
@@ -164,6 +177,7 @@ export function closeActiveHubPopover(): void {
   }
   activeHubPopoverAnchor = null
   activeHubPopoverAnchorSelector = null
+  activeHubPopoverRoot = null
   activeHubPopoverEl = null
 }
 
@@ -262,6 +276,7 @@ function buildHubViewStateSnapshot(
 }
 
 export function persistHubViewState(ctx: UiContext, state: TasksHubState): void {
+  if (state.ephemeralViewState) return
   persistGraphStatePatch(
     ctx,
     { hubViewState: buildHubViewStateSnapshot(state, ctx.store.settings) },
@@ -591,11 +606,14 @@ function openAnchoredHubPopover(
   buildContent: (pop: HTMLDivElement, close: () => void) => void,
   anchorSelector?: string
 ): void {
+  const hubRoot = anchorEl.closest('.latm-hub') as HTMLElement | null
+  const sameRoot =
+    !hubRoot || !activeHubPopoverRoot || activeHubPopoverRoot === hubRoot
   if (
     activeHubPopoverEl?.isConnected &&
     activeHubPopoverClose &&
     (activeHubPopoverAnchor === anchorEl ||
-      (anchorSelector && activeHubPopoverAnchorSelector === anchorSelector))
+      (anchorSelector && sameRoot && activeHubPopoverAnchorSelector === anchorSelector))
   ) {
     closeActiveHubPopover()
     return
@@ -618,12 +636,16 @@ function openAnchoredHubPopover(
       target && target.nodeType === 1 && typeof (target as Element).closest === 'function'
         ? (target as Element)
         : (target as { parentElement?: Element | null } | null)?.parentElement ?? null
+    const matchedAnchor = anchorSelector ? targetEl?.closest?.(anchorSelector) ?? null : null
+    const insideOwnAnchorSelector = Boolean(
+      matchedAnchor && (!hubRoot || hubRoot.contains(matchedAnchor))
+    )
     if (
       target &&
       (pop.contains(target) ||
         activeHubSubPopoverEl?.contains(target) ||
         anchorEl.contains(target) ||
-        (anchorSelector && Boolean(targetEl?.closest?.(anchorSelector))))
+        insideOwnAnchorSelector)
     ) {
       return
     }
@@ -657,7 +679,8 @@ function openAnchoredHubPopover(
       anchorEl.setAttribute('aria-expanded', 'false')
     }
     if (anchorSelector) {
-      doc.querySelectorAll(anchorSelector).forEach((el) => {
+      const scopeRoot: ParentNode = hubRoot ?? doc
+      scopeRoot.querySelectorAll(anchorSelector).forEach((el) => {
         if (el.hasAttribute('aria-expanded')) {
           el.setAttribute('aria-expanded', 'false')
         }
@@ -667,6 +690,7 @@ function openAnchoredHubPopover(
       activeHubPopoverClose = null
       activeHubPopoverAnchor = null
       activeHubPopoverAnchorSelector = null
+      activeHubPopoverRoot = null
       activeHubPopoverEl = null
     }
   }
@@ -690,6 +714,7 @@ function openAnchoredHubPopover(
   activeHubPopoverClose = close
   activeHubPopoverAnchor = anchorEl
   activeHubPopoverAnchorSelector = anchorSelector ?? null
+  activeHubPopoverRoot = hubRoot
   activeHubPopoverEl = pop
 }
 
@@ -697,19 +722,19 @@ export function renderTasksHub(
   container: HTMLElement,
   ctx: UiContext,
   state: TasksHubState,
-  opts?: { onLegacyCountChanged?: (count: number) => void }
+  opts?: { onLegacyCountChanged?: (count: number) => void; compact?: boolean }
 ): void {
   const { doc, store } = ctx
   const settings = store.settings
-  clearViewsBarCleanup(container)
-  clearProjectSelectionResources(container)
-  container
-    .querySelectorAll('[data-latm-grouped-list="true"]')
-    .forEach((el) => clearGroupedListResources(el as HTMLElement))
+  clearTasksHubResources(container)
   container.textContent = ''
 
+  const isCompact = Boolean(opts?.compact || state.compact)
   const hub = doc.createElement('div')
-  hub.className = 'latm-hub forbid-edit'
+  hub.className = isCompact ? 'latm-hub latm-hub-compact forbid-edit' : 'latm-hub forbid-edit'
+  if (isCompact) {
+    hub.setAttribute('data-latm-hub-variant', 'compact')
+  }
 
   const shell = doc.createElement('div')
   shell.className = 'latm-hub-shell'

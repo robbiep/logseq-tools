@@ -68,6 +68,40 @@ function mutationTouchesSearchUi(mut: MutationRecord): boolean {
   return false
 }
 
+function mutationTouchesRightSidebar(mut: MutationRecord): boolean {
+  const targetEl = isElementNode(mut.target)
+    ? mut.target
+    : isElementNode(mut.target?.parentElement)
+      ? mut.target.parentElement
+      : null
+
+  if (targetEl && targetEl.closest('#right-sidebar')) {
+    return true
+  }
+
+  for (const node of Array.from(mut.addedNodes)) {
+    if (!isElementNode(node)) continue
+    if (
+      node.matches('#right-sidebar, .sidebar-item') ||
+      node.querySelector?.('#right-sidebar, .sidebar-item')
+    ) {
+      return true
+    }
+  }
+
+  for (const node of Array.from(mut.removedNodes)) {
+    if (!isElementNode(node)) continue
+    if (
+      node.matches('#right-sidebar, .sidebar-item') ||
+      node.querySelector?.('#right-sidebar, .sidebar-item')
+    ) {
+      return true
+    }
+  }
+
+  return false
+}
+
 export class HostDomObserver {
   private doc: Document
   private inlinePills: InlinePillsManager
@@ -100,6 +134,9 @@ export class HostDomObserver {
     if (WinMutationObserver && this.doc.body) {
       this.observer = new WinMutationObserver((mutations) => {
         if (mutations.every(isPluginOnlyMutation)) return
+        if (mutations.some(mutationTouchesRightSidebar)) {
+          this.pageViews.syncRightSidebarPages()
+        }
         if (this.searchResults && mutations.some(mutationTouchesSearchUi)) {
           this.searchResults.scan()
         }

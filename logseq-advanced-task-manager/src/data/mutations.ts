@@ -211,6 +211,7 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(record)
+    void this.store.statusHistory.record(record.ticketId, { at: nowTs, from: null, to: status })
     return { task: record, titleChanged: alloc.titleChanged }
   }
 
@@ -271,6 +272,7 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(record)
+    void this.store.statusHistory.record(record.ticketId, { at: nowTs, from: null, to: status })
     return { project: record, titleChanged: alloc.titleChanged }
   }
 
@@ -383,6 +385,13 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(updated)
+    if (statusChanged && nextStatusChangedAt) {
+      void this.store.statusHistory.record(existing.ticketId, {
+        at: nextStatusChangedAt,
+        from: existing.status,
+        to: updated.status,
+      })
+    }
 
     // Cascade project:: update to all descendant subtasks
     if (patch.project !== undefined && patch.project !== existing.project) {
@@ -493,6 +502,13 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(updated)
+    if (statusChanged && nextStatusChangedAt) {
+      void this.store.statusHistory.record(existing.ticketId, {
+        at: nextStatusChangedAt,
+        from: existing.status,
+        to: updated.status,
+      })
+    }
   }
 
   public async renameEntity(
@@ -735,6 +751,7 @@ export class EntityMutations {
     this.suppressEditedTouch(proj.originalName)
     await logseq.Editor.deletePage(proj.originalName)
     this.store.removeLocalEntity(proj.originalName)
+    void this.store.statusHistory.remove(proj.ticketId)
   }
 
   public async deleteTask(taskPageName: string): Promise<void> {
@@ -756,6 +773,7 @@ export class EntityMutations {
     this.suppressEditedTouch(task.originalName)
     await logseq.Editor.deletePage(task.originalName)
     this.store.removeLocalEntity(task.originalName)
+    void this.store.statusHistory.remove(task.ticketId)
   }
 
   public async bulkUpdateTaskFields(
@@ -1075,12 +1093,12 @@ export class EntityMutations {
 
   /**
    * Stamp `edited::` after a user edit made directly in the page Markdown.
-   * When `statusChanged` is set (the user hand-edited `status::`), also stamp
-   * `status-changed::`.
+   * When `previousStatus` differs from the current status (the user hand-edited
+   * `status::`), also stamp `status-changed::` and record the transition.
    */
   public async touchEditedTimeIfNeeded(
     pageName: string,
-    opts: { statusChanged?: boolean } = {}
+    opts: { previousStatus?: string | null } = {}
   ): Promise<boolean> {
     if (!this.store.hasHydratedGraph) return false
     if (this.isEditedTouchSuppressed(pageName)) return false
@@ -1088,7 +1106,8 @@ export class EntityMutations {
     if (!existing) return false
 
     const nowTs = this.formatNowTimestamp()
-    const stampStatus = opts.statusChanged === true && existing.statusChangedAt !== nowTs
+    const previousStatus = opts.previousStatus ?? null
+    const stampStatus = previousStatus !== null && previousStatus !== existing.status
     if (existing.editedAt === nowTs && !stampStatus) return false
 
     const updates: Record<string, string | null> = { edited: nowTs }
@@ -1106,6 +1125,13 @@ export class EntityMutations {
       rawBlock1Content: nextBlock1,
       hasPropertiesBlock: isPropertiesBlock(nextBlock1),
     })
+    if (stampStatus) {
+      void this.store.statusHistory.record(existing.ticketId, {
+        at: nowTs,
+        from: previousStatus,
+        to: existing.status,
+      })
+    }
     return true
   }
 

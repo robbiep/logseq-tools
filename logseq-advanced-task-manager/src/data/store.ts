@@ -29,6 +29,7 @@ import {
   getDefaultStatusName,
 } from '../model/workflows'
 import { GraphStatePersistence, type ReadGraphStateStatus } from './graphState'
+import { StatusHistoryStore } from './statusHistory'
 
 type StoreListener = () => void
 
@@ -87,6 +88,8 @@ export class TaskManagerStore {
   private lastDedupeKey = ''
   private lastDedupeAt = 0
   private graphPersistence = new GraphStatePersistence()
+  /** Per-entity status transition history persisted on [[Tasks]]. */
+  public readonly statusHistory = new StatusHistoryStore(() => this.notify())
 
   public get hasLoadedGraphStateFromPage(): boolean {
     return this.graphStateLoadedFromPage
@@ -260,6 +263,7 @@ export class TaskManagerStore {
     this.lastDedupeKey = ''
     this.lastDedupeAt = 0
     this.graphPersistence.reset()
+    this.statusHistory.reset()
     this.settings = buildMergedSettings(this.rawLocalSettings, null)
     this.rebuildLabels()
     if (hadEntities || hadGraphState) {
