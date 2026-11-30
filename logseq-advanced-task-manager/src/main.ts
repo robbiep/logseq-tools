@@ -20,6 +20,7 @@ import {
   toWikiLink,
 } from './model/naming'
 import type { EntityRecord } from './model/types'
+import { reportFailure } from './reportFailure'
 import { STYLES } from './styles'
 import type { UiContext } from './ui/context'
 import { closeActiveDatePicker } from './ui/datePicker'
@@ -106,13 +107,14 @@ async function main(): Promise<void> {
 
   const openPage = (pageName: string, shiftKey = false) => {
     if (shiftKey) {
-      void logseq.Editor.getPage(pageName).then((page) => {
+      const opening = logseq.Editor.getPage(pageName).then((page) => {
         if (page?.uuid) {
           logseq.Editor.openInRightSidebar(page.uuid)
         } else {
           logseq.App.pushState('page', { name: pageName })
         }
       })
+      reportFailure({ showToast }, opening, 'Could not open page')
     } else {
       logseq.App.pushState('page', { name: pageName })
     }
@@ -126,6 +128,9 @@ async function main(): Promise<void> {
       logseq.App.pushState('page', { name: 'Tasks' })
     }
   }
+
+  const openTasksHubFromUi = (shiftKey = false) =>
+    reportFailure({ showToast }, openTasksHubPage(shiftKey), 'Could not open Tasks')
 
   const redirectProjectsPage = () =>
     redirectProjectsPageToTasksHub(() => mutations.ensureTasksHubPage())
@@ -202,7 +207,7 @@ async function main(): Promise<void> {
         onConfirm: async () => {
           await mutations.deleteTask(task.originalName)
           showToast(`Deleted ${task.ticketId}`, 'info')
-          void openTasksHubPage()
+          openTasksHubFromUi()
         },
       })
     },
@@ -217,7 +222,7 @@ async function main(): Promise<void> {
         onConfirm: async () => {
           await mutations.deleteProject(project.originalName)
           showToast(`Deleted ${project.ticketId}`, 'info')
-          void openTasksHubPage()
+          openTasksHubFromUi()
         },
       })
     },
@@ -243,12 +248,13 @@ async function main(): Promise<void> {
     },
   })
 
-  const updateEntityStatus = async (entity: EntityRecord, nextStatus: string) => {
-    if (entity.entityType === 'task') {
-      await mutations.updateTaskFields(entity.originalName, { status: nextStatus })
-    } else {
-      await mutations.updateProjectFields(entity.originalName, { status: nextStatus })
-    }
+  const updateEntityStatus = (entity: EntityRecord, nextStatus: string) => {
+    reportFailure(
+      ctx,
+      entity.entityType === 'task'
+        ? mutations.updateTaskFields(entity.originalName, { status: nextStatus })
+        : mutations.updateProjectFields(entity.originalName, { status: nextStatus })
+    )
   }
 
   const renameEntityFromUi = async (entity: EntityRecord, nextTitle: string) => {
@@ -299,7 +305,7 @@ async function main(): Promise<void> {
   })
 
   const sidebar = new SidebarShortcutManager(hostDoc, (shiftKey) => {
-    void openTasksHubPage(shiftKey)
+    openTasksHubFromUi(shiftKey)
   })
 
   const observer = new HostDomObserver(hostDoc, inlinePills, pageViews, sidebar, searchResults)
@@ -348,6 +354,9 @@ async function main(): Promise<void> {
     observer.scheduleScan(50)
   }
 
+  const insertLinkFromUi = (blockUuid: string, pageName: string) =>
+    reportFailure({ showToast }, insertLinkIntoBlock(blockUuid, pageName), 'Could not insert link')
+
   logseq.Editor.registerBlockContextMenuItem('Promote to Task', async (e) => {
     if (!e?.uuid) return
     await ctx.openPromoteModalForBlock(e.uuid)
@@ -356,14 +365,14 @@ async function main(): Promise<void> {
   logseq.Editor.registerSlashCommand('New Task', async (e) => {
     openCreateTaskModal(ctx, {
       onCreated: (task) => {
-        if (e?.uuid) void insertLinkIntoBlock(e.uuid, task.originalName)
+        if (e?.uuid) insertLinkFromUi(e.uuid, task.originalName)
       },
     })
   })
 
   logseq.Editor.registerSlashCommand('New Project', async (e) => {
     openCreateProjectModal(ctx, (project) => {
-      if (e?.uuid) void insertLinkIntoBlock(e.uuid, project.originalName)
+      if (e?.uuid) insertLinkFromUi(e.uuid, project.originalName)
     })
   })
 
@@ -378,7 +387,7 @@ async function main(): Promise<void> {
 
   logseq.App.registerCommandPalette(
     { key: 'latm-open-hub', label: 'Advanced Task Manager: Open Tasks Hub' },
-    () => void openTasksHubPage()
+    () => openTasksHubFromUi()
   )
 
   logseq.App.registerCommandPalette(
@@ -388,7 +397,7 @@ async function main(): Promise<void> {
       openCreateTaskModal(ctx, {
         onCreated: (task) => {
           if (cur?.uuid) {
-            void insertLinkIntoBlock(cur.uuid, task.originalName)
+            insertLinkFromUi(cur.uuid, task.originalName)
           }
         },
       })
@@ -493,7 +502,7 @@ async function main(): Promise<void> {
       pendingChangedBlocks.clear()
       pendingTasksPageChanged = false
 
-      void (async () => {
+      const applyChanges = async () => {
         pageIndex.invalidate()
         if (!store.hasHydratedGraph) {
           hydration.ensureHydrated('db-changed')
@@ -526,7 +535,8 @@ async function main(): Promise<void> {
           await reconciler.handleChangedBlocks(blockBatch, hostDoc)
         }
         observer.scheduleScan(40)
-      })()
+      }
+      reportFailure({ showToast }, applyChanges(), 'Syncing page changes failed')
     }, 180)
   })
 

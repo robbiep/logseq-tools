@@ -13,6 +13,7 @@ import type {
   TaskRecord,
   TaskSortBy,
 } from '../model/types'
+import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { applyTaskDropMutations, type ReorderTasksRequest } from './groupedList'
 import { createUiIcon, type UiIconName } from './icons'
@@ -252,10 +253,13 @@ export function handleTaskListReorder(opts: {
 
   // Cross-group or hierarchy drop while non-custom sorted: apply property/parent change without removing sort
   if ((req.isCrossGroup || req.isParentChange) && opts.sortBy !== 'custom') {
-    void applyTaskDropMutations(ctx, req, opts.groupBy, {
-      expandedSubtasks: opts.expandedSubtasks,
-      rootParentTaskName: opts.rootParentTaskName,
-    })
+    reportFailure(
+      ctx,
+      applyTaskDropMutations(ctx, req, opts.groupBy, {
+        expandedSubtasks: opts.expandedSubtasks,
+        rootParentTaskName: opts.rootParentTaskName,
+      })
+    )
     return
   }
 
@@ -334,9 +338,12 @@ export function handleTaskListReorder(opts: {
 
   opts.onUpdateManualOrder(nextOrder)
   if (req.isCrossGroup || req.isParentChange) {
-    void applyTaskDropMutations(ctx, req, opts.groupBy, {
-      expandedSubtasks: opts.expandedSubtasks,
-      rootParentTaskName: opts.rootParentTaskName,
-    })
+    reportFailure(
+      ctx,
+      applyTaskDropMutations(ctx, req, opts.groupBy, {
+        expandedSubtasks: opts.expandedSubtasks,
+        rootParentTaskName: opts.rootParentTaskName,
+      })
+    )
   }
 }

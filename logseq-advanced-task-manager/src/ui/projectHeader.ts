@@ -14,6 +14,7 @@ import {
   PRIORITY_COLORS,
   resolveStatusDefinition,
 } from '../model/workflows'
+import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { clearGroupedListResources, renderGroupedList } from './groupedList'
@@ -263,7 +264,7 @@ export function renderProjectHeader(
       statusGroups: settings.projectStatusGroups,
       currentStatus: project.status,
       onSelect: (next) => {
-        void mutations.updateProjectFields(project.originalName, { status: next })
+        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { status: next }))
       },
     })
   })
@@ -281,7 +282,7 @@ export function renderProjectHeader(
     e.preventDefault()
     e.stopPropagation()
     openPriorityPicker(doc, toAnchorRect(prioPill), project.priority, (prio) => {
-      void mutations.updateProjectFields(project.originalName, { priority: prio })
+      reportFailure(ctx, mutations.updateProjectFields(project.originalName, { priority: prio }))
     })
   })
   metaBar.appendChild(prioPill)
@@ -303,10 +304,13 @@ export function renderProjectHeader(
       dateFormat: store.dateFormat,
       startOfWeek: store.startOfWeek,
       onSelect: (formatted) => {
-        void mutations.updateProjectFields(project.originalName, { startDate: formatted })
+        reportFailure(
+          ctx,
+          mutations.updateProjectFields(project.originalName, { startDate: formatted })
+        )
       },
       onClear: () => {
-        void mutations.updateProjectFields(project.originalName, { startDate: null })
+        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { startDate: null }))
       },
     })
   })
@@ -333,10 +337,16 @@ export function renderProjectHeader(
       dateFormat: store.dateFormat,
       startOfWeek: store.startOfWeek,
       onSelect: (formatted) => {
-        void mutations.updateProjectFields(project.originalName, { targetDate: formatted })
+        reportFailure(
+          ctx,
+          mutations.updateProjectFields(project.originalName, { targetDate: formatted })
+        )
       },
       onClear: () => {
-        void mutations.updateProjectFields(project.originalName, { targetDate: null })
+        reportFailure(
+          ctx,
+          mutations.updateProjectFields(project.originalName, { targetDate: null })
+        )
       },
     })
   })
@@ -359,7 +369,8 @@ export function renderProjectHeader(
         selectedLabels: project.labels,
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
-        onChange: (next) => void mutations.updateProjectFields(project.originalName, { labels: next }),
+        onChange: (next) =>
+          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
       })
     })
     labelsWrap.appendChild(chip)
@@ -379,7 +390,8 @@ export function renderProjectHeader(
       selectedLabels: project.labels,
       availableLabels: Array.from(store.allLabels),
       labelColors: settings.labelColors,
-      onChange: (next) => void mutations.updateProjectFields(project.originalName, { labels: next }),
+      onChange: (next) =>
+        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
     })
   })
   labelsWrap.appendChild(addLabelBtn)

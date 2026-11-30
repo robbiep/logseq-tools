@@ -20,6 +20,7 @@ import {
 } from '../model/workflows'
 import { promoteBlockToTask } from '../data/promote'
 import type { LiveTicketConflict, TicketReconciler } from '../data/reconcile'
+import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { closeActiveDatePicker, hasActiveDatePicker, openDatePicker } from './datePicker'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
@@ -379,12 +380,15 @@ export function openCreateTaskModal(
         renderProjectBtn()
       },
       onCreateNewProject: (title) => {
-        void createProjectInline(ctx, title).then((created) => {
-          if (created) {
-            selectedProject = created.originalName
-            renderProjectBtn()
-          }
-        })
+        reportFailure(
+          ctx,
+          createProjectInline(ctx, title).then((created) => {
+            if (created) {
+              selectedProject = created.originalName
+              renderProjectBtn()
+            }
+          })
+        )
       },
     })
   })

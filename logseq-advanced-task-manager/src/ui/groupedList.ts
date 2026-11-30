@@ -31,6 +31,7 @@ import {
   resolveStatusDefinition,
   resolveStatusGroup,
 } from '../model/workflows'
+import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
@@ -1167,10 +1168,13 @@ export function renderGroupedList(
       if (opts.onReorderTasks) {
         opts.onReorderTasks(req)
       } else if (canDragBetweenGroups && (finalDrop.isCrossGroup || finalDrop.isParentChange)) {
-        void applyTaskDropMutations(ctx, req, opts.groupBy, {
-          expandedSubtasks: opts.expandedSubtasks,
-          rootParentTaskName: opts.rootParentTaskName,
-        })
+        reportFailure(
+          ctx,
+          applyTaskDropMutations(ctx, req, opts.groupBy, {
+            expandedSubtasks: opts.expandedSubtasks,
+            rootParentTaskName: opts.rootParentTaskName,
+          })
+        )
       }
     }
 
@@ -1295,7 +1299,10 @@ export function renderGroupedList(
           statusGroups: settings.taskStatusGroups,
           currentStatus: firstTask?.status ?? '',
           onSelect: (nextStatus) => {
-            void mutations.bulkUpdateTaskFields(selectedNames, { status: nextStatus })
+            reportFailure(
+              ctx,
+              mutations.bulkUpdateTaskFields(selectedNames, { status: nextStatus })
+            )
           },
         })
       })
@@ -1305,7 +1312,7 @@ export function renderGroupedList(
       makeActionBtn('priority', 'Priority', 'flag', (btn) => {
         const firstTask = store.getTask(selectedNames[0])
         openPriorityPicker(doc, toAnchorRect(btn), firstTask?.priority ?? null, (prio) => {
-          void mutations.bulkUpdateTaskFields(selectedNames, { priority: prio })
+          reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { priority: prio }))
         })
       })
     )
@@ -1319,16 +1326,22 @@ export function renderGroupedList(
             currentProject: firstTask?.project ?? null,
             settings,
             onSelect: (projName) => {
-              void mutations.bulkUpdateTaskFields(selectedNames, { project: projName })
+              reportFailure(
+                ctx,
+                mutations.bulkUpdateTaskFields(selectedNames, { project: projName })
+              )
             },
             onCreateNewProject: (title) => {
-              void createProjectInline(ctx, title).then((created) => {
-                if (created) {
-                  void mutations.bulkUpdateTaskFields(selectedNames, {
-                    project: created.originalName,
-                  })
-                }
-              })
+              reportFailure(
+                ctx,
+                createProjectInline(ctx, title).then(async (created) => {
+                  if (created) {
+                    await mutations.bulkUpdateTaskFields(selectedNames, {
+                      project: created.originalName,
+                    })
+                  }
+                })
+              )
             },
           })
         })
@@ -1343,10 +1356,10 @@ export function renderGroupedList(
           dateFormat: store.dateFormat,
           startOfWeek: store.startOfWeek,
           onSelect: (formatted) => {
-            void mutations.bulkUpdateTaskFields(selectedNames, { due: formatted })
+            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { due: formatted }))
           },
           onClear: () => {
-            void mutations.bulkUpdateTaskFields(selectedNames, { due: null })
+            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { due: null }))
           },
         })
       })
@@ -1360,10 +1373,13 @@ export function renderGroupedList(
           dateFormat: store.dateFormat,
           startOfWeek: store.startOfWeek,
           onSelect: (formatted) => {
-            void mutations.bulkUpdateTaskFields(selectedNames, { scheduled: formatted })
+            reportFailure(
+              ctx,
+              mutations.bulkUpdateTaskFields(selectedNames, { scheduled: formatted })
+            )
           },
           onClear: () => {
-            void mutations.bulkUpdateTaskFields(selectedNames, { scheduled: null })
+            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { scheduled: null }))
           },
         })
       })
@@ -1396,12 +1412,15 @@ export function renderGroupedList(
             }
             for (const [lower, orig] of nextLowerMap.entries()) {
               if (!prevSelected.has(lower)) {
-                void mutations.bulkModifyTaskLabels(selectedNames, { add: orig })
+                reportFailure(ctx, mutations.bulkModifyTaskLabels(selectedNames, { add: orig }))
               }
             }
             for (const prevLower of prevSelected) {
               if (!nextLowerMap.has(prevLower)) {
-                void mutations.bulkModifyTaskLabels(selectedNames, { remove: prevLower })
+                reportFailure(
+                  ctx,
+                  mutations.bulkModifyTaskLabels(selectedNames, { remove: prevLower })
+                )
               }
             }
             prevSelected = new Set(nextLowerMap.keys())
@@ -1688,7 +1707,10 @@ export function renderGroupedList(
             statusGroups: settings.projectStatusGroups,
             currentStatus: proj.status,
             onSelect: (nextStatus) => {
-              void mutations.updateProjectFields(proj.originalName, { status: nextStatus })
+              reportFailure(
+                ctx,
+                mutations.updateProjectFields(proj.originalName, { status: nextStatus })
+              )
             },
           })
         })
@@ -2042,10 +2064,13 @@ export function renderGroupedList(
                       if (opts.onReorderTasks) {
                         opts.onReorderTasks(req)
                       } else if (canDragBetweenGroups && (req.isCrossGroup || req.isParentChange)) {
-                        void applyTaskDropMutations(ctx, req, opts.groupBy, {
-                          expandedSubtasks: opts.expandedSubtasks,
-                          rootParentTaskName: opts.rootParentTaskName,
-                        })
+                        reportFailure(
+                          ctx,
+                          applyTaskDropMutations(ctx, req, opts.groupBy, {
+                            expandedSubtasks: opts.expandedSubtasks,
+                            rootParentTaskName: opts.rootParentTaskName,
+                          })
+                        )
                       }
 
                       if (doc.querySelector('[data-latm-modal]') || handleEl.isConnected) {
@@ -2554,14 +2579,14 @@ function renderTaskRowAndSubtasks(
       statusGroups: settings.taskStatusGroups,
       currentStatus: task.status,
       onSelect: (nextStatus) => {
-        void mutations.updateTaskFields(task.originalName, { status: nextStatus })
+        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { status: nextStatus }))
       },
     })
   }
 
   const openRowPriorityPicker = (anchorEl: HTMLElement) => {
     openPriorityPicker(doc, toAnchorRect(anchorEl), task.priority, (prio) => {
-      void mutations.updateTaskFields(task.originalName, { priority: prio })
+      reportFailure(ctx, mutations.updateTaskFields(task.originalName, { priority: prio }))
     })
   }
 
@@ -2571,10 +2596,10 @@ function renderTaskRowAndSubtasks(
       dateFormat: store.dateFormat,
       startOfWeek: store.startOfWeek,
       onSelect: (formatted) => {
-        void mutations.updateTaskFields(task.originalName, { due: formatted })
+        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: formatted }))
       },
       onClear: () => {
-        void mutations.updateTaskFields(task.originalName, { due: null })
+        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: null }))
       },
     })
   }
@@ -2585,7 +2610,7 @@ function renderTaskRowAndSubtasks(
       availableLabels: Array.from(store.allLabels),
       labelColors: settings.labelColors,
       onChange: (nextLabels) => {
-        void mutations.updateTaskFields(task.originalName, { labels: nextLabels })
+        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: nextLabels }))
       },
     })
   }
@@ -2596,16 +2621,19 @@ function renderTaskRowAndSubtasks(
       currentProject: task.project,
       settings,
       onSelect: (projName) => {
-        void mutations.updateTaskFields(task.originalName, { project: projName })
+        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { project: projName }))
       },
       onCreateNewProject: (title) => {
-        void createProjectInline(ctx, title).then((created) => {
-          if (created) {
-            void mutations.updateTaskFields(task.originalName, {
-              project: created.originalName,
-            })
-          }
-        })
+        reportFailure(
+          ctx,
+          createProjectInline(ctx, title).then(async (created) => {
+            if (created) {
+              await mutations.updateTaskFields(task.originalName, {
+                project: created.originalName,
+              })
+            }
+          })
+        )
       },
     })
   }
