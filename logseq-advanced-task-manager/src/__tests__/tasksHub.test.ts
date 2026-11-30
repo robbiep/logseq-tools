@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { LegacyTodoItem, ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
@@ -74,10 +74,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
   let state: TasksHubState
   let ctx: UiContext
   let legacyItems: LegacyTodoItem[]
-  let openPageSpy: ReturnType<typeof vi.fn>
-  let createTaskModalSpy: ReturnType<typeof vi.fn>
-  let createProjectModalSpy: ReturnType<typeof vi.fn>
-  let queryLegacySpy: ReturnType<typeof vi.fn>
+  let openPageSpy: Mock<UiContext['openPage']>
+  let createTaskModalSpy: Mock<UiContext['openCreateTaskModal']>
+  let createProjectModalSpy: Mock<UiContext['openCreateProjectModal']>
+  let queryLegacySpy: Mock<UiContext['todoSync']['queryLegacyTodos']>
 
   beforeEach(() => {
     document.body.innerHTML = ''

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { PageIndex } from '../data/pageIndex'
 import {
   detectPageLinkTrigger,
@@ -85,9 +85,9 @@ describe('pageIndex & [[Page]] trigger parsing', () => {
 
 describe('Create Task & Create Project modals [[ page autocomplete', () => {
   let pageIndex: PageIndex
-  let createTaskSpy: ReturnType<typeof vi.fn>
-  let createProjectSpy: ReturnType<typeof vi.fn>
-  let openPageSpy: ReturnType<typeof vi.fn>
+  let createTaskSpy: Mock<UiContext['mutations']['createTask']>
+  let createProjectSpy: Mock<UiContext['mutations']['createProject']>
+  let openPageSpy: Mock<UiContext['openPage']>
   let ctx: UiContext
 
   beforeEach(() => {

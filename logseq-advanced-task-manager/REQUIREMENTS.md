@@ -474,8 +474,8 @@ Follow `logseq-notion-table/` conventions inside `/Users/robbieperlstein/git/log
   - `"type": "module"`
   - `"logseq": { "id": "logseq-advanced-task-manager", "title": "Advanced Task Manager" }`
   - Dependencies: `"@logseq/libs": "^0.0.17"`
-  - DevDependencies: `typescript`, `vite`, `vitest`, `jsdom`, `@types/node`
-  - Scripts: `dev`, `build`, `typecheck` (`tsc --noEmit`), `test` (`vitest run`)
+  - DevDependencies: `typescript`, `vite`, `vitest`, `jsdom`, `@types/node`, `eslint`, `typescript-eslint`
+  - Scripts: `dev`, `build`, `typecheck` (`tsc --noEmit`), `lint` (`eslint src`), `test` (`vitest run`), `check` (typecheck, lint, test, build)
 - `vite.config.ts`: `base: './'`, `outDir: 'dist'` (emptied on build, assets under `dist/assets/`), Vitest configured with `environment: 'jsdom'`.
 - `tsconfig.json`: `strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`, `target: "ES2020"`, `moduleResolution: "bundler"`, `noEmit: true`.
 - `.gitignore`: ignore `node_modules/`, `dist/`, `.DS_Store` (plus logs, coverage, and temp files).
@@ -619,13 +619,12 @@ logseq-advanced-task-manager/
 ### Automated Checks (Must All Pass)
 ```bash
 cd /Users/robbieperlstein/git/logseq-tools/logseq-advanced-task-manager
-npm run typecheck
-npm test
-npm run build
+npm run check   # typecheck, lint, test, build
 ```
 - Pure domain tests cover: page-name parsing/formatting, sanitization edge cases, sequential ID allocation, non-destructive Block 1 property patching, date parsing & overdue checks, subtask rollups & cycle prevention, filter/group/sort permutations, saved views, graph-state and status-history serialization, status migrations, ticket reconciliation, Logseq `TODO` marker/priority/date stripping, and timestamps.
 - `jsdom` tests cover inline pill rendering + status popover interactions and host-DOM stability, page views, the Tasks Hub, modals, page autocomplete, search results, the `[[Projects]]` redirect, and hydration.
 - `tsc` passes with `noUnusedLocals` / `noUnusedParameters`.
+- ESLint passes (type-aware promise rules and core bug guards).
 - Production build emits `dist/index.html` + `dist/assets/` cleanly with zero warnings/errors.
 
 ### Manual Logseq OG Smoke-Test Checklist

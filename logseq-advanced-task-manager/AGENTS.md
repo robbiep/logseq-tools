@@ -5,19 +5,31 @@ Standalone **Logseq OG** plugin providing a Linear/Notion-style **Tasks & Projec
 ## Tech Stack & Commands
 
 - **Target platform:** Logseq OG (`@logseq/libs` `^0.0.17`, Markdown file graphs). **Never** use Logseq DB-only APIs (e.g., `logseq.Experiments.registerBlockRenderer`).
-- **Toolchain:** TypeScript 5.7 (`strict: true`, `noUnusedLocals`, `noUnusedParameters`), Vite 6, Vitest 2 + `jsdom`, vanilla TypeScript DOM UI (no React/framework dependency).
+- **Known audit findings:** `npm audit` reports `@logseq/libs`, `dompurify`, and `lodash-es`. Don't upgrade `@logseq/libs` (OG needs `0.0.17`) or add `overrides`: its `dist/lsplugin.user.js` pre-bundles both libraries, so overrides change nothing that ships.
+- **Toolchain:** TypeScript 5 (`strict: true`, `noUnusedLocals`, `noUnusedParameters`), Vite 6, Vitest 5 + `jsdom`, ESLint 10 + `typescript-eslint`, vanilla TypeScript DOM UI (no React/framework dependency). Dev tooling needs Node `^22.13.0`, `^24`, or `>=26`.
 
 Run all commands inside `logseq-advanced-task-manager/`:
 
 ```bash
 npm install
+npm run check       # typecheck + lint + test + build (run before finishing)
 npm run typecheck   # tsc --noEmit
+npm run lint        # eslint src (type-aware, correctness rules only)
 npm test            # vitest run (unit + jsdom tests)
 npm run build       # emits dist/index.html + dist/assets/
 npm run dev         # vite dev server
 ```
 
+CI (`../.github/workflows/logseq-advanced-task-manager.yml`) runs `npm ci && npm run check` on Node 24 for pull requests and pushes to `main` that touch this sub-project or the workflow.
+
 To smoke-test in Logseq OG: build with `npm run build`, enable **Settings → Advanced → Developer mode**, then **Plugins → Load unpacked plugin** targeting `logseq-advanced-task-manager/`.
+
+## Linting
+
+`eslint.config.mjs` enables bug-catching rules only; don't add stylistic or formatting rules.
+
+- `no-floating-promises` accepts `void promise`, which silences the rule without handling rejections. Use `void` only when the callee handles its own errors; otherwise `await` it or add `.catch(...)`.
+- Don't pass an `async` function where the caller ignores the result (DOM listeners, command palette and `onRouteChanged` callbacks). Name the async handler and call it as `(e) => void handler(e)` if it catches everything itself, or with `.catch(...)` if it can reject.
 
 ## Core Data & Plugin Contracts
 
@@ -102,4 +114,4 @@ Preserve these contracts unless explicitly asked to change them:
 - Keep all new domain logic pure in `src/model/` with corresponding Vitest tests in `src/__tests__/`.
 - Build `UiContext`s, stores, and mutations in tests with `src/__tests__/helpers/factories.ts` and the `logseq` host with `helpers/logseqFake.ts`. Never add `typeof store.x === 'function'`-style guards (or fallbacks) to production code to tolerate incomplete test stubs; fix the test double instead.
 - Keep host-DOM stability regressions (cross-realm observer filtering, zero DOM churn on repeated scans, popover interactions, cleanup) covered in `src/__tests__/inlinePills.test.ts`.
-- Always run `npm run typecheck && npm test && npm run build` inside `logseq-advanced-task-manager/` before finishing.
+- Always run `npm run check` inside `logseq-advanced-task-manager/` before finishing.
