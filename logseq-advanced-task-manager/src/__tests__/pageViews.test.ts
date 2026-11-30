@@ -8,45 +8,31 @@ import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
+import {
+  createMockStore,
+  createMockUiContext,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
 
 function makeTask(): TaskRecord {
-  const originalName = 'Tasks/(T-42) Call dad'
-  return {
-    entityType: 'task',
-    originalName,
-    lowerName: originalName.toLowerCase(),
-    ticketId: 'T-42',
+  return createTaskRecord({
     numericId: 42,
     title: 'Call dad',
     status: 'Todo',
     project: 'Projects/(P-5) Q4 Launch',
     priority: 'High',
-    scheduled: null,
-    due: null,
-    parentTask: null,
-    labels: [],
     rawBlock1Content: 'status:: Todo',
-    hasPropertiesBlock: true,
-  }
+  })
 }
 
 function makeProject(): ProjectRecord {
-  const originalName = 'Projects/(P-5) Q4 Launch'
-  return {
-    entityType: 'project',
-    originalName,
-    lowerName: originalName.toLowerCase(),
-    ticketId: 'P-5',
+  return createProjectRecord({
     numericId: 5,
     title: 'Q4 Launch',
     status: 'Active',
-    priority: null,
-    startDate: null,
-    targetDate: null,
-    labels: [],
     rawBlock1Content: 'status:: Active',
-    hasPropertiesBlock: true,
-  }
+  })
 }
 
 describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
@@ -119,69 +105,26 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
       </div>
     `
 
-    const tasksByLower = new Map([[task.lowerName, task]])
-    const projectsByLower = new Map([[project.lowerName, project]])
-
-    ctx = {
-      doc: document,
-      store: {
+    ctx = createMockUiContext({
+      store: createMockStore({
+        tasks: [task],
+        projects: [project],
         version: 1,
-        settings: DEFAULT_SETTINGS,
-        dateFormat: 'MMM do, yyyy',
-        startOfWeek: 0,
-        allLabels: new Set<string>(),
-        tasksByLower,
-        projectsByLower,
-        getAllTasks: () => [task],
-        getAllProjects: () => [project],
-        getTask: (name: string | null | undefined) =>
-          name ? tasksByLower.get(name.toLowerCase()) ?? null : null,
-        getProject: (name: string | null | undefined) =>
-          name ? projectsByLower.get(name.toLowerCase()) ?? null : null,
-        getEntityByPageName: (name: string) =>
-          tasksByLower.get(name.toLowerCase()) ?? projectsByLower.get(name.toLowerCase()) ?? null,
-        getDuplicateTicketConflicts: () => [],
-        refreshPages: vi.fn(async () => {}),
         statusHistory: {
-          get: (ticketId: string) =>
-            ticketId === 'T-42'
-              ? [
-                  { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
-                  { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
-                  { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
-                ]
-              : [],
+          'T-42': [
+            { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+            { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
+            { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
+          ],
         },
-      } as unknown as UiContext['store'],
-      mutations: {
-        createTask: vi.fn(),
-        updateTaskFields: vi.fn(),
-        updateProjectFields: vi.fn(),
-        renameEntity: vi.fn(),
-      } as unknown as UiContext['mutations'],
-      todoSync: {
-        queryLegacyTodos: vi.fn(async () => []),
-      } as unknown as UiContext['todoSync'],
-      openPage: vi.fn(),
+      }),
       openTasksHub: (pane = 'tasks', shiftKey = false) => {
         if (!shiftKey) {
           manager.setHubPane(pane)
         }
         ctx.openPage('Tasks', shiftKey)
       },
-      showToast: vi.fn(),
-      copyToClipboard: vi.fn(),
-      isRawPropsShownForPage: () => false,
-      toggleRawPropsForPage: vi.fn(),
-      openCreateTaskModal: vi.fn(),
-      openCreateProjectModal: vi.fn(),
-      openPromoteModalForBlock: vi.fn(),
-      openPromoteModalForItem: vi.fn(),
-      openConfirmDeleteTask: vi.fn(),
-      openConfirmDeleteProject: vi.fn(),
-      openSettingsDrawer: vi.fn(),
-      openTicketConflictModal: vi.fn(),
-    }
+    })
 
     manager = new PageViewsManager(ctx)
   })
@@ -560,73 +503,33 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
 
     buildNestedEntityDom()
 
-    const tasksByLower = new Map([[task.lowerName, task]])
-    const projectsByLower = new Map([[project.lowerName, project]])
-
-    ctx = {
-      doc: document,
-      store: {
+    ctx = createMockUiContext({
+      store: createMockStore({
+        tasks: [task],
+        projects: [project],
+        settings: { hideRawPropertiesOnEntityPages: true },
         version: 1,
-        settings: { ...DEFAULT_SETTINGS, hideRawPropertiesOnEntityPages: true },
-        dateFormat: 'MMM do, yyyy',
-        startOfWeek: 0,
-        allLabels: new Set<string>(),
-        tasksByLower,
-        projectsByLower,
-        getAllTasks: () => [task],
-        getAllProjects: () => [project],
-        getTask: (name: string | null | undefined) =>
-          name ? tasksByLower.get(name.toLowerCase()) ?? null : null,
-        getProject: (name: string | null | undefined) =>
-          name ? projectsByLower.get(name.toLowerCase()) ?? null : null,
-        getEntityByPageName: (name: string) =>
-          tasksByLower.get(name.toLowerCase()) ?? projectsByLower.get(name.toLowerCase()) ?? null,
-        getDuplicateTicketConflicts: () => [],
-        refreshPages: vi.fn(async () => {}),
         statusHistory: {
-          get: (ticketId: string) =>
-            ticketId === 'T-42'
-              ? [
-                  { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
-                  { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
-                  { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
-                ]
-              : [],
+          'T-42': [
+            { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+            { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
+            { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
+          ],
         },
-      } as unknown as UiContext['store'],
-      mutations: {
-        createTask: vi.fn(),
-        updateTaskFields: vi.fn(),
-        updateProjectFields: vi.fn(),
-        renameEntity: vi.fn(),
-      } as unknown as UiContext['mutations'],
-      todoSync: {
-        queryLegacyTodos: vi.fn(async () => []),
-      } as unknown as UiContext['todoSync'],
-      openPage: vi.fn(),
+      }),
       openTasksHub: (pane = 'tasks', shiftKey = false) => {
         if (!shiftKey) {
           manager.setHubPane(pane)
         }
         ctx.openPage('Tasks', shiftKey)
       },
-      showToast: vi.fn(),
-      copyToClipboard: vi.fn(),
       isRawPropsShownForPage: (lower: string) => rawPropsShown.has(lower),
       toggleRawPropsForPage: (lower: string) => {
         if (rawPropsShown.has(lower)) rawPropsShown.delete(lower)
         else rawPropsShown.add(lower)
         manager.refreshMounted()
       },
-      openCreateTaskModal: vi.fn(),
-      openCreateProjectModal: vi.fn(),
-      openPromoteModalForBlock: vi.fn(),
-      openPromoteModalForItem: vi.fn(),
-      openConfirmDeleteTask: vi.fn(),
-      openConfirmDeleteProject: vi.fn(),
-      openSettingsDrawer: vi.fn(),
-      openTicketConflictModal: vi.fn(),
-    }
+    })
 
     manager = new PageViewsManager(ctx)
   })
@@ -877,7 +780,6 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
       ...ctx,
       store: store1,
       saveGraphState: (patch, opts) => store1.updateGraphState(patch, opts),
-      saveSavedViews: (views) => store1.updateGraphState({ savedViews: views }),
     }
     const mgr1 = new PageViewsManager(ctx1)
     await mgr1.sync()
@@ -907,7 +809,6 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
       ...ctx,
       store: store2,
       saveGraphState: (patch, opts) => store2.updateGraphState(patch, opts),
-      saveSavedViews: (views) => store2.updateGraphState({ savedViews: views }),
     }
     const mgr2 = new PageViewsManager(ctx2)
     await mgr2.sync()
@@ -1039,16 +940,11 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
       </div>
     `
 
-    const tasksByLower = new Map([[task.lowerName, task]])
-    const projectsByLower = new Map([[project.lowerName, project]])
-
-    ctx = {
-      doc: document,
-      store: {
-        version: 1,
-        hasLoadedGraphStateFromPage: true,
+    ctx = createMockUiContext({
+      store: createMockStore({
+        tasks: [task],
+        projects: [project],
         settings: {
-          ...DEFAULT_SETTINGS,
           hubViewState: {
             activePane: 'tasks',
             tasks: {
@@ -1066,6 +962,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
                 labels: [],
                 projects: [],
                 dueStates: [],
+                showCompleted: false,
                 groupBy: 'project',
                 sortBy: 'custom',
                 sortDir: 'asc',
@@ -1089,42 +986,15 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
             },
           },
         },
-        dateFormat: 'MMM do, yyyy',
-        startOfWeek: 0,
-        allLabels: new Set<string>(),
-        tasksByLower,
-        projectsByLower,
-        getAllTasks: () => Array.from(tasksByLower.values()),
-        getAllProjects: () => Array.from(projectsByLower.values()),
-        getTask: (name: string | null | undefined) =>
-          name ? tasksByLower.get(name.toLowerCase()) ?? null : null,
-        getProject: (name: string | null | undefined) =>
-          name ? projectsByLower.get(name.toLowerCase()) ?? null : null,
-        getEntityByPageName: (name: string) =>
-          tasksByLower.get(name.toLowerCase()) ?? projectsByLower.get(name.toLowerCase()) ?? null,
-        getDuplicateTicketConflicts: () => [],
-        refreshPages: vi.fn(async () => {}),
+        version: 1,
         statusHistory: {
-          get: (ticketId: string) =>
-            ticketId === 'T-42'
-              ? [
-                  { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
-                  { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
-                  { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
-                ]
-              : [],
+          'T-42': [
+            { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+            { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
+            { at: 'Nov 22nd, 2026 11:00', from: 'In Progress', to: 'Todo' },
+          ],
         },
-      } as unknown as UiContext['store'],
-      mutations: {
-        createTask: vi.fn(),
-        updateTaskFields: vi.fn(),
-        updateProjectFields: vi.fn(),
-        renameEntity: vi.fn(),
-      } as unknown as UiContext['mutations'],
-      todoSync: {
-        queryLegacyTodos: vi.fn(async () => []),
-      } as unknown as UiContext['todoSync'],
-      openPage: vi.fn(),
+      }),
       openTasksHub: (pane = 'tasks', shiftKey = false) => {
         if (shiftKey) {
           manager.setPendingSidebarHubPane(pane)
@@ -1133,21 +1003,9 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
         }
         ctx.openPage('Tasks', shiftKey)
       },
-      showToast: vi.fn(),
-      copyToClipboard: vi.fn(),
-      isRawPropsShownForPage: () => false,
-      toggleRawPropsForPage: vi.fn(),
-      openCreateTaskModal: vi.fn(),
-      openCreateProjectModal: vi.fn(),
-      openPromoteModalForBlock: vi.fn(),
-      openPromoteModalForItem: vi.fn(),
-      openConfirmDeleteTask: vi.fn(),
-      openConfirmDeleteProject: vi.fn(),
-      openSettingsDrawer: vi.fn(),
-      openTicketConflictModal: vi.fn(),
       saveGraphState: saveGraphStateSpy,
       ensureHydrated: ensureHydratedSpy,
-    }
+    })
 
     manager = new PageViewsManager(ctx)
   })
@@ -1315,7 +1173,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
     expect(sideMount.querySelector('.latm-hub')).toBe(sideHubBefore)
 
     // Store updates refresh both Main and Sidebar Hubs
-    ;(ctx.store as unknown as { version: number }).version = 2
+    ctx.store.version = 2
     ctx.store.tasksByLower.set('tasks/(t-43) ship fix', {
       ...task,
       originalName: 'Tasks/(T-43) Ship fix',

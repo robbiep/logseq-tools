@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { LegacyTodoItem, ProjectRecord, TaskRecord } from '../model/types'
-import { DEFAULT_SETTINGS, parseSettings } from '../model/workflows'
+import { DEFAULT_SETTINGS } from '../model/workflows'
 import { STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
 import { closeActiveIconPicker } from '../ui/iconPicker'
@@ -13,6 +13,13 @@ import { closeActiveProjectSortPopover, renderProjectHeader } from '../ui/projec
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import { closeActiveHubPopover, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { syncTicketColumnWidth } from '../ui/ticketColumn'
+import {
+  createMockStore,
+  createMockTodoSync,
+  createMockUiContext,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
 
 function makePointerEvent(
   type: string,
@@ -47,45 +54,19 @@ function mockRect(el: HTMLElement, top: number, height: number, width = 500): vo
 }
 
 function makeProject(id: number, title: string, overrides: Partial<ProjectRecord> = {}): ProjectRecord {
-  const originalName = `Projects/(P-${id}) ${title}`
-  return {
-    entityType: 'project',
-    originalName,
-    lowerName: originalName.toLowerCase(),
-    ticketId: `P-${id}`,
+  return createProjectRecord({
     numericId: id,
     title,
     status: 'Active',
     priority: 'High',
-    startDate: null,
     targetDate: 'Dec 10th, 2026',
     labels: ['design'],
-    rawBlock1Content: null,
-    hasPropertiesBlock: true,
     ...overrides,
-  }
+  })
 }
 
 function makeTask(id: number, title: string, overrides: Partial<TaskRecord> = {}): TaskRecord {
-  const originalName = `Tasks/(T-${id}) ${title}`
-  return {
-    entityType: 'task',
-    originalName,
-    lowerName: originalName.toLowerCase(),
-    ticketId: `T-${id}`,
-    numericId: id,
-    title,
-    status: 'TODO',
-    project: null,
-    priority: null,
-    scheduled: null,
-    due: null,
-    parentTask: null,
-    labels: [],
-    rawBlock1Content: null,
-    hasPropertiesBlock: true,
-    ...overrides,
-  }
+  return createTaskRecord({ numericId: id, title, status: 'TODO', ...overrides })
 }
 
 describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visual Icon Picker)', () => {
@@ -108,7 +89,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const p3 = makeProject(3, 'Upcoming Initiative', { status: 'Planned' })
     const p4 = makeProject(4, 'Someday Idea', { status: 'Backlog' })
     const projects = [p1, p2, p3, p4]
-    const projectsByLower = new Map(projects.map((p) => [p.lowerName, p]))
 
     const t1 = makeTask(1, 'Build top segmented bar', {
       status: 'In Progress',
@@ -129,7 +109,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       project: p1.originalName,
     })
     const tasks = [t1, t2, t3, t4]
-    const tasksByLower = new Map(tasks.map((t) => [t.lowerName, t]))
 
     legacyItems = [
       {
@@ -153,56 +132,14 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     createProjectModalSpy = vi.fn()
     queryLegacySpy = vi.fn().mockResolvedValue(legacyItems)
 
-    const storeMock = {
-      settings: DEFAULT_SETTINGS,
-      dateFormat: 'MMM do, yyyy',
-      startOfWeek: 0,
-      allLabels: new Set(['ux', 'design']),
-      projectsByLower,
-      tasksByLower,
-      getAllTasks: () => tasks,
-      getAllProjects: () => projects,
-      getProject: (name: string | null | undefined) =>
-        name ? projectsByLower.get(name.toLowerCase()) ?? null : null,
-      getTask: (name: string | null | undefined) =>
-        name ? tasksByLower.get(name.toLowerCase()) ?? null : null,
-      getDuplicateTicketConflicts: () => [],
-      updateSettings: vi.fn((next: Record<string, unknown>) => {
-        storeMock.settings = parseSettings(next)
-      }),
-    }
-
-    ctx = {
-      doc: document,
-      store: storeMock as unknown as UiContext['store'],
-      mutations: {
-        createTask: vi.fn(),
-        updateTaskFields: vi.fn(),
-        updateProjectFields: vi.fn(),
-        bulkUpdateTaskFields: vi.fn(),
-        bulkModifyTaskLabels: vi.fn(),
-        bulkDeleteTasks: vi.fn(),
-        bulkUpdateProjectFields: vi.fn(),
-        bulkModifyProjectLabels: vi.fn(),
-        bulkDeleteProjects: vi.fn().mockResolvedValue(undefined),
-      } as unknown as UiContext['mutations'],
-      todoSync: {
-        queryLegacyTodos: queryLegacySpy,
-      } as unknown as UiContext['todoSync'],
+    const store = createMockStore({ tasks, projects })
+    ctx = createMockUiContext({
+      store,
+      todoSync: createMockTodoSync({ queryLegacyTodos: queryLegacySpy }, store),
       openPage: openPageSpy,
-      showToast: vi.fn(),
-      copyToClipboard: vi.fn(),
-      isRawPropsShownForPage: () => false,
-      toggleRawPropsForPage: vi.fn(),
       openCreateTaskModal: createTaskModalSpy,
       openCreateProjectModal: createProjectModalSpy,
-      openPromoteModalForBlock: vi.fn(),
-      openPromoteModalForItem: vi.fn(),
-      openConfirmDeleteTask: vi.fn(),
-      openConfirmDeleteProject: vi.fn(),
-      openSettingsDrawer: vi.fn(),
-      openTicketConflictModal: vi.fn(),
-    }
+    })
 
     state = {
       activePane: 'tasks',
@@ -580,8 +517,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
   })
 
   it('switches between built-in tabs and saved views restoring all filter and display criteria', () => {
-    ctx.store.updateSettings({
-      ...DEFAULT_SETTINGS,
+    ctx.store.updateGraphState({
       savedViews: [
         {
           id: 'view-backlog',
@@ -634,8 +570,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
   })
 
   it('marks modified active views, supports Reset and Update view, and supports rename/delete', () => {
-    ctx.store.updateSettings({
-      ...DEFAULT_SETTINGS,
+    ctx.store.updateGraphState({
       savedViews: [
         {
           id: 'view-high',
@@ -785,8 +720,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(inlineSave.querySelector('svg')).toBeTruthy()
 
     // Seed two saved views
-    ctx.store.updateSettings({
-      ...DEFAULT_SETTINGS,
+    ctx.store.updateGraphState({
       savedViews: [
         {
           id: 'view-one',
@@ -869,8 +803,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       showSubtasks: true,
       filter: createDefaultFilterState(DEFAULT_SETTINGS),
     }))
-    ctx.store.updateSettings({
-      ...DEFAULT_SETTINGS,
+    ctx.store.updateGraphState({
       savedViews: manyViews,
     })
 
@@ -986,8 +919,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
   it('keeps 6 short saved views collapsed to 4 full views + "2 more..." regardless of which visible tab is active', () => {
     const names = ['sdfadsf', 'COW', 'COW (1)', 'COW (2)', 'COW (3)', 'COW (4)']
-    ctx.store.updateSettings({
-      ...DEFAULT_SETTINGS,
+    ctx.store.updateGraphState({
       savedViews: names.map((name, idx) => ({
         id: `sv-${idx + 1}`,
         name,
@@ -1046,8 +978,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
   })
 
   it('left-clicking an already-selected saved view opens rename/delete menu and hides filter strip when no filters/sort are active', () => {
-    ctx.store.updateSettings({
-      ...DEFAULT_SETTINGS,
+    ctx.store.updateGraphState({
       savedViews: [
         {
           id: 'view-plain',
@@ -2784,13 +2715,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
   })
 
   it('offers List and Table views (no Grid) on Tasks and List, Table, and Grid views on Projects with hubViewState persistence', () => {
-    const saveGraphStateSpy = vi.fn((patch, opts) => {
-      if (opts?.notify === false) {
-        ctx.store.settings = { ...ctx.store.settings, ...patch }
-        return
-      }
-      ctx.store.updateSettings({ ...ctx.store.settings, ...patch })
-    })
+    const saveGraphStateSpy = vi.fn<NonNullable<UiContext['saveGraphState']>>((patch, opts) =>
+      ctx.store.updateGraphState(patch, opts)
+    )
     ctx.saveGraphState = saveGraphStateSpy
     const t4 = ctx.store.getTask('Tasks/(T-4) Todo active task')!
     t4.parentTask = 'Tasks/(T-1) Build top segmented bar'

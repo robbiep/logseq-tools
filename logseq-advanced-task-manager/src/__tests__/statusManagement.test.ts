@@ -9,6 +9,13 @@ import { DEFAULT_SETTINGS, getDefaultStatusName } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { closeActiveModal } from '../ui/modals'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
+import {
+  createMockMutations,
+  createMockUiContext,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
+import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
 function makeTask(
   id: number,
@@ -16,26 +23,14 @@ function makeTask(
   status: string,
   extra: Partial<TaskRecord> = {}
 ): TaskRecord {
-  const originalName = `Tasks/(T-${id}) ${title}`
-  return {
-    entityType: 'task',
+  return createTaskRecord({
     uuid: `uuid-t-${id}`,
-    originalName,
-    lowerName: originalName.toLowerCase(),
-    ticketId: `T-${id}`,
     numericId: id,
     title,
     status,
-    project: null,
-    priority: null,
-    scheduled: null,
-    due: null,
-    parentTask: null,
-    labels: [],
     rawBlock1Content: `status:: ${status}`,
-    hasPropertiesBlock: true,
     ...extra,
-  }
+  })
 }
 
 function makeProject(
@@ -44,31 +39,24 @@ function makeProject(
   status: string,
   extra: Partial<ProjectRecord> = {}
 ): ProjectRecord {
-  const originalName = `Projects/(P-${id}) ${title}`
-  return {
-    entityType: 'project',
+  return createProjectRecord({
     uuid: `uuid-p-${id}`,
-    originalName,
-    lowerName: originalName.toLowerCase(),
-    ticketId: `P-${id}`,
     numericId: id,
     title,
     status,
-    priority: null,
-    startDate: null,
-    targetDate: null,
-    labels: [],
     rawBlock1Content: `status:: ${status}`,
-    hasPropertiesBlock: true,
     ...extra,
-  }
+  })
 }
 
 describe('status rename bulk updates, delete reassignment, and default flag', () => {
+  let restoreLogseq: (() => void) | null = null
+
   afterEach(() => {
     closeActiveModal()
     closeActiveSettingsDrawer()
-    delete (globalThis as { logseq?: unknown }).logseq
+    restoreLogseq?.()
+    restoreLogseq = null
     vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
@@ -78,59 +66,25 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       const store = new TaskManagerStore()
       store.updateSettings({ ...DEFAULT_SETTINGS })
 
-      const pageBlocks = new Map<string, Array<{ uuid: string; content: string }>>([
-        [
-          'tasks/(t-1) alpha',
-          [
-            {
-              uuid: 'blk-t1-1',
-              content: 'status:: Complete\npriority:: High\ncustom-note:: Keep me',
-            },
-            { uuid: 'blk-t1-2', content: 'Body note mentioning Complete should remain untouched.' },
-          ],
+      const fake = createFakeLogseq({
+        pages: [
+          {
+            name: 'Tasks/(T-1) Alpha',
+            blocks: [
+              'status:: Complete\npriority:: High\ncustom-note:: Keep me',
+              'Body note mentioning Complete should remain untouched.',
+            ],
+          },
+          {
+            name: 'Tasks/(T-2) Beta',
+            blocks: ['status:: Complete\nproject:: [[Projects/(P-1) Core]]'],
+          },
+          { name: 'Tasks/(T-3) Gamma', blocks: ['status:: TODO'] },
+          { name: 'Projects/(P-1) Core', blocks: ['status:: Complete'] },
+          { name: 'journal-2026-11-27', blocks: ['status:: Complete\nComplete non-task note'] },
         ],
-        [
-          'tasks/(t-2) beta',
-          [{ uuid: 'blk-t2-1', content: 'status:: Complete\nproject:: [[Projects/(P-1) Core]]' }],
-        ],
-        [
-          'tasks/(t-3) gamma',
-          [{ uuid: 'blk-t3-1', content: 'status:: TODO' }],
-        ],
-        [
-          'projects/(p-1) core',
-          [{ uuid: 'blk-p1-1', content: 'status:: Complete' }],
-        ],
-        [
-          'journal-2026-11-27',
-          [{ uuid: 'blk-j1-1', content: 'status:: Complete\nComplete non-task note' }],
-        ],
-      ])
-
-      const updateBlockSpy = vi.fn(async (uuid: string, content: string) => {
-        for (const blocks of pageBlocks.values()) {
-          const hit = blocks.find((b) => b.uuid === uuid)
-          if (hit) hit.content = content
-        }
       })
-
-      ;(globalThis as { logseq?: unknown }).logseq = {
-        DB: {
-          datascriptQuery: vi.fn(async () => []),
-        },
-        Editor: {
-          getPage: vi.fn(async (name: string) => ({
-            uuid: name.toLowerCase(),
-            originalName: name,
-            name: name.toLowerCase(),
-          })),
-          getPageBlocksTree: vi.fn(async (pageId: string) => {
-            return pageBlocks.get(pageId.toLowerCase()) ?? []
-          }),
-          updateBlock: updateBlockSpy,
-          prependBlockInPage: vi.fn(),
-        },
-      }
+      restoreLogseq = installFakeLogseq(fake)
 
       store.upsertLocalEntity(makeTask(1, 'Alpha', 'Complete', { priority: 'High' }), false)
       store.upsertLocalEntity(
@@ -151,22 +105,20 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       )
 
       expect(res).toEqual({ updatedCount: 2, failedPages: [] })
-      expect(updateBlockSpy).toHaveBeenCalledTimes(2)
-      expect(pageBlocks.get('tasks/(t-1) alpha')![0].content).toBe(
-        'status:: Done\npriority:: High\ncustom-note:: Keep me'
-      )
-      expect(pageBlocks.get('tasks/(t-1) alpha')![1].content).toBe(
-        'Body note mentioning Complete should remain untouched.'
-      )
-      expect(pageBlocks.get('tasks/(t-2) beta')![0].content).toBe(
-        'status:: Done\nproject:: [[Projects/(P-1) Core]]'
-      )
+      expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(2)
+      expect(fake.inspect.contents('Tasks/(T-1) Alpha')).toEqual([
+        'status:: Done\npriority:: High\ncustom-note:: Keep me',
+        'Body note mentioning Complete should remain untouched.',
+      ])
+      expect(fake.inspect.contents('Tasks/(T-2) Beta')).toEqual([
+        'status:: Done\nproject:: [[Projects/(P-1) Core]]',
+      ])
       // Gamma, Project P-1, and non-task Journal block were untouched
-      expect(pageBlocks.get('tasks/(t-3) gamma')![0].content).toBe('status:: TODO')
-      expect(pageBlocks.get('projects/(p-1) core')![0].content).toBe('status:: Complete')
-      expect(pageBlocks.get('journal-2026-11-27')![0].content).toBe(
-        'status:: Complete\nComplete non-task note'
-      )
+      expect(fake.inspect.contents('Tasks/(T-3) Gamma')).toEqual(['status:: TODO'])
+      expect(fake.inspect.contents('Projects/(P-1) Core')).toEqual(['status:: Complete'])
+      expect(fake.inspect.contents('journal-2026-11-27')).toEqual([
+        'status:: Complete\nComplete non-task note',
+      ])
       expect(store.getTask('Tasks/(T-1) Alpha')?.status).toBe('Done')
       expect(store.getTask('Tasks/(T-2) Beta')?.status).toBe('Done')
       expect(store.getProject('Projects/(P-1) Core')?.status).toBe('Complete')
@@ -177,32 +129,15 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       const store = new TaskManagerStore()
       store.updateSettings({ ...DEFAULT_SETTINGS })
 
-      const pageBlocks = new Map<string, Array<{ uuid: string; content: string }>>([
-        ['tasks/(t-1) t', [{ uuid: 'blk-t1', content: 'status:: In Progress' }]],
-        ['tasks/(t-2) t2', [{ uuid: 'blk-t2', content: 'status:: In Review' }]],
-        ['projects/(p-1) p', [{ uuid: 'blk-p1', content: 'status:: Active' }]],
-      ])
-
-      const updateBlockSpy = vi.fn(async (uuid: string, content: string) => {
-        for (const blocks of pageBlocks.values()) {
-          const hit = blocks.find((b) => b.uuid === uuid)
-          if (hit) hit.content = content
-        }
-      })
-
-      ;(globalThis as { logseq?: unknown }).logseq = {
-        DB: { datascriptQuery: vi.fn(async () => []) },
-        Editor: {
-          getPage: vi.fn(async (name: string) => ({
-            uuid: name.toLowerCase(),
-            originalName: name,
-            name: name.toLowerCase(),
-          })),
-          getPageBlocksTree: vi.fn(async (id: string) => pageBlocks.get(id.toLowerCase()) ?? []),
-          updateBlock: updateBlockSpy,
-          prependBlockInPage: vi.fn(),
-        },
-      }
+      restoreLogseq = installFakeLogseq(
+        createFakeLogseq({
+          pages: [
+            { name: 'Tasks/(T-1) T', blocks: ['status:: In Progress'] },
+            { name: 'Tasks/(T-2) T2', blocks: ['status:: In Review'] },
+            { name: 'Projects/(P-1) P', blocks: ['status:: Active'] },
+          ],
+        })
+      )
 
       store.upsertLocalEntity(makeTask(1, 'T', 'In Progress'), false)
       store.upsertLocalEntity(makeTask(2, 'T2', 'In Review'), false)
@@ -249,23 +184,24 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       const store = new TaskManagerStore()
       store.updateSettings({ ...DEFAULT_SETTINGS })
 
-      ;(globalThis as { logseq?: unknown }).logseq = {
-        DB: { datascriptQuery: vi.fn(async () => []) },
-        Editor: {
-          getPage: vi.fn(async (name: string) => ({
-            uuid: name.toLowerCase(),
-            originalName: name,
-            name: name.toLowerCase(),
-          })),
-          getPageBlocksTree: vi.fn(async (id: string) => [
-            { uuid: `blk-${id}`, content: 'status:: Complete' },
-          ]),
-          updateBlock: vi.fn(async (uuid: string) => {
-            if (uuid.includes('t-1')) throw new Error('disk write failed')
-          }),
-          prependBlockInPage: vi.fn(),
-        },
-      }
+      const fake = createFakeLogseq({
+        pages: [
+          {
+            name: 'Tasks/(T-1) FailOne',
+            blocks: [{ uuid: 'blk-t-1', content: 'status:: Complete' }],
+          },
+          {
+            name: 'Tasks/(T-2) PassTwo',
+            blocks: [{ uuid: 'blk-t-2', content: 'status:: Complete' }],
+          },
+        ],
+      })
+      const realUpdateBlock = fake.Editor.updateBlock.getMockImplementation()!
+      fake.Editor.updateBlock.mockImplementation(async (ref, content, opts) => {
+        if (ref === 'blk-t-1') throw new Error('disk write failed')
+        return realUpdateBlock(ref, content, opts)
+      })
+      restoreLogseq = installFakeLogseq(fake)
 
       store.upsertLocalEntity(makeTask(1, 'FailOne', 'Complete'), false)
       store.upsertLocalEntity(makeTask(2, 'PassTwo', 'Complete'), false)
@@ -317,30 +253,15 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       applyStatusMigrationsSpy = vi.fn(async () => ({ updatedCount: 1, failedPages: [] }))
       showToastSpy = vi.fn()
 
-      ctx = {
-        doc: document,
+      ctx = createMockUiContext({
         store,
-        mutations: {
-          applyStatusMigrations: applyStatusMigrationsSpy,
-          updateTaskFields: vi.fn(),
-          updateProjectFields: vi.fn(),
-        } as unknown as UiContext['mutations'],
-        todoSync: {} as UiContext['todoSync'],
-        openPage: vi.fn(),
+        mutations: createMockMutations(
+          { applyStatusMigrations: applyStatusMigrationsSpy },
+          { store }
+        ),
         showToast: showToastSpy,
-        copyToClipboard: vi.fn(),
-        isRawPropsShownForPage: () => false,
-        toggleRawPropsForPage: vi.fn(),
-        openCreateTaskModal: vi.fn(),
-        openCreateProjectModal: vi.fn(),
-        openPromoteModalForBlock: vi.fn(),
-        openPromoteModalForItem: vi.fn(),
-        openConfirmDeleteTask: vi.fn(),
-        openConfirmDeleteProject: vi.fn(),
-        openSettingsDrawer: vi.fn(),
         saveGraphState: (patch) => store.updateGraphState(patch, { persist: false }),
-        openTicketConflictModal: vi.fn(),
-      }
+      })
     })
 
     it('supports setting a Default status flag and persists it across Save', () => {

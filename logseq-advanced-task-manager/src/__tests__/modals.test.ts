@@ -1,55 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatJournalDateLink, formatShortDateDisplay } from '../model/dates'
 import type { ProjectRecord } from '../model/types'
-import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { closeActiveDatePicker } from '../ui/datePicker'
 import { closeActiveModal, openCreateTaskModal } from '../ui/modals'
 import { closeActivePicker } from '../ui/pickers'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
+import {
+  createMockMutations,
+  createMockStore,
+  createMockUiContext,
+  createProjectRecord,
+} from './helpers/factories'
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 describe('openCreateTaskModal interactive property pickers', () => {
   let createTaskSpy: ReturnType<typeof vi.fn>
   let createProjectSpy: ReturnType<typeof vi.fn>
-  let projects: ProjectRecord[]
   let ctx: UiContext
 
   beforeEach(() => {
     document.body.innerHTML = ''
-    projects = [
-      {
-        entityType: 'project',
-        originalName: 'Projects/(P-1) Alpha Platform',
-        lowerName: 'projects/(p-1) alpha platform',
-        ticketId: 'P-1',
-        numericId: 1,
-        title: 'Alpha Platform',
-        status: 'Active',
-        priority: 'High',
-        startDate: null,
-        targetDate: null,
-        labels: [],
-        rawBlock1Content: null,
-        hasPropertiesBlock: true,
-      },
-      {
-        entityType: 'project',
-        originalName: 'Projects/(P-2) Mobile Redesign',
-        lowerName: 'projects/(p-2) mobile redesign',
-        ticketId: 'P-2',
-        numericId: 2,
-        title: 'Mobile Redesign',
-        status: 'Planned',
-        priority: 'Medium',
-        startDate: null,
-        targetDate: null,
-        labels: [],
-        rawBlock1Content: null,
-        hasPropertiesBlock: true,
-      },
+    const projects = [
+      createProjectRecord({ numericId: 1, title: 'Alpha Platform', status: 'Active', priority: 'High' }),
+      createProjectRecord({ numericId: 2, title: 'Mobile Redesign', status: 'Planned', priority: 'Medium' }),
     ]
+    const store = createMockStore({ projects })
+    store.allLabels = new Set<string>(['backend', 'frontend'])
 
     createTaskSpy = vi.fn(async (input) => ({
       task: {
@@ -88,41 +66,17 @@ describe('openCreateTaskModal interactive property pickers', () => {
         rawBlock1Content: null,
         hasPropertiesBlock: true,
       }
-      projects.push(created)
+      store.upsertLocalEntity(created)
       return { project: created, titleChanged: false }
     })
 
-    ctx = {
-      doc: document,
-      store: {
-        settings: DEFAULT_SETTINGS,
-        dateFormat: 'MMM do, yyyy',
-        startOfWeek: 0,
-        allLabels: new Set<string>(['backend', 'frontend']),
-        getAllTasks: () => [],
-        getAllProjects: () => projects,
-        getProject: (name: string) =>
-          projects.find((p) => p.lowerName === name.toLowerCase()) ?? null,
-      } as unknown as UiContext['store'],
-      mutations: {
-        createTask: createTaskSpy,
-        createProject: createProjectSpy,
-      } as unknown as UiContext['mutations'],
-      todoSync: {} as UiContext['todoSync'],
-      openPage: vi.fn(),
-      showToast: vi.fn(),
-      copyToClipboard: vi.fn(),
-      isRawPropsShownForPage: () => false,
-      toggleRawPropsForPage: vi.fn(),
-      openCreateTaskModal: vi.fn(),
-      openCreateProjectModal: vi.fn(),
-      openPromoteModalForBlock: vi.fn(),
-      openPromoteModalForItem: vi.fn(),
-      openConfirmDeleteTask: vi.fn(),
-      openConfirmDeleteProject: vi.fn(),
-      openSettingsDrawer: vi.fn(),
-      openTicketConflictModal: vi.fn(),
-    }
+    ctx = createMockUiContext({
+      store,
+      mutations: createMockMutations(
+        { createTask: createTaskSpy, createProject: createProjectSpy },
+        { store }
+      ),
+    })
   })
 
   afterEach(() => {
