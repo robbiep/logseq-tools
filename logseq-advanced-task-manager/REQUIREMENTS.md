@@ -15,7 +15,7 @@ Build a standalone **Logseq OG plugin** (`logseq-advanced-task-manager`) that de
 - Identically named tasks/projects never collide and work with native `[[` search out of the box.
 - Tasks and Projects render inline anywhere in Logseq as interactive status pills (`<status indicator> [T-42] Call dad`), where clicking the status indicator opens a dialog to change status in place.
 - Opening a Task or Project page presents a clean custom header (ticket ID separated from an editable human title row, plus interactive metadata controls) right above the user's freeform notes and Linked References.
-- A dedicated **`[[Tasks]]` Hub page** (plus left-sidebar shortcut) provides a rich **Grouped List** workspace organizing all Tasks and Projects (including standalone tasks without a project and empty projects without tasks), alongside a clean bridge for promoting legacy `TODO` blocks.
+- A dedicated **`[[Tasks]]` Hub page** (plus left-sidebar shortcut) provides a rich **Grouped List** workspace organizing all Tasks and Projects (including standalone tasks without a project and empty projects without tasks), alongside a clean bridge for promoting native Logseq `TODO` blocks.
 
 ### Target Platform & Monorepo Context
 - **Repository:** `/Users/robbieperlstein/git/logseq-tools` (multi-project monorepo — follow `/Users/robbieperlstein/git/logseq-tools/AGENTS.md`).
@@ -198,7 +198,7 @@ Expose in `logseq.useSettingsSchema` (with clean defaults and JSON/visual editin
 
 ---
 
-## 5. Legacy `TODO`/`DOING`/`DONE` Interoperability
+## 5. Native Logseq `TODO`/`DOING`/`DONE` Interoperability
 
 No hidden/synthetic mirror `TODO` blocks are created on Task pages. Instead, interoperability works cleanly through three mechanisms:
 
@@ -221,12 +221,21 @@ No hidden/synthetic mirror `TODO` blocks are created on Task pages. Instead, int
   3. Update the source block's content to `[[Tasks/(T-N) <SanitizedTitle>]]` (removing the old `TODO` marker, priority cookie, and `SCHEDULED:`/`DEADLINE:` lines that were migrated).
   4. Immediately refresh the in-memory store so the new inline pill renders on the source line without needing a page reload.
 
-### 5.2 Legacy `TODO`s Triage Drawer (in `[[Tasks]]` Hub)
-- Accessible from a `"Legacy TODOs"` button in the `[[Tasks]]` Hub toolbar (displaying a count badge of unpromoted open legacy tasks).
-- Queries native open Logseq marker blocks (`TODO`, `DOING`, `LATER`, `NOW`, `WAITING`) across the graph, **excluding** blocks that already contain a `[[Tasks/(T-N) ...]]` link.
-- Displays each legacy block with its source page name, marker badge, and text, plus actions:
-  - **Promote...** — opens the `"Promote to Task"` dialog pre-filled for that block.
-  - **Open** — navigates to that block in Logseq (`Shift+Click` opens in right sidebar).
+### 5.2 `Logseq TODOs` Pane (in `[[Tasks]]` Hub)
+An embedded triage list of open native Logseq marker blocks that have not been promoted to Tasks. (Code identifiers for this feature still use the `legacy` name, e.g. `legacy.ts` and the `'legacy'` Hub pane ID.)
+- **Entry point:** The third segment of the Hub's top-bar pane switcher (`Tasks` | `Projects` | `Logseq TODOs`), also present in the compact right-sidebar Hub. The segment shows a count badge of all unpromoted open blocks, unaffected by search or marker filter and hidden when the count is zero.
+- **Listed blocks:** Blocks across the graph with a leading `TODO`, `DOING`, `LATER`, `NOW`, or `WAITING` marker, **excluding** blocks that already contain a `[[Tasks/(T-N) ...]]` link.
+- **Marker tabs:** `All` plus one tab for each marker present (ordered `TODO`, `DOING`, `NOW`, `WAITING`, `LATER`), each with its count. If the selected marker no longer has any blocks, the selection returns to `All`.
+- **Search:** A top-bar search icon expands into an input that live-filters (case-insensitive) on marker, block content, and source page name, combined with the selected marker tab. `Escape` or the clear button clears and collapses it.
+- **Rows:** Marker badge, block content, and clickable source page name (`Shift+Click` opens the page in the right sidebar), plus actions:
+  - **Open** — jumps to the block on its page (`Shift+Click` opens the block in the right sidebar).
+  - **Promote...** — opens the `"Promote to Task"` dialog pre-filled for that block; the list and badge refresh after a successful promotion.
+- **Refreshing:** The list and badge are re-queried when the main-view Hub mounts, after graph hydration, after a promotion from this pane, and via the pane's **Refresh** button. A right-sidebar Hub also loads them on mount if they are not loaded yet. Ordinary block edits do not update them live.
+- **Loading & empty states:**
+  - First load: `"Scanning graph for open Logseq TODO blocks..."`
+  - No eligible blocks: `"No unpromoted open Logseq TODO/DOING/LATER/NOW/WAITING blocks found."`
+  - Nothing matches search/marker tab: `"No Logseq TODOs match the current filter."`
+- **Persistence:** The pane selection, search text, and marker tab are not saved in graph state; after a reload the Hub restores the last `Tasks` or `Projects` pane.
 
 ### 5.3 2-Way Marker Sync on Explicitly Linked `TODO` Blocks
 If a user manually writes a block that combines a native Logseq marker with a Task link — e.g., `TODO [[Tasks/(T-42) Call dad]]`:
@@ -334,7 +343,7 @@ When the user navigates to any Project page:
   - **Group By selector:** `Project` *(default)* | `Status` | `Priority` | `None`.
   - **Filter controls:** Filter by Status / Category, Priority, Label, Project, and Due state (`Overdue`, `Due Today`, `Upcoming`, `No Due Date`), shown as removable filter chips when active.
   - **`Show Completed` toggle:** Show/hide tasks in `completed` and `canceled` categories (and completed/canceled Projects when grouped by Project).
-  - **`Legacy TODOs` button (with badge count):** Opens the Legacy `TODO`s Triage Drawer.
+  - **Pane switcher:** Segmented `Tasks` | `Projects` | `Logseq TODOs` control; `Logseq TODOs` carries a count badge and opens the pane described in §5.2.
   - **`Settings` button (gear icon):** Opens the in-app Workflow & Status Settings Drawer (writes to `logseq.settings`).
   - **`+ New Project`** and **`+ New Task`** primary action buttons.
 - **Grouped List View:**
@@ -420,7 +429,7 @@ logseq-advanced-task-manager/
     │   ├── store.ts               # Reactive cache of Tasks & Projects indexed by pageName & ticketId (O(1) lookup)
     │   ├── mutations.ts           # createTask, createProject, updateProperties, renameEntity (+ ref repair), deleteEntity
     │   ├── promote.ts             # Promote block (+ recursive child block move) to Task page
-    │   └── todoSync.ts            # Legacy TODO discovery + loop-guarded 2-way sync for linked TODO blocks
+    │   └── todoSync.ts            # Logseq TODO discovery + loop-guarded 2-way sync for linked TODO blocks
     ├── host/                      # Host DOM observers & safe mounting
     │   ├── observer.ts            # Debounced MutationObserver + onRouteChanged coordinator
     │   ├── inlinePills.ts         # Scans rendered a.page-ref links & enhances into interactive Task/Project pills
@@ -433,7 +442,7 @@ logseq-advanced-task-manager/
     │   ├── groupedList.ts         # Reusable Grouped List View + Drag-and-Drop (used in Tasks Hub & Project pages)
     │   ├── taskHeader.ts          # Custom Task Page Header + editable title + subtasks section
     │   ├── projectHeader.ts       # Custom Project Page Header + editable title + progress bar + embedded tasks
-    │   ├── tasksHub.ts            # Full [[Tasks]] Hub page (toolbar, filters, Grouped List, drawers)
+    │   ├── tasksHub.ts            # Full [[Tasks]] Hub page (Tasks / Projects / Logseq TODOs panes, filters, Grouped List)
     │   ├── modals.ts              # Create Task, Create Project, Promote to Task, and Delete confirmation dialogs
     │   └── settingsDrawer.ts      # In-app Task/Project status & color editor writing to logseq.settings
     └── __tests__/                 # Vitest unit & jsdom tests
@@ -469,11 +478,11 @@ logseq-advanced-task-manager/
 
 ## 9. Suggested Implementation Milestones
 
-1. **Milestone 1 — Project Scaffold & Pure Domain Core:** Set up `logseq-advanced-task-manager/` (`package.json`, Vite, TS, Vitest, `AGENTS.md`) and build + thoroughly unit-test all `src/model/*` modules (naming, sanitization, property patching, workflows, dates, subtask hierarchy/cycles, filtering/grouping, legacy marker stripping).
-2. **Milestone 2 — Logseq Data Layer:** Implement `src/data/store.ts`, `mutations.ts` (CRUD, safe rename + property-ref repair, safe delete with detachment), `promote.ts` (recursive child-block move), and `todoSync.ts` (legacy discovery + loop-guarded 2-way marker sync).
+1. **Milestone 1 — Project Scaffold & Pure Domain Core:** Set up `logseq-advanced-task-manager/` (`package.json`, Vite, TS, Vitest, `AGENTS.md`) and build + thoroughly unit-test all `src/model/*` modules (naming, sanitization, property patching, workflows, dates, subtask hierarchy/cycles, filtering/grouping, Logseq `TODO` marker stripping).
+2. **Milestone 2 — Logseq Data Layer:** Implement `src/data/store.ts`, `mutations.ts` (CRUD, safe rename + property-ref repair, safe delete with detachment), `promote.ts` (recursive child-block move), and `todoSync.ts` (Logseq `TODO` discovery + loop-guarded 2-way marker sync).
 3. **Milestone 3 — Inline Pills & Status Popover:** Implement `src/host/inlinePills.ts`, `src/ui/statusPopover.ts`, and theme-aware `src/styles.ts` so `[[Tasks/(T-N) ...]]` and `[[Projects/(P-N) ...]]` render as clickable `<status indicator> [T-N] Title` pills graph-wide (main view + right sidebar), plus jsdom tests.
 4. **Milestone 4 — Custom Task & Project Page Views:** Implement `src/host/pageViews.ts`, `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`, and reusable pickers (`datePicker.ts`, `pickers.ts`) with clean editable title rows, metadata bars, subtasks section, and raw-properties toggle.
-5. **Milestone 5 — `[[Tasks]]` Hub, Grouped List, Capture & Drawers:** Implement `src/ui/groupedList.ts` (with drag-and-drop and inline quick-add), `src/ui/tasksHub.ts`, `src/host/sidebar.ts`, `src/ui/modals.ts` (New Task, New Project, Right-click Promote to Task dialog), `settingsDrawer.ts`, and slash/command-palette commands.
+5. **Milestone 5 — `[[Tasks]]` Hub, Grouped List, Capture & Drawers:** Implement `src/ui/groupedList.ts` (with drag-and-drop and inline quick-add), `src/ui/tasksHub.ts` (including the `Logseq TODOs` pane), `src/host/sidebar.ts`, `src/ui/modals.ts` (New Task, New Project, Right-click Promote to Task dialog), `settingsDrawer.ts`, and slash/command-palette commands.
 6. **Milestone 6 — Verification & Documentation:** Run `npm run typecheck`, `npm test`, and `npm run build`; write `README.md` with install steps and a manual Logseq OG smoke-test checklist covering every user workflow.
 
 ---
@@ -487,7 +496,7 @@ npm run typecheck
 npm test
 npm run build
 ```
-- Pure domain tests cover: page-name parsing/formatting, sanitization edge cases, sequential ID allocation, non-destructive Block 1 property patching, date parsing & overdue checks, subtask rollups & cycle prevention, filter/group/sort permutations, legacy `TODO` marker/priority/date stripping, and `jsdom` inline pill rendering + status popover click handling.
+- Pure domain tests cover: page-name parsing/formatting, sanitization edge cases, sequential ID allocation, non-destructive Block 1 property patching, date parsing & overdue checks, subtask rollups & cycle prevention, filter/group/sort permutations, Logseq `TODO` marker/priority/date stripping, and `jsdom` inline pill rendering + status popover click handling.
 - Production build emits `dist/index.html` cleanly with zero warnings/errors.
 
 ### Manual Logseq OG Smoke-Test Checklist
