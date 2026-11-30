@@ -7,11 +7,11 @@ import {
   parseTitleSegments,
   rankPageMatches,
 } from '../model/pageIndex'
-import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { closeActiveModal, openCreateProjectModal, openCreateTaskModal } from '../ui/modals'
 import { closeActivePageAutocomplete } from '../ui/pageAutocomplete'
 import { appendRichTitle } from '../ui/richTitle'
+import { createMockMutations, createMockStore, createMockUiContext } from './helpers/factories'
 
 describe('pageIndex & [[Page]] trigger parsing', () => {
   it('detects unclosed [[ triggers accurately and consumes trailing ]]', () => {
@@ -137,36 +137,16 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
     }))
     openPageSpy = vi.fn()
 
-    ctx = {
-      doc: document,
-      store: {
-        settings: DEFAULT_SETTINGS,
-        dateFormat: 'MMM do, yyyy',
-        startOfWeek: 0,
-        allLabels: new Set<string>(),
-        getAllTasks: () => [],
-        getAllProjects: () => [],
-      } as unknown as UiContext['store'],
-      mutations: {
-        createTask: createTaskSpy,
-        createProject: createProjectSpy,
-      } as unknown as UiContext['mutations'],
-      todoSync: {} as UiContext['todoSync'],
+    const store = createMockStore()
+    ctx = createMockUiContext({
+      store,
+      mutations: createMockMutations(
+        { createTask: createTaskSpy, createProject: createProjectSpy },
+        { store }
+      ),
       searchPages: (q) => pageIndex.search(q),
       openPage: openPageSpy,
-      showToast: vi.fn(),
-      copyToClipboard: vi.fn(),
-      isRawPropsShownForPage: () => false,
-      toggleRawPropsForPage: vi.fn(),
-      openCreateTaskModal: vi.fn(),
-      openCreateProjectModal: vi.fn(),
-      openPromoteModalForBlock: vi.fn(),
-      openPromoteModalForItem: vi.fn(),
-      openConfirmDeleteTask: vi.fn(),
-      openConfirmDeleteProject: vi.fn(),
-      openSettingsDrawer: vi.fn(),
-      openTicketConflictModal: vi.fn(),
-    }
+    })
   })
 
   afterEach(() => {

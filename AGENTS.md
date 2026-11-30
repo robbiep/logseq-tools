@@ -25,6 +25,7 @@ This repository is a multi-project monorepo containing independent sub-projects 
 
 - Act directly on small, clear, well-scoped tasks.
 - Before large, ambiguous, architectural, cross-project, or destructive changes, pause to clarify assumptions or share a brief plan first.
+- Once requirements are satisfied, suggest a simple smoke testing plan to verify the changes.
 
 ## 5. Engineering Standards
 

@@ -222,7 +222,6 @@ async function main(): Promise<void> {
       })
     },
     openSettingsDrawer: () => openSettingsDrawer(ctx),
-    saveSavedViews: (views) => store.updateGraphState({ savedViews: views }),
     saveGraphState: (patch, opts) => store.updateGraphState(patch, opts),
     openTicketConflictModal: (conflict: LiveTicketConflict) => {
       openTicketConflictModal(ctx, reconciler, conflict)

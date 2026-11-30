@@ -1174,10 +1174,7 @@ function renderTasksPane(
   chipsStrip.className = 'latm-hub-filters-strip'
   shell.appendChild(chipsStrip)
 
-  const conflicts =
-    typeof store.getDuplicateTicketConflicts === 'function'
-      ? store.getDuplicateTicketConflicts()
-      : []
+  const conflicts = store.getDuplicateTicketConflicts()
   if (conflicts.length > 0) {
     const conflictBanner = doc.createElement('div')
     conflictBanner.className = 'latm-conflict-banner forbid-edit'
