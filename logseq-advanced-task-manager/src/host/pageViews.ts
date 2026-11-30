@@ -1053,12 +1053,6 @@ export class PageViewsManager {
     const onEditEvent = (e: Event) => {
       if (!isActive()) return
       if (isInsidePluginUi(e.target)) return
-      if (e.type === 'mousedown') {
-        const active = asHostElement(doc.activeElement)
-        if (active && isInsidePluginUi(active) && typeof active.blur === 'function') {
-          active.blur()
-        }
-      }
 
       e.preventDefault()
       e.stopImmediatePropagation()

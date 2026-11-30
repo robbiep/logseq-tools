@@ -39,7 +39,6 @@ export interface UiContext {
   openPromoteModalForItem: (item: LegacyTodoItem) => void
   openConfirmDeleteTask: (task: TaskRecord) => void
   openConfirmDeleteProject: (project: ProjectRecord) => void
-  openLegacyDrawer: () => void
   openSettingsDrawer: () => void
   saveSavedViews?: (views: SavedView[]) => void
   saveGraphState?: (

@@ -179,7 +179,6 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
       openPromoteModalForItem: vi.fn(),
       openConfirmDeleteTask: vi.fn(),
       openConfirmDeleteProject: vi.fn(),
-      openLegacyDrawer: vi.fn(),
       openSettingsDrawer: vi.fn(),
       openTicketConflictModal: vi.fn(),
     }
@@ -625,7 +624,6 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
       openPromoteModalForItem: vi.fn(),
       openConfirmDeleteTask: vi.fn(),
       openConfirmDeleteProject: vi.fn(),
-      openLegacyDrawer: vi.fn(),
       openSettingsDrawer: vi.fn(),
       openTicketConflictModal: vi.fn(),
     }
@@ -1145,7 +1143,6 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
       openPromoteModalForItem: vi.fn(),
       openConfirmDeleteTask: vi.fn(),
       openConfirmDeleteProject: vi.fn(),
-      openLegacyDrawer: vi.fn(),
       openSettingsDrawer: vi.fn(),
       openTicketConflictModal: vi.fn(),
       saveGraphState: saveGraphStateSpy,

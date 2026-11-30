@@ -164,7 +164,6 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
       openPromoteModalForItem: vi.fn(),
       openConfirmDeleteTask: vi.fn(),
       openConfirmDeleteProject: vi.fn(),
-      openLegacyDrawer: vi.fn(),
       openSettingsDrawer: vi.fn(),
       openTicketConflictModal: vi.fn(),
     }

@@ -435,7 +435,6 @@ logseq-advanced-task-manager/
     │   ├── projectHeader.ts       # Custom Project Page Header + editable title + progress bar + embedded tasks
     │   ├── tasksHub.ts            # Full [[Tasks]] Hub page (toolbar, filters, Grouped List, drawers)
     │   ├── modals.ts              # Create Task, Create Project, Promote to Task, and Delete confirmation dialogs
-    │   ├── legacyDrawer.ts        # Legacy TODOs triage slide-over/modal
     │   └── settingsDrawer.ts      # In-app Task/Project status & color editor writing to logseq.settings
     └── __tests__/                 # Vitest unit & jsdom tests
         ├── naming.test.ts
@@ -474,7 +473,7 @@ logseq-advanced-task-manager/
 2. **Milestone 2 — Logseq Data Layer:** Implement `src/data/store.ts`, `mutations.ts` (CRUD, safe rename + property-ref repair, safe delete with detachment), `promote.ts` (recursive child-block move), and `todoSync.ts` (legacy discovery + loop-guarded 2-way marker sync).
 3. **Milestone 3 — Inline Pills & Status Popover:** Implement `src/host/inlinePills.ts`, `src/ui/statusPopover.ts`, and theme-aware `src/styles.ts` so `[[Tasks/(T-N) ...]]` and `[[Projects/(P-N) ...]]` render as clickable `<status indicator> [T-N] Title` pills graph-wide (main view + right sidebar), plus jsdom tests.
 4. **Milestone 4 — Custom Task & Project Page Views:** Implement `src/host/pageViews.ts`, `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`, and reusable pickers (`datePicker.ts`, `pickers.ts`) with clean editable title rows, metadata bars, subtasks section, and raw-properties toggle.
-5. **Milestone 5 — `[[Tasks]]` Hub, Grouped List, Capture & Drawers:** Implement `src/ui/groupedList.ts` (with drag-and-drop and inline quick-add), `src/ui/tasksHub.ts`, `src/host/sidebar.ts`, `src/ui/modals.ts` (New Task, New Project, Right-click Promote to Task dialog), `legacyDrawer.ts`, `settingsDrawer.ts`, and slash/command-palette commands.
+5. **Milestone 5 — `[[Tasks]]` Hub, Grouped List, Capture & Drawers:** Implement `src/ui/groupedList.ts` (with drag-and-drop and inline quick-add), `src/ui/tasksHub.ts`, `src/host/sidebar.ts`, `src/ui/modals.ts` (New Task, New Project, Right-click Promote to Task dialog), `settingsDrawer.ts`, and slash/command-palette commands.
 6. **Milestone 6 — Verification & Documentation:** Run `npm run typecheck`, `npm test`, and `npm run build`; write `README.md` with install steps and a manual Logseq OG smoke-test checklist covering every user workflow.
 
 ---

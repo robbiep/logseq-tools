@@ -5,7 +5,7 @@ Standalone **Logseq OG** plugin providing a Linear/Notion-style **Tasks & Projec
 ## Tech Stack & Commands
 
 - **Target platform:** Logseq OG (`@logseq/libs` `^0.0.17`, Markdown file graphs). **Never** use Logseq DB-only APIs (e.g., `logseq.Experiments.registerBlockRenderer`).
-- **Toolchain:** TypeScript 5.7 (`strict: true`), Vite 6, Vitest 2 + `jsdom`, vanilla TypeScript DOM UI (no React/framework dependency).
+- **Toolchain:** TypeScript 5.7 (`strict: true`, `noUnusedLocals`, `noUnusedParameters`), Vite 6, Vitest 2 + `jsdom`, vanilla TypeScript DOM UI (no React/framework dependency).
 
 Run all commands inside `logseq-advanced-task-manager/`:
 
@@ -50,11 +50,14 @@ Preserve these contracts unless explicitly asked to change them:
 - `src/main.ts`: Plugin bootstrap, settings schema, style injection (`logseq.provideStyle`), commands, `onRouteChanged` / `DB.onChanged` / `onCurrentGraphChanged` / `onSettingsChanged` hooks, and `beforeunload` teardown.
 - `src/styles.ts`: All scoped `.latm-*` CSS using Logseq theme variables (`--ls-*`) with light/dark fallbacks.
 - `src/model/` (**100% pure — zero `@logseq/libs` or DOM imports**):
-  - `types.ts`, `graphState.ts` (`<!-- latm-state: ... -->` serialization/parsing/migration helpers), `naming.ts` (parse/format/sanitize/nextId), `properties.ts` (Block 1 parsing, non-destructive patching, rename link rewriting), `workflows.ts` (status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping), `dates.ts` (date formatting, natural-language & Org timestamp parsing, overdue logic), `hierarchy.ts` (cycle-safe subtask trees, `buildFilteredTaskTree` keeping filtered-out ancestors as read-only context rows, cycle prevention, progress rollups excluding `canceled`), `query.ts` (filter/sort/group engine, hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab` + manual-order materialization & reordering, keeping 0-task projects + `Unassigned`), `views.ts` (pure saved custom view snapshot/apply/dirty-check/sanitization helpers), `statusHistory.ts` (`latm-status-history` comment serialize/parse/merge/cap helpers), `legacy.ts` (legacy `TODO` promotion & linked-block parsing).
+  - `types.ts`, `graphState.ts` (`<!-- latm-state: ... -->` serialization/parsing/migration helpers), `naming.ts` (parse/format/sanitize/nextId), `properties.ts` (Block 1 parsing, non-destructive patching, rename link rewriting), `workflows.ts` (status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping), `dates.ts` (date formatting, natural-language & Org timestamp parsing, overdue logic), `hierarchy.ts` (cycle-safe subtask trees, `buildFilteredTaskTree` keeping filtered-out ancestors as read-only context rows, cycle prevention, progress rollups excluding `canceled`), `query.ts` (filter/sort/group engine, hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab` + manual-order materialization & reordering, keeping 0-task projects + `Unassigned`), `views.ts` (pure saved custom view snapshot/apply/dirty-check/sanitization helpers), `statusHistory.ts` (`latm-status-history` comment serialize/parse/merge/cap helpers), `legacy.ts` (legacy `TODO` promotion & linked-block parsing), `pageIndex.ts` (`[[Page]]` trigger detection, title link segment parsing, page candidate ranking), `reconcile.ts` (duplicate ticket-ID detection, canonical entity choice, edited-link collision classification).
 - `src/data/`:
   - `graphState.ts`: Reads/writes `<!-- latm-state: ... -->` on `[[Tasks]]` with serialized write queueing and self-write suppression.
   - `store.ts`: O(1) cache (`tasksByLower`, `projectsByLower`, `entitiesByTicketId`, monotonic `version`) hydrated via `getAllPages()` + batch Datalog `:block/pre-block?` query + `[[Tasks]]` graph state; incremental `refreshPages()` skips `notify()` on unchanged entities.
   - `mutations.ts`: Conflict-checked CRUD, bulk Task/Project field, label & delete helpers, `project::` cascading to descendant subtasks, `renameEntity()` with property-link repair, and safe delete (detaching tasks / re-parenting subtasks).
+  - `hydration.ts`: `GraphHydrationController` startup/graph-change hydration with retry and settle schedules while Logseq is still indexing.
+  - `pageIndex.ts`: `PageIndex` cached page search backing `[[Page]]` autocomplete.
+  - `reconcile.ts`: `TicketReconciler` handling of changed blocks that introduce conflicting ticket-ID links (deferred while editing) and conflict resolution actions.
   - `promote.ts`: Block-to-Task promotion with recursive child-block migration via `insertBatchBlock`.
   - `statusHistory.ts`: `StatusHistoryStore` cache + `[[Tasks]]` block persistence for per-entity status history.
   - `todoSync.ts`: Unpromoted legacy `TODO` discovery + TTL-suppressed (`1500ms`) 2-way sync on `TODO [[Tasks/(T-N) ...]]` blocks.
@@ -63,9 +66,10 @@ Preserve these contracts unless explicitly asked to change them:
   - `inlinePills.ts`: Graph-wide inline Task/Project pills in `#main-content-container` and `#right-sidebar`.
   - `pageViews.ts`: Mounts `[[Tasks]]` Hub, Task Header, or Project Header above `.page-blocks-inner`, plus the `data-latm-mount="status-history"` section directly above the first top-level `.references` (Linked References), falling back to after the page blocks until Logseq lazy-renders references.
   - `projectsRedirect.ts`: Replaces the main-view `[[Projects]]` route with `[[Tasks]]` (on route change and plugin load).
+  - `searchResults.ts`: `SearchResultsManager` Task/Project rendering inside Logseq search (Cmd+K) and autocomplete results.
   - `sidebar.ts`: Injects `"Tasks"` shortcut into Logseq's left sidebar.
-- `src/ui/`: Vanilla TS components (`icons.ts`, `popoverPosition.ts`, `statusPopover.ts`, `datePicker.ts`, `pickers.ts`, `groupedList.ts`, `taskHeader.ts`, `projectHeader.ts`, `tasksHub.ts`, `projectSelection.ts` (Projects pane multi-select + bulk bar), `statusHistory.ts` (collapsible Status Change History section), `modals.ts`, `legacyDrawer.ts`, `settingsDrawer.ts`, `context.ts`).
-- `src/__tests__/`: Vitest unit & jsdom tests (`naming`, `properties`, `workflows`, `dates`, `timestamps`, `hierarchy`, `query`, `views`, `legacy`, `statusHistory`, `inlinePills`, `tasksHub`, `pageViews`, `projectsRedirect`, `pageAutocomplete`, `reconcile`, `searchResults`).
+- `src/ui/`: Vanilla TS components (`icons.ts`, `popoverPosition.ts`, `statusPopover.ts`, `datePicker.ts`, `pickers.ts`, `iconPicker.ts`, `renamePopover.ts`, `pageAutocomplete.ts`, `entityPill.ts` (inline pill content & tooltip rows), `richTitle.ts` (titles with clickable `[[Page]]` links), `inlineTitleCell.ts` (inline title rename), `ticketColumn.ts` (aligned ticket-ID column), `groupedList.ts`, `sortUi.ts` (shared sort options & reorder handling), `savedViewsBar.ts` (saved view tabs & overflow menu), `taskHeader.ts`, `projectHeader.ts`, `tasksHub.ts`, `projectSelection.ts` (Projects pane multi-select + bulk bar), `statusHistory.ts` (collapsible Status Change History section), `modals.ts`, `settingsDrawer.ts`, `context.ts`).
+- `src/__tests__/`: Vitest unit & jsdom tests (`dates`, `graphState`, `hierarchy`, `hydration`, `inlinePills`, `legacy`, `modals`, `naming`, `pageAutocomplete`, `pageViews`, `projectsRedirect`, `properties`, `query`, `reconcile`, `searchResults`, `statusHistory`, `statusManagement`, `tasksHub`, `timestamps`, `views`, `workflows`).
 
 ## Critical Logseq OG Host-DOM & Runtime Gotchas
 
@@ -74,7 +78,7 @@ Preserve these contracts unless explicitly asked to change them:
    - `hostNode instanceof Element` is **always `false`** across realms. In `observer.ts` (and any host DOM utility), always check `node.nodeType === 1` and duck-type `typeof el.matches === 'function'` / `typeof el.closest === 'function'`. Using `instanceof Element` in `isPluginOnlyMutation` causes an infinite observer feedback loop.
 2. **Zero DOM churn on unchanged scans:**
    - Never unconditionally clear `textContent = ''` inside `MutationObserver` scans or `pageViews.sync()`.
-   - `inlinePills.ts` diffs a `renderKey` per pill before touching DOM; `pageViews.ts` checks `mountedMain.renderedVersion !== store.version` and updates the `Legacy TODOs` badge in place. Rebuilding unchanged DOM breaks `:hover`, drops clicks between `mousedown` and `click`, and steals input focus.
+   - `inlinePills.ts` diffs a `renderKey` per pill before touching DOM; `pageViews.ts` checks `mountedMain.renderedVersion !== store.version` and updates the `Logseq TODOs` badge in place. Rebuilding unchanged DOM breaks `:hover`, drops clicks between `mousedown` and `click`, and steals input focus.
 3. **Never destroy React-owned DOM nodes:**
    - Hide Logseq's native elements via scoped CSS classes (`.latm-native-ref-hidden`, `.latm-hidden-native-title`, `.latm-hide-raw-props`) and insert plugin UI as sibling containers tagged with `data-latm-mount="..."` and class `forbid-edit`.
 4. **Prevent Logseq outliner interference & popover self-dismissal:**

@@ -3324,14 +3324,6 @@ export const STYLES = `
   padding: 16px 18px;
 }
 
-.latm-legacy-item {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
-  background: var(--ls-secondary-background-color, rgba(148, 163, 184, 0.06));
-  margin-bottom: 8px;
-}
-
 .latm-settings-tabs {
   margin-bottom: 14px;
 }
