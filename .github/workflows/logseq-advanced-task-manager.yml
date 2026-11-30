@@ -1,0 +1,33 @@
+name: logseq-advanced-task-manager
+
+# Path-filtered: each sub-project in this monorepo is standalone, so this only
+# runs when the plugin (or this workflow) changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'logseq-advanced-task-manager/**'
+      - '.github/workflows/logseq-advanced-task-manager.yml'
+  pull_request:
+    paths:
+      - 'logseq-advanced-task-manager/**'
+      - '.github/workflows/logseq-advanced-task-manager.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: logseq-advanced-task-manager
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: logseq-advanced-task-manager/package-lock.json
+      - run: npm ci
+      - run: npm run check

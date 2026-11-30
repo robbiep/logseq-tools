@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { TaskManagerStore } from '../data/store'
 import { InlinePillsManager } from '../host/inlinePills'
 import { HostDomObserver } from '../host/observer'
@@ -837,8 +837,8 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
 describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
   let currentPage: { originalName?: string; name?: string } | null
   let exitEditingModeSpy: ReturnType<typeof vi.fn>
-  let saveGraphStateSpy: ReturnType<typeof vi.fn>
-  let ensureHydratedSpy: ReturnType<typeof vi.fn>
+  let saveGraphStateSpy: Mock<NonNullable<UiContext['saveGraphState']>>
+  let ensureHydratedSpy: Mock<NonNullable<UiContext['ensureHydrated']>>
   let task: TaskRecord
   let project: ProjectRecord
   let ctx: UiContext

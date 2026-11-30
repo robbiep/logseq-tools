@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { formatJournalDateLink, formatShortDateDisplay } from '../model/dates'
 import type { ProjectRecord } from '../model/types'
 import type { UiContext } from '../ui/context'
@@ -16,8 +16,8 @@ import {
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 describe('openCreateTaskModal interactive property pickers', () => {
-  let createTaskSpy: ReturnType<typeof vi.fn>
-  let createProjectSpy: ReturnType<typeof vi.fn>
+  let createTaskSpy: Mock<UiContext['mutations']['createTask']>
+  let createProjectSpy: Mock<UiContext['mutations']['createProject']>
   let ctx: UiContext
 
   beforeEach(() => {
