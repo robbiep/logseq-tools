@@ -58,6 +58,15 @@ GitHub Actions runs the same check on pull requests and pushes to `main` that to
 2. In Logseq OG, enable **Settings → Advanced → Developer mode**.
 3. Open **Plugins → Load unpacked plugin** and select the `logseq-advanced-task-manager/` directory.
 
+### QA Builds from Worktrees
+
+`npm run build:qa` is a build for manual testing that shows which code is loaded:
+
+- The Tasks Hub top bar shows a `QA · <branch> @ <commit>` badge. A trailing `*` means the sub-project had uncommitted changes at build time. Hover over the badge to see the worktree name and build time.
+- Run from a linked git worktree, it writes to the **main checkout's** `logseq-advanced-task-manager/dist/`, which is the folder loaded into Logseq. Run from the main checkout, it writes to the local `dist/`.
+
+Plain `npm run build` never shows the badge. After a QA build, reload the plugin in Logseq to pick up the new code.
+
 ## Graph-Synced State vs. Local Plugin Settings
 
 Cross-platform / graph-scoped state (`taskStatuses`, `projectStatuses`, `labelColors`, `savedViews`, `projectSavedViews`, `hubViewState`, and per-view sort configurations / `manualOrder` keyed by immutable `ticketId`) is stored inside the graph itself on `[[Tasks]]` (`pages/Tasks.md`) inside a single-line `<!-- latm-state: {"v":1,...} -->` comment block so it travels with Git / Logseq Sync and stays isolated per graph. Each Task/Project's status transition history lives on the same page in its own `<!-- latm-status-history: {"v":1,"id":"T-12","entries":[{"at":"…","from":"Todo","to":"Done"}]} -->` block keyed by immutable ticket ID (capped at the newest 200 transitions per entity, removed when the entity is deleted). `status-changed::` in Block 1 is kept as the latest transition's timestamp for sorting and native queries; history recording starts with this version, so older entities show an empty history until their status next changes.

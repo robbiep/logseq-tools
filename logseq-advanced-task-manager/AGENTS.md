@@ -17,6 +17,7 @@ npm run typecheck   # tsc --noEmit
 npm run lint        # eslint src (type-aware, correctness rules only)
 npm test            # vitest run (unit + jsdom tests)
 npm run build       # emits dist/index.html + dist/assets/
+npm run build:qa    # QA build: Tasks Hub shows a branch/commit badge; from a worktree, writes to the main checkout's dist/
 npm run dev         # vite dev server
 ```
 
@@ -61,6 +62,7 @@ Preserve these contracts unless explicitly asked to change them:
 
 - `src/main.ts`: Plugin bootstrap, settings schema, style injection (`logseq.provideStyle`), commands, `onRouteChanged` / `DB.onChanged` / `onCurrentGraphChanged` / `onSettingsChanged` hooks, and `beforeunload` teardown.
 - `src/styles.ts`: All scoped `.latm-*` CSS using Logseq theme variables (`--ls-*`) with light/dark fallbacks.
+- `src/buildInfo.ts`: `__LATM_QA_BUILD__` stamp (branch, commit, dirty, worktree, builtAt) defined by `vite.config.ts` only in `--mode qa` (`null` otherwise and in Vitest), plus the Tasks Hub QA badge.
 - `src/reportFailure.ts`: `reportFailure(ctx, promise, label?)`, the shared terminal handler that logs a rejection and shows an error toast. Wrap every fire-and-forget edit that doesn't catch its own errors (e.g. `reportFailure(ctx, mutations.updateTaskFields(...))`); never bare `void mutations.*`.
 - `src/model/` (**100% pure — zero `@logseq/libs` or DOM imports**):
   - `types.ts`, `graphState.ts` (`<!-- latm-state: ... -->` serialization/parsing/migration helpers), `naming.ts` (parse/format/sanitize/nextId), `properties.ts` (Block 1 parsing, non-destructive patching, rename link rewriting), `workflows.ts` (status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping), `dates.ts` (date formatting, natural-language & Org timestamp parsing, overdue logic), `hierarchy.ts` (cycle-safe subtask trees, `buildFilteredTaskTree` keeping filtered-out ancestors as read-only context rows, cycle prevention, progress rollups excluding `canceled`), `query.ts` (filter/sort/group engine, hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab` + manual-order materialization & reordering, keeping 0-task projects + `Unassigned`), `views.ts` (pure saved custom view snapshot/apply/dirty-check/sanitization helpers), `statusHistory.ts` (`latm-status-history` comment serialize/parse/merge/cap helpers), `legacy.ts` (legacy `TODO` promotion & linked-block parsing), `pageIndex.ts` (`[[Page]]` trigger detection, title link segment parsing, page candidate ranking), `reconcile.ts` (duplicate ticket-ID detection, canonical entity choice, edited-link collision classification).
