@@ -12,6 +12,7 @@ import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverP
 
 export interface DatePickerOptions {
   currentRaw: string | null
+  /** Graph `preferredDateFormat`; used both to parse typed/current values and to format the result. */
   dateFormat: string
   startOfWeek: number
   onSelect: (formattedLink: string) => void
@@ -40,7 +41,7 @@ export function openDatePicker(
   closeActiveDatePicker()
 
   const today = new Date()
-  const initialDate = parsePlaintextDate(opts.currentRaw, today)
+  const initialDate = parsePlaintextDate(opts.currentRaw, today, opts.dateFormat)
   let selectedDate: Date | null = initialDate
   const initialView = initialDate || today
   let viewYear = initialView.getFullYear()
@@ -177,7 +178,7 @@ export function openDatePicker(
   })
 
   input.addEventListener('input', () => {
-    const parsed = parsePlaintextDate(input.value, today)
+    const parsed = parsePlaintextDate(input.value, today, opts.dateFormat)
     updatePreview(parsed, input.value)
     if (parsed) {
       selectedDate = parsed
@@ -197,7 +198,7 @@ export function openDatePicker(
         opts.onClear()
         return
       }
-      const parsed = parsePlaintextDate(raw, today)
+      const parsed = parsePlaintextDate(raw, today, opts.dateFormat)
       if (parsed) {
         commitDate(parsed)
       }

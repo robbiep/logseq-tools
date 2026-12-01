@@ -97,6 +97,7 @@ describe('InlinePillsManager (jsdom)', () => {
         tasks.get(name.toLowerCase()) ?? projects.get(name.toLowerCase()) ?? null,
       getProject: (name) => projects.get(name.toLowerCase()) ?? null,
       getSettings: () => DEFAULT_SETTINGS,
+      getDateFormat: () => 'MMM do, yyyy',
       updateStatus,
       openPage: (name, shiftKey) => {
         openedPages.push({ name, shiftKey })
@@ -250,6 +251,7 @@ describe('InlinePillsManager (jsdom)', () => {
         tasks.get(name.toLowerCase()) ?? projects.get(name.toLowerCase()) ?? null,
       getProject: (name) => projects.get(name.toLowerCase()) ?? null,
       getSettings: () => DEFAULT_SETTINGS,
+      getDateFormat: () => 'MMM do, yyyy',
       updateStatus: vi.fn(),
       renameEntity,
       openPage: vi.fn(),

@@ -131,9 +131,14 @@ export class EntityMutations {
     }
   }
 
+  /**
+   * Convert user or picker input into a journal link in the graph's date format.
+   * Idempotent: parsing honours that same format, so an already formatted link is
+   * returned unchanged. Unrecognized input is passed through trimmed.
+   */
   public normalizeDateInput(raw: string | null | undefined): string | null {
     if (!raw || !raw.trim()) return null
-    const parsed = parsePlaintextDate(raw, new Date())
+    const parsed = parsePlaintextDate(raw, new Date(), this.store.dateFormat)
     if (parsed) {
       return formatJournalDateLink(parsed, this.store.dateFormat)
     }

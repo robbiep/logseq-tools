@@ -1756,9 +1756,14 @@ export function renderGroupedList(
 
         if (proj.targetDate) {
           const dueBadge = doc.createElement('span')
-          const overdue = isDateOverdue(proj.targetDate, isStatusClosed('project', st, settings))
+          const overdue = isDateOverdue(
+            proj.targetDate,
+            isStatusClosed('project', st, settings),
+            undefined,
+            store.dateFormat
+          )
           dueBadge.className = `latm-tabular-nums ${overdue ? 'latm-text-danger' : ''}`
-          dueBadge.textContent = formatShortDateDisplay(proj.targetDate)
+          dueBadge.textContent = formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat)
           meta.appendChild(dueBadge)
         }
       } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
@@ -2707,7 +2712,7 @@ function renderTaskRowAndSubtasks(
   }
 
   const dateText = task.due ?? task.scheduled
-  const dueOverdue = isDateOverdue(task.due, doneOrCanceled)
+  const dueOverdue = isDateOverdue(task.due, doneOrCanceled, undefined, store.dateFormat)
   const rawTs =
     opts.activeSortBy === 'created'
       ? task.createdAt
@@ -2762,7 +2767,7 @@ function renderTaskRowAndSubtasks(
       tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
       const labelPrefix = getTimestampLabel(opts.activeSortBy)
       tsBadge.title = `${labelPrefix}: ${rawTs}`
-      tsBadge.textContent = formatShortTimestampDisplay(rawTs)
+      tsBadge.textContent = formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
       nameCol.appendChild(tsBadge)
     }
 
@@ -2831,7 +2836,7 @@ function renderTaskRowAndSubtasks(
       : task.scheduled
         ? `Scheduled: ${task.scheduled}`
         : 'Set due date'
-    dateBtn.textContent = dateText ? formatShortDateDisplay(dateText) : '—'
+    dateBtn.textContent = dateText ? formatShortDateDisplay(dateText, undefined, store.dateFormat) : '—'
     dateBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3018,7 +3023,7 @@ function renderTaskRowAndSubtasks(
     if (dateText) {
       const dateLbl = doc.createElement('span')
       dateLbl.className = 'latm-tabular-nums'
-      dateLbl.textContent = formatShortDateDisplay(dateText)
+      dateLbl.textContent = formatShortDateDisplay(dateText, undefined, store.dateFormat)
       dateBtn.appendChild(dateLbl)
     }
     dateBtn.addEventListener('mousedown', (e) => {
@@ -3038,7 +3043,7 @@ function renderTaskRowAndSubtasks(
       tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
       const labelPrefix = getTimestampLabel(opts.activeSortBy)
       tsBadge.title = `${labelPrefix}: ${rawTs}`
-      tsBadge.textContent = formatShortTimestampDisplay(rawTs)
+      tsBadge.textContent = formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
       right.appendChild(tsBadge)
     }
 
