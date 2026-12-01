@@ -21,10 +21,11 @@ This repository is a multi-project monorepo containing independent sub-projects 
 - **New sub-projects:** When scaffolding a new sub-project, create a concise `<sub-project>/AGENTS.md` covering: purpose, tech stack, install/run/build/test/lint commands, key entry points, and any gotchas or overrides to this file.
 - **Keep current, not bloated:** Update `<sub-project>/AGENTS.md` when core stack, commands, or architecture change. Record durable facts—never changelogs or temporary task notes.
 
-## 4. Autonomy & Planning
+## 4. Autonomy, Communication & Planning
 
 - Act directly on small, clear, well-scoped tasks.
 - Before large, ambiguous, architectural, cross-project, or destructive changes, pause to clarify assumptions or share a brief plan first.
+- When a task is complete, communicate the verification steps performed (e.g. `npm run lint`, `npm run test`, `npm run build`, and `npm run typecheck`)  
 - Once requirements are satisfied, suggest a simple smoke testing plan to verify the changes.
 
 ## 5. Engineering Standards
