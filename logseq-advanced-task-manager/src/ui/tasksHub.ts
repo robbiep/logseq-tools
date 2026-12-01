@@ -1027,7 +1027,8 @@ function renderTasksPane(
         settings,
         store.projectsByLower,
         undefined,
-        view.manualOrder
+        view.manualOrder,
+        store.dateFormat
       ).length,
     describeCurrentState: () => describeCurrentViewSummary(state, settings),
     hasDuplicateName: (candidate, excludeId) =>
@@ -1494,6 +1495,7 @@ function renderTasksPane(
       {
         projectsByLower: store.projectsByLower,
         manualOrder: activeManualOrder,
+        dateFormat: store.dateFormat,
         showSubtasks: state.showSubtasks !== false,
         showClosedSubtasks: state.showClosedSubtasks === true,
       }
@@ -2164,7 +2166,14 @@ function renderProjectsPane(
     activeViewId: activeProjectView?.id ?? null,
     isActiveViewDirty: activeProjectView ? isProjectViewSnapshotDirty(activeProjectView) : false,
     getViewCount: (view) =>
-      filterAndSortProjectsByStatusGroupTab(allProjects, view.preset, view.filter, settings).length,
+      filterAndSortProjectsByStatusGroupTab(
+        allProjects,
+        view.preset,
+        view.filter,
+        settings,
+        undefined,
+        store.dateFormat
+      ).length,
     describeCurrentState: () => describeCurrentProjectViewSummary(state, projectFilter, settings),
     hasDuplicateName: (candidate, excludeId) =>
       hasDuplicateProjectSavedViewName(
@@ -2556,7 +2565,9 @@ function renderProjectsPane(
       store.getAllProjects(),
       state.projectPreset,
       projectFilter,
-      settings
+      settings,
+      undefined,
+      store.dateFormat
     )
     listBtn.classList.toggle('latm-view-toggle-btn-active', state.projectViewMode === 'list')
     tableBtn.classList.toggle('latm-view-toggle-btn-active', state.projectViewMode === 'table')
@@ -3098,7 +3109,12 @@ function renderProjectsTable(
   for (const proj of projects) {
     const st = resolveStatusDefinition('project', proj.status, settings)
     const prog = getProjectProgress(proj.lowerName, allTasks, settings)
-    const overdue = isDateOverdue(proj.targetDate, isStatusClosed('project', st, settings))
+    const overdue = isDateOverdue(
+      proj.targetDate,
+      isStatusClosed('project', st, settings),
+      undefined,
+      store.dateFormat
+    )
 
     const row = doc.createElement('div')
     row.className = 'latm-proj-row forbid-edit'
@@ -3222,7 +3238,7 @@ function renderProjectsTable(
     const targetBtn = doc.createElement('button')
     targetBtn.type = 'button'
     targetBtn.className = `latm-proj-cell-btn latm-tabular-nums forbid-edit ${overdue ? 'latm-text-danger' : ''}`
-    targetBtn.textContent = proj.targetDate ? formatShortDateDisplay(proj.targetDate) : '—'
+    targetBtn.textContent = proj.targetDate ? formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat) : '—'
     targetBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3321,7 +3337,12 @@ function renderProjectsList(
   for (const proj of projects) {
     const st = resolveStatusDefinition('project', proj.status, settings)
     const prog = getProjectProgress(proj.lowerName, allTasks, settings)
-    const overdue = isDateOverdue(proj.targetDate, isStatusClosed('project', st, settings))
+    const overdue = isDateOverdue(
+      proj.targetDate,
+      isStatusClosed('project', st, settings),
+      undefined,
+      store.dateFormat
+    )
 
     const row = doc.createElement('div')
     row.className = 'latm-proj-list-row forbid-edit'
@@ -3448,7 +3469,7 @@ function renderProjectsList(
     if (proj.targetDate) {
       const dateLbl = doc.createElement('span')
       dateLbl.className = 'latm-tabular-nums'
-      dateLbl.textContent = formatShortDateDisplay(proj.targetDate)
+      dateLbl.textContent = formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat)
       targetBtn.appendChild(dateLbl)
     }
     targetBtn.addEventListener('mousedown', (e) => {
@@ -3516,7 +3537,12 @@ function renderProjectsGrid(
   for (const proj of projects) {
     const st = resolveStatusDefinition('project', proj.status, settings)
     const prog = getProjectProgress(proj.lowerName, allTasks, settings)
-    const overdue = isDateOverdue(proj.targetDate, isStatusClosed('project', st, settings))
+    const overdue = isDateOverdue(
+      proj.targetDate,
+      isStatusClosed('project', st, settings),
+      undefined,
+      store.dateFormat
+    )
 
     const card = doc.createElement('div')
     card.className = 'latm-proj-card forbid-edit'
@@ -3653,7 +3679,7 @@ function renderProjectsGrid(
     if (proj.targetDate) {
       const dateSpan = doc.createElement('span')
       dateSpan.className = `latm-proj-prog-count latm-tabular-nums ${overdue ? 'latm-text-danger' : ''}`
-      dateSpan.textContent = formatShortDateDisplay(proj.targetDate)
+      dateSpan.textContent = formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat)
       footRight.appendChild(dateSpan)
     }
     const addTaskBtn = doc.createElement('button')

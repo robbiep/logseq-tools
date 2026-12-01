@@ -336,7 +336,7 @@ export function renderTaskHeader(
   schedPill.appendChild(createUiIcon(doc, 'calendar', 13))
   const schedLbl = doc.createElement('span')
   schedLbl.textContent = task.scheduled
-    ? `Scheduled: ${formatShortDateDisplay(task.scheduled)}`
+    ? `Scheduled: ${formatShortDateDisplay(task.scheduled, undefined, store.dateFormat)}`
     : 'Scheduled'
   schedPill.appendChild(schedLbl)
   schedPill.addEventListener('click', (e) => {
@@ -357,13 +357,18 @@ export function renderTaskHeader(
   metaBar.appendChild(schedPill)
 
   // Due
-  const dueOverdue = isDateOverdue(task.due, isStatusClosed('task', statusDef, settings))
+  const dueOverdue = isDateOverdue(
+    task.due,
+    isStatusClosed('task', statusDef, settings),
+    undefined,
+    store.dateFormat
+  )
   const duePill = doc.createElement('button')
   duePill.type = 'button'
   duePill.className = `latm-meta-pill ${dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted'} forbid-edit`
   duePill.appendChild(createUiIcon(doc, 'calendar', 13))
   const dueLbl = doc.createElement('span')
-  dueLbl.textContent = task.due ? `Due: ${formatShortDateDisplay(task.due)}` : 'Due Date'
+  dueLbl.textContent = task.due ? `Due: ${formatShortDateDisplay(task.due, undefined, store.dateFormat)}` : 'Due Date'
   duePill.appendChild(dueLbl)
   duePill.addEventListener('click', (e) => {
     e.preventDefault()
@@ -438,7 +443,7 @@ export function renderTaskHeader(
       createdEl.className = 'latm-timestamp-item latm-tabular-nums'
       createdEl.setAttribute('data-latm-timestamp', 'created')
       createdEl.title = `Created: ${task.createdAt}`
-      createdEl.textContent = `Created: ${formatShortTimestampDisplay(task.createdAt)}`
+      createdEl.textContent = `Created: ${formatShortTimestampDisplay(task.createdAt, undefined, store.dateFormat)}`
       tsRow.appendChild(createdEl)
     }
     if (task.editedAt) {
@@ -446,7 +451,7 @@ export function renderTaskHeader(
       editedEl.className = 'latm-timestamp-item latm-tabular-nums'
       editedEl.setAttribute('data-latm-timestamp', 'edited')
       editedEl.title = `Edited: ${task.editedAt}`
-      editedEl.textContent = `Edited: ${formatShortTimestampDisplay(task.editedAt)}`
+      editedEl.textContent = `Edited: ${formatShortTimestampDisplay(task.editedAt, undefined, store.dateFormat)}`
       tsRow.appendChild(editedEl)
     }
     if (task.statusChangedAt) {
@@ -454,7 +459,7 @@ export function renderTaskHeader(
       statusChangedEl.className = 'latm-timestamp-item latm-tabular-nums'
       statusChangedEl.setAttribute('data-latm-timestamp', 'status-changed')
       statusChangedEl.title = `Status changed: ${task.statusChangedAt}`
-      statusChangedEl.textContent = `Status changed: ${formatShortTimestampDisplay(task.statusChangedAt)}`
+      statusChangedEl.textContent = `Status changed: ${formatShortTimestampDisplay(task.statusChangedAt, undefined, store.dateFormat)}`
       tsRow.appendChild(statusChangedEl)
     }
     card.appendChild(tsRow)
@@ -524,6 +529,7 @@ export function renderTaskHeader(
         sortBy: 'custom',
         sortDir: 'asc',
         manualOrder,
+        dateFormat: store.dateFormat,
       })
       const projects = store.getAllProjects()
       const collapsedGroups = new Set<string>()

@@ -405,7 +405,7 @@ export function openCreateTaskModal(
     scheduledBtn.appendChild(createUiIcon(doc, 'calendar', 13))
     const lbl = doc.createElement('span')
     lbl.className = 'latm-picker-trigger-label'
-    lbl.textContent = selectedScheduled ? formatShortDateDisplay(selectedScheduled) : 'No date'
+    lbl.textContent = selectedScheduled ? formatShortDateDisplay(selectedScheduled, undefined, store.dateFormat) : 'No date'
     scheduledBtn.appendChild(lbl)
     appendChevron(scheduledBtn)
   }
@@ -440,7 +440,7 @@ export function openCreateTaskModal(
     dueBtn.appendChild(createUiIcon(doc, 'calendar', 13))
     const lbl = doc.createElement('span')
     lbl.className = 'latm-picker-trigger-label'
-    lbl.textContent = selectedDue ? formatShortDateDisplay(selectedDue) : 'No date'
+    lbl.textContent = selectedDue ? formatShortDateDisplay(selectedDue, undefined, store.dateFormat) : 'No date'
     dueBtn.appendChild(lbl)
     appendChevron(dueBtn)
   }
@@ -844,7 +844,7 @@ export function openPromoteTaskModal(
   const formatOptDate = (val: string): string | null => {
     const trimmed = val.trim()
     if (!trimmed) return null
-    const d = parsePlaintextDate(trimmed, new Date())
+    const d = parsePlaintextDate(trimmed, new Date(), store.dateFormat)
     return d ? formatJournalDateLink(d, store.dateFormat) : trimmed
   }
 

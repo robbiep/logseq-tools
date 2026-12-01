@@ -293,7 +293,7 @@ export function renderProjectHeader(
   startPill.appendChild(createUiIcon(doc, 'calendar', 13))
   const startLbl = doc.createElement('span')
   startLbl.textContent = project.startDate
-    ? `Start: ${formatShortDateDisplay(project.startDate)}`
+    ? `Start: ${formatShortDateDisplay(project.startDate, undefined, store.dateFormat)}`
     : 'Start Date'
   startPill.appendChild(startLbl)
   startPill.addEventListener('click', (e) => {
@@ -318,7 +318,9 @@ export function renderProjectHeader(
 
   const targetOverdue = isDateOverdue(
     project.targetDate,
-    isStatusClosed('project', statusDef, settings)
+    isStatusClosed('project', statusDef, settings),
+    undefined,
+    store.dateFormat
   )
   const targetPill = doc.createElement('button')
   targetPill.type = 'button'
@@ -326,7 +328,7 @@ export function renderProjectHeader(
   targetPill.appendChild(createUiIcon(doc, 'calendar', 13))
   const targetLbl = doc.createElement('span')
   targetLbl.textContent = project.targetDate
-    ? `Target: ${formatShortDateDisplay(project.targetDate)}`
+    ? `Target: ${formatShortDateDisplay(project.targetDate, undefined, store.dateFormat)}`
     : 'Target Date'
   targetPill.appendChild(targetLbl)
   targetPill.addEventListener('click', (e) => {
@@ -407,7 +409,7 @@ export function renderProjectHeader(
       createdEl.className = 'latm-timestamp-item latm-tabular-nums'
       createdEl.setAttribute('data-latm-timestamp', 'created')
       createdEl.title = `Created: ${project.createdAt}`
-      createdEl.textContent = `Created: ${formatShortTimestampDisplay(project.createdAt)}`
+      createdEl.textContent = `Created: ${formatShortTimestampDisplay(project.createdAt, undefined, store.dateFormat)}`
       tsRow.appendChild(createdEl)
     }
     if (project.editedAt) {
@@ -415,7 +417,7 @@ export function renderProjectHeader(
       editedEl.className = 'latm-timestamp-item latm-tabular-nums'
       editedEl.setAttribute('data-latm-timestamp', 'edited')
       editedEl.title = `Edited: ${project.editedAt}`
-      editedEl.textContent = `Edited: ${formatShortTimestampDisplay(project.editedAt)}`
+      editedEl.textContent = `Edited: ${formatShortTimestampDisplay(project.editedAt, undefined, store.dateFormat)}`
       tsRow.appendChild(editedEl)
     }
     if (project.statusChangedAt) {
@@ -423,7 +425,7 @@ export function renderProjectHeader(
       statusChangedEl.className = 'latm-timestamp-item latm-tabular-nums'
       statusChangedEl.setAttribute('data-latm-timestamp', 'status-changed')
       statusChangedEl.title = `Status changed: ${project.statusChangedAt}`
-      statusChangedEl.textContent = `Status changed: ${formatShortTimestampDisplay(project.statusChangedAt)}`
+      statusChangedEl.textContent = `Status changed: ${formatShortTimestampDisplay(project.statusChangedAt, undefined, store.dateFormat)}`
       tsRow.appendChild(statusChangedEl)
     }
     card.appendChild(tsRow)
@@ -548,7 +550,8 @@ export function renderProjectHeader(
       settings,
       store.projectsByLower,
       undefined,
-      viewState.manualOrder
+      viewState.manualOrder,
+      store.dateFormat
     )
     renderGroupedList(listWrap, ctx, {
       groupBy: viewState.groupBy,

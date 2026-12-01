@@ -124,6 +124,21 @@ export function isSameDay(a: Date | null, b: Date | null): boolean {
   )
 }
 
+/** Date-fns style tokens understood in Logseq's `preferredDateFormat`; quoted runs are literals. */
+const DATE_TOKEN_RE = /'([^']*)'|yyyy|yy|MMMM|MMM|MM|M|do|dd|d|EEEE|EEE|E/g
+
+/**
+ * True when `pattern` places the day of month before the month (`dd-MM-yyyy`,
+ * `E, dd.MM.yyyy`, `do MMM yyyy`). False for month-first and year-month-day
+ * patterns, and when no pattern is given.
+ */
+export function isDayFirstDateFormat(pattern: string | undefined): boolean {
+  const tokens: string[] = (pattern ?? '').match(DATE_TOKEN_RE) ?? []
+  const dayIdx = tokens.findIndex((t) => t === 'd' || t === 'dd' || t === 'do')
+  const monthIdx = tokens.findIndex((t) => t.startsWith('M'))
+  return dayIdx !== -1 && dayIdx < monthIdx
+}
+
 function makeValidDate(year: number, monthIdx: number, day: number): Date | null {
   if (year < 1 || year > 9999 || monthIdx < 0 || monthIdx > 11 || day < 1 || day > 31) {
     return null
@@ -142,8 +157,7 @@ export function formatLogseqDate(date: Date, pattern = 'MMM do, yyyy'): string {
   const d = date.getDate()
   const dow = date.getDay()
 
-  const tokenRe = /'([^']*)'|yyyy|yy|MMMM|MMM|MM|M|do|dd|d|EEEE|EEE|E/g
-  return pat.replace(tokenRe, (tok, quoted: string | undefined) => {
+  return pat.replace(DATE_TOKEN_RE, (tok, quoted: string | undefined) => {
     if (quoted !== undefined) return quoted
     switch (tok) {
       case 'yyyy':
@@ -192,17 +206,19 @@ export function formatTimestamp(date: Date, pattern = 'MMM do, yyyy'): string {
 /**
  * Parse a plaintext date+time timestamp (or date-only expression) into a local Date.
  * Supports 24h (`16:24`, `16:24:19`), 12h (`4:24 PM`), and ISO (`2026-11-25T16:24:19`) formats.
+ * `dateFormat` is forwarded to {@link parsePlaintextDate} for the date portion.
  */
 export function parseTimestamp(
   input: string | null | undefined,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  dateFormat?: string
 ): Date | null {
   if (!input) return null
   const clean = stripOuterBrackets(input)
   if (!clean) return null
 
   const isoDateTimeMatch = clean.match(
-    /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/i
+    /^(\d{4})[-/._](\d{1,2})[-/._](\d{1,2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/i
   )
   if (isoDateTimeMatch) {
     if (isoDateTimeMatch[7]) {
@@ -243,7 +259,7 @@ export function parseTimestamp(
       return null
     }
 
-    const baseDate = parsePlaintextDate(datePart, referenceDate)
+    const baseDate = parsePlaintextDate(datePart, referenceDate, dateFormat)
     if (baseDate) {
       return new Date(
         baseDate.getFullYear(),
@@ -256,12 +272,22 @@ export function parseTimestamp(
     }
   }
 
-  return parsePlaintextDate(clean, referenceDate)
+  return parsePlaintextDate(clean, referenceDate, dateFormat)
 }
 
+/**
+ * Parse a date expression (relative words, numeric or month-name dates, with or
+ * without `[[...]]`) into a local Date, or null when unrecognized.
+ *
+ * Numeric `a-b[-year]` dates (separators `-` `/` `.` `_`) are ambiguous when both
+ * parts are <= 12. Pass the graph's `preferredDateFormat` as `dateFormat` so they
+ * are read in the same order they were written; without it they are month-first.
+ * A part > 12 is always taken as the day. Year-first dates are always year-month-day.
+ */
 export function parsePlaintextDate(
   input: string | null | undefined,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  dateFormat?: string
 ): Date | null {
   if (!input) return null
   const clean = stripOuterBrackets(input)
@@ -318,20 +344,20 @@ export function parsePlaintextDate(
     ''
   )
 
-  const isoMatch = withoutWeekday.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/)
+  const isoMatch = withoutWeekday.match(/^(\d{4})[-/._](\d{1,2})[-/._](\d{1,2})$/)
   if (isoMatch) {
     return makeValidDate(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]))
   }
 
-  const slashMatch = withoutWeekday.match(/^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/)
-  if (slashMatch) {
-    const a = Number(slashMatch[1])
-    const b = Number(slashMatch[2])
-    const year = parseShortYear(slashMatch[3], ref.getFullYear())
-    if (a > 12) {
-      return makeValidDate(year, b - 1, a)
-    }
-    return makeValidDate(year, a - 1, b)
+  const numericMatch = withoutWeekday.match(
+    /^(\d{1,2})[-/._](\d{1,2})(?:[-/._](\d{2,4}))?$/
+  )
+  if (numericMatch) {
+    const a = Number(numericMatch[1])
+    const b = Number(numericMatch[2])
+    const year = parseShortYear(numericMatch[3], ref.getFullYear())
+    const dayFirst = a > 12 || (b <= 12 && isDayFirstDateFormat(dateFormat))
+    return dayFirst ? makeValidDate(year, b - 1, a) : makeValidDate(year, a - 1, b)
   }
 
   const monthFirstMatch = withoutWeekday.match(
@@ -420,7 +446,8 @@ export function getMonthCalendarGrid(
 export function isDateOverdue(
   rawDate: string | null | undefined,
   statusCategoryOrClosed: StatusCategory | boolean,
-  today: Date = new Date()
+  today: Date = new Date(),
+  dateFormat?: string
 ): boolean {
   if (
     statusCategoryOrClosed === true ||
@@ -429,34 +456,37 @@ export function isDateOverdue(
   ) {
     return false
   }
-  const parsed = parsePlaintextDate(rawDate, today)
+  const parsed = parsePlaintextDate(rawDate, today, dateFormat)
   if (!parsed) return false
   return startOfLocalDay(parsed).getTime() < startOfLocalDay(today).getTime()
 }
 
 export function isDateToday(
   rawDate: string | null | undefined,
-  today: Date = new Date()
+  today: Date = new Date(),
+  dateFormat?: string
 ): boolean {
-  const parsed = parsePlaintextDate(rawDate, today)
+  const parsed = parsePlaintextDate(rawDate, today, dateFormat)
   return isSameDay(parsed, today)
 }
 
 export function isDateUpcoming(
   rawDate: string | null | undefined,
-  today: Date = new Date()
+  today: Date = new Date(),
+  dateFormat?: string
 ): boolean {
-  const parsed = parsePlaintextDate(rawDate, today)
+  const parsed = parsePlaintextDate(rawDate, today, dateFormat)
   if (!parsed) return false
   return startOfLocalDay(parsed).getTime() > startOfLocalDay(today).getTime()
 }
 
 export function formatShortDateDisplay(
   rawDate: string | null | undefined,
-  today: Date = new Date()
+  today: Date = new Date(),
+  dateFormat?: string
 ): string {
   if (!rawDate) return ''
-  const parsed = parsePlaintextDate(rawDate, today)
+  const parsed = parsePlaintextDate(rawDate, today, dateFormat)
   if (!parsed) return stripOuterBrackets(rawDate)
   const todayStart = startOfLocalDay(today)
   const parsedStart = startOfLocalDay(parsed)
@@ -475,10 +505,11 @@ export function formatShortDateDisplay(
 export function compareDatesAsc(
   aRaw: string | null | undefined,
   bRaw: string | null | undefined,
-  today: Date = new Date()
+  today: Date = new Date(),
+  dateFormat?: string
 ): number {
-  const a = parsePlaintextDate(aRaw, today)
-  const b = parsePlaintextDate(bRaw, today)
+  const a = parsePlaintextDate(aRaw, today, dateFormat)
+  const b = parsePlaintextDate(bRaw, today, dateFormat)
   if (!a && !b) return 0
   if (!a) return 1
   if (!b) return -1
@@ -489,10 +520,11 @@ export function compareTimestampsWithNullsLast(
   aRaw: string | null | undefined,
   bRaw: string | null | undefined,
   dir: number,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  dateFormat?: string
 ): number {
-  const a = parseTimestamp(aRaw, referenceDate)
-  const b = parseTimestamp(bRaw, referenceDate)
+  const a = parseTimestamp(aRaw, referenceDate, dateFormat)
+  const b = parseTimestamp(bRaw, referenceDate, dateFormat)
   if (!a && !b) return 0
   if (!a) return 1
   if (!b) return -1
@@ -501,10 +533,11 @@ export function compareTimestampsWithNullsLast(
 
 export function formatShortTimestampDisplay(
   rawTimestamp: string | null | undefined,
-  now: Date = new Date()
+  now: Date = new Date(),
+  dateFormat?: string
 ): string {
   if (!rawTimestamp) return ''
-  const parsed = parseTimestamp(rawTimestamp, now)
+  const parsed = parseTimestamp(rawTimestamp, now, dateFormat)
   if (!parsed) return stripOuterBrackets(rawTimestamp)
   const timePart = `${pad2(parsed.getHours())}:${pad2(parsed.getMinutes())}`
   const todayStart = startOfLocalDay(now)
