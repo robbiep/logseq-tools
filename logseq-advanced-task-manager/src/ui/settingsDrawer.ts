@@ -27,6 +27,7 @@ import {
   syncCategoryForGroup,
   validateStatusList,
 } from '../model/workflows'
+import { isGraphChangedError } from '../data/graphChanged'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { closeActiveIconPicker, openIconPicker } from './iconPicker'
@@ -1007,7 +1008,15 @@ export function openSettingsDrawer(ctx: UiContext): void {
         }
         close()
       }
-      reportFailure(ctx, migrate(), 'Status migration failed')
+      reportFailure(
+        ctx,
+        migrate().catch((err: unknown) => {
+          // The drawer edits the previous graph's workflow: close it rather than leave it stuck.
+          if (isGraphChangedError(err)) close()
+          throw err
+        }),
+        'Status migration failed'
+      )
     })
 
     footer.append(resetBtn, saveBtn)

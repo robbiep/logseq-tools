@@ -1,3 +1,4 @@
+import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GraphStatePersistence } from '../data/graphState'
 import { TaskManagerStore } from '../data/store'
@@ -17,6 +18,7 @@ import {
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import { createSavedViewFromState } from '../model/views'
 import { DEFAULT_SETTINGS, getDefaultStatusName } from '../model/workflows'
+import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
 describe('graphState model & hydration', () => {
   afterEach(() => {
@@ -495,5 +497,172 @@ describe('graphState model & hydration', () => {
     const emptyOther = createEmptyGraphState()
     const merged = mergeGraphStates([emptyOther, state])
     expect(merged.hubViewState).toEqual(state.hubViewState)
+  })
+})
+
+describe('[[Tasks]] write isolation across graph switches and initial load', () => {
+  let restore: (() => void) | null = null
+
+  afterEach(() => {
+    restore?.()
+    restore = null
+    vi.restoreAllMocks()
+  })
+
+  /** Lets the serialized write queue and the fake's async editor calls drain. */
+  const flushWrites = () => new Promise((r) => setTimeout(r, 10))
+
+  function stateWithLabelColors(labelColors: Record<string, string>) {
+    const state = createEmptyGraphState()
+    state.labelColors = labelColors
+    return state
+  }
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+
+  describe('GraphStatePersistence generation guard', () => {
+    it('drops an in-flight write from generation N after reset() without creating [[Tasks]]', async () => {
+      const fake = createFakeLogseq()
+      restore = installFakeLogseq(fake)
+      const gate = deferred<null>()
+      fake.Editor.getPage.mockImplementationOnce(() => gate.promise)
+
+      const persistence = new GraphStatePersistence()
+      const staleState = stateWithLabelColors({ graphA: '#111111' })
+      const write = persistence.writeToTasksPage(staleState)
+      await Promise.resolve()
+
+      persistence.reset() // graph switch while the write awaits getPage
+      gate.resolve(null)
+      await write
+
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+      expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+      expect(fake.inspect.page('Tasks')).toBeNull()
+      // Self-write suppression belongs to the new graph and is not re-armed by the stale write.
+      expect(persistence.isSelfWrite(serializeGraphStateComment(staleState))).toBe(false)
+    })
+
+    it('drops queued writes from generation N after reset() while later writes still land', async () => {
+      const fake = createFakeLogseq({ pages: [{ name: 'Tasks', blocks: ['User note'] }] })
+      restore = installFakeLogseq(fake)
+      const gate = deferred<BlockEntity[]>()
+      const realTree = fake.Editor.getPageBlocksTree.getMockImplementation()!
+      fake.Editor.getPageBlocksTree.mockImplementationOnce(async (ref) => {
+        const tree = await realTree(ref)
+        await gate.promise
+        return tree
+      })
+
+      const persistence = new GraphStatePersistence()
+      const inFlight = persistence.writeToTasksPage(stateWithLabelColors({ a1: '#111111' }))
+      const queued = persistence.writeToTasksPage(stateWithLabelColors({ a2: '#222222' }))
+      await Promise.resolve()
+
+      persistence.reset()
+      gate.resolve([])
+      await Promise.all([inFlight, queued])
+
+      expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+      expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+      expect(fake.inspect.contents('Tasks')).toEqual(['User note'])
+
+      const fresh = stateWithLabelColors({ b1: '#333333' })
+      await persistence.writeToTasksPage(fresh)
+      expect(fake.inspect.contents('Tasks')).toEqual([
+        'User note',
+        serializeGraphStateComment(fresh),
+      ])
+    })
+  })
+
+  describe('TaskManagerStore initial-load write gate', () => {
+    const taskPage = { name: 'Tasks/(T-1) Alpha', blocks: ['status:: Todo'] }
+
+    it('keeps pre-hydration updateGraphState in memory and lets existing [[Tasks]] metadata win', async () => {
+      const diskComment = serializeGraphStateComment(stateWithLabelColors({ disk: '#111111' }))
+      const fake = createFakeLogseq({
+        pages: [taskPage, { name: 'Tasks', blocks: [`Intro\n${diskComment}`] }],
+      })
+      restore = installFakeLogseq(fake)
+
+      const store = new TaskManagerStore()
+      store.updateGraphState({ labelColors: { early: '#222222' } })
+      expect(store.settings.labelColors).toEqual({ early: '#222222' })
+      expect(store.hasSettledGraphState).toBe(false)
+      expect(store.hasLoadedGraphStateFromPage).toBe(false)
+      await flushWrites()
+      expect(fake.Editor.getPage).not.toHaveBeenCalled()
+
+      await store.hydrate()
+      await flushWrites()
+      expect(store.hasSettledGraphState).toBe(true)
+      expect(store.settings.labelColors).toEqual({ disk: '#111111' })
+      expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+      expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+      expect(fake.inspect.contents('Tasks')).toEqual([`Intro\n${diskComment}`])
+
+      store.updateGraphState({ labelColors: { disk: '#111111', later: '#333333' } })
+      await flushWrites()
+      const [content] = fake.inspect.contents('Tasks')
+      expect(content.startsWith('Intro\n<!-- latm-state: ')).toBe(true)
+      expect(content).toContain('"later":"#333333"')
+    })
+
+    it('does not write after an error read, then flushes the pending change once [[Tasks]] is confirmed missing', async () => {
+      const fake = createFakeLogseq({ pages: [taskPage] })
+      restore = installFakeLogseq(fake)
+      fake.Editor.getPage.mockRejectedValueOnce(new Error('db not ready'))
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      const store = new TaskManagerStore()
+      const first = await store.hydrate()
+      expect(first.graphStateStatus).toBe('error')
+      expect(store.hasSettledGraphState).toBe(false)
+
+      store.updateGraphState({ labelColors: { early: '#222222' } })
+      await flushWrites()
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+      expect(fake.inspect.page('Tasks')).toBeNull()
+
+      const second = await store.hydrate()
+      await flushWrites()
+      expect(second.graphStateStatus).toBe('no-page')
+      expect(store.hasSettledGraphState).toBe(true)
+      expect(store.hasLoadedGraphStateFromPage).toBe(true)
+      const contents = fake.inspect.contents('Tasks')
+      expect(contents).toHaveLength(1)
+      expect(contents[0]).toContain('"early":"#222222"')
+    })
+
+    it('persists normally once [[Tasks]] is confirmed missing, and re-gates after resetForGraphChange()', async () => {
+      const fake = createFakeLogseq({ pages: [taskPage] })
+      restore = installFakeLogseq(fake)
+
+      const store = new TaskManagerStore()
+      const res = await store.hydrate()
+      expect(res.graphStateStatus).toBe('no-page')
+      expect(fake.inspect.page('Tasks')).toBeNull() // settling alone never writes
+
+      store.updateGraphState({ labelColors: { mine: '#444444' } })
+      await flushWrites()
+      expect(fake.inspect.contents('Tasks')[0]).toContain('"mine":"#444444"')
+
+      store.resetForGraphChange()
+      expect(store.hasSettledGraphState).toBe(false)
+      fake.Editor.updateBlock.mockClear()
+      fake.Editor.appendBlockInPage.mockClear()
+      store.updateGraphState({ labelColors: { other: '#555555' } })
+      await flushWrites()
+      expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+      expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+      expect(fake.inspect.contents('Tasks')[0]).not.toContain('other')
+    })
   })
 })

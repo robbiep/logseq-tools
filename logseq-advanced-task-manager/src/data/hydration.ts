@@ -129,8 +129,10 @@ export class GraphHydrationController {
         .then((url) => {
           if (this.destroyed || this.inFlight) return
           if (url !== null && url !== expectedUrl) {
-            this.onGraphUrlChanged?.()
+            // Reset the store first so `onGraphUrlChanged` listeners (e.g. page
+            // views rebuilding default Hub state) see the new graph's clean settings.
             this.store.resetForGraphChange()
+            this.onGraphUrlChanged?.()
             void this.trigger('graph-changed')
             return
           }

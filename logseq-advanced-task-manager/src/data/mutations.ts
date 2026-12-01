@@ -23,6 +23,7 @@ import type {
   TaskRecord,
 } from '../model/types'
 import { getDefaultStatusName, getLabelColor, resolveStatusDefinition } from '../model/workflows'
+import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import type { TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
 
@@ -47,14 +48,135 @@ export interface CreateProjectInput {
   labels?: string[]
 }
 
+/** Progress of one bulk operation, emitted on start, after each item, and once when done. */
+export interface BulkProgressEvent {
+  /** Unique per bulk operation; several can run at once (e.g. quick label toggles). */
+  id: number
+  total: number
+  completed: number
+  done: boolean
+}
+
+export type BulkProgressListener = (event: BulkProgressEvent) => void
+
+type TaskFieldsPatch = Partial<{
+  status: string
+  project: string | null
+  priority: Priority | null
+  scheduled: string | null
+  due: string | null
+  parentTask: string | null
+  labels: string[]
+}>
+
+type ProjectFieldsPatch = Partial<{
+  status: string
+  priority: Priority | null
+  startDate: string | null
+  targetDate: string | null
+  labels: string[]
+}>
+
+/**
+ * Graph-switch safety: every multi-step write captures `store.graphEpoch` when it starts and
+ * calls `assertGraph(epoch)` after each `await` and before each write, throwing
+ * `GraphChangedError` once the user has switched graphs (the Logseq API would otherwise run
+ * the remaining steps against the NEW graph). Existing entity pages are addressed only by
+ * their cached page uuid, never by name: Logseq's `prependBlockInPage(name)` /
+ * `appendBlockInPage(name)` create a missing page, which is how a bulk edit interrupted by a
+ * graph switch used to recreate the old graph's tasks in the new one.
+ */
 export class EntityMutations {
   private store: TaskManagerStore
   private todoSync: TodoSyncManager
   private suppressedEditedPages = new Map<string, number>()
+  private bulkProgressListener: BulkProgressListener | null = null
+  private bulkSeq = 0
 
   constructor(store: TaskManagerStore, todoSync: TodoSyncManager) {
     this.store = store
     this.todoSync = todoSync
+  }
+
+  /** Receives progress for every `bulk*` operation (drives the bulk progress dialog). */
+  public setBulkProgressListener(listener: BulkProgressListener | null): void {
+    this.bulkProgressListener = listener
+  }
+
+  private assertGraph(epoch: number): void {
+    if (this.store.graphEpoch !== epoch) {
+      throw new GraphChangedError()
+    }
+  }
+
+  /** `assertGraph` for right after an operation's main write: that write did land. */
+  private assertGraphAfterWrite(epoch: number): void {
+    if (this.store.graphEpoch !== epoch) {
+      throw new GraphChangedError(
+        'The graph changed while this edit was finishing: it was saved, but follow-up updates (e.g. subtasks or linked TODOs) were skipped.',
+        { landed: true }
+      )
+    }
+  }
+
+  /** Runs nested steps of a larger operation; their landed writes don't complete it. */
+  private async nestedStep(step: Promise<void>): Promise<void> {
+    try {
+      await step
+    } catch (err) {
+      if (isGraphChangedError(err) && err.landed) throw new GraphChangedError()
+      throw err
+    }
+  }
+
+  private emitBulkProgress(event: BulkProgressEvent): void {
+    try {
+      this.bulkProgressListener?.(event)
+    } catch (err) {
+      console.error('[logseq-advanced-task-manager] bulk progress listener error:', err)
+    }
+  }
+
+  /**
+   * Runs `fn` for each unique, non-empty item in order, reporting progress. When the graph
+   * changes mid-way it stops and throws a `GraphChangedError` saying how many items were
+   * done, and in which graph; other errors propagate unchanged.
+   */
+  private async runBulk(
+    items: string[],
+    noun: { one: string; many: string; verb: string },
+    fn: (item: string, epoch: number) => Promise<void>
+  ): Promise<void> {
+    const unique = Array.from(new Set(items.map((n) => n.trim()).filter(Boolean)))
+    const epoch = this.store.graphEpoch
+    const graphName = this.store.lastHydratedGraphName
+    const id = ++this.bulkSeq
+    const total = unique.length
+    let completed = 0
+    this.emitBulkProgress({ id, total, completed, done: false })
+    try {
+      for (const item of unique) {
+        try {
+          this.assertGraph(epoch)
+          await fn(item, epoch)
+        } catch (err) {
+          if (!isGraphChangedError(err)) throw err
+          if (err.landed) {
+            completed++
+            this.emitBulkProgress({ id, total, completed, done: false })
+          }
+          const what = total === 1 ? noun.one : noun.many
+          const where = graphName ? ` in "${graphName}"` : ''
+          throw new GraphChangedError(
+            `Bulk update interrupted by graph switch: ${completed} of ${total} ${what} ${noun.verb}${where}.`
+          )
+        }
+        completed++
+        this.emitBulkProgress({ id, total, completed, done: false })
+      }
+    } finally {
+      this.emitBulkProgress({ id, total, completed, done: true })
+    }
   }
 
   public suppressEditedTouch(pageName: string, ttlMs = 2000): void {
@@ -148,7 +270,9 @@ export class EntityMutations {
   public async createTask(
     input: CreateTaskInput
   ): Promise<{ task: TaskRecord; titleChanged: boolean }> {
+    const epoch = this.store.graphEpoch
     const alloc = await this.allocateUniquePageName('task', input.title)
+    this.assertGraph(epoch)
     const status = input.status?.trim() || getDefaultStatusName('task', this.store.settings)
     const project = input.project ? toWikiLink(input.project) : null
     const parentTask = input.parentTask ? toWikiLink(input.parentTask) : null
@@ -175,6 +299,7 @@ export class EntityMutations {
 
     this.suppressEditedTouch(alloc.pageName)
     this.todoSync.suppress(`page:${alloc.pageName.toLowerCase()}`)
+    this.assertGraph(epoch)
     const page = await logseq.Editor.createPage(
       alloc.pageName,
       {},
@@ -184,14 +309,16 @@ export class EntityMutations {
       throw new Error(`Failed to create task page "${alloc.pageName}".`)
     }
 
-    await this.writeInitialBlock1(page.uuid, block1Content)
+    await this.writeInitialBlock1(page.uuid, block1Content, epoch)
 
     if (input.bodyLines && input.bodyLines.length > 0) {
       const bodyText = input.bodyLines.join('\n').trim()
       if (bodyText) {
+        this.assertGraph(epoch)
         await logseq.Editor.appendBlockInPage(page.uuid, bodyText)
       }
     }
+    this.assertGraph(epoch)
 
     const record: TaskRecord = {
       entityType: 'task',
@@ -223,7 +350,9 @@ export class EntityMutations {
   public async createProject(
     input: CreateProjectInput
   ): Promise<{ project: ProjectRecord; titleChanged: boolean }> {
+    const epoch = this.store.graphEpoch
     const alloc = await this.allocateUniquePageName('project', input.title)
+    this.assertGraph(epoch)
     const status = input.status?.trim() || getDefaultStatusName('project', this.store.settings)
     const startDate = this.normalizeDateInput(input.startDate)
     const targetDate = this.normalizeDateInput(input.targetDate)
@@ -245,6 +374,7 @@ export class EntityMutations {
     const block1Content = serializeProperties(propsMap)
 
     this.suppressEditedTouch(alloc.pageName)
+    this.assertGraph(epoch)
     const page = await logseq.Editor.createPage(
       alloc.pageName,
       {},
@@ -254,7 +384,8 @@ export class EntityMutations {
       throw new Error(`Failed to create project page "${alloc.pageName}".`)
     }
 
-    await this.writeInitialBlock1(page.uuid, block1Content)
+    await this.writeInitialBlock1(page.uuid, block1Content, epoch)
+    this.assertGraph(epoch)
 
     const record: ProjectRecord = {
       entityType: 'project',
@@ -283,17 +414,19 @@ export class EntityMutations {
 
   public async updateTaskFields(
     taskPageName: string,
-    patch: Partial<{
-      status: string
-      project: string | null
-      priority: Priority | null
-      scheduled: string | null
-      due: string | null
-      parentTask: string | null
-      labels: string[]
-    }>,
+    patch: TaskFieldsPatch,
     opts: { syncTodos?: boolean; touchEdited?: boolean } = {}
   ): Promise<void> {
+    await this.applyTaskFields(taskPageName, patch, opts, this.store.graphEpoch)
+  }
+
+  private async applyTaskFields(
+    taskPageName: string,
+    patch: TaskFieldsPatch,
+    opts: { syncTodos?: boolean; touchEdited?: boolean },
+    epoch: number
+  ): Promise<void> {
+    this.assertGraph(epoch)
     const existing = this.store.getTask(taskPageName)
     if (!existing) return
 
@@ -368,7 +501,9 @@ export class EntityMutations {
 
     this.suppressEditedTouch(existing.originalName)
     this.todoSync.suppress(`page:${existing.lowerName}`)
-    const nextBlock1 = await this.patchPageBlock1(existing.originalName, propUpdates)
+    const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch)
+    // The block write landed in this graph; never mirror it into a newer graph's store.
+    this.assertGraphAfterWrite(epoch)
 
     const updated: TaskRecord = {
       ...existing,
@@ -402,10 +537,11 @@ export class EntityMutations {
     if (patch.project !== undefined && patch.project !== existing.project) {
       const descendants = getDescendantTasks(existing.lowerName, this.store.tasksByLower.values())
       for (const desc of descendants) {
-        await this.updateTaskFields(
+        await this.applyTaskFields(
           desc.originalName,
           { project: patch.project },
-          { syncTodos: false, touchEdited: opts.touchEdited }
+          { syncTodos: false, touchEdited: opts.touchEdited },
+          epoch
         )
       }
     }
@@ -415,6 +551,7 @@ export class EntityMutations {
       patch.status !== existing.status &&
       opts.syncTodos !== false
     ) {
+      this.assertGraph(epoch)
       const def = resolveStatusDefinition('task', patch.status, this.store.settings)
       await this.todoSync.syncLinkedTodosForTask(existing.originalName, def.category)
     }
@@ -422,15 +559,19 @@ export class EntityMutations {
 
   public async updateProjectFields(
     projectPageName: string,
-    patch: Partial<{
-      status: string
-      priority: Priority | null
-      startDate: string | null
-      targetDate: string | null
-      labels: string[]
-    }>,
+    patch: ProjectFieldsPatch,
     opts: { touchEdited?: boolean } = {}
   ): Promise<void> {
+    await this.applyProjectFields(projectPageName, patch, opts, this.store.graphEpoch)
+  }
+
+  private async applyProjectFields(
+    projectPageName: string,
+    patch: ProjectFieldsPatch,
+    opts: { touchEdited?: boolean },
+    epoch: number
+  ): Promise<void> {
+    this.assertGraph(epoch)
     const existing = this.store.getProject(projectPageName)
     if (!existing) return
 
@@ -486,7 +627,8 @@ export class EntityMutations {
     }
 
     this.suppressEditedTouch(existing.originalName)
-    const nextBlock1 = await this.patchPageBlock1(existing.originalName, propUpdates)
+    const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch)
+    this.assertGraphAfterWrite(epoch)
 
     const updated: ProjectRecord = {
       ...existing,
@@ -520,6 +662,7 @@ export class EntityMutations {
     oldPageName: string,
     newRawTitle: string
   ): Promise<{ newPageName: string; titleChanged: boolean; renamed: boolean }> {
+    const epoch = this.store.graphEpoch
     const existing = this.store.getEntityByPageName(oldPageName)
     if (!existing) {
       throw new Error(`Entity "${oldPageName}" not found.`)
@@ -537,18 +680,30 @@ export class EntityMutations {
 
     this.suppressEditedTouch(existing.originalName)
     this.suppressEditedTouch(newPageName)
-    await this.renamePagePreservingRoute(existing.originalName, newPageName)
+    await this.renamePagePreservingRoute(existing.originalName, newPageName, epoch)
+    this.assertGraph(epoch)
 
     // Verify & repair property references on child tasks (project:: or parent-task::)
     // in case Logseq OG did not automatically rewrite wiki-links inside page properties.
-    await this.repairReferencesAfterRename(existing.entityType, existing.originalName, newPageName)
+    await this.repairReferencesAfterRename(
+      existing.entityType,
+      existing.originalName,
+      newPageName,
+      epoch
+    )
 
     const nowTs = this.formatNowTimestamp()
     this.suppressEditedTouch(newPageName)
     if (existing.entityType === 'task') {
       this.todoSync.suppress(`page:${newPageName.toLowerCase()}`)
     }
-    const nextBlock1 = await this.patchPageBlock1(newPageName, { edited: nowTs })
+    // Renaming keeps the page uuid, so the cached record still addresses the page.
+    const nextBlock1 = await this.patchPageBlock1(
+      { ...existing, originalName: newPageName },
+      { edited: nowTs },
+      epoch
+    )
+    this.assertGraph(epoch)
 
     this.store.renameLocalEntity(existing.originalName, newPageName)
     const renamedEntity = this.store.getEntityByPageName(newPageName)
@@ -568,7 +723,11 @@ export class EntityMutations {
    * built-in redirect to `newName` when the user is currently on a different page
    * (e.g., Journals, `[[Tasks]]` Hub, or another note).
    */
-  public async renamePagePreservingRoute(oldName: string, newName: string): Promise<void> {
+  public async renamePagePreservingRoute(
+    oldName: string,
+    newName: string,
+    epoch = this.store.graphEpoch
+  ): Promise<void> {
     const oldLower = oldName.trim().toLowerCase()
     const newLower = newName.trim().toLowerCase()
 
@@ -607,6 +766,8 @@ export class EntityMutations {
       prevHash = ''
     }
 
+    // `renamePage` addresses pages by name: never run it against a newer graph.
+    this.assertGraph(epoch)
     const wasViewingRenamedPage = prevPageName.toLowerCase() === oldLower
     if (wasViewingRenamedPage) {
       await logseq.Editor.renamePage(oldName, newName)
@@ -709,7 +870,8 @@ export class EntityMutations {
   public async repairReferencesAfterRename(
     entityType: EntityType,
     oldPageName: string,
-    newPageName: string
+    newPageName: string,
+    epoch = this.store.graphEpoch
   ): Promise<void> {
     const oldLower = oldPageName.trim().toLowerCase()
     if (entityType === 'project') {
@@ -721,7 +883,8 @@ export class EntityMutations {
           child.originalName,
           'project',
           oldPageName,
-          newPageName
+          newPageName,
+          epoch
         )
         this.store.upsertLocalEntity({ ...child, project: newPageName }, false)
       }
@@ -734,7 +897,8 @@ export class EntityMutations {
           sub.originalName,
           'parent-task',
           oldPageName,
-          newPageName
+          newPageName,
+          epoch
         )
         this.store.upsertLocalEntity({ ...sub, parentTask: newPageName }, false)
       }
@@ -742,6 +906,11 @@ export class EntityMutations {
   }
 
   public async deleteProject(projectPageName: string): Promise<void> {
+    await this.applyDeleteProject(projectPageName, this.store.graphEpoch)
+  }
+
+  private async applyDeleteProject(projectPageName: string, epoch: number): Promise<void> {
+    this.assertGraph(epoch)
     const proj = this.store.getProject(projectPageName)
     if (!proj) return
 
@@ -750,16 +919,26 @@ export class EntityMutations {
       .filter((t) => (t.project ?? '').toLowerCase() === proj.lowerName)
 
     for (const task of linkedTasks) {
-      await this.updateTaskFields(task.originalName, { project: null }, { syncTodos: false })
+      await this.nestedStep(
+        this.applyTaskFields(task.originalName, { project: null }, { syncTodos: false }, epoch)
+      )
     }
 
     this.suppressEditedTouch(proj.originalName)
+    // `deletePage` addresses the page by name, so it must not run once the graph changed.
+    this.assertGraph(epoch)
     await logseq.Editor.deletePage(proj.originalName)
+    this.assertGraphAfterWrite(epoch)
     this.store.removeLocalEntity(proj.originalName)
     void this.store.statusHistory.remove(proj.ticketId)
   }
 
   public async deleteTask(taskPageName: string): Promise<void> {
+    await this.applyDeleteTask(taskPageName, this.store.graphEpoch)
+  }
+
+  private async applyDeleteTask(taskPageName: string, epoch: number): Promise<void> {
+    this.assertGraph(epoch)
     const task = this.store.getTask(taskPageName)
     if (!task) return
 
@@ -768,111 +947,81 @@ export class EntityMutations {
       .filter((t) => (t.parentTask ?? '').toLowerCase() === task.lowerName)
 
     for (const sub of directSubtasks) {
-      await this.updateTaskFields(
-        sub.originalName,
-        { parentTask: task.parentTask ?? null },
-        { syncTodos: false }
+      await this.nestedStep(
+        this.applyTaskFields(
+          sub.originalName,
+          { parentTask: task.parentTask ?? null },
+          { syncTodos: false },
+          epoch
+        )
       )
     }
 
     this.suppressEditedTouch(task.originalName)
+    this.assertGraph(epoch)
     await logseq.Editor.deletePage(task.originalName)
+    this.assertGraphAfterWrite(epoch)
     this.store.removeLocalEntity(task.originalName)
     void this.store.statusHistory.remove(task.ticketId)
   }
 
-  public async bulkUpdateTaskFields(
-    taskPageNames: string[],
-    patch: Partial<{
-      status: string
-      project: string | null
-      priority: Priority | null
-      scheduled: string | null
-      due: string | null
-      parentTask: string | null
-      labels: string[]
-    }>
-  ): Promise<void> {
-    const unique = Array.from(new Set(taskPageNames.map((n) => n.trim()).filter(Boolean)))
-    for (const pageName of unique) {
-      await this.updateTaskFields(pageName, patch)
-    }
+  public async bulkUpdateTaskFields(taskPageNames: string[], patch: TaskFieldsPatch): Promise<void> {
+    await this.runBulk(taskPageNames, TASKS_UPDATED, (pageName, epoch) =>
+      this.applyTaskFields(pageName, patch, {}, epoch)
+    )
   }
 
   public async bulkModifyTaskLabels(
     taskPageNames: string[],
     change: { add?: string; remove?: string }
   ): Promise<void> {
-    const unique = Array.from(new Set(taskPageNames.map((n) => n.trim()).filter(Boolean)))
     const addClean = change.add?.trim()
     const removeLower = change.remove?.trim().toLowerCase()
-    for (const pageName of unique) {
+    await this.runBulk(taskPageNames, TASKS_UPDATED, async (pageName, epoch) => {
       const task = this.store.getTask(pageName)
-      if (!task) continue
-      let nextLabels = [...task.labels]
-      if (addClean && !nextLabels.some((l) => l.toLowerCase() === addClean.toLowerCase())) {
-        nextLabels.push(addClean)
-      }
-      if (removeLower) {
-        nextLabels = nextLabels.filter((l) => l.toLowerCase() !== removeLower)
-      }
+      if (!task) return
+      const nextLabels = modifyLabels(task.labels, addClean, removeLower)
       if (JSON.stringify(nextLabels) !== JSON.stringify(task.labels)) {
-        await this.updateTaskFields(pageName, { labels: nextLabels })
+        await this.applyTaskFields(pageName, { labels: nextLabels }, {}, epoch)
       }
-    }
+    })
   }
 
   public async bulkDeleteTasks(taskPageNames: string[]): Promise<void> {
-    const unique = Array.from(new Set(taskPageNames.map((n) => n.trim()).filter(Boolean)))
-    for (const pageName of unique) {
-      await this.deleteTask(pageName)
-    }
+    await this.runBulk(taskPageNames, TASKS_DELETED, (pageName, epoch) =>
+      this.applyDeleteTask(pageName, epoch)
+    )
   }
 
   public async bulkUpdateProjectFields(
     projectPageNames: string[],
-    patch: Partial<{
-      status: string
-      priority: Priority | null
-      startDate: string | null
-      targetDate: string | null
-      labels: string[]
-    }>
+    patch: ProjectFieldsPatch
   ): Promise<void> {
-    const unique = Array.from(new Set(projectPageNames.map((n) => n.trim()).filter(Boolean)))
-    for (const pageName of unique) {
-      await this.updateProjectFields(pageName, patch)
-    }
+    await this.runBulk(projectPageNames, PROJECTS_UPDATED, (pageName, epoch) =>
+      this.applyProjectFields(pageName, patch, {}, epoch)
+    )
   }
 
   public async bulkModifyProjectLabels(
     projectPageNames: string[],
     change: { add?: string; remove?: string }
   ): Promise<void> {
-    const unique = Array.from(new Set(projectPageNames.map((n) => n.trim()).filter(Boolean)))
     const addClean = change.add?.trim()
     const removeLower = change.remove?.trim().toLowerCase()
-    for (const pageName of unique) {
+    await this.runBulk(projectPageNames, PROJECTS_UPDATED, async (pageName, epoch) => {
       const project = this.store.getProject(pageName)
-      if (!project) continue
-      let nextLabels = [...project.labels]
-      if (addClean && !nextLabels.some((l) => l.toLowerCase() === addClean.toLowerCase())) {
-        nextLabels.push(addClean)
-      }
-      if (removeLower) {
-        nextLabels = nextLabels.filter((l) => l.toLowerCase() !== removeLower)
-      }
+      if (!project) return
+      const nextLabels = modifyLabels(project.labels, addClean, removeLower)
       if (JSON.stringify(nextLabels) !== JSON.stringify(project.labels)) {
-        await this.updateProjectFields(pageName, { labels: nextLabels })
+        await this.applyProjectFields(pageName, { labels: nextLabels }, {}, epoch)
       }
-    }
+    })
   }
 
   public async bulkDeleteProjects(projectPageNames: string[]): Promise<void> {
-    const unique = Array.from(new Set(projectPageNames.map((n) => n.trim()).filter(Boolean)))
-    for (const pageName of unique) {
-      await this.deleteProject(pageName)
-    }
+    await this.runBulk(projectPageNames, PROJECTS_DELETED, (pageName, epoch) =>
+      this.applyDeleteProject(pageName, epoch)
+    )
   }
 
   public async applyStatusMigrations(
@@ -886,6 +1035,7 @@ export class EntityMutations {
 
     const failedPages: string[] = []
     let updatedCount = 0
+    const epoch = this.store.graphEpoch
 
     if (entityType === 'task') {
       // Snapshot targets upfront so status swaps (e.g. A -> B and B -> A) never double-update.
@@ -903,7 +1053,8 @@ export class EntityMutations {
         try {
           this.suppressEditedTouch(task.originalName)
           this.todoSync.suppress(`page:${task.lowerName}`)
-          const nextBlock1 = await this.patchPageBlock1(task.originalName, { status: nextStatus })
+          const nextBlock1 = await this.patchPageBlock1(task, { status: nextStatus }, epoch)
+          this.assertGraph(epoch)
           const updated: TaskRecord = {
             ...task,
             status: nextStatus,
@@ -912,11 +1063,13 @@ export class EntityMutations {
           }
           this.store.upsertLocalEntity(updated, false)
           if (opts.categoryChangedLower?.has(oldLower)) {
+            this.assertGraph(epoch)
             const def = resolveStatusDefinition('task', nextStatus, this.store.settings)
             await this.todoSync.syncLinkedTodosForTask(task.originalName, def.category)
           }
           updatedCount++
         } catch (err) {
+          if (isGraphChangedError(err)) throw err
           console.error(
             `[logseq-advanced-task-manager] failed to migrate task status on "${task.originalName}":`,
             err
@@ -938,7 +1091,8 @@ export class EntityMutations {
       for (const { project, nextStatus } of targets) {
         try {
           this.suppressEditedTouch(project.originalName)
-          const nextBlock1 = await this.patchPageBlock1(project.originalName, { status: nextStatus })
+          const nextBlock1 = await this.patchPageBlock1(project, { status: nextStatus }, epoch)
+          this.assertGraph(epoch)
           const updated: ProjectRecord = {
             ...project,
             status: nextStatus,
@@ -948,6 +1102,7 @@ export class EntityMutations {
           this.store.upsertLocalEntity(updated, false)
           updatedCount++
         } catch (err) {
+          if (isGraphChangedError(err)) throw err
           console.error(
             `[logseq-advanced-task-manager] failed to migrate project status on "${project.originalName}":`,
             err
@@ -980,6 +1135,7 @@ export class EntityMutations {
       return { updatedCount, failedPages }
     }
     this.statusChangedBackfillRunning = true
+    const epoch = this.store.graphEpoch
     try {
       const targets: EntityRecord[] = [
         ...this.store.getAllTasks(),
@@ -987,6 +1143,8 @@ export class EntityMutations {
       ].filter((e) => !e.statusChangedAt && Boolean(e.editedAt || e.createdAt))
 
       for (const entity of targets) {
+        // Housekeeping: after a graph switch just stop; the next hydration re-runs it.
+        if (this.store.graphEpoch !== epoch) break
         // Re-read in case the entity changed while earlier pages were being patched.
         const current = this.store.getEntityByPageName(entity.originalName)
         if (!current || current.statusChangedAt) continue
@@ -997,9 +1155,12 @@ export class EntityMutations {
           if (current.entityType === 'task') {
             this.todoSync.suppress(`page:${current.lowerName}`)
           }
-          const nextBlock1 = await this.patchPageBlock1(current.originalName, {
-            'status-changed': stamp,
-          })
+          const nextBlock1 = await this.patchPageBlock1(
+            current,
+            { 'status-changed': stamp },
+            epoch
+          )
+          this.assertGraph(epoch)
           this.store.upsertLocalEntity(
             {
               ...current,
@@ -1011,6 +1172,7 @@ export class EntityMutations {
           )
           updatedCount++
         } catch (err) {
+          if (isGraphChangedError(err)) break
           console.error(
             `[logseq-advanced-task-manager] failed to backfill status-changed on "${current.originalName}":`,
             err
@@ -1045,9 +1207,14 @@ export class EntityMutations {
     }
   }
 
-  private async writeInitialBlock1(pageUuid: string, block1Content: string): Promise<void> {
+  private async writeInitialBlock1(
+    pageUuid: string,
+    block1Content: string,
+    epoch: number
+  ): Promise<void> {
     if (!block1Content) return
     const blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
+    this.assertGraph(epoch)
     if (blocks && blocks.length > 0) {
       const first = blocks[0]
       if (!first.content?.trim()) {
@@ -1058,18 +1225,47 @@ export class EntityMutations {
     await logseq.Editor.prependBlockInPage(pageUuid, block1Content)
   }
 
+  /**
+   * Resolves an existing entity's page uuid: the uuid cached at hydration, else a lookup by
+   * name. Throws when the page is gone; callers must never fall back to the page name, since
+   * Logseq's name-addressed append/prepend APIs would silently create a new page.
+   */
+  private async resolveEntityPageUuid(entity: EntityRecord, epoch: number): Promise<string> {
+    if (entity.uuid) return entity.uuid
+    const page = await logseq.Editor.getPage(entity.originalName)
+    this.assertGraph(epoch)
+    if (!page?.uuid) {
+      throw new Error(`Page "${entity.originalName}" no longer exists.`)
+    }
+    return page.uuid
+  }
+
+  /**
+   * Non-destructively patches an existing entity's Block 1 properties (see AGENTS.md:
+   * prose Block 1 is pushed down by prepending a properties block). Addresses the page only
+   * by uuid and re-checks the graph before every write.
+   */
   private async patchPageBlock1(
-    pageName: string,
-    updates: Record<string, string | null | undefined>
+    entity: EntityRecord,
+    updates: Record<string, string | null | undefined>,
+    epoch: number
   ): Promise<string> {
-    const page = await logseq.Editor.getPage(pageName)
-    const pageId = page?.uuid ?? pageName
-    const blocks = await logseq.Editor.getPageBlocksTree(pageId)
+    this.assertGraph(epoch)
+    const pageUuid = await this.resolveEntityPageUuid(entity, epoch)
+    const blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
+    this.assertGraph(epoch)
 
     if (!blocks || blocks.length === 0) {
       const next = patchPropertiesContent('', updates)
       if (next) {
-        await logseq.Editor.prependBlockInPage(pageId, next)
+        // An empty tree is also what an unknown uuid returns (e.g. the page was deleted, or
+        // Logseq already switched graphs): confirm the page exists before prepending.
+        const page = await logseq.Editor.getPage(pageUuid)
+        this.assertGraph(epoch)
+        if (!page) {
+          throw new Error(`Page "${entity.originalName}" no longer exists.`)
+        }
+        await logseq.Editor.prependBlockInPage(pageUuid, next)
       }
       return next
     }
@@ -1087,7 +1283,7 @@ export class EntityMutations {
     // prepend a dedicated properties Block 1 above it so zero user text is lost.
     const next = patchPropertiesContent('', updates)
     if (next) {
-      await logseq.Editor.prependBlockInPage(pageId, next)
+      await logseq.Editor.prependBlockInPage(pageUuid, next)
     }
     return next
   }
@@ -1118,7 +1314,16 @@ export class EntityMutations {
     if (existing.entityType === 'task') {
       this.todoSync.suppress(`page:${existing.lowerName}`)
     }
-    const nextBlock1 = await this.patchPageBlock1(existing.originalName, updates)
+    const epoch = this.store.graphEpoch
+    let nextBlock1: string
+    try {
+      nextBlock1 = await this.patchPageBlock1(existing, updates, epoch)
+      this.assertGraph(epoch)
+    } catch (err) {
+      // Background housekeeping: a graph switch just drops the stamp.
+      if (isGraphChangedError(err)) return false
+      throw err
+    }
     this.store.upsertLocalEntity({
       ...existing,
       editedAt: nowTs,
@@ -1140,9 +1345,11 @@ export class EntityMutations {
     taskPageName: string,
     propertyKey: string,
     oldPageName: string,
-    newPageName: string
+    newPageName: string,
+    epoch: number
   ): Promise<void> {
     const blocks = await logseq.Editor.getPageBlocksTree(taskPageName)
+    this.assertGraph(epoch)
     const first = blocks?.[0]
     if (!first || typeof first.content !== 'string' || !isPropertiesBlock(first.content)) {
       return
@@ -1154,4 +1361,21 @@ export class EntityMutations {
       await logseq.Editor.updateBlock(first.uuid, patched.content)
     }
   }
+}
+
+const TASKS_UPDATED = { one: 'task', many: 'tasks', verb: 'updated' }
+const TASKS_DELETED = { one: 'task', many: 'tasks', verb: 'deleted' }
+const PROJECTS_UPDATED = { one: 'project', many: 'projects', verb: 'updated' }
+const PROJECTS_DELETED = { one: 'project', many: 'projects', verb: 'deleted' }
+
+/** Adds `add` (case-insensitively unique) and removes `removeLower` from a label list. */
+function modifyLabels(labels: string[], add?: string, removeLower?: string): string[] {
+  let next = [...labels]
+  if (add && !next.some((l) => l.toLowerCase() === add.toLowerCase())) {
+    next.push(add)
+  }
+  if (removeLower) {
+    next = next.filter((l) => l.toLowerCase() !== removeLower)
+  }
+  return next
 }

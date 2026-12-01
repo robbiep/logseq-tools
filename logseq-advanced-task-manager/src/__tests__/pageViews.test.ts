@@ -191,6 +191,49 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     )
   })
 
+  it('resetForGraphChange() unmounts the main view and forgets per-task/per-project UI state', async () => {
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+
+    // Customize per-project UI state (Show Completed on).
+    currentPage = { originalName: project.originalName, name: project.lowerName }
+    await manager.sync()
+    const showDoneBtn = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-toggle-pill')).find(
+        (b) => b.textContent === 'Show Completed'
+      )!
+    showDoneBtn().click()
+    expect(showDoneBtn().classList.contains('latm-toggle-pill-active')).toBe(true)
+
+    // Customize per-task UI state (subtasks collapsed, status history expanded).
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    await manager.sync()
+    ;(document.querySelector('.latm-subtasks-header') as HTMLElement).click()
+    expect(document.querySelector('.latm-subtasks-list-shell')).toBeNull()
+    ;(document.querySelector('.latm-status-history-header') as HTMLElement).click()
+    expect(
+      document.querySelector('.latm-status-history-header')?.getAttribute('aria-expanded')
+    ).toBe('true')
+
+    manager.resetForGraphChange()
+
+    expect(document.querySelector('[data-latm-mount="task-header"]')).toBeNull()
+    expect(document.querySelector('[data-latm-mount="status-history"]')).toBeNull()
+    expect(pageEl.classList.contains('latm-hide-hierarchy')).toBe(false)
+    expect(pageEl.classList.contains('latm-hidden-native-title')).toBe(false)
+
+    // Same page names in the next graph start from fresh UI state.
+    await manager.sync()
+    expect(document.querySelector('[data-latm-mount="task-header"]')).not.toBeNull()
+    expect(document.querySelector('.latm-subtasks-list-shell')).not.toBeNull()
+    expect(
+      document.querySelector('.latm-status-history-header')?.getAttribute('aria-expanded')
+    ).toBe('false')
+
+    currentPage = { originalName: project.originalName, name: project.lowerName }
+    await manager.sync()
+    expect(showDoneBtn().classList.contains('latm-toggle-pill-active')).toBe(false)
+  })
+
   it('includes CSS rules hiding hierarchy on managed pages and references/editor on Tasks Hub', () => {
     expect(STYLES).toContain('.latm-hide-hierarchy .page-hierarchy')
     expect(STYLES).toContain('.latm-hide-hierarchy .latm-hidden-hierarchy-section')
