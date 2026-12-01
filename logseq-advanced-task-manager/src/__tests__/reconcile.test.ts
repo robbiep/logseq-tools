@@ -42,7 +42,9 @@ function makeTask(
 
 describe('reconcile model', () => {
   it('detects empty vs non-empty page block trees accurately', () => {
-    expect(isPageBlocksEmpty(null)).toBe(true)
+    // An unreadable tree is unknown, never empty (see isPageConfirmedEmpty for delete checks).
+    expect(isPageBlocksEmpty(null)).toBe(false)
+    expect(isPageBlocksEmpty(undefined)).toBe(false)
     expect(isPageBlocksEmpty([])).toBe(true)
     expect(isPageBlocksEmpty([{ content: '   ', children: [{ content: '' }] }])).toBe(true)
     expect(isPageBlocksEmpty([{ content: 'status:: Todo' }])).toBe(false)
