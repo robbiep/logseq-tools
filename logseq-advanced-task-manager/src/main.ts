@@ -2,6 +2,7 @@ import '@logseq/libs'
 import type { BlockEntity, SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin'
 import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
+import { isPageConfirmedEmpty } from './data/pageEmptiness'
 import { PageIndex } from './data/pageIndex'
 import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
 import { TaskManagerStore } from './data/store'
@@ -270,16 +271,18 @@ async function main(): Promise<void> {
       const targetName = formatEntityPageName(entity.entityType, entity.numericId, sanitized)
       if (targetName.toLowerCase() !== entity.lowerName) {
         const existingTarget = await logseq.Editor.getPage(targetName)
-        if (existingTarget) {
-          const blocks = await logseq.Editor.getPageBlocksTree(existingTarget.uuid)
-          const isEmptyStub =
-            !blocks ||
-            blocks.every((b) => !b.content?.trim() && (!b.children || b.children.length === 0))
-          if (isEmptyStub) {
-            await logseq.Editor.deletePage(
-              existingTarget.originalName || existingTarget.name || targetName
-            )
-          }
+        // Delete a colliding page only when it is confirmed to be an empty stub; a transient
+        // `null`/stale `[]` tree keeps it, and `renameEntity` then reports the collision.
+        if (
+          existingTarget &&
+          (await isPageConfirmedEmpty(
+            existingTarget.uuid,
+            existingTarget.name || existingTarget.originalName || targetName
+          ))
+        ) {
+          await logseq.Editor.deletePage(
+            existingTarget.originalName || existingTarget.name || targetName
+          )
         }
       }
     }
