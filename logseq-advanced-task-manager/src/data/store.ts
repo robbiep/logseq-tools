@@ -77,6 +77,8 @@ export class TaskManagerStore {
   public version = 0
   public hasHydratedGraph = false
   public lastHydratedGraphUrl: string | null = null
+  /** Display name of the graph last hydrated (for user-facing messages); null until hydrated. */
+  public lastHydratedGraphName: string | null = null
   public isInitialLoading = false
 
   private listeners = new Set<StoreListener>()
@@ -85,6 +87,18 @@ export class TaskManagerStore {
   private rawLocalSettings: Record<string, unknown> = {}
   private graphState: GraphState | null = null
   private graphStateLoadedFromPage = false
+  /**
+   * True once this graph's on-disk `[[Tasks]]` metadata is known: either a
+   * `latm-state` comment was read (`found`), or a hydration with graph pages
+   * confirmed it is absent (`no-page` / `empty-page` / `no-metadata`). Stays false
+   * while hydrating and after `error` / `unavailable` reads. Until then
+   * `updateGraphState()` only updates memory, so pre-hydration defaults can never
+   * clobber an existing metadata block. Reset on graph change.
+   */
+  private graphStateSettled = false
+  private epoch = 0
+  /** An in-memory graph-state change made before settling that still needs persisting. */
+  private pendingGraphStatePersist = false
   private lastDedupeKey = ''
   private lastDedupeAt = 0
   private graphPersistence = new GraphStatePersistence()
@@ -93,6 +107,36 @@ export class TaskManagerStore {
 
   public get hasLoadedGraphStateFromPage(): boolean {
     return this.graphStateLoadedFromPage
+  }
+
+  /**
+   * Monotonic counter bumped by `resetForGraphChange()`. Multi-step writes capture it up
+   * front and stop (see `EntityMutations`) once it moves on: after a graph switch every
+   * Logseq API call targets the NEW graph, so the rest of the old operation must not run.
+   */
+  public get graphEpoch(): number {
+    return this.epoch
+  }
+
+  /** Whether `[[Tasks]]` graph state has settled, i.e. writes to `[[Tasks]]` are allowed. */
+  public get hasSettledGraphState(): boolean {
+    return this.graphStateSettled
+  }
+
+  /**
+   * Marks on-disk graph state as settled. When metadata was found on disk it wins
+   * and any pre-settle in-memory change is dropped (the caller has already applied
+   * the disk state). When it was confirmed absent, a pending pre-settle change is
+   * flushed so the user's early edit is not lost.
+   */
+  private settleGraphState(foundOnDisk: boolean): void {
+    this.graphStateSettled = true
+    const shouldFlush = !foundOnDisk && this.pendingGraphStatePersist && this.graphState !== null
+    this.pendingGraphStatePersist = false
+    if (shouldFlush && this.graphState) {
+      this.graphStateLoadedFromPage = true
+      void this.graphPersistence.writeToTasksPage(this.graphState)
+    }
   }
 
   private deduplicateGraphStateIfNeeded(state: GraphState, duplicateCount: number): void {
@@ -156,11 +200,19 @@ export class TaskManagerStore {
       this.settings.defaultHubGroupBy
     )
     this.graphState = next
-    this.graphStateLoadedFromPage = true
     this.settings = buildMergedSettings(this.rawLocalSettings, next)
     this.rebuildLabels()
-    if (opts.persist !== false) {
-      void this.graphPersistence.writeToTasksPage(next)
+    if (!this.graphStateSettled) {
+      // On-disk state unknown (still hydrating, or the last read failed): keep the
+      // change in memory only; `settleGraphState()` decides whether it is flushed.
+      if (opts.persist !== false) {
+        this.pendingGraphStatePersist = true
+      }
+    } else {
+      this.graphStateLoadedFromPage = true
+      if (opts.persist !== false) {
+        void this.graphPersistence.writeToTasksPage(next)
+      }
     }
     if (opts.notify !== false) {
       this.notify()
@@ -177,6 +229,7 @@ export class TaskManagerStore {
     const nextJson = JSON.stringify(readRes.state)
     this.graphState = readRes.state
     this.graphStateLoadedFromPage = true
+    this.settleGraphState(true)
     this.settings = buildMergedSettings(this.rawLocalSettings, readRes.state)
     if (readRes.hasDuplicates) {
       this.deduplicateGraphStateIfNeeded(readRes.state, readRes.duplicateCount)
@@ -258,8 +311,12 @@ export class TaskManagerStore {
     this.entitiesByTicketIdAll.clear()
     this.hasHydratedGraph = false
     this.lastHydratedGraphUrl = null
+    this.lastHydratedGraphName = null
+    this.epoch++
     this.graphState = null
     this.graphStateLoadedFromPage = false
+    this.graphStateSettled = false
+    this.pendingGraphStatePersist = false
     this.lastDedupeKey = ''
     this.lastDedupeAt = 0
     this.graphPersistence.reset()
@@ -308,11 +365,13 @@ export class TaskManagerStore {
   private async performHydrateOnce(): Promise<HydrateResult> {
     const hasGraphApi = typeof logseq.App?.getCurrentGraph === 'function'
     let graphUrl: string | null = null
+    let graphName: string | null = null
 
     try {
       if (hasGraphApi) {
         const graph = await logseq.App.getCurrentGraph()
         graphUrl = graph?.url || graph?.path || graph?.name || null
+        graphName = graph?.name || null
       }
 
       const prevDateFormat = this.dateFormat
@@ -385,6 +444,19 @@ export class TaskManagerStore {
         this.settings = buildMergedSettings(this.rawLocalSettings, cleanGraphState)
       }
 
+      if (tasksGraphState.found && tasksGraphState.state) {
+        this.settleGraphState(true)
+      } else if (
+        pages.length > 0 &&
+        (tasksGraphState.status === 'no-page' ||
+          tasksGraphState.status === 'empty-page' ||
+          tasksGraphState.status === 'no-metadata')
+      ) {
+        // Confirmed absent with the graph's pages indexed. `error` / `unavailable`
+        // reads, or an empty page list while Logseq is still indexing, stay unsettled.
+        this.settleGraphState(false)
+      }
+
       const nextTasks = new Map<string, TaskRecord>()
       const nextProjects = new Map<string, ProjectRecord>()
 
@@ -419,6 +491,7 @@ export class TaskManagerStore {
       if (pages.length > 0) {
         this.hasHydratedGraph = true
         this.lastHydratedGraphUrl = graphUrl
+        this.lastHydratedGraphName = graphName
       }
 
       if (changed) {

@@ -69,18 +69,18 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       const fake = createFakeLogseq({
         pages: [
           {
-            name: 'Tasks/(T-1) Alpha',
+            name: 'Tasks/(T-1) Alpha', uuid: 'uuid-t-1',
             blocks: [
               'status:: Complete\npriority:: High\ncustom-note:: Keep me',
               'Body note mentioning Complete should remain untouched.',
             ],
           },
           {
-            name: 'Tasks/(T-2) Beta',
+            name: 'Tasks/(T-2) Beta', uuid: 'uuid-t-2',
             blocks: ['status:: Complete\nproject:: [[Projects/(P-1) Core]]'],
           },
-          { name: 'Tasks/(T-3) Gamma', blocks: ['status:: TODO'] },
-          { name: 'Projects/(P-1) Core', blocks: ['status:: Complete'] },
+          { name: 'Tasks/(T-3) Gamma', uuid: 'uuid-t-3', blocks: ['status:: TODO'] },
+          { name: 'Projects/(P-1) Core', uuid: 'uuid-p-1', blocks: ['status:: Complete'] },
           { name: 'journal-2026-11-27', blocks: ['status:: Complete\nComplete non-task note'] },
         ],
       })
@@ -132,9 +132,9 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       restoreLogseq = installFakeLogseq(
         createFakeLogseq({
           pages: [
-            { name: 'Tasks/(T-1) T', blocks: ['status:: In Progress'] },
-            { name: 'Tasks/(T-2) T2', blocks: ['status:: In Review'] },
-            { name: 'Projects/(P-1) P', blocks: ['status:: Active'] },
+            { name: 'Tasks/(T-1) T', uuid: 'uuid-t-1', blocks: ['status:: In Progress'] },
+            { name: 'Tasks/(T-2) T2', uuid: 'uuid-t-2', blocks: ['status:: In Review'] },
+            { name: 'Projects/(P-1) P', uuid: 'uuid-p-1', blocks: ['status:: Active'] },
           ],
         })
       )
@@ -187,11 +187,11 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       const fake = createFakeLogseq({
         pages: [
           {
-            name: 'Tasks/(T-1) FailOne',
+            name: 'Tasks/(T-1) FailOne', uuid: 'uuid-t-1',
             blocks: [{ uuid: 'blk-t-1', content: 'status:: Complete' }],
           },
           {
-            name: 'Tasks/(T-2) PassTwo',
+            name: 'Tasks/(T-2) PassTwo', uuid: 'uuid-t-2',
             blocks: [{ uuid: 'blk-t-2', content: 'status:: Complete' }],
           },
         ],

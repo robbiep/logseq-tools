@@ -190,6 +190,10 @@ export function createMockStore(
   }
   if (Object.keys(graphPatch).length > 0) {
     store.updateGraphState(graphPatch, { persist: false })
+    // Seeded graph state stands in for state loaded from `[[Tasks]]`. The real store only
+    // reports that after a hydrate/refresh read settles (see `hasSettledGraphState`), so with
+    // `io: 'logseq'` graph-state writes stay memory-only until such a read runs.
+    vi.spyOn(store, 'hasLoadedGraphStateFromPage', 'get').mockReturnValue(true)
   }
   // Notifying upserts also rebuild `allLabels`; nobody is subscribed yet, and `version` is
   // reset below.
