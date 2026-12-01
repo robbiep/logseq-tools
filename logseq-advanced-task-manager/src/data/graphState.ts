@@ -92,8 +92,15 @@ export class GraphStatePersistence {
   private lastWrittenComment: string | null = null
   private lastWriteAt = 0
   private writeQueue: Promise<void> = Promise.resolve()
+  /**
+   * Bumped on every `reset()` (graph switch). Each write captures the generation
+   * it was queued in and aborts before any further `[[Tasks]]` mutation once the
+   * generation moves on, so a write queued for graph A can never land on graph B.
+   */
+  private generation = 0
 
   public reset(): void {
+    this.generation++
     this.lastWrittenComment = null
     this.lastWriteAt = 0
   }
@@ -242,26 +249,37 @@ export class GraphStatePersistence {
 
   public writeToTasksPage(state: GraphState): Promise<void> {
     const serialized = serializeGraphStateComment(state)
+    const writeGen = this.generation
     this.lastWrittenComment = serialized
     this.lastWriteAt = Date.now()
 
     this.writeQueue = this.writeQueue
       .catch(() => undefined)
-      .then(() => this.performWrite(serialized))
+      .then(() => this.performWrite(serialized, writeGen))
     return this.writeQueue
   }
 
-  private async performWrite(serialized: string): Promise<void> {
+  /**
+   * Writes `serialized` to `[[Tasks]]`. Every `await` may span a graph switch, so
+   * the generation is re-checked before each mutating editor call; a stale write
+   * returns without touching the page or the self-write suppression fields
+   * (which belong to the new graph after `reset()`).
+   */
+  private async performWrite(serialized: string, writeGen: number): Promise<void> {
+    const isStale = (): boolean => writeGen !== this.generation
+    if (isStale()) return
     const editor = getEditorApi()
     if (!editor || typeof editor.getPage !== 'function') return
     try {
       let page = await editor.getPage('Tasks')
       if (!page) {
+        if (isStale()) return
         page = await editor.createPage('Tasks', {}, { redirect: false, createFirstBlock: false })
       }
-      if (!page) return
+      if (!page || isStale()) return
 
       const blocks = await editor.getPageBlocksTree(page.uuid)
+      if (isStale()) return
       const list = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
       const extracted = extractAllGraphStatesFromBlocks(list)
 
@@ -279,6 +297,7 @@ export class GraphStatePersistence {
 
         for (const uuid of extracted.commentBlockUuids) {
           if (uuid === canonicalUuid) continue
+          if (isStale()) return
           const target = this.findBlockByUuid(list, uuid)
           const remaining = removeGraphStateFromBlockContent(target?.content ?? '')
           const hasChildren = Array.isArray(target?.children) && target.children.length > 0
@@ -295,6 +314,8 @@ export class GraphStatePersistence {
         await editor.updateBlock(list[0].uuid, serialized)
         return
       }
+
+      if (isStale()) return
 
       await editor.appendBlockInPage(page.uuid, serialized)
     } catch (err) {

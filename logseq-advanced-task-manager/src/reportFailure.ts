@@ -1,3 +1,4 @@
+import { isGraphChangedError } from './data/graphChanged'
 import type { UiContext } from './ui/context'
 
 /** Logseq's RPC bridge can reject with strings or plain objects, not only `Error`s. */
@@ -8,16 +9,32 @@ function describeError(err: unknown): string {
 }
 
 /**
+ * Shows a failure as a toast. A `GraphChangedError` (the user switched graphs mid-edit) is
+ * expected, not a bug: its message already explains what happened, so it is shown as a
+ * warning without the `label` prefix.
+ */
+export function showFailureToast(
+  ctx: Pick<UiContext, 'showToast'>,
+  err: unknown,
+  label = 'Update failed'
+): void {
+  if (isGraphChangedError(err)) {
+    console.warn(`[logseq-advanced-task-manager] ${err.message}`)
+    ctx.showToast(err.message, 'warning')
+    return
+  }
+  console.error(`[logseq-advanced-task-manager] ${label}:`, err)
+  ctx.showToast(`${label}: ${describeError(err)}`, 'error')
+}
+
+/**
  * Terminal error handler for fire-and-forget work (UI callbacks, DB change hooks, timers):
- * logs a rejection and shows it as an error toast. Success is left to the caller.
+ * reports a rejection via `showFailureToast`. Success is left to the caller.
  */
 export function reportFailure(
   ctx: Pick<UiContext, 'showToast'>,
   work: Promise<unknown>,
   label = 'Update failed'
 ): void {
-  work.catch((err: unknown) => {
-    console.error(`[logseq-advanced-task-manager] ${label}:`, err)
-    ctx.showToast(`${label}: ${describeError(err)}`, 'error')
-  })
+  work.catch((err: unknown) => showFailureToast(ctx, err, label))
 }

@@ -23,6 +23,7 @@ import {
 import type { EntityRecord } from './model/types'
 import { reportFailure } from './reportFailure'
 import { STYLES } from './styles'
+import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
 import { closeActiveDatePicker } from './ui/datePicker'
 import { closeActiveIconPicker } from './ui/iconPicker'
@@ -103,6 +104,8 @@ async function main(): Promise<void> {
 
   const todoSync = new TodoSyncManager(store)
   const mutations = new EntityMutations(store, todoSync)
+  const bulkProgress = new BulkProgressDialog(hostDoc)
+  mutations.setBulkProgressListener(bulkProgress.handle)
 
   const rawPropsOverrides = new Set<string>()
 
@@ -570,6 +573,7 @@ async function main(): Promise<void> {
     rawPropsOverrides.clear()
     pageIndex.invalidate()
     store.resetForGraphChange()
+    pageViews.resetForGraphChange()
     void hydration.trigger('graph-changed')
   })
 
@@ -611,6 +615,8 @@ async function main(): Promise<void> {
     closeActiveProjectSortPopover()
     closeActiveModal()
     closeActiveSettingsDrawer()
+    mutations.setBulkProgressListener(null)
+    bulkProgress.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
   })
