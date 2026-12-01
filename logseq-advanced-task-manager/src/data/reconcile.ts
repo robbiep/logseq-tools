@@ -6,14 +6,11 @@ import {
   sanitizeTitleForPageName,
 } from '../model/naming'
 import { isPropertiesBlock } from '../model/properties'
-import {
-  type BlockLike,
-  classifyEditedLinkCollision,
-  isPageBlocksEmpty,
-} from '../model/reconcile'
+import { classifyEditedLinkCollision } from '../model/reconcile'
 import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { EntityMutations } from './mutations'
+import { isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
 
 export interface LiveTicketConflict {
@@ -162,7 +159,19 @@ export class TicketReconciler {
 
       // If duplicate has non-empty content blocks (other than pure properties), preserve them on canonical
       if (dupPage) {
-        const dupBlocks = (await logseq.Editor.getPageBlocksTree(dupPage.uuid)) ?? []
+        // The duplicate is deleted after this copy, so an unreadable (`null`) or unconfirmed
+        // empty tree must abort before anything is written instead of merging nothing.
+        const dupBlocks = await logseq.Editor.getPageBlocksTree(dupPage.uuid)
+        if (
+          !Array.isArray(dupBlocks) ||
+          (dupBlocks.length === 0 &&
+            !(await isPageConfirmedEmpty(dupPage.uuid, dupPage.name || actualDupName)))
+        ) {
+          throw new Error(
+            `Could not read the notes on "${actualDupName}"; nothing was renamed or deleted. ` +
+              'Try again in a moment.'
+          )
+        }
         const contentBlocks = dupBlocks.filter(
           (b, idx) => !(idx === 0 && isPropertiesBlock(b.content))
         )
@@ -232,17 +241,15 @@ export class TicketReconciler {
 
       await this.rewriteAllReferences(actualDupName, canonical.originalName, triggeringBlockUuid)
 
-      if (dupPage) {
-        const blocks = (await logseq.Editor.getPageBlocksTree(dupPage.uuid)) ?? []
-        if (isPageBlocksEmpty(blocks as BlockLike[])) {
-          await logseq.Editor.deletePage(actualDupName)
-          this.store.removeLocalEntity(actualDupName)
-          this.callbacks.showToast(
-            `Restored links to ${canonical.ticketId} "${canonical.title}"`,
-            'info'
-          )
-          return
-        }
+      // Only delete the duplicate when it is confirmed empty; an unreadable or stale tree keeps it.
+      if (dupPage && (await isPageConfirmedEmpty(dupPage.uuid, dupPage.name || actualDupName))) {
+        await logseq.Editor.deletePage(actualDupName)
+        this.store.removeLocalEntity(actualDupName)
+        this.callbacks.showToast(
+          `Restored links to ${canonical.ticketId} "${canonical.title}"`,
+          'info'
+        )
+        return
       }
 
       await this.store.refreshPages([actualDupName, canonical.originalName])
@@ -326,11 +333,15 @@ export class TicketReconciler {
         logseq.Editor.getPage(link.originalName),
       ])
 
-      let targetPageIsEmpty = true
-      if (targetPage) {
-        const targetBlocks = (await logseq.Editor.getPageBlocksTree(targetPage.uuid)) ?? []
-        targetPageIsEmpty = isPageBlocksEmpty(targetBlocks as BlockLike[])
-      }
+      // A missing target page has nothing to lose. An existing one counts as empty only when
+      // confirmed; otherwise it is classified as non-empty and surfaces as a conflict instead of
+      // an auto-rename that would delete it.
+      const targetPageIsEmpty = targetPage
+        ? await isPageConfirmedEmpty(
+            targetPage.uuid,
+            targetPage.name || targetPage.originalName || link.lowerName
+          )
+        : true
 
       const decision = classifyEditedLinkCollision({
         parsedLink: link,
