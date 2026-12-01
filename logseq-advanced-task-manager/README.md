@@ -33,7 +33,7 @@ A standalone **Logseq OG** plugin delivering a Linear/Notion-caliber **Tasks & P
   - **`[[Projects]]` Redirect:** Loading the `[[Projects]]` namespace page in the main view redirects to `[[Tasks]]` (Back returns to where you came from). `Projects/(P-N) ...` pages open as usual; no `alias::` property is added to your graph.
 - **Visible Failures:** If an edit can't be saved (Logseq rejects a write, a parent-task change would create a cycle, linked-`TODO` sync fails), an error toast shows the reason and the details are logged to the developer console. A bulk edit stops at the first failure, so earlier items stay changed.
 - **Native Logseq `TODO` Interoperability:**
-  - Right-click **Promote to Task** (or `/Promote to Task`) converts existing `TODO`/`DOING`/`WAITING` blocks—stripping markers, `[#A]`/`[#B]`/`[#C]` priority cookies, and `SCHEDULED:`/`DEADLINE:` lines, and optionally moving nested child blocks into the new Task page.
+  - Right-click **Promote to Task** (or `/Promote to Task`) converts existing `TODO`/`DOING`/`WAITING` blocks—stripping markers, `[#A]`/`[#B]`/`[#C]` priority cookies, and `SCHEDULED:`/`DEADLINE:` lines, and optionally moving nested child blocks (with their full sub-trees) into the new Task page. The original child blocks are only removed after the copy is confirmed; if it fails, the source block and its children are left unchanged and the dialog shows the error.
   - Loop-guarded **2-way marker sync** keeps `TODO [[Tasks/(T-N) ...]]` blocks synchronized with the Task page's `status::`.
 
 ## Installation & Development
@@ -102,4 +102,6 @@ Machine-local behavior preferences remain in Logseq's Plugin Settings (and the *
 - [ ] On the Projects pane (List, Table and Card Grid), check two projects (`Shift+Click` for a range) → the bulk bar appears; changing `Status`/`Priority`/`Labels` from it updates every selected project, and `Esc` or clicking empty space clears the selection.
 - [ ] Change a Task's status from its header, a Hub row, a linked `TODO`, and by hand-editing `status::` → each appears in the page's **Status Change History** (collapsed by default, above Linked References) and updates `status-changed::`; renaming a status in Settings does not add an entry.
 - [ ] Set the graph's date format to `dd-MM-yyyy`, reload, and pick 5 March as a Due date from a header, a Hub row, the bulk bar, and the New Task dialog → each page shows `due:: [[05-03-2026]]` and the UI shows `Mar 5`; sorting by `Due` is chronological. Repeat with `dd.MM.yyyy` and `yyyy_MM_dd`.
+- [ ] Promote a block whose children have grandchildren (3+ levels) with **Move child blocks** on → every nested level appears on the Task page and the journal line becomes the Task pill with no children left under it.
+- [ ] Rename a Task to the title of an existing page that has content (or type a link to `Tasks/(T-N) <Other title>` where that page has notes) → the existing page is never deleted; a rename collision error or a ticket-conflict dialog appears instead.
 - [ ] Reload plugin → zero duplicate DOM mounts or console errors.

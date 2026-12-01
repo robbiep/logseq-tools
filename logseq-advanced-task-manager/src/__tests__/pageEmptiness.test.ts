@@ -1,0 +1,261 @@
+import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
+import type { EntityMutations } from '../data/mutations'
+import { isPageConfirmedEmpty } from '../data/pageEmptiness'
+import { type LiveTicketConflict, TicketReconciler } from '../data/reconcile'
+import type { TaskManagerStore } from '../data/store'
+import {
+  createMockMutations,
+  createMockStore,
+  createTaskRecord,
+} from './helpers/factories'
+import { createFakeLogseq, type FakeLogseq, installFakeLogseq } from './helpers/logseqFake'
+
+const CANONICAL = 'Tasks/(T-1) Task 1'
+const STUB = 'Tasks/(T-1) Task 2'
+const JOURNAL = 'Nov 30th, 2026'
+
+function flattenContents(blocks: BlockEntity[]): string[] {
+  return blocks.flatMap((b) => [
+    b.content,
+    ...flattenContents((b.children ?? []).filter((c): c is BlockEntity => !Array.isArray(c))),
+  ])
+}
+
+/**
+ * Answers the two `isPageConfirmedEmpty` Datalog queries from the fake graph (the fake does not
+ * evaluate Datalog). `contents` overrides what the content query reports, simulating a block
+ * tree API that lags behind the DB. Every other query (e.g. reference lookups) returns `[]`.
+ */
+function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): void {
+  fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
+    const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
+    if (!literal) return []
+    const page = fake.inspect.page(JSON.parse(literal) as string)
+    if (!page) return []
+    if (query.includes('?uuid-str')) return [[page.uuid]]
+    if (query.includes('?content')) {
+      return (contents ?? flattenContents(fake.inspect.blocks(page.uuid))).map((c) => [c])
+    }
+    return []
+  })
+}
+
+describe('isPageConfirmedEmpty', () => {
+  let fake: FakeLogseq
+  let restore: () => void
+  let stubUuid: string
+
+  beforeEach(() => {
+    fake = createFakeLogseq({ pages: [{ name: STUB }] })
+    restore = installFakeLogseq(fake)
+    stubUuid = fake.inspect.page(STUB)!.uuid
+    answerEmptinessQueries(fake)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    restore()
+    vi.restoreAllMocks()
+  })
+
+  const check = () => isPageConfirmedEmpty(stubUuid, STUB.toLowerCase())
+
+  it('confirms a genuinely empty page via the block tree and Datalog', async () => {
+    await expect(check()).resolves.toBe(true)
+    expect(fake.DB.datascriptQuery).toHaveBeenCalledTimes(2)
+  })
+
+  it('confirms a page whose blocks are all blank', async () => {
+    fake.addPage({ name: 'Blank', blocks: [{ content: '  ', children: [''] }] })
+    const page = fake.inspect.page('Blank')!
+    await expect(isPageConfirmedEmpty(page.uuid, 'blank')).resolves.toBe(true)
+  })
+
+  it.each([
+    ['null', null],
+    ['undefined', undefined],
+  ])('never treats a %s block tree as empty', async (_label, value) => {
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(value as unknown as BlockEntity[])
+    await expect(check()).resolves.toBe(false)
+    expect(fake.DB.datascriptQuery).not.toHaveBeenCalled()
+  })
+
+  it('keeps the page when getPageBlocksTree throws', async () => {
+    fake.Editor.getPageBlocksTree.mockRejectedValueOnce(new Error('not indexed yet'))
+    await expect(check()).resolves.toBe(false)
+  })
+
+  it('keeps a page with nested non-blank content without querying Datalog', async () => {
+    fake.addPage({ name: 'Notes', blocks: [{ content: '', children: ['Keep me'] }] })
+    const page = fake.inspect.page('Notes')!
+    await expect(isPageConfirmedEmpty(page.uuid, 'notes')).resolves.toBe(false)
+    expect(fake.DB.datascriptQuery).not.toHaveBeenCalled()
+  })
+
+  it('keeps the page when the tree is [] but Datalog reports content', async () => {
+    answerEmptinessQueries(fake, ['', 'Real notes'])
+    await expect(check()).resolves.toBe(false)
+  })
+
+  it('keeps the page when the tree is [] but Datalog only reports whitespace', async () => {
+    answerEmptinessQueries(fake, ['', '  \n'])
+    await expect(check()).resolves.toBe(true)
+  })
+
+  it('keeps the page when the Datalog query throws', async () => {
+    fake.DB.datascriptQuery.mockRejectedValue(new Error('query unavailable'))
+    await expect(check()).resolves.toBe(false)
+  })
+
+  it('keeps the page when the Datalog query returns null', async () => {
+    fake.DB.datascriptQuery.mockResolvedValue(null)
+    await expect(check()).resolves.toBe(false)
+  })
+
+  it('keeps the page when the name resolves to a different page uuid', async () => {
+    await expect(isPageConfirmedEmpty('some-other-uuid', STUB.toLowerCase())).resolves.toBe(false)
+  })
+
+  it('keeps the page when its name is not in the DB', async () => {
+    await expect(isPageConfirmedEmpty(stubUuid, 'tasks/(t-9) missing')).resolves.toBe(false)
+  })
+
+  it('escapes the page name as an EDN string literal', async () => {
+    await isPageConfirmedEmpty(stubUuid, 'a "quoted" \\ name')
+    const query = fake.DB.datascriptQuery.mock.calls[0][0]
+    expect(query).toContain(':block/name "a \\"quoted\\" \\\\ name"')
+  })
+})
+
+describe('TicketReconciler delete guards', () => {
+  let fake: FakeLogseq
+  let restore: () => void
+  let store: TaskManagerStore
+  let mutations: EntityMutations
+  let reconciler: TicketReconciler
+  let onConflictDetected: Mock<(conflict: LiveTicketConflict) => void>
+  const canonical = createTaskRecord({ numericId: 1, title: 'Task 1', hasPropertiesBlock: true })
+
+  beforeEach(() => {
+    fake = createFakeLogseq({
+      pages: [
+        { name: CANONICAL, blocks: ['status:: Todo'] },
+        { name: STUB },
+        { name: JOURNAL, journal: true, blocks: [{ content: `Work on [[${STUB}]]`, uuid: 'ref' }] },
+      ],
+    })
+    restore = installFakeLogseq(fake)
+    answerEmptinessQueries(fake)
+    store = createMockStore({ tasks: [canonical] })
+    mutations = createMockMutations({}, { store })
+    onConflictDetected = vi.fn<(conflict: LiveTicketConflict) => void>()
+    reconciler = new TicketReconciler(store, mutations, {
+      showToast: vi.fn(),
+      onConflictDetected,
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    reconciler.destroy()
+    restore()
+    vi.restoreAllMocks()
+  })
+
+  const stubTree = (value: BlockEntity[] | null | Error) => {
+    const tree = fake.Editor.getPageBlocksTree
+    if (value instanceof Error) tree.mockRejectedValueOnce(value)
+    else tree.mockResolvedValueOnce(value as BlockEntity[])
+  }
+
+  describe('resolveByKeepingCanonical', () => {
+    const resolve = () => reconciler.resolveByKeepingCanonical(canonical, STUB, 'ref')
+
+    it('deletes a genuinely empty duplicate', async () => {
+      await resolve()
+      expect(fake.Editor.deletePage).toHaveBeenCalledWith(STUB)
+      expect(fake.inspect.page(STUB)).toBeNull()
+      expect(fake.inspect.block('ref')?.content).toBe(`Work on [[${CANONICAL}]]`)
+    })
+
+    it.each([
+      ['returns null', null],
+      ['throws', new Error('not indexed yet')],
+    ] as const)('keeps the duplicate when getPageBlocksTree %s', async (_label, value) => {
+      stubTree(value)
+      await resolve()
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(fake.inspect.page(STUB)).not.toBeNull()
+    })
+
+    it('keeps the duplicate when the tree is [] but Datalog reports content', async () => {
+      answerEmptinessQueries(fake, ['Notes the tree API missed'])
+      await resolve()
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(fake.inspect.page(STUB)).not.toBeNull()
+    })
+  })
+
+  describe('reconcileCommittedBlock (via handleChangedBlocks)', () => {
+    const editRefBlock = () =>
+      reconciler.handleChangedBlocks([fake.inspect.block('ref')!], null)
+
+    it('auto-renames over a genuinely empty stub', async () => {
+      await editRefBlock()
+      expect(fake.Editor.deletePage).toHaveBeenCalledWith(STUB)
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANONICAL, 'Task 2')
+      expect(onConflictDetected).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['returns null', null],
+      ['throws', new Error('not indexed yet')],
+    ] as const)(
+      'raises a conflict instead of deleting when getPageBlocksTree %s',
+      async (_label, value) => {
+        stubTree(value)
+        await editRefBlock()
+        expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+        expect(onConflictDetected).toHaveBeenCalledWith(
+          expect.objectContaining({ ticketId: 'T-1', reason: 'non-empty-duplicate' })
+        )
+      }
+    )
+
+    it('raises a conflict when the tree is [] but Datalog reports content', async () => {
+      answerEmptinessQueries(fake, ['Notes the tree API missed'])
+      await editRefBlock()
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(onConflictDetected).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: 'non-empty-duplicate' })
+      )
+    })
+  })
+
+  describe('resolveByRenamingCanonical', () => {
+    const resolve = () => reconciler.resolveByRenamingCanonical(canonical, STUB, 'Task 2', 'ref')
+
+    it('renames over a genuinely empty duplicate', async () => {
+      await resolve()
+      expect(fake.Editor.deletePage).toHaveBeenCalledWith(STUB)
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANONICAL, 'Task 2')
+    })
+
+    it.each([
+      ['returns null', null],
+      ['returns [] while Datalog reports content', []],
+    ] as const)(
+      'aborts without deleting when getPageBlocksTree %s',
+      async (label, value) => {
+        if (label.includes('Datalog')) answerEmptinessQueries(fake, ['Unmerged notes'])
+        stubTree(value as BlockEntity[] | null)
+        await expect(resolve()).rejects.toThrow(/nothing was renamed or deleted/)
+        expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+        expect(fake.inspect.block('ref')?.content).toBe(`Work on [[${STUB}]]`)
+      }
+    )
+  })
+})

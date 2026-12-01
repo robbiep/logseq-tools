@@ -23,8 +23,15 @@ export type CollisionDecision =
       reason: 'same-block-both' | 'non-empty-duplicate' | 'empty-title'
     }
 
+/**
+ * True when a page block tree holds no non-whitespace content at any depth (`[]` counts as empty).
+ * `null`/`undefined` means the tree could not be read (e.g. Logseq still indexing) and is NOT
+ * empty. Never delete a page on this alone: a stale `[]` also reads as empty, so destructive
+ * callers must use `isPageConfirmedEmpty` (`src/data/pageEmptiness.ts`).
+ */
 export function isPageBlocksEmpty(blocks: BlockLike[] | null | undefined): boolean {
-  if (!blocks || blocks.length === 0) return true
+  if (!Array.isArray(blocks)) return false
+  if (blocks.length === 0) return true
   for (const blk of blocks) {
     if (typeof blk?.content === 'string' && blk.content.trim().length > 0) {
       return false
