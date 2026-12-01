@@ -46,3 +46,30 @@ This repository is a multi-project monorepo containing independent sub-projects 
 
 - Diagnose and fix root causes rather than papering over symptoms or swallowing errors.
 - Surface blockers, trade-offs, and assumptions clearly instead of guessing silently.
+
+## 8. Task and Session Naming
+
+When a task includes a `TASK_ID`, that identifier MUST be preserved in all generated session and worktree names.
+
+Naming conventions:
+
+- **Conversation title:** `<TASK_ID> - <short task description>`
+- **Worktree / Git branch:** `<TASK_ID>-<short-kebab-case-description>`
+
+Rules:
+- Never omit, abbreviate, or reinterpret the TASK_ID.
+- Always put the TASK_ID at the beginning of the name.
+- Do not use a semantic summary as a replacement for the identifier.
+- Preserve the exact identifier, including periods and other punctuation, in conversation titles.
+- For branch/worktree names, preserve the identifier using Git-compatible characters. Replace periods with hyphens if necessary.
+- If the TASK_ID is missing, use the existing naming convention.
+
+Examples:
+
+Input:
+TASK_ID: S1.2
+Change the date datatype to datetime
+
+Expected:
+- Conversation: `S1.2 - Change date datatype to datetime`
+- Worktree/branch: `S1-2-change-date-datatype-to-datetime`
