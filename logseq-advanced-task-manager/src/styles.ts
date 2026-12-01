@@ -1556,6 +1556,25 @@ export const STYLES = `
   font-variant-numeric: tabular-nums;
 }
 
+/* Only rendered by \`npm run build:qa\` builds (see src/buildInfo.ts). */
+.latm-qa-build-badge {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px dashed rgba(217, 119, 6, 0.6);
+  background: rgba(245, 158, 11, 0.14);
+  color: #d97706;
+  font-family: var(--ls-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
 .latm-toolbar {
   display: flex;
   align-items: center;

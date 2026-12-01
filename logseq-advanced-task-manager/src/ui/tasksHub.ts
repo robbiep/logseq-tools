@@ -1,3 +1,4 @@
+import { createQaBuildBadge, QA_BUILD_INFO } from '../buildInfo'
 import { formatShortDateDisplay, isDateOverdue } from '../model/dates'
 import { DEFAULT_VIEW_SORT, presetViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
 import { getProjectProgress } from '../model/hierarchy'
@@ -859,7 +860,10 @@ export function renderTasksHub(
   })
 
   actions.append(paneActions, settingsBtn, createBtn)
-  topbar.append(segmented, actions)
+  topbar.appendChild(segmented)
+  const qaBadge = createQaBuildBadge(doc, QA_BUILD_INFO)
+  if (qaBadge) topbar.appendChild(qaBadge)
+  topbar.appendChild(actions)
   shell.appendChild(topbar)
 
   // ---------------------------------------------------------------------------
