@@ -1,6 +1,8 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { BlockEntity, BlockUUIDTuple } from '@logseq/libs/dist/LSPlugin'
+import { afterEach, describe, expect, it, type Mock, vi } from 'vitest'
+import { isGraphChangedError } from '../data/graphChanged'
 import { EntityMutations } from '../data/mutations'
-import { TicketReconciler } from '../data/reconcile'
+import { TicketReconciler, type TicketReconcilerCallbacks } from '../data/reconcile'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { extractEntityLinksFromText, parseEntityPageName } from '../model/naming'
@@ -11,8 +13,13 @@ import {
   isPageBlocksEmpty,
 } from '../model/reconcile'
 import type { TaskRecord } from '../model/types'
-import { createMockMutations, createMockStore } from './helpers/factories'
-import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
+import { createMockMutations, createMockStore, createTaskRecord } from './helpers/factories'
+import {
+  createFakeLogseq,
+  type FakeLogseq,
+  type FakePageSeed,
+  installFakeLogseq,
+} from './helpers/logseqFake'
 
 function makeTask(
   numericId: number,
@@ -193,6 +200,9 @@ describe('reconcile model', () => {
       await reconciler.resolveByKeepingCanonical(canonical, 'Tasks/(T-1) Task 2')
 
       expect(fake.inspect.contents('Notes')).toEqual(['See [[Tasks/(T-1) Task 1]]'])
+      const [query, ...inputs] = fake.DB.datascriptQuery.mock.calls[0] ?? []
+      expect(inputs).toEqual([])
+      expect(query).toContain('[?p :block/name "tasks/(t-1) task 2"]')
     } finally {
       restore()
     }
@@ -258,6 +268,359 @@ describe('reconcile model', () => {
       await mutations.renamePagePreservingRoute('Tasks/(T-1) Task 1', 'Tasks/(T-1) Task 2')
 
       expect(replaceState).toHaveBeenCalledWith('home')
+    })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// TicketReconciler behavior (createFakeLogseq + real store / spied mutations)
+// ---------------------------------------------------------------------------
+
+const CANON = 'Tasks/(T-1) Task 1'
+const DUP = 'Tasks/(T-1) Task 2'
+
+/** Depth-first block UUIDs of a page's block tree. */
+function treeUuids(blocks: Array<BlockEntity | BlockUUIDTuple> | undefined): string[] {
+  return (blocks ?? []).flatMap((b) => {
+    if (Array.isArray(b)) throw new Error('expected a fully expanded block tree')
+    return [b.uuid, ...treeUuids(b.children)]
+  })
+}
+
+/**
+ * Routes the fake's Datalog queries: `refs` answers the `:block/refs` reference lookup, and every
+ * page in `confirmEmpty` resolves through `isPageConfirmedEmpty`'s uuid/content cross-check as an
+ * existing page without content.
+ */
+function routeDatalog(
+  fake: FakeLogseq,
+  opts: { refs?: Array<[string, string]>; confirmEmpty?: string[] } = {}
+): void {
+  fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
+    if (query.includes(':block/refs')) return opts.refs ?? []
+    for (const name of opts.confirmEmpty ?? []) {
+      if (!query.includes(JSON.stringify(name.toLowerCase()))) continue
+      if (query.includes('?uuid-str')) return [[fake.inspect.page(name)!.uuid]]
+      return []
+    }
+    return []
+  })
+}
+
+describe('TicketReconciler', () => {
+  let fake: FakeLogseq
+  let restore: () => void
+  let store: TaskManagerStore
+  let mutations: EntityMutations
+  let reconciler: TicketReconciler
+  let callbacks: {
+    showToast: Mock<TicketReconcilerCallbacks['showToast']>
+    onConflictDetected: Mock<NonNullable<TicketReconcilerCallbacks['onConflictDetected']>>
+    onRenameCompleted: Mock<NonNullable<TicketReconcilerCallbacks['onRenameCompleted']>>
+  }
+  const canonical = createTaskRecord({ numericId: 1, title: 'Task 1' })
+
+  function setup(pages: FakePageSeed[]): void {
+    fake = createFakeLogseq({ pages })
+    restore = installFakeLogseq(fake)
+    store = createMockStore({ tasks: [canonical] })
+    mutations = createMockMutations({}, { store })
+    callbacks = { showToast: vi.fn(), onConflictDetected: vi.fn(), onRenameCompleted: vi.fn() }
+    reconciler = new TicketReconciler(store, mutations, callbacks)
+  }
+
+  afterEach(() => {
+    reconciler?.destroy()
+    restore?.()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const CANON_PAGE: FakePageSeed = {
+    name: CANON,
+    blocks: [
+      { content: 'status:: In Progress', uuid: 'canon-props' },
+      { content: 'Existing note', uuid: 'e1' },
+    ],
+  }
+  const DUP_PAGE: FakePageSeed = {
+    name: DUP,
+    blocks: [
+      { content: 'status:: Todo', uuid: 'dup-props' },
+      { content: 'Note A', uuid: 'n1', children: [{ content: 'Sub A', uuid: 'n1a' }] },
+      { content: '  ', uuid: 'blank' },
+      { content: 'Note B', uuid: 'n2' },
+    ],
+  }
+  const REF_PAGE: FakePageSeed = {
+    name: 'Refs',
+    blocks: [{ content: 'see ((n1a))', uuid: 'ref-block' }],
+  }
+
+  describe('resolveByRenamingCanonical', () => {
+    it('moves non-property notes and their children to canonical with UUIDs intact', async () => {
+      setup([CANON_PAGE, DUP_PAGE, REF_PAGE])
+
+      await reconciler.resolveByRenamingCanonical(canonical, DUP, 'Task 2')
+
+      // Block 1 properties and the blank placeholder bullet stay behind.
+      expect(treeUuids(fake.inspect.blocks(CANON))).toEqual(['canon-props', 'e1', 'n1', 'n1a', 'n2'])
+      expect(fake.inspect.block('n1a')?.page.id).toBe(fake.inspect.page(CANON)?.id)
+      expect(fake.inspect.contents('Refs')).toEqual(['see ((n1a))'])
+      expect(fake.Editor.insertBatchBlock).not.toHaveBeenCalled()
+      expect(fake.inspect.page(DUP)).toBeNull()
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+    })
+
+    it('moves notes onto a canonical page that has no blocks', async () => {
+      setup([{ name: CANON, blocks: [] }, DUP_PAGE])
+
+      await reconciler.resolveByRenamingCanonical(canonical, DUP, 'Task 2')
+
+      expect(treeUuids(fake.inspect.blocks(CANON))).toEqual(['n1', 'n1a', 'n2'])
+      expect(fake.inspect.page(DUP)).toBeNull()
+    })
+
+    it('deletes a duplicate holding only properties without moving anything', async () => {
+      setup([CANON_PAGE, { name: DUP, blocks: ['status:: Todo', ''] }])
+
+      await reconciler.resolveByRenamingCanonical(canonical, DUP, 'Task 2')
+
+      expect(fake.Editor.moveBlock).not.toHaveBeenCalled()
+      expect(treeUuids(fake.inspect.blocks(CANON))).toEqual(['canon-props', 'e1'])
+      expect(fake.inspect.page(DUP)).toBeNull()
+    })
+
+    const expectNothingDeletedOrRenamed = () => {
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(fake.inspect.page(DUP)).not.toBeNull()
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+    }
+
+    it('aborts without deleting the duplicate when its blocks are unreadable', async () => {
+      setup([CANON_PAGE, DUP_PAGE])
+      fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as unknown as BlockEntity[])
+
+      await expect(reconciler.resolveByRenamingCanonical(canonical, DUP, 'Task 2')).rejects.toThrow(
+        /Could not read the notes/
+      )
+      expectNothingDeletedOrRenamed()
+      expect(fake.Editor.moveBlock).not.toHaveBeenCalled()
+    })
+
+    it('aborts without deleting the duplicate when moveBlock throws', async () => {
+      setup([CANON_PAGE, DUP_PAGE])
+      const move = fake.Editor.moveBlock.getMockImplementation()!
+      fake.Editor.moveBlock
+        .mockImplementationOnce(move)
+        .mockRejectedValueOnce(new Error('outliner busy'))
+
+      await expect(reconciler.resolveByRenamingCanonical(canonical, DUP, 'Task 2')).rejects.toThrow(
+        /Could not move the notes.*outliner busy.*nothing was renamed or deleted/
+      )
+      expectNothingDeletedOrRenamed()
+      // The note moved before the failure is on canonical; the rest stays on the duplicate.
+      expect(treeUuids(fake.inspect.blocks(CANON))).toEqual(['canon-props', 'e1', 'n1', 'n1a'])
+      expect(treeUuids(fake.inspect.blocks(DUP))).toEqual(['dup-props', 'blank', 'n2'])
+    })
+
+    it('aborts without deleting the duplicate when the moves cannot be confirmed', async () => {
+      setup([CANON_PAGE, DUP_PAGE])
+      fake.Editor.moveBlock.mockResolvedValue(undefined)
+
+      await expect(reconciler.resolveByRenamingCanonical(canonical, DUP, 'Task 2')).rejects.toThrow(
+        /could not be confirmed/
+      )
+      expectNothingDeletedOrRenamed()
+    })
+
+    it('stops before deleting the duplicate when the graph changes mid-merge', async () => {
+      setup([CANON_PAGE, DUP_PAGE])
+      const move = fake.Editor.moveBlock.getMockImplementation()!
+      fake.Editor.moveBlock.mockImplementationOnce(async (...args) => {
+        await move(...args)
+        store.resetForGraphChange()
+      })
+
+      const err = await reconciler
+        .resolveByRenamingCanonical(canonical, DUP, 'Task 2')
+        .catch((e: unknown) => e)
+
+      expect(isGraphChangedError(err)).toBe(true)
+      expect(fake.Editor.moveBlock).toHaveBeenCalledTimes(1)
+      expectNothingDeletedOrRenamed()
+    })
+  })
+
+  describe('resolveByKeepingCanonical', () => {
+    it('rewrites references to canonical and deletes a confirmed-empty duplicate', async () => {
+      setup([
+        CANON_PAGE,
+        { name: DUP, blocks: [''] },
+        { name: 'Notes', blocks: [{ content: `See [[${DUP}]]`, uuid: 'ref-1' }] },
+      ])
+      routeDatalog(fake, { refs: [['ref-1', `See [[${DUP}]]`]], confirmEmpty: [DUP] })
+
+      await reconciler.resolveByKeepingCanonical(canonical, DUP)
+
+      expect(fake.inspect.contents('Notes')).toEqual([`See [[${CANON}]]`])
+      expect(fake.inspect.page(DUP)).toBeNull()
+      expect(callbacks.showToast).toHaveBeenCalledWith(expect.stringMatching(/Restored links/), 'info')
+    })
+
+    it('keeps a duplicate whose emptiness is not confirmed', async () => {
+      setup([CANON_PAGE, { name: DUP, blocks: [''] }])
+      // No Datalog confirmation: an apparently blank tree may be stale.
+
+      await reconciler.resolveByKeepingCanonical(canonical, DUP)
+
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(fake.inspect.page(DUP)).not.toBeNull()
+    })
+
+    it('keeps a non-empty duplicate and refreshes both pages', async () => {
+      setup([CANON_PAGE, DUP_PAGE])
+      routeDatalog(fake, { confirmEmpty: [DUP] })
+
+      await reconciler.resolveByKeepingCanonical(canonical, DUP)
+
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(treeUuids(fake.inspect.blocks(DUP))).toContain('n1')
+      expect(store.refreshPages).toHaveBeenCalledWith([DUP, CANON])
+      expect(callbacks.showToast).toHaveBeenCalledWith(
+        expect.stringMatching(/kept non-empty duplicate/),
+        'info'
+      )
+    })
+  })
+
+  describe('resolveByReassigningNewId', () => {
+    it('allocates a new ID, renames the duplicate, repairs references, and refreshes', async () => {
+      setup([CANON_PAGE, DUP_PAGE])
+      const dupRecord = createTaskRecord({ numericId: 1, title: 'Task 2', hasPropertiesBlock: false })
+      store.upsertLocalEntity(dupRecord, false)
+
+      const res = await reconciler.resolveByReassigningNewId(DUP, 'task', 'Task 2')
+
+      const newName = 'Tasks/(T-2) Task 2'
+      expect(res).toEqual({ newPageName: newName, ticketId: 'T-2' })
+      expect(mutations.allocateUniquePageName).toHaveBeenCalledWith('task', 'Task 2')
+      expect(mutations.renamePagePreservingRoute).toHaveBeenCalledWith(DUP, newName)
+      expect(mutations.repairReferencesAfterRename).toHaveBeenCalledWith('task', DUP, newName)
+      expect(store.getEntitiesByTicketId('T-1').map((e) => e.originalName)).toEqual([CANON])
+      expect(store.refreshPages).toHaveBeenCalledWith([newName])
+      expect(callbacks.showToast).toHaveBeenCalledWith(
+        'Reassigned duplicate to T-2 "Task 2"',
+        'success'
+      )
+    })
+  })
+
+  describe('handleChangedBlocks', () => {
+    const journalWith = (content: string): FakePageSeed => ({
+      name: 'Dec 2nd, 2026',
+      journal: true,
+      blocks: [{ content, uuid: 'b1' }],
+    })
+    const changed = () => [fake.inspect.block('b1')!]
+
+    it('auto-renames canonical when a link is edited onto a missing stub', async () => {
+      setup([CANON_PAGE, journalWith(`Work on [[${DUP}]]`)])
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+      // The mock rename resolves to the new page name, which the edited link already uses.
+      expect(fake.inspect.block('b1')?.content).toBe(`Work on [[${DUP}]]`)
+      expect(callbacks.onRenameCompleted).toHaveBeenCalledWith(canonical.lowerName, DUP)
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+    })
+
+    it('reports a conflict when the linked duplicate page has notes', async () => {
+      setup([CANON_PAGE, DUP_PAGE, journalWith(`See [[${DUP}]]`)])
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(callbacks.onConflictDetected).toHaveBeenCalledWith({
+        ticketId: 'T-1',
+        canonical,
+        duplicate: parseEntityPageName(DUP),
+        reason: 'non-empty-duplicate',
+        triggeringBlockUuid: 'b1',
+      })
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+    })
+
+    it('repairs references after an external rename of the canonical page', async () => {
+      // The canonical record is cached but its page is gone (renamed outside the plugin).
+      setup([DUP_PAGE, journalWith(`See [[${DUP}]]`)])
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(mutations.repairReferencesAfterRename).toHaveBeenCalledWith('task', CANON, DUP)
+      expect(store.getEntityByPageName(DUP)?.ticketId).toBe('T-1')
+      expect(store.getEntityByPageName(CANON)).toBeNull()
+      expect(callbacks.onRenameCompleted).toHaveBeenCalledWith(canonical.lowerName, DUP)
+    })
+
+    it('ignores suppressed blocks until the suppression TTL expires', async () => {
+      vi.useFakeTimers()
+      setup([CANON_PAGE, DUP_PAGE, journalWith(`See [[${DUP}]]`)])
+      reconciler.suppressBlock('b1', 1000)
+
+      await reconciler.handleChangedBlocks(changed(), null)
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1001)
+      await reconciler.handleChangedBlocks(changed(), null)
+      expect(callbacks.onConflictDetected).toHaveBeenCalledTimes(1)
+    })
+
+    it('defers while checkEditing() reports the block and reconciles once editing ends', async () => {
+      setup([CANON_PAGE, journalWith(`Work on [[${DUP}]]`)])
+      fake.state.editingBlockUuid = 'b1'
+
+      await reconciler.handleChangedBlocks(changed(), null)
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+
+      fake.state.editingBlockUuid = null
+      await reconciler.flushDeferred(null)
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+    })
+
+    it('defers while a host textarea edits the block and flushes on scheduleFlushDeferred', async () => {
+      vi.useFakeTimers()
+      setup([CANON_PAGE, journalWith(`Work on [[${DUP}]]`)])
+      const blockEl = document.createElement('div')
+      blockEl.setAttribute('blockid', 'b1')
+      blockEl.innerHTML = '<div class="editor-wrapper"><textarea></textarea></div>'
+      document.body.appendChild(blockEl)
+      blockEl.querySelector('textarea')!.focus()
+      try {
+        await reconciler.handleChangedBlocks(changed(), document)
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+
+        // Still editing when the safety re-check fires: stays deferred.
+        await vi.advanceTimersByTimeAsync(700)
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+
+        blockEl.remove() // focusout: editing ended
+        reconciler.scheduleFlushDeferred(document, 220)
+        await vi.advanceTimersByTimeAsync(220)
+        expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+      } finally {
+        blockEl.remove()
+      }
+    })
+
+    it('does not defer when a different block is being edited', async () => {
+      setup([CANON_PAGE, journalWith(`Work on [[${DUP}]]`)])
+      fake.state.editingBlockUuid = 'other-block'
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
     })
   })
 })

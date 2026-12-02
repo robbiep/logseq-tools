@@ -1,4 +1,4 @@
-import type { BlockEntity, IBatchBlock } from '@logseq/libs/dist/LSPlugin'
+import type { BlockEntity, BlockUUIDTuple } from '@logseq/libs/dist/LSPlugin'
 import {
   extractEntityLinksFromText,
   formatRenameNotification,
@@ -9,7 +9,8 @@ import { isPropertiesBlock } from '../model/properties'
 import { classifyEditedLinkCollision } from '../model/reconcile'
 import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
 import { reportFailure } from '../reportFailure'
-import { GraphChangedError } from './graphChanged'
+import { moveBlocksToPageEnd } from './blockMove'
+import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import type { EntityMutations } from './mutations'
 import { isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
@@ -29,19 +30,14 @@ export interface TicketReconcilerCallbacks {
   onRenameCompleted?: (oldLowerName: string, newPageName: string) => void
 }
 
-function toBatchBlocks(blocks: BlockEntity[]): IBatchBlock[] {
-  const out: IBatchBlock[] = []
-  for (const blk of blocks) {
-    const content = typeof blk.content === 'string' ? blk.content : ''
-    const rawChildren = Array.isArray(blk.children) ? (blk.children as BlockEntity[]) : []
-    const children = toBatchBlocks(rawChildren)
-    if (!content.trim() && children.length === 0) continue
-    out.push({
-      content,
-      children: children.length > 0 ? children : undefined,
-    })
-  }
-  return out
+/**
+ * True when a block and all of its descendants have blank content. An unexpanded
+ * `['uuid', ...]` child is unknown, so it counts as content (the block is kept and moved).
+ */
+function isBlankSubtree(block: BlockEntity | BlockUUIDTuple): boolean {
+  if (Array.isArray(block)) return false
+  if (typeof block.content === 'string' && block.content.trim()) return false
+  return (block.children ?? []).every(isBlankSubtree)
 }
 
 export class TicketReconciler {
@@ -155,13 +151,18 @@ export class TicketReconciler {
     const ticketId = canonical.ticketId
     if (this.reconcilingTickets.has(ticketId)) return
     this.reconcilingTickets.add(ticketId)
+    const epoch = this.store.graphEpoch
+    const assertGraph = () => {
+      if (this.store.graphEpoch !== epoch) throw new GraphChangedError()
+    }
     try {
       const dupPage = await logseq.Editor.getPage(duplicatePageName)
+      assertGraph()
       const actualDupName = dupPage?.originalName || dupPage?.name || duplicatePageName
 
       // If duplicate has non-empty content blocks (other than pure properties), preserve them on canonical
       if (dupPage) {
-        // The duplicate is deleted after this copy, so an unreadable (`null`) or unconfirmed
+        // The duplicate is deleted after this move, so an unreadable (`null`) or unconfirmed
         // empty tree must abort before anything is written instead of merging nothing.
         const dupBlocks = await logseq.Editor.getPageBlocksTree(dupPage.uuid)
         if (
@@ -174,34 +175,32 @@ export class TicketReconciler {
               'Try again in a moment.'
           )
         }
-        const contentBlocks = dupBlocks.filter(
-          (b, idx) => !(idx === 0 && isPropertiesBlock(b.content))
-        )
-        const batch = toBatchBlocks(contentBlocks)
-        if (batch.length > 0) {
+        // Block 1 properties stay behind (canonical keeps its own), and so do top-level blocks
+        // whose whole subtree is blank (Logseq's placeholder bullets), so no stray empty
+        // bullets land on canonical. Everything else moves with its subtree and UUIDs intact.
+        const contentBlockUuids = dupBlocks
+          .filter((b, idx) => !(idx === 0 && isPropertiesBlock(b.content)))
+          .filter((b) => !isBlankSubtree(b))
+          .map((b) => b.uuid)
+        if (contentBlockUuids.length > 0) {
           const canonPage = await logseq.Editor.getPage(canonical.originalName)
+          assertGraph()
           const targetId = canonPage?.uuid ?? canonical.originalName
-          const canonBlocks = (await logseq.Editor.getPageBlocksTree(targetId)) ?? []
-          const lastBlock = canonBlocks[canonBlocks.length - 1]
-          if (lastBlock?.uuid) {
-            await logseq.Editor.insertBatchBlock(lastBlock.uuid, batch, { sibling: true })
-          } else {
-            const first = batch[0]
-            const inserted = await logseq.Editor.appendBlockInPage(targetId, first.content)
-            if (inserted?.uuid && first.children && first.children.length > 0) {
-              await logseq.Editor.insertBatchBlock(inserted.uuid, first.children, {
-                sibling: false,
-              })
-            }
-            if (inserted?.uuid && batch.length > 1) {
-              await logseq.Editor.insertBatchBlock(inserted.uuid, batch.slice(1), {
-                sibling: true,
-              })
-            }
+          try {
+            await moveBlocksToPageEnd(targetId, contentBlockUuids, { assertCurrent: assertGraph })
+          } catch (err) {
+            if (isGraphChangedError(err)) throw err
+            throw new Error(
+              `Could not move the notes from "${actualDupName}" to "${canonical.originalName}" ` +
+                `(${err instanceof Error ? err.message : String(err)}); nothing was renamed or ` +
+                'deleted.'
+            )
           }
         }
       }
 
+      // Only reached once every note is confirmed on canonical: this deletes the duplicate.
+      assertGraph()
       await this.renameCanonicalOverStub(canonical, actualDupName, nextRawTitle, triggeringBlockUuid)
     } finally {
       this.reconcilingTickets.delete(ticketId)
@@ -482,17 +481,18 @@ export class TicketReconciler {
     const candidateBlocks = new Map<string, string>()
 
     try {
+      // Embed the page name as an EDN string literal (JSON escapes are valid EDN): Logseq OG
+      // runs string `:in` inputs through `cljs.reader/read-string`, so `tasks/(t-1) ...` is
+      // read as a symbol and the query throws "Invalid symbol: tasks/.".
       const rows = (await logseq.DB.datascriptQuery(
         `
         [:find ?uuid ?content
-         :in $ ?target-page
          :where
-         [?p :block/name ?target-page]
+         [?p :block/name ${JSON.stringify(targetLower)}]
          [?b :block/refs ?p]
          [?b :block/uuid ?uuid]
          [?b :block/content ?content]]
-      `,
-        targetLower
+      `
       )) as Array<[unknown, string]> | null
 
       for (const row of rows ?? []) {
