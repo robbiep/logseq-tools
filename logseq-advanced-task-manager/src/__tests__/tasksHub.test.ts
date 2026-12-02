@@ -299,6 +299,47 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ).toEqual(['Idea in backlog'])
   })
 
+  it('stores project filters as immutable ticket IDs and keeps chips/results correct after a rename', () => {
+    renderTasksHub(container, ctx, state)
+    const filterBtn = container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement
+    filterBtn.click()
+    const filterPop = document.querySelector('[data-latm-mount="hub-popover"]')!
+    const p1Row = Array.from(filterPop.querySelectorAll('.latm-hub-pop-check-row')).find((row) =>
+      row.textContent?.includes('Linear Redesign')
+    )!
+    const p1Chk = p1Row.querySelector('input[type="checkbox"]') as HTMLInputElement
+    p1Chk.click()
+    expect(state.filter.projects).toEqual(['P-1'])
+    closeActiveHubPopover()
+
+    // Rename P-1; tasks keep their old `project::` page-name reference.
+    ctx.store.renameLocalEntity('Projects/(P-1) Linear Redesign', 'Projects/(P-1) FY27 Redesign')
+    renderTasksHub(container, ctx, state)
+
+    const chipLabels = Array.from(container.querySelectorAll('.latm-filter-chip')).map(
+      (el) => el.textContent
+    )
+    expect(chipLabels).toContain('Project: P-1 FY27 Redesign')
+    const titles = Array.from(container.querySelectorAll('.latm-task-row-title')).map(
+      (el) => el.textContent
+    )
+    expect(titles).toEqual(expect.arrayContaining(['Build top segmented bar', 'Todo active task']))
+    expect(titles).not.toContain('Idea in backlog')
+
+    // A legacy page-name entry shows as checked and is replaced by the ticket ID on toggle.
+    state.filter.projects = ['projects/(p-1) linear redesign']
+    renderTasksHub(container, ctx, state)
+    ;(container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+    const pop2 = document.querySelector('[data-latm-mount="hub-popover"]')!
+    const renamedRow = Array.from(pop2.querySelectorAll('.latm-hub-pop-check-row')).find((row) =>
+      row.textContent?.includes('FY27 Redesign')
+    )!
+    const renamedChk = renamedRow.querySelector('input[type="checkbox"]') as HTMLInputElement
+    expect(renamedChk.checked).toBe(true)
+    renamedChk.click()
+    expect(state.filter.projects).toEqual([])
+  })
+
   it('renders the status popover sequentially as Backlog -> Active -> Closed preserving internal order', () => {
     const onSelect = vi.fn()
     // Pass out-of-order statuses (with Backlog at the end) to verify canonical ordering

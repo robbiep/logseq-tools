@@ -20,6 +20,7 @@ import {
   isProjectSavedViewModified,
   isSavedViewModified,
   MAX_SAVED_VIEW_LABEL_CHARS,
+  normalizeProjectFilterEntry,
   MAX_TABLE_BADGE_CHARS,
   renameProjectSavedView,
   renameSavedView,
@@ -255,7 +256,7 @@ describe('saved views model', () => {
       categories: [],
       priorities: ['Urgent'],
       labels: ['ux'],
-      projects: ['projects/(p-1) core'],
+      projects: ['P-1'],
       dueStates: ['today'],
     })
 
@@ -800,5 +801,60 @@ describe('rewriteHubViewStateForStatusChanges', () => {
       expect(res.changed).toBe(false)
       expect(res.hubViewState).toBe(input)
     }
+  })
+})
+
+describe('project filter ticket-ID normalization', () => {
+  it('normalizes single entries to immutable P-N ticket IDs', () => {
+    expect(normalizeProjectFilterEntry('projects/(p-3) old title')).toBe('P-3')
+    expect(normalizeProjectFilterEntry('[[Projects/(P-3) Q4 Launch]]')).toBe('P-3')
+    expect(normalizeProjectFilterEntry(' p-3 ')).toBe('P-3')
+    expect(normalizeProjectFilterEntry('P-03')).toBe('P-3')
+    expect(normalizeProjectFilterEntry('__UNASSIGNED__')).toBe('__unassigned__')
+    expect(normalizeProjectFilterEntry('Some Other Page')).toBe('some other page')
+    expect(normalizeProjectFilterEntry('tasks/(t-1) not a project')).toBe('tasks/(t-1) not a project')
+    expect(normalizeProjectFilterEntry('   ')).toBeNull()
+  })
+
+  it('sanitizeFilterState migrates legacy page names and deduplicates by ticket ID', () => {
+    const state = sanitizeHubViewState(
+      {
+        tasks: {
+          filter: {
+            projects: ['projects/(p-3) old title', 'P-3', 'p-4', '__unassigned__', '', 42],
+          },
+        },
+      },
+      'project'
+    )
+    expect(state?.tasks.filter.projects).toEqual(['P-3', 'P-4', '__unassigned__'])
+
+    const [view] = sanitizeSavedViews(
+      [{ id: 'v1', name: 'Legacy', filter: { projects: ['projects/(p-3) old title', 'P-3'] } }],
+      'project'
+    )
+    expect(view.filter.projects).toEqual(['P-3'])
+  })
+
+  it('does not report a migrated legacy saved view as modified', () => {
+    const base = createDefaultFilterState(DEFAULT_SETTINGS)
+    const view: SavedView = {
+      id: 'v1',
+      name: 'P3',
+      preset: 'active',
+      showSubtasks: true,
+      filter: { ...base, projects: ['P-3'] },
+    }
+    const current = (projects: string[]) => ({
+      preset: 'active' as const,
+      showSubtasks: true,
+      filter: { ...base, projects },
+    })
+    expect(isSavedViewModified(view, current(['P-3']), DEFAULT_SETTINGS)).toBe(false)
+    expect(isSavedViewModified(view, current(['projects/(p-3) old title']), DEFAULT_SETTINGS)).toBe(false)
+    expect(
+      isSavedViewModified({ ...view, filter: { ...base, projects: ['projects/(p-3) old title'] } }, current(['p-3']), DEFAULT_SETTINGS)
+    ).toBe(false)
+    expect(isSavedViewModified(view, current(['P-4']), DEFAULT_SETTINGS)).toBe(true)
   })
 })

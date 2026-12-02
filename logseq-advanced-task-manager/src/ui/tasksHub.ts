@@ -47,6 +47,7 @@ import {
   hasDuplicateSavedViewName,
   isProjectSavedViewModified,
   isSavedViewModified,
+  normalizeProjectFilterEntry,
   normalizeProjectViewMode,
   normalizeTaskViewMode,
   renameProjectSavedView,
@@ -1316,7 +1317,14 @@ function renderTasksPane(
       })
     )
     state.filter.projects.forEach((pj) => {
-      const proj = pj === '__unassigned__' ? null : store.getProject(pj)
+      // Entries are immutable `P-N` ticket IDs (legacy page names are normalized
+      // too), so the chip shows the project's current title after a rename.
+      const key = pj === '__unassigned__' ? null : normalizeProjectFilterEntry(pj)
+      const proj = key
+        ? (store
+            .getEntitiesByTicketId(key)
+            .find((e): e is ProjectRecord => e.entityType === 'project') ?? store.getProject(pj))
+        : null
       const label =
         pj === '__unassigned__' ? 'No Project' : proj ? `${proj.ticketId} ${proj.title}` : pj
       addChip(`Project: ${label}`, () => {
@@ -1702,9 +1710,15 @@ function openTasksFilterPopover(
       lbl.className = 'latm-hub-pop-check-row'
       const chk = doc.createElement('input')
       chk.type = 'checkbox'
-      chk.checked = state.filter.projects.includes(proj.lowerName)
+      // Store the immutable ticket ID (not the renameable page name); any legacy
+      // page-name entry for the same project is matched and replaced.
+      const isThisProject = (entry: string) =>
+        normalizeProjectFilterEntry(entry) === proj.ticketId ||
+        entry.toLowerCase() === proj.lowerName
+      chk.checked = state.filter.projects.some(isThisProject)
       chk.addEventListener('change', () => {
-        state.filter.projects = toggleInArray(state.filter.projects, proj.lowerName)
+        const rest = state.filter.projects.filter((entry) => !isThisProject(entry))
+        state.filter.projects = chk.checked ? [...rest, proj.ticketId] : rest
         onChanged()
       })
       const idSpan = createTicketColumn(doc, proj.ticketId)

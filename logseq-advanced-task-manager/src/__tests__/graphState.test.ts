@@ -551,7 +551,8 @@ describe('graphState model & hydration', () => {
       savedViews: [
         {
           name: '[[Tasks]] --> Review',
-          filter: { search: query, projects: ['[[Projects/(P-1) Core]]'] },
+          // Project filters are normalized to immutable ticket IDs (S3.4).
+          filter: { search: query, projects: ['P-1'] },
         },
       ],
       hubViewState: {
