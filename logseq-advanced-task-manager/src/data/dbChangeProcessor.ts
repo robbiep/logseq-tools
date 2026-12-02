@@ -5,7 +5,6 @@ import type { GraphHydrationController } from './hydration'
 import type { EntityMutations } from './mutations'
 import type { PageIndex } from './pageIndex'
 import type { TicketReconciler } from './reconcile'
-import type { StatusHistoryStore } from './statusHistory'
 import type { TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
 
@@ -14,7 +13,6 @@ export type DbChangeStage =
   | 'hydrate'
   | 'resolve-pages'
   | 'tasks-state'
-  | 'status-history'
   | 'refresh-pages'
   | 'touch-edited'
   | 'todo-sync'
@@ -33,7 +31,7 @@ export interface DbChangeProcessorDeps {
     | 'getEntityByPageName'
     | 'refreshGraphStateFromTasksPage'
     | 'refreshPages'
-  > & { statusHistory: Pick<StatusHistoryStore, 'load'> }
+  >
   mutations: Pick<
     EntityMutations,
     'isEditedTouchSuppressed' | 'touchEditedTimeIfNeeded' | 'updateTaskFields'
@@ -130,7 +128,7 @@ export class DbChangeProcessor {
         if (typeof page?.id === 'number') this.pendingPageIds.add(page.id)
         if (
           typeof blk.content === 'string' &&
-          (blk.content.includes('latm-state:') || blk.content.includes('latm-status-history:'))
+          blk.content.includes('latm-state:')
         ) {
           this.pendingTasksPageChanged = true
         }
@@ -263,9 +261,7 @@ export class DbChangeProcessor {
     const editedPageBatch = Array.from(editedPages)
 
     if (shouldRefreshTasksState) {
-      // Separate stages so a failed `[[Tasks]]` state read still reloads status history.
       if (!(await runStage('tasks-state', () => store.refreshGraphStateFromTasksPage()))) return
-      if (!(await runStage('status-history', () => store.statusHistory.load()))) return
     }
 
     // Snapshot statuses before `refreshPages` so hand-edited `status::` changes are detected.

@@ -538,6 +538,8 @@ export class TaskManagerStore {
       if (!parsed) continue
       const page = await logseq.Editor.getPage(name)
       if (!page) {
+        // The page (and with it its status history block) was deleted externally.
+        this.statusHistory.evict(parsed.ticketId)
         if (this.removeLocalEntity(name, false)) {
           changed = true
         }
@@ -547,6 +549,10 @@ export class TaskManagerStore {
       const block1Content = blocks?.[0]?.content ?? null
       const record = this.buildEntityRecord(page, block1Content)
       if (record) {
+        // Reuse the fetched tree to keep the page's status history current (no extra IPC).
+        if (this.statusHistory.hydrateFromBlocks(record.ticketId, blocks, { notify: false })) {
+          changed = true
+        }
         const prev = this.getEntityByPageName(record.lowerName)
         if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
           this.upsertLocalEntity(record, false)

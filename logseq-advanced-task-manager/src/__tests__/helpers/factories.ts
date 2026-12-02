@@ -141,7 +141,10 @@ export interface MockStoreSeed {
   startOfWeek?: number
   /** Initial `store.version` (applied after seeding). */
   version?: number
-  /** Status history served by `store.statusHistory.get(ticketId)`, keyed by ticket ID. */
+  /**
+   * Status history served by `store.statusHistory.get(ticketId)`, keyed by ticket ID (those
+   * entities also report `hasLoaded` and no history block UUIDs).
+   */
   statusHistory?: Record<string, StatusTransition[]>
   /** `'stub'` (default): no Logseq I/O. `'logseq'`: every method calls through. */
   io?: 'stub' | 'logseq'
@@ -204,10 +207,19 @@ export function createMockStore(
   store.version = seed.version ?? 0
 
   if (seed.statusHistory) {
+    // Seeded history stands in for entity pages already loaded this session.
     const history = seed.statusHistory
     vi.spyOn(store.statusHistory, 'get').mockImplementation(
       (ticketId: string) => history[ticketId.trim().toUpperCase()] ?? []
     )
+    vi.spyOn(store.statusHistory, 'hasLoaded').mockReturnValue(true)
+    vi.spyOn(store.statusHistory, 'getBlockUuids').mockReturnValue([])
+  }
+  if (stubIo) {
+    // Per-page history reads/writes need a Logseq host: inert unless `io: 'logseq'`.
+    vi.spyOn(store.statusHistory, 'loadForEntity').mockResolvedValue(false)
+    vi.spyOn(store.statusHistory, 'recordOnPage').mockResolvedValue(undefined)
+    vi.spyOn(store.statusHistory, 'mergeAndWriteOnPage').mockResolvedValue(undefined)
   }
 
   const realUpdateGraphState = store.updateGraphState.bind(store)

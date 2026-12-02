@@ -1,10 +1,10 @@
 /**
  * Per-entity status transition history (pure helpers, no @logseq/libs or DOM).
  *
- * Each Task/Project's history is stored on the [[Tasks]] page as one block holding
- * a single-line HTML comment keyed by its immutable ticket ID:
+ * Each Task/Project page stores its own history in one dedicated top-level block holding a
+ * single-line HTML comment (the owning page identifies the entity, so no ticket ID is stored):
  *
- *   <!-- latm-status-history: {"v":1,"id":"T-12","entries":[{"at":"2026-11-27 09:00","from":null,"to":"Todo"}]} -->
+ *   <!-- latm-status-history: {"v":1,"entries":[{"at":"2026-11-27 09:00","from":null,"to":"Todo"}]} -->
  *
  * `at` uses the same plaintext `<preferredDateFormat> HH:mm` timestamp as `created::`
  * / `edited::` / `status-changed::`. Status names are stored as plain text (never
@@ -28,11 +28,7 @@ export interface StatusTransition {
   to: string
 }
 
-export interface StatusHistoryRecord {
-  ticketId: string
-  entries: StatusTransition[]
-}
-
+/** Cache key for a ticket ID (`t-12` and `T-12` share one entry). */
 export function normalizeTicketKey(ticketId: string): string {
   return ticketId.trim().toUpperCase()
 }
@@ -96,26 +92,33 @@ export function appendStatusTransition(
   return [...entries, clean].slice(-MAX_STATUS_HISTORY_ENTRIES)
 }
 
-export function serializeStatusHistoryComment(record: StatusHistoryRecord): string {
+export function serializePageStatusHistoryComment(entries: ReadonlyArray<StatusTransition>): string {
   const payload = {
     v: STATUS_HISTORY_VERSION,
-    id: normalizeTicketKey(record.ticketId),
-    entries: sanitizeStatusHistoryEntries(record.entries),
+    entries: sanitizeStatusHistoryEntries(entries),
   }
   const safeJson = stringifyForHtmlComment(payload)
   return `<!-- ${STATUS_HISTORY_COMMENT_PREFIX} ${safeJson} -->`
 }
 
-export function parseStatusHistoryComment(content: string | null | undefined): StatusHistoryRecord | null {
+/**
+ * Parses the first valid `latm-status-history` comment line in `content`. Tolerates (and
+ * ignores) the legacy `"id"` field of the old `[[Tasks]]`-based format. Returns `null` when no
+ * line parses to a payload with an `entries` array.
+ */
+export function parsePageStatusHistoryComment(
+  content: string | null | undefined
+): StatusTransition[] | null {
   if (!content || typeof content !== 'string') return null
   for (const line of content.split(/\r?\n/)) {
     const match = line.match(STATUS_HISTORY_LINE_RE)
     if (!match) continue
     try {
-      const parsed = JSON.parse(match[1]) as Record<string, unknown>
-      const id = typeof parsed.id === 'string' ? normalizeTicketKey(parsed.id) : ''
-      if (!/^[TP]-\d+$/.test(id)) continue
-      return { ticketId: id, entries: sanitizeStatusHistoryEntries(parsed.entries) }
+      const parsed = JSON.parse(match[1]) as unknown
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
+      const rawEntries = (parsed as Record<string, unknown>).entries
+      if (!Array.isArray(rawEntries)) continue
+      return sanitizeStatusHistoryEntries(rawEntries)
     } catch {
       continue
     }
@@ -123,37 +126,46 @@ export function parseStatusHistoryComment(content: string | null | undefined): S
   return null
 }
 
-export interface ExtractedStatusHistories {
-  /** Merged entries keyed by upper-case ticket ID. */
-  byTicket: Map<string, StatusTransition[]>
-  /** Every block UUID holding a history comment, keyed by ticket ID (first is canonical). */
-  blockUuidsByTicket: Map<string, string[]>
+/**
+ * True when a block holds nothing but `latm-status-history` comment line(s), i.e. it is a
+ * plugin-owned history block rather than a user note.
+ */
+export function isStatusHistoryBlockContent(content: string | null | undefined): boolean {
+  if (!content || typeof content !== 'string') return false
+  const lines = content.split(/\r?\n/).filter((l) => l.trim())
+  if (lines.length === 0) return false
+  return lines.every((l) => STATUS_HISTORY_LINE_RE.test(l)) && parsePageStatusHistoryComment(content) !== null
 }
 
-interface BlockLike {
+export interface ExtractedPageStatusHistory {
+  entries: StatusTransition[]
+  /** Every block UUID holding a history comment on this page (first is canonical). */
+  blockUuids: string[]
+  canonicalBlockUuid: string | null
+}
+
+export interface BlockLike {
   uuid?: unknown
   content?: unknown
   children?: unknown
 }
 
-export function extractStatusHistoriesFromBlocks(
+/**
+ * Collects a Task/Project page's status history from its block tree (recursively), merging
+ * entries across duplicate history blocks (e.g. after a sync conflict).
+ */
+export function extractPageStatusHistoryFromBlocks(
   blocks: ReadonlyArray<BlockLike>
-): ExtractedStatusHistories {
-  const lists = new Map<string, StatusTransition[][]>()
-  const blockUuidsByTicket = new Map<string, string[]>()
+): ExtractedPageStatusHistory {
+  const lists: StatusTransition[][] = []
+  const blockUuids: string[] = []
 
   const visit = (list: ReadonlyArray<BlockLike>): void => {
     for (const blk of list) {
-      const rec = parseStatusHistoryComment(typeof blk.content === 'string' ? blk.content : null)
-      if (rec) {
-        const bucket = lists.get(rec.ticketId) ?? []
-        bucket.push(rec.entries)
-        lists.set(rec.ticketId, bucket)
-        if (typeof blk.uuid === 'string' && blk.uuid) {
-          const uuids = blockUuidsByTicket.get(rec.ticketId) ?? []
-          uuids.push(blk.uuid)
-          blockUuidsByTicket.set(rec.ticketId, uuids)
-        }
+      const content = typeof blk.content === 'string' ? blk.content : null
+      if (isStatusHistoryBlockContent(content)) {
+        lists.push(parsePageStatusHistoryComment(content) ?? [])
+        if (typeof blk.uuid === 'string' && blk.uuid) blockUuids.push(blk.uuid)
       }
       if (Array.isArray(blk.children) && blk.children.length > 0) {
         visit(blk.children as BlockLike[])
@@ -162,11 +174,11 @@ export function extractStatusHistoriesFromBlocks(
   }
   visit(blocks)
 
-  const byTicket = new Map<string, StatusTransition[]>()
-  for (const [id, entryLists] of lists) {
-    byTicket.set(id, mergeStatusHistoryEntries(entryLists))
+  return {
+    entries: lists.length > 0 ? mergeStatusHistoryEntries(lists) : [],
+    blockUuids,
+    canonicalBlockUuid: blockUuids[0] ?? null,
   }
-  return { byTicket, blockUuidsByTicket }
 }
 
 export function statusHistoriesEqual(

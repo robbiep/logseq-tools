@@ -67,12 +67,6 @@ function createHarness(opts: { debounceMs?: number } = {}) {
     refreshPages: vi.fn(async (names: string[]) => {
       log.push(`refresh:${names.join(',')}`)
     }),
-    statusHistory: {
-      load: vi.fn(async () => {
-        log.push('status-history')
-        return true
-      }),
-    },
   }
   const mutations = {
     isEditedTouchSuppressed: vi.fn((_name: string) => false),
@@ -200,15 +194,22 @@ describe('DbChangeProcessor', () => {
     await h.processor.flush()
 
     expect(h.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
-    expect(h.store.statusHistory.load).toHaveBeenCalledTimes(1)
+    expect(h.log.filter((l) => l === 'tasks-state')).toEqual(['tasks-state'])
     expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
     expect(h.mutations.touchEditedTimeIfNeeded.mock.calls.map((c) => c[0])).toEqual([TASK_A])
 
     const h2 = createHarness()
-    h2.processor.enqueue([block('m1', null, '<!-- latm-status-history: {} -->')])
+    h2.processor.enqueue([block('m1', null, '<!-- latm-state: {} -->')])
     await h2.processor.flush()
     expect(h2.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
     expect(h2.store.refreshPages).not.toHaveBeenCalled()
+
+    // Status history now lives on each entity's own page: a page-less history block no longer
+    // marks [[Tasks]] as changed.
+    const h3 = createHarness()
+    h3.processor.enqueue([block('m2', null, '<!-- latm-status-history: {"v":1,"entries":[]} -->')])
+    await h3.processor.flush()
+    expect(h3.store.refreshGraphStateFromTasksPage).not.toHaveBeenCalled()
   })
 
   describe('Logseq OG payloads (page as { id } only)', () => {
@@ -242,7 +243,6 @@ describe('DbChangeProcessor', () => {
       h.processor.enqueue([ogBlock('t1', 10)])
       await h.processor.flush()
       expect(h.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
-      expect(h.store.statusHistory.load).toHaveBeenCalledTimes(1)
       expect(h.store.refreshPages).not.toHaveBeenCalled()
     })
 
@@ -296,7 +296,6 @@ describe('DbChangeProcessor', () => {
       await h.processor.flush()
 
       expect(h.stageErrors).toEqual([{ stage: 'tasks-state', err: boom }])
-      expect(h.store.statusHistory.load).toHaveBeenCalled()
       expect(h.store.refreshPages).toHaveBeenCalled()
       expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalled()
       expect(h.todoSync.handleDbChangedBlocks).toHaveBeenCalled()
