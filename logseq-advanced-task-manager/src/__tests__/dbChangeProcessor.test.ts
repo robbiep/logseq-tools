@@ -8,6 +8,7 @@ import {
 import { GraphChangedError } from '../data/graphChanged'
 import type { EntityRecord } from '../model/types'
 import { createTaskRecord } from './helpers/factories'
+import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
 
 const TASK_A = 'Tasks/(T-1) Alpha'
 const TASK_B = 'Tasks/(T-2) Beta'
@@ -427,6 +428,189 @@ describe('DbChangeProcessor', () => {
       await vi.advanceTimersByTimeAsync(500)
       await h.processor.flush()
       expect(h.store.refreshPages).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('mid-edit Block 1 deferral', () => {
+    let fake: FakeLogseq
+    let restore: () => void
+
+    function setup() {
+      vi.useFakeTimers()
+      fake = createFakeLogseq()
+      restore = installFakeLogseq(fake)
+      return createHarness()
+    }
+
+    afterEach(() => restore?.())
+
+    /** One `DB.onChanged` batch for Task A's Block 1 whose refresh leaves `status`. */
+    async function typeStatus(h: ReturnType<typeof createHarness>, status: string) {
+      h.store.refreshPages.mockImplementationOnce(async () => {
+        h.entities.set(
+          TASK_A.toLowerCase(),
+          createTaskRecord({ numericId: 1, title: 'Alpha', status })
+        )
+      })
+      h.processor.enqueue([ogBlock('a1', 11, `status:: ${status}`)])
+      await h.processor.flush()
+    }
+
+    it('does not stamp edited:: or record history while Block 1 is being edited', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+
+      await typeStatus(h, 'In')
+
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A])
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+      // Later stages still run.
+      expect(h.reconciler.handleChangedBlocks).toHaveBeenCalled()
+      expect(h.observer.scheduleScan).toHaveBeenCalled()
+    })
+
+    it('defers while a host editor textarea for the block has focus', async () => {
+      const h = setup()
+      const blockEl = document.createElement('div')
+      blockEl.setAttribute('blockid', 'a1')
+      blockEl.innerHTML = '<div class="editor-wrapper"><textarea></textarea></div>'
+      document.body.appendChild(blockEl)
+      blockEl.querySelector('textarea')!.focus()
+      try {
+        await typeStatus(h, 'In')
+        expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+      } finally {
+        blockEl.remove()
+      }
+      h.processor.scheduleFlushDeferred(220)
+      await vi.advanceTimersByTimeAsync(220)
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledTimes(1)
+    })
+
+    it('records one transition from the pre-edit status after a multi-keystroke edit', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+
+      await typeStatus(h, 'In')
+      await typeStatus(h, 'In Prog')
+      await typeStatus(h, 'In Progress')
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+
+      fake.state.editingBlockUuid = null
+      h.processor.scheduleFlushDeferred(220)
+      await vi.advanceTimersByTimeAsync(220)
+
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledTimes(1)
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+        previousStatus: 'Todo',
+      })
+      expect(h.entities.get(TASK_A.toLowerCase())?.status).toBe('In Progress')
+      // The settled page is re-read before comparing.
+      expect(h.store.refreshPages).toHaveBeenCalledTimes(4)
+    })
+
+    it('records no transition when the edit is reverted before leaving the block', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+
+      await typeStatus(h, 'In')
+      await typeStatus(h, 'Todo')
+
+      fake.state.editingBlockUuid = null
+      h.processor.scheduleFlushDeferred(220)
+      await vi.advanceTimersByTimeAsync(220)
+
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledTimes(1)
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+        previousStatus: null,
+      })
+    })
+
+    it('settles a deferred page on the next batch once editing has ended', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+      await typeStatus(h, 'Done')
+
+      fake.state.editingBlockUuid = null
+      h.processor.enqueue([ogBlock('b1', 12)])
+      await h.processor.flush()
+
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+        previousStatus: 'Todo',
+      })
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_B, {
+        previousStatus: null,
+      })
+    })
+
+    it('does not defer pages whose changed blocks are not being edited', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'b1'
+      await typeStatus(h, 'Done')
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+        previousStatus: 'Todo',
+      })
+    })
+
+    it('re-checks a bounded number of times while the block stays focused', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+      await typeStatus(h, 'Done')
+      const callsAfterBatch = fake.Editor.checkEditing.mock.calls.length
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      const polled = fake.Editor.checkEditing.mock.calls.length - callsAfterBatch
+      expect(polled).toBeGreaterThan(0)
+      expect(polled).toBeLessThanOrEqual(21)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(fake.Editor.checkEditing.mock.calls.length - callsAfterBatch).toBe(polled)
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+
+      // A later focusout still settles it.
+      fake.state.editingBlockUuid = null
+      h.processor.scheduleFlushDeferred(220)
+      await vi.advanceTimersByTimeAsync(220)
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+        previousStatus: 'Todo',
+      })
+    })
+
+    it('settles via the safety re-check when editing ends without a focusout', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+      await typeStatus(h, 'Done')
+
+      fake.state.editingBlockUuid = null
+      await vi.advanceTimersByTimeAsync(450)
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+        previousStatus: 'Todo',
+      })
+    })
+
+    it('drops deferred pages on resetForGraphChange()', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+      await typeStatus(h, 'Done')
+
+      h.processor.resetForGraphChange()
+      fake.state.editingBlockUuid = null
+      h.processor.scheduleFlushDeferred(220)
+      await vi.advanceTimersByTimeAsync(5_000)
+      await h.processor.flushDeferred()
+
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+    })
+
+    it('drops deferred pages on destroy()', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+      await typeStatus(h, 'Done')
+
+      h.processor.destroy()
+      fake.state.editingBlockUuid = null
+      await vi.advanceTimersByTimeAsync(5_000)
+
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
     })
   })
 })

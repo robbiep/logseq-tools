@@ -1,5 +1,6 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { parseEntityPageName } from '../model/naming'
+import { isAnyBlockActivelyEditing } from './editingState'
 import { isGraphChangedError } from './graphChanged'
 import type { GraphHydrationController } from './hydration'
 import type { EntityMutations } from './mutations'
@@ -58,11 +59,39 @@ export interface DbChangeProcessorDeps {
   debounceMs?: number
 }
 
+/**
+ * An entity page whose `edited::` / `status-changed::` stamp (and status history entry) waits
+ * because one of its changed blocks was being edited when its batch ran.
+ */
+interface DeferredEditedPage {
+  pageName: string
+  /** Status before the first deferred keystroke; never overwritten by partial statuses. */
+  initialStatus: string | undefined
+  /** Changed blocks of the page seen while deferred; editing any of them keeps it deferred. */
+  blockUuids: Set<string>
+}
+
+/** Delay of the safety re-check scheduled when a page is first deferred (as `TicketReconciler`). */
+const DEFER_FIRST_CHECK_MS = 450
+/** Interval of the bounded re-checks while a deferred page is still being edited. */
+const DEFER_RECHECK_MS = 650
+/**
+ * Re-checks after which an idle focused textarea stops being polled; the deferred pages then
+ * wait for the next `focusout`, route change, or `DB.onChanged` batch.
+ */
+const DEFER_MAX_RECHECKS = 20
+
+type StageRunner = (stage: DbChangeStage, work: () => void | Promise<unknown>) => Promise<boolean>
+
 interface DbChangeBatch {
   /** Page db ids whose names were not in the payload; resolved at the start of the batch. */
   pageIdBatch: number[]
   pageBatch: string[]
   editedPageBatch: string[]
+  /** Changed block uuids per page name (blocks whose payload carried the page name). */
+  pageBlocks: Map<string, string[]>
+  /** Changed block uuids per unresolved page db id. */
+  pageIdBlocks: Map<number, string[]>
   blockBatch: BlockEntity[]
   shouldRefreshTasksState: boolean
 }
@@ -78,6 +107,12 @@ interface DbChangeBatch {
  *   run, so e.g. a broken `[[Tasks]]` read never skips `refreshPages` or the DOM rescan.
  * - `resetForGraphChange()` / `destroy()` drop pending work and make an in-flight batch stop
  *   before its next stage; a moved `store.graphEpoch` does the same.
+ * - Mid-edit deferral: while a changed block of an entity page is being edited (see
+ *   `editingState.ts`), its `touchEditedTimeIfNeeded` call is held in `deferredEditedPages`
+ *   with the status from before the first keystroke. Once editing ends (`scheduleFlushDeferred`
+ *   from `focusout` / route change, a bounded re-check, or the next batch) the page is stamped
+ *   once, comparing that initial status with the settled one, so typing `status:: In Progress`
+ *   records exactly one transition and an edit-and-revert records none.
  */
 /** Page name carried by a pulled entity (`originalName`, falling back to `name`). */
 function nameOf(entity: { originalName?: unknown; name?: unknown } | null | undefined): string | null {
@@ -93,6 +128,10 @@ export class DbChangeProcessor {
   private readonly pendingPageIds = new Set<number>()
   private readonly pendingChangedPages = new Set<string>()
   private readonly pendingEditedPages = new Set<string>()
+  /** Changed block uuids per page name, for the mid-edit check. */
+  private readonly pendingPageBlocks = new Map<string, Set<string>>()
+  /** Changed block uuids per page db id (resolved to a name at batch start). */
+  private readonly pendingPageIdBlocks = new Map<number, Set<string>>()
   /** Latest version of each changed block, keyed by uuid. */
   private readonly pendingChangedBlocks = new Map<string, BlockEntity>()
   private pendingTasksPageChanged = false
@@ -102,6 +141,11 @@ export class DbChangeProcessor {
   /** Bumped by `resetForGraphChange()`; in-flight batches from an older generation stop. */
   private generation = 0
   private destroyed = false
+
+  /** Edited-page stamps held while the user is typing, keyed by lower-case page name. */
+  private readonly deferredEditedPages = new Map<string, DeferredEditedPage>()
+  private deferredTimer: ReturnType<typeof setTimeout> | null = null
+  private deferredRechecksLeft = DEFER_MAX_RECHECKS
 
   constructor(deps: DbChangeProcessorDeps) {
     this.deps = deps
@@ -120,12 +164,16 @@ export class DbChangeProcessor {
           nameOf(page) ?? (page ? null : nameOf(blk as { originalName?: unknown; name?: unknown }))
         if (pageName) {
           // A block of a named page, or a page entity itself (pages have no `page`).
+          if (page && blk.uuid) addToSetMap(this.pendingPageBlocks, pageName, blk.uuid)
           if (this.classifyPage(pageName, this.pendingChangedPages, this.pendingEditedPages)) {
             this.pendingTasksPageChanged = true
           }
           continue
         }
-        if (typeof page?.id === 'number') this.pendingPageIds.add(page.id)
+        if (typeof page?.id === 'number') {
+          this.pendingPageIds.add(page.id)
+          if (blk.uuid) addToSetMap(this.pendingPageIdBlocks, page.id, blk.uuid)
+        }
         if (
           typeof blk.content === 'string' &&
           blk.content.includes('latm-state:')
@@ -157,6 +205,8 @@ export class DbChangeProcessor {
       pageIdBatch: Array.from(this.pendingPageIds),
       pageBatch: Array.from(this.pendingChangedPages),
       editedPageBatch: Array.from(this.pendingEditedPages),
+      pageBlocks: toArrayMap(this.pendingPageBlocks),
+      pageIdBlocks: toArrayMap(this.pendingPageIdBlocks),
       blockBatch: Array.from(this.pendingChangedBlocks.values()),
       shouldRefreshTasksState: this.pendingTasksPageChanged,
     }
@@ -169,6 +219,37 @@ export class DbChangeProcessor {
     return this.queue
   }
 
+  /**
+   * Re-check the deferred edited pages after `delayMs` (called on editor `focusout` and route
+   * changes) and stamp those no longer being edited. Pages still being edited are re-checked a
+   * bounded number of times in case Logseq leaves edit mode without a bubbling `focusout`.
+   */
+  public scheduleFlushDeferred(delayMs = 220): void {
+    if (this.destroyed || this.deferredEditedPages.size === 0) return
+    this.deferredRechecksLeft = DEFER_MAX_RECHECKS
+    if (this.deferredTimer) clearTimeout(this.deferredTimer)
+    this.deferredTimer = setTimeout(() => {
+      this.deferredTimer = null
+      void this.flushDeferred()
+    }, delayMs)
+  }
+
+  /**
+   * Stamp every deferred page that is no longer being edited, after all earlier batches have
+   * finished (same serialized chain). Never rejects.
+   */
+  public flushDeferred(): Promise<void> {
+    if (this.destroyed) return this.queue
+    const gen = this.generation
+    this.queue = this.queue
+      .then(async () => {
+        const { runStage } = this.createStageRunner(gen)
+        await this.settleDeferredPages(new Set(), runStage)
+      })
+      .catch(() => undefined)
+    return this.queue
+  }
+
   /** Drop pending changes and stop in-flight batches: they belong to the previous graph. */
   public resetForGraphChange(): void {
     this.generation += 1
@@ -176,6 +257,11 @@ export class DbChangeProcessor {
       clearTimeout(this.debounceTimer)
       this.debounceTimer = null
     }
+    if (this.deferredTimer) {
+      clearTimeout(this.deferredTimer)
+      this.deferredTimer = null
+    }
+    this.deferredEditedPages.clear()
     this.clearPending()
   }
 
@@ -189,6 +275,8 @@ export class DbChangeProcessor {
     this.pendingPageIds.clear()
     this.pendingChangedPages.clear()
     this.pendingEditedPages.clear()
+    this.pendingPageBlocks.clear()
+    this.pendingPageIdBlocks.clear()
     this.pendingChangedBlocks.clear()
     this.pendingTasksPageChanged = false
   }
@@ -210,17 +298,17 @@ export class DbChangeProcessor {
     return false
   }
 
-  private async processBatch(batch: DbChangeBatch, gen: number): Promise<void> {
-    const { store, mutations, todoSync, reconciler, pageIndex, hydration, observer } = this.deps
+  /**
+   * Stage runner bound to generation `gen` and the current `store.graphEpoch`: each stage
+   * reports its own failure via `onStageError` and resolves `false` once the work is stale
+   * (graph switch / destroy), telling the caller to stop.
+   */
+  private createStageRunner(gen: number): { runStage: StageRunner } {
+    const { store } = this.deps
     const epoch = store.graphEpoch
     const isStale = () =>
       this.destroyed || this.generation !== gen || store.graphEpoch !== epoch
-
-    /** Runs one stage; returns `false` when the batch must stop (stale graph / destroyed). */
-    const runStage = async (
-      stage: DbChangeStage,
-      work: () => void | Promise<unknown>
-    ): Promise<boolean> => {
+    const runStage: StageRunner = async (stage, work) => {
       if (isStale()) return false
       try {
         await work()
@@ -230,8 +318,18 @@ export class DbChangeProcessor {
       }
       return !isStale()
     }
+    return { runStage }
+  }
+
+  private async processBatch(batch: DbChangeBatch, gen: number): Promise<void> {
+    const { store, mutations, todoSync, reconciler, pageIndex, hydration, observer } = this.deps
+    const { runStage } = this.createStageRunner(gen)
 
     const { pageIdBatch, blockBatch } = batch
+    const pageBlocks = new Map<string, Set<string>>()
+    for (const [name, uuids] of batch.pageBlocks) {
+      for (const uuid of uuids) addToSetMap(pageBlocks, name, uuid)
+    }
 
     if (
       !(await runStage('hydrate', () => {
@@ -251,9 +349,9 @@ export class DbChangeProcessor {
     for (const pageId of pageIdBatch) {
       const ok = await runStage('resolve-pages', async () => {
         const name = await this.deps.resolvePageName(pageId)
-        if (name && this.classifyPage(name, changedPages, editedPages)) {
-          shouldRefreshTasksState = true
-        }
+        if (!name) return
+        for (const uuid of batch.pageIdBlocks.get(pageId) ?? []) addToSetMap(pageBlocks, name, uuid)
+        if (this.classifyPage(name, changedPages, editedPages)) shouldRefreshTasksState = true
       })
       if (!ok) return
     }
@@ -274,7 +372,9 @@ export class DbChangeProcessor {
       if (!(await runStage('refresh-pages', () => store.refreshPages(pageBatch)))) return
     }
 
-    if (!(await this.processEditedPages(editedPageBatch, statusBefore, runStage))) return
+    if (!(await this.processEditedPages(editedPageBatch, statusBefore, pageBlocks, runStage))) {
+      return
+    }
 
     if (blockBatch.length > 0) {
       const synced = await runStage('todo-sync', () =>
@@ -294,28 +394,116 @@ export class DbChangeProcessor {
 
   /**
    * Stamp `edited::` (and `status-changed::` + status history when `status::` was hand-edited)
-   * for each page edited in this batch. Each page is isolated so one failure never blocks the
-   * rest. Kept separate so active-editing deferral can be added here without touching the queue.
+   * for each page edited in this batch, unless one of its changed blocks is being edited right
+   * now: then the stamp is deferred (keeping the status from before the first deferred batch)
+   * until editing ends. Deferred pages outside this batch whose editing has ended are stamped
+   * too. Each page is isolated so one failure never blocks the rest.
    */
   private async processEditedPages(
     editedPageBatch: string[],
     statusBefore: Map<string, string | undefined>,
-    runStage: (stage: DbChangeStage, work: () => Promise<unknown>) => Promise<boolean>
+    pageBlocks: Map<string, Set<string>>,
+    runStage: StageRunner
   ): Promise<boolean> {
-    const { store, mutations } = this.deps
+    const handled = new Set<string>()
+    let deferredNow = false
     for (const pageName of editedPageBatch) {
-      const ok = await runStage('touch-edited', () => {
-        const prevStatus = statusBefore.get(pageName)
-        const nextStatus = store.getEntityByPageName(pageName)?.status
-        return mutations.touchEditedTimeIfNeeded(pageName, {
-          previousStatus:
-            prevStatus !== undefined && nextStatus !== undefined && prevStatus !== nextStatus
-              ? prevStatus
-              : null,
-        })
+      const lower = pageName.toLowerCase()
+      handled.add(lower)
+      const ok = await runStage('touch-edited', async () => {
+        const deferred = this.deferredEditedPages.get(lower)
+        const blockUuids = new Set(deferred?.blockUuids)
+        for (const uuid of pageBlocks.get(pageName) ?? []) blockUuids.add(uuid)
+        // The baseline is the status from before editing started, never a partial one.
+        const initialStatus = deferred ? deferred.initialStatus : statusBefore.get(pageName)
+        if (await isAnyBlockActivelyEditing(Array.from(blockUuids), this.deps.getHostDoc())) {
+          this.deferredEditedPages.set(lower, { pageName, initialStatus, blockUuids })
+          deferredNow = true
+          return
+        }
+        this.deferredEditedPages.delete(lower)
+        await this.touchSettledPage(pageName, initialStatus)
       })
       if (!ok) return false
     }
+
+    if (!(await this.settleDeferredPages(handled, runStage))) return false
+    if (deferredNow) this.armDeferredRecheck(DEFER_FIRST_CHECK_MS, true)
     return true
   }
+
+  /**
+   * Stamp each deferred page (except `skip`, lower-case names already handled by the caller)
+   * that is no longer being edited, after re-reading it so the comparison uses the settled
+   * status. Pages still being edited stay deferred and get a bounded re-check.
+   */
+  private async settleDeferredPages(skip: Set<string>, runStage: StageRunner): Promise<boolean> {
+    for (const [lower, entry] of Array.from(this.deferredEditedPages)) {
+      if (skip.has(lower)) continue
+      if (await isAnyBlockActivelyEditing(Array.from(entry.blockUuids), this.deps.getHostDoc())) {
+        continue
+      }
+      // A graph switch clears the map; skip entries dropped while awaiting.
+      if (this.deferredEditedPages.get(lower) !== entry) continue
+      this.deferredEditedPages.delete(lower)
+      if (!(await runStage('refresh-pages', () => this.deps.store.refreshPages([entry.pageName])))) {
+        return false
+      }
+      const ok = await runStage('touch-edited', () =>
+        this.touchSettledPage(entry.pageName, entry.initialStatus)
+      )
+      if (!ok) return false
+    }
+    if (this.deferredEditedPages.size > 0) this.armDeferredRecheck(DEFER_RECHECK_MS, false)
+    return true
+  }
+
+  /** Stamp `pageName`, passing `baselineStatus` as `previousStatus` only if the status changed. */
+  private touchSettledPage(pageName: string, baselineStatus: string | undefined): Promise<unknown> {
+    const nextStatus = this.deps.store.getEntityByPageName(pageName)?.status
+    return this.deps.mutations.touchEditedTimeIfNeeded(pageName, {
+      previousStatus:
+        baselineStatus !== undefined && nextStatus !== undefined && baselineStatus !== nextStatus
+          ? baselineStatus
+          : null,
+    })
+  }
+
+  /**
+   * Arm a re-check of the deferred pages unless one is already armed. A fresh deferral resets
+   * the budget; otherwise each re-check spends one, so an idle focused textarea is not polled
+   * forever (the pages then wait for `focusout`, a route change, or the next batch).
+   */
+  private armDeferredRecheck(delayMs: number, resetBudget: boolean): void {
+    if (this.destroyed) return
+    if (resetBudget) {
+      // A new deferral restarts the re-check cycle, replacing any armed re-check.
+      if (this.deferredTimer) clearTimeout(this.deferredTimer)
+      this.deferredTimer = null
+      this.deferredRechecksLeft = DEFER_MAX_RECHECKS
+    } else if (this.deferredTimer) {
+      return
+    } else if (this.deferredRechecksLeft <= 0) {
+      return
+    } else {
+      this.deferredRechecksLeft -= 1
+    }
+    this.deferredTimer = setTimeout(() => {
+      this.deferredTimer = null
+      void this.flushDeferred()
+    }, delayMs)
+  }
+}
+
+function addToSetMap<K>(map: Map<K, Set<string>>, key: K, value: string): void {
+  let set = map.get(key)
+  if (!set) {
+    set = new Set()
+    map.set(key, set)
+  }
+  set.add(value)
+}
+
+function toArrayMap<K>(map: Map<K, Set<string>>): Map<K, string[]> {
+  return new Map(Array.from(map, ([key, set]) => [key, Array.from(set)]))
 }
