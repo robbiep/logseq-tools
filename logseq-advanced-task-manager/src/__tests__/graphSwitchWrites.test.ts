@@ -3,6 +3,7 @@ import { GraphChangedError } from '../data/graphChanged'
 import { EntityMutations, type BulkProgressEvent } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
+import { createEmptyGraphState, serializeGraphStateComment } from '../model/graphState'
 import { reportFailure } from '../reportFailure'
 import { BulkProgressDialog } from '../ui/bulkProgress'
 import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
@@ -150,6 +151,42 @@ describe('graph switch during writes', () => {
     expect(fakeB.inspect.page('Tasks')).toBeNull()
     expect(store.settings.labelColors).not.toHaveProperty('graph-a-label')
     expect(store.statusHistory.get('T-2')).toEqual([])
+  })
+
+  it('never adopts a [[Tasks]] read-and-merge result into the next graph', async () => {
+    const bNamesBefore = fakeB.inspect.pageNames()
+    const initial = createEmptyGraphState()
+    fakeA.addPage({
+      name: 'Tasks',
+      blocks: [{ uuid: 'tasks-state', content: serializeGraphStateComment(initial) }],
+    })
+    await store.refreshGraphStateFromTasksPage()
+    // Another machine syncs a label color into graph A's [[Tasks]].
+    await fakeA.Editor.updateBlock(
+      'tasks-state',
+      serializeGraphStateComment({ ...initial, labelColors: { remote: '#111111' } })
+    )
+    // The merged write lands in graph A, but Logseq switches graphs while it is in flight.
+    const real = fakeA.Editor.updateBlock.getMockImplementation()!
+    fakeA.Editor.updateBlock.mockImplementation(async (...args) => {
+      const result = await real(...args)
+      if (args[0] === 'tasks-state') switchToGraphB()
+      return result
+    })
+    const listener = vi.fn()
+    store.subscribe(listener)
+
+    store.updateGraphState({ labelColors: { mine: '#222222' } })
+    listener.mockClear()
+    await flush()
+
+    expect(fakeA.inspect.contents('Tasks')[0]).toContain('"remote":"#111111"')
+    expect(fakeA.inspect.contents('Tasks')[0]).toContain('"mine":"#222222"')
+    // onMerged was dropped: graph B's store state has neither graph A color, and no
+    // notify() beyond the graph reset itself.
+    expect(store.settings.labelColors).toEqual({})
+    expect(listener).toHaveBeenCalledTimes(1)
+    expectGraphUntouched(fakeB, bNamesBefore)
   })
 
   it('aborts the per-page status history write when the graph switches mid status edit', async () => {

@@ -333,6 +333,149 @@ export function mergeGraphStates(
   )
 }
 
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+function hasOwn(obj: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
+/** 3-way pick for a whole field: an untouched local value defers to disk, a local change wins. */
+function mergeScalarForWrite<V>(base: V, disk: V, local: V): V {
+  return sameJson(local, base) ? disk : local
+}
+
+/**
+ * 3-way merge of a record map (`labelColors`, `viewSorts`): starts from disk so keys
+ * added/changed only on disk survive, drops keys deleted locally unless disk changed
+ * them meanwhile, and applies every key added or changed locally.
+ */
+function mergeRecordForWrite<V>(
+  base: Record<string, V>,
+  disk: Record<string, V>,
+  local: Record<string, V>
+): Record<string, V> {
+  const out: Record<string, V> = { ...disk }
+  for (const [key, baseValue] of Object.entries(base)) {
+    if (!hasOwn(local, key) && hasOwn(out, key) && sameJson(out[key], baseValue)) {
+      delete out[key]
+    }
+  }
+  for (const [key, localValue] of Object.entries(local)) {
+    if (!hasOwn(base, key) || !sameJson(base[key], localValue)) {
+      out[key] = localValue
+    }
+  }
+  return out
+}
+
+/**
+ * 3-way merge of an id-keyed view list (`savedViews`, `projectSavedViews`), in disk
+ * order with local additions appended:
+ * - a view deleted locally (in base, not in local) is dropped;
+ * - a view in base keeps local's version if local changed it, otherwise disk's;
+ * - a view added only on disk is kept unless its (case-insensitive) name collides
+ *   with a view added or renamed locally (sanitization keeps one view per name, and
+ *   the local one wins);
+ * - a view added locally is appended; a view deleted on disk stays deleted unless
+ *   local edited it (an edit beats a remote delete, as for record maps).
+ */
+function mergeViewListForWrite<V extends { id: string; name: string }>(
+  base: ReadonlyArray<V>,
+  disk: ReadonlyArray<V>,
+  local: ReadonlyArray<V>
+): V[] {
+  const nameKey = (v: V) => v.name.trim().toLowerCase()
+  const baseById = new Map(base.map((v) => [v.id, v]))
+  const localById = new Map(local.map((v) => [v.id, v]))
+  const isLocalChange = (v: V): boolean => {
+    const prev = baseById.get(v.id)
+    return !prev || !sameJson(prev, v)
+  }
+  const localChangedNames = new Set(local.filter(isLocalChange).map(nameKey))
+
+  const out: V[] = []
+  const placed = new Set<string>()
+  for (const diskView of disk) {
+    const baseView = baseById.get(diskView.id)
+    const localView = localById.get(diskView.id)
+    if (baseView) {
+      if (!localView) continue // intentionally deleted locally
+      out.push(sameJson(localView, baseView) ? diskView : localView)
+    } else if (localView) {
+      out.push(localView) // same id added on both sides: local wins
+    } else {
+      if (localChangedNames.has(nameKey(diskView))) continue
+      out.push(diskView) // added externally
+    }
+    placed.add(diskView.id)
+  }
+  for (const localView of local) {
+    if (placed.has(localView.id) || !isLocalChange(localView)) continue
+    out.push(localView)
+    placed.add(localView.id)
+  }
+  return out
+}
+
+/**
+ * Merges the in-memory `local` graph state with what is on `[[Tasks]]` right before
+ * a write, so a write never clobbers edits synced from another machine (Git, Logseq
+ * Sync, iCloud) that this machine has not re-read yet.
+ *
+ * `base` is the on-disk state `local` was derived from (the last state read from or
+ * written to `[[Tasks]]`); it lets the merge tell intentional local deletions apart
+ * from external additions:
+ * - `base` equals `disk` (no external change): `local` is returned as is.
+ * - `base` is null (nothing known about disk, e.g. a sync file appeared after a
+ *   confirmed-missing read): conservative union via `mergeGraphStates([local, disk])`;
+ *   local wins on conflicts, disk's views/colors/sorts and non-default statuses survive.
+ * - otherwise a field-by-field 3-way merge: whole-value fields (`taskStatuses`,
+ *   `projectStatuses`, `hubViewState`) keep disk unless changed locally; record maps
+ *   and id-keyed view lists merge per key/id (see the helpers above).
+ */
+export function mergeGraphStateForWrite(
+  base: GraphState | null,
+  disk: GraphState,
+  local: GraphState,
+  defaultHubGroupBy: PluginSettings['defaultHubGroupBy'] = 'project'
+): GraphState {
+  const cleanDisk = sanitizeGraphState(disk, defaultHubGroupBy)
+  const cleanLocal = sanitizeGraphState(local, defaultHubGroupBy)
+  if (base === null) {
+    return mergeGraphStates([cleanLocal, cleanDisk], defaultHubGroupBy)
+  }
+  const cleanBase = sanitizeGraphState(base, defaultHubGroupBy)
+  if (sameJson(cleanDisk, cleanBase)) {
+    return cleanLocal
+  }
+
+  const hubViewState = mergeScalarForWrite(
+    cleanBase.hubViewState,
+    cleanDisk.hubViewState,
+    cleanLocal.hubViewState
+  )
+  const merged: GraphState = {
+    taskStatuses: mergeScalarForWrite(cleanBase.taskStatuses, cleanDisk.taskStatuses, cleanLocal.taskStatuses),
+    projectStatuses: mergeScalarForWrite(
+      cleanBase.projectStatuses,
+      cleanDisk.projectStatuses,
+      cleanLocal.projectStatuses
+    ),
+    labelColors: mergeRecordForWrite(cleanBase.labelColors, cleanDisk.labelColors, cleanLocal.labelColors),
+    viewSorts: mergeRecordForWrite(cleanBase.viewSorts, cleanDisk.viewSorts, cleanLocal.viewSorts),
+    savedViews: mergeViewListForWrite(cleanBase.savedViews, cleanDisk.savedViews, cleanLocal.savedViews),
+    projectSavedViews: mergeViewListForWrite(
+      cleanBase.projectSavedViews,
+      cleanDisk.projectSavedViews,
+      cleanLocal.projectSavedViews
+    ),
+    ...(hubViewState ? { hubViewState } : {}),
+  }
+  return sanitizeGraphState(merged, defaultHubGroupBy)
+}
+
 export function replaceGraphStateInBlockContent(
   existingContent: string,
   commentLine: string
