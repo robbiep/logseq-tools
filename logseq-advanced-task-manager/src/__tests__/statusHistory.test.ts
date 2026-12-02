@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { GraphChangedError } from '../data/graphChanged'
+import { EntityMutations } from '../data/mutations'
+import { promoteBlockToTask } from '../data/promote'
 import { StatusHistoryStore } from '../data/statusHistory'
+import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
 import {
   appendStatusTransition,
   extractPageStatusHistoryFromBlocks,
@@ -369,5 +373,96 @@ describe('StatusHistoryStore (per-entity page persistence)', () => {
     for (const fn of Object.values(fake.Editor)) {
       expect(fn).not.toHaveBeenCalled()
     }
+  })
+})
+
+describe('new entity page block layout', () => {
+  const NOTE_PAGE = { name: 'Some note', uuid: 'page-note', blocks: ['hello'] }
+  let fake: FakeLogseq
+  let restoreLogseq: () => void
+  let store: TaskManagerStore
+  let mutations: EntityMutations
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 10, 27, 9, 0))
+    fake = createFakeLogseq({ pages: [NOTE_PAGE] })
+    restoreLogseq = installFakeLogseq(fake)
+    store = new TaskManagerStore()
+    await store.hydrate()
+    store.dateFormat = 'yyyy-MM-dd'
+    mutations = new EntityMutations(store, new TodoSyncManager(store))
+  })
+
+  afterEach(async () => {
+    await new Promise((r) => setTimeout(r, 10))
+    restoreLogseq()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  const layout = (pageName: string) =>
+    fake.inspect.contents(pageName).map((c) => (isStatusHistoryBlockContent(c) ? '<history>' : c))
+
+  it('writes [Block 1, empty note, history] for a body-less Task or Project', async () => {
+    const { task } = await mutations.createTask({ title: 'Alpha' })
+    const { project } = await mutations.createProject({ title: 'Launch' })
+    for (const name of [task.originalName, project.originalName]) {
+      const [props, note, hist] = layout(name)
+      expect(props).toMatch(/^status:: /)
+      expect(note).toBe('')
+      expect(hist).toBe('<history>')
+      expect(layout(name)).toHaveLength(3)
+    }
+  })
+
+  it('writes [Block 1, body, history] when bodyLines are given (blank bodies count as none)', async () => {
+    const { task } = await mutations.createTask({ title: 'Beta', bodyLines: ['first', 'second'] })
+    expect(layout(task.originalName).slice(1)).toEqual(['first\nsecond', '<history>'])
+    const { task: blank } = await mutations.createTask({ title: 'Gamma', bodyLines: ['  '] })
+    expect(layout(blank.originalName).slice(1)).toEqual(['', '<history>'])
+  })
+
+  it('skips the empty note with skipInitialBlankBlock', async () => {
+    const { task } = await mutations.createTask({ title: 'Delta', skipInitialBlankBlock: true })
+    expect(layout(task.originalName).slice(1)).toEqual(['<history>'])
+  })
+
+  it('promotes a block with children above the history block, UUIDs intact, no stray bullet', async () => {
+    fake.addPage({
+      name: 'Nov 27th, 2026',
+      journal: true,
+      blocks: [
+        {
+          content: 'Write report',
+          uuid: 'src',
+          children: [
+            { content: 'Outline', uuid: 'c1', children: [{ content: 'Intro', uuid: 'g1' }] },
+            { content: 'Review', uuid: 'c2' },
+          ],
+        },
+      ],
+    })
+    const { task } = await promoteBlockToTask(
+      'src',
+      {
+        title: 'Write report',
+        status: 'Todo',
+        project: null,
+        priority: null,
+        scheduled: null,
+        due: null,
+        labels: [],
+        moveChildren: true,
+      },
+      mutations,
+      store
+    )
+    const blocks = fake.inspect.blocks(task.originalName)
+    expect(layout(task.originalName)[0]).toMatch(/^status:: Todo/)
+    expect(layout(task.originalName).slice(1)).toEqual(['Outline', 'Review', '<history>'])
+    expect(blocks.slice(1, 3).map((b) => b.uuid)).toEqual(['c1', 'c2'])
+    expect(blocks[1].children?.map((b) => (Array.isArray(b) ? b[1] : b.uuid))).toEqual(['g1'])
+    expect(fake.inspect.block('src')?.content).toBe(`[[${task.originalName}]]`)
   })
 })

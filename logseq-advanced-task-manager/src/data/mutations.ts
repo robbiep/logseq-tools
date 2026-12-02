@@ -46,6 +46,11 @@ export interface CreateTaskInput {
   parentTask?: string | null
   labels?: string[]
   bodyLines?: string[]
+  /**
+   * Internal (promotion with children to move): skip the blank editable note block that a
+   * body-less new page otherwise gets above its hidden history block.
+   */
+  skipInitialBlankBlock?: boolean
 }
 
 export interface CreateProjectInput {
@@ -375,12 +380,12 @@ export class EntityMutations {
 
     await this.writeInitialBlock1(page.uuid, block1Content, epoch)
 
-    if (input.bodyLines && input.bodyLines.length > 0) {
-      const bodyText = input.bodyLines.join('\n').trim()
-      if (bodyText) {
-        this.assertGraph(epoch)
-        await logseq.Editor.appendBlockInPage(page.uuid, bodyText)
-      }
+    const bodyText = (input.bodyLines ?? []).join('\n').trim()
+    if (bodyText) {
+      this.assertGraph(epoch)
+      await logseq.Editor.appendBlockInPage(page.uuid, bodyText)
+    } else if (!input.skipInitialBlankBlock) {
+      await this.appendInitialBlankNoteBlock(page.uuid, epoch)
     }
     // Initial transition on the new page's own history block. The page was created just now,
     // so its only history is this one (`existingBlocks: []` skips a tree read).
@@ -467,6 +472,7 @@ export class EntityMutations {
     }
 
     await this.writeInitialBlock1(page.uuid, block1Content, epoch)
+    await this.appendInitialBlankNoteBlock(page.uuid, epoch)
     this.suppressEditedTouch(alloc.pageName)
     await this.store.statusHistory.recordOnPage({
       ticketId: alloc.ticketId,
@@ -1315,6 +1321,16 @@ export class EntityMutations {
       }
     }
     await logseq.Editor.prependBlockInPage(pageUuid, block1Content)
+  }
+
+  /**
+   * Appends one empty note block to a just-created entity page, between Block 1 and the history
+   * block appended next. Both of those are hidden by CSS on entity pages, so without it a new
+   * page would show no editable bullet (or a click would land in the hidden history comment).
+   */
+  private async appendInitialBlankNoteBlock(pageUuid: string, epoch: number): Promise<void> {
+    this.assertGraph(epoch)
+    await logseq.Editor.appendBlockInPage(pageUuid, '')
   }
 
   /**

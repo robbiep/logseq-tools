@@ -1,4 +1,5 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
+import { isStatusHistoryBlockContent } from '../model/statusHistory'
 
 export interface MoveBlocksOptions {
   /**
@@ -11,7 +12,7 @@ export interface MoveBlocksOptions {
 
 /**
  * Moves the top-level blocks `sourceBlockUuids` (each with its whole nested subtree) to the end of
- * `targetPageId` (page uuid or name), in order, with `logseq.Editor.moveBlock`. Unlike the old
+ * the notes on `targetPageId` (page uuid or name), in order, with `logseq.Editor.moveBlock`. Unlike the old
  * `insertBatchBlock` copy + `removeBlock`, every moved block keeps its UUID, so `((block-ref))`s
  * elsewhere in the graph and block-level properties survive.
  *
@@ -19,6 +20,9 @@ export interface MoveBlocksOptions {
  * children: false })` places `src` and its subtree right after `target` as a sibling, across
  * pages, with all UUIDs intact. `children: true` would nest it under `target` instead.
  *
+ * - Blocks land after the last top-level block that is not a `latm-status-history` comment
+ *   block, i.e. above the page's trailing hidden history block. When the page holds only history
+ *   blocks, the first moved block goes before the first of them.
  * - The target page must exist; it is never created (an unknown name throws).
  * - When the page has no top-level block to anchor on (a transient `null`/`[]` tree right after
  *   creation), a temporary empty anchor is appended and removed again once the moves finish.
@@ -41,7 +45,25 @@ export async function moveBlocksToPageEnd(
   }
 
   const targetBlocks = await logseq.Editor.getPageBlocksTree(targetPage.uuid)
-  let anchorUuid: string | null = targetBlocks?.[targetBlocks.length - 1]?.uuid ?? null
+  const topLevel = Array.isArray(targetBlocks) ? targetBlocks : []
+  // Moved blocks are user notes: keep them above the page's hidden status-history block(s).
+  let anchorUuid: string | null = null
+  for (let i = topLevel.length - 1; i >= 0; i--) {
+    const blk = topLevel[i]
+    if (blk?.uuid && !isStatusHistoryBlockContent(blk.content)) {
+      anchorUuid = blk.uuid
+      break
+    }
+  }
+  // Only history blocks on the page: put the first moved block before the first of them.
+  let firstMoveBefore = false
+  if (!anchorUuid) {
+    const firstHistory = topLevel.find((blk) => typeof blk?.uuid === 'string' && blk.uuid)
+    if (firstHistory) {
+      anchorUuid = firstHistory.uuid
+      firstMoveBefore = true
+    }
+  }
   let tempAnchorUuid: string | null = null
   if (!anchorUuid) {
     assertCurrent()
@@ -56,7 +78,11 @@ export async function moveBlocksToPageEnd(
   try {
     for (const srcUuid of sourceBlockUuids) {
       assertCurrent()
-      await logseq.Editor.moveBlock(srcUuid, anchorUuid, { before: false, children: false })
+      await logseq.Editor.moveBlock(srcUuid, anchorUuid, {
+        before: firstMoveBefore,
+        children: false,
+      })
+      firstMoveBefore = false
       anchorUuid = srcUuid
     }
   } finally {

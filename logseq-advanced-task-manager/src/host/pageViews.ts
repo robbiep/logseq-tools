@@ -504,7 +504,7 @@ export class PageViewsManager {
       .forEach((el) => el.remove())
     this.ctx.doc
       .querySelectorAll(
-        '.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block'
+        '.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .latm-hidden-status-history-block'
       )
       .forEach((el) => {
         el.classList.remove(
@@ -515,7 +515,8 @@ export class PageViewsManager {
           'latm-hub-page',
           'latm-hub-main-container',
           'latm-hidden-hierarchy-section',
-          'latm-hidden-raw-props-block'
+          'latm-hidden-raw-props-block',
+          'latm-hidden-status-history-block'
         )
       })
   }
@@ -758,6 +759,7 @@ export class PageViewsManager {
       pageEl.classList.remove('latm-hide-raw-props')
     }
     this.syncPagePropertiesBlocks(pageEl, false, false)
+    this.syncStatusHistoryBlocks(pageEl, null)
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
       if (!mainEl.classList.contains('latm-hide-hierarchy')) {
@@ -793,6 +795,7 @@ export class PageViewsManager {
       pageEl.classList.toggle('latm-hide-raw-props', shouldHideRaw)
     }
     this.syncPagePropertiesBlocks(pageEl, shouldHidePageProps, entity.hasPropertiesBlock)
+    this.syncStatusHistoryBlocks(pageEl, entity)
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
       if (!mainEl.classList.contains('latm-hide-hierarchy')) {
@@ -892,6 +895,52 @@ export class PageViewsManager {
     })
   }
 
+  /**
+   * Hides the entity page's own `<!-- latm-status-history: ... -->` block, which Logseq OG
+   * renders as an empty bullet. Its `.block-content` text is empty, so the block can only be
+   * matched by the `blockid` UUIDs `StatusHistoryStore` knows for the entity (top-level blocks
+   * only; embeds, queries and references are ignored). Classes are diffed in place (zero DOM
+   * churn on unchanged scans). `entity: null` (Hub / non-entity page) only clears the class.
+   *
+   * History is never loaded at startup, so the first sync of an entity page whose history isn't
+   * cached yet starts `loadForEntity` (deduplicated in flight, swallows its own errors). Its
+   * `store.notify()` re-runs this sync via `refreshMounted()`, which then hides the block and
+   * re-renders the Status Change History section.
+   */
+  private syncStatusHistoryBlocks(rootEl: HTMLElement, entity: EntityRecord | null): void {
+    const history = this.ctx.store.statusHistory
+    if (entity && !history.hasLoaded(entity.ticketId)) {
+      void history.loadForEntity(entity)
+    }
+    const historyUuids = new Set(entity ? history.getBlockUuids(entity.ticketId) : [])
+    const blocksRoot = (rootEl.querySelector('.page-blocks-inner') ??
+      rootEl.querySelector('.sidebar-item-content')) as HTMLElement | null
+    const targets = new Set<HTMLElement>()
+
+    if (blocksRoot && historyUuids.size > 0) {
+      blocksRoot.querySelectorAll('.ls-block[blockid]').forEach((node) => {
+        const el = node as HTMLElement
+        const uuid = el.getAttribute('blockid')
+        if (!uuid || !historyUuids.has(uuid)) return
+        if (el.closest('[data-latm-mount], .embed-page, .custom-query, .references')) return
+        const parentBlock = el.parentElement?.closest('.ls-block')
+        if (parentBlock && blocksRoot.contains(parentBlock)) return
+        targets.add(el)
+      })
+    }
+
+    rootEl.querySelectorAll('.latm-hidden-status-history-block').forEach((el) => {
+      if (!targets.has(el as HTMLElement)) {
+        el.classList.remove('latm-hidden-status-history-block')
+      }
+    })
+    targets.forEach((el) => {
+      if (!el.classList.contains('latm-hidden-status-history-block')) {
+        el.classList.add('latm-hidden-status-history-block')
+      }
+    })
+  }
+
   private markHierarchySections(rootEl: HTMLElement): void {
     const foldableTitles = rootEl.querySelectorAll('.foldable-title')
     foldableTitles.forEach((titleEl) => {
@@ -970,6 +1019,7 @@ export class PageViewsManager {
         itemEl.classList.toggle('latm-hide-raw-props', shouldHideRaw)
       }
       this.syncPagePropertiesBlocks(itemEl, shouldHidePageProps, Boolean(entity?.hasPropertiesBlock))
+      this.syncStatusHistoryBlocks(itemEl, entity)
 
       if (shouldHideHierarchy) {
         this.markHierarchySections(itemEl)
@@ -1242,9 +1292,15 @@ export class PageViewsManager {
       'latm-hub-page'
     )
     this.mountedMain.containerEl
-      .querySelectorAll('.latm-hidden-hierarchy-section, .latm-hidden-raw-props-block')
+      .querySelectorAll(
+        '.latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .latm-hidden-status-history-block'
+      )
       .forEach((el) => {
-        el.classList.remove('latm-hidden-hierarchy-section', 'latm-hidden-raw-props-block')
+        el.classList.remove(
+          'latm-hidden-hierarchy-section',
+          'latm-hidden-raw-props-block',
+          'latm-hidden-status-history-block'
+        )
       })
     this.mountedMain.mountEl.remove()
     this.mountedMain.historyEl?.remove()

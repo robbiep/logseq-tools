@@ -27,6 +27,11 @@ export const STYLES = `
   display: none !important;
 }
 
+/* Hide the plugin-owned latm-status-history comment block (rendered by Logseq as an empty bullet) */
+.latm-hidden-status-history-block {
+  display: none !important;
+}
+
 /* Hide native Logseq Hierarchy section on Tasks Management, Task, and Project pages */
 .latm-hide-hierarchy .page-hierarchy,
 .latm-hide-hierarchy .page-hierarchy-links,

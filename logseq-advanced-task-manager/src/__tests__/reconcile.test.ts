@@ -12,11 +12,17 @@ import {
   detectTicketConflicts,
   isPageBlocksEmpty,
 } from '../model/reconcile'
+import {
+  isStatusHistoryBlockContent,
+  parsePageStatusHistoryComment,
+  serializePageStatusHistoryComment,
+} from '../model/statusHistory'
 import type { TaskRecord } from '../model/types'
 import { createMockMutations, createMockStore, createTaskRecord } from './helpers/factories'
 import {
   createFakeLogseq,
   type FakeLogseq,
+  type FakeBlockSeed,
   type FakePageSeed,
   installFakeLogseq,
 } from './helpers/logseqFake'
@@ -388,6 +394,52 @@ describe('TicketReconciler', () => {
 
       expect(fake.Editor.moveBlock).not.toHaveBeenCalled()
       expect(treeUuids(fake.inspect.blocks(CANON))).toEqual(['canon-props', 'e1'])
+      expect(fake.inspect.page(DUP)).toBeNull()
+    })
+
+    it('merges the duplicate history into canonical and moves only user notes above it', async () => {
+      const t = (at: string, from: string | null, to: string) => ({ at, from, to })
+      const canonHistory = [t('2026-11-01 09:00', null, 'Todo'), t('2026-11-02 09:00', 'Todo', 'In Progress')]
+      const dupHistory = [t('2026-11-03 09:00', null, 'Todo'), canonHistory[1]]
+      setup([
+        {
+          name: CANON,
+          blocks: [
+            { content: 'status:: In Progress', uuid: 'canon-props' },
+            { content: 'Existing note', uuid: 'e1' },
+            { content: serializePageStatusHistoryComment(canonHistory), uuid: 'canon-hist' },
+          ],
+        },
+        {
+          name: DUP,
+          blocks: [
+            ...(DUP_PAGE.blocks as FakeBlockSeed[]),
+            { content: serializePageStatusHistoryComment(dupHistory), uuid: 'dup-hist' },
+          ],
+        },
+      ])
+      vi.mocked(store.statusHistory.mergeAndWriteOnPage).mockRestore()
+
+      await reconciler.resolveByRenamingCanonical(canonical, DUP, 'Task 2')
+
+      // The duplicate's history block was never moved as a note.
+      expect(fake.Editor.moveBlock.mock.calls.map((c) => c[0])).toEqual(['n1', 'n2'])
+      expect(treeUuids(fake.inspect.blocks(CANON))).toEqual([
+        'canon-props',
+        'e1',
+        'n1',
+        'n1a',
+        'n2',
+        'canon-hist',
+      ])
+      const historyBlocks = fake.inspect
+        .blocks(CANON)
+        .filter((b) => isStatusHistoryBlockContent(b.content))
+      expect(historyBlocks).toHaveLength(1)
+      expect(parsePageStatusHistoryComment(historyBlocks[0].content)).toEqual([
+        ...canonHistory,
+        dupHistory[0],
+      ])
       expect(fake.inspect.page(DUP)).toBeNull()
     })
 

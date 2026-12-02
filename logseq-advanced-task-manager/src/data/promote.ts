@@ -49,6 +49,7 @@ export async function promoteBlockToTask(
     throw new Error('Source block could not be found.')
   }
 
+  const childUuids = opts.moveChildren ? childUuidsOf(sourceBlock.children) : []
   const { task, titleChanged } = await mutations.createTask({
     title: opts.title,
     status: opts.status,
@@ -58,6 +59,8 @@ export async function promoteBlockToTask(
     due: opts.due,
     labels: opts.labels,
     bodyLines: opts.remainingBodyLines,
+    // The moved children become the page's notes: no stray empty bullet above them.
+    skipInitialBlankBlock: childUuids.length > 0,
   })
 
   const assertGraph = () => {
@@ -70,7 +73,6 @@ export async function promoteBlockToTask(
     }
   }
 
-  const childUuids = opts.moveChildren ? childUuidsOf(sourceBlock.children) : []
   if (childUuids.length > 0 && task.uuid) {
     try {
       await moveBlocksToPageEnd(task.uuid, childUuids, { assertCurrent: assertGraph })
