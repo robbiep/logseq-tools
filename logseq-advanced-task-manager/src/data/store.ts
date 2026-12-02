@@ -3,6 +3,7 @@ import { normalizeLogseqStartOfWeek } from '../model/dates'
 import {
   createEmptyGraphState,
   extractGraphStateFromSettings,
+  mergeGraphStateForWrite,
   sanitizeGraphState,
 } from '../model/graphState'
 import { parseEntityPageName } from '../model/naming'
@@ -135,8 +136,41 @@ export class TaskManagerStore {
     this.pendingGraphStatePersist = false
     if (shouldFlush && this.graphState) {
       this.graphStateLoadedFromPage = true
-      void this.graphPersistence.writeToTasksPage(this.graphState)
+      this.persistGraphState(this.graphState)
     }
+  }
+
+  /**
+   * Queues a read-and-merge write of `state` to `[[Tasks]]`. When the merge picked up
+   * changes synced from another machine, they are adopted in memory (and the UI is
+   * notified) without another write; the written state already contains them.
+   */
+  private persistGraphState(state: GraphState): void {
+    const epoch = this.epoch
+    void this.graphPersistence.writeToTasksPage(state, {
+      defaultHubGroupBy: this.settings.defaultHubGroupBy,
+      onMerged: (merged) => this.adoptMergedGraphState(epoch, state, merged),
+    })
+  }
+
+  /**
+   * Adopts the state a write actually stored. If memory moved on since `sent` was
+   * queued (a newer local edit whose own write is still pending), that edit is
+   * rebased onto `merged` with the same 3-way merge instead of being overwritten.
+   */
+  private adoptMergedGraphState(epoch: number, sent: GraphState, merged: GraphState): void {
+    if (epoch !== this.epoch) return
+    const current = this.graphState
+    const defaultHubGroupBy = this.settings.defaultHubGroupBy
+    const next =
+      current && JSON.stringify(current) !== JSON.stringify(sent)
+        ? mergeGraphStateForWrite(sent, merged, current, defaultHubGroupBy)
+        : merged
+    if (current && JSON.stringify(current) === JSON.stringify(next)) return
+    this.graphState = next
+    this.settings = buildMergedSettings(this.rawLocalSettings, next)
+    this.rebuildLabels()
+    this.notify()
   }
 
   private deduplicateGraphStateIfNeeded(state: GraphState, duplicateCount: number): void {
@@ -147,7 +181,7 @@ export class TaskManagerStore {
     }
     this.lastDedupeKey = key
     this.lastDedupeAt = now
-    void this.graphPersistence.writeToTasksPage(state)
+    this.persistGraphState(state)
   }
 
   public subscribe(listener: StoreListener): () => void {
@@ -211,7 +245,7 @@ export class TaskManagerStore {
     } else {
       this.graphStateLoadedFromPage = true
       if (opts.persist !== false) {
-        void this.graphPersistence.writeToTasksPage(next)
+        this.persistGraphState(next)
       }
     }
     if (opts.notify !== false) {
