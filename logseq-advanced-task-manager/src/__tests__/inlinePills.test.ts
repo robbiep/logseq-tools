@@ -184,6 +184,49 @@ describe('InlinePillsManager (jsdom)', () => {
     expect(btnAfter).toBe(btnBefore)
   })
 
+  it('preserves title casing on refreshAll with and without a store entity', () => {
+    // The anchor's `data-ref` is lowercased, as in Logseq OG; the link text keeps the casing.
+    const task = tasks.get('tasks/(t-42) call dad')!
+    manager.scan()
+    const pill = document.querySelector('.latm-pill-task') as HTMLElement
+    const title = () => pill.querySelector('.latm-pill-title')?.textContent
+
+    tasks.set(task.lowerName, {
+      ...task,
+      originalName: 'Tasks/(T-42) Call DAD',
+      title: 'Call DAD',
+    })
+    manager.refreshAll()
+    expect(title()).toBe('Call DAD')
+
+    // Entity gone: the last known casing is kept.
+    tasks.delete(task.lowerName)
+    manager.refreshAll()
+    expect(title()).toBe('Call DAD')
+  })
+
+  it('keeps title casing for pills that never had a store entity', () => {
+    tasks.clear()
+    manager.scan()
+    const pill = document.querySelector('.latm-pill-task') as HTMLElement
+    const titleSpan = pill.querySelector('.latm-pill-title')
+    expect(titleSpan?.textContent).toBe('Call dad')
+
+    manager.refreshAll()
+    manager.scan()
+    expect(pill.querySelector('.latm-pill-title')?.textContent).toBe('Call dad')
+    // Unchanged state: no DOM churn.
+    expect(pill.querySelector('.latm-pill-title')).toBe(titleSpan)
+  })
+
+  it('takes casing from the page-reference wrapper when the link text is a custom label', () => {
+    tasks.clear()
+    const anchor = document.querySelector('.block-content a.page-ref') as HTMLElement
+    anchor.textContent = 'ring home'
+    manager.scan()
+    expect(document.querySelector('.latm-pill-task .latm-pill-title')?.textContent).toBe('Call dad')
+  })
+
   it('recognizes cross-realm plugin mutations without relying on instanceof Element', () => {
     const fakeCrossRealmNode = {
       nodeType: 1,

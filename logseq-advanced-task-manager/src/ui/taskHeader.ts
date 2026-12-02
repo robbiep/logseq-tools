@@ -40,7 +40,11 @@ export interface TaskViewState {
 
 const taskHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
 
-function clearTaskHeaderControllers(container: HTMLElement): void {
+/**
+ * Destroy the autocomplete controllers (and their document listeners) of a header rendered into
+ * `container`. Runs on re-render; hosts must also call it before unmounting the container.
+ */
+export function clearTaskHeaderControllers(container: HTMLElement): void {
   const existing = taskHeaderControllers.get(container)
   if (existing) {
     for (const ctrl of existing) ctrl.destroy()

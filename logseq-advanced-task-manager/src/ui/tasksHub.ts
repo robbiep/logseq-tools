@@ -157,6 +157,12 @@ function clearViewsBarCleanup(hubContainer: HTMLElement): void {
 export function clearTasksHubResources(container: HTMLElement): void {
   clearViewsBarCleanup(container)
   clearProjectSelectionResources(container)
+  // Project list/table cleanups are keyed by render target: `.latm-hub-body` when ungrouped,
+  // otherwise each project group body.
+  runProjectRendererCleanups(container)
+  container
+    .querySelectorAll('.latm-hub-body, [data-latm-project-group-body="true"]')
+    .forEach((el) => runProjectRendererCleanups(el as HTMLElement))
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
     .forEach((el) => clearGroupedListResources(el as HTMLElement))
@@ -2573,6 +2579,7 @@ function renderProjectsPane(
     tableBtn.classList.toggle('latm-view-toggle-btn-active', state.projectViewMode === 'table')
     gridBtn.classList.toggle('latm-view-toggle-btn-active', state.projectViewMode === 'grid')
 
+    runProjectRendererCleanups(body)
     body
       .querySelectorAll('[data-latm-project-group-body="true"]')
       .forEach((el) => runProjectRendererCleanups(el as HTMLElement))

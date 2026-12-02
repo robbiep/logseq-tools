@@ -14,12 +14,17 @@ import { getDefaultStatusGroupTab, normalizeStatusGroupTab } from '../model/work
 import type { UiContext } from '../ui/context'
 import { stopEvents } from '../ui/popoverPosition'
 import {
+  clearProjectHeaderControllers,
   closeActiveProjectSortPopover,
   renderProjectHeader,
   type ProjectViewState,
 } from '../ui/projectHeader'
 import { renderStatusHistorySection, type StatusHistoryViewState } from '../ui/statusHistory'
-import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
+import {
+  clearTaskHeaderControllers,
+  renderTaskHeader,
+  type TaskViewState,
+} from '../ui/taskHeader'
 import {
   clearTasksHubResources,
   closeActiveHubPopover,
@@ -1215,6 +1220,8 @@ export class PageViewsManager {
       clearTasksHubResources(this.mountedMain.mountEl)
       clearGroupedListResources(this.mountedMain.mountEl)
       clearProjectSelectionResources(this.mountedMain.mountEl)
+      clearTaskHeaderControllers(this.mountedMain.mountEl)
+      clearProjectHeaderControllers(this.mountedMain.mountEl)
       this.mountedMain.mountEl
         .querySelectorAll('[data-latm-grouped-list="true"], .latm-hub-body, .latm-subtasks-card > div')
         .forEach((el) => clearGroupedListResources(el as HTMLElement))

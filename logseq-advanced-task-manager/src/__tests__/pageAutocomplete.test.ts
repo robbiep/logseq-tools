@@ -81,6 +81,44 @@ describe('pageIndex & [[Page]] trigger parsing', () => {
     await idx.search('al')
     expect(fetchAll).toHaveBeenCalledTimes(2)
   })
+
+  it.each(['before', 'after'] as const)(
+    'drops a pre-invalidate fetch that resolves %s the newer one',
+    async (staleOrder) => {
+      const resolvers: Array<(pages: Array<{ originalName: string }>) => void> = []
+      const fetchAll = vi.fn(
+        () =>
+          new Promise<Array<{ originalName: string }>>((resolve) => {
+            resolvers.push(resolve)
+          })
+      )
+      const idx = new PageIndex(fetchAll)
+      const graphA = idx.getCandidates()
+
+      idx.invalidate()
+      const graphB = idx.getCandidates()
+      expect(fetchAll).toHaveBeenCalledTimes(2)
+
+      if (staleOrder === 'before') {
+        resolvers[0]([{ originalName: 'Graph A page' }])
+        await graphA
+        // The stale request must neither fill the cache nor clear the newer in-flight fetch.
+        const joined = idx.getCandidates()
+        expect(fetchAll).toHaveBeenCalledTimes(2)
+        resolvers[1]([{ originalName: 'Graph B page' }])
+        expect((await joined).map((c) => c.name)).toEqual(['Graph B page'])
+      } else {
+        resolvers[1]([{ originalName: 'Graph B page' }])
+        await graphB
+        resolvers[0]([{ originalName: 'Graph A page' }])
+        await graphA
+      }
+
+      expect((await graphB).map((c) => c.name)).toEqual(['Graph B page'])
+      expect((await idx.getCandidates()).map((c) => c.name)).toEqual(['Graph B page'])
+      expect(fetchAll).toHaveBeenCalledTimes(2)
+    }
+  )
 })
 
 describe('Create Task & Create Project modals [[ page autocomplete', () => {
