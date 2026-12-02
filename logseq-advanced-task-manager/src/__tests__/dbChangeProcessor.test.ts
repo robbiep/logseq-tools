@@ -1,0 +1,433 @@
+import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  DbChangeProcessor,
+  type DbChangeProcessorDeps,
+  type DbChangeStage,
+} from '../data/dbChangeProcessor'
+import { GraphChangedError } from '../data/graphChanged'
+import type { EntityRecord } from '../model/types'
+import { createTaskRecord } from './helpers/factories'
+
+const TASK_A = 'Tasks/(T-1) Alpha'
+const TASK_B = 'Tasks/(T-2) Beta'
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void
+  let reject!: (err: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function block(uuid: string, pageName: string | null, content = 'text'): BlockEntity {
+  return {
+    uuid,
+    content,
+    page: pageName ? { originalName: pageName, name: pageName.toLowerCase() } : undefined,
+  } as unknown as BlockEntity
+}
+
+/**
+ * The payload shape Logseq OG actually sends: blocks are `(d/pull db '[*] id)` results whose
+ * `page` is only `{ id }` (see `PAGE_IDS` for the ids `resolvePageName` knows).
+ */
+function ogBlock(uuid: string, pageId: number, content = 'text'): BlockEntity {
+  return { uuid, content, page: { id: pageId } } as unknown as BlockEntity
+}
+
+const PAGE_IDS = new Map<number, string>([
+  [10, 'Tasks'],
+  [11, TASK_A],
+  [12, TASK_B],
+  [13, 'Journal page'],
+])
+
+/** Plain-object deps that record every stage call (in order) into `log`. */
+function createHarness(opts: { debounceMs?: number } = {}) {
+  const log: string[] = []
+  const entities = new Map<string, EntityRecord>([
+    [TASK_A.toLowerCase(), createTaskRecord({ numericId: 1, title: 'Alpha', status: 'Todo' })],
+    [TASK_B.toLowerCase(), createTaskRecord({ numericId: 2, title: 'Beta', status: 'Todo' })],
+  ])
+  const stageErrors: Array<{ stage: DbChangeStage; err: unknown }> = []
+
+  const store = {
+    hasHydratedGraph: true,
+    graphEpoch: 0,
+    getEntityByPageName: vi.fn((name: string | null | undefined) =>
+      name ? (entities.get(name.toLowerCase()) ?? null) : null
+    ),
+    refreshGraphStateFromTasksPage: vi.fn(async () => {
+      log.push('tasks-state')
+      return true
+    }),
+    refreshPages: vi.fn(async (names: string[]) => {
+      log.push(`refresh:${names.join(',')}`)
+    }),
+    statusHistory: {
+      load: vi.fn(async () => {
+        log.push('status-history')
+        return true
+      }),
+    },
+  }
+  const mutations = {
+    isEditedTouchSuppressed: vi.fn((_name: string) => false),
+    touchEditedTimeIfNeeded: vi.fn(
+      async (name: string, _opts?: { previousStatus?: string | null }) => {
+        log.push(`touch:${name}`)
+        return true
+      }
+    ),
+    updateTaskFields: vi.fn(async () => {}),
+  }
+  const todoSync = {
+    handleDbChangedBlocks: vi.fn(async (blocks: BlockEntity[]) => {
+      log.push(`todo-sync:${blocks.map((b) => b.uuid).join(',')}`)
+    }),
+  }
+  const reconciler = {
+    handleChangedBlocks: vi.fn(async (blocks: BlockEntity[]) => {
+      log.push(`reconcile:${blocks.map((b) => b.uuid).join(',')}`)
+    }),
+  }
+  const pageIndex = { invalidate: vi.fn(() => log.push('invalidate')) }
+  const hydration = { ensureHydrated: vi.fn() }
+  const observer = { scheduleScan: vi.fn(() => log.push('scan')) }
+  const resolvePageName = vi.fn(async (pageId: number) => PAGE_IDS.get(pageId) ?? null)
+
+  const deps: DbChangeProcessorDeps = {
+    store,
+    mutations,
+    todoSync,
+    reconciler,
+    pageIndex,
+    hydration,
+    observer,
+    resolvePageName,
+    getHostDoc: () => document,
+    onStageError: (stage, err) => stageErrors.push({ stage, err }),
+    debounceMs: opts.debounceMs ?? 180,
+  }
+  const processor = new DbChangeProcessor(deps)
+  return {
+    processor,
+    log,
+    entities,
+    stageErrors,
+    store,
+    mutations,
+    todoSync,
+    reconciler,
+    hydration,
+    observer,
+    resolvePageName,
+  }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('DbChangeProcessor', () => {
+  it('runs batches strictly one at a time in FIFO order', async () => {
+    const h = createHarness()
+    const gate = deferred()
+    h.store.refreshPages.mockImplementationOnce(async (names: string[]) => {
+      h.log.push(`refresh-start:${names.join(',')}`)
+      await gate.promise
+      h.log.push(`refresh-end:${names.join(',')}`)
+    })
+
+    h.processor.enqueue([block('a1', TASK_A)])
+    const first = h.processor.flush()
+    await Promise.resolve()
+    h.processor.enqueue([block('b1', TASK_B)])
+    const second = h.processor.flush()
+
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.log).toContain(`refresh-start:${TASK_A}`)
+    expect(h.log).not.toContain(`refresh:${TASK_B}`)
+    expect(h.store.refreshPages).toHaveBeenCalledTimes(1)
+
+    gate.resolve()
+    await first
+    await second
+
+    const firstScan = h.log.indexOf('scan')
+    expect(h.log.indexOf(`refresh-end:${TASK_A}`)).toBeLessThan(firstScan)
+    expect(firstScan).toBeLessThan(h.log.indexOf(`refresh:${TASK_B}`))
+    expect(h.observer.scheduleScan).toHaveBeenCalledTimes(2)
+  })
+
+  it('coalesces rapid enqueues into one batch, deduping pages and keeping the latest block', async () => {
+    vi.useFakeTimers()
+    const h = createHarness({ debounceMs: 180 })
+
+    h.processor.enqueue([block('a1', TASK_A, 'old')])
+    vi.advanceTimersByTime(100)
+    h.processor.enqueue([block('a1', TASK_A, 'new'), block('b1', TASK_B)])
+    vi.advanceTimersByTime(100)
+    expect(h.store.refreshPages).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(80)
+
+    expect(h.store.refreshPages).toHaveBeenCalledTimes(1)
+    expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
+    expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledTimes(2)
+    const blocks = h.todoSync.handleDbChangedBlocks.mock.calls[0]?.[0] ?? []
+    expect(blocks.map((b) => [b.uuid, b.content])).toEqual([
+      ['a1', 'new'],
+      ['b1', 'text'],
+    ])
+    expect(h.reconciler.handleChangedBlocks).toHaveBeenCalledWith(blocks, document)
+  })
+
+  it('classifies [[Tasks]], metadata comments, and suppressed edits', async () => {
+    const h = createHarness()
+    h.mutations.isEditedTouchSuppressed.mockImplementation((name: string) => name === TASK_B)
+
+    h.processor.enqueue([
+      block('t1', 'Tasks'),
+      block('a1', TASK_A),
+      block('b1', TASK_B),
+      block('x1', 'Some other page'),
+    ])
+    await h.processor.flush()
+
+    expect(h.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
+    expect(h.store.statusHistory.load).toHaveBeenCalledTimes(1)
+    expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
+    expect(h.mutations.touchEditedTimeIfNeeded.mock.calls.map((c) => c[0])).toEqual([TASK_A])
+
+    const h2 = createHarness()
+    h2.processor.enqueue([block('m1', null, '<!-- latm-status-history: {} -->')])
+    await h2.processor.flush()
+    expect(h2.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
+    expect(h2.store.refreshPages).not.toHaveBeenCalled()
+  })
+
+  describe('Logseq OG payloads (page as { id } only)', () => {
+    it('resolves page ids so a hand-edited status:: refreshes the task and stamps edited', async () => {
+      const h = createHarness()
+      h.store.refreshPages.mockImplementationOnce(async () => {
+        h.entities.set(
+          TASK_A.toLowerCase(),
+          createTaskRecord({ numericId: 1, title: 'Alpha', status: 'Done' })
+        )
+      })
+
+      h.processor.enqueue([
+        ogBlock('a1', 11, 'status:: Done'),
+        ogBlock('a2', 11),
+        ogBlock('j1', 13),
+      ])
+      await h.processor.flush()
+
+      // One lookup per distinct page id, not per block.
+      expect(h.resolvePageName.mock.calls.map((c) => c[0])).toEqual([11, 13])
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A])
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+        previousStatus: 'Todo',
+      })
+      expect(h.store.refreshGraphStateFromTasksPage).not.toHaveBeenCalled()
+    })
+
+    it('reloads [[Tasks]] state when a block resolves to the Tasks page', async () => {
+      const h = createHarness()
+      h.processor.enqueue([ogBlock('t1', 10)])
+      await h.processor.flush()
+      expect(h.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
+      expect(h.store.statusHistory.load).toHaveBeenCalledTimes(1)
+      expect(h.store.refreshPages).not.toHaveBeenCalled()
+    })
+
+    it('skips the edited stamp for pages whose self-write is suppressed', async () => {
+      const h = createHarness()
+      h.mutations.isEditedTouchSuppressed.mockImplementation((name: string) => name === TASK_A)
+      h.processor.enqueue([ogBlock('a1', 11), ogBlock('b1', 12)])
+      await h.processor.flush()
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
+      expect(h.mutations.touchEditedTimeIfNeeded.mock.calls.map((c) => c[0])).toEqual([TASK_B])
+    })
+
+    it('classifies a page entity in the payload by its own name', async () => {
+      const h = createHarness()
+      const pageEntity = { uuid: 'page-a', name: TASK_A.toLowerCase(), originalName: TASK_A }
+      h.processor.enqueue([pageEntity as unknown as BlockEntity])
+      await h.processor.flush()
+      expect(h.resolvePageName).not.toHaveBeenCalled()
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A])
+    })
+
+    it('reports a failed page lookup and still processes the other pages', async () => {
+      const h = createHarness()
+      const boom = new Error('getPage failed')
+      h.resolvePageName.mockRejectedValueOnce(boom)
+      h.processor.enqueue([ogBlock('a1', 11), ogBlock('b1', 12)])
+      await h.processor.flush()
+      expect(h.stageErrors).toEqual([{ stage: 'resolve-pages', err: boom }])
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_B])
+      expect(h.observer.scheduleScan).toHaveBeenCalled()
+    })
+  })
+
+  it('requests hydration when the graph is not hydrated yet, without queueing edited pages', async () => {
+    const h = createHarness()
+    h.store.hasHydratedGraph = false
+    h.processor.enqueue([block('a1', TASK_A)])
+    await h.processor.flush()
+    expect(h.hydration.ensureHydrated).toHaveBeenCalledWith('db-changed')
+    expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A])
+    expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+  })
+
+  describe('per-stage error isolation', () => {
+    it('keeps running after the [[Tasks]] state refresh rejects', async () => {
+      const h = createHarness()
+      const boom = new Error('tasks read failed')
+      h.store.refreshGraphStateFromTasksPage.mockRejectedValueOnce(boom)
+
+      h.processor.enqueue([block('t1', 'Tasks'), block('a1', TASK_A)])
+      await h.processor.flush()
+
+      expect(h.stageErrors).toEqual([{ stage: 'tasks-state', err: boom }])
+      expect(h.store.statusHistory.load).toHaveBeenCalled()
+      expect(h.store.refreshPages).toHaveBeenCalled()
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalled()
+      expect(h.todoSync.handleDbChangedBlocks).toHaveBeenCalled()
+      expect(h.reconciler.handleChangedBlocks).toHaveBeenCalled()
+      expect(h.observer.scheduleScan).toHaveBeenCalledWith(40)
+    })
+
+    it('touches later pages when one touchEditedTimeIfNeeded fails', async () => {
+      const h = createHarness()
+      const boom = new Error('touch failed')
+      h.mutations.touchEditedTimeIfNeeded.mockRejectedValueOnce(boom)
+
+      h.processor.enqueue([block('a1', TASK_A), block('b1', TASK_B)])
+      await h.processor.flush()
+
+      expect(h.stageErrors).toEqual([{ stage: 'touch-edited', err: boom }])
+      expect(h.mutations.touchEditedTimeIfNeeded.mock.calls.map((c) => c[0])).toEqual([
+        TASK_A,
+        TASK_B,
+      ])
+      expect(h.todoSync.handleDbChangedBlocks).toHaveBeenCalled()
+      expect(h.reconciler.handleChangedBlocks).toHaveBeenCalled()
+      expect(h.observer.scheduleScan).toHaveBeenCalled()
+    })
+
+    it('still reconciles and rescans when todoSync throws', async () => {
+      const h = createHarness()
+      const boom = new Error('sync failed')
+      h.todoSync.handleDbChangedBlocks.mockRejectedValueOnce(boom)
+
+      h.processor.enqueue([block('a1', TASK_A)])
+      await h.processor.flush()
+
+      expect(h.stageErrors).toEqual([{ stage: 'todo-sync', err: boom }])
+      expect(h.reconciler.handleChangedBlocks).toHaveBeenCalled()
+      expect(h.observer.scheduleScan).toHaveBeenCalled()
+    })
+
+    it('does not poison the queue after a failing batch', async () => {
+      const h = createHarness()
+      h.store.refreshPages.mockRejectedValueOnce(new Error('refresh failed'))
+      h.processor.enqueue([block('a1', TASK_A)])
+      await h.processor.flush()
+      h.processor.enqueue([block('b1', TASK_B)])
+      await h.processor.flush()
+      expect(h.store.refreshPages).toHaveBeenLastCalledWith([TASK_B])
+      expect(h.observer.scheduleScan).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('passes previousStatus only when refreshPages changed the status', async () => {
+    const h = createHarness()
+    h.store.refreshPages.mockImplementationOnce(async () => {
+      h.entities.set(
+        TASK_A.toLowerCase(),
+        createTaskRecord({ numericId: 1, title: 'Alpha', status: 'Done' })
+      )
+    })
+
+    h.processor.enqueue([block('a1', TASK_A), block('b1', TASK_B)])
+    await h.processor.flush()
+
+    expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+      previousStatus: 'Todo',
+    })
+    expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_B, {
+      previousStatus: null,
+    })
+  })
+
+  describe('graph switch & destroy', () => {
+    it('cancels a pending debounced batch on resetForGraphChange()', async () => {
+      vi.useFakeTimers()
+      const h = createHarness()
+      h.processor.enqueue([block('a1', TASK_A)])
+      h.processor.resetForGraphChange()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(h.store.refreshPages).not.toHaveBeenCalled()
+      expect(h.observer.scheduleScan).not.toHaveBeenCalled()
+
+      // A flush after the reset has nothing left from the old graph.
+      await h.processor.flush()
+      expect(h.store.refreshPages).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['graphEpoch change', (h: ReturnType<typeof createHarness>) => (h.store.graphEpoch += 1)],
+      ['resetForGraphChange()', (h: ReturnType<typeof createHarness>) =>
+        h.processor.resetForGraphChange()],
+      ['destroy()', (h: ReturnType<typeof createHarness>) => h.processor.destroy()],
+    ])('aborts remaining stages after a mid-batch %s', async (_label, interrupt) => {
+      const h = createHarness()
+      const gate = deferred()
+      h.store.refreshPages.mockImplementationOnce(async () => {
+        await gate.promise
+      })
+
+      h.processor.enqueue([block('a1', TASK_A)])
+      const run = h.processor.flush()
+      await new Promise((r) => setTimeout(r, 0))
+      expect(h.store.refreshPages).toHaveBeenCalled()
+
+      interrupt(h)
+      gate.resolve()
+      await run
+
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+      expect(h.todoSync.handleDbChangedBlocks).not.toHaveBeenCalled()
+      expect(h.reconciler.handleChangedBlocks).not.toHaveBeenCalled()
+      expect(h.observer.scheduleScan).not.toHaveBeenCalled()
+      expect(h.stageErrors).toEqual([])
+    })
+
+    it('stops silently on GraphChangedError without reporting it', async () => {
+      const h = createHarness()
+      h.store.refreshPages.mockRejectedValueOnce(new GraphChangedError())
+      h.processor.enqueue([block('a1', TASK_A)])
+      await h.processor.flush()
+      expect(h.stageErrors).toEqual([])
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+      expect(h.observer.scheduleScan).not.toHaveBeenCalled()
+    })
+
+    it('ignores enqueue() after destroy()', async () => {
+      vi.useFakeTimers()
+      const h = createHarness()
+      h.processor.destroy()
+      h.processor.enqueue([block('a1', TASK_A)])
+      await vi.advanceTimersByTimeAsync(500)
+      await h.processor.flush()
+      expect(h.store.refreshPages).not.toHaveBeenCalled()
+    })
+  })
+})

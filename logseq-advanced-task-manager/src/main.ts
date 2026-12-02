@@ -1,5 +1,6 @@
 import '@logseq/libs'
-import type { BlockEntity, SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin'
+import type { SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin'
+import { DbChangeProcessor } from './data/dbChangeProcessor'
 import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
 import { isPageConfirmedEmpty } from './data/pageEmptiness'
@@ -21,7 +22,7 @@ import {
   toWikiLink,
 } from './model/naming'
 import type { EntityRecord } from './model/types'
-import { reportFailure } from './reportFailure'
+import { reportFailure, showFailureToast } from './reportFailure'
 import { STYLES } from './styles'
 import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
@@ -455,12 +456,6 @@ async function main(): Promise<void> {
   )
 
   // Subscriptions & Incremental DB updates
-  let dbTimer: ReturnType<typeof setTimeout> | null = null
-  const pendingChangedPages = new Set<string>()
-  const pendingEditedPages = new Set<string>()
-  const pendingChangedBlocks = new Map<string, BlockEntity>()
-  let pendingTasksPageChanged = false
-
   const onEditorFocusOut = (e: Event) => {
     const target = e.target as HTMLElement | null
     if (!target || target.tagName !== 'TEXTAREA') return
@@ -496,86 +491,33 @@ async function main(): Promise<void> {
     handleRouteChanged().catch(logFailure('Route change handling'))
   })
 
+  const dbChangeProcessor = new DbChangeProcessor({
+    store,
+    mutations,
+    todoSync,
+    reconciler,
+    pageIndex,
+    hydration,
+    observer,
+    resolvePageName: async (pageId) => {
+      const page = await logseq.Editor.getPage(pageId)
+      return page?.originalName || page?.name || null
+    },
+    getHostDoc: () => hostDoc,
+    onStageError: (stage, err) => {
+      showFailureToast({ showToast }, err, `Syncing page changes failed (${stage})`)
+    },
+  })
+
   const offDb = logseq.DB.onChanged(({ blocks }) => {
-    if (Array.isArray(blocks)) {
-      for (const blk of blocks) {
-        if (!blk) continue
-        if (blk.uuid) pendingChangedBlocks.set(blk.uuid, blk)
-        const pageName =
-          (blk.page as { originalName?: string; name?: string } | undefined)?.originalName ||
-          (blk.page as { name?: string } | undefined)?.name
-        if (pageName) {
-          if (pageName.trim().toLowerCase() === 'tasks') {
-            pendingTasksPageChanged = true
-          } else if (parseEntityPageName(pageName)) {
-            pendingChangedPages.add(pageName)
-            if (store.hasHydratedGraph && !mutations.isEditedTouchSuppressed(pageName)) {
-              pendingEditedPages.add(pageName)
-            }
-          }
-        } else if (
-          typeof blk.content === 'string' &&
-          (blk.content.includes('latm-state:') || blk.content.includes('latm-status-history:'))
-        ) {
-          pendingTasksPageChanged = true
-        }
-      }
-    }
-
-    if (dbTimer) clearTimeout(dbTimer)
-    dbTimer = setTimeout(() => {
-      dbTimer = null
-      const pageBatch = Array.from(pendingChangedPages)
-      const editedPageBatch = Array.from(pendingEditedPages)
-      const blockBatch = Array.from(pendingChangedBlocks.values())
-      const shouldRefreshTasksState = pendingTasksPageChanged
-      pendingChangedPages.clear()
-      pendingEditedPages.clear()
-      pendingChangedBlocks.clear()
-      pendingTasksPageChanged = false
-
-      const applyChanges = async () => {
-        pageIndex.invalidate()
-        if (!store.hasHydratedGraph) {
-          hydration.ensureHydrated('db-changed')
-        }
-        if (shouldRefreshTasksState) {
-          await store.refreshGraphStateFromTasksPage()
-          await store.statusHistory.load()
-        }
-        const statusBefore = new Map<string, string | undefined>()
-        for (const pageName of editedPageBatch) {
-          statusBefore.set(pageName, store.getEntityByPageName(pageName)?.status)
-        }
-        if (pageBatch.length > 0) {
-          await store.refreshPages(pageBatch)
-        }
-        for (const pageName of editedPageBatch) {
-          const prevStatus = statusBefore.get(pageName)
-          const nextStatus = store.getEntityByPageName(pageName)?.status
-          await mutations.touchEditedTimeIfNeeded(pageName, {
-            previousStatus:
-              prevStatus !== undefined && nextStatus !== undefined && prevStatus !== nextStatus
-                ? prevStatus
-                : null,
-          })
-        }
-        if (blockBatch.length > 0) {
-          await todoSync.handleDbChangedBlocks(blockBatch, async (taskName, nextStatus, opts) => {
-            await mutations.updateTaskFields(taskName, { status: nextStatus }, opts)
-          })
-          await reconciler.handleChangedBlocks(blockBatch, hostDoc)
-        }
-        observer.scheduleScan(40)
-      }
-      reportFailure({ showToast }, applyChanges(), 'Syncing page changes failed')
-    }, 180)
+    dbChangeProcessor.enqueue(blocks)
   })
 
   const offGraph = logseq.App.onCurrentGraphChanged(() => {
     rawPropsOverrides.clear()
     pageIndex.invalidate()
     store.resetForGraphChange()
+    dbChangeProcessor.resetForGraphChange()
     pageViews.resetForGraphChange()
     void hydration.trigger('graph-changed')
   })
@@ -593,7 +535,7 @@ async function main(): Promise<void> {
   })
 
   logseq.beforeunload(async () => {
-    if (dbTimer) clearTimeout(dbTimer)
+    dbChangeProcessor.destroy()
     hostDoc.removeEventListener('focusout', onEditorFocusOut, true)
     hydration.destroy()
     reconciler.destroy()

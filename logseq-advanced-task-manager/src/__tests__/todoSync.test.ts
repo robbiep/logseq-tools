@@ -132,7 +132,11 @@ describe('TodoSyncManager.syncLinkedTodosForTask', () => {
 
     await createTodoSync().syncLinkedTodosForTask(`  ${task.originalName}  `, 'completed')
 
-    expect(fake.DB.datascriptQuery).toHaveBeenCalledWith(expect.any(String), task.lowerName)
+    // The page name is embedded as an EDN string literal, never passed as a `:in` input
+    // (Logseq OG reads string inputs as EDN, so `tasks/(t-1) ...` would be an invalid symbol).
+    const [query, ...inputs] = fake.DB.datascriptQuery.mock.calls[0] ?? []
+    expect(inputs).toEqual([])
+    expect(query).toContain(`[?p :block/name ${JSON.stringify(task.lowerName)}]`)
     expect(fake.inspect.contents('Notes')).toEqual([
       `DONE ${LINK} first`,
       `DONE ${LINK} second\nmore detail`,

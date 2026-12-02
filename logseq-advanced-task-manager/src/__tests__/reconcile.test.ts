@@ -193,6 +193,9 @@ describe('reconcile model', () => {
       await reconciler.resolveByKeepingCanonical(canonical, 'Tasks/(T-1) Task 2')
 
       expect(fake.inspect.contents('Notes')).toEqual(['See [[Tasks/(T-1) Task 1]]'])
+      const [query, ...inputs] = fake.DB.datascriptQuery.mock.calls[0] ?? []
+      expect(inputs).toEqual([])
+      expect(query).toContain('[?p :block/name "tasks/(t-1) task 2"]')
     } finally {
       restore()
     }
