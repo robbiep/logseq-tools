@@ -12,6 +12,7 @@ import { reportFailure } from '../reportFailure'
 import type { EntityMutations } from './mutations'
 import { isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
+import { normalizeUuid } from './uuid'
 
 export interface LiveTicketConflict {
   ticketId: string
@@ -484,7 +485,7 @@ export class TicketReconciler {
       )) as Array<[unknown, string]> | null
 
       for (const row of rows ?? []) {
-        const uuid = typeof row[0] === 'string' ? row[0] : String(row[0] ?? '')
+        const uuid = normalizeUuid(row[0])
         const content = row[1]
         if (uuid && typeof content === 'string') {
           candidateBlocks.set(uuid, content)

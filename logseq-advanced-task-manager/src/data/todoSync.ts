@@ -12,6 +12,7 @@ import {
   taskCategoryToMarker,
 } from '../model/workflows'
 import type { TaskManagerStore } from './store'
+import { normalizeUuid } from './uuid'
 
 export type UpdateTaskStatusFn = (
   taskPageName: string,
@@ -59,7 +60,7 @@ export class TodoSyncManager {
       const items: LegacyTodoItem[] = []
       for (const row of rows ?? []) {
         const [rawUuid, marker, content, pageOrig, pageLower] = row
-        const uuid = typeof rawUuid === 'string' ? rawUuid : String(rawUuid ?? '')
+        const uuid = normalizeUuid(rawUuid)
         if (!uuid || !isUnpromotedLegacyTodo(content)) continue
         items.push({
           uuid,
@@ -100,7 +101,7 @@ export class TodoSyncManager {
       )) as Array<[unknown, string]> | null
 
       for (const row of rows ?? []) {
-        const uuid = typeof row[0] === 'string' ? row[0] : String(row[0] ?? '')
+        const uuid = normalizeUuid(row[0])
         const content = row[1]
         if (!uuid || typeof content !== 'string') continue
         const linked = parseLinkedTodoBlock(content)
