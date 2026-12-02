@@ -2,6 +2,7 @@ import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GraphStatePersistence } from '../data/graphState'
 import { TaskManagerStore } from '../data/store'
+import { stringifyForHtmlComment } from '../model/commentJson'
 import {
   createEmptyGraphState,
   extractAllGraphStatesFromBlocks,
@@ -497,6 +498,79 @@ describe('graphState model & hydration', () => {
     const emptyOther = createEmptyGraphState()
     const merged = mergeGraphStates([emptyOther, state])
     expect(merged.hubViewState).toEqual(state.hubViewState)
+  })
+
+  it('escapes [[ ]] and --> inside strings and keys while round-tripping losslessly', () => {
+    const query = 'see [[Wiki Link]] ]] [[ [[[triple]]] a-->b c:\\[[d]] "[[quoted]]"'
+    const state = createEmptyGraphState()
+    state.labelColors = { '[[urgent]]-->now': '#ef4444' }
+    state.savedViews = [
+      createSavedViewFromState(
+        '[[Tasks]] --> Review',
+        {
+          preset: 'active',
+          filter: {
+            ...createDefaultFilterState(DEFAULT_SETTINGS),
+            search: query,
+            projects: ['[[Projects/(P-1) Core]]'],
+          },
+          showSubtasks: true,
+        },
+        [],
+        'v-links'
+      ),
+    ]
+    state.hubViewState = {
+      activePane: 'tasks',
+      tasks: {
+        preset: 'active',
+        activeViewId: 'v-links',
+        viewMode: 'list',
+        showSubtasks: true,
+        showClosedSubtasks: false,
+        filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), search: query },
+      },
+      projects: {
+        preset: 'active',
+        activeViewId: null,
+        viewMode: 'table',
+        filter: { ...createDefaultProjectFilterState(), statuses: ['[[Blocked]]'] },
+      },
+    }
+
+    const comment = serializeGraphStateComment(state)
+    expect(comment).not.toContain('[[')
+    expect(comment).not.toContain(']]')
+    expect(comment.match(/-->/g)).toHaveLength(1)
+    expect(comment.endsWith(' -->')).toBe(true)
+
+    const parsed = parseGraphStateComment(comment)
+    expect(parsed.found).toBe(true)
+    expect(parsed.parsed).toMatchObject({
+      labelColors: state.labelColors,
+      savedViews: [
+        {
+          name: '[[Tasks]] --> Review',
+          filter: { search: query, projects: ['[[Projects/(P-1) Core]]'] },
+        },
+      ],
+      hubViewState: {
+        tasks: { filter: { search: query } },
+        projects: { filter: { statuses: ['[[Blocked]]'] } },
+      },
+    })
+  })
+
+  it('leaves structural brackets of nested arrays intact so the JSON stays valid', () => {
+    const payload = { nested: [['a'], [['[[b]]', 'c]]']]], empty: [[]], '[[key]]': '-->' }
+    const json = stringifyForHtmlComment(payload)
+    expect(json).toContain('[["a"]')
+    expect(json).toContain('"empty":[[]]')
+    expect(json).not.toContain('-->')
+    for (const literal of json.match(/"(?:\\.|[^"\\])*"/g) ?? []) {
+      expect(literal).not.toMatch(/\[\[|\]\]/)
+    }
+    expect(JSON.parse(json)).toEqual(payload)
   })
 })
 

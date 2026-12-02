@@ -23,6 +23,7 @@ import {
   MAX_TABLE_BADGE_CHARS,
   renameProjectSavedView,
   renameSavedView,
+  rewriteHubViewStateForStatusChanges,
   rewriteProjectSavedViewsForStatusChanges,
   rewriteSavedViewsForStatusChanges,
   sanitizeHubViewState,
@@ -737,3 +738,67 @@ describe('showClosedSubtasks persistence', () => {
   })
 })
 
+describe('rewriteHubViewStateForStatusChanges', () => {
+  const none = { renamedMap: new Map<string, string>(), deletedLower: new Set<string>() }
+  const makeHubViewState = (taskStatuses: string[], projectStatuses: string[]) =>
+    sanitizeHubViewState(
+      {
+        tasks: { filter: { statuses: taskStatuses, search: 'keep' } },
+        projects: { filter: { statuses: projectStatuses } },
+      },
+      'status'
+    )!
+
+  it('applies Task and Project renames to their own pane without mutating the input', () => {
+    const input = makeHubViewState(['Complete', 'Todo'], ['Complete', 'Active'])
+    const res = rewriteHubViewStateForStatusChanges(
+      input,
+      { ...none, renamedMap: new Map([['complete', 'Done']]) },
+      { ...none, renamedMap: new Map([['active', 'In Flight']]) }
+    )
+    expect(res.changed).toBe(true)
+    expect(res.hubViewState?.tasks.filter.statuses).toEqual(['Done', 'Todo'])
+    expect(res.hubViewState?.tasks.filter.search).toBe('keep')
+    expect(res.hubViewState?.projects.filter.statuses).toEqual(['Complete', 'In Flight'])
+    expect(input.tasks.filter.statuses).toEqual(['Complete', 'Todo'])
+    expect(input.projects.filter.statuses).toEqual(['Complete', 'Active'])
+  })
+
+  it('removes deleted statuses case-insensitively', () => {
+    const input = makeHubViewState(['CANCELED', 'Todo'], ['On Hold'])
+    const res = rewriteHubViewStateForStatusChanges(
+      input,
+      { ...none, deletedLower: new Set(['canceled']) },
+      { ...none, deletedLower: new Set(['on hold']) }
+    )
+    expect(res.changed).toBe(true)
+    expect(res.hubViewState?.tasks.filter.statuses).toEqual(['Todo'])
+    expect(res.hubViewState?.projects.filter.statuses).toEqual([])
+  })
+
+  it('de-duplicates when renaming into an already-selected status', () => {
+    const input = makeHubViewState(['done', 'Complete'], [])
+    const res = rewriteHubViewStateForStatusChanges(
+      input,
+      { ...none, renamedMap: new Map([['complete', 'Done']]) },
+      none
+    )
+    expect(res.changed).toBe(true)
+    expect(res.hubViewState?.tasks.filter.statuses).toEqual(['done'])
+    expect(res.hubViewState?.projects).toBe(input.projects)
+  })
+
+  it('is a no-op when hubViewState is absent or no selected status is affected', () => {
+    const renamed = { ...none, renamedMap: new Map([['complete', 'Done']]) }
+    expect(rewriteHubViewStateForStatusChanges(undefined, renamed, renamed)).toEqual({
+      changed: false,
+      hubViewState: undefined,
+    })
+    const input = makeHubViewState(['Todo'], [])
+    for (const changes of [none, renamed]) {
+      const res = rewriteHubViewStateForStatusChanges(input, changes, changes)
+      expect(res.changed).toBe(false)
+      expect(res.hubViewState).toBe(input)
+    }
+  })
+})

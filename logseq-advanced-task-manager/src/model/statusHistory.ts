@@ -8,8 +8,11 @@
  *
  * `at` uses the same plaintext `<preferredDateFormat> HH:mm` timestamp as `created::`
  * / `edited::` / `status-changed::`. Status names are stored as plain text (never
- * `[[wiki-links]]`) and `-->` is escaped inside the JSON.
+ * `[[wiki-links]]`), and `stringifyForHtmlComment` escapes `[[`, `]]` and `-->` inside
+ * the JSON strings.
  */
+
+import { stringifyForHtmlComment } from './commentJson'
 
 export const STATUS_HISTORY_VERSION = 1
 export const STATUS_HISTORY_COMMENT_PREFIX = 'latm-status-history:'
@@ -99,9 +102,7 @@ export function serializeStatusHistoryComment(record: StatusHistoryRecord): stri
     id: normalizeTicketKey(record.ticketId),
     entries: sanitizeStatusHistoryEntries(record.entries),
   }
-  const safeJson = JSON.stringify(payload)
-    .replace(/-->/g, '--\\u003e')
-    .replace(/[\r\n]/g, ' ')
+  const safeJson = stringifyForHtmlComment(payload)
   return `<!-- ${STATUS_HISTORY_COMMENT_PREFIX} ${safeJson} -->`
 }
 

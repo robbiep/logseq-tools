@@ -7,6 +7,8 @@ import {
   cloneProjectFilterState,
   normalizeProjectViewMode,
   normalizeTaskViewMode,
+  rewriteStatusFilterList,
+  type StatusFilterChanges,
 } from '../model/views'
 import { getDefaultStatusGroupTab, normalizeStatusGroupTab } from '../model/workflows'
 import type { UiContext } from '../ui/context'
@@ -255,6 +257,32 @@ export class PageViewsManager {
       legacyCount: this.hubState.legacyCount,
       ephemeralViewState: true,
       compact: true,
+    }
+  }
+
+  /**
+   * Applies status renames/deletes to the filters held by the main and sidebar Hubs. They
+   * are not re-read from `hubViewState` after hydration, so stale names would otherwise stay
+   * on screen and be persisted again by the next view change. Does not re-render.
+   */
+  public rewriteHubStatusFilters(
+    taskChanges: StatusFilterChanges,
+    projectChanges: StatusFilterChanges
+  ): void {
+    const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
+    for (const state of [this.hubState, ...sidebarStates]) {
+      state.filter.statuses = rewriteStatusFilterList(
+        state.filter.statuses,
+        taskChanges.renamedMap,
+        taskChanges.deletedLower
+      ).updated
+      if (state.projectFilter) {
+        state.projectFilter.statuses = rewriteStatusFilterList(
+          state.projectFilter.statuses,
+          projectChanges.renamedMap,
+          projectChanges.deletedLower
+        ).updated
+      }
     }
   }
 

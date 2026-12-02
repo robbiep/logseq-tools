@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
-import { createDefaultFilterState } from '../model/query'
+import { PageViewsManager } from '../host/pageViews'
+import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS, getDefaultStatusName } from '../model/workflows'
 import type { UiContext } from '../ui/context'
@@ -314,6 +315,57 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       expect(entityType).toBe('task')
       expect((statusMap as Map<string, string>).get('complete')).toBe('Done')
       expect(store.settings.savedViews[0].filter.statuses).toEqual(['Done', 'Canceled'])
+    })
+
+    it('rewrites persisted and live Hub status filters so a later view change cannot restore old names', async () => {
+      store.updateGraphState(
+        {
+          hubViewState: {
+            activePane: 'tasks',
+            tasks: {
+              preset: 'closed',
+              activeViewId: null,
+              viewMode: 'list',
+              showSubtasks: true,
+              showClosedSubtasks: false,
+              filter: {
+                ...createDefaultFilterState(DEFAULT_SETTINGS),
+                statuses: ['Complete', 'Canceled'],
+              },
+            },
+            projects: {
+              preset: 'active',
+              activeViewId: null,
+              viewMode: 'table',
+              filter: { ...createDefaultProjectFilterState(), statuses: ['Complete'] },
+            },
+          },
+        },
+        { persist: false }
+      )
+      const pageViews = new PageViewsManager(ctx)
+      ctx.rewriteLiveHubStatusFilters = (taskChanges, projectChanges) =>
+        pageViews.rewriteHubStatusFilters(taskChanges, projectChanges)
+
+      openSettingsDrawer(ctx)
+      const drawer = document.querySelector('[data-latm-mount="settings-drawer"]')!
+      const input = drawer
+        .querySelector('[data-latm-status-row="Complete"]')!
+        .querySelector('input[type="text"]') as HTMLInputElement
+      input.value = 'Done'
+      input.dispatchEvent(new Event('input'))
+      ;(drawer.querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement).click()
+
+      expect(store.settings.hubViewState?.tasks.filter.statuses).toEqual(['Done', 'Canceled'])
+      // The first row named "Complete" is the Task one; Project statuses are unchanged.
+      expect(store.settings.hubViewState?.projects.filter.statuses).toEqual(['Complete'])
+
+      // Persists the live Hub state over hubViewState.
+      pageViews.setHubPane('projects')
+      expect(store.settings.hubViewState?.activePane).toBe('projects')
+      expect(store.settings.hubViewState?.tasks.filter.statuses).toEqual(['Done', 'Canceled'])
+      pageViews.destroy()
+      await vi.waitFor(() => expect(showToastSpy).toHaveBeenCalled())
     })
 
     it('deletes unused status immediately without modal, and prompts reassignment dialog for in-use Task and Project statuses', async () => {

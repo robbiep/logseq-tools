@@ -1,3 +1,4 @@
+import { stringifyForHtmlComment } from './commentJson'
 import type { GraphState, PluginSettings, StatusGroupTab } from './types'
 import {
   cloneHubViewState,
@@ -109,9 +110,7 @@ export function serializeGraphStateComment(state: GraphState): string {
     viewSorts: sanitizeViewSortsMap(clean.viewSorts),
     ...(clean.hubViewState ? { hubViewState: clean.hubViewState } : {}),
   }
-  const safeJson = JSON.stringify(payload)
-    .replace(/-->/g, '--\\u003e')
-    .replace(/[\r\n]/g, ' ')
+  const safeJson = stringifyForHtmlComment(payload)
   return `<!-- ${GRAPH_STATE_COMMENT_PREFIX} ${safeJson} -->`
 }
 
