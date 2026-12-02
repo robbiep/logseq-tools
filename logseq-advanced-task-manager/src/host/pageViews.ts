@@ -202,12 +202,25 @@ export class PageViewsManager {
     }
   }
 
+  /**
+   * Drops every graph-scoped view: the mounted main view (Hub / Task / Project
+   * header + status history), sidebar Hubs, and per-entity UI state keyed by page
+   * name, so nothing from the previous graph leaks into the next one (page names
+   * like `tasks/(t-1) ...` routinely collide across graphs). Call AFTER
+   * `store.resetForGraphChange()` so the fresh Hub state derives its default
+   * status tabs from the reset settings rather than the old graph's workflow.
+   * The next `sync()` remounts views for the new graph.
+   */
   public resetForGraphChange(): void {
+    this.unmountMain()
     this.hasHydratedHubViewState = false
     this.pendingSidebarHubPane = null
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)
     }
+    this.taskSubtaskState.clear()
+    this.projectViewState.clear()
+    this.statusHistoryViewState.clear()
     this.hubState = this.createInitialHubState()
   }
 

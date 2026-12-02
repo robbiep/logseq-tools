@@ -2,6 +2,7 @@ import '@logseq/libs'
 import type { BlockEntity, SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin'
 import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
+import { isPageConfirmedEmpty } from './data/pageEmptiness'
 import { PageIndex } from './data/pageIndex'
 import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
 import { TaskManagerStore } from './data/store'
@@ -22,6 +23,7 @@ import {
 import type { EntityRecord } from './model/types'
 import { reportFailure } from './reportFailure'
 import { STYLES } from './styles'
+import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
 import { closeActiveDatePicker } from './ui/datePicker'
 import { closeActiveIconPicker } from './ui/iconPicker'
@@ -102,6 +104,8 @@ async function main(): Promise<void> {
 
   const todoSync = new TodoSyncManager(store)
   const mutations = new EntityMutations(store, todoSync)
+  const bulkProgress = new BulkProgressDialog(hostDoc)
+  mutations.setBulkProgressListener(bulkProgress.handle)
 
   const rawPropsOverrides = new Set<string>()
 
@@ -267,16 +271,18 @@ async function main(): Promise<void> {
       const targetName = formatEntityPageName(entity.entityType, entity.numericId, sanitized)
       if (targetName.toLowerCase() !== entity.lowerName) {
         const existingTarget = await logseq.Editor.getPage(targetName)
-        if (existingTarget) {
-          const blocks = await logseq.Editor.getPageBlocksTree(existingTarget.uuid)
-          const isEmptyStub =
-            !blocks ||
-            blocks.every((b) => !b.content?.trim() && (!b.children || b.children.length === 0))
-          if (isEmptyStub) {
-            await logseq.Editor.deletePage(
-              existingTarget.originalName || existingTarget.name || targetName
-            )
-          }
+        // Delete a colliding page only when it is confirmed to be an empty stub; a transient
+        // `null`/stale `[]` tree keeps it, and `renameEntity` then reports the collision.
+        if (
+          existingTarget &&
+          (await isPageConfirmedEmpty(
+            existingTarget.uuid,
+            existingTarget.name || existingTarget.originalName || targetName
+          ))
+        ) {
+          await logseq.Editor.deletePage(
+            existingTarget.originalName || existingTarget.name || targetName
+          )
         }
       }
     }
@@ -567,6 +573,7 @@ async function main(): Promise<void> {
     rawPropsOverrides.clear()
     pageIndex.invalidate()
     store.resetForGraphChange()
+    pageViews.resetForGraphChange()
     void hydration.trigger('graph-changed')
   })
 
@@ -608,6 +615,8 @@ async function main(): Promise<void> {
     closeActiveProjectSortPopover()
     closeActiveModal()
     closeActiveSettingsDrawer()
+    mutations.setBulkProgressListener(null)
+    bulkProgress.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
   })

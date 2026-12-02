@@ -3308,6 +3308,55 @@ export const STYLES = `
   margin-top: 16px;
 }
 
+/* Bulk update progress warning (src/ui/bulkProgress.ts): above other plugin modals. */
+.latm-bulk-progress-backdrop {
+  z-index: 10050;
+}
+
+.latm-modal.latm-bulk-progress {
+  max-width: 420px;
+}
+
+.latm-bulk-progress-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #d97706;
+}
+
+.latm-bulk-progress-message {
+  margin: 0 0 14px 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.latm-bulk-progress-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.25));
+  overflow: hidden;
+}
+
+.latm-bulk-progress-fill {
+  width: 0;
+  height: 100%;
+  border-radius: 999px;
+  background: #f59e0b;
+  transition: width 0.2s ease;
+}
+
+.latm-bulk-progress-count {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-variant-numeric: tabular-nums;
+}
+
 .latm-drawer-backdrop {
   position: fixed;
   inset: 0;

@@ -20,7 +20,8 @@ import {
 } from '../model/workflows'
 import { promoteBlockToTask } from '../data/promote'
 import type { LiveTicketConflict, TicketReconciler } from '../data/reconcile'
-import { reportFailure } from '../reportFailure'
+import { isGraphChangedError } from '../data/graphChanged'
+import { reportFailure, showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
 import { closeActiveDatePicker, hasActiveDatePicker, openDatePicker } from './datePicker'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
@@ -950,6 +951,12 @@ export function openConfirmDeleteModal(
       await opts.onConfirm()
       close()
     } catch (err) {
+      if (isGraphChangedError(err)) {
+        // The selection belonged to the previous graph; nothing left to retry here.
+        showFailureToast(ctx, err)
+        close()
+        return
+      }
       ctx.showToast((err as Error).message, 'error')
       delBtn.disabled = false
     }

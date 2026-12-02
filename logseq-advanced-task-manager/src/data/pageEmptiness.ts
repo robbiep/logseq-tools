@@ -1,0 +1,83 @@
+import { type BlockLike, isPageBlocksEmpty } from '../model/reconcile'
+
+/**
+ * The page name is embedded as an escaped EDN string literal (JSON string escapes are valid EDN)
+ * rather than passed as a `:in` input, so the query does not depend on how the host parses
+ * string inputs.
+ */
+function pageUuidQuery(lowerName: string): string {
+  return `
+[:find ?uuid-str
+ :where
+ [?p :block/name ${JSON.stringify(lowerName)}]
+ [?p :block/uuid ?uuid]
+ [(str ?uuid) ?uuid-str]]
+`
+}
+
+function pageContentQuery(lowerName: string): string {
+  return `
+[:find ?content
+ :where
+ [?p :block/name ${JSON.stringify(lowerName)}]
+ [?b :block/page ?p]
+ [?b :block/content ?content]]
+`
+}
+
+const LOG_PREFIX = '[logseq-advanced-task-manager]'
+
+function rowStrings(rows: unknown): string[] | null {
+  if (!Array.isArray(rows)) return null
+  const out: string[] = []
+  for (const row of rows) {
+    const value: unknown = Array.isArray(row) ? row[0] : row
+    if (typeof value !== 'string') return null
+    out.push(value)
+  }
+  return out
+}
+
+/**
+ * Fail-safe emptiness check to run before any destructive `deletePage` of a page believed to be
+ * an empty stub. Resolves `true` only when the page is confirmed to hold no non-whitespace block
+ * content; any doubt resolves `false` so the caller keeps the page.
+ *
+ * - `getPageBlocksTree` throwing or returning `null`/`undefined` (Logseq still indexing, page not
+ *   loaded yet) is treated as unknown, never as empty.
+ * - A tree with any non-blank block (at any depth) is not empty.
+ * - An empty or all-blank tree may be stale, so it is cross-checked with Datalog: the page must
+ *   resolve by `:block/name` (`pageLowerName`) to the same `:block/uuid` (`pageUuid`), and none of
+ *   its `:block/page` blocks may have non-whitespace `:block/content`. A failing, unavailable, or
+ *   malformed query, or an identity mismatch, resolves `false`.
+ */
+export async function isPageConfirmedEmpty(
+  pageUuid: string,
+  pageLowerName: string
+): Promise<boolean> {
+  const name = pageLowerName.trim().toLowerCase()
+  if (!pageUuid || !name) return false
+
+  let blocks: unknown
+  try {
+    blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
+  } catch (err) {
+    console.warn(`${LOG_PREFIX} getPageBlocksTree failed; keeping page "${name}":`, err)
+    return false
+  }
+  if (!Array.isArray(blocks)) return false
+  if (!isPageBlocksEmpty(blocks as BlockLike[])) return false
+
+  try {
+    const uuids = rowStrings(await logseq.DB.datascriptQuery(pageUuidQuery(name)))
+    if (!uuids || uuids.length !== 1 || uuids[0].toLowerCase() !== pageUuid.toLowerCase()) {
+      return false
+    }
+    const contents = rowStrings(await logseq.DB.datascriptQuery(pageContentQuery(name)))
+    if (!contents) return false
+    return contents.every((content) => content.trim().length === 0)
+  } catch (err) {
+    console.warn(`${LOG_PREFIX} emptiness query failed; keeping page "${name}":`, err)
+    return false
+  }
+}

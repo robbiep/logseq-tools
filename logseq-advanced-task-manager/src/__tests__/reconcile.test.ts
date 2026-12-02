@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EntityMutations } from '../data/mutations'
+import { TicketReconciler } from '../data/reconcile'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { extractEntityLinksFromText, parseEntityPageName } from '../model/naming'
@@ -10,6 +11,8 @@ import {
   isPageBlocksEmpty,
 } from '../model/reconcile'
 import type { TaskRecord } from '../model/types'
+import { createMockMutations, createMockStore } from './helpers/factories'
+import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
 function makeTask(
   numericId: number,
@@ -39,7 +42,9 @@ function makeTask(
 
 describe('reconcile model', () => {
   it('detects empty vs non-empty page block trees accurately', () => {
-    expect(isPageBlocksEmpty(null)).toBe(true)
+    // An unreadable tree is unknown, never empty (see isPageConfirmedEmpty for delete checks).
+    expect(isPageBlocksEmpty(null)).toBe(false)
+    expect(isPageBlocksEmpty(undefined)).toBe(false)
     expect(isPageBlocksEmpty([])).toBe(true)
     expect(isPageBlocksEmpty([{ content: '   ', children: [{ content: '' }] }])).toBe(true)
     expect(isPageBlocksEmpty([{ content: 'status:: Todo' }])).toBe(false)
@@ -169,6 +174,28 @@ describe('reconcile model', () => {
     expect(store.getEntitiesByTicketId('T-1')).toHaveLength(1)
     expect(store.getDuplicateTicketConflicts()).toHaveLength(0)
     expect(store.entitiesByTicketId.get('T-1')?.originalName).toBe('Tasks/(T-1) Task 1')
+  })
+
+  it('rewrites references returned with object-shaped DataScript UUIDs', async () => {
+    const canonical = makeTask(1, 'Task 1', { hasPropertiesBlock: true })
+    const content = 'See [[Tasks/(T-1) Task 2]]'
+    const fake = createFakeLogseq({
+      pages: [{ name: 'Notes', blocks: [{ uuid: 'ref-block', content }] }],
+    })
+    fake.DB.datascriptQuery.mockResolvedValueOnce([[{ $uuid$: 'ref-block' }, content]])
+    const restore = installFakeLogseq(fake)
+    try {
+      const store = createMockStore({ tasks: [canonical] })
+      const reconciler = new TicketReconciler(store, createMockMutations({}, { store }), {
+        showToast: vi.fn(),
+      })
+
+      await reconciler.resolveByKeepingCanonical(canonical, 'Tasks/(T-1) Task 2')
+
+      expect(fake.inspect.contents('Notes')).toEqual(['See [[Tasks/(T-1) Task 1]]'])
+    } finally {
+      restore()
+    }
   })
 
   describe('renamePagePreservingRoute', () => {
