@@ -20,6 +20,7 @@ import {
   type TaskViewMode,
   type ViewSortConfig,
 } from './types'
+import { parseEntityPageName, stripWikiLink } from './naming'
 
 const VALID_GROUP_BY = new Set<HubGroupBy>(['project', 'status', 'statusGroup', 'priority', 'none'])
 const VALID_PROJECT_GROUP_BY = new Set<ProjectGroupBy>(['status', 'statusGroup', 'priority', 'none'])
@@ -150,6 +151,54 @@ function sanitizeStringList(raw: unknown): string[] {
   return out
 }
 
+/** Sentinel `filter.projects` entry matching tasks with no `project::`. */
+export const UNASSIGNED_PROJECT_FILTER = '__unassigned__'
+
+const PROJECT_TICKET_ID_RE = /^P-(\d+)$/i
+
+/**
+ * Normalize one Task-filter `projects` entry to its immutable key.
+ *
+ * Filters reference projects by ticket ID (`'P-3'`) so saved views and the
+ * persisted Hub filter keep matching after a project is renamed. Legacy entries
+ * stored the mutable lowercased page name (`'projects/(p-3) q4 launch'`, possibly
+ * wrapped in `[[...]]`); those are migrated to the ticket ID parsed from the
+ * name. `'__unassigned__'` is preserved. Anything else is kept as a trimmed
+ * lowercase string so unexpected values never throw. Returns `null` for empty input.
+ */
+export function normalizeProjectFilterEntry(raw: string): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const lower = trimmed.toLowerCase()
+  if (lower === UNASSIGNED_PROJECT_FILTER) return UNASSIGNED_PROJECT_FILTER
+  const idMatch = trimmed.match(PROJECT_TICKET_ID_RE)
+  if (idMatch) {
+    const n = Number.parseInt(idMatch[1], 10)
+    if (Number.isFinite(n) && n > 0) return `P-${n}`
+  }
+  const parsed = parseEntityPageName(stripWikiLink(trimmed))
+  if (parsed?.entityType === 'project') return parsed.ticketId
+  return lower
+}
+
+/** Normalize (see `normalizeProjectFilterEntry`) and case-insensitively dedupe a `projects` list. */
+export function sanitizeProjectFilterList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const key = normalizeProjectFilterEntry(item)
+    if (!key) continue
+    const dedupeKey = key.toLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    out.push(key)
+  }
+  return out
+}
+
 function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterState {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   const statusGroups = sanitizeStringList(src.statusGroups).filter((g): g is StatusGroupId =>
@@ -176,7 +225,7 @@ function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterSt
     categories,
     priorities,
     labels: sanitizeStringList(src.labels),
-    projects: sanitizeStringList(src.projects),
+    projects: sanitizeProjectFilterList(src.projects),
     dueStates,
   }
 }
@@ -193,7 +242,7 @@ export function cloneFilterState(filter: FilterState): FilterState {
     categories: [...filter.categories],
     priorities: [...filter.priorities],
     labels: [...filter.labels],
-    projects: [...filter.projects],
+    projects: sanitizeProjectFilterList(filter.projects),
     dueStates: [...filter.dueStates],
   }
 }
@@ -308,7 +357,15 @@ export function isSavedViewModified(
   if (!sameStringSet(view.filter.categories, current.filter.categories, false)) return true
   if (!sameStringSet(view.filter.priorities, current.filter.priorities, false)) return true
   if (!sameStringSet(view.filter.labels, current.filter.labels, true)) return true
-  if (!sameStringSet(view.filter.projects, current.filter.projects, true)) return true
+  if (
+    !sameStringSet(
+      sanitizeProjectFilterList(view.filter.projects),
+      sanitizeProjectFilterList(current.filter.projects),
+      true
+    )
+  ) {
+    return true
+  }
   if (!sameStringSet(view.filter.dueStates, current.filter.dueStates, false)) return true
   return false
 }

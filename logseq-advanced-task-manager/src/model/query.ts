@@ -25,11 +25,14 @@ import {
   type TaskRecord,
   type TaskSortBy,
 } from './types'
+import { parseEntityPageName } from './naming'
 import {
+  normalizeProjectFilterEntry,
   normalizeProjectSortBy,
   normalizeSortDirection,
   normalizeTaskSortBy,
   sanitizeManualOrder,
+  UNASSIGNED_PROJECT_FILTER,
 } from './views'
 import {
   FIXED_STATUS_GROUPS,
@@ -125,6 +128,38 @@ export function matchesProjectSearch(project: ProjectRecord, query: string): boo
   return false
 }
 
+/**
+ * Resolve a task's `project::` reference to the key `filter.projects` matches
+ * against: the project's immutable ticket ID (`'P-3'`), via the hydrated project
+ * map or by parsing the page name (so stale refs to a renamed page still match),
+ * else the lowercased ref. Tasks without a project resolve to `'__unassigned__'`.
+ */
+export function resolveProjectFilterKey(
+  projectRef: string | null | undefined,
+  projectsByLower?: ReadonlyMap<string, ProjectRecord>
+): string {
+  if (!projectRef) return UNASSIGNED_PROJECT_FILTER
+  return (
+    projectsByLower?.get(projectRef.toLowerCase())?.ticketId ??
+    parseEntityPageName(projectRef)?.ticketId ??
+    projectRef.toLowerCase()
+  )
+}
+
+/**
+ * Lowercased set of normalized `filter.projects` keys. Normalizing here (not only
+ * in `sanitizeFilterState`) keeps legacy lowercased page names passed directly by
+ * callers matching by ticket ID.
+ */
+function buildProjectFilterSet(projects: readonly string[]): Set<string> {
+  const out = new Set<string>()
+  for (const p of projects) {
+    const key = normalizeProjectFilterEntry(p)
+    if (key) out.add(key.toLowerCase())
+  }
+  return out
+}
+
 export function filterTasks(
   tasks: Iterable<TaskRecord>,
   filters: FilterState,
@@ -140,7 +175,7 @@ export function filterTasks(
   const categorySet = new Set(filters.categories)
   const prioritySet = new Set(filters.priorities)
   const labelSet = new Set(filters.labels.map((l) => l.toLowerCase()))
-  const projectSet = new Set(filters.projects.map((p) => p.toLowerCase()))
+  const projectSet = buildProjectFilterSet(filters.projects)
   const dueSet = new Set(filters.dueStates)
 
   for (const task of tasks) {
@@ -168,7 +203,7 @@ export function filterTasks(
       if (!hasLabel) continue
     }
     if (projectSet.size > 0) {
-      const projKey = task.project ? task.project.toLowerCase() : '__unassigned__'
+      const projKey = resolveProjectFilterKey(task.project, projectsByLower).toLowerCase()
       if (!projectSet.has(projKey)) continue
     }
     if (dueSet.size > 0 && !matchesDueFilterStates(task.due, closed, dueSet, today, dateFormat)) {
@@ -196,14 +231,18 @@ export function filterProjects(
   settings: PluginSettings
 ): ProjectRecord[] {
   const out: ProjectRecord[] = []
-  const projectSet = new Set(filters.projects.map((p) => p.toLowerCase()))
+  const projectSet = buildProjectFilterSet(filters.projects)
 
   for (const project of projects) {
     const statusDef = resolveStatusDefinition('project', project.status, settings)
     if (!filters.showCompleted && isStatusClosed('project', statusDef, settings)) {
       continue
     }
-    if (projectSet.size > 0 && !projectSet.has(project.lowerName)) {
+    if (
+      projectSet.size > 0 &&
+      !projectSet.has(project.ticketId.toLowerCase()) &&
+      !projectSet.has(project.lowerName)
+    ) {
       continue
     }
     out.push(project)

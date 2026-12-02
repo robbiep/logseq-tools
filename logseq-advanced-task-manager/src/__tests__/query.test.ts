@@ -16,6 +16,7 @@ import {
   groupTasks,
   materializeManualOrder,
   reorderManualOrder,
+  resolveProjectFilterKey,
   sortProjects,
   sortTasks,
 } from '../model/query'
@@ -647,5 +648,52 @@ describe('groupProjects', () => {
     expect(groups.map((g) => g.label)).toEqual(['Urgent', 'Low', 'No Priority'])
     expect(groups[1].projects.map((p) => p.ticketId)).toEqual(['P-1', 'P-4'])
     expect(groups[2].priority).toBeNull()
+  })
+})
+
+describe('project filters by immutable ticket ID', () => {
+  const settings = DEFAULT_SETTINGS
+  const withProjects = (projects: string[]) => ({ ...createDefaultFilterState(settings), projects })
+
+  it('resolveProjectFilterKey maps project refs to ticket IDs', () => {
+    const p3 = makeProject(3, 'New')
+    const byLower = new Map([[p3.lowerName, p3]])
+    expect(resolveProjectFilterKey(null, byLower)).toBe('__unassigned__')
+    expect(resolveProjectFilterKey('Projects/(P-3) New', byLower)).toBe('P-3')
+    expect(resolveProjectFilterKey('Projects/(P-3) Old', byLower)).toBe('P-3')
+    expect(resolveProjectFilterKey('Random Page')).toBe('random page')
+  })
+
+  it('filterTasks matches by P-N across a project rename, unassigned, and legacy names', () => {
+    // Project P-3 was renamed Old -> New; one task still references the old page name.
+    const p3 = makeProject(3, 'New')
+    const p4 = makeProject(4, 'Other')
+    const byLower = new Map([
+      [p3.lowerName, p3],
+      [p4.lowerName, p4],
+    ])
+    const tasks = [
+      makeTask(1, 'In new', { project: 'Projects/(P-3) New' }),
+      makeTask(2, 'Stale ref', { project: 'Projects/(P-3) Old' }),
+      makeTask(3, 'Other', { project: 'Projects/(P-4) Other' }),
+      makeTask(4, 'Standalone'),
+    ]
+    const ids = (projects: string[]) =>
+      filterTasks(tasks, withProjects(projects), settings, byLower).map((t) => t.ticketId)
+
+    expect(ids(['P-3'])).toEqual(['T-1', 'T-2'])
+    expect(ids(['p-3'])).toEqual(['T-1', 'T-2'])
+    expect(ids(['projects/(p-3) old'])).toEqual(['T-1', 'T-2'])
+    expect(ids(['__unassigned__'])).toEqual(['T-4'])
+    expect(ids(['P-4', '__unassigned__'])).toEqual(['T-3', 'T-4'])
+  })
+
+  it('filterProjects matches by P-N after a rename and by legacy page names', () => {
+    const projects = [makeProject(3, 'New'), makeProject(4, 'Other')]
+    const ids = (filter: string[]) =>
+      filterProjects(projects, withProjects(filter), settings).map((p) => p.ticketId)
+    expect(ids(['P-3'])).toEqual(['P-3'])
+    expect(ids(['projects/(p-3) old'])).toEqual(['P-3'])
+    expect(ids(['projects/(p-4) other'])).toEqual(['P-4'])
   })
 })
