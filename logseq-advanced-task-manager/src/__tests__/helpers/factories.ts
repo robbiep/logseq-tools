@@ -288,6 +288,7 @@ function nextNumericId(store: TaskManagerStore, entityType: EntityType): number 
  * - `createTask` / `createProject` resolve a record built from the input (next free ID) but do
  *   NOT add it to the store;
  * - `renameEntity` resolves the renamed page name without touching the store;
+ * - `withCreationLock` runs its callback immediately (no serialization);
  * - `applyStatusMigrations` / `backfillStatusChangedTimestamps` resolve zero updates;
  * - every other write resolves `undefined` (`touchEditedTimeIfNeeded` resolves `false`).
  */
@@ -304,6 +305,7 @@ export function createMockMutations(
     mutations,
     {
       ensureTasksHubPage: noop,
+      withCreationLock: (fn) => fn(),
       allocateUniquePageName: async (entityType, rawTitle) => {
         const numericId = nextNumericId(store, entityType)
         const sanitizedTitle = rawTitle.trim()

@@ -107,4 +107,5 @@ Machine-local behavior preferences remain in Logseq's Plugin Settings (and the *
 - [ ] Promote a block whose children have grandchildren (3+ levels) with **Move child blocks** on → every nested level appears on the Task page and the journal line becomes the Task pill with no children left under it.
 - [ ] Reference a child block of a promoted block elsewhere (`((block-ref))`), then promote with **Move child blocks** on → the reference still resolves to the block, now on the Task page. Likewise, resolving a ticket conflict with **Rename … (merge notes)** keeps `((block-refs))` to the duplicate's notes working.
 - [ ] Rename a Task to the title of an existing page that has content (or type a link to `Tasks/(T-N) <Other title>` where that page has notes) → the existing page is never deleted; a rename collision error or a ticket-conflict dialog appears instead.
+- [ ] Submit several quick-add tasks back-to-back in `[[Tasks]]` → each gets its own sequential `T-N` with no duplicate-ID conflict banner.
 - [ ] Reload plugin → zero duplicate DOM mounts or console errors.
