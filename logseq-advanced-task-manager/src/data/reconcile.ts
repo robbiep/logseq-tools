@@ -9,6 +9,7 @@ import { isPropertiesBlock } from '../model/properties'
 import { classifyEditedLinkCollision } from '../model/reconcile'
 import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
 import { reportFailure } from '../reportFailure'
+import { GraphChangedError } from './graphChanged'
 import type { EntityMutations } from './mutations'
 import { isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
@@ -212,14 +213,24 @@ export class TicketReconciler {
     entityType: EntityType,
     rawTitle: string
   ): Promise<{ newPageName: string; ticketId: string }> {
-    const alloc = await this.mutations.allocateUniquePageName(entityType, rawTitle || 'Untitled')
-    const dupPage = await logseq.Editor.getPage(duplicatePageName)
-    const actualDupName = dupPage?.originalName || dupPage?.name || duplicatePageName
+    // Allocating the new ID and renaming the page onto it share the creation lock with
+    // `createTask`/`createProject`, so a concurrent create can't claim the same ID.
+    const epoch = this.store.graphEpoch
+    const alloc = await this.mutations.withCreationLock(async () => {
+      if (this.store.graphEpoch !== epoch) throw new GraphChangedError()
+      const alloc = await this.mutations.allocateUniquePageName(
+        entityType,
+        rawTitle || 'Untitled'
+      )
+      const dupPage = await logseq.Editor.getPage(duplicatePageName)
+      const actualDupName = dupPage?.originalName || dupPage?.name || duplicatePageName
 
-    await this.mutations.renamePagePreservingRoute(actualDupName, alloc.pageName)
-    await this.mutations.repairReferencesAfterRename(entityType, actualDupName, alloc.pageName)
-    this.store.removeLocalEntity(actualDupName, false)
-    await this.store.refreshPages([alloc.pageName])
+      await this.mutations.renamePagePreservingRoute(actualDupName, alloc.pageName)
+      await this.mutations.repairReferencesAfterRename(entityType, actualDupName, alloc.pageName)
+      this.store.removeLocalEntity(actualDupName, false)
+      await this.store.refreshPages([alloc.pageName])
+      return alloc
+    })
 
     this.callbacks.showToast(
       `Reassigned duplicate to ${alloc.ticketId} "${alloc.sanitizedTitle}"`,

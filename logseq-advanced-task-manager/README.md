@@ -106,4 +106,5 @@ Machine-local behavior preferences remain in Logseq's Plugin Settings (and the *
 - [ ] Set the graph's date format to `dd-MM-yyyy`, reload, and pick 5 March as a Due date from a header, a Hub row, the bulk bar, and the New Task dialog → each page shows `due:: [[05-03-2026]]` and the UI shows `Mar 5`; sorting by `Due` is chronological. Repeat with `dd.MM.yyyy` and `yyyy_MM_dd`.
 - [ ] Promote a block whose children have grandchildren (3+ levels) with **Move child blocks** on → every nested level appears on the Task page and the journal line becomes the Task pill with no children left under it.
 - [ ] Rename a Task to the title of an existing page that has content (or type a link to `Tasks/(T-N) <Other title>` where that page has notes) → the existing page is never deleted; a rename collision error or a ticket-conflict dialog appears instead.
+- [ ] Submit several quick-add tasks back-to-back in `[[Tasks]]` → each gets its own sequential `T-N` with no duplicate-ID conflict banner.
 - [ ] Reload plugin → zero duplicate DOM mounts or console errors.

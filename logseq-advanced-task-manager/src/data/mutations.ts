@@ -92,6 +92,15 @@ export class EntityMutations {
   private suppressedEditedPages = new Map<string, number>()
   private bulkProgressListener: BulkProgressListener | null = null
   private bulkSeq = 0
+  /** Tail of the promise chain that serializes ticket-ID allocation + page creation. */
+  private creationLock: Promise<void> = Promise.resolve()
+  /**
+   * Page names handed out by `allocateUniquePageName` in the current graph epoch. Covers
+   * allocations whose page isn't (yet) in the store, e.g. a create that failed after
+   * `createPage` landed, so a hydrated allocation (which skips `getAllPages()`) never
+   * reuses their ID. Reset lazily when `store.graphEpoch` moves on.
+   */
+  private allocatedNames: { epoch: number; names: Set<string> } = { epoch: -1, names: new Set() }
 
   constructor(store: TaskManagerStore, todoSync: TodoSyncManager) {
     this.store = store
@@ -101,6 +110,22 @@ export class EntityMutations {
   /** Receives progress for every `bulk*` operation (drives the bulk progress dialog). */
   public setBulkProgressListener(listener: BulkProgressListener | null): void {
     this.bulkProgressListener = listener
+  }
+
+  /**
+   * Runs `fn` after every earlier `withCreationLock` call has settled, so ticket-ID
+   * allocation and the page create/rename that claims the ID never interleave (two
+   * concurrent creates would otherwise both pick the same `T-N`). A rejection (including
+   * `GraphChangedError`) is returned to the caller but never blocks later callers.
+   * Not reentrant: calling it from inside `fn` deadlocks.
+   */
+  public withCreationLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.creationLock.then(fn)
+    this.creationLock = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
   }
 
   private assertGraph(epoch: number): void {
@@ -208,6 +233,15 @@ export class EntityMutations {
     }
   }
 
+  /**
+   * Picks the next free `T-N` / `P-N` page name. Call it inside `withCreationLock` together
+   * with the write that claims the name, or a concurrent create can pick the same ID.
+   *
+   * Once the store has hydrated it holds every Task/Project page, so the names come from the
+   * store plus this epoch's earlier allocations; only before hydration does it fall back to
+   * the O(N) `getAllPages()` IPC. The `getPage(candidate)` / ticket-ID loop still skips IDs
+   * taken by pages the store hasn't seen yet.
+   */
   public async allocateUniquePageName(
     entityType: EntityType,
     rawTitle: string
@@ -223,15 +257,24 @@ export class EntityMutations {
       throw new Error('Title cannot be empty.')
     }
 
+    const epoch = this.store.graphEpoch
+    if (this.allocatedNames.epoch !== epoch) {
+      this.allocatedNames = { epoch, names: new Set() }
+    }
+    const allocated = this.allocatedNames.names
+
     const existingNames = new Set<string>(this.store.getAllEntityPageNames())
-    try {
-      const pages = await logseq.Editor.getAllPages()
-      for (const p of pages ?? []) {
-        if (p.originalName) existingNames.add(p.originalName)
-        else if (p.name) existingNames.add(p.name)
+    for (const name of allocated) existingNames.add(name)
+    if (!this.store.hasHydratedGraph) {
+      try {
+        const pages = await logseq.Editor.getAllPages()
+        for (const p of pages ?? []) {
+          if (p.originalName) existingNames.add(p.originalName)
+          else if (p.name) existingNames.add(p.name)
+        }
+      } catch {
+        // Ignore if getAllPages unavailable
       }
-    } catch {
-      // Ignore if getAllPages unavailable
     }
 
     let numericId = computeNextNumericId(existingNames, entityType)
@@ -241,6 +284,9 @@ export class EntityMutations {
       const conflictByName = await logseq.Editor.getPage(candidate)
       const conflictById = this.store.entitiesByTicketId.has(ticketId)
       if (!conflictByName && !conflictById) {
+        // Reserved even if the caller's write later fails: it may have landed anyway, and a
+        // skipped number is harmless while a reused one is a duplicate ticket ID.
+        if (this.store.graphEpoch === epoch) allocated.add(candidate)
         return {
           pageName: candidate,
           ticketId,
@@ -270,7 +316,16 @@ export class EntityMutations {
   public async createTask(
     input: CreateTaskInput
   ): Promise<{ task: TaskRecord; titleChanged: boolean }> {
+    // Captured before queueing so a graph switch while waiting aborts before any write.
     const epoch = this.store.graphEpoch
+    return this.withCreationLock(() => this.createTaskLocked(input, epoch))
+  }
+
+  private async createTaskLocked(
+    input: CreateTaskInput,
+    epoch: number
+  ): Promise<{ task: TaskRecord; titleChanged: boolean }> {
+    this.assertGraph(epoch)
     const alloc = await this.allocateUniquePageName('task', input.title)
     this.assertGraph(epoch)
     const status = input.status?.trim() || getDefaultStatusName('task', this.store.settings)
@@ -350,7 +405,16 @@ export class EntityMutations {
   public async createProject(
     input: CreateProjectInput
   ): Promise<{ project: ProjectRecord; titleChanged: boolean }> {
+    // Captured before queueing so a graph switch while waiting aborts before any write.
     const epoch = this.store.graphEpoch
+    return this.withCreationLock(() => this.createProjectLocked(input, epoch))
+  }
+
+  private async createProjectLocked(
+    input: CreateProjectInput,
+    epoch: number
+  ): Promise<{ project: ProjectRecord; titleChanged: boolean }> {
+    this.assertGraph(epoch)
     const alloc = await this.allocateUniquePageName('project', input.title)
     this.assertGraph(epoch)
     const status = input.status?.trim() || getDefaultStatusName('project', this.store.settings)
