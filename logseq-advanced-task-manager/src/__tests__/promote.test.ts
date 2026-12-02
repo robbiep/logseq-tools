@@ -1,5 +1,6 @@
 import type { BlockEntity, BlockUUIDTuple } from '@logseq/libs/dist/LSPlugin'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isGraphChangedError } from '../data/graphChanged'
 import { type PromoteBlockOptions, promoteBlockToTask } from '../data/promote'
 import type { EntityMutations } from '../data/mutations'
 import type { TaskManagerStore } from '../data/store'
@@ -21,6 +22,16 @@ function shapeOf(blocks: Array<BlockEntity | BlockUUIDTuple> | undefined): Shape
     return [b.content, shapeOf(b.children)]
   })
 }
+
+/** Depth-first block UUIDs of a block tree. */
+function uuidsOf(blocks: Array<BlockEntity | BlockUUIDTuple> | undefined): string[] {
+  return (blocks ?? []).flatMap((b) => {
+    if (Array.isArray(b)) throw new Error('expected a fully expanded block tree')
+    return [b.uuid, ...uuidsOf(b.children)]
+  })
+}
+
+const SOURCE_CHILD_UUIDS = ['c1', 'g1', 'gg1', 'c2', 'g2', 'c3']
 
 const SOURCE_CHILDREN_SHAPE: Shape = [
   ['Outline', [['Intro', [['Hook', []]]]]],
@@ -92,113 +103,155 @@ describe('promoteBlockToTask child migration', () => {
 
   const sourceChildrenShape = () => shapeOf(fake.inspect.block('src')?.children)
   const taskPageShape = () => shapeOf(fake.inspect.blocks(TASK_PAGE))
+  const taskPageUuids = () => uuidsOf(fake.inspect.blocks(TASK_PAGE))
 
-  it('moves the full nested subtree after the last task page block', async () => {
-    await promoteBlockToTask('src', OPTIONS, mutations, store)
+  const expectSourceUntouched = () => {
+    expect(sourceChildrenShape()).toEqual(SOURCE_CHILDREN_SHAPE)
+    expect(uuidsOf(fake.inspect.block('src')?.children)).toEqual(SOURCE_CHILD_UUIDS)
+    expect(fake.inspect.block('src')?.content).toBe('Write report')
+  }
 
+  const expectMovedWithUuids = () => {
     expect(taskPageShape()).toEqual([['status:: Todo', []], ...SOURCE_CHILDREN_SHAPE])
+    expect(taskPageUuids().slice(1)).toEqual(SOURCE_CHILD_UUIDS)
     expect(sourceChildrenShape()).toEqual([])
     expect(fake.inspect.block('src')?.content).toBe(`[[${TASK_PAGE}]]`)
+    // Moved, not copied: nothing is recreated or deleted.
+    expect(fake.Editor.insertBatchBlock).not.toHaveBeenCalled()
+    for (const uuid of ['c1', 'g1', 'gg1', 'c2', 'g2', 'c3']) {
+      expect(fake.Editor.removeBlock).not.toHaveBeenCalledWith(uuid)
+    }
+  }
+
+  it('moves the full nested subtree after the last task page block, keeping every UUID', async () => {
+    await promoteBlockToTask('src', OPTIONS, mutations, store)
+
+    expectMovedWithUuids()
+    expect(fake.Editor.moveBlock.mock.calls).toEqual([
+      ['c1', expect.any(String), { before: false, children: false }],
+      ['c2', 'c1', { before: false, children: false }],
+      ['c3', 'c2', { before: false, children: false }],
+    ])
+    expect(fake.Editor.moveBlock.mock.calls[0][1]).toBe(fake.inspect.blocks(TASK_PAGE)[0].uuid)
   })
 
   it.each([
     ['[]', []],
     ['null', null],
   ])(
-    'preserves nested children when getPageBlocksTree transiently returns %s',
+    'moves children via a temporary anchor when getPageBlocksTree transiently returns %s',
     async (_label, transient) => {
       fake.Editor.getPageBlocksTree.mockResolvedValueOnce(transient as unknown as BlockEntity[])
 
       await promoteBlockToTask('src', OPTIONS, mutations, store)
 
-      // The old fallback appended only top-level `content`, dropping Intro/Hook/Body.
-      expect(taskPageShape()).toEqual([['status:: Todo', []], ...SOURCE_CHILDREN_SHAPE])
-      expect(sourceChildrenShape()).toEqual([])
-      expect(fake.inspect.block('gg1')).toBeNull()
+      expect(fake.Editor.appendBlockInPage).toHaveBeenCalledWith(expect.any(String), '')
+      const anchorUuid = fake.Editor.moveBlock.mock.calls[0][1] as string
+      expect(fake.Editor.removeBlock).toHaveBeenCalledWith(anchorUuid)
+      expect(fake.inspect.block(anchorUuid)).toBeNull()
+      expectMovedWithUuids()
     }
   )
 
-  it('accepts a null insertBatchBlock result once the copy is confirmed by reading back', async () => {
-    // Logseq OG may resolve `insertBatchBlock` with `null` even after writing the blocks.
-    const insert = fake.Editor.insertBatchBlock.getMockImplementation()!
-    fake.Editor.insertBatchBlock.mockImplementation(async (...args) => {
-      await insert(...args)
-      return null
+  it('moves into a page whose block tree is really empty, leaving no anchor behind', async () => {
+    vi.mocked(mutations.createTask).mockImplementationOnce(async (input) => {
+      const page = fake.addPage({ name: TASK_PAGE, blocks: [] })
+      return { task: createTaskRecord({ title: input.title, uuid: page.uuid }), titleChanged: false }
     })
 
     await promoteBlockToTask('src', OPTIONS, mutations, store)
 
-    expect(taskPageShape()).toEqual([['status:: Todo', []], ...SOURCE_CHILDREN_SHAPE])
-    expect(sourceChildrenShape()).toEqual([])
+    expect(taskPageShape()).toEqual(SOURCE_CHILDREN_SHAPE)
+    expect(taskPageUuids()).toEqual(SOURCE_CHILD_UUIDS)
+    expect(fake.inspect.block('src')?.content).toBe(`[[${TASK_PAGE}]]`)
   })
 
-  const expectSourceUntouched = () => {
-    expect(fake.Editor.removeBlock).not.toHaveBeenCalled()
+  it('resolves children given as BlockUUIDTuples', async () => {
+    const getBlock = fake.Editor.getBlock.getMockImplementation()!
+    // The source block arrives with unexpanded `['uuid', ...]` children.
+    fake.Editor.getBlock.mockImplementationOnce((ref) => getBlock(ref, { includeChildren: false }))
+
+    await promoteBlockToTask('src', OPTIONS, mutations, store)
+
+    expect(fake.Editor.moveBlock.mock.calls.map((c) => c[0])).toEqual(['c1', 'c2', 'c3'])
+    expectMovedWithUuids()
+  })
+
+  it('does not move children when moveChildren is off', async () => {
+    await promoteBlockToTask('src', { ...OPTIONS, moveChildren: false }, mutations, store)
+
+    expect(fake.Editor.moveBlock).not.toHaveBeenCalled()
     expect(sourceChildrenShape()).toEqual(SOURCE_CHILDREN_SHAPE)
+    expect(fake.inspect.block('src')?.content).toBe(`[[${TASK_PAGE}]]`)
+  })
+
+  it('keeps the source block when the first moveBlock throws', async () => {
+    fake.Editor.moveBlock.mockRejectedValueOnce(new Error('outliner busy'))
+
+    await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
+      /Created T-1, but could not move the child blocks.*outliner busy.*original block was left unchanged/
+    )
+    expectSourceUntouched()
+    expect(taskPageShape()).toEqual([['status:: Todo', []]])
+  })
+
+  it('keeps the source block when a later moveBlock throws, without losing moved children', async () => {
+    const move = fake.Editor.moveBlock.getMockImplementation()!
+    fake.Editor.moveBlock
+      .mockImplementationOnce(move)
+      .mockRejectedValueOnce(new Error('second move failed'))
+
+    await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
+      /second move failed.*children not moved are still under it/
+    )
     expect(fake.inspect.block('src')?.content).toBe('Write report')
-  }
+    expect(uuidsOf(fake.inspect.block('src')?.children)).toEqual(['c2', 'g2', 'c3'])
+    expect(taskPageUuids()).toEqual([expect.any(String), 'c1', 'g1', 'gg1'])
+  })
 
-  it('keeps source children when insertBatchBlock throws', async () => {
-    fake.Editor.insertBatchBlock.mockRejectedValueOnce(new Error('outliner busy'))
+  it('removes the temporary anchor when the first move fails on an empty page', async () => {
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce([])
+    fake.Editor.moveBlock.mockRejectedValueOnce(new Error('outliner busy'))
 
     await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
-      /Created T-1, but could not copy the child blocks.*outliner busy.*left unchanged/
+      /outliner busy/
+    )
+    expect(taskPageShape()).toEqual([['status:: Todo', []]])
+    expectSourceUntouched()
+  })
+
+  it('keeps the source block when moveBlock resolves without moving anything', async () => {
+    fake.Editor.moveBlock.mockResolvedValue(undefined)
+
+    await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
+      /could not be confirmed on the target page/
     )
     expectSourceUntouched()
   })
 
-  it('keeps source children when insertBatchBlock resolves null without writing', async () => {
-    fake.Editor.insertBatchBlock.mockResolvedValueOnce(null)
+  it('keeps the source block when appendBlockInPage cannot create an anchor', async () => {
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce([])
+    fake.Editor.appendBlockInPage.mockResolvedValueOnce(null)
 
     await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
-      /did not match the source subtree/
+      /could not create an anchor block/
     )
+    expect(fake.Editor.moveBlock).not.toHaveBeenCalled()
     expectSourceUntouched()
   })
 
-  it('keeps source children when insertBatchBlock resolves an empty array', async () => {
-    fake.Editor.insertBatchBlock.mockResolvedValueOnce([])
-
-    await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
-      /inserted no blocks/
-    )
-    expectSourceUntouched()
-  })
-
-  describe('without an anchor block (getPageBlocksTree returns [])', () => {
-    beforeEach(() => {
-      fake.Editor.getPageBlocksTree.mockResolvedValueOnce([])
+  it('stops moving and leaves the source block when the graph changes mid-move', async () => {
+    const move = fake.Editor.moveBlock.getMockImplementation()!
+    fake.Editor.moveBlock.mockImplementationOnce(async (...args) => {
+      await move(...args)
+      store.resetForGraphChange()
     })
 
-    it('keeps source children when appendBlockInPage returns null', async () => {
-      fake.Editor.appendBlockInPage.mockResolvedValueOnce(null)
+    const err = await promoteBlockToTask('src', OPTIONS, mutations, store).catch((e: unknown) => e)
 
-      await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
-        /appendBlockInPage did not create a block/
-      )
-      expect(fake.Editor.insertBatchBlock).not.toHaveBeenCalled()
-      expectSourceUntouched()
-    })
-
-    it('keeps source children when nested children fail to insert', async () => {
-      fake.Editor.insertBatchBlock.mockRejectedValueOnce(new Error('write failed'))
-
-      await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
-        /write failed/
-      )
-      expectSourceUntouched()
-    })
-
-    it('keeps source children when remaining siblings fail to insert', async () => {
-      const insert = fake.Editor.insertBatchBlock.getMockImplementation()!
-      fake.Editor.insertBatchBlock
-        .mockImplementationOnce(insert)
-        .mockRejectedValueOnce(new Error('sibling write failed'))
-
-      await expect(promoteBlockToTask('src', OPTIONS, mutations, store)).rejects.toThrow(
-        /sibling write failed/
-      )
-      expectSourceUntouched()
-    })
+    expect(isGraphChangedError(err)).toBe(true)
+    expect((err as Error).message).toMatch(/T-1 was created, but the original block was left/)
+    expect(fake.Editor.moveBlock).toHaveBeenCalledTimes(1)
+    expect(fake.inspect.block('src')?.content).toBe('Write report')
   })
 })
