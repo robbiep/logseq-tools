@@ -152,6 +152,30 @@ describe('graph switch during writes', () => {
     expect(store.statusHistory.get('T-2')).toEqual([])
   })
 
+  it('aborts the per-page status history write when the graph switches mid status edit', async () => {
+    const bNamesBefore = fakeB.inspect.pageNames()
+    switchAfterNthWrite(1)
+
+    const run = mutations.updateTaskFields(
+      'Tasks/(T-1) Task 1',
+      { status: 'Done' },
+      { syncTodos: false }
+    )
+    await expect(run).rejects.toThrow(GraphChangedError)
+    await expect(run).rejects.toMatchObject({ landed: true })
+    await flush()
+
+    // Graph A: Block 1 landed, but no history block was appended after the switch.
+    const contents = fakeA.inspect.contents('Tasks/(T-1) Task 1')
+    expect(contents).toHaveLength(1)
+    expect(contents[0]).toContain('status:: Done')
+    expect(fakeA.Editor.appendBlockInPage).not.toHaveBeenCalled()
+    // Graph B: untouched, and the new graph's cache holds nothing from graph A.
+    expectGraphUntouched(fakeB, bNamesBefore)
+    expect(store.statusHistory.get('T-1')).toEqual([])
+    expect(store.statusHistory.hasLoaded('T-1')).toBe(false)
+  })
+
   it('reports bulk progress per item and a final done event, also when interrupted', async () => {
     const events: BulkProgressEvent[] = []
     mutations.setBulkProgressListener((e) => events.push(e))

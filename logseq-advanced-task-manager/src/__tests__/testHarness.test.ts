@@ -234,6 +234,19 @@ describe('test factories', () => {
     expect(store.allLabels.has('ux')).toBe(true)
     expect(store.getTask('tasks/(t-1) a')?.title).toBe('A')
     expect(store.statusHistory.get('t-1')).toHaveLength(1)
+    expect(store.statusHistory.hasLoaded('T-1')).toBe(true)
+    expect(store.statusHistory.getBlockUuids('T-1')).toEqual([])
+    await expect(
+      store.statusHistory.loadForEntity({ ticketId: 'T-1', uuid: 'x', originalName: 'Tasks/(T-1) A' })
+    ).resolves.toBe(false)
+    await expect(
+      store.statusHistory.recordOnPage({
+        ticketId: 'T-1',
+        pageUuid: 'x',
+        transition: { at: 't', from: 'Todo', to: 'Done' },
+      })
+    ).resolves.toBeUndefined()
+    expect(store.statusHistory.recordOnPage).toHaveBeenCalledTimes(1)
     expect(store.getTask).toHaveBeenCalledTimes(1)
 
     // updateGraphState applies in memory but never persists without a Logseq host.

@@ -1,3 +1,4 @@
+import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
 import { getDescendantTasks, wouldCreateCycle } from '../model/hierarchy'
 import {
@@ -22,10 +23,18 @@ import type {
   ProjectRecord,
   TaskRecord,
 } from '../model/types'
+import type { StatusTransition } from '../model/statusHistory'
 import { getDefaultStatusName, getLabelColor, resolveStatusDefinition } from '../model/workflows'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import type { TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
+
+/** Result of a Block 1 patch: the new content plus the page uuid and the tree read before it. */
+interface PatchedBlock1 {
+  block1Content: string
+  pageUuid: string
+  blocks: BlockEntity[]
+}
 
 export interface CreateTaskInput {
   title: string
@@ -373,6 +382,16 @@ export class EntityMutations {
         await logseq.Editor.appendBlockInPage(page.uuid, bodyText)
       }
     }
+    // Initial transition on the new page's own history block. The page was created just now,
+    // so its only history is this one (`existingBlocks: []` skips a tree read).
+    this.suppressEditedTouch(alloc.pageName)
+    await this.store.statusHistory.recordOnPage({
+      ticketId: alloc.ticketId,
+      pageUuid: page.uuid,
+      transition: { at: nowTs, from: null, to: status },
+      existingBlocks: [],
+      assertCurrent: () => this.assertGraph(epoch),
+    })
     this.assertGraph(epoch)
 
     const record: TaskRecord = {
@@ -398,7 +417,6 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(record)
-    void this.store.statusHistory.record(record.ticketId, { at: nowTs, from: null, to: status })
     return { task: record, titleChanged: alloc.titleChanged }
   }
 
@@ -449,6 +467,14 @@ export class EntityMutations {
     }
 
     await this.writeInitialBlock1(page.uuid, block1Content, epoch)
+    this.suppressEditedTouch(alloc.pageName)
+    await this.store.statusHistory.recordOnPage({
+      ticketId: alloc.ticketId,
+      pageUuid: page.uuid,
+      transition: { at: nowTs, from: null, to: status },
+      existingBlocks: [],
+      assertCurrent: () => this.assertGraph(epoch),
+    })
     this.assertGraph(epoch)
 
     const record: ProjectRecord = {
@@ -472,7 +498,6 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(record)
-    void this.store.statusHistory.record(record.ticketId, { at: nowTs, from: null, to: status })
     return { project: record, titleChanged: alloc.titleChanged }
   }
 
@@ -565,7 +590,8 @@ export class EntityMutations {
 
     this.suppressEditedTouch(existing.originalName)
     this.todoSync.suppress(`page:${existing.lowerName}`)
-    const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch)
+    const patched = await this.patchPageBlock1WithTree(existing, propUpdates, epoch)
+    const nextBlock1 = patched.block1Content
     // The block write landed in this graph; never mirror it into a newer graph's store.
     this.assertGraphAfterWrite(epoch)
 
@@ -590,7 +616,7 @@ export class EntityMutations {
 
     this.store.upsertLocalEntity(updated)
     if (statusChanged && nextStatusChangedAt) {
-      void this.store.statusHistory.record(existing.ticketId, {
+      await this.recordStatusTransition(existing, patched, epoch, {
         at: nextStatusChangedAt,
         from: existing.status,
         to: updated.status,
@@ -691,7 +717,8 @@ export class EntityMutations {
     }
 
     this.suppressEditedTouch(existing.originalName)
-    const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch)
+    const patched = await this.patchPageBlock1WithTree(existing, propUpdates, epoch)
+    const nextBlock1 = patched.block1Content
     this.assertGraphAfterWrite(epoch)
 
     const updated: ProjectRecord = {
@@ -714,7 +741,7 @@ export class EntityMutations {
 
     this.store.upsertLocalEntity(updated)
     if (statusChanged && nextStatusChangedAt) {
-      void this.store.statusHistory.record(existing.ticketId, {
+      await this.recordStatusTransition(existing, patched, epoch, {
         at: nextStatusChangedAt,
         from: existing.status,
         to: updated.status,
@@ -994,7 +1021,8 @@ export class EntityMutations {
     await logseq.Editor.deletePage(proj.originalName)
     this.assertGraphAfterWrite(epoch)
     this.store.removeLocalEntity(proj.originalName)
-    void this.store.statusHistory.remove(proj.ticketId)
+    // `deletePage` removed the page's history block with it: only the cache entry remains.
+    this.store.statusHistory.evict(proj.ticketId)
   }
 
   public async deleteTask(taskPageName: string): Promise<void> {
@@ -1026,7 +1054,7 @@ export class EntityMutations {
     await logseq.Editor.deletePage(task.originalName)
     this.assertGraphAfterWrite(epoch)
     this.store.removeLocalEntity(task.originalName)
-    void this.store.statusHistory.remove(task.ticketId)
+    this.store.statusHistory.evict(task.ticketId)
   }
 
   public async bulkUpdateTaskFields(taskPageNames: string[], patch: TaskFieldsPatch): Promise<void> {
@@ -1314,6 +1342,18 @@ export class EntityMutations {
     updates: Record<string, string | null | undefined>,
     epoch: number
   ): Promise<string> {
+    return (await this.patchPageBlock1WithTree(entity, updates, epoch)).block1Content
+  }
+
+  /**
+   * `patchPageBlock1`, also returning the page uuid and the block tree it read before patching,
+   * so a status write can record its history transition without another `getPageBlocksTree`.
+   */
+  private async patchPageBlock1WithTree(
+    entity: EntityRecord,
+    updates: Record<string, string | null | undefined>,
+    epoch: number
+  ): Promise<PatchedBlock1> {
     this.assertGraph(epoch)
     const pageUuid = await this.resolveEntityPageUuid(entity, epoch)
     const blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
@@ -1331,7 +1371,7 @@ export class EntityMutations {
         }
         await logseq.Editor.prependBlockInPage(pageUuid, next)
       }
-      return next
+      return { block1Content: next, pageUuid, blocks: blocks ?? [] }
     }
 
     const first = blocks[0]
@@ -1340,7 +1380,7 @@ export class EntityMutations {
     if (!firstContent.trim() || isPropertiesBlock(firstContent)) {
       const next = patchPropertiesContent(firstContent, updates)
       await logseq.Editor.updateBlock(first.uuid, next)
-      return next
+      return { block1Content: next, pageUuid, blocks }
     }
 
     // First block holds user-authored prose (manually created Task/Project page):
@@ -1349,7 +1389,28 @@ export class EntityMutations {
     if (next) {
       await logseq.Editor.prependBlockInPage(pageUuid, next)
     }
-    return next
+    return { block1Content: next, pageUuid, blocks }
+  }
+
+  /**
+   * Records a status transition on the entity's own page right after its Block 1 write
+   * landed, reusing that write's page uuid and pre-patch tree. Re-arms the edited-touch
+   * suppression so the history block write is not mistaken for a hand edit.
+   */
+  private async recordStatusTransition(
+    entity: EntityRecord,
+    patched: PatchedBlock1,
+    epoch: number,
+    transition: StatusTransition
+  ): Promise<void> {
+    this.suppressEditedTouch(entity.originalName)
+    await this.store.statusHistory.recordOnPage({
+      ticketId: entity.ticketId,
+      pageUuid: patched.pageUuid,
+      transition,
+      existingBlocks: patched.blocks,
+      assertCurrent: () => this.assertGraphAfterWrite(epoch),
+    })
   }
 
   /**
@@ -1379,15 +1440,16 @@ export class EntityMutations {
       this.todoSync.suppress(`page:${existing.lowerName}`)
     }
     const epoch = this.store.graphEpoch
-    let nextBlock1: string
+    let patched: PatchedBlock1
     try {
-      nextBlock1 = await this.patchPageBlock1(existing, updates, epoch)
+      patched = await this.patchPageBlock1WithTree(existing, updates, epoch)
       this.assertGraph(epoch)
     } catch (err) {
       // Background housekeeping: a graph switch just drops the stamp.
       if (isGraphChangedError(err)) return false
       throw err
     }
+    const nextBlock1 = patched.block1Content
     this.store.upsertLocalEntity({
       ...existing,
       editedAt: nowTs,
@@ -1396,11 +1458,16 @@ export class EntityMutations {
       hasPropertiesBlock: isPropertiesBlock(nextBlock1),
     })
     if (stampStatus) {
-      void this.store.statusHistory.record(existing.ticketId, {
-        at: nowTs,
-        from: previousStatus,
-        to: existing.status,
-      })
+      try {
+        await this.recordStatusTransition(existing, patched, epoch, {
+          at: nowTs,
+          from: previousStatus,
+          to: existing.status,
+        })
+      } catch (err) {
+        // The stamp landed; a graph switch only drops its history entry.
+        if (!isGraphChangedError(err)) throw err
+      }
     }
     return true
   }

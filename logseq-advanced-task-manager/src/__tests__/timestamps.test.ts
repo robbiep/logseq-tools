@@ -11,6 +11,7 @@ import {
 } from '../model/dates'
 import { parseProjectProperties, parseTaskProperties } from '../model/properties'
 import { sortProjects, sortTasks } from '../model/query'
+import { isStatusHistoryBlockContent, parsePageStatusHistoryComment } from '../model/statusHistory'
 import { normalizeProjectSortBy, normalizeTaskSortBy } from '../model/views'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
@@ -491,6 +492,17 @@ describe('Created and Edited timestamps', () => {
         { at: '2026-11-27 09:00', from: null, to: project.status },
         { at: '2026-11-27 12:00', from: project.status, to: 'Completed' },
       ])
+
+      // Persisted as one trailing history block on each entity's own page, never on [[Tasks]].
+      const taskBlocks = pageBlocks.get(task.lowerName)!
+      expect(taskBlocks.filter((b) => isStatusHistoryBlockContent(b.content))).toHaveLength(1)
+      expect(parsePageStatusHistoryComment(taskBlocks.at(-1)!.content)).toEqual(
+        store.statusHistory.get(task.ticketId)
+      )
+      expect(parsePageStatusHistoryComment(pageBlocks.get(project.lowerName)!.at(-1)!.content)).toEqual(
+        store.statusHistory.get(project.ticketId)
+      )
+      expect(pages.has('tasks')).toBe(false)
     })
 
     it('does not stamp status-changed during Settings status migrations', async () => {
