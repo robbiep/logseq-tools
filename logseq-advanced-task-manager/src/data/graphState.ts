@@ -1,6 +1,7 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import {
   extractAllGraphStatesFromBlocks,
+  mergeGraphStateForWrite,
   mergeGraphStates,
   removeGraphStateFromBlockContent,
   replaceGraphStateInBlockContent,
@@ -88,6 +89,17 @@ function hasAnyNonEmptyContent(blocks: ReadonlyArray<BlockEntity>): boolean {
   return false
 }
 
+export interface WriteGraphStateOptions {
+  /** Passed to sanitization/merging; must match the store's `defaultHubGroupBy`. */
+  defaultHubGroupBy?: HubGroupBy
+  /**
+   * Called (only while the write's graph is still current) when the state actually
+   * written differs from the state passed in, i.e. the read-and-merge picked up
+   * changes another machine synced into `[[Tasks]]`, so the caller can adopt them.
+   */
+  onMerged?: (merged: GraphState) => void
+}
+
 export class GraphStatePersistence {
   private lastWrittenComment: string | null = null
   private lastWriteAt = 0
@@ -98,11 +110,19 @@ export class GraphStatePersistence {
    * generation moves on, so a write queued for graph A can never land on graph B.
    */
   private generation = 0
+  /**
+   * The `latm-state` last read from or written to `[[Tasks]]` in this generation:
+   * the common ancestor ("base") for the 3-way merge in `writeToTasksPage`, so a
+   * write keeps external edits made since then without resurrecting local deletions.
+   * Null until state is found on disk or written (then merges fall back to a union).
+   */
+  private lastKnownDiskState: GraphState | null = null
 
   public reset(): void {
     this.generation++
     this.lastWrittenComment = null
     this.lastWriteAt = 0
+    this.lastKnownDiskState = null
   }
 
   public isSelfWrite(rawComment: string | null, currentState?: GraphState | null): boolean {
@@ -124,8 +144,18 @@ export class GraphStatePersistence {
   public async readFromTasksPage(
     defaultHubGroupBy: HubGroupBy = 'project'
   ): Promise<ReadGraphStateResult> {
-    await this.writeQueue.catch(() => undefined)
+    await this.writeQueue
+    const readGen = this.generation
+    const result = await this.readFromTasksPageUnqueued(defaultHubGroupBy)
+    if (result.found && result.state && readGen === this.generation) {
+      this.lastKnownDiskState = result.state
+    }
+    return result
+  }
 
+  private async readFromTasksPageUnqueued(
+    defaultHubGroupBy: HubGroupBy
+  ): Promise<ReadGraphStateResult> {
     const editor = getEditorApi()
     if (
       !editor ||
@@ -247,42 +277,86 @@ export class GraphStatePersistence {
     }
   }
 
-  public writeToTasksPage(state: GraphState): Promise<void> {
-    const serialized = serializeGraphStateComment(state)
+  /**
+   * Serializes `work` onto the single `[[Tasks]]` write queue, so every writer of
+   * that page (`latm-state` here; later blocks such as `latm-hub-view`) runs one at a
+   * time and never races on `createPage('Tasks')` / `getPageBlocksTree`. `work` is
+   * skipped (resolving `undefined`) if a graph switch happened while it was queued,
+   * and gets `isStale()` to re-check before each mutating editor call. A rejection
+   * from `work` is returned to this caller only; the queue itself never stays rejected.
+   */
+  private enqueueTasksWrite<T>(work: (isStale: () => boolean) => Promise<T>): Promise<T | undefined> {
     const writeGen = this.generation
-    this.lastWrittenComment = serialized
-    this.lastWriteAt = Date.now()
-
-    this.writeQueue = this.writeQueue
-      .catch(() => undefined)
-      .then(() => this.performWrite(serialized, writeGen))
-    return this.writeQueue
+    const isStale = (): boolean => writeGen !== this.generation
+    const run = this.writeQueue.then(() => (isStale() ? undefined : work(isStale)))
+    this.writeQueue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run
   }
 
   /**
-   * Writes `serialized` to `[[Tasks]]`. Every `await` may span a graph switch, so
-   * the generation is re-checked before each mutating editor call; a stale write
-   * returns without touching the page or the self-write suppression fields
-   * (which belong to the new graph after `reset()`).
+   * Queues a read-and-merge write of `state` to `[[Tasks]]` and resolves with the
+   * state actually written (null if the write was dropped by a graph switch, the
+   * editor API is missing, or it failed). Right before writing, the `latm-state`
+   * currently on the page is merged with `state` via `mergeGraphStateForWrite`, using
+   * the last known disk state *at queue time* as the base: `state` was derived from
+   * it, and a write queued behind another one must still see that earlier write's
+   * merged-in external changes as changes rather than as local deletions.
    */
-  private async performWrite(serialized: string, writeGen: number): Promise<void> {
-    const isStale = (): boolean => writeGen !== this.generation
-    if (isStale()) return
+  public async writeToTasksPage(
+    state: GraphState,
+    opts: WriteGraphStateOptions = {}
+  ): Promise<GraphState | null> {
+    const base = this.lastKnownDiskState
+    const written = await this.enqueueTasksWrite((isStale) =>
+      this.performWrite(state, base, opts, isStale)
+    )
+    return written ?? null
+  }
+
+  /**
+   * Reads `[[Tasks]]`, merges, and writes the result. Every `await` may span a graph
+   * switch, so `isStale()` is re-checked before each mutating editor call; a stale
+   * write returns without touching the page, the self-write suppression fields or
+   * the merge base (which belong to the new graph after `reset()`).
+   */
+  private async performWrite(
+    state: GraphState,
+    base: GraphState | null,
+    opts: WriteGraphStateOptions,
+    isStale: () => boolean
+  ): Promise<GraphState | null> {
+    const defaultHubGroupBy = opts.defaultHubGroupBy ?? 'project'
+    if (isStale()) return null
     const editor = getEditorApi()
-    if (!editor || typeof editor.getPage !== 'function') return
+    if (!editor || typeof editor.getPage !== 'function') return null
     try {
       let page = await editor.getPage('Tasks')
       if (!page) {
-        if (isStale()) return
+        if (isStale()) return null
         page = await editor.createPage('Tasks', {}, { redirect: false, createFirstBlock: false })
       }
-      if (!page || isStale()) return
+      if (!page || isStale()) return null
 
       const blocks = await editor.getPageBlocksTree(page.uuid)
-      if (isStale()) return
+      if (isStale()) return null
       const list = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
       const extracted = extractAllGraphStatesFromBlocks(list)
 
+      const cleanLocal = sanitizeGraphState(state, defaultHubGroupBy)
+      let finalState = cleanLocal
+      if (extracted.matches.length > 0) {
+        const diskState = mergeGraphStates(
+          extracted.matches.map((m) => sanitizeGraphState(m.parsed, defaultHubGroupBy)),
+          defaultHubGroupBy
+        )
+        finalState = mergeGraphStateForWrite(base, diskState, cleanLocal, defaultHubGroupBy)
+      }
+      const serialized = serializeGraphStateComment(finalState)
+
+      // Armed before the first mutation: DB.onChanged may fire while it is in flight.
       this.lastWrittenComment = serialized
       this.lastWriteAt = Date.now()
 
@@ -297,7 +371,7 @@ export class GraphStatePersistence {
 
         for (const uuid of extracted.commentBlockUuids) {
           if (uuid === canonicalUuid) continue
-          if (isStale()) return
+          if (isStale()) return null
           const target = this.findBlockByUuid(list, uuid)
           const remaining = removeGraphStateFromBlockContent(target?.content ?? '')
           const hasChildren = Array.isArray(target?.children) && target.children.length > 0
@@ -307,19 +381,22 @@ export class GraphStatePersistence {
             await editor.updateBlock(uuid, remaining)
           }
         }
-        return
-      }
-
-      if (list.length > 0 && !list[0].content?.trim()) {
+      } else if (list.length > 0 && !list[0].content?.trim()) {
         await editor.updateBlock(list[0].uuid, serialized)
-        return
+      } else {
+        if (isStale()) return null
+        await editor.appendBlockInPage(page.uuid, serialized)
       }
 
-      if (isStale()) return
-
-      await editor.appendBlockInPage(page.uuid, serialized)
+      if (isStale()) return null
+      this.lastKnownDiskState = finalState
+      if (opts.onMerged && JSON.stringify(finalState) !== JSON.stringify(cleanLocal)) {
+        opts.onMerged(finalState)
+      }
+      return finalState
     } catch (err) {
       console.warn('[logseq-advanced-task-manager] failed writing [[Tasks]] metadata:', err)
+      return null
     }
   }
 

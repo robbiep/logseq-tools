@@ -7,6 +7,7 @@ import {
   createEmptyGraphState,
   extractAllGraphStatesFromBlocks,
   extractGraphStateFromBlocks,
+  mergeGraphStateForWrite,
   mergeGraphStates,
   parseGraphStateComment,
   presetViewSortKey,
@@ -17,7 +18,8 @@ import {
   taskViewSortKey,
 } from '../model/graphState'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
-import { createSavedViewFromState } from '../model/views'
+import type { Priority, StatusDefinition } from '../model/types'
+import { createProjectSavedViewFromState, createSavedViewFromState } from '../model/views'
 import { DEFAULT_SETTINGS, getDefaultStatusName } from '../model/workflows'
 import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
@@ -739,5 +741,254 @@ describe('[[Tasks]] write isolation across graph switches and initial load', () 
       expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
       expect(fake.inspect.contents('Tasks')[0]).not.toContain('other')
     })
+  })
+})
+
+describe('mergeGraphStateForWrite (3-way read-and-merge before writing [[Tasks]])', () => {
+  function view(id: string, name: string, overrides: { priorities?: Priority[] } = {}) {
+    return createSavedViewFromState(
+      name,
+      {
+        preset: 'active',
+        filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), priorities: overrides.priorities ?? [] },
+        showSubtasks: true,
+      },
+      [],
+      id
+    )
+  }
+
+  function projectView(id: string, name: string) {
+    return createProjectSavedViewFromState(
+      name,
+      { preset: 'active', viewMode: 'list', filter: createDefaultProjectFilterState() },
+      [],
+      id
+    )
+  }
+
+  function stateWith(patch: Partial<ReturnType<typeof createEmptyGraphState>>) {
+    return { ...createEmptyGraphState(), ...patch }
+  }
+
+  const manualSort = (...ids: string[]) => ({ sortBy: 'custom' as const, sortDir: 'asc' as const, manualOrder: ids })
+
+  it('returns local as is when disk still equals base (no external change)', () => {
+    const base = stateWith({ savedViews: [view('v-a', 'A')], labelColors: { bug: '#f00' } })
+    const local = stateWith({ savedViews: [], labelColors: { ui: '#00f' } })
+    expect(mergeGraphStateForWrite(base, base, local)).toEqual(local)
+  })
+
+  it('preserves remote additions alongside local additions and updates', () => {
+    const base = stateWith({
+      savedViews: [view('v-a', 'A')],
+      labelColors: { bug: '#ff0000' },
+      viewSorts: { [presetViewSortKey('active')]: manualSort('T-1', 'T-2') },
+    })
+    const disk = stateWith({
+      ...base,
+      savedViews: [view('v-a', 'A'), view('v-b', 'B')],
+      labelColors: { bug: '#ff0000', ops: '#00ff00' },
+    })
+    const local = stateWith({
+      ...base,
+      labelColors: { bug: '#ff0000', ui: '#0000ff' },
+      viewSorts: { [presetViewSortKey('active')]: manualSort('T-2', 'T-1') },
+    })
+
+    const merged = mergeGraphStateForWrite(base, disk, local)
+    expect(merged.savedViews.map((v) => v.id)).toEqual(['v-a', 'v-b'])
+    expect(merged.labelColors).toEqual({ bug: '#ff0000', ops: '#00ff00', ui: '#0000ff' })
+    expect(merged.viewSorts[presetViewSortKey('active')].manualOrder).toEqual(['T-2', 'T-1'])
+  })
+
+  it('respects intentional local deletions (no resurrection)', () => {
+    const base = stateWith({
+      savedViews: [view('v-a', 'A')],
+      projectSavedViews: [projectView('pv-a', 'PA')],
+      labelColors: { bug: '#ff0000' },
+      viewSorts: { [projectViewSortKey('P-1')]: manualSort('T-1') },
+    })
+    // Disk also changed something unrelated, so the full 3-way path runs.
+    const disk = stateWith({ ...base, labelColors: { bug: '#ff0000', ops: '#00ff00' } })
+    const local = stateWith({ labelColors: {} })
+
+    const merged = mergeGraphStateForWrite(base, disk, local)
+    expect(merged.savedViews).toEqual([])
+    expect(merged.projectSavedViews).toEqual([])
+    expect(merged.viewSorts).toEqual({})
+    expect(merged.labelColors).toEqual({ ops: '#00ff00' })
+  })
+
+  it('keeps a key deleted locally when disk changed it meanwhile', () => {
+    const base = stateWith({ labelColors: { bug: '#ff0000' } })
+    const disk = stateWith({ labelColors: { bug: '#123456' } })
+    const local = stateWith({ labelColors: {} })
+    expect(mergeGraphStateForWrite(base, disk, local).labelColors).toEqual({ bug: '#123456' })
+  })
+
+  it('merges concurrent edits to different views: local A, disk B', () => {
+    const base = stateWith({ savedViews: [view('v-a', 'A'), view('v-b', 'B')] })
+    const disk = stateWith({ savedViews: [view('v-a', 'A'), view('v-b', 'B', { priorities: ['High'] })] })
+    const local = stateWith({ savedViews: [view('v-a', 'A renamed'), view('v-b', 'B')] })
+
+    const merged = mergeGraphStateForWrite(base, disk, local)
+    expect(merged.savedViews.map((v) => [v.id, v.name, v.filter.priorities])).toEqual([
+      ['v-a', 'A renamed', []],
+      ['v-b', 'B', ['High']],
+    ])
+  })
+
+  it('drops an externally added view whose name collides with a locally added one, and honors remote deletes', () => {
+    const base = stateWith({ savedViews: [view('v-a', 'A'), view('v-gone', 'Gone')] })
+    const disk = stateWith({ savedViews: [view('v-a', 'A'), view('v-remote', 'sprint')] })
+    const local = stateWith({ savedViews: [view('v-a', 'A'), view('v-gone', 'Gone'), view('v-local', 'Sprint')] })
+
+    const merged = mergeGraphStateForWrite(base, disk, local)
+    expect(merged.savedViews.map((v) => v.id)).toEqual(['v-a', 'v-local'])
+  })
+
+  it('takes whole-value fields from disk unless changed locally', () => {
+    const custom: StatusDefinition[] = [
+      ...createEmptyGraphState().taskStatuses,
+      { name: 'Review', category: 'started', group: 'active', icon: 'eye', color: '#888888' },
+    ]
+    const base = createEmptyGraphState()
+    const disk = stateWith({ taskStatuses: custom })
+    expect(mergeGraphStateForWrite(base, disk, base).taskStatuses.map((s) => s.name)).toContain('Review')
+
+    const localStatuses = createEmptyGraphState().taskStatuses.slice(0, 3)
+    const local = stateWith({ taskStatuses: localStatuses })
+    expect(mergeGraphStateForWrite(base, disk, local).taskStatuses.map((s) => s.name)).toEqual(
+      localStatuses.map((s) => s.name)
+    )
+  })
+
+  it('unions conservatively with a null base, letting local win conflicts', () => {
+    const disk = stateWith({ savedViews: [view('v-b', 'B')], labelColors: { ops: '#00ff00', bug: '#111111' } })
+    const local = stateWith({ savedViews: [view('v-a', 'A')], labelColors: { bug: '#ff0000' } })
+
+    const merged = mergeGraphStateForWrite(null, disk, local)
+    expect(merged.savedViews.map((v) => v.id)).toEqual(['v-a', 'v-b'])
+    expect(merged.labelColors).toEqual({ bug: '#ff0000', ops: '#00ff00' })
+  })
+})
+
+describe('GraphStatePersistence read-before-write (end to end)', () => {
+  let restore: (() => void) | null = null
+
+  afterEach(() => {
+    restore?.()
+    restore = null
+    vi.restoreAllMocks()
+  })
+
+  const flushWrites = () => new Promise((r) => setTimeout(r, 10))
+
+  it('keeps an externally synced saved view when a local label color is written, and adopts it in memory', async () => {
+    const viewA = createSavedViewFromState(
+      'A',
+      { preset: 'active', filter: createDefaultFilterState(DEFAULT_SETTINGS), showSubtasks: true },
+      [],
+      'v-a'
+    )
+    const viewB = createSavedViewFromState(
+      'Synced B',
+      { preset: 'backlog', filter: createDefaultFilterState(DEFAULT_SETTINGS), showSubtasks: true },
+      [viewA],
+      'v-b'
+    )
+    const initial = { ...createEmptyGraphState(), savedViews: [viewA] }
+    const fake = createFakeLogseq({
+      pages: [
+        { name: 'Tasks/(T-1) Alpha', blocks: ['status:: Todo'] },
+        { name: 'Tasks', blocks: [{ uuid: 'tasks-state', content: serializeGraphStateComment(initial) }] },
+      ],
+    })
+    restore = installFakeLogseq(fake)
+
+    const store = new TaskManagerStore()
+    await store.hydrate()
+    expect(store.settings.savedViews.map((v) => v.id)).toEqual(['v-a'])
+
+    // Another machine syncs a new saved view into pages/Tasks.md; DB.onChanged has not run yet.
+    await fake.Editor.updateBlock(
+      'tasks-state',
+      serializeGraphStateComment({ ...initial, savedViews: [viewA, viewB] })
+    )
+    fake.Editor.updateBlock.mockClear()
+    const listener = vi.fn()
+    store.subscribe(listener)
+
+    store.updateGraphState({ labelColors: { newLabel: '#aabbcc' } })
+    await flushWrites()
+
+    const [content] = fake.inspect.contents('Tasks')
+    const parsed = parseGraphStateComment(content)
+    expect(parsed.found).toBe(true)
+    expect((parsed.parsed?.savedViews as Array<{ id: string }>).map((v) => v.id)).toEqual(['v-a', 'v-b'])
+    expect(parsed.parsed?.labelColors).toEqual({ newLabel: '#aabbcc' })
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
+
+    // onMerged: the synced view shows up in memory without a second write.
+    expect(store.settings.savedViews.map((v) => v.id)).toEqual(['v-a', 'v-b'])
+    expect(store.settings.labelColors).toEqual({ newLabel: '#aabbcc' })
+    expect(listener).toHaveBeenCalledTimes(2) // updateGraphState + adopted merge
+    await flushWrites()
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not resurrect a saved view deleted locally after reading [[Tasks]]', async () => {
+    const viewA = createSavedViewFromState(
+      'A',
+      { preset: 'active', filter: createDefaultFilterState(DEFAULT_SETTINGS), showSubtasks: true },
+      [],
+      'v-a'
+    )
+    const initial = { ...createEmptyGraphState(), savedViews: [viewA] }
+    const fake = createFakeLogseq({
+      pages: [
+        { name: 'Tasks/(T-1) Alpha', blocks: ['status:: Todo'] },
+        { name: 'Tasks', blocks: [{ uuid: 'tasks-state', content: serializeGraphStateComment(initial) }] },
+      ],
+    })
+    restore = installFakeLogseq(fake)
+
+    const store = new TaskManagerStore()
+    await store.hydrate()
+    store.updateGraphState({ savedViews: [] })
+    await flushWrites()
+
+    const parsed = parseGraphStateComment(fake.inspect.contents('Tasks')[0])
+    expect(parsed.parsed?.savedViews).toEqual([])
+    expect(store.settings.savedViews).toEqual([])
+  })
+
+  it('rebases a newer pending local edit onto merged external changes', async () => {
+    const initial = createEmptyGraphState()
+    const fake = createFakeLogseq({
+      pages: [
+        { name: 'Tasks/(T-1) Alpha', blocks: ['status:: Todo'] },
+        { name: 'Tasks', blocks: [{ uuid: 'tasks-state', content: serializeGraphStateComment(initial) }] },
+      ],
+    })
+    restore = installFakeLogseq(fake)
+
+    const store = new TaskManagerStore()
+    await store.hydrate()
+    await fake.Editor.updateBlock(
+      'tasks-state',
+      serializeGraphStateComment({ ...initial, labelColors: { remote: '#111111' } })
+    )
+
+    // Two quick local edits: the second is queued behind the first write.
+    store.updateGraphState({ labelColors: { first: '#222222' } })
+    store.updateGraphState({ labelColors: { first: '#222222', second: '#333333' } })
+    await flushWrites()
+
+    const expected = { remote: '#111111', first: '#222222', second: '#333333' }
+    const parsed = parseGraphStateComment(fake.inspect.contents('Tasks')[0])
+    expect(parsed.parsed?.labelColors).toEqual(expected)
+    expect(store.settings.labelColors).toEqual(expected)
   })
 })
