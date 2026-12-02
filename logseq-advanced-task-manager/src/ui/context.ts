@@ -10,6 +10,7 @@ import type {
   ProjectRecord,
   TaskRecord,
 } from '../model/types'
+import type { StatusFilterChanges } from '../model/views'
 
 export interface UiContext {
   doc: Document
@@ -39,6 +40,11 @@ export interface UiContext {
   openConfirmDeleteTask: (task: TaskRecord) => void
   openConfirmDeleteProject: (project: ProjectRecord) => void
   openSettingsDrawer: () => void
+  /** Applies status renames/deletes to the filters mounted Hubs are currently showing. */
+  rewriteLiveHubStatusFilters?: (
+    taskChanges: StatusFilterChanges,
+    projectChanges: StatusFilterChanges
+  ) => void
   saveGraphState?: (
     patch: Partial<GraphState>,
     opts?: { persist?: boolean; notify?: boolean }

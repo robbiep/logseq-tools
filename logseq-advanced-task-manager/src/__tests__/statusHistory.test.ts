@@ -35,6 +35,15 @@ describe('status history model', () => {
     ])
   })
 
+  it('escapes brackets that survive link stripping, in names and timestamps', () => {
+    const entries: StatusTransition[] = [{ at: '[[Nov 27th]] 09:00', from: null, to: '[]][Odd' }]
+    const comment = serializeStatusHistoryComment({ ticketId: 'T-1', entries })
+    expect(comment).not.toContain('[[')
+    expect(comment).not.toContain(']]')
+    // `to` is link-stripped once, which can itself leave a `[[` pair behind.
+    expect(parseStatusHistoryComment(comment)?.entries[0].at).toBe('[[Nov 27th]] 09:00')
+  })
+
   it('rejects malformed comments and invalid entries', () => {
     expect(parseStatusHistoryComment('<!-- latm-status-history: {bad json} -->')).toBeNull()
     expect(parseStatusHistoryComment('<!-- latm-status-history: {"id":"X-1","entries":[]} -->')).toBeNull()

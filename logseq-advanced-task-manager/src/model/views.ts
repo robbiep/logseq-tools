@@ -436,7 +436,11 @@ export function duplicateSavedView(
   }))
 }
 
-function rewriteStatusFilterList(
+/**
+ * Applies a status rename/delete to a status filter selection, dropping deleted and blank
+ * names and de-duplicating case-insensitively.
+ */
+export function rewriteStatusFilterList(
   statuses: readonly string[],
   renamedMap: ReadonlyMap<string, string>,
   deletedLower: ReadonlySet<string>
@@ -991,4 +995,42 @@ export function sanitizeHubViewState(
       filter: sanitizeProjectFilterState(projectsSrc.filter),
     },
   }
+}
+
+/** The parts of a `StatusMigrationPlan` that affect status filter selections. */
+export interface StatusFilterChanges {
+  renamedMap: ReadonlyMap<string, string>
+  deletedLower: ReadonlySet<string>
+}
+
+/**
+ * Applies Task and Project status renames/deletes to the persisted Hub view filters.
+ * A pane with no changes is left untouched; `changed: false` returns the input object.
+ */
+export function rewriteHubViewStateForStatusChanges(
+  hubViewState: HubViewState | undefined,
+  taskChanges: StatusFilterChanges,
+  projectChanges: StatusFilterChanges
+): { changed: boolean; hubViewState: HubViewState | undefined } {
+  if (!hubViewState) return { changed: false, hubViewState }
+
+  const rewritePane = <P extends { filter: { statuses: string[] } }>(
+    pane: P,
+    { renamedMap, deletedLower }: StatusFilterChanges
+  ): P => {
+    if (renamedMap.size === 0 && deletedLower.size === 0) return pane
+    const { updated, changed } = rewriteStatusFilterList(
+      pane.filter.statuses,
+      renamedMap,
+      deletedLower
+    )
+    return changed ? { ...pane, filter: { ...pane.filter, statuses: updated } } : pane
+  }
+
+  const tasks = rewritePane(hubViewState.tasks, taskChanges)
+  const projects = rewritePane(hubViewState.projects, projectChanges)
+  if (tasks === hubViewState.tasks && projects === hubViewState.projects) {
+    return { changed: false, hubViewState }
+  }
+  return { changed: true, hubViewState: { ...hubViewState, tasks, projects } }
 }

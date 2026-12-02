@@ -227,6 +227,9 @@ async function main(): Promise<void> {
       })
     },
     openSettingsDrawer: () => openSettingsDrawer(ctx),
+    rewriteLiveHubStatusFilters: (taskChanges, projectChanges) => {
+      pageViews.rewriteHubStatusFilters(taskChanges, projectChanges)
+    },
     saveGraphState: (patch, opts) => store.updateGraphState(patch, opts),
     openTicketConflictModal: (conflict: LiveTicketConflict) => {
       openTicketConflictModal(ctx, reconciler, conflict)

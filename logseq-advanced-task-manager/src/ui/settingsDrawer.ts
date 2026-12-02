@@ -7,6 +7,7 @@ import type {
   StatusIconId,
 } from '../model/types'
 import {
+  rewriteHubViewStateForStatusChanges,
   rewriteProjectSavedViewsForStatusChanges,
   rewriteSavedViewsForStatusChanges,
 } from '../model/views'
@@ -928,6 +929,11 @@ export function openSettingsDrawer(ctx: UiContext): void {
         projectPlan.renamedMap,
         projectPlan.deletedLower
       )
+      const hubViewRewrite = rewriteHubViewStateForStatusChanges(
+        store.settings.hubViewState,
+        taskPlan,
+        projectPlan
+      )
 
       const graphPatch: Partial<GraphState> = {
         taskStatuses: cleanedTasks.length > 0 ? cleanedTasks : DEFAULT_SETTINGS.taskStatuses,
@@ -935,6 +941,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
           cleanedProjects.length > 0 ? cleanedProjects : DEFAULT_SETTINGS.projectStatuses,
         ...(savedViewRewrite.changed ? { savedViews: savedViewRewrite.views } : {}),
         ...(projectViewRewrite.changed ? { projectSavedViews: projectViewRewrite.views } : {}),
+        ...(hubViewRewrite.changed ? { hubViewState: hubViewRewrite.hubViewState } : {}),
       }
       const localSettings = {
         hideRawPropertiesOnEntityPages: draft.hideRawPropertiesOnEntityPages,
@@ -947,6 +954,8 @@ export function openSettingsDrawer(ctx: UiContext): void {
         logseq.updateSettings(localSettings)
       }
       store.updateSettings({ ...store.settings, ...localSettings })
+      // Before saving: the save re-renders mounted Hubs from their own filter state.
+      ctx.rewriteLiveHubStatusFilters?.(taskPlan, projectPlan)
       if (ctx.saveGraphState) {
         ctx.saveGraphState(graphPatch)
       } else {
