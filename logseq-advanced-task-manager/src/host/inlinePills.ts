@@ -21,6 +21,8 @@ interface MountedPill {
   hiddenContainerEl: HTMLElement
   pillEl: HTMLSpanElement
   pageLower: string
+  /** Case-preserved page name; `pageLower` is for lookups only and must not be displayed. */
+  originalName: string
   renderKey: string
 }
 
@@ -51,7 +53,7 @@ export class InlinePillsManager {
 
         if (this.shouldSkipAnchor(anchorEl)) return
 
-        const refName = anchorEl.getAttribute('data-ref') || anchorEl.textContent || ''
+        const refName = this.getRefName(anchorEl)
         const parsed = parseEntityPageName(refName)
         if (!parsed) return
 
@@ -70,6 +72,7 @@ export class InlinePillsManager {
             return
           }
           existing.pageLower = parsed.lowerName
+          existing.originalName = entity?.originalName ?? parsed.originalName
           existing.renderKey = nextKey
           this.renderPill(
             existing.pillEl,
@@ -99,9 +102,11 @@ export class InlinePillsManager {
   public refreshAll(): void {
     this.cleanupOrphans()
     for (const entry of this.mounted.values()) {
-      const parsed = parseEntityPageName(entry.pageLower)
-      if (!parsed) continue
       const entity = this.api.getEntity(entry.pageLower)
+      const sourceName = entity?.originalName ?? entry.originalName
+      const parsed = parseEntityPageName(sourceName)
+      if (!parsed) continue
+      entry.originalName = sourceName
       const nextKey = this.computeRenderKey(
         entry.pageLower,
         entity,
@@ -148,6 +153,19 @@ export class InlinePillsManager {
       roots.push(this.doc.body)
     }
     return roots
+  }
+
+  /**
+   * Logseq OG usually lowercases the anchor's `data-ref`, so take the casing from the link text,
+   * or else the `.page-reference` wrapper (`[label]([[Page]])` links), when it names the same page.
+   */
+  private getRefName(anchorEl: HTMLElement): string {
+    const dataRef = (anchorEl.getAttribute('data-ref') || '').trim()
+    const text = (anchorEl.textContent || '').trim()
+    if (!dataRef) return text
+    const wrapRef = anchorEl.closest('.page-reference')?.getAttribute('data-ref')?.trim()
+    const lower = dataRef.toLowerCase()
+    return [text, wrapRef].find((name) => name?.toLowerCase() === lower) ?? dataRef
   }
 
   private shouldSkipAnchor(anchorEl: HTMLElement): boolean {
@@ -219,6 +237,7 @@ export class InlinePillsManager {
       hiddenContainerEl,
       pillEl,
       pageLower,
+      originalName: entity?.originalName ?? fallbackOriginalName,
       renderKey,
     })
   }
