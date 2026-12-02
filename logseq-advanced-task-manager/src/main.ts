@@ -456,17 +456,37 @@ async function main(): Promise<void> {
   )
 
   // Subscriptions & Incremental DB updates
+  const dbChangeProcessor = new DbChangeProcessor({
+    store,
+    mutations,
+    todoSync,
+    reconciler,
+    pageIndex,
+    hydration,
+    observer,
+    resolvePageName: async (pageId) => {
+      const page = await logseq.Editor.getPage(pageId)
+      return page?.originalName || page?.name || null
+    },
+    getHostDoc: () => hostDoc,
+    onStageError: (stage, err) => {
+      showFailureToast({ showToast }, err, `Syncing page changes failed (${stage})`)
+    },
+  })
+
   const onEditorFocusOut = (e: Event) => {
     const target = e.target as HTMLElement | null
     if (!target || target.tagName !== 'TEXTAREA') return
     if (target.closest?.('.editor-wrapper')) {
       reconciler.scheduleFlushDeferred(hostDoc, 220)
+      dbChangeProcessor.scheduleFlushDeferred(220)
     }
   }
   hostDoc.addEventListener('focusout', onEditorFocusOut, true)
 
   const handleRouteChanged = async () => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
+    dbChangeProcessor.scheduleFlushDeferred(120)
     // The replacement route re-enters this handler for [[Tasks]].
     if (await redirectProjectsPage()) return
     const page = (await logseq.Editor.getCurrentPage()) as {
@@ -489,24 +509,6 @@ async function main(): Promise<void> {
 
   const offRoute = logseq.App.onRouteChanged(() => {
     handleRouteChanged().catch(logFailure('Route change handling'))
-  })
-
-  const dbChangeProcessor = new DbChangeProcessor({
-    store,
-    mutations,
-    todoSync,
-    reconciler,
-    pageIndex,
-    hydration,
-    observer,
-    resolvePageName: async (pageId) => {
-      const page = await logseq.Editor.getPage(pageId)
-      return page?.originalName || page?.name || null
-    },
-    getHostDoc: () => hostDoc,
-    onStageError: (stage, err) => {
-      showFailureToast({ showToast }, err, `Syncing page changes failed (${stage})`)
-    },
   })
 
   const offDb = logseq.DB.onChanged(({ blocks }) => {

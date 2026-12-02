@@ -10,6 +10,7 @@ import { classifyEditedLinkCollision } from '../model/reconcile'
 import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import { moveBlocksToPageEnd } from './blockMove'
+import { isBlockActivelyEditing } from './editingState'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import type { EntityMutations } from './mutations'
 import { isPageConfirmedEmpty } from './pageEmptiness'
@@ -115,7 +116,7 @@ export class TicketReconciler {
     if (this.destroyed || this.deferredBlockUuids.size === 0) return
     const uuids = Array.from(this.deferredBlockUuids)
     for (const uuid of uuids) {
-      if (await this.isBlockActivelyEditing(uuid, hostDoc)) {
+      if (await isBlockActivelyEditing(uuid, hostDoc)) {
         continue
       }
       this.deferredBlockUuids.delete(uuid)
@@ -275,37 +276,12 @@ export class TicketReconciler {
 
   private async processBlockUuid(uuid: string, hostDoc: Document | null): Promise<void> {
     if (this.isBlockSuppressed(uuid)) return
-    if (await this.isBlockActivelyEditing(uuid, hostDoc)) {
+    if (await isBlockActivelyEditing(uuid, hostDoc)) {
       this.deferredBlockUuids.add(uuid)
       this.scheduleFlushDeferred(hostDoc, 450)
       return
     }
     await this.reconcileCommittedBlock(uuid)
-  }
-
-  private async isBlockActivelyEditing(
-    blockUuid: string,
-    hostDoc: Document | null
-  ): Promise<boolean> {
-    if (hostDoc) {
-      const active = hostDoc.activeElement as HTMLElement | null
-      if (active && active.tagName === 'TEXTAREA' && active.closest?.('.editor-wrapper')) {
-        const activeBlockEl = active.closest('[blockid]') as HTMLElement | null
-        const activeBlockId = activeBlockEl?.getAttribute('blockid')
-        if (!activeBlockId || activeBlockId === blockUuid) {
-          return true
-        }
-      }
-    }
-    try {
-      const editing = await logseq.Editor.checkEditing()
-      if (typeof editing === 'string' && editing === blockUuid) {
-        return true
-      }
-    } catch {
-      // Ignore if unavailable
-    }
-    return false
   }
 
   private async reconcileCommittedBlock(blockUuid: string): Promise<void> {
