@@ -4,6 +4,7 @@ import { isGraphChangedError } from '../data/graphChanged'
 import { type PromoteBlockOptions, promoteBlockToTask } from '../data/promote'
 import type { EntityMutations } from '../data/mutations'
 import type { TaskManagerStore } from '../data/store'
+import { serializePageStatusHistoryComment } from '../model/statusHistory'
 import {
   createMockMutations,
   createMockStore,
@@ -164,6 +165,59 @@ describe('promoteBlockToTask child migration', () => {
     expect(taskPageShape()).toEqual(SOURCE_CHILDREN_SHAPE)
     expect(taskPageUuids()).toEqual(SOURCE_CHILD_UUIDS)
     expect(fake.inspect.block('src')?.content).toBe(`[[${TASK_PAGE}]]`)
+  })
+
+  const HISTORY = serializePageStatusHistoryComment([
+    { at: '2026-11-30 09:00', from: null, to: 'Todo' },
+  ])
+  const createTaskPageWith = (blocks: Array<string | { content: string; uuid: string }>) =>
+    vi.mocked(mutations.createTask).mockImplementationOnce(async (input) => {
+      const page = fake.addPage({ name: TASK_PAGE, blocks })
+      return { task: createTaskRecord({ title: input.title, uuid: page.uuid }), titleChanged: false }
+    })
+
+  it('asks createTask to skip the blank note block only when children will be moved', async () => {
+    await promoteBlockToTask('src', OPTIONS, mutations, store)
+    expect(mutations.createTask).toHaveBeenLastCalledWith(
+      expect.objectContaining({ skipInitialBlankBlock: true })
+    )
+  })
+
+  it('lets createTask add its blank note block when no children are moved', async () => {
+    await promoteBlockToTask('src', { ...OPTIONS, moveChildren: false }, mutations, store)
+    expect(mutations.createTask).toHaveBeenLastCalledWith(
+      expect.objectContaining({ skipInitialBlankBlock: false })
+    )
+  })
+
+  it('places moved children above the trailing status-history block, keeping every UUID', async () => {
+    createTaskPageWith(['status:: Todo', { content: HISTORY, uuid: 'hist' }])
+
+    await promoteBlockToTask('src', OPTIONS, mutations, store)
+
+    expect(taskPageShape()).toEqual([
+      ['status:: Todo', []],
+      ...SOURCE_CHILDREN_SHAPE,
+      [HISTORY, []],
+    ])
+    expect(taskPageUuids().slice(1)).toEqual([...SOURCE_CHILD_UUIDS, 'hist'])
+    expect(fake.Editor.moveBlock.mock.calls[0][1]).toBe(fake.inspect.blocks(TASK_PAGE)[0].uuid)
+    expect(fake.inspect.block('src')?.content).toBe(`[[${TASK_PAGE}]]`)
+  })
+
+  it('moves children before the first history block on a page holding only history', async () => {
+    createTaskPageWith([{ content: HISTORY, uuid: 'hist' }])
+
+    await promoteBlockToTask('src', OPTIONS, mutations, store)
+
+    expect(taskPageShape()).toEqual([...SOURCE_CHILDREN_SHAPE, [HISTORY, []]])
+    expect(taskPageUuids()).toEqual([...SOURCE_CHILD_UUIDS, 'hist'])
+    expect(fake.Editor.moveBlock.mock.calls).toEqual([
+      ['c1', 'hist', { before: true, children: false }],
+      ['c2', 'c1', { before: false, children: false }],
+      ['c3', 'c2', { before: false, children: false }],
+    ])
+    expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
   })
 
   it('resolves children given as BlockUUIDTuples', async () => {

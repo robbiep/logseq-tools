@@ -226,16 +226,18 @@ describe('EntityMutations per-page status history', () => {
     store.dateFormat = 'yyyy-MM-dd'
     const mutations = new EntityMutations(store, new TodoSyncManager(store))
 
-    // Creation: Block 1 then the initial transition, on the new page itself.
+    // Creation: Block 1, a blank editable note block, then the initial transition, on the new
+    // page itself.
     const { project } = await mutations.createProject({ title: 'Launch' })
     const tasks = []
     for (let i = 1; i <= 5; i++) tasks.push((await mutations.createTask({ title: `Task ${i}` })).task)
-    expect(fake.inspect.contents(project.originalName)).toHaveLength(2)
+    expect(fake.inspect.contents(project.originalName)).toHaveLength(3)
+    expect(fake.inspect.contents(project.originalName)[1]).toBe('')
     expect(pageHistory(fake, project.originalName)).toEqual([
       { at: '2026-11-27 09:00', from: null, to: project.status },
     ])
     for (const t of tasks) {
-      expect(fake.inspect.contents(t.originalName)).toHaveLength(2)
+      expect(fake.inspect.contents(t.originalName)).toHaveLength(3)
       expect(store.statusHistory.get(t.ticketId)).toEqual([
         { at: '2026-11-27 09:00', from: null, to: t.status },
       ])

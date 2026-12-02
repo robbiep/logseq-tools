@@ -6,6 +6,10 @@ import {
   sanitizeTitleForPageName,
 } from '../model/naming'
 import { isPropertiesBlock } from '../model/properties'
+import {
+  extractPageStatusHistoryFromBlocks,
+  isStatusHistoryBlockContent,
+} from '../model/statusHistory'
 import { classifyEditedLinkCollision } from '../model/reconcile'
 import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
 import { reportFailure } from '../reportFailure'
@@ -179,23 +183,38 @@ export class TicketReconciler {
         // Block 1 properties stay behind (canonical keeps its own), and so do top-level blocks
         // whose whole subtree is blank (Logseq's placeholder bullets), so no stray empty
         // bullets land on canonical. Everything else moves with its subtree and UUIDs intact.
+        // The duplicate's own status-history block is plugin metadata, not a note: it is merged
+        // into canonical's single history block below instead of being moved as a block.
         const contentBlockUuids = dupBlocks
           .filter((b, idx) => !(idx === 0 && isPropertiesBlock(b.content)))
+          .filter((b) => !isStatusHistoryBlockContent(b.content))
           .filter((b) => !isBlankSubtree(b))
           .map((b) => b.uuid)
-        if (contentBlockUuids.length > 0) {
+        const dupHistory = extractPageStatusHistoryFromBlocks(dupBlocks)
+        if (contentBlockUuids.length > 0 || dupHistory.entries.length > 0) {
           const canonPage = await logseq.Editor.getPage(canonical.originalName)
           assertGraph()
-          const targetId = canonPage?.uuid ?? canonical.originalName
-          try {
-            await moveBlocksToPageEnd(targetId, contentBlockUuids, { assertCurrent: assertGraph })
-          } catch (err) {
-            if (isGraphChangedError(err)) throw err
-            throw new Error(
-              `Could not move the notes from "${actualDupName}" to "${canonical.originalName}" ` +
-                `(${err instanceof Error ? err.message : String(err)}); nothing was renamed or ` +
-                'deleted.'
-            )
+          if (contentBlockUuids.length > 0) {
+            const targetId = canonPage?.uuid ?? canonical.originalName
+            try {
+              await moveBlocksToPageEnd(targetId, contentBlockUuids, { assertCurrent: assertGraph })
+            } catch (err) {
+              if (isGraphChangedError(err)) throw err
+              throw new Error(
+                `Could not move the notes from "${actualDupName}" to "${canonical.originalName}" ` +
+                  `(${err instanceof Error ? err.message : String(err)}); nothing was renamed or ` +
+                  'deleted.'
+              )
+            }
+          }
+          // Addressed by uuid only: a name-addressed append would create a missing page.
+          if (dupHistory.entries.length > 0 && canonPage?.uuid) {
+            await this.store.statusHistory.mergeAndWriteOnPage({
+              ticketId: canonical.ticketId,
+              pageUuid: canonPage.uuid,
+              extraEntries: dupHistory.entries,
+              assertCurrent: assertGraph,
+            })
           }
         }
       }

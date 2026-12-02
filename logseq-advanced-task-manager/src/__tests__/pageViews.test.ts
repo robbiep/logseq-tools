@@ -4,6 +4,7 @@ import { InlinePillsManager } from '../host/inlinePills'
 import { HostDomObserver } from '../host/observer'
 import { PageViewsManager } from '../host/pageViews'
 import { SidebarShortcutManager } from '../host/sidebar'
+import { serializePageStatusHistoryComment } from '../model/statusHistory'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { STYLES } from '../styles'
@@ -1270,5 +1271,162 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
         'aria-selected'
       )
     ).toBe('true')
+  })
+})
+
+describe('PageViewsManager (per-page status history block hiding & lazy load)', () => {
+  const HISTORY_UUID = '6750a1b2-0000-4000-8000-000000000042'
+  let currentPage: { originalName?: string; name?: string } | null
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let store: TaskManagerStore
+  let task: TaskRecord
+  let loadForEntity: Mock<TaskManagerStore['statusHistory']['loadForEntity']>
+
+  const blocksHtml = (prefix: string) => `
+    <div class="ls-block pre-block" blockid="props-uuid" id="${prefix}-props"></div>
+    <div class="ls-block" blockid="note-uuid" id="${prefix}-note">
+      <div class="block-content">Note</div>
+      <div class="block-children-container">
+        <div class="ls-block" blockid="${HISTORY_UUID}" id="${prefix}-nested-history"></div>
+      </div>
+    </div>
+    <div class="embed-page"><div class="ls-block" blockid="${HISTORY_UUID}" id="${prefix}-embed-history"></div></div>
+    <div class="ls-block" blockid="${HISTORY_UUID}" id="${prefix}-history">
+      <div class="block-content"></div>
+    </div>`
+
+  beforeEach(() => {
+    task = makeTask()
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: { getCurrentPage: vi.fn(async () => currentPage), exitEditingMode: vi.fn() },
+    }
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="page">
+          <div class="relative"><div class="page-blocks-inner">${blocksHtml('main')}</div></div>
+          <div class="references page-linked"><div class="foldable-title"><h2>Linked References</h2></div></div>
+        </div>
+      </div>
+      <div id="right-sidebar">
+        <div class="sidebar-item item-type-page" id="sidebar-task">
+          <div class="sidebar-item-header">
+            <a class="page-ref" data-ref="${task.originalName}">${task.originalName}</a>
+          </div>
+          <div class="sidebar-item-content">${blocksHtml('side')}</div>
+        </div>
+      </div>`
+    store = createMockStore({ tasks: [task], version: 1 })
+    // Simulates the first read of the task page finding its history block.
+    loadForEntity = vi.mocked(store.statusHistory.loadForEntity).mockImplementation(async (e) =>
+      store.statusHistory.hydrateFromBlocks(e.ticketId, [
+        { uuid: 'props-uuid', content: 'status:: Todo' },
+        {
+          uuid: HISTORY_UUID,
+          content: serializePageStatusHistoryComment([
+            { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+            { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'Doing' },
+          ]),
+        },
+      ])
+    )
+    ctx = createMockUiContext({ store })
+    manager = new PageViewsManager(ctx)
+    store.subscribe(() => manager.refreshMounted())
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  const byId = (id: string) => document.getElementById(id) as HTMLElement
+  const isHidden = (id: string) => byId(id).classList.contains('latm-hidden-status-history-block')
+  const section = () => document.querySelector('[data-latm-mount="status-history"]') as HTMLElement
+
+  it('includes the status history hiding rule in STYLES', () => {
+    expect(STYLES).toMatch(/\.latm-hidden-status-history-block\s*\{\s*display:\s*none !important;/)
+  })
+
+  it('lazily loads on first open, shows a loading state, then hides the history block by UUID', async () => {
+    // One shared pending read, like the real store's in-flight load deduplication.
+    let finishLoad: () => void = () => {}
+    const pending = new Promise<boolean>((resolve) => {
+      finishLoad = () =>
+        resolve(
+          store.statusHistory.hydrateFromBlocks(task.ticketId, [
+            {
+              uuid: HISTORY_UUID,
+              content: serializePageStatusHistoryComment([
+                { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+              ]),
+            },
+          ])
+        )
+    })
+    loadForEntity.mockImplementation(() => pending)
+    await manager.sync()
+
+    expect(loadForEntity).toHaveBeenCalledWith(task)
+    expect(isHidden('main-history')).toBe(false)
+    expect(section().querySelector('.latm-status-history-count')?.textContent).toBe('…')
+    ;(section().querySelector('.latm-status-history-header') as HTMLElement).click()
+    expect(section().textContent).toContain('Loading status history…')
+    expect(section().textContent).not.toContain('No transitions recorded yet')
+
+    finishLoad()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(isHidden('main-history')).toBe(true)
+    expect(section().querySelector('.latm-status-history-count')?.textContent).toBe('1')
+    expect(section().querySelectorAll('[data-latm-status-history-row]').length).toBe(1)
+    expect(section().textContent).not.toContain('Loading')
+
+    // Loaded: further syncs never reload.
+    const calls = loadForEntity.mock.calls.length
+    await manager.sync()
+    manager.refreshMounted()
+    expect(loadForEntity).toHaveBeenCalledTimes(calls)
+  })
+
+  it('hides only top-level history blocks in main view and Right Sidebar, and cleans up', async () => {
+    await manager.sync()
+    await Promise.resolve()
+
+    for (const prefix of ['main', 'side']) {
+      expect(isHidden(`${prefix}-history`)).toBe(true)
+      expect(isHidden(`${prefix}-props`)).toBe(false)
+      expect(isHidden(`${prefix}-note`)).toBe(false)
+      expect(isHidden(`${prefix}-nested-history`)).toBe(false)
+      expect(isHidden(`${prefix}-embed-history`)).toBe(false)
+    }
+
+    // Zero churn: repeated scans leave the class attribute untouched.
+    const observer = new MutationObserver(() => {})
+    observer.observe(document.body, { attributes: true, subtree: true, attributeFilter: ['class'] })
+    await manager.sync()
+    manager.syncRightSidebarPages()
+    expect(observer.takeRecords().filter((r) => (r.target as HTMLElement).id?.endsWith('history'))).toEqual([])
+    observer.disconnect()
+
+    // Leaving the entity page strips the main-view class.
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    await manager.sync()
+    expect(isHidden('main-history')).toBe(false)
+    expect(isHidden('side-history')).toBe(true)
+
+    manager.destroy()
+    expect(document.querySelectorAll('.latm-hidden-status-history-block').length).toBe(0)
+  })
+
+  it('unmountMain via graph change strips the class from the main view', async () => {
+    await manager.sync()
+    await Promise.resolve()
+    expect(isHidden('main-history')).toBe(true)
+    manager.resetForGraphChange()
+    expect(isHidden('main-history')).toBe(false)
   })
 })
