@@ -85,12 +85,13 @@ function matchesDueFilterStates(
   rawDate: string | null | undefined,
   closed: boolean,
   dueSet: ReadonlySet<DueFilter>,
-  today: Date
+  today: Date,
+  dateFormat: string | undefined
 ): boolean {
   if (dueSet.size === 0) return true
-  if (dueSet.has('overdue') && isDateOverdue(rawDate, closed, today)) return true
-  if (dueSet.has('today') && isDateToday(rawDate, today)) return true
-  if (dueSet.has('upcoming') && isDateUpcoming(rawDate, today)) return true
+  if (dueSet.has('overdue') && isDateOverdue(rawDate, closed, today, dateFormat)) return true
+  if (dueSet.has('today') && isDateToday(rawDate, today, dateFormat)) return true
+  if (dueSet.has('upcoming') && isDateUpcoming(rawDate, today, dateFormat)) return true
   if (dueSet.has('none') && !rawDate) return true
   return false
 }
@@ -130,7 +131,8 @@ export function filterTasks(
   settings: PluginSettings,
   projectsByLower?: ReadonlyMap<string, ProjectRecord>,
   today: Date = new Date(),
-  manualOrder?: readonly string[]
+  manualOrder?: readonly string[],
+  dateFormat?: string
 ): TaskRecord[] {
   const out: TaskRecord[] = []
   const statusSet = new Set(filters.statuses.map((s) => s.toLowerCase()))
@@ -169,7 +171,7 @@ export function filterTasks(
       const projKey = task.project ? task.project.toLowerCase() : '__unassigned__'
       if (!projectSet.has(projKey)) continue
     }
-    if (dueSet.size > 0 && !matchesDueFilterStates(task.due, closed, dueSet, today)) {
+    if (dueSet.size > 0 && !matchesDueFilterStates(task.due, closed, dueSet, today, dateFormat)) {
       continue
     }
     if (filters.search && !matchesTaskSearch(task, filters.search, projectsByLower)) {
@@ -184,6 +186,7 @@ export function filterTasks(
     sortDir: filters.sortDir,
     manualOrder,
     today,
+    dateFormat,
   })
 }
 
@@ -214,16 +217,19 @@ export interface SortTasksOptions {
   sortDir?: SortDirection
   manualOrder?: readonly string[]
   today?: Date
+  /** Graph `preferredDateFormat`, needed to read stored numeric dates correctly. */
+  dateFormat?: string
 }
 
 function compareParsedDatesWithNullsLast(
   aRaw: string | null | undefined,
   bRaw: string | null | undefined,
   dir: number,
-  today: Date
+  today: Date,
+  dateFormat: string | undefined
 ): number {
-  const a = parsePlaintextDate(aRaw, today)
-  const b = parsePlaintextDate(bRaw, today)
+  const a = parsePlaintextDate(aRaw, today, dateFormat)
+  const b = parsePlaintextDate(bRaw, today, dateFormat)
   if (!a && !b) return 0
   if (!a) return 1
   if (!b) return -1
@@ -234,7 +240,8 @@ function compareDefaultFallback(
   a: TaskRecord,
   b: TaskRecord,
   settings: PluginSettings,
-  today: Date
+  today: Date,
+  dateFormat: string | undefined
 ): number {
   const aDone = isStatusClosed('task', resolveStatusDefinition('task', a.status, settings), settings)
   const bDone = isStatusClosed('task', resolveStatusDefinition('task', b.status, settings), settings)
@@ -244,7 +251,7 @@ function compareDefaultFallback(
   const bPrio = PRIORITY_RANK[b.priority ?? 'None']
   if (aPrio !== bPrio) return aPrio - bPrio
 
-  const dueCmp = compareParsedDatesWithNullsLast(a.due, b.due, 1, today)
+  const dueCmp = compareParsedDatesWithNullsLast(a.due, b.due, 1, today, dateFormat)
   if (dueCmp !== 0) return dueCmp
 
   return a.numericId - b.numericId
@@ -261,6 +268,7 @@ export function sortTasks(
   const sortDir = normalizeSortDirection(opts.sortDir)
   const dir = sortDir === 'desc' ? -1 : 1
   const today = opts.today ?? new Date()
+  const { dateFormat } = opts
 
   const manualRank = new Map<string, number>()
   if (sortBy === 'custom' && opts.manualOrder && opts.manualOrder.length > 0) {
@@ -291,7 +299,7 @@ export function sortTasks(
         } else if (bRank !== undefined) {
           return 1
         }
-        return compareDefaultFallback(a, b, settings, today)
+        return compareDefaultFallback(a, b, settings, today, dateFormat)
       }
 
       case 'id':
@@ -328,31 +336,31 @@ export function sortTasks(
       }
 
       case 'due': {
-        const cmp = compareParsedDatesWithNullsLast(a.due, b.due, dir, today)
+        const cmp = compareParsedDatesWithNullsLast(a.due, b.due, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
 
       case 'scheduled': {
-        const cmp = compareParsedDatesWithNullsLast(a.scheduled, b.scheduled, dir, today)
+        const cmp = compareParsedDatesWithNullsLast(a.scheduled, b.scheduled, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
 
       case 'created': {
-        const cmp = compareTimestampsWithNullsLast(a.createdAt, b.createdAt, dir, today)
+        const cmp = compareTimestampsWithNullsLast(a.createdAt, b.createdAt, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
 
       case 'edited': {
-        const cmp = compareTimestampsWithNullsLast(a.editedAt, b.editedAt, dir, today)
+        const cmp = compareTimestampsWithNullsLast(a.editedAt, b.editedAt, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
 
       case 'statusChanged': {
-        const cmp = compareTimestampsWithNullsLast(a.statusChangedAt, b.statusChangedAt, dir, today)
+        const cmp = compareTimestampsWithNullsLast(a.statusChangedAt, b.statusChangedAt, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
@@ -709,7 +717,8 @@ export function filterTasksByStatusGroupTab(
   settings: PluginSettings,
   projectsByLower?: ReadonlyMap<string, ProjectRecord>,
   today: Date = new Date(),
-  manualOrder?: readonly string[]
+  manualOrder?: readonly string[],
+  dateFormat?: string
 ): TaskRecord[] {
   const tabPool: TaskRecord[] = []
   for (const task of tasks) {
@@ -723,7 +732,8 @@ export function filterTasksByStatusGroupTab(
     settings,
     projectsByLower,
     today,
-    manualOrder
+    manualOrder,
+    dateFormat
   )
 }
 
@@ -731,6 +741,7 @@ export interface HierarchicalTabFilterOptions {
   projectsByLower?: ReadonlyMap<string, ProjectRecord>
   today?: Date
   manualOrder?: readonly string[]
+  dateFormat?: string
   /** Nested subtask display; when false the result is the flat tab match list. */
   showSubtasks: boolean
   /** Show subtasks in the Closed status group (ignored on Closed-group tabs, which always show them). */
@@ -768,7 +779,8 @@ export function filterTasksForHierarchicalTab(
     settings,
     opts.projectsByLower,
     opts.today ?? new Date(),
-    opts.manualOrder
+    opts.manualOrder,
+    opts.dateFormat
   )
   const passingSet = new Set(passing.map((t) => t.lowerName))
 
@@ -855,6 +867,8 @@ export interface SortProjectsOptions {
   sortBy?: ProjectSortBy
   sortDir?: SortDirection
   today?: Date
+  /** Graph `preferredDateFormat`, needed to read stored numeric dates correctly. */
+  dateFormat?: string
 }
 
 export function sortProjects(
@@ -866,6 +880,7 @@ export function sortProjects(
   const sortDir = normalizeSortDirection(opts.sortDir)
   const dir = sortDir === 'desc' ? -1 : 1
   const today = opts.today ?? new Date()
+  const { dateFormat } = opts
 
   const statusOrderMap = new Map<string, number>()
   if (sortBy === 'status') {
@@ -913,31 +928,31 @@ export function sortProjects(
       }
 
       case 'targetDate': {
-        const cmp = compareParsedDatesWithNullsLast(a.targetDate, b.targetDate, dir, today)
+        const cmp = compareParsedDatesWithNullsLast(a.targetDate, b.targetDate, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
 
       case 'startDate': {
-        const cmp = compareParsedDatesWithNullsLast(a.startDate, b.startDate, dir, today)
+        const cmp = compareParsedDatesWithNullsLast(a.startDate, b.startDate, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
 
       case 'created': {
-        const cmp = compareTimestampsWithNullsLast(a.createdAt, b.createdAt, dir, today)
+        const cmp = compareTimestampsWithNullsLast(a.createdAt, b.createdAt, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
 
       case 'edited': {
-        const cmp = compareTimestampsWithNullsLast(a.editedAt, b.editedAt, dir, today)
+        const cmp = compareTimestampsWithNullsLast(a.editedAt, b.editedAt, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
 
       case 'statusChanged': {
-        const cmp = compareTimestampsWithNullsLast(a.statusChangedAt, b.statusChangedAt, dir, today)
+        const cmp = compareTimestampsWithNullsLast(a.statusChangedAt, b.statusChangedAt, dir, today, dateFormat)
         if (cmp !== 0) return cmp
         return a.numericId - b.numericId
       }
@@ -959,7 +974,8 @@ export function filterAndSortProjectsByStatusGroupTab(
   tabId: StatusGroupTab,
   filters: ProjectFilterState,
   settings: PluginSettings,
-  today: Date = new Date()
+  today: Date = new Date(),
+  dateFormat?: string
 ): ProjectRecord[] {
   const out: ProjectRecord[] = []
   const statusSet = new Set(filters.statuses.map((s) => s.toLowerCase()))
@@ -990,7 +1006,7 @@ export function filterAndSortProjectsByStatusGroupTab(
       const hasLabel = project.labels.some((l) => labelSet.has(l.toLowerCase()))
       if (!hasLabel) continue
     }
-    if (dueSet.size > 0 && !matchesDueFilterStates(project.targetDate, closed, dueSet, today)) {
+    if (dueSet.size > 0 && !matchesDueFilterStates(project.targetDate, closed, dueSet, today, dateFormat)) {
       continue
     }
     if (q && !matchesProjectSearch(project, q)) {
@@ -1003,6 +1019,7 @@ export function filterAndSortProjectsByStatusGroupTab(
     sortBy: filters.sortBy,
     sortDir: filters.sortDir,
     today,
+    dateFormat,
   })
 }
 

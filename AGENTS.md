@@ -21,10 +21,11 @@ This repository is a multi-project monorepo containing independent sub-projects 
 - **New sub-projects:** When scaffolding a new sub-project, create a concise `<sub-project>/AGENTS.md` covering: purpose, tech stack, install/run/build/test/lint commands, key entry points, and any gotchas or overrides to this file.
 - **Keep current, not bloated:** Update `<sub-project>/AGENTS.md` when core stack, commands, or architecture change. Record durable facts—never changelogs or temporary task notes.
 
-## 4. Autonomy & Planning
+## 4. Autonomy, Communication & Planning
 
 - Act directly on small, clear, well-scoped tasks.
 - Before large, ambiguous, architectural, cross-project, or destructive changes, pause to clarify assumptions or share a brief plan first.
+- When a task is complete, communicate the verification steps performed (e.g. `npm run lint`, `npm run test`, `npm run build`, and `npm run typecheck`)  
 - Once requirements are satisfied, suggest a simple smoke testing plan to verify the changes.
 
 ## 5. Engineering Standards
@@ -46,3 +47,30 @@ This repository is a multi-project monorepo containing independent sub-projects 
 
 - Diagnose and fix root causes rather than papering over symptoms or swallowing errors.
 - Surface blockers, trade-offs, and assumptions clearly instead of guessing silently.
+
+## 8. Task and Session Naming
+
+When a task includes a `TASK_ID`, that identifier MUST be preserved in all generated session and worktree names.
+
+Naming conventions:
+
+- **Conversation title:** `<TASK_ID> - <short task description>`
+- **Worktree / Git branch:** `<TASK_ID>-<short-kebab-case-description>`
+
+Rules:
+- Never omit, abbreviate, or reinterpret the TASK_ID.
+- Always put the TASK_ID at the beginning of the name.
+- Do not use a semantic summary as a replacement for the identifier.
+- Preserve the exact identifier, including periods and other punctuation, in conversation titles.
+- For branch/worktree names, preserve the identifier using Git-compatible characters. Replace periods with hyphens if necessary.
+- If the TASK_ID is missing, use the existing naming convention.
+
+Examples:
+
+Input:
+TASK_ID: S1.2
+Change the date datatype to datetime
+
+Expected:
+- Conversation: `S1.2 - Change date datatype to datetime`
+- Worktree/branch: `S1-2-change-date-datatype-to-datetime`

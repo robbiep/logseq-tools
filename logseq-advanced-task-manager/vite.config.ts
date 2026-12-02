@@ -1,21 +1,58 @@
+import { execSync } from 'node:child_process'
+import path from 'node:path'
 import { defineConfig } from 'vitest/config'
+import type { QaBuildInfo } from './src/buildInfo'
 
-export default defineConfig({
-  base: './',
-  build: {
-    outDir: 'dist',
-    emptyOutDir: true,
-    sourcemap: false,
-    rollupOptions: {
-      output: {
-        entryFileNames: 'assets/[name]-[hash].js',
-        chunkFileNames: 'assets/[name]-[hash].js',
-        assetFileNames: 'assets/[name]-[hash].[ext]',
+function git(args: string): string {
+  return execSync(`git ${args}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+}
+
+/** Branch/commit stamp shown in the Tasks Hub for `npm run build:qa`. */
+function readQaBuildInfo(): QaBuildInfo {
+  const branch = git('rev-parse --abbrev-ref HEAD')
+  return {
+    branch: branch === 'HEAD' ? '(detached)' : branch,
+    commit: git('rev-parse --short HEAD'),
+    dirty: git('status --porcelain -- .') !== '',
+    worktree: path.basename(git('rev-parse --show-toplevel')),
+    builtAt: new Date().toISOString(),
+  }
+}
+
+/**
+ * QA builds made inside a linked git worktree write to the main checkout's
+ * copy of this sub-project, which is the folder loaded into Logseq as the
+ * unpacked plugin. Builds in the main checkout keep the local `dist/`.
+ */
+function resolveQaOutDir(): string {
+  const commonGitDir = path.resolve(git('rev-parse --path-format=absolute --git-common-dir'))
+  const mainRoot = path.dirname(commonGitDir)
+  const subProjectPrefix = git('rev-parse --show-prefix')
+  return path.join(mainRoot, subProjectPrefix, 'dist')
+}
+
+export default defineConfig(({ mode }) => {
+  const isQa = mode === 'qa'
+  return {
+    base: './',
+    define: {
+      __LATM_QA_BUILD__: JSON.stringify(isQa ? readQaBuildInfo() : null),
+    },
+    build: {
+      outDir: isQa ? resolveQaOutDir() : 'dist',
+      emptyOutDir: true,
+      sourcemap: false,
+      rollupOptions: {
+        output: {
+          entryFileNames: 'assets/[name]-[hash].js',
+          chunkFileNames: 'assets/[name]-[hash].js',
+          assetFileNames: 'assets/[name]-[hash].[ext]',
+        },
       },
     },
-  },
-  test: {
-    environment: 'jsdom',
-    globals: false,
-  },
+    test: {
+      environment: 'jsdom',
+      globals: false,
+    },
+  }
 })

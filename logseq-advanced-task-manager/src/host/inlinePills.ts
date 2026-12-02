@@ -10,6 +10,8 @@ export interface InlinePillsHostApi {
   getEntity: (pageName: string) => EntityRecord | null
   getProject: (pageName: string) => ProjectRecord | null
   getSettings: () => PluginSettings
+  /** Graph `preferredDateFormat`, for reading dates shown in the hover tooltip. */
+  getDateFormat: () => string
   updateStatus: (entity: EntityRecord, newStatus: string) => Promise<void> | void
   renameEntity?: (entity: EntityRecord, newTitle: string) => Promise<void> | void
   searchPages?: (query: string) => Promise<PageSearchResult[]>
@@ -288,7 +290,12 @@ export class InlinePillsManager {
     tip.className = 'latm-tooltip forbid-edit'
     tip.setAttribute('data-latm-mount', 'pill-tooltip')
 
-    const rows = buildEntityTooltipRows(entity, this.api.getProject, this.api.getSettings())
+    const rows = buildEntityTooltipRows(
+      entity,
+      this.api.getProject,
+      this.api.getSettings(),
+      this.api.getDateFormat()
+    )
     for (const [k, v, warn] of rows) {
       const r = this.doc.createElement('div')
       r.className = 'latm-tooltip-row'

@@ -1055,6 +1055,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
       getEntity: () => null,
       getProject: () => null,
       getSettings: () => ctx.store.settings,
+      getDateFormat: () => ctx.store.dateFormat,
       updateStatus: vi.fn(),
       openPage: vi.fn(),
     })

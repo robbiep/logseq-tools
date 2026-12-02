@@ -293,6 +293,7 @@ async function main(): Promise<void> {
     getEntity: (pageName) => store.getEntityByPageName(pageName),
     getProject: (pageName) => store.getProject(pageName),
     getSettings: () => store.settings,
+    getDateFormat: () => store.dateFormat,
     updateStatus: updateEntityStatus,
     renameEntity: (entity, nextTitle) => renameEntityFromUi(entity, nextTitle),
     searchPages: (query) => pageIndex.search(query),

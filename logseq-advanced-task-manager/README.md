@@ -16,6 +16,11 @@ A standalone **Logseq OG** plugin delivering a Linear/Notion-caliber **Tasks & P
   - Configure Task and Project statuses across fixed `Backlog`, `Active`, and `Closed` groups with custom icons, colors, and a **Default** status flag for new items.
   - Renaming a status automatically bulk-updates `status::` on matching Task or Project pages (without modifying unrelated graph pages or blocks) and updates Saved Views.
   - Deleting an in-use status prompts with the affected count and lets you reassign those tasks/projects to the default status or another status before deleting.
+- **Graph Date Format:**
+  - Dates are written and read using the graph's `preferredDateFormat`: numeric day-first or month-first formats with `-`, `/`, `.` or `_` separators (e.g. `dd.MM.yyyy`, `MM_dd_yyyy`), year-first formats (e.g. `yyyy-MM-dd`, `yyyy_MM_dd`), and English month-name formats (e.g. `MMM do, yyyy`, `do MMMM yyyy`), each optionally prefixed by a weekday.
+  - An ambiguous numeric date such as `05-03-2026` means 5 March in a day-first graph and 3 May otherwise. A part above 12 is always read as the day.
+  - Not parsed: `yyyyMMdd`, formats with a trailing weekday (`yyyy-MM-dd EEEE`), and CJK formats. Such dates are shown as raw text and are not sorted or marked overdue.
+  - Existing numeric dates are read in the current format, so changing `preferredDateFormat` between day-first and month-first changes how older values are interpreted.
 - **Custom Task & Project Page Headers:**
   - Clean header separating the `[T-N]`/`[P-N]` ticket badge from an inline-editable human title, interactive metadata pills (Status, Project, Priority, Scheduled/Due or Start/Target dates, Labels), read-only `Created` / `Edited` / `Status changed` timestamps (all stamped on creation; `Edited` updated on entity edits, `Status changed` updated only when the status actually changes; isolated from sort changes and Settings status renames; stored as `created::`, `edited::`, `status-changed::`; pages created before `status-changed::` existed are backfilled automatically from `edited::` (or `created::`) when the graph loads), subtasks section, embedded Project task list, and a read-only **Status Change History** section (styled like Linked References with Logseq's rotating fold arrow, collapsed by default, mounted directly above Linked References) listing every status transition newest-first with `from → to` and its timestamp—hiding Logseq's redundant namespace **Hierarchy** section while keeping your freeform Markdown notes and Linked References intact below.
 - **`[[Tasks]]` Hub Workspace & Left Sidebar Shortcut:**
@@ -58,6 +63,15 @@ GitHub Actions runs the same check on pull requests and pushes to `main` that to
 2. In Logseq OG, enable **Settings → Advanced → Developer mode**.
 3. Open **Plugins → Load unpacked plugin** and select the `logseq-advanced-task-manager/` directory.
 
+### QA Builds from Worktrees
+
+`npm run build:qa` is a build for manual testing that shows which code is loaded:
+
+- The Tasks Hub top bar shows a `QA · <branch> @ <commit>` badge. A trailing `*` means the sub-project had uncommitted changes at build time. Hover over the badge to see the worktree name and build time.
+- Run from a linked git worktree, it writes to the **main checkout's** `logseq-advanced-task-manager/dist/`, which is the folder loaded into Logseq. Run from the main checkout, it writes to the local `dist/`.
+
+Plain `npm run build` never shows the badge. After a QA build, reload the plugin in Logseq to pick up the new code.
+
 ## Graph-Synced State vs. Local Plugin Settings
 
 Cross-platform / graph-scoped state (`taskStatuses`, `projectStatuses`, `labelColors`, `savedViews`, `projectSavedViews`, `hubViewState`, and per-view sort configurations / `manualOrder` keyed by immutable `ticketId`) is stored inside the graph itself on `[[Tasks]]` (`pages/Tasks.md`) inside a single-line `<!-- latm-state: {"v":1,...} -->` comment block so it travels with Git / Logseq Sync and stays isolated per graph. Each Task/Project's status transition history lives on the same page in its own `<!-- latm-status-history: {"v":1,"id":"T-12","entries":[{"at":"…","from":"Todo","to":"Done"}]} -->` block keyed by immutable ticket ID (capped at the newest 200 transitions per entity, removed when the entity is deleted). `status-changed::` in Block 1 is kept as the latest transition's timestamp for sorting and native queries; history recording starts with this version, so older entities show an empty history until their status next changes.
@@ -87,4 +101,5 @@ Machine-local behavior preferences remain in Logseq's Plugin Settings (and the *
 - [ ] Delete a Project that has tasks → confirmation dialog detaches tasks to Unassigned without deleting them.
 - [ ] On the Projects pane (List, Table and Card Grid), check two projects (`Shift+Click` for a range) → the bulk bar appears; changing `Status`/`Priority`/`Labels` from it updates every selected project, and `Esc` or clicking empty space clears the selection.
 - [ ] Change a Task's status from its header, a Hub row, a linked `TODO`, and by hand-editing `status::` → each appears in the page's **Status Change History** (collapsed by default, above Linked References) and updates `status-changed::`; renaming a status in Settings does not add an entry.
+- [ ] Set the graph's date format to `dd-MM-yyyy`, reload, and pick 5 March as a Due date from a header, a Hub row, the bulk bar, and the New Task dialog → each page shows `due:: [[05-03-2026]]` and the UI shows `Mar 5`; sorting by `Due` is chronological. Repeat with `dd.MM.yyyy` and `yyyy_MM_dd`.
 - [ ] Reload plugin → zero duplicate DOM mounts or console errors.

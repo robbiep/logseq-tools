@@ -123,7 +123,7 @@ export function renderStatusHistorySection(
       const empty = doc.createElement('div')
       empty.className = 'latm-status-history-empty'
       empty.textContent = entity.statusChangedAt
-        ? `No transitions recorded yet. Current status set ${formatShortTimestampDisplay(entity.statusChangedAt)}.`
+        ? `No transitions recorded yet. Current status set ${formatShortTimestampDisplay(entity.statusChangedAt, undefined, ctx.store.dateFormat)}.`
         : 'No transitions recorded yet.'
       list.appendChild(empty)
     }
@@ -153,7 +153,7 @@ export function renderStatusHistorySection(
       const when = doc.createElement('span')
       when.className = 'latm-status-history-time latm-tabular-nums'
       when.title = t.at
-      when.textContent = formatShortTimestampDisplay(t.at)
+      when.textContent = formatShortTimestampDisplay(t.at, undefined, ctx.store.dateFormat)
       row.appendChild(when)
 
       list.appendChild(row)

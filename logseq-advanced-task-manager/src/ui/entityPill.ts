@@ -192,7 +192,8 @@ export function renderEntityPillContent(
 export function buildEntityTooltipRows(
   entity: EntityRecord,
   getProject: (pageName: string) => ProjectRecord | null,
-  settings: PluginSettings
+  settings: PluginSettings,
+  dateFormat?: string
 ): Array<[string, string, boolean?]> {
   const statusDef = resolveStatusDefinition(entity.entityType, entity.status, settings)
   const closed = isStatusClosed(entity.entityType, statusDef, settings)
@@ -205,15 +206,15 @@ export function buildEntityTooltipRows(
     }
     if (task.priority) rows.push(['Priority', task.priority])
     if (task.due) {
-      const overdue = isDateOverdue(task.due, closed)
-      rows.push(['Due', formatShortDateDisplay(task.due), overdue])
+      const overdue = isDateOverdue(task.due, closed, undefined, dateFormat)
+      rows.push(['Due', formatShortDateDisplay(task.due, undefined, dateFormat), overdue])
     }
   } else {
     const proj = entity as ProjectRecord
     if (proj.priority) rows.push(['Priority', proj.priority])
     if (proj.targetDate) {
-      const overdue = isDateOverdue(proj.targetDate, closed)
-      rows.push(['Target', formatShortDateDisplay(proj.targetDate), overdue])
+      const overdue = isDateOverdue(proj.targetDate, closed, undefined, dateFormat)
+      rows.push(['Target', formatShortDateDisplay(proj.targetDate, undefined, dateFormat), overdue])
     }
   }
   return rows

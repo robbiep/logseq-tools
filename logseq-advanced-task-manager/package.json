@@ -11,6 +11,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:qa": "vite build --mode qa",
+    "build:wt": "vite build --mode qa --outDir ../../../../logseq-advanced-task-manager/dist",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src",
     "test": "vitest run",
