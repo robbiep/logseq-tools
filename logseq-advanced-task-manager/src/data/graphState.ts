@@ -117,12 +117,22 @@ export class GraphStatePersistence {
    * Null until state is found on disk or written (then merges fall back to a union).
    */
   private lastKnownDiskState: GraphState | null = null
+  /** Sequence number of the latest `writeToTasksPage` call (monotonic, never reset). */
+  private writeSeq = 0
+  /**
+   * The most recent write that landed in this generation, with the sanitized local
+   * state it was asked to write. A write queued while that one was still pending
+   * derives its own state from `local`, so `local` (not the older queue-time base) is
+   * its merge base; see `writeToTasksPage`.
+   */
+  private lastSuccessfulWrite: { seq: number; local: GraphState } | null = null
 
   public reset(): void {
     this.generation++
     this.lastWrittenComment = null
     this.lastWriteAt = 0
     this.lastKnownDiskState = null
+    this.lastSuccessfulWrite = null
   }
 
   public isSelfWrite(rawComment: string | null, currentState?: GraphState | null): boolean {
@@ -301,18 +311,30 @@ export class GraphStatePersistence {
    * state actually written (null if the write was dropped by a graph switch, the
    * editor API is missing, or it failed). Right before writing, the `latm-state`
    * currently on the page is merged with `state` via `mergeGraphStateForWrite`, using
-   * the last known disk state *at queue time* as the base: `state` was derived from
-   * it, and a write queued behind another one must still see that earlier write's
-   * merged-in external changes as changes rather than as local deletions.
+   * as base the state `state` was derived from:
+   * - normally the last known disk state *at queue time*, so a write queued behind
+   *   another one still sees that earlier write's merged-in external changes as
+   *   changes rather than as local deletions;
+   * - but if a write that was still pending at queue time has landed since, that
+   *   write's sanitized *local* state. `state` builds on it, so anything it added and
+   *   `state` removed (e.g. a `viewSorts` key pruned right after being added) is a
+   *   local deletion, not an external addition to resurrect. Its merged-in external
+   *   changes are on disk but not in its local state, so they still count as changes.
    */
   public async writeToTasksPage(
     state: GraphState,
     opts: WriteGraphStateOptions = {}
   ): Promise<GraphState | null> {
-    const base = this.lastKnownDiskState
-    const written = await this.enqueueTasksWrite((isStale) =>
-      this.performWrite(state, base, opts, isStale)
-    )
+    const seq = ++this.writeSeq
+    const queuedBase = this.lastKnownDiskState
+    const landedSeqAtQueue = this.lastSuccessfulWrite?.seq ?? 0
+    const written = await this.enqueueTasksWrite((isStale) => {
+      // The queue is serial, so any write that landed since we were queued was
+      // queued before us and pending at queue time.
+      const landed = this.lastSuccessfulWrite
+      const base = landed && landed.seq > landedSeqAtQueue ? landed.local : queuedBase
+      return this.performWrite(seq, state, base, opts, isStale)
+    })
     return written ?? null
   }
 
@@ -323,6 +345,7 @@ export class GraphStatePersistence {
    * the merge base (which belong to the new graph after `reset()`).
    */
   private async performWrite(
+    seq: number,
     state: GraphState,
     base: GraphState | null,
     opts: WriteGraphStateOptions,
@@ -390,6 +413,7 @@ export class GraphStatePersistence {
 
       if (isStale()) return null
       this.lastKnownDiskState = finalState
+      this.lastSuccessfulWrite = { seq, local: cleanLocal }
       if (opts.onMerged && JSON.stringify(finalState) !== JSON.stringify(cleanLocal)) {
         opts.onMerged(finalState)
       }
