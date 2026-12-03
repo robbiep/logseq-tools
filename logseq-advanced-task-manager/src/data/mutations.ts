@@ -74,6 +74,31 @@ export interface BulkProgressEvent {
 
 export type BulkProgressListener = (event: BulkProgressEvent) => void
 
+/** A main-view route captured before a page delete, for `withRoutePreserved`. */
+interface RouteSnapshot {
+  /** Page shown in the main view (empty when none, e.g. the journals home). */
+  pageName: string
+  /** Zoomed-in block uuid when the main view shows a block instead of a page. */
+  blockUuid: string
+  /** Host URL hash, used when neither a page nor a block is shown. */
+  hash: string
+}
+
+/**
+ * How long an expired own-write suppression entry is kept so backlogged `DbChangeProcessor`
+ * checks of changes received inside its window still see it.
+ */
+const SUPPRESSION_RETENTION_MS = 10 * 60_000
+
+/** Logseq's host window (plugins run in an iframe), or `null` when inaccessible. */
+function getHostWindow(): Window | null {
+  try {
+    return (window.top || window.parent || window) as Window
+  } catch {
+    return null
+  }
+}
+
 type TaskFieldsPatch = Partial<{
   status: string
   project: string | null
@@ -108,6 +133,15 @@ export class EntityMutations {
   private bulkProgressListener: BulkProgressListener | null = null
   private entityDeletedListener: ((deleted: DeletedEntityRef) => void) | null = null
   private bulkSeq = 0
+  /**
+   * Route guard for page deletes (see `withRoutePreserved`): nesting depth, the route captured
+   * by the outermost guard, and the lower-case page names deleted while it is active.
+   */
+  private routeGuard: { depth: number; route: RouteSnapshot | null; deleted: Set<string> } = {
+    depth: 0,
+    route: null,
+    deleted: new Set(),
+  }
   /** Tail of the promise chain that serializes ticket-ID allocation + page creation. */
   private creationLock: Promise<void> = Promise.resolve()
   /**
@@ -191,6 +225,10 @@ export class EntityMutations {
    * Runs `fn` for each unique, non-empty item in order, reporting progress. When the graph
    * changes mid-way it stops and throws a `GraphChangedError` saying how many items were
    * done, and in which graph; other errors propagate unchanged.
+   *
+   * The loop runs inside one `store.batch()`, so the whole bulk operation (including
+   * cascades, detaches and re-parenting nested in `fn`) re-renders mounted views once at the
+   * end, even when it stops early. Progress events still fire per item for the dialog.
    */
   private async runBulk(
     items: string[],
@@ -205,27 +243,122 @@ export class EntityMutations {
     let completed = 0
     this.emitBulkProgress({ id, total, completed, done: false })
     try {
-      for (const item of unique) {
-        try {
-          this.assertGraph(epoch)
-          await fn(item, epoch)
-        } catch (err) {
-          if (!isGraphChangedError(err)) throw err
-          if (err.landed) {
-            completed++
-            this.emitBulkProgress({ id, total, completed, done: false })
+      await this.store.batch(async () => {
+        for (const item of unique) {
+          try {
+            this.assertGraph(epoch)
+            await fn(item, epoch)
+          } catch (err) {
+            if (!isGraphChangedError(err)) throw err
+            if (err.landed) {
+              completed++
+              this.emitBulkProgress({ id, total, completed, done: false })
+            }
+            const what = total === 1 ? noun.one : noun.many
+            const where = graphName ? ` in "${graphName}"` : ''
+            throw new GraphChangedError(
+              `Bulk update interrupted by graph switch: ${completed} of ${total} ${what} ${noun.verb}${where}.`
+            )
           }
-          const what = total === 1 ? noun.one : noun.many
-          const where = graphName ? ` in "${graphName}"` : ''
-          throw new GraphChangedError(
-            `Bulk update interrupted by graph switch: ${completed} of ${total} ${what} ${noun.verb}${where}.`
-          )
+          completed++
+          this.emitBulkProgress({ id, total, completed, done: false })
         }
-        completed++
-        this.emitBulkProgress({ id, total, completed, done: false })
-      }
+      })
     } finally {
       this.emitBulkProgress({ id, total, completed, done: true })
+    }
+  }
+
+  /**
+   * Runs `fn` (which deletes pages) and then puts the user back on the route they were on.
+   * Logseq OG's `deletePage` API always redirects to home first (`page-handler/delete!` calls
+   * `redirect-to-home!` unconditionally), which would drop the user out of the Tasks Hub.
+   * Re-entrant: only the outermost guard captures and restores, so a bulk delete restores
+   * once at the end. Not restored when the page the user was on was itself deleted (callers
+   * navigate somewhere sensible) or after a graph switch.
+   */
+  private async withRoutePreserved<T>(fn: () => Promise<T>): Promise<T> {
+    const guard = this.routeGuard
+    if (guard.depth > 0) {
+      guard.depth++
+      try {
+        return await fn()
+      } finally {
+        guard.depth--
+      }
+    }
+    const epoch = this.store.graphEpoch
+    guard.depth = 1
+    guard.deleted = new Set()
+    guard.route = await this.captureRoute()
+    try {
+      return await fn()
+    } finally {
+      const route = guard.route
+      const deleted = guard.deleted
+      guard.depth = 0
+      guard.route = null
+      guard.deleted = new Set()
+      if (
+        route &&
+        deleted.size > 0 &&
+        this.store.graphEpoch === epoch &&
+        !(route.pageName && deleted.has(route.pageName.toLowerCase()))
+      ) {
+        try {
+          if (!(await this.isOnRoute(route))) this.restoreRoute(route)
+        } catch (err) {
+          console.warn('[logseq-advanced-task-manager] could not restore route after delete:', err)
+        }
+      }
+    }
+  }
+
+  /** Snapshot of the main view's route: its page (or zoomed block) and the host URL hash. */
+  private async captureRoute(): Promise<RouteSnapshot> {
+    const route: RouteSnapshot = { pageName: '', blockUuid: '', hash: '' }
+    try {
+      const cur = (await logseq.Editor.getCurrentPage()) as {
+        originalName?: unknown
+        name?: unknown
+        uuid?: unknown
+      } | null
+      if (typeof cur?.originalName === 'string' && cur.originalName.trim()) {
+        route.pageName = cur.originalName.trim()
+      } else if (typeof cur?.name === 'string' && cur.name.trim()) {
+        route.pageName = cur.name.trim()
+      } else if (typeof cur?.uuid === 'string' && cur.uuid.trim()) {
+        route.blockUuid = cur.uuid.trim()
+      }
+    } catch {
+      // getCurrentPage unavailable: fall back to the hash
+    }
+    try {
+      route.hash = getHostWindow()?.location?.hash ?? ''
+    } catch {
+      route.hash = ''
+    }
+    return route
+  }
+
+  private async isOnRoute(route: RouteSnapshot): Promise<boolean> {
+    const now = await this.captureRoute()
+    if (route.pageName) return now.pageName.toLowerCase() === route.pageName.toLowerCase()
+    if (route.blockUuid) return now.blockUuid === route.blockUuid
+    return now.hash === route.hash
+  }
+
+  /** Navigates back to `route`, replacing the history entry Logseq's redirect added. */
+  private restoreRoute(route: RouteSnapshot): void {
+    if (route.pageName) {
+      logseq.App.replaceState('page', { name: route.pageName })
+    } else if (route.blockUuid) {
+      logseq.App.replaceState('page', { name: route.blockUuid })
+    } else if (!route.hash || route.hash === '#/' || route.hash === '#') {
+      logseq.App.replaceState('home')
+    } else {
+      const win = getHostWindow()
+      if (win) win.location.hash = route.hash
     }
   }
 
@@ -235,13 +368,21 @@ export class EntityMutations {
     this.suppressedEditedPages.set(clean, Date.now() + ttlMs)
   }
 
-  public isEditedTouchSuppressed(pageName: string): boolean {
+  /**
+   * Whether a change to `pageName` that happened at `at` (default: now) falls inside the
+   * plugin's own-write window opened by `suppressEditedTouch`. `DbChangeProcessor` passes the
+   * time it *received* the change: after a long bulk edit it can work through a backlog
+   * seconds later, when the window has closed for the bulk's own writes, which would then be
+   * re-stamped as user edits.
+   */
+  public isEditedTouchSuppressed(pageName: string, at = Date.now()): boolean {
     const clean = pageName.trim().toLowerCase()
     if (!clean) return false
     const expiresAt = this.suppressedEditedPages.get(clean)
     if (!expiresAt) return false
-    if (Date.now() > expiresAt) {
-      this.suppressedEditedPages.delete(clean)
+    if (at > expiresAt) {
+      // Keep the entry a while for backlogged checks of earlier changes; then forget it.
+      if (Date.now() > expiresAt + SUPPRESSION_RETENTION_MS) this.suppressedEditedPages.delete(clean)
       return false
     }
     return true
@@ -682,26 +823,36 @@ export class EntityMutations {
       hasPropertiesBlock: isPropertiesBlock(nextBlock1),
     }
 
-    this.store.upsertLocalEntity(updated)
-    if (statusChanged && nextStatusChangedAt) {
-      await this.recordStatusTransition(existing, patched, epoch, {
-        at: nextStatusChangedAt,
-        from: existing.status,
-        to: updated.status,
-      })
-    }
-
-    // Cascade project:: update to all descendant subtasks
-    if (patch.project !== undefined && patch.project !== existing.project) {
-      const descendants = getDescendantTasks(existing.lowerName, this.store.tasksByLower.values())
-      for (const desc of descendants) {
-        await this.applyTaskFields(
-          desc.originalName,
-          { project: patch.project },
-          { syncTodos: false, touchEdited: opts.touchEdited },
-          epoch
-        )
+    const cascadeProject = patch.project !== undefined && patch.project !== existing.project
+    const applyLocally = async (): Promise<void> => {
+      this.store.upsertLocalEntity(updated)
+      if (statusChanged && nextStatusChangedAt) {
+        await this.recordStatusTransition(existing, patched, epoch, {
+          at: nextStatusChangedAt,
+          from: existing.status,
+          to: updated.status,
+        })
       }
+
+      // Cascade project:: update to all descendant subtasks
+      if (cascadeProject) {
+        const descendants = getDescendantTasks(existing.lowerName, this.store.tasksByLower.values())
+        for (const desc of descendants) {
+          await this.applyTaskFields(
+            desc.originalName,
+            { project: patch.project },
+            { syncTodos: false, touchEdited: opts.touchEdited },
+            epoch
+          )
+        }
+      }
+    }
+    // A project cascade updates the task and every descendant: notify once for all of them.
+    // Without one, keep the single upsert's immediate notify (no batch delaying the render).
+    if (cascadeProject) {
+      await this.store.batch(applyLocally)
+    } else {
+      await applyLocally()
     }
 
     if (
@@ -1068,7 +1219,18 @@ export class EntityMutations {
     await this.applyDeleteProject(projectPageName, this.store.graphEpoch)
   }
 
-  private async applyDeleteProject(projectPageName: string, epoch: number): Promise<void> {
+  /**
+   * Detaches linked tasks, then deletes the project page. Batched: one `notify()` after
+   * the final `removeLocalEntity`, which still runs after `cleanUpGraphStateAfterDelete`
+   * (and so after `entityDeletedListener` pruned mounted Hubs).
+   */
+  private applyDeleteProject(projectPageName: string, epoch: number): Promise<void> {
+    return this.withRoutePreserved(() =>
+      this.store.batch(() => this.applyDeleteProjectUnbatched(projectPageName, epoch))
+    )
+  }
+
+  private async applyDeleteProjectUnbatched(projectPageName: string, epoch: number): Promise<void> {
     this.assertGraph(epoch)
     const proj = this.store.getProject(projectPageName)
     if (!proj) return
@@ -1087,6 +1249,7 @@ export class EntityMutations {
     // `deletePage` addresses the page by name, so it must not run once the graph changed.
     this.assertGraph(epoch)
     await logseq.Editor.deletePage(proj.originalName)
+    this.routeGuard.deleted.add(proj.lowerName)
     this.assertGraphAfterWrite(epoch)
     this.cleanUpGraphStateAfterDelete(proj)
     this.store.removeLocalEntity(proj.originalName)
@@ -1098,7 +1261,17 @@ export class EntityMutations {
     await this.applyDeleteTask(taskPageName, this.store.graphEpoch)
   }
 
-  private async applyDeleteTask(taskPageName: string, epoch: number): Promise<void> {
+  /**
+   * Re-parents direct subtasks to the deleted task's parent, then deletes the task page.
+   * Batched like `applyDeleteProject`: one `notify()` after cleanup and removal.
+   */
+  private applyDeleteTask(taskPageName: string, epoch: number): Promise<void> {
+    return this.withRoutePreserved(() =>
+      this.store.batch(() => this.applyDeleteTaskUnbatched(taskPageName, epoch))
+    )
+  }
+
+  private async applyDeleteTaskUnbatched(taskPageName: string, epoch: number): Promise<void> {
     this.assertGraph(epoch)
     const task = this.store.getTask(taskPageName)
     if (!task) return
@@ -1121,6 +1294,7 @@ export class EntityMutations {
     this.suppressEditedTouch(task.originalName)
     this.assertGraph(epoch)
     await logseq.Editor.deletePage(task.originalName)
+    this.routeGuard.deleted.add(task.lowerName)
     this.assertGraphAfterWrite(epoch)
     this.cleanUpGraphStateAfterDelete(task)
     this.store.removeLocalEntity(task.originalName)
@@ -1150,8 +1324,11 @@ export class EntityMutations {
   }
 
   public async bulkDeleteTasks(taskPageNames: string[]): Promise<void> {
-    await this.runBulk(taskPageNames, TASKS_DELETED, (pageName, epoch) =>
-      this.applyDeleteTask(pageName, epoch)
+    // One route guard for the whole bulk: restore the route once, not after every page.
+    await this.withRoutePreserved(() =>
+      this.runBulk(taskPageNames, TASKS_DELETED, (pageName, epoch) =>
+        this.applyDeleteTask(pageName, epoch)
+      )
     )
   }
 
@@ -1181,8 +1358,10 @@ export class EntityMutations {
   }
 
   public async bulkDeleteProjects(projectPageNames: string[]): Promise<void> {
-    await this.runBulk(projectPageNames, PROJECTS_DELETED, (pageName, epoch) =>
-      this.applyDeleteProject(pageName, epoch)
+    await this.withRoutePreserved(() =>
+      this.runBulk(projectPageNames, PROJECTS_DELETED, (pageName, epoch) =>
+        this.applyDeleteProject(pageName, epoch)
+      )
     )
   }
 
