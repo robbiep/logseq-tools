@@ -1,13 +1,14 @@
 import { createQaBuildBadge, QA_BUILD_INFO } from '../buildInfo'
 import { formatShortDateDisplay, isDateOverdue } from '../model/dates'
 import { DEFAULT_VIEW_SORT, presetViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
-import { getProjectProgress } from '../model/hierarchy'
+import { buildProjectProgressMap, getProgressFromMap, type ProgressStats } from '../model/hierarchy'
 import {
   computeStatusGroupTabCounts,
+  countProjectsForStatusGroupTab,
+  countTasksForStatusGroupTab,
   createDefaultProjectFilterState,
   filterAndSortProjectsByStatusGroupTab,
   filterProjects,
-  filterTasksByStatusGroupTab,
   filterTasksForHierarchicalTab,
   groupProjects,
 } from '../model/query'
@@ -1027,16 +1028,15 @@ function renderTasksPane(
     activeViewId: activeView?.id ?? null,
     isActiveViewDirty: activeView ? isSavedViewModified(activeView, toTaskViewSnapshot(state), settings) : false,
     getViewCount: (view) =>
-      filterTasksByStatusGroupTab(
+      countTasksForStatusGroupTab(
         allTasks,
         view.preset,
         view.filter,
         settings,
         store.projectsByLower,
         undefined,
-        view.manualOrder,
         store.dateFormat
-      ).length,
+      ),
     describeCurrentState: () => describeCurrentViewSummary(state, settings),
     hasDuplicateName: (candidate, excludeId) =>
       hasDuplicateSavedViewName(ctx.store.settings.savedViews ?? [], candidate, excludeId),
@@ -2186,14 +2186,14 @@ function renderProjectsPane(
     activeViewId: activeProjectView?.id ?? null,
     isActiveViewDirty: activeProjectView ? isProjectViewSnapshotDirty(activeProjectView) : false,
     getViewCount: (view) =>
-      filterAndSortProjectsByStatusGroupTab(
+      countProjectsForStatusGroupTab(
         allProjects,
         view.preset,
         view.filter,
         settings,
         undefined,
         store.dateFormat
-      ).length,
+      ),
     describeCurrentState: () => describeCurrentProjectViewSummary(state, projectFilter, settings),
     hasDuplicateName: (candidate, excludeId) =>
       hasDuplicateProjectSavedViewName(
@@ -2616,14 +2616,15 @@ function renderProjectsPane(
       return
     }
 
-    const allTasks = store.getAllTasks()
+    // One O(N) task pass per render; rows/cards look progress up in O(1).
+    const projectProgress = buildProjectProgressMap(store.getAllTasks(), settings)
     const renderProjectsInto = (target: HTMLElement, items: ProjectRecord[]) => {
       if (state.projectViewMode === 'grid') {
-        renderProjectsGrid(target, items, allTasks, ctx, selection)
+        renderProjectsGrid(target, items, projectProgress, ctx, selection)
       } else if (state.projectViewMode === 'table') {
-        renderProjectsTable(target, items, allTasks, ctx, selection)
+        renderProjectsTable(target, items, projectProgress, ctx, selection)
       } else {
-        renderProjectsList(target, items, allTasks, ctx, selection)
+        renderProjectsList(target, items, projectProgress, ctx, selection)
       }
     }
 
@@ -3089,7 +3090,7 @@ function runProjectRendererCleanups(container: HTMLElement): void {
 function renderProjectsTable(
   container: HTMLElement,
   projects: ProjectRecord[],
-  allTasks: ReturnType<UiContext['store']['getAllTasks']>,
+  projectProgress: ReadonlyMap<string, ProgressStats>,
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
@@ -3129,7 +3130,7 @@ function renderProjectsTable(
 
   for (const proj of projects) {
     const st = resolveStatusDefinition('project', proj.status, settings)
-    const prog = getProjectProgress(proj.lowerName, allTasks, settings)
+    const prog = getProgressFromMap(projectProgress, proj.lowerName)
     const overdue = isDateOverdue(
       proj.targetDate,
       isStatusClosed('project', st, settings),
@@ -3339,7 +3340,7 @@ function renderProjectsTable(
 function renderProjectsList(
   container: HTMLElement,
   projects: ProjectRecord[],
-  allTasks: ReturnType<UiContext['store']['getAllTasks']>,
+  projectProgress: ReadonlyMap<string, ProgressStats>,
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
@@ -3357,7 +3358,7 @@ function renderProjectsList(
 
   for (const proj of projects) {
     const st = resolveStatusDefinition('project', proj.status, settings)
-    const prog = getProjectProgress(proj.lowerName, allTasks, settings)
+    const prog = getProgressFromMap(projectProgress, proj.lowerName)
     const overdue = isDateOverdue(
       proj.targetDate,
       isStatusClosed('project', st, settings),
@@ -3545,7 +3546,7 @@ function renderProjectsList(
 function renderProjectsGrid(
   container: HTMLElement,
   projects: ProjectRecord[],
-  allTasks: ReturnType<UiContext['store']['getAllTasks']>,
+  projectProgress: ReadonlyMap<string, ProgressStats>,
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
@@ -3557,7 +3558,7 @@ function renderProjectsGrid(
 
   for (const proj of projects) {
     const st = resolveStatusDefinition('project', proj.status, settings)
-    const prog = getProjectProgress(proj.lowerName, allTasks, settings)
+    const prog = getProgressFromMap(projectProgress, proj.lowerName)
     const overdue = isDateOverdue(
       proj.targetDate,
       isStatusClosed('project', st, settings),

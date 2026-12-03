@@ -6,11 +6,13 @@ import {
 import { formatTableBadgeLabel } from '../model/views'
 import {
   buildFilteredTaskTree,
+  buildProjectProgressMap,
   buildSubtaskIndex,
+  buildSubtaskProgressMap,
   collectForbiddenDropTargets,
   filterEffectiveMovedTasks,
-  getProjectProgress,
-  getSubtaskProgress,
+  getProgressFromMap,
+  type ProgressStats,
   wouldCreateCycle,
 } from '../model/hierarchy'
 import { countMatchingGroupTasks, groupFilteredTaskTree } from '../model/query'
@@ -314,6 +316,12 @@ export function renderGroupedList(
   const canDragRows = canDragBetweenGroups || Boolean(opts.onReorderTasks)
 
   const allTasks = store.getAllTasks()
+  // Progress rollups: built lazily at most once per render (one O(N) pass each), then
+  // O(1) per group header / row instead of rescanning `allTasks` every time.
+  let projectProgress: Map<string, ProgressStats> | null = null
+  let subtaskProgress: Map<string, ProgressStats> | null = null
+  const getSubtaskProgressFor = (taskLowerName: string): ProgressStats =>
+    getProgressFromMap((subtaskProgress ??= buildSubtaskProgressMap(allTasks, settings)), taskLowerName)
   const rootParentOriginalName = opts.rootParentTaskName ?? null
   const rootParentLowerName = rootParentOriginalName ? rootParentOriginalName.toLowerCase() : null
 
@@ -1739,7 +1747,10 @@ export function renderGroupedList(
 
         leftPart.append(ticket, statusBtn, titleBtn, countSpan)
 
-        const prog = getProjectProgress(proj.lowerName, allTasks, settings)
+        const prog = getProgressFromMap(
+          (projectProgress ??= buildProjectProgressMap(allTasks, settings)),
+          proj.lowerName
+        )
         const progWrap = doc.createElement('span')
         progWrap.className = 'latm-progress-bar-wrap'
         const track = doc.createElement('span')
@@ -1876,7 +1887,7 @@ export function renderGroupedList(
             subtaskIndex,
             contextLowerNames,
             forcedExpandedLowerNames,
-            allTasks,
+            getSubtaskProgress: getSubtaskProgressFor,
             showSubtasks,
             viewMode,
             activeSortBy: opts.activeSortBy,
@@ -2437,7 +2448,8 @@ function renderTaskRowAndSubtasks(
     subtaskIndex: ReturnType<typeof buildSubtaskIndex>
     contextLowerNames: ReadonlySet<string>
     forcedExpandedLowerNames: ReadonlySet<string>
-    allTasks: TaskRecord[]
+    /** `O(1)` lookup into the render's shared `buildSubtaskProgressMap`. */
+    getSubtaskProgress: (taskLowerName: string) => ProgressStats
     showSubtasks: boolean
     viewMode: TaskViewMode
     activeSortBy?: TaskSortBy
@@ -2751,7 +2763,7 @@ function renderTaskRowAndSubtasks(
     nameCol.append(ticket, titleArea)
 
     if (directChildren.length > 0) {
-      const subProg = getSubtaskProgress(task.lowerName, opts.allTasks, settings)
+      const subProg = opts.getSubtaskProgress(task.lowerName)
       const progPill = doc.createElement('span')
       progPill.className = 'latm-progress-pill latm-tabular-nums'
       progPill.appendChild(createUiIcon(doc, 'subtask', 11))
@@ -2959,7 +2971,7 @@ function renderTaskRowAndSubtasks(
     left.append(ticket, statusBtn, titleArea)
 
     if (directChildren.length > 0) {
-      const subProg = getSubtaskProgress(task.lowerName, opts.allTasks, settings)
+      const subProg = opts.getSubtaskProgress(task.lowerName)
       const progPill = doc.createElement('span')
       progPill.className = 'latm-progress-pill latm-tabular-nums'
       progPill.appendChild(createUiIcon(doc, 'subtask', 11))

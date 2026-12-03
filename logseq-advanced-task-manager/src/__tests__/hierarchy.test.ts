@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildFilteredTaskTree,
+  buildProjectProgressMap,
   buildSubtaskIndex,
+  buildSubtaskProgressMap,
   collectForbiddenDropTargets,
   filterEffectiveMovedTasks,
   getDescendantTasks,
+  getProgressFromMap,
   getProjectProgress,
   getSubtaskProgress,
   wouldCreateCycle,
@@ -195,5 +198,76 @@ describe('hierarchy', () => {
     expect(tree.matchCountByRoot.get(parent.lowerName)).toBe(1)
     // Only the ancestor of the match is forced open; the match's own children follow user toggles
     expect([...tree.forcedExpandedLowerNames]).toEqual([parent.lowerName])
+  })
+})
+
+describe('progress rollup maps (S4.2)', () => {
+  const P1 = 'Projects/(P-1) Alpha'
+  const P2 = 'Projects/(P-2) Beta'
+  const t = (id: number, overrides: Partial<TaskRecord> = {}) => makeTask(id, overrides)
+  const name = (id: number) => `Tasks/(T-${id}) Task ${id}`
+
+  // Nested subtasks (3 levels), canceled/duplicate/complete/unknown statuses, cycles
+  // (2-cycle, a task hanging off a cycle, self-parent), dangling parents, and
+  // project refs in mixed case.
+  const tasks: TaskRecord[] = [
+    t(1, { project: P1 }),
+    t(2, { parentTask: name(1), status: 'Complete', project: P1.toUpperCase() }),
+    t(3, { parentTask: name(1), status: 'Canceled', project: P1 }),
+    t(4, { parentTask: name(2), status: 'In Progress', project: P1 }),
+    t(5, { parentTask: name(4), status: 'Complete' }),
+    t(6, { parentTask: name(4), status: 'Duplicate', project: P2 }),
+    t(7, { parentTask: name(5), status: 'Mystery Status' }),
+    t(8, { project: P2, status: 'Complete' }),
+    t(9, { parentTask: name(10) }),
+    t(10, { parentTask: name(9), status: 'Complete' }),
+    t(11, { parentTask: name(9), status: 'Complete' }),
+    t(12, { parentTask: name(12) }),
+    t(13, { parentTask: 'Tasks/(T-999) Missing' }),
+    t(14, { parentTask: name(13).toUpperCase(), project: 'projects/(p-3) gamma', status: 'Canceled' }),
+    t(15, { status: 'Backlog', project: P2 }),
+  ]
+
+  it('buildSubtaskProgressMap matches getSubtaskProgress for every task and unknown keys', () => {
+    const map = buildSubtaskProgressMap(tasks, DEFAULT_SETTINGS)
+    const keys = [...tasks.map((x) => x.lowerName), 'tasks/(t-999) missing', 'nope', '']
+    for (const key of keys) {
+      expect(getProgressFromMap(map, key), key).toEqual(getSubtaskProgress(key, tasks, DEFAULT_SETTINGS))
+    }
+    // Sanity: a 3-level rollup excludes canceled descendants from total but not allCount.
+    expect(getProgressFromMap(map, name(1))).toEqual({ completed: 2, total: 4, allCount: 6, percent: 50 })
+    // Lookup is case-insensitive like getSubtaskProgress.
+    expect(getProgressFromMap(map, name(4).toUpperCase())).toEqual(
+      getSubtaskProgress(name(4), tasks, DEFAULT_SETTINGS)
+    )
+  })
+
+  it('buildProjectProgressMap matches getProjectProgress for every project ref and empty projects', () => {
+    const map = buildProjectProgressMap(tasks, DEFAULT_SETTINGS)
+    const keys = [P1, P1.toLowerCase(), P2, 'Projects/(P-3) Gamma', 'Projects/(P-4) Empty', '']
+    for (const key of keys) {
+      expect(getProgressFromMap(map, key), key).toEqual(getProjectProgress(key, tasks, DEFAULT_SETTINGS))
+    }
+    expect(getProgressFromMap(map, 'Projects/(P-4) Empty')).toEqual({
+      completed: 0,
+      total: 0,
+      allCount: 0,
+      percent: 0,
+    })
+  })
+
+  it('handles an empty task list and deep chains without recursion limits', () => {
+    expect(buildSubtaskProgressMap([], DEFAULT_SETTINGS).size).toBe(0)
+    expect(buildProjectProgressMap([], DEFAULT_SETTINGS).size).toBe(0)
+
+    const chain: TaskRecord[] = []
+    for (let i = 1; i <= 1500; i++) {
+      chain.push(t(i, i > 1 ? { parentTask: name(i - 1), status: i % 2 ? 'Complete' : 'TODO' } : {}))
+    }
+    const map = buildSubtaskProgressMap(chain, DEFAULT_SETTINGS)
+    expect(getProgressFromMap(map, name(1))).toEqual(getSubtaskProgress(name(1), chain, DEFAULT_SETTINGS))
+    expect(getProgressFromMap(map, name(1498))).toEqual(
+      getSubtaskProgress(name(1498), chain, DEFAULT_SETTINGS)
+    )
   })
 })
