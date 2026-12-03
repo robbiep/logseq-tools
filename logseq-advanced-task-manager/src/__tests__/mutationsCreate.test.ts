@@ -424,10 +424,8 @@ describe('S3.2 never-reused ticket IDs and delete pruning', () => {
         [taskViewSortKey('T-5')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-1'] },
       },
     })
-    // Let that write land first: a write queued behind a still-pending one uses the older
-    // merge base and would see the just-added key as an external addition (S3.1 behaviour).
-    await flush()
-
+    // No flush: the delete's write queues behind the still-pending write above and must
+    // not resurrect the key that write added.
     await mutations.deleteTask('Tasks/(T-5) E')
     await flush()
     const disk = sanitizeGraphState(tasksState(fake))
@@ -458,7 +456,6 @@ describe('S3.2 never-reused ticket IDs and delete pruning', () => {
         [projectViewSortKey('P-2')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-1'] },
       },
     })
-    await flush()
 
     await mutations.deleteProject('Projects/(P-2) Beta')
     await flush()
