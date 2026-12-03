@@ -693,9 +693,32 @@ function normalizeGroupBy(val: unknown): HubGroupBy {
   return 'project'
 }
 
+/**
+ * Sanitizes a persisted `nextTaskId` / `nextProjectId` counter: a finite number `>= 1`,
+ * floored. Anything else (absent, `0`, negative, `NaN`, non-numbers) yields `undefined`,
+ * which keeps the field out of serialized state.
+ */
+export function sanitizeNextEntityId(raw: unknown): number | undefined {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return undefined
+  const n = Math.floor(raw)
+  return n >= 1 ? n : undefined
+}
+
+/** Largest defined counter among `values` (sanitized), or `undefined` if none is valid. */
+export function maxNextEntityId(...values: unknown[]): number | undefined {
+  let best: number | undefined
+  for (const v of values) {
+    const n = sanitizeNextEntityId(v)
+    if (n !== undefined && (best === undefined || n > best)) best = n
+  }
+  return best
+}
+
 export function parseSettings(raw: Record<string, unknown> | undefined | null): PluginSettings {
   const src = raw ?? {}
   const defaultHubGroupBy = normalizeGroupBy(src.defaultHubGroupBy)
+  const nextTaskId = sanitizeNextEntityId(src.nextTaskId)
+  const nextProjectId = sanitizeNextEntityId(src.nextProjectId)
   return {
     taskStatusGroups: FIXED_STATUS_GROUPS.map((g) => ({ ...g })),
     projectStatusGroups: FIXED_STATUS_GROUPS.map((g) => ({ ...g })),
@@ -722,6 +745,8 @@ export function parseSettings(raw: Record<string, unknown> | undefined | null): 
     ...(sanitizeHubViewState(src.hubViewState, defaultHubGroupBy)
       ? { hubViewState: sanitizeHubViewState(src.hubViewState, defaultHubGroupBy) }
       : {}),
+    ...(nextTaskId !== undefined ? { nextTaskId } : {}),
+    ...(nextProjectId !== undefined ? { nextProjectId } : {}),
   }
 }
 
@@ -748,6 +773,8 @@ export function buildMergedSettings(
     projectSavedViews: graphState.projectSavedViews,
     viewSorts: graphState.viewSorts,
     hubViewState: graphState.hubViewState,
+    nextTaskId: graphState.nextTaskId,
+    nextProjectId: graphState.nextProjectId,
   })
 }
 

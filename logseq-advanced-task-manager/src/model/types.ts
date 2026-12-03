@@ -188,6 +188,13 @@ export interface GraphState {
   projectSavedViews: ProjectSavedView[]
   viewSorts: Record<string, ViewSortConfig>
   hubViewState?: HubViewState
+  /**
+   * Durable monotonic floor for the next `T-N` / `P-N` number (Decision B2): allocation
+   * never goes below it, so IDs of deleted entities are never reused across machines.
+   * Absent until the first create/reassign/delete persists it; merges take the max.
+   */
+  nextTaskId?: number
+  nextProjectId?: number
 }
 
 export interface PluginSettings {
@@ -204,6 +211,9 @@ export interface PluginSettings {
   projectSavedViews: ProjectSavedView[]
   viewSorts: Record<string, ViewSortConfig>
   hubViewState?: HubViewState
+  /** Graph-synced ID counters from `GraphState` (see there). */
+  nextTaskId?: number
+  nextProjectId?: number
 }
 
 export interface ParsedEntityName {

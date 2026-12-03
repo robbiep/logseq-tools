@@ -182,6 +182,25 @@ export function normalizeProjectFilterEntry(raw: string): string | null {
   return lower
 }
 
+/**
+ * Removes every entry of a task `filter.projects` list that refers to a (deleted) project:
+ * its ticket ID in any case, a legacy page name that normalizes to it, or its exact
+ * lowercased page name. Returns the same array instance when nothing matched.
+ */
+export function removeProjectFromFilterList(
+  projects: string[],
+  project: { ticketId: string; lowerName: string }
+): string[] {
+  const ticketUpper = project.ticketId.trim().toUpperCase()
+  const lowerName = project.lowerName.trim().toLowerCase()
+  const next = projects.filter(
+    (entry) =>
+      entry.trim().toLowerCase() !== lowerName &&
+      (normalizeProjectFilterEntry(entry) ?? '').toUpperCase() !== ticketUpper
+  )
+  return next.length === projects.length ? projects : next
+}
+
 /** Normalize (see `normalizeProjectFilterEntry`) and case-insensitively dedupe a `projects` list. */
 export function sanitizeProjectFilterList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []

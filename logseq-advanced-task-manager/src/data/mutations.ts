@@ -1,5 +1,6 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
+import { buildDeleteCleanupGraphStatePatch, type DeletedEntityRef } from '../model/graphState'
 import { getDescendantTasks, wouldCreateCycle } from '../model/hierarchy'
 import {
   computeNextNumericId,
@@ -105,6 +106,7 @@ export class EntityMutations {
   private todoSync: TodoSyncManager
   private suppressedEditedPages = new Map<string, number>()
   private bulkProgressListener: BulkProgressListener | null = null
+  private entityDeletedListener: ((deleted: DeletedEntityRef) => void) | null = null
   private bulkSeq = 0
   /** Tail of the promise chain that serializes ticket-ID allocation + page creation. */
   private creationLock: Promise<void> = Promise.resolve()
@@ -124,6 +126,15 @@ export class EntityMutations {
   /** Receives progress for every `bulk*` operation (drives the bulk progress dialog). */
   public setBulkProgressListener(listener: BulkProgressListener | null): void {
     this.bulkProgressListener = listener
+  }
+
+  /**
+   * Called synchronously after a Task/Project page is deleted, before the store notifies,
+   * so UI holding its own copy of graph state (mounted Hubs' live filters, which are never
+   * re-read from `hubViewState`) can prune the entity before the re-render.
+   */
+  public setEntityDeletedListener(listener: ((deleted: DeletedEntityRef) => void) | null): void {
+    this.entityDeletedListener = listener
   }
 
   /**
@@ -255,6 +266,10 @@ export class EntityMutations {
    * store plus this epoch's earlier allocations; only before hydration does it fall back to
    * the O(N) `getAllPages()` IPC. The `getPage(candidate)` / ticket-ID loop still skips IDs
    * taken by pages the store hasn't seen yet.
+   *
+   * Scanning starts at the graph-synced `nextTaskId` / `nextProjectId` floor when that is
+   * higher, so IDs of deleted entities are never reused. Callers advance the floor with
+   * `advanceNextEntityIdCounter` once the page claiming the ID exists.
    */
   public async allocateUniquePageName(
     entityType: EntityType,
@@ -291,7 +306,10 @@ export class EntityMutations {
       }
     }
 
-    let numericId = computeNextNumericId(existingNames, entityType)
+    let numericId = Math.max(
+      computeNextNumericId(existingNames, entityType),
+      this.persistedNextEntityId(entityType) ?? 1
+    )
     while (true) {
       const candidate = formatEntityPageName(entityType, numericId, sanitized)
       const ticketId = formatTicketId(entityType, numericId)
@@ -310,6 +328,48 @@ export class EntityMutations {
         }
       }
       numericId++
+    }
+  }
+
+  private persistedNextEntityId(entityType: EntityType): number | undefined {
+    return entityType === 'task' ? this.store.settings.nextTaskId : this.store.settings.nextProjectId
+  }
+
+  /**
+   * Raises the graph-synced next-ID counter past `numericId` (never lowers it) and queues
+   * the `[[Tasks]]` write. Call once a page holding `numericId` exists (create, reassign).
+   */
+  public advanceNextEntityIdCounter(entityType: EntityType, numericId: number): void {
+    const persistedNext = this.persistedNextEntityId(entityType)
+    const nextCounter = Math.max(persistedNext ?? 1, numericId + 1)
+    if (nextCounter === persistedNext) return
+    this.store.updateGraphState(
+      entityType === 'task' ? { nextTaskId: nextCounter } : { nextProjectId: nextCounter },
+      { persist: true, notify: false }
+    )
+  }
+
+  /**
+   * After a delete: locks the deleted ID out of reuse, prunes its ticket ID / page name
+   * from `viewSorts`, `manualOrder`s and project filters (`buildDeleteCleanupGraphStatePatch`),
+   * and lets `entityDeletedListener` prune live UI state. Runs before `removeLocalEntity`,
+   * whose notify re-renders mounted views with the pruned state.
+   */
+  private cleanUpGraphStateAfterDelete(entity: EntityRecord): void {
+    const deleted: DeletedEntityRef = {
+      entityType: entity.entityType,
+      ticketId: entity.ticketId,
+      numericId: entity.numericId,
+      lowerName: entity.lowerName,
+    }
+    const { changed, patch } = buildDeleteCleanupGraphStatePatch(this.store.getGraphState(), deleted)
+    if (changed) {
+      this.store.updateGraphState(patch, { persist: true, notify: false })
+    }
+    try {
+      this.entityDeletedListener?.(deleted)
+    } catch (err) {
+      console.error('[logseq-advanced-task-manager] entity-deleted listener error:', err)
     }
   }
 
@@ -422,6 +482,7 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(record)
+    this.advanceNextEntityIdCounter('task', alloc.numericId)
     return { task: record, titleChanged: alloc.titleChanged }
   }
 
@@ -504,6 +565,7 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(record)
+    this.advanceNextEntityIdCounter('project', alloc.numericId)
     return { project: record, titleChanged: alloc.titleChanged }
   }
 
@@ -1026,6 +1088,7 @@ export class EntityMutations {
     this.assertGraph(epoch)
     await logseq.Editor.deletePage(proj.originalName)
     this.assertGraphAfterWrite(epoch)
+    this.cleanUpGraphStateAfterDelete(proj)
     this.store.removeLocalEntity(proj.originalName)
     // `deletePage` removed the page's history block with it: only the cache entry remains.
     this.store.statusHistory.evict(proj.ticketId)
@@ -1059,6 +1122,7 @@ export class EntityMutations {
     this.assertGraph(epoch)
     await logseq.Editor.deletePage(task.originalName)
     this.assertGraphAfterWrite(epoch)
+    this.cleanUpGraphStateAfterDelete(task)
     this.store.removeLocalEntity(task.originalName)
     this.store.statusHistory.evict(task.ticketId)
   }

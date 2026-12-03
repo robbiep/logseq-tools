@@ -22,6 +22,7 @@ import {
   MAX_SAVED_VIEW_LABEL_CHARS,
   normalizeProjectFilterEntry,
   MAX_TABLE_BADGE_CHARS,
+  removeProjectFromFilterList,
   renameProjectSavedView,
   renameSavedView,
   rewriteHubViewStateForStatusChanges,
@@ -856,5 +857,23 @@ describe('project filter ticket-ID normalization', () => {
       isSavedViewModified({ ...view, filter: { ...base, projects: ['projects/(p-3) old title'] } }, current(['p-3']), DEFAULT_SETTINGS)
     ).toBe(false)
     expect(isSavedViewModified(view, current(['P-4']), DEFAULT_SETTINGS)).toBe(true)
+  })
+})
+
+describe('removeProjectFromFilterList', () => {
+  const p2 = { ticketId: 'P-2', lowerName: 'projects/(p-2) alpha' }
+
+  it('removes ticket IDs in any case, legacy page names and wiki-links, keeping the rest', () => {
+    expect(
+      removeProjectFromFilterList(
+        ['P-2', 'p-2', 'projects/(p-2) alpha', '[[Projects/(P-2) Old Title]]', 'P-3', '__unassigned__'],
+        p2
+      )
+    ).toEqual(['P-3', '__unassigned__'])
+  })
+
+  it('returns the same array when nothing matches', () => {
+    const list = ['P-3', 'P-20']
+    expect(removeProjectFromFilterList(list, p2)).toBe(list)
   })
 })
