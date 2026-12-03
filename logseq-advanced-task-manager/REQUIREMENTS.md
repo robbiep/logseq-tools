@@ -15,7 +15,7 @@ Build a standalone **Logseq OG plugin** (`logseq-advanced-task-manager`) that de
 - Identically named tasks/projects never collide and work with native `[[` search out of the box.
 - Tasks and Projects render inline anywhere in Logseq as interactive status pills (`<status indicator> [T-42] Call dad`), where clicking the status indicator opens a dialog to change status in place.
 - Opening a Task or Project page presents a clean custom header (ticket ID separated from an editable human title row, plus interactive metadata controls) right above the user's freeform notes and Linked References.
-- A dedicated **`[[Tasks]]` Hub page** (plus left-sidebar shortcut) provides a workspace with three panes — **Tasks**, **Projects**, and **Logseq TODOs** — organizing all Tasks and Projects (including standalone tasks without a project and empty projects without tasks), alongside a clean bridge for promoting native Logseq `TODO` blocks.
+- A dedicated **`[[Tasks Hub]]` page** (plus left-sidebar shortcut) provides a workspace with three panes — **Tasks**, **Projects**, and **Logseq TODOs** — organizing all Tasks and Projects (including standalone tasks without a project and empty projects without tasks), alongside a clean bridge for promoting native Logseq `TODO` blocks.
 
 ### Target Platform & Monorepo Context
 - **Repository:** `/Users/robbieperlstein/git/logseq-tools` (multi-project monorepo — follow `/Users/robbieperlstein/git/logseq-tools/AGENTS.md`).
@@ -349,7 +349,7 @@ When the user navigates to any Task page in the main viewport:
 - **Native Hierarchy section:** Logseq's redundant namespace **Hierarchy** section is hidden on Task, Project, and `[[Tasks]]` pages.
 - **Header layout:**
   1. **Breadcrumb / Identity Row:**
-     - `Tasks` clickable breadcrumb (opens `[[Tasks]]`; `Shift+Click` opens it in the right sidebar).
+     - `Tasks` clickable breadcrumb (opens `[[Tasks Hub]]` on the Tasks pane; `Shift+Click` opens it in the right sidebar).
      - **Project breadcrumb** (if assigned — opens the Project page) and **Parent Task breadcrumb** (if this task is a subtask); `Shift+Click` opens either in the right sidebar.
      - Distinct **`T-42`** ticket chip (clicking copies `[[Tasks/(T-42) Call dad]]` to the clipboard with toast feedback).
      - **Delete** (trash) button opening the Delete Task confirmation.
@@ -395,12 +395,12 @@ When the user navigates to any Project page:
 
 ---
 
-### 6.4 `[[Tasks]]` Hub Page & Left Sidebar Shortcut
+### 6.4 `[[Tasks Hub]]` Page & Left Sidebar Shortcut
 - **Navigation entry points:**
-  - Inject a **"Tasks"** item into Logseq's left sidebar navigation (alongside Journals / Flashcards / All Pages; highlighted while `[[Tasks]]` is open; `Shift+Click` opens the Hub in the right sidebar), plus Command Palette command `Open Tasks Hub`.
-  - Navigating to the `[[Tasks]]` page (created if it does not yet exist) mounts the full-width **Tasks Hub** UI inside the page. The page is a read-only workspace: native Hierarchy, page references, and outliner block editing are hidden/disabled there (the page's blocks hold the graph-state and status-history comments).
-  - Loading the `[[Projects]]` namespace page in the main view redirects (route replace, so Back does not bounce) to `[[Tasks]]`, both on route change and when the plugin loads while `[[Projects]]` is open. `Projects/(P-N) ...` pages are unaffected and no `alias::` is added.
-  - **Right Sidebar Compact Hub:** Opening `[[Tasks]]` in the right sidebar renders a compact Hub variant (List layouts) whose view state is independent of, and never persisted over, the main Hub's.
+  - Inject a **"Tasks"** item into Logseq's left sidebar navigation (alongside Journals / Flashcards / All Pages; highlighted while `[[Tasks Hub]]` is open; `Shift+Click` opens the Hub in the right sidebar), plus Command Palette command `Open Tasks Hub`.
+  - Navigating to the `[[Tasks Hub]]` page (created if it does not yet exist) mounts the full-width **Tasks Hub** UI inside the page. The page is a read-only workspace: page references and outliner block editing are hidden/disabled there. It is a non-namespace leaf page with no hierarchy children or linked references, so Logseq has nothing heavy to render before the Hub mounts; `[[Tasks]]` (the namespace parent of every task) keeps holding the graph-state comments.
+  - Loading the `[[Tasks]]` or `[[Projects]]` namespace page in the main view redirects (route replace, so Back does not bounce) to `[[Tasks Hub]]`, both on route change and when the plugin loads while either is open. `Tasks/(T-N) ...` / `Projects/(P-N) ...` pages are unaffected and no `alias::` is added.
+  - **Right Sidebar Compact Hub:** Opening `[[Tasks Hub]]` in the right sidebar renders a compact Hub variant (List layouts) whose view state is independent of, and never persisted over, the main Hub's.
 - **Top bar (shared by all panes):**
   - Segmented pane switcher: **Tasks** | **Projects** | **Logseq TODOs** (the last with a live unpromoted-count badge; see Section 5.2).
   - Pane-specific actions (search, layout toggle, `+ Filter`, `Display`, or `Refresh` for Logseq TODOs).
@@ -526,7 +526,7 @@ logseq-advanced-task-manager/
     │   ├── observer.ts            # Debounced MutationObserver on the host document body
     │   ├── inlinePills.ts         # Enhances rendered a.page-ref links into interactive Task/Project pills
     │   ├── pageViews.ts           # Mounts Tasks Hub, Task Header, Project Header, Status History; compact sidebar Hub
-    │   ├── projectsRedirect.ts    # Replaces the main-view [[Projects]] route with [[Tasks]]
+    │   ├── projectsRedirect.ts    # Replaces the main-view [[Tasks]] / [[Projects]] route with [[Tasks Hub]]
     │   ├── searchResults.ts       # Task/Project rendering in Logseq search (Cmd+K) and autocomplete
     │   └── sidebar.ts             # Injects "Tasks" shortcut into Logseq's left sidebar
     ├── ui/                        # Vanilla TypeScript DOM components

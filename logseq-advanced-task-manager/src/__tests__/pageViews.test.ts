@@ -47,7 +47,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
   beforeEach(() => {
     task = makeTask()
     project = makeProject()
-    currentPage = { originalName: 'Tasks', name: 'tasks' }
+    currentPage = { originalName: 'Tasks Hub', name: 'tasks hub' }
     exitEditingModeSpy = vi.fn()
 
     ;(globalThis as unknown as { logseq: unknown }).logseq = {
@@ -62,7 +62,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
         <div class="cp__sidebar-main-content">
           <div class="page relative">
             <div class="relative">
-              <div class="ls-page-title"><span class="title">Tasks</span></div>
+              <div class="ls-page-title"><span class="title">Tasks Hub</span></div>
               <div class="page-blocks-inner">
                 <div class="ls-block">
                   <textarea class="native-block-editor"></textarea>
@@ -123,7 +123,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
         if (!shiftKey) {
           manager.setHubPane(pane)
         }
-        ctx.openPage('Tasks', shiftKey)
+        ctx.openPage('Tasks Hub', shiftKey)
       },
     })
 
@@ -132,6 +132,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
 
   afterEach(() => {
     manager.destroy()
+    window.location.hash = ''
     document.body.innerHTML = ''
     delete (globalThis as unknown as { logseq?: unknown }).logseq
   })
@@ -407,13 +408,13 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
 
     // Shift+click opens Tasks in right sidebar without switching the main hub pane
     projCrumb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
-    expect(ctx.openPage).toHaveBeenCalledWith('Tasks', true)
+    expect(ctx.openPage).toHaveBeenCalledWith('Tasks Hub', true)
 
     // Normal click sets hub pane to projects and navigates to Tasks
     projCrumb.click()
-    expect(ctx.openPage).toHaveBeenCalledWith('Tasks', false)
+    expect(ctx.openPage).toHaveBeenCalledWith('Tasks Hub', false)
 
-    currentPage = { originalName: 'Tasks', name: 'tasks' }
+    currentPage = { originalName: 'Tasks Hub', name: 'tasks hub' }
     await manager.sync()
 
     const tasksTab = document.querySelector('[data-latm-pane="tasks"]') as HTMLButtonElement
@@ -424,6 +425,100 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     expect(tasksTab.classList.contains('latm-seg-btn-active')).toBe(false)
     expect(document.querySelector('.latm-proj-table-header')).not.toBeNull()
     expect(document.querySelector('.latm-proj-row')?.textContent).toContain('Q4 Launch')
+  })
+
+  it('pre-hides the native page and mounts the Hub from the URL hash in the DOM observer microtask, without the getCurrentPage IPC', async () => {
+    const getCurrentPage = vi.fn(() => new Promise(() => {}))
+    ;(globalThis as unknown as { logseq: { Editor: { getCurrentPage: unknown } } }).logseq.Editor.getCurrentPage =
+      getCurrentPage
+    const inlinePills = new InlinePillsManager(document, {
+      getEntity: () => null,
+      getProject: () => null,
+      getSettings: () => ctx.store.settings,
+      getDateFormat: () => ctx.store.dateFormat,
+      updateStatus: vi.fn(),
+      openPage: vi.fn(),
+    })
+    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+    const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
+    observer.start()
+    await Promise.resolve()
+    expect(document.querySelector('[data-latm-mount="tasks-hub"]')).toBeNull()
+
+    // Logseq navigates (hash first), then renders the page: one microtask, no debounce.
+    window.location.hash = '#/page/Tasks%20Hub'
+    document.querySelector('.page-blocks-inner')?.appendChild(document.createElement('div'))
+    await Promise.resolve()
+
+    expect(document.documentElement.classList.contains('latm-tasks-hub-route')).toBe(true)
+    expect(document.querySelector('#main-content-container [data-latm-mount="tasks-hub"]')).not.toBeNull()
+    expect(
+      (document.querySelector('#main-content-container .page') as HTMLElement).classList.contains('latm-hub-page')
+    ).toBe(true)
+
+    // Leaving the route drops the pre-hide class on the next mutation.
+    window.location.hash = '#/page/notes'
+    document.querySelector('.page-blocks-inner')?.appendChild(document.createElement('div'))
+    await Promise.resolve()
+    expect(document.documentElement.classList.contains('latm-tasks-hub-route')).toBe(false)
+
+    observer.destroy()
+    inlinePills.destroy()
+    sidebarShortcut.destroy()
+  })
+
+  it('keeps the native page pre-hidden but waits to mount while Logseq still shows the previous page', () => {
+    window.location.hash = '#/page/tasks%20hub'
+    const title = document.querySelector('.ls-page-title .title') as HTMLElement
+    title.textContent = 'Tasks/(T-42) Call dad'
+
+    expect(manager.syncHubRoute()).toBe(true)
+    expect(document.documentElement.classList.contains('latm-tasks-hub-route')).toBe(true)
+    expect(document.querySelector('[data-latm-mount="tasks-hub"]')).toBeNull()
+
+    title.textContent = 'Tasks Hub'
+    expect(manager.syncHubRoute()).toBe(true)
+    expect(document.querySelector('[data-latm-mount="tasks-hub"]')).not.toBeNull()
+
+    manager.destroy()
+    expect(document.documentElement.classList.contains('latm-tasks-hub-route')).toBe(false)
+  })
+
+  it('pre-hides every native [[Tasks Hub]] section except plugin mounts via the route class', () => {
+    expect(STYLES).toMatch(
+      /html\.latm-tasks-hub-route #main-content-container :is\([^)]*\.page-blocks-inner[^)]*\.references[^)]*\):not\(\[data-latm-mount\] \*\)/
+    )
+  })
+
+  it('mounts the Hub only on [[Tasks Hub]], never on the [[Tasks]] namespace page', async () => {
+    currentPage = { originalName: 'Tasks', name: 'tasks' }
+    await manager.sync()
+    expect(document.querySelector('[data-latm-mount="tasks-hub"]')).toBeNull()
+
+    currentPage = { originalName: 'Tasks Hub', name: 'tasks hub' }
+    await manager.sync()
+    expect(document.querySelector('[data-latm-mount="tasks-hub"]')).not.toBeNull()
+  })
+
+  it('opens [[Tasks Hub]] on the Tasks pane from the Task page Tasks breadcrumb', async () => {
+    const openTasksHub = vi.fn()
+    ctx.openTasksHub = openTasksHub
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    await manager.sync()
+
+    const tasksCrumb = document.querySelector(
+      '[data-latm-mount="task-header"] .latm-breadcrumb-btn'
+    ) as HTMLButtonElement
+    expect(tasksCrumb.textContent).toBe('Tasks')
+    tasksCrumb.click()
+    expect(openTasksHub).toHaveBeenLastCalledWith('tasks', false)
+    tasksCrumb.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+    expect(openTasksHub).toHaveBeenLastCalledWith('tasks', true)
+
+    // Without openTasksHub the breadcrumb still targets [[Tasks Hub]], never [[Tasks]].
+    ctx.openTasksHub = undefined
+    tasksCrumb.click()
+    expect(ctx.openPage).toHaveBeenLastCalledWith('Tasks Hub', false)
   })
 })
 
@@ -565,7 +660,7 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
         if (!shiftKey) {
           manager.setHubPane(pane)
         }
-        ctx.openPage('Tasks', shiftKey)
+        ctx.openPage('Tasks Hub', shiftKey)
       },
       isRawPropsShownForPage: (lower: string) => rawPropsShown.has(lower),
       toggleRawPropsForPage: (lower: string) => {
@@ -779,7 +874,7 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
         datascriptQuery: vi.fn(async () => []),
       },
       Editor: {
-        getCurrentPage: vi.fn(async () => ({ originalName: 'Tasks', name: 'tasks' })),
+        getCurrentPage: vi.fn(async () => ({ originalName: 'Tasks Hub', name: 'tasks hub' })),
         exitEditingMode: vi.fn(),
         getAllPages: vi.fn(async () => [
           { uuid: 'p-tasks', name: 'tasks', originalName: 'Tasks' },
@@ -897,7 +992,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
     usePageTitleClass?: boolean
   }): HTMLElement {
     const itemType = opts?.itemType ?? 'page'
-    const title = opts?.title ?? 'Tasks'
+    const title = opts?.title ?? 'Tasks Hub'
     const panelId = opts?.panelId ?? 'sidebar-panel-content-0'
     const item = document.createElement('div')
     item.className = `flex sidebar-item content color-level rounded-md shadow-lg item-type-${itemType}`
@@ -1047,7 +1142,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
         } else {
           manager.setHubPane(pane)
         }
-        ctx.openPage('Tasks', shiftKey)
+        ctx.openPage('Tasks Hub', shiftKey)
       },
       saveGraphState: saveGraphStateSpy,
       ensureHydrated: ensureHydratedSpy,
@@ -1179,7 +1274,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
   })
 
   it('supports Main + Right Sidebar Hubs simultaneously with independent state, scoped popovers, zero DOM churn, and live store updates', async () => {
-    currentPage = { originalName: 'Tasks', name: 'tasks' }
+    currentPage = { originalName: 'Tasks Hub', name: 'tasks hub' }
     const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
     const tasksItem = buildSidebarTasksItem()
     sidebarList.prepend(tasksItem)
@@ -1241,9 +1336,22 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
     expect(document.querySelectorAll('[data-latm-mount="tasks-hub"]').length).toBe(0)
   })
 
-  it('ignores non-page sidebar items titled Tasks and forwards Shift+Click from left-sidebar Tasks shortcut', async () => {
+  it('does not mount a compact Hub on a right-sidebar [[Tasks]] page card', async () => {
     const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
-    const blockItem = buildSidebarTasksItem({ itemType: 'block', title: 'Tasks' })
+    const tasksPageItem = buildSidebarTasksItem({ itemType: 'page', title: 'Tasks' })
+    sidebarList.prepend(tasksPageItem)
+
+    await manager.sync()
+
+    expect(tasksPageItem.classList.contains('latm-hub-page')).toBe(false)
+    expect(tasksPageItem.querySelector('[data-latm-mount="tasks-hub"]')).toBeNull()
+    expect(STYLES).toContain('a.page-ref[data-ref="tasks hub" i]')
+    expect(STYLES).not.toContain('a.page-ref[data-ref="tasks" i]')
+  })
+
+  it('ignores non-page sidebar items titled Tasks Hub and forwards Shift+Click from left-sidebar Tasks shortcut', async () => {
+    const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+    const blockItem = buildSidebarTasksItem({ itemType: 'block', title: 'Tasks Hub' })
     sidebarList.prepend(blockItem)
 
     await manager.sync()
@@ -1264,8 +1372,8 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
 
     // Pending sidebar pane from Shift+Click on Projects breadcrumb opens sidebar Hub on Projects pane
     ctx.openTasksHub?.('projects', true)
-    expect(ctx.openPage).toHaveBeenCalledWith('Tasks', true)
-    const pageItem = buildSidebarTasksItem({ itemType: 'page', title: 'Tasks' })
+    expect(ctx.openPage).toHaveBeenCalledWith('Tasks Hub', true)
+    const pageItem = buildSidebarTasksItem({ itemType: 'page', title: 'Tasks Hub' })
     sidebarList.prepend(pageItem)
     await manager.sync()
     expect(

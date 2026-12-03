@@ -30,6 +30,7 @@ import {
   renderSortOptionsSection,
 } from './sortUi'
 import { openStatusPopover } from './statusPopover'
+import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 
 const projectHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
 let activeProjectSortPopoverClose: (() => void) | null = null
@@ -103,7 +104,7 @@ export function renderProjectHeader(
     if (ctx.openTasksHub) {
       ctx.openTasksHub('projects', e.shiftKey)
     } else {
-      ctx.openPage('Tasks', e.shiftKey)
+      ctx.openPage(TASKS_HUB_PAGE_NAME, e.shiftKey)
     }
   })
 

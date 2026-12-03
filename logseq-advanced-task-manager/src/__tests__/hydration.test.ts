@@ -544,7 +544,7 @@ describe('PageViewsManager + TasksHub loading & hydration integration', () => {
     setupMockLogseq({
       getCurrentGraph: vi.fn(async () => ({ url: 'logseq_local_main' })),
       getAllPages: vi.fn(async () => pages),
-      getCurrentPage: vi.fn(async () => ({ originalName: 'Tasks', name: 'tasks' })),
+      getCurrentPage: vi.fn(async () => ({ originalName: 'Tasks Hub', name: 'tasks hub' })),
       datascriptQuery: vi.fn(async (q: string) =>
         pages && q.includes('tasks/(t-')
           ? [['tasks/(t-3) refresh fix', 'status:: Todo']]
@@ -556,7 +556,7 @@ describe('PageViewsManager + TasksHub loading & hydration integration', () => {
       <div id="main-content-container">
         <div class="cp__sidebar-main-content">
           <div class="page relative">
-            <div class="ls-page-title"><span class="title">Tasks</span></div>
+            <div class="ls-page-title"><span class="title">Tasks Hub</span></div>
             <div class="page-blocks-inner"></div>
           </div>
         </div>

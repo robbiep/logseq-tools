@@ -65,7 +65,13 @@ export const STYLES = `
 .latm-hub-main-container .add-block,
 .latm-hub-main-container .add-button-link-wrap,
 .latm-hub-main-container .page-properties,
-#right-sidebar .sidebar-item:has(.sidebar-item-header a.page-ref[data-ref="tasks" i]) :is(.page-blocks-inner, .add-block, .add-button-link-wrap, .references, .page-linked, .page-unlinked, .page-hierarchy) {
+#right-sidebar .sidebar-item:has(.sidebar-item-header a.page-ref[data-ref="tasks hub" i]) :is(.page-blocks-inner, .add-block, .add-button-link-wrap, .references, .page-linked, .page-unlinked, .page-hierarchy) {
+  display: none !important;
+}
+
+/* Pre-hide Logseq's native [[Tasks Hub]] page from the first frame of the route (html class set
+   synchronously from the URL hash), so it never flashes before the Hub mounts. */
+html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .dummy-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *) {
   display: none !important;
 }
 
