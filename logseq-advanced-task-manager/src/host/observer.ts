@@ -1,3 +1,4 @@
+import { asHostElement, isHostElement } from '../ui/dom'
 import type { InlinePillsManager } from './inlinePills'
 import type { PageViewsManager } from './pageViews'
 import type { SearchResultsManager } from './searchResults'
@@ -6,26 +7,9 @@ import type { SidebarShortcutManager } from './sidebar'
 const PLUGIN_OWNED_SELECTOR =
   '[data-latm-mount], .latm-pill, .latm-rename-popover, .latm-search-result, .latm-search-status-icon, .latm-popover, .latm-page-ac, .latm-tooltip, .latm-modal-backdrop, .latm-drawer-backdrop, .latm-entity-header, .latm-hub, .latm-sidebar-item'
 
-/**
- * Cross-realm safe Element check.
- * Logseq plugins execute inside a sandboxed iframe while observing parent.document,
- * so `node instanceof Element` is ALWAYS false for host DOM nodes.
- */
-function isElementNode(node: Node | null | undefined): node is Element {
-  return Boolean(
-    node &&
-      node.nodeType === 1 &&
-      typeof (node as Element).matches === 'function' &&
-      typeof (node as Element).closest === 'function'
-  )
-}
-
 export function isPluginOnlyMutation(mut: MutationRecord): boolean {
-  const targetEl = isElementNode(mut.target)
-    ? mut.target
-    : isElementNode(mut.target?.parentElement)
-      ? mut.target.parentElement
-      : null
+  // Cross-realm safe: never `instanceof Element` on host nodes (see `ui/dom.ts`).
+  const targetEl = asHostElement(mut.target)
 
   if (targetEl && targetEl.closest(PLUGIN_OWNED_SELECTOR)) {
     return true
@@ -37,7 +21,7 @@ export function isPluginOnlyMutation(mut: MutationRecord): boolean {
   }
 
   const isPluginNode = (node: Node): boolean =>
-    isElementNode(node) && node.matches(PLUGIN_OWNED_SELECTOR)
+    isHostElement(node) && node.matches(PLUGIN_OWNED_SELECTOR)
 
   const added = Array.from(mut.addedNodes)
   const removed = Array.from(mut.removedNodes)
@@ -46,18 +30,15 @@ export function isPluginOnlyMutation(mut: MutationRecord): boolean {
 }
 
 function mutationTouchesSearchUi(mut: MutationRecord): boolean {
-  const targetEl = isElementNode(mut.target)
-    ? mut.target
-    : isElementNode(mut.target?.parentElement)
-      ? mut.target.parentElement
-      : null
+  // Cross-realm safe: never `instanceof Element` on host nodes (see `ui/dom.ts`).
+  const targetEl = asHostElement(mut.target)
 
   if (targetEl && targetEl.closest('.cp__cmdk, #ui__ac')) {
     return true
   }
 
   for (const node of Array.from(mut.addedNodes)) {
-    if (!isElementNode(node)) continue
+    if (!isHostElement(node)) continue
     if (
       node.matches('.cp__cmdk, #ui__ac') ||
       node.querySelector?.('.cp__cmdk, #ui__ac, .search-results, #ui__ac-inner')
@@ -69,18 +50,15 @@ function mutationTouchesSearchUi(mut: MutationRecord): boolean {
 }
 
 function mutationTouchesRightSidebar(mut: MutationRecord): boolean {
-  const targetEl = isElementNode(mut.target)
-    ? mut.target
-    : isElementNode(mut.target?.parentElement)
-      ? mut.target.parentElement
-      : null
+  // Cross-realm safe: never `instanceof Element` on host nodes (see `ui/dom.ts`).
+  const targetEl = asHostElement(mut.target)
 
   if (targetEl && targetEl.closest('#right-sidebar')) {
     return true
   }
 
   for (const node of Array.from(mut.addedNodes)) {
-    if (!isElementNode(node)) continue
+    if (!isHostElement(node)) continue
     if (
       node.matches('#right-sidebar, .sidebar-item') ||
       node.querySelector?.('#right-sidebar, .sidebar-item')
@@ -90,7 +68,7 @@ function mutationTouchesRightSidebar(mut: MutationRecord): boolean {
   }
 
   for (const node of Array.from(mut.removedNodes)) {
-    if (!isElementNode(node)) continue
+    if (!isHostElement(node)) continue
     if (
       node.matches('#right-sidebar, .sidebar-item') ||
       node.querySelector?.('#right-sidebar, .sidebar-item')

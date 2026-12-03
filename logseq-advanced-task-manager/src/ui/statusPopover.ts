@@ -2,6 +2,7 @@ import type { EntityType, StatusDefinition, StatusGroupDefinition } from '../mod
 import { orderStatusesByGroup } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface StatusPopoverOptions {
   entityType: EntityType
@@ -12,17 +13,12 @@ export interface StatusPopoverOptions {
   onClose?: () => void
 }
 
-let activeStatusPopoverClose: (() => void) | null = null
-
 export function hasActiveStatusPopover(): boolean {
-  return activeStatusPopoverClose !== null
+  return isPopoverOpen(POPOVER_KEYS.status)
 }
 
 export function closeActiveStatusPopover(): void {
-  if (activeStatusPopoverClose) {
-    activeStatusPopoverClose()
-    activeStatusPopoverClose = null
-  }
+  closePopover(POPOVER_KEYS.status)
 }
 
 export function openStatusPopover(
@@ -64,13 +60,14 @@ export function openStatusPopover(
   }
 
   let closed = false
+  let unregisterPopover = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onKeyDown, true)
     pop.remove()
-    if (activeStatusPopoverClose === close) activeStatusPopoverClose = null
+    unregisterPopover()
     opts.onClose?.()
   }
 
@@ -176,7 +173,7 @@ export function openStatusPopover(
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 
-  activeStatusPopoverClose = close
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.status, close)
   doc.addEventListener('keydown', onKeyDown, true)
   setTimeout(() => {
     if (!closed) {

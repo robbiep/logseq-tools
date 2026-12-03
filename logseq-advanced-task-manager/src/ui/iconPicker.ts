@@ -2,6 +2,7 @@ import type { StatusIconId, StatusIconMeta } from '../model/types'
 import { STATUS_COLOR_PALETTE, STATUS_ICON_CATALOG } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface IconPickerOptions {
   currentIcon: StatusIconId
@@ -9,13 +10,8 @@ export interface IconPickerOptions {
   onChange: (next: { icon: StatusIconId; color: string }) => void
 }
 
-let activeIconPickerClose: (() => void) | null = null
-
 export function closeActiveIconPicker(): void {
-  if (activeIconPickerClose) {
-    activeIconPickerClose()
-    activeIconPickerClose = null
-  }
+  closePopover(POPOVER_KEYS.icon)
 }
 
 export function openIconPicker(
@@ -123,6 +119,7 @@ export function openIconPicker(
     }
   }
 
+  let unregisterPopover = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
@@ -133,7 +130,7 @@ export function openIconPicker(
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onKeyDown, true)
     pop.remove()
-    if (activeIconPickerClose === close) activeIconPickerClose = null
+    unregisterPopover()
   }
 
   const renderGrid = () => {
@@ -218,7 +215,7 @@ export function openIconPicker(
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 
-  activeIconPickerClose = close
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.icon, close)
   doc.addEventListener('keydown', onKeyDown, true)
   attachTimer = setTimeout(() => {
     attachTimer = null

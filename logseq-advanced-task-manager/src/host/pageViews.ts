@@ -13,6 +13,7 @@ import {
 } from '../model/views'
 import { getDefaultStatusGroupTab, normalizeStatusGroupTab } from '../model/workflows'
 import type { UiContext } from '../ui/context'
+import { asHostElement } from '../ui/dom'
 import { stopEvents } from '../ui/popoverPosition'
 import {
   clearProjectHeaderControllers,
@@ -78,19 +79,6 @@ const BLOCKED_HUB_NAV_KEYS = new Set([
 ])
 
 const BLOCKED_HUB_MOD_KEYS = new Set(['v', 'V', 'x', 'X', 'z', 'Z', 'y', 'Y'])
-
-function asHostElement(target: EventTarget | null): HTMLElement | null {
-  if (!target || typeof target !== 'object') return null
-  const node = target as Node
-  if (node.nodeType === 1 && typeof (node as Element).closest === 'function') {
-    return node as HTMLElement
-  }
-  const parent = (node as { parentElement?: HTMLElement | null }).parentElement
-  if (parent && parent.nodeType === 1 && typeof parent.closest === 'function') {
-    return parent
-  }
-  return null
-}
 
 function isInsidePluginUi(target: EventTarget | null): boolean {
   const el = asHostElement(target)

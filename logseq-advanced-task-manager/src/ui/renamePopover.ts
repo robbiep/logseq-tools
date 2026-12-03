@@ -3,6 +3,7 @@ import type { PageSearchResult } from '../model/pageIndex'
 import type { EntityType } from '../model/types'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface RenamePopoverOptions {
   entityType: EntityType
@@ -13,13 +14,8 @@ export interface RenamePopoverOptions {
   onClose?: () => void
 }
 
-let activeRenamePopoverClose: (() => void) | null = null
-
 export function closeActiveRenamePopover(): void {
-  if (activeRenamePopoverClose) {
-    activeRenamePopoverClose()
-    activeRenamePopoverClose = null
-  }
+  closePopover(POPOVER_KEYS.rename)
 }
 
 export function openRenamePopover(
@@ -86,6 +82,7 @@ export function openRenamePopover(
       })
     : null
 
+  let unregisterPopover = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
@@ -93,7 +90,7 @@ export function openRenamePopover(
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onKeyDown, true)
     pop.remove()
-    if (activeRenamePopoverClose === close) activeRenamePopoverClose = null
+    unregisterPopover()
     opts.onClose?.()
   }
 
@@ -186,7 +183,7 @@ export function openRenamePopover(
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 
-  activeRenamePopoverClose = close
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.rename, close)
   doc.addEventListener('keydown', onKeyDown, true)
   setTimeout(() => {
     if (!closed) {

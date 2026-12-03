@@ -17,11 +17,18 @@ import {
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
+import { asHostElement } from './dom'
 import { clearGroupedListResources, renderGroupedList } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
-import { positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
+import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import {
+  keepPopoverScroll,
+  positionAnchoredElement,
+  stopEvents,
+  toAnchorRect,
+} from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import {
   formatSortChipLabel,
@@ -33,13 +40,9 @@ import { openStatusPopover } from './statusPopover'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 
 const projectHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
-let activeProjectSortPopoverClose: (() => void) | null = null
 
 export function closeActiveProjectSortPopover(): void {
-  if (activeProjectSortPopoverClose) {
-    activeProjectSortPopoverClose()
-    activeProjectSortPopoverClose = null
-  }
+  closePopover(POPOVER_KEYS.projectSort)
 }
 
 /**
@@ -621,12 +624,10 @@ export function renderProjectHeader(
     stopEvents(pop, ['mousedown', 'mouseup', 'click'])
 
     let closed = false
+    let unregisterPopover = (): void => {}
     const onOutside = (ev: MouseEvent) => {
       const target = ev.target as Node | null
-      const targetEl =
-        target && target.nodeType === 1 && typeof (target as Element).closest === 'function'
-          ? (target as Element)
-          : (target as { parentElement?: Element | null } | null)?.parentElement ?? null
+      const targetEl = asHostElement(target)
       if (
         target &&
         (pop.contains(target) ||
@@ -650,12 +651,11 @@ export function renderProjectHeader(
       doc.removeEventListener('mousedown', onOutside, true)
       doc.removeEventListener('keydown', onEsc, true)
       pop.remove()
-      if (activeProjectSortPopoverClose === close) {
-        activeProjectSortPopoverClose = null
-      }
+      unregisterPopover()
     }
 
     const renderBody = () => {
+      const restoreScroll = keepPopoverScroll(pop)
       pop.textContent = ''
       const hdr = doc.createElement('div')
       hdr.className = 'latm-popover-header'
@@ -687,6 +687,7 @@ export function renderProjectHeader(
         })
       )
       pop.appendChild(body)
+      restoreScroll()
     }
 
     renderBody()
@@ -698,7 +699,7 @@ export function renderProjectHeader(
         doc.addEventListener('keydown', onEsc, true)
       }
     }, 0)
-    activeProjectSortPopoverClose = close
+    unregisterPopover = registerActivePopover(POPOVER_KEYS.projectSort, close)
   })
 
   searchInput.addEventListener('input', () => {

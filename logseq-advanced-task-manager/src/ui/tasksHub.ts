@@ -71,6 +71,7 @@ import {
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
+import { asHostElement } from './dom'
 import { clearGroupedListResources, renderGroupedList } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
@@ -81,8 +82,10 @@ import {
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
+import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   type AnchorRect,
+  keepPopoverScroll,
   positionAnchoredElement,
   stopEvents,
   toAnchorRect,
@@ -134,14 +137,18 @@ export interface TasksHubState {
   compact?: boolean
 }
 
-let activeHubPopoverClose: (() => void) | null = null
-let activeHubPopoverAnchor: HTMLElement | null = null
-let activeHubPopoverAnchorSelector: string | null = null
-let activeHubPopoverRoot: HTMLElement | null = null
-let activeHubPopoverEl: HTMLElement | null = null
-let activeHubSubPopoverClose: (() => void) | null = null
-let activeHubSubPopoverAnchor: HTMLElement | null = null
-let activeHubSubPopoverEl: HTMLElement | null = null
+/**
+ * Anchor metadata of the open Hub popover (Filter/Display/...) and its nested sub-popover, used
+ * to toggle a popover closed when its own anchor is clicked again. Their `close` callbacks live in
+ * the popover registry (`POPOVER_KEYS.hub` / `POPOVER_KEYS.hubSub`).
+ */
+let activeHubPopover: {
+  anchor: HTMLElement
+  anchorSelector: string | null
+  root: HTMLElement | null
+  el: HTMLElement
+} | null = null
+let activeHubSubPopover: { anchor: HTMLElement; el: HTMLElement } | null = null
 const viewsBarCleanups = new WeakMap<HTMLElement, () => void>()
 const syncedPresetSortState = new WeakMap<
   TasksHubState,
@@ -171,24 +178,14 @@ export function clearTasksHubResources(container: HTMLElement): void {
 }
 
 export function closeActiveHubSubPopover(): void {
-  if (activeHubSubPopoverClose) {
-    activeHubSubPopoverClose()
-    activeHubSubPopoverClose = null
-  }
-  activeHubSubPopoverAnchor = null
-  activeHubSubPopoverEl = null
+  closePopover(POPOVER_KEYS.hubSub)
+  activeHubSubPopover = null
 }
 
 export function closeActiveHubPopover(): void {
   closeActiveHubSubPopover()
-  if (activeHubPopoverClose) {
-    activeHubPopoverClose()
-    activeHubPopoverClose = null
-  }
-  activeHubPopoverAnchor = null
-  activeHubPopoverAnchorSelector = null
-  activeHubPopoverRoot = null
-  activeHubPopoverEl = null
+  closePopover(POPOVER_KEYS.hub)
+  activeHubPopover = null
 }
 
 function toggleInArray<T>(arr: T[], value: T): T[] {
@@ -551,7 +548,11 @@ function openHubSubPopover(
   className: string,
   buildContent: (pop: HTMLDivElement, close: () => void) => void
 ): void {
-  if (activeHubSubPopoverEl?.isConnected && activeHubSubPopoverClose && activeHubSubPopoverAnchor === anchorEl) {
+  if (
+    activeHubSubPopover?.el.isConnected &&
+    isPopoverOpen(POPOVER_KEYS.hubSub) &&
+    activeHubSubPopover.anchor === anchorEl
+  ) {
     closeActiveHubSubPopover()
     return
   }
@@ -566,6 +567,7 @@ function openHubSubPopover(
 
   let closed = false
   let attachTimer: ReturnType<typeof setTimeout> | null = null
+  let unregisterPopover = (): void => {}
 
   const onOutside = (e: MouseEvent) => {
     const target = e.target as Node | null
@@ -584,11 +586,8 @@ function openHubSubPopover(
     }
     doc.removeEventListener('mousedown', onOutside, true)
     pop.remove()
-    if (activeHubSubPopoverClose === close) {
-      activeHubSubPopoverClose = null
-      activeHubSubPopoverAnchor = null
-      activeHubSubPopoverEl = null
-    }
+    unregisterPopover()
+    if (activeHubSubPopover?.el === pop) activeHubSubPopover = null
   }
 
   buildContent(pop, close)
@@ -603,9 +602,8 @@ function openHubSubPopover(
     }
   }, 0)
 
-  activeHubSubPopoverClose = close
-  activeHubSubPopoverAnchor = anchorEl
-  activeHubSubPopoverEl = pop
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.hubSub, close)
+  activeHubSubPopover = { anchor: anchorEl, el: pop }
 }
 
 function openAnchoredHubPopover(
@@ -618,12 +616,12 @@ function openAnchoredHubPopover(
 ): void {
   const hubRoot = anchorEl.closest('.latm-hub') as HTMLElement | null
   const sameRoot =
-    !hubRoot || !activeHubPopoverRoot || activeHubPopoverRoot === hubRoot
+    !hubRoot || !activeHubPopover?.root || activeHubPopover.root === hubRoot
   if (
-    activeHubPopoverEl?.isConnected &&
-    activeHubPopoverClose &&
-    (activeHubPopoverAnchor === anchorEl ||
-      (anchorSelector && sameRoot && activeHubPopoverAnchorSelector === anchorSelector))
+    activeHubPopover?.el.isConnected &&
+    isPopoverOpen(POPOVER_KEYS.hub) &&
+    (activeHubPopover.anchor === anchorEl ||
+      (anchorSelector && sameRoot && activeHubPopover.anchorSelector === anchorSelector))
   ) {
     closeActiveHubPopover()
     return
@@ -639,13 +637,11 @@ function openAnchoredHubPopover(
 
   let closed = false
   let attachTimer: ReturnType<typeof setTimeout> | null = null
+  let unregisterPopover = (): void => {}
 
   const onOutside = (e: MouseEvent) => {
     const target = e.target as Node | null
-    const targetEl =
-      target && target.nodeType === 1 && typeof (target as Element).closest === 'function'
-        ? (target as Element)
-        : (target as { parentElement?: Element | null } | null)?.parentElement ?? null
+    const targetEl = asHostElement(target)
     const matchedAnchor = anchorSelector ? targetEl?.closest?.(anchorSelector) ?? null : null
     const insideOwnAnchorSelector = Boolean(
       matchedAnchor && (!hubRoot || hubRoot.contains(matchedAnchor))
@@ -653,7 +649,7 @@ function openAnchoredHubPopover(
     if (
       target &&
       (pop.contains(target) ||
-        activeHubSubPopoverEl?.contains(target) ||
+        activeHubSubPopover?.el.contains(target) ||
         anchorEl.contains(target) ||
         insideOwnAnchorSelector)
     ) {
@@ -666,7 +662,7 @@ function openAnchoredHubPopover(
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      if (activeHubSubPopoverClose) {
+      if (isPopoverOpen(POPOVER_KEYS.hubSub)) {
         closeActiveHubSubPopover()
         return
       }
@@ -696,13 +692,8 @@ function openAnchoredHubPopover(
         }
       })
     }
-    if (activeHubPopoverClose === close) {
-      activeHubPopoverClose = null
-      activeHubPopoverAnchor = null
-      activeHubPopoverAnchorSelector = null
-      activeHubPopoverRoot = null
-      activeHubPopoverEl = null
-    }
+    unregisterPopover()
+    if (activeHubPopover?.el === pop) activeHubPopover = null
   }
 
   buildContent(pop, close)
@@ -721,11 +712,8 @@ function openAnchoredHubPopover(
     }
   }, 0)
 
-  activeHubPopoverClose = close
-  activeHubPopoverAnchor = anchorEl
-  activeHubPopoverAnchorSelector = anchorSelector ?? null
-  activeHubPopoverRoot = hubRoot
-  activeHubPopoverEl = pop
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.hub, close)
+  activeHubPopover = { anchor: anchorEl, anchorSelector: anchorSelector ?? null, root: hubRoot, el: pop }
 }
 
 export function renderTasksHub(
@@ -1669,6 +1657,7 @@ function openTasksFilterPopover(
   const settings = store.settings
 
   const renderPopoverBody = (pop: HTMLDivElement, close: () => void) => {
+    const restoreScroll = keepPopoverScroll(pop)
     pop.textContent = ''
 
     const hdr = doc.createElement('div')
@@ -1899,6 +1888,7 @@ function openTasksFilterPopover(
     }
 
     pop.appendChild(body)
+    restoreScroll()
   }
 
   openAnchoredHubPopover(
@@ -1920,6 +1910,7 @@ function openTasksDisplayPopover(
   onChanged: () => void
 ): void {
   const renderDisplayBody = (pop: HTMLDivElement, close: () => void) => {
+    const restoreScroll = keepPopoverScroll(pop)
     pop.textContent = ''
     const hdr = doc.createElement('div')
     hdr.className = 'latm-popover-header'
@@ -2053,6 +2044,7 @@ function openTasksDisplayPopover(
     body.appendChild(closedSubRow)
 
     pop.appendChild(body)
+    restoreScroll()
   }
 
   openAnchoredHubPopover(
@@ -2765,6 +2757,7 @@ function renderProjectsPane(
     e.preventDefault()
     e.stopPropagation()
     const renderProjectDisplayBody = (pop: HTMLDivElement, close: () => void) => {
+      const restoreScroll = keepPopoverScroll(pop)
       pop.textContent = ''
       const hdr = doc.createElement('div')
       hdr.className = 'latm-popover-header'
@@ -2859,6 +2852,7 @@ function renderProjectsPane(
       )
 
       pop.appendChild(pBody)
+      restoreScroll()
     }
 
     openAnchoredHubPopover(
@@ -2888,6 +2882,7 @@ function openProjectsFilterPopover(
   const settings = store.settings
 
   const renderPopoverBody = (pop: HTMLDivElement, close: () => void) => {
+    const restoreScroll = keepPopoverScroll(pop)
     pop.textContent = ''
 
     const hdr = doc.createElement('div')
@@ -3066,6 +3061,7 @@ function openProjectsFilterPopover(
     }
 
     pop.appendChild(body)
+    restoreScroll()
   }
 
   openAnchoredHubPopover(

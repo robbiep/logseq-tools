@@ -340,6 +340,33 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(state.filter.projects).toEqual([])
   })
 
+  it('keeps the Filter and Display popover scroll position when a toggle rebuilds the popover body', () => {
+    renderTasksHub(container, ctx, state)
+    ;(container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+    const filterPop = document.querySelector('[data-latm-mount="hub-popover"]')!
+    const filterBody = filterPop.querySelector('.latm-hub-pop-body') as HTMLElement
+    filterBody.scrollTop = 140
+    const urgentPill = Array.from(filterPop.querySelectorAll('.latm-pop-pill')).find(
+      (el) => el.textContent === 'Urgent'
+    ) as HTMLButtonElement
+    urgentPill.click()
+    expect(state.filter.priorities).toEqual(['Urgent'])
+    const rebuiltFilterBody = filterPop.querySelector('.latm-hub-pop-body') as HTMLElement
+    expect(rebuiltFilterBody).not.toBe(filterBody)
+    expect(rebuiltFilterBody.scrollTop).toBe(140)
+    closeActiveHubPopover()
+
+    ;(container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
+    const displayPop = document.querySelector('[data-latm-mount="hub-popover"]')!
+    const displayBody = displayPop.querySelector('.latm-hub-pop-body') as HTMLElement
+    displayBody.scrollTop = 90
+    ;(displayPop.querySelector('[data-latm-sort-opt="priority"]') as HTMLButtonElement).click()
+    expect(state.filter.sortBy).toBe('priority')
+    const rebuiltDisplayBody = displayPop.querySelector('.latm-hub-pop-body') as HTMLElement
+    expect(rebuiltDisplayBody).not.toBe(displayBody)
+    expect(rebuiltDisplayBody.scrollTop).toBe(90)
+  })
+
   it('renders the status popover sequentially as Backlog -> Active -> Closed preserving internal order', () => {
     const onSelect = vi.fn()
     // Pass out-of-order statuses (with Backlog at the end) to verify canonical ordering

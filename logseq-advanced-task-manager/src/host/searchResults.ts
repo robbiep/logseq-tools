@@ -1,6 +1,7 @@
 import { parseEntityPageName } from '../model/naming'
 import type { EntityRecord, PluginSettings } from '../model/types'
 import { isStatusClosed, resolveStatusDefinition } from '../model/workflows'
+import { isHostElement } from '../ui/dom'
 import { createStatusIcon, createUiIcon } from '../ui/icons'
 
 export interface SearchResultsHostApi {
@@ -18,15 +19,6 @@ interface MountedSearchItem {
   iconMountEl: HTMLSpanElement | null
   pageLower: string
   renderKey: string
-}
-
-function isElement(node: Node | null | undefined): node is Element {
-  return Boolean(
-    node &&
-      node.nodeType === 1 &&
-      typeof (node as Element).matches === 'function' &&
-      typeof (node as Element).closest === 'function'
-  )
 }
 
 /**
@@ -69,7 +61,7 @@ function extractTitleHighlightRanges(
       }
       return
     }
-    if (isElement(node)) {
+    if (isHostElement(node)) {
       if (node.hasAttribute('data-latm-mount')) return
       const isHl =
         highlighted ||

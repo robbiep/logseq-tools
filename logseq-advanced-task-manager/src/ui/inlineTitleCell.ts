@@ -1,6 +1,7 @@
 import { formatRenameNotification, sanitizeTitleForPageName } from '../model/naming'
 import type { EntityType } from '../model/types'
 import type { UiContext } from './context'
+import { asHostElement } from './dom'
 import { createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
@@ -19,22 +20,6 @@ export interface InlineTitleAreaOptions {
   /** Disable click-to-rename (title links and the Open button still work). */
   readOnly?: boolean
   onRegisterCleanup?: (fn: () => void) => void
-}
-
-function asElement(target: EventTarget | null): Element | null {
-  if (!target || typeof target !== 'object') return null
-  const node = target as Node & { parentElement?: Element | null }
-  if (node.nodeType === 1 && typeof (node as unknown as Element).closest === 'function') {
-    return node as unknown as Element
-  }
-  if (
-    node.parentElement &&
-    node.parentElement.nodeType === 1 &&
-    typeof node.parentElement.closest === 'function'
-  ) {
-    return node.parentElement
-  }
-  return null
 }
 
 /**
@@ -184,7 +169,7 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
 
   area.addEventListener('click', (e) => {
     if (opts.readOnly || e.defaultPrevented || editing) return
-    const targetEl = asElement(e.target)
+    const targetEl = asHostElement(e.target)
     if (targetEl?.closest('.latm-title-page-link, .latm-row-open-btn, input, button')) return
     e.preventDefault()
     e.stopPropagation()

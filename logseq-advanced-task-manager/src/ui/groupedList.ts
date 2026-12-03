@@ -36,6 +36,7 @@ import {
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
+import { asHostElement } from './dom'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
 import { openConfirmDeleteModal } from './modals'
@@ -47,6 +48,7 @@ import {
   openProjectPicker,
 } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
+import { SelectionController } from './selectionController'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import { appendRichTitle } from './richTitle'
 import { openStatusPopover } from './statusPopover'
@@ -68,22 +70,6 @@ const DRAG_THRESHOLD_PX = 4
 const LIST_SUBTASK_INDENT_PX = 25
 const INTERACTIVE_DESCENDANT_SELECTOR =
   'button, input, a, select, textarea, [role="button"], .latm-row-select, .latm-drag-handle, .latm-title-page-link'
-const OVERLAY_CONTEXT_SELECTOR =
-  '[data-latm-mount="modal"], [data-latm-mount="hub-popover"], [data-latm-mount="status-popover"], [data-latm-mount="date-popover"], [data-latm-mount="picker-popover"], .latm-popover, .latm-modal-backdrop, .latm-drawer-backdrop, .latm-settings-drawer, .latm-autocomplete-menu'
-const SELECTION_CONTEXT_SELECTOR = `[data-latm-bulk-bar="true"], ${OVERLAY_CONTEXT_SELECTOR}`
-
-function asHostElement(target: EventTarget | null): Element | null {
-  if (!target || typeof target !== 'object') return null
-  const node = target as Node
-  if (node.nodeType === 1 && typeof (node as Element).closest === 'function') {
-    return node as Element
-  }
-  const parent = (node as { parentElement?: Element | null }).parentElement
-  if (parent && parent.nodeType === 1 && typeof parent.closest === 'function') {
-    return parent
-  }
-  return null
-}
 
 export function clearGroupedListResources(container: HTMLElement): void {
   const controllers = groupedListControllers.get(container)
@@ -1452,9 +1438,7 @@ export function renderGroupedList(
             confirmLabel: `Delete ${count} Task${count === 1 ? '' : 's'}`,
             onConfirm: async () => {
               await mutations.bulkDeleteTasks(selectedNames)
-              selectedTasks.clear()
-              selectionAnchor.current = null
-              syncSelectionDom()
+              selection.clear()
               ctx.showToast(`Deleted ${count} task${count === 1 ? '' : 's'}`, 'info')
             },
           })
@@ -1477,113 +1461,35 @@ export function renderGroupedList(
     clearBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      selectedTasks.clear()
-      selectionAnchor.current = null
-      syncSelectionDom()
+      selection.clear()
     })
     bar.appendChild(clearBtn)
 
     bulkBarHost.appendChild(bar)
   }
 
-  const syncSelectionDom = () => {
-    const hasSelection = selectedTasks.size > 0
-    container.classList.toggle('latm-has-selection', hasSelection)
-    container.classList.toggle(
-      'latm-selection-row-click',
-      Boolean(opts.selectRowsOnClickWhenSelecting && hasSelection)
-    )
-    for (const entry of renderedEntries) {
-      const isSel = selectedTasks.has(entry.lowerName)
-      entry.checkboxEl.checked = isSel
-      entry.rowEl.classList.toggle('latm-task-row-selected', isSel)
-    }
-    for (const grpEntry of renderedGroups) {
-      if (!grpEntry.checkboxEl) continue
-      const total = grpEntry.rootLowerNames.length
-      let selCount = 0
-      for (const lower of grpEntry.rootLowerNames) {
-        if (selectedTasks.has(lower)) selCount++
-      }
-      grpEntry.checkboxEl.disabled = total === 0
-      grpEntry.checkboxEl.checked = total > 0 && selCount === total
-      grpEntry.checkboxEl.indeterminate = selCount > 0 && selCount < total
-    }
-    syncBulkBar()
-    opts.onSelectionChange?.()
-  }
-
-  const selectRange = (fromLower: string, toLower: string, select: boolean) => {
-    const fromIdx = renderedEntries.findIndex((r) => r.lowerName === fromLower)
-    const toIdx = renderedEntries.findIndex((r) => r.lowerName === toLower)
-    if (fromIdx === -1 || toIdx === -1) return
-    const lo = Math.min(fromIdx, toIdx)
-    const hi = Math.max(fromIdx, toIdx)
-    for (let i = lo; i <= hi; i++) {
-      const key = renderedEntries[i].lowerName
-      if (select) selectedTasks.add(key)
-      else selectedTasks.delete(key)
-    }
-  }
-
-  const keyTargets: Array<Window | Document> = [win]
-  if (typeof window !== 'undefined' && window !== win) {
-    keyTargets.push(window)
-  }
-  if (!doc.defaultView) {
-    keyTargets.push(doc)
-  }
-
-  const onEscapeClear = (e: KeyboardEvent) => {
-    if (selectedTasks.size === 0) return
-    if (e.key !== 'Escape' && e.key !== 'Esc' && e.code !== 'Escape') return
-    const hasOpenOverlay = Boolean(doc.querySelector(OVERLAY_CONTEXT_SELECTOR))
-    const activeEl = asHostElement(doc.activeElement)
-    const inTextInput = Boolean(
-      activeEl && activeEl.matches('input:not([type="checkbox"]), textarea, select')
-    )
-    if (!hasOpenOverlay && !inTextInput && !activeDragCleanup) {
-      e.preventDefault()
-      e.stopPropagation()
-    }
-    selectedTasks.clear()
-    selectionAnchor.current = null
-    syncSelectionDom()
-  }
-  for (const target of keyTargets) {
-    target.addEventListener('keydown', onEscapeClear as EventListener, true)
-  }
-  activeCleanups.push(() => {
-    for (const target of keyTargets) {
-      target.removeEventListener('keydown', onEscapeClear as EventListener, true)
-    }
+  // Checkbox multi-select (toggle, Shift+Click range, drag-sweep, group select-all, Escape and
+  // optional outside-click dismissal) lives in the shared `SelectionController`; this module keeps
+  // the task bulk bar. A fresh controller per render; `clearGroupedListResources` destroys it.
+  const selection = new SelectionController({
+    doc,
+    rootEl: container,
+    selected: selectedTasks,
+    anchor: selectionAnchor,
+    selectedClass: 'latm-task-row-selected',
+    itemSelector: '.latm-task-row',
+    rowClickSelect: Boolean(opts.selectRowsOnClickWhenSelecting),
+    rowClickIgnoreSelector: '.latm-row-select, .latm-drag-handle, .latm-subtask-toggle',
+    dismissOnOutsideClick: Boolean(opts.dismissSelectionOnOutsideClick),
+    sweepHitTest: 'rows',
+    // Let a row drag's own Escape handler cancel the drag.
+    shouldYieldEscape: () => activeDragCleanup !== null,
+    onChange: () => {
+      syncBulkBar()
+      opts.onSelectionChange?.()
+    },
   })
-
-  if (opts.dismissSelectionOnOutsideClick) {
-    const pointerTarget: Window | Document = doc.defaultView || doc
-    const onOutsideSelectionPointerDown = (e: Event) => {
-      if (selectedTasks.size === 0) return
-      const targetEl = asHostElement(e.target)
-      const inSelectionTable = Boolean(
-        targetEl &&
-        container.contains(targetEl) &&
-        targetEl.closest('.latm-task-row, .latm-group-select')
-      )
-      const inContextDialog = Boolean(targetEl?.closest(SELECTION_CONTEXT_SELECTOR))
-      if (inSelectionTable || inContextDialog) {
-        return
-      }
-      selectedTasks.clear()
-      selectionAnchor.current = null
-      syncSelectionDom()
-    }
-    pointerTarget.addEventListener('pointerdown', onOutsideSelectionPointerDown, true)
-    pointerTarget.addEventListener('mousedown', onOutsideSelectionPointerDown, true)
-    activeCleanups.push(() => {
-      pointerTarget.removeEventListener('pointerdown', onOutsideSelectionPointerDown, true)
-      pointerTarget.removeEventListener('mousedown', onOutsideSelectionPointerDown, true)
-    })
-  }
+  activeCleanups.push(() => selection.destroy())
 
   {
     const pointerTarget: Window | Document = doc.defaultView || doc
@@ -1639,34 +1545,8 @@ export function renderGroupedList(
       groupChk.setAttribute('data-latm-group-select', group.key)
       groupChk.title = `Select all tasks in ${group.label}`
       groupChk.setAttribute('aria-label', `Select all tasks in ${group.label}`)
-      let skipGroupChkClick = false
-      const toggleGroupSelection = () => {
-        if (groupRootLowers.length === 0) return
-        const allSelected = groupRootLowers.every((lower) => selectedTasks.has(lower))
-        if (allSelected) {
-          for (const lower of groupRootLowers) selectedTasks.delete(lower)
-        } else {
-          for (const lower of groupRootLowers) selectedTasks.add(lower)
-          selectionAnchor.current = groupRootLowers[0]
-        }
-        syncSelectionDom()
-      }
-      groupChk.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return
-        e.preventDefault()
-        e.stopPropagation()
-        skipGroupChkClick = true
-        toggleGroupSelection()
-      })
-      groupChk.addEventListener('click', (e) => {
-        e.stopPropagation()
-        if (skipGroupChkClick) {
-          skipGroupChkClick = false
-          e.preventDefault()
-          return
-        }
-        toggleGroupSelection()
-      })
+      // Reads `groupRootLowers` live: it is filled as this group's rows register below.
+      selection.registerGroup(groupRootLowers, groupChk)
       leftPart.appendChild(groupChk)
 
       const chevBtn = doc.createElement('button')
@@ -1898,119 +1778,13 @@ export function renderGroupedList(
             canDrag: canDragRows,
             activeControllers,
             onSelectRowWhenSelecting: opts.selectRowsOnClickWhenSelecting
-              ? (targetLowerName, shiftKey) => {
-                if (selectedTasks.size === 0) return false
-                if (shiftKey && selectionAnchor.current) {
-                  selectRange(selectionAnchor.current, targetLowerName, true)
-                } else {
-                  selectedTasks.add(targetLowerName)
-                  selectionAnchor.current = targetLowerName
-                }
-                syncSelectionDom()
-                return true
-              }
+              ? (targetLowerName, shiftKey) => selection.selectForRowClick(targetLowerName, shiftKey)
               : undefined,
             onRegisterEntry: (entry) => {
               renderedEntries.push(entry)
               groupEntries.push(entry)
               groupRootLowers.push(entry.lowerName)
-              const chk = entry.checkboxEl
-              let skipClick = false
-
-              if (opts.selectRowsOnClickWhenSelecting) {
-                entry.rowEl.addEventListener(
-                  'click',
-                  (e) => {
-                    if (selectedTasks.size === 0) return
-                    const targetEl = asHostElement(e.target)
-                    if (targetEl?.closest('.latm-row-select, .latm-drag-handle, .latm-subtask-toggle')) return
-                    e.preventDefault()
-                    e.stopPropagation()
-                    if (e.shiftKey && selectionAnchor.current) {
-                      selectRange(selectionAnchor.current, entry.lowerName, true)
-                    } else {
-                      selectedTasks.add(entry.lowerName)
-                      selectionAnchor.current = entry.lowerName
-                    }
-                    syncSelectionDom()
-                  },
-                  true
-                )
-              }
-
-              chk.addEventListener('mousedown', (downEv) => {
-                if (downEv.button !== 0) return
-                downEv.preventDefault()
-                downEv.stopPropagation()
-                skipClick = true
-
-                if (downEv.shiftKey && selectionAnchor.current) {
-                  selectRange(selectionAnchor.current, entry.lowerName, true)
-                  syncSelectionDom()
-                  return
-                }
-
-                const startIdx = renderedEntries.findIndex((r) => r.lowerName === entry.lowerName)
-                const willSelect = !selectedTasks.has(entry.lowerName)
-                const baseSelected = new Set(selectedTasks)
-
-                if (willSelect) selectedTasks.add(entry.lowerName)
-                else selectedTasks.delete(entry.lowerName)
-                selectionAnchor.current = entry.lowerName
-                syncSelectionDom()
-
-                const onMove = (moveEv: MouseEvent) => {
-                  if (startIdx === -1 || renderedEntries.length === 0) return
-                  let hoverIdx = renderedEntries.length - 1
-                  for (let i = 0; i < renderedEntries.length; i++) {
-                    const rect = renderedEntries[i].rowEl.getBoundingClientRect()
-                    if (moveEv.clientY <= rect.bottom) {
-                      hoverIdx = i
-                      break
-                    }
-                  }
-                  selectedTasks.clear()
-                  for (const item of baseSelected) selectedTasks.add(item)
-                  const lo = Math.min(startIdx, hoverIdx)
-                  const hi = Math.max(startIdx, hoverIdx)
-                  for (let i = lo; i <= hi; i++) {
-                    const key = renderedEntries[i].lowerName
-                    if (willSelect) selectedTasks.add(key)
-                    else selectedTasks.delete(key)
-                  }
-                  syncSelectionDom()
-                }
-                const cleanupDrag = () => {
-                  win.removeEventListener('mousemove', onMove, true)
-                  win.removeEventListener('mouseup', onUp, true)
-                }
-                const onUp = () => {
-                  cleanupDrag()
-                }
-                win.addEventListener('mousemove', onMove, true)
-                win.addEventListener('mouseup', onUp, true)
-                activeCleanups.push(cleanupDrag)
-              })
-
-              chk.addEventListener('click', (e) => {
-                e.stopPropagation()
-                if (skipClick) {
-                  skipClick = false
-                  e.preventDefault()
-                  return
-                }
-                if (e.shiftKey && selectionAnchor.current) {
-                  selectRange(selectionAnchor.current, entry.lowerName, true)
-                } else {
-                  if (selectedTasks.has(entry.lowerName)) {
-                    selectedTasks.delete(entry.lowerName)
-                  } else {
-                    selectedTasks.add(entry.lowerName)
-                  }
-                  selectionAnchor.current = entry.lowerName
-                }
-                syncSelectionDom()
-              })
+              selection.registerItem(entry.lowerName, entry.rowEl, entry.checkboxEl)
 
               if (canDragRows) {
                 const handleEl = entry.handleEl
@@ -2326,18 +2100,8 @@ export function renderGroupedList(
     listHost.appendChild(groupEl)
   }
 
-  // Prune selections that are no longer visible in the rendered tree
-  const renderedLowerSet = new Set(renderedEntries.map((e) => e.lowerName))
-  for (const lower of Array.from(selectedTasks)) {
-    if (!renderedLowerSet.has(lower)) {
-      selectedTasks.delete(lower)
-    }
-  }
-  if (selectionAnchor.current && !renderedLowerSet.has(selectionAnchor.current)) {
-    selectionAnchor.current = null
-  }
-
-  syncSelectionDom()
+  // Prune selections that are no longer visible in the rendered tree, then sync the DOM.
+  selection.endRender()
 
   // Reveal whole row when keyboard focus enters a drag handle
   const onContainerFocusIn = (e: FocusEvent) => {
