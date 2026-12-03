@@ -837,9 +837,11 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
 
     expect(document.querySelector('.latm-proj-card-title')?.textContent).toBe('Q4 Launch')
 
-    // Flush serialized write queue on [[Tasks]]
-    await new Promise((r) => setTimeout(r, 10))
-    expect(persistedBlockContent).toContain('<!-- latm-state:')
+    // Hub clicks are persisted only to the debounced `latm-hub-view` block (S3.3):
+    // flush the debounce + serialized write queue on [[Tasks]].
+    await store1.flushPendingWrites()
+    expect(persistedBlockContent).toContain('<!-- latm-hub-view:')
+    expect(persistedBlockContent).not.toContain('latm-state:')
     expect(persistedBlockContent).toContain('"activePane":"projects"')
     expect(persistedBlockContent).toContain('"viewMode":"grid"')
     mgr1.destroy()

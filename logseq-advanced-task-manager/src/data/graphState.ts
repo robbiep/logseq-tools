@@ -1,5 +1,6 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import {
+  createEmptyGraphState,
   extractAllGraphStatesFromBlocks,
   mergeGraphStateForWrite,
   mergeGraphStates,
@@ -7,8 +8,17 @@ import {
   replaceGraphStateInBlockContent,
   sanitizeGraphState,
   serializeGraphStateComment,
+  withHubViewState,
+  withoutHubViewState,
 } from '../model/graphState'
-import type { GraphState, HubGroupBy } from '../model/types'
+import {
+  extractAllHubViewStatesFromBlocks,
+  hubViewStateFromExtracted,
+  removeHubViewStateFromBlockContent,
+  replaceHubViewStateInBlockContent,
+  serializeHubViewStateComment,
+} from '../model/hubViewState'
+import type { GraphState, HubGroupBy, HubViewState } from '../model/types'
 import { normalizeUuid } from './uuid'
 
 export type ReadGraphStateStatus =
@@ -20,13 +30,77 @@ export type ReadGraphStateStatus =
   | 'error'
 
 export interface ReadGraphStateResult {
+  /** True when `[[Tasks]]` has a `latm-state` and/or a `latm-hub-view` comment. */
   found: boolean
   status: ReadGraphStateStatus
+  /** The first `latm-state` comment line (null when only `latm-hub-view` exists). */
   rawComment: string | null
+  /**
+   * Durable state from `latm-state` (defaults when absent) with `hubViewState` from
+   * `latm-hub-view` (absent when there is no such block).
+   */
   state: GraphState | null
+  /** More than one `latm-state` comment line on the page. */
   hasDuplicates: boolean
   duplicateCount: number
   source: 'blocks-tree' | 'datascript' | null
+  /** The first `latm-hub-view` comment line, for self-write suppression of that block. */
+  rawHubViewComment: string | null
+  /** More than one `latm-hub-view` comment line on the page. */
+  hubViewHasDuplicates: boolean
+}
+
+/** Debounce for `latm-hub-view` writes: coalesces bursts of Hub clicks into one write. */
+export const HUB_VIEW_WRITE_DEBOUNCE_MS = 500
+
+function notFoundResult(
+  status: ReadGraphStateStatus,
+  source: ReadGraphStateResult['source']
+): ReadGraphStateResult {
+  return {
+    found: false,
+    status,
+    rawComment: null,
+    state: null,
+    hasDuplicates: false,
+    duplicateCount: 0,
+    source,
+    rawHubViewComment: null,
+    hubViewHasDuplicates: false,
+  }
+}
+
+/**
+ * Reads both `[[Tasks]]` metadata blocks from one already-fetched block list (no extra
+ * IPC). Returns null when neither block is present.
+ */
+function readFoundResult(
+  blocks: ReadonlyArray<{ uuid?: string; content?: string; children?: unknown[] }>,
+  source: 'blocks-tree' | 'datascript',
+  defaultHubGroupBy: HubGroupBy
+): ReadGraphStateResult | null {
+  const extracted = extractAllGraphStatesFromBlocks(blocks)
+  const hubExtracted = extractAllHubViewStatesFromBlocks(blocks)
+  if (extracted.matches.length === 0 && hubExtracted.matches.length === 0) return null
+
+  const states = extracted.matches.map((m) => sanitizeGraphState(m.parsed, defaultHubGroupBy))
+  const durable =
+    states.length === 0
+      ? createEmptyGraphState()
+      : states.length === 1
+        ? states[0]
+        : mergeGraphStates(states, defaultHubGroupBy)
+  return {
+    found: true,
+    status: 'found',
+    rawComment: extracted.matches[0]?.rawComment ?? null,
+    state: withHubViewState(durable, hubViewStateFromExtracted(hubExtracted, defaultHubGroupBy)),
+    hasDuplicates: extracted.totalCommentLines > 1,
+    duplicateCount: extracted.totalCommentLines,
+    source,
+    rawHubViewComment: hubExtracted.matches[0]?.rawComment ?? null,
+    hubViewHasDuplicates: hubExtracted.totalCommentLines > 1,
+  }
 }
 
 function getEditorApi(): typeof logseq.Editor | null {
@@ -127,12 +201,38 @@ export class GraphStatePersistence {
    */
   private lastSuccessfulWrite: { seq: number; local: GraphState } | null = null
 
+  // `latm-hub-view` block: self-write suppression independent of `latm-state`, plus
+  // the debounced pending write (see `scheduleHubViewWrite`).
+  private lastWrittenHubViewComment: string | null = null
+  private lastHubViewWriteAt = 0
+  private hubViewDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingHubViewWrite: {
+    state: HubViewState
+    gen: number
+    defaultHubGroupBy: HubGroupBy
+  } | null = null
+  /** `latm-hub-view` writes taken off the debounce and queued/running (this generation). */
+  private hubViewWritesInFlight = 0
+
+  /**
+   * Graph switch: bumps the generation (queued/in-flight writes abort), forgets the
+   * merge base and self-write markers, and cancels a pending debounced
+   * `latm-hub-view` write so graph A's Hub view never lands on graph B.
+   */
   public reset(): void {
     this.generation++
     this.lastWrittenComment = null
     this.lastWriteAt = 0
     this.lastKnownDiskState = null
     this.lastSuccessfulWrite = null
+    if (this.hubViewDebounceTimer !== null) {
+      clearTimeout(this.hubViewDebounceTimer)
+      this.hubViewDebounceTimer = null
+    }
+    this.pendingHubViewWrite = null
+    this.hubViewWritesInFlight = 0
+    this.lastWrittenHubViewComment = null
+    this.lastHubViewWriteAt = 0
   }
 
   public isSelfWrite(rawComment: string | null, currentState?: GraphState | null): boolean {
@@ -151,6 +251,83 @@ export class GraphStatePersistence {
     return false
   }
 
+  /** Same as `isSelfWrite`, for the `latm-hub-view` block. */
+  public isHubViewSelfWrite(
+    rawHubViewComment: string | null,
+    currentHubViewState?: HubViewState | null,
+    defaultHubGroupBy: HubGroupBy = 'project'
+  ): boolean {
+    if (!rawHubViewComment) return false
+    const clean = rawHubViewComment.trim()
+    if (
+      this.lastWrittenHubViewComment &&
+      clean === this.lastWrittenHubViewComment &&
+      Date.now() - this.lastHubViewWriteAt < 10_000
+    ) {
+      return true
+    }
+    if (currentHubViewState) {
+      return clean === serializeHubViewStateComment(currentHubViewState, defaultHubGroupBy)
+    }
+    return false
+  }
+
+  /**
+   * True while a `latm-hub-view` write is debounced, queued or running: the in-memory
+   * Hub view is then newer than `[[Tasks]]`, so readers must not adopt the disk copy.
+   */
+  public hasPendingHubViewWrite(): boolean {
+    return this.pendingHubViewWrite !== null || this.hubViewWritesInFlight > 0
+  }
+
+  /**
+   * Schedules a last-writer-wins write of `state` to the `latm-hub-view` block. Calls
+   * within `debounceMs` of each other coalesce into one write of the latest state,
+   * which then runs on the shared `[[Tasks]]` write queue. Never touches `latm-state`.
+   */
+  public scheduleHubViewWrite(
+    state: HubViewState,
+    defaultHubGroupBy: HubGroupBy = 'project',
+    debounceMs = HUB_VIEW_WRITE_DEBOUNCE_MS
+  ): void {
+    this.pendingHubViewWrite = { state, gen: this.generation, defaultHubGroupBy }
+    if (this.hubViewDebounceTimer !== null) clearTimeout(this.hubViewDebounceTimer)
+    this.hubViewDebounceTimer = setTimeout(() => {
+      this.hubViewDebounceTimer = null
+      void this.enqueuePendingHubViewWrite()
+    }, debounceMs)
+  }
+
+  /**
+   * Writes a debounced `latm-hub-view` state now (e.g. on plugin unload, so quitting
+   * right after a Hub click keeps it) and resolves once every queued `[[Tasks]]`
+   * write has finished.
+   */
+  public async flushPendingHubViewWrite(): Promise<void> {
+    if (this.hubViewDebounceTimer !== null) {
+      clearTimeout(this.hubViewDebounceTimer)
+      this.hubViewDebounceTimer = null
+    }
+    await this.enqueuePendingHubViewWrite()
+    await this.writeQueue
+  }
+
+  /** Moves the pending debounced write onto the queue; never rejects. */
+  private async enqueuePendingHubViewWrite(): Promise<void> {
+    const pending = this.pendingHubViewWrite
+    this.pendingHubViewWrite = null
+    if (!pending || pending.gen !== this.generation) return
+    const gen = this.generation
+    this.hubViewWritesInFlight++
+    try {
+      await this.enqueueTasksWrite((isStale) =>
+        this.performHubViewWrite(pending.state, pending.defaultHubGroupBy, isStale)
+      )
+    } finally {
+      if (gen === this.generation) this.hubViewWritesInFlight--
+    }
+  }
+
   public async readFromTasksPage(
     defaultHubGroupBy: HubGroupBy = 'project'
   ): Promise<ReadGraphStateResult> {
@@ -158,7 +335,7 @@ export class GraphStatePersistence {
     const readGen = this.generation
     const result = await this.readFromTasksPageUnqueued(defaultHubGroupBy)
     if (result.found && result.state && readGen === this.generation) {
-      this.lastKnownDiskState = result.state
+      this.lastKnownDiskState = withoutHubViewState(result.state)
     }
     return result
   }
@@ -172,15 +349,7 @@ export class GraphStatePersistence {
       typeof editor.getPage !== 'function' ||
       typeof editor.getPageBlocksTree !== 'function'
     ) {
-      return {
-        found: false,
-        status: 'unavailable',
-        rawComment: null,
-        state: null,
-        hasDuplicates: false,
-        duplicateCount: 0,
-        source: null,
-      }
+      return notFoundResult('unavailable', null)
     }
 
     try {
@@ -189,107 +358,37 @@ export class GraphStatePersistence {
       const treeList = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
 
       if (treeList.length > 0) {
-        const extracted = extractAllGraphStatesFromBlocks(treeList)
-        if (extracted.matches.length > 0) {
-          const states = extracted.matches.map((m) =>
-            sanitizeGraphState(m.parsed, defaultHubGroupBy)
-          )
-          const merged =
-            states.length === 1 ? states[0] : mergeGraphStates(states, defaultHubGroupBy)
-          return {
-            found: true,
-            status: 'found',
-            rawComment: extracted.matches[0].rawComment,
-            state: merged,
-            hasDuplicates: extracted.totalCommentLines > 1,
-            duplicateCount: extracted.totalCommentLines,
-            source: 'blocks-tree',
-          }
-        }
+        const found = readFoundResult(treeList, 'blocks-tree', defaultHubGroupBy)
+        if (found) return found
       }
 
       const dsBlocks = await queryTasksBlocksViaDatascript()
       if (dsBlocks && dsBlocks.length > 0) {
-        const dsExtracted = extractAllGraphStatesFromBlocks(dsBlocks)
-        if (dsExtracted.matches.length > 0) {
-          const states = dsExtracted.matches.map((m) =>
-            sanitizeGraphState(m.parsed, defaultHubGroupBy)
-          )
-          const merged =
-            states.length === 1 ? states[0] : mergeGraphStates(states, defaultHubGroupBy)
-          return {
-            found: true,
-            status: 'found',
-            rawComment: dsExtracted.matches[0].rawComment,
-            state: merged,
-            hasDuplicates: dsExtracted.totalCommentLines > 1,
-            duplicateCount: dsExtracted.totalCommentLines,
-            source: 'datascript',
-          }
-        }
+        const found = readFoundResult(dsBlocks, 'datascript', defaultHubGroupBy)
+        if (found) return found
         if (dsBlocks.some((b) => b.content.trim().length > 0)) {
-          return {
-            found: false,
-            status: 'no-metadata',
-            rawComment: null,
-            state: null,
-            hasDuplicates: false,
-            duplicateCount: 0,
-            source: 'datascript',
-          }
+          return notFoundResult('no-metadata', 'datascript')
         }
       }
 
       if (!page) {
-        return {
-          found: false,
-          status: 'no-page',
-          rawComment: null,
-          state: null,
-          hasDuplicates: false,
-          duplicateCount: 0,
-          source: null,
-        }
+        return notFoundResult('no-page', null)
       }
 
       if (treeList.length === 0 || !hasAnyNonEmptyContent(treeList)) {
-        return {
-          found: false,
-          status: 'empty-page',
-          rawComment: null,
-          state: null,
-          hasDuplicates: false,
-          duplicateCount: 0,
-          source: 'blocks-tree',
-        }
+        return notFoundResult('empty-page', 'blocks-tree')
       }
 
-      return {
-        found: false,
-        status: 'no-metadata',
-        rawComment: null,
-        state: null,
-        hasDuplicates: false,
-        duplicateCount: 0,
-        source: 'blocks-tree',
-      }
+      return notFoundResult('no-metadata', 'blocks-tree')
     } catch (err) {
       console.warn('[logseq-advanced-task-manager] failed reading [[Tasks]] metadata:', err)
-      return {
-        found: false,
-        status: 'error',
-        rawComment: null,
-        state: null,
-        hasDuplicates: false,
-        duplicateCount: 0,
-        source: null,
-      }
+      return notFoundResult('error', null)
     }
   }
 
   /**
    * Serializes `work` onto the single `[[Tasks]]` write queue, so every writer of
-   * that page (`latm-state` here; later blocks such as `latm-hub-view`) runs one at a
+   * that page (`latm-state` and `latm-hub-view`) runs one at a
    * time and never races on `createPage('Tasks')` / `getPageBlocksTree`. `work` is
    * skipped (resolving `undefined`) if a graph switch happened while it was queued,
    * and gets `isStale()` to re-check before each mutating editor call. A rejection
@@ -368,7 +467,8 @@ export class GraphStatePersistence {
       const list = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
       const extracted = extractAllGraphStatesFromBlocks(list)
 
-      const cleanLocal = sanitizeGraphState(state, defaultHubGroupBy)
+      // Only durable fields are written to `latm-state`; `hubViewState` has its own block.
+      const cleanLocal = withoutHubViewState(sanitizeGraphState(state, defaultHubGroupBy))
       let finalState = cleanLocal
       if (extracted.matches.length > 0) {
         const diskState = mergeGraphStates(
@@ -377,6 +477,7 @@ export class GraphStatePersistence {
         )
         finalState = mergeGraphStateForWrite(base, diskState, cleanLocal, defaultHubGroupBy)
       }
+      if (isStale()) return null
       const serialized = serializeGraphStateComment(finalState)
 
       // Armed before the first mutation: DB.onChanged may fire while it is in flight.
@@ -422,6 +523,88 @@ export class GraphStatePersistence {
       console.warn('[logseq-advanced-task-manager] failed writing [[Tasks]] metadata:', err)
       return null
     }
+  }
+
+  /**
+   * Writes `state` to the dedicated `latm-hub-view` block (creating `[[Tasks]]` if
+   * needed). Like `performWrite`, re-checks `isStale()` before every mutation. No
+   * read-and-merge: Hub view state is last-writer-wins.
+   */
+  private async performHubViewWrite(
+    state: HubViewState,
+    defaultHubGroupBy: HubGroupBy,
+    isStale: () => boolean
+  ): Promise<boolean> {
+    if (isStale()) return false
+    const editor = getEditorApi()
+    if (!editor || typeof editor.getPage !== 'function') return false
+    try {
+      let page = await editor.getPage('Tasks')
+      if (!page) {
+        if (isStale()) return false
+        page = await editor.createPage('Tasks', {}, { redirect: false, createFirstBlock: false })
+      }
+      if (!page || isStale()) return false
+      const blocks = await editor.getPageBlocksTree(page.uuid)
+      if (isStale()) return false
+      const list = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
+      return await this.writeHubViewBlock(
+        editor,
+        page.uuid,
+        list,
+        serializeHubViewStateComment(state, defaultHubGroupBy),
+        isStale
+      )
+    } catch (err) {
+      console.warn('[logseq-advanced-task-manager] failed writing [[Tasks]] Hub view state:', err)
+      return false
+    }
+  }
+
+  /**
+   * Puts `serialized` into the canonical `latm-hub-view` block of `list` (removing
+   * duplicate `latm-hub-view` lines elsewhere), reuses a blank first block, or appends
+   * a new dedicated block. Only `latm-hub-view` lines are ever touched, so a
+   * `latm-state` line is never rewritten or appended to. Returns false if stale.
+   */
+  private async writeHubViewBlock(
+    editor: typeof logseq.Editor,
+    pageUuid: string,
+    list: BlockEntity[],
+    serialized: string,
+    isStale: () => boolean
+  ): Promise<boolean> {
+    if (isStale()) return false
+    const extracted = extractAllHubViewStatesFromBlocks(list)
+    // Armed before the first mutation: DB.onChanged may fire while it is in flight.
+    this.lastWrittenHubViewComment = serialized
+    this.lastHubViewWriteAt = Date.now()
+
+    if (extracted.commentBlockUuids.length > 0) {
+      const canonicalUuid = extracted.matches[0]?.blockUuid ?? extracted.commentBlockUuids[0]
+      const existingContent = this.findBlockByUuid(list, canonicalUuid)?.content ?? ''
+      const nextContent = replaceHubViewStateInBlockContent(existingContent, serialized)
+      if (nextContent !== existingContent) {
+        await editor.updateBlock(canonicalUuid, nextContent)
+      }
+      for (const uuid of extracted.commentBlockUuids) {
+        if (uuid === canonicalUuid) continue
+        if (isStale()) return false
+        const target = this.findBlockByUuid(list, uuid)
+        const remaining = removeHubViewStateFromBlockContent(target?.content ?? '')
+        const hasChildren = Array.isArray(target?.children) && target.children.length > 0
+        if (!remaining && !hasChildren && typeof editor.removeBlock === 'function') {
+          await editor.removeBlock(uuid)
+        } else {
+          await editor.updateBlock(uuid, remaining)
+        }
+      }
+    } else if (list.length > 0 && !list[0].content?.trim()) {
+      await editor.updateBlock(list[0].uuid, serialized)
+    } else {
+      await editor.appendBlockInPage(pageUuid, serialized)
+    }
+    return !isStale()
   }
 
   private findBlockByUuid(blocks: BlockEntity[], uuid: string): BlockEntity | null {

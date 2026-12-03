@@ -5,6 +5,8 @@ import {
   extractGraphStateFromSettings,
   mergeGraphStateForWrite,
   sanitizeGraphState,
+  withHubViewState,
+  withoutHubViewState,
 } from '../model/graphState'
 import { parseEntityPageName } from '../model/naming'
 import {
@@ -20,6 +22,7 @@ import {
 import type {
   EntityRecord,
   GraphState,
+  HubViewState,
   PluginSettings,
   ProjectRecord,
   TaskRecord,
@@ -29,7 +32,11 @@ import {
   DEFAULT_SETTINGS,
   getDefaultStatusName,
 } from '../model/workflows'
-import { GraphStatePersistence, type ReadGraphStateStatus } from './graphState'
+import {
+  GraphStatePersistence,
+  type ReadGraphStateResult,
+  type ReadGraphStateStatus,
+} from './graphState'
 import { StatusHistoryStore } from './statusHistory'
 
 type StoreListener = () => void
@@ -98,8 +105,10 @@ export class TaskManagerStore {
    */
   private graphStateSettled = false
   private epoch = 0
-  /** An in-memory graph-state change made before settling that still needs persisting. */
+  /** An in-memory durable (`latm-state`) change made before settling that still needs persisting. */
   private pendingGraphStatePersist = false
+  /** An in-memory `hubViewState` change made before settling that still needs persisting. */
+  private pendingHubViewPersist = false
   private lastDedupeKey = ''
   private lastDedupeAt = 0
   private graphPersistence = new GraphStatePersistence()
@@ -132,18 +141,40 @@ export class TaskManagerStore {
    */
   private settleGraphState(foundOnDisk: boolean): void {
     this.graphStateSettled = true
-    const shouldFlush = !foundOnDisk && this.pendingGraphStatePersist && this.graphState !== null
+    const state = this.graphState
+    const flushDurable = !foundOnDisk && this.pendingGraphStatePersist && state !== null
+    const flushHubView = !foundOnDisk && this.pendingHubViewPersist && Boolean(state?.hubViewState)
     this.pendingGraphStatePersist = false
-    if (shouldFlush && this.graphState) {
-      this.graphStateLoadedFromPage = true
-      this.persistGraphState(this.graphState)
-    }
+    this.pendingHubViewPersist = false
+    if (!state || !(flushDurable || flushHubView)) return
+    this.graphStateLoadedFromPage = true
+    if (flushDurable) this.persistGraphState(state)
+    if (flushHubView) this.persistHubViewState(state.hubViewState)
   }
 
   /**
-   * Queues a read-and-merge write of `state` to `[[Tasks]]`. When the merge picked up
-   * changes synced from another machine, they are adopted in memory (and the UI is
-   * notified) without another write; the written state already contains them.
+   * Schedules the debounced write of the `latm-hub-view` block (never `latm-state`).
+   * Hub tab/pane/layout/filter clicks only change this, so they never rewrite the
+   * durable `latm-state` block.
+   */
+  private persistHubViewState(hubViewState: HubViewState | undefined): void {
+    if (!hubViewState) return
+    this.graphPersistence.scheduleHubViewWrite(hubViewState, this.settings.defaultHubGroupBy)
+  }
+
+  /**
+   * Writes any debounced `[[Tasks]]` change now and waits for queued writes (called
+   * from `logseq.beforeunload`, so quitting right after a Hub click keeps it).
+   */
+  public async flushPendingWrites(): Promise<void> {
+    await this.graphPersistence.flushPendingHubViewWrite()
+  }
+
+  /**
+   * Queues a read-and-merge write of the durable part of `state` to `latm-state`. When
+   * the merge picked up changes synced from another machine, they are adopted in memory
+   * (and the UI is notified) without another write; the written state already
+   * contains them.
    */
   private persistGraphState(state: GraphState): void {
     const epoch = this.epoch
@@ -162,10 +193,17 @@ export class TaskManagerStore {
     if (epoch !== this.epoch) return
     const current = this.graphState
     const defaultHubGroupBy = this.settings.defaultHubGroupBy
-    const next =
-      current && JSON.stringify(current) !== JSON.stringify(sent)
-        ? mergeGraphStateForWrite(sent, merged, current, defaultHubGroupBy)
+    // `merged` is durable-only: rebase durable fields, keep the in-memory Hub view.
+    const sentDurable = withoutHubViewState(sent)
+    const currentDurable = current ? withoutHubViewState(current) : null
+    const nextDurable =
+      currentDurable && JSON.stringify(currentDurable) !== JSON.stringify(sentDurable)
+        ? mergeGraphStateForWrite(sentDurable, merged, currentDurable, defaultHubGroupBy)
         : merged
+    const next = sanitizeGraphState(
+      withHubViewState(nextDurable, current?.hubViewState),
+      defaultHubGroupBy
+    )
     if (current && JSON.stringify(current) === JSON.stringify(next)) return
     this.graphState = next
     this.settings = buildMergedSettings(this.rawLocalSettings, next)
@@ -221,6 +259,12 @@ export class TaskManagerStore {
       : extractGraphStateFromSettings(this.settings)
   }
 
+  /**
+   * Applies `patch` in memory and persists it. Durable fields (every key except
+   * `hubViewState`) are written to `latm-state` via a read-and-merge write; a changed
+   * `hubViewState` is written separately to the debounced `latm-hub-view` block, so a
+   * `{ hubViewState }`-only patch never rewrites `latm-state`.
+   */
   public updateGraphState(
     patch: Partial<GraphState>,
     opts: { persist?: boolean; notify?: boolean } = {}
@@ -233,6 +277,10 @@ export class TaskManagerStore {
       },
       this.settings.defaultHubGroupBy
     )
+    const touchesDurable = Object.keys(patch).some((key) => key !== 'hubViewState')
+    const hubViewChanged =
+      'hubViewState' in patch &&
+      JSON.stringify(current.hubViewState) !== JSON.stringify(next.hubViewState)
     this.graphState = next
     this.settings = buildMergedSettings(this.rawLocalSettings, next)
     this.rebuildLabels()
@@ -240,12 +288,14 @@ export class TaskManagerStore {
       // On-disk state unknown (still hydrating, or the last read failed): keep the
       // change in memory only; `settleGraphState()` decides whether it is flushed.
       if (opts.persist !== false) {
-        this.pendingGraphStatePersist = true
+        if (touchesDurable) this.pendingGraphStatePersist = true
+        if (hubViewChanged) this.pendingHubViewPersist = true
       }
     } else {
       this.graphStateLoadedFromPage = true
       if (opts.persist !== false) {
-        this.persistGraphState(next)
+        if (touchesDurable) this.persistGraphState(next)
+        if (hubViewChanged) this.persistHubViewState(next.hubViewState)
       }
     }
     if (opts.notify !== false) {
@@ -253,20 +303,45 @@ export class TaskManagerStore {
     }
   }
 
+  /**
+   * Re-reads `[[Tasks]]` (after `DB.onChanged`) and adopts external changes. Each of
+   * the two blocks is checked for being our own write separately: a self-written
+   * `latm-state` keeps the in-memory durable state, a self-written (or still pending)
+   * `latm-hub-view` keeps the in-memory Hub view; if both are self-writes nothing
+   * happens.
+   */
   public async refreshGraphStateFromTasksPage(): Promise<boolean> {
-    const readRes = await this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy)
+    const defaultHubGroupBy = this.settings.defaultHubGroupBy
+    const readRes = await this.graphPersistence.readFromTasksPage(defaultHubGroupBy)
     if (!readRes.found || !readRes.state) return false
-    if (!readRes.hasDuplicates && this.graphPersistence.isSelfWrite(readRes.rawComment, this.graphState)) {
+    const current = this.graphState
+    const durableIsSelf =
+      current !== null &&
+      readRes.rawComment !== null &&
+      !readRes.hasDuplicates &&
+      this.graphPersistence.isSelfWrite(readRes.rawComment, current)
+    const hubViewIsSelf = current !== null && this.isHubViewUnchangedOrPending(readRes, current)
+    if (durableIsSelf && hubViewIsSelf) {
       return false
     }
+    const next = sanitizeGraphState(
+      withHubViewState(
+        durableIsSelf && current ? current : readRes.state,
+        hubViewIsSelf && current ? current.hubViewState : readRes.state.hubViewState
+      ),
+      defaultHubGroupBy
+    )
     const prevJson = JSON.stringify(this.getGraphState())
-    const nextJson = JSON.stringify(readRes.state)
-    this.graphState = readRes.state
+    const nextJson = JSON.stringify(next)
+    this.graphState = next
     this.graphStateLoadedFromPage = true
     this.settleGraphState(true)
-    this.settings = buildMergedSettings(this.rawLocalSettings, readRes.state)
+    this.settings = buildMergedSettings(this.rawLocalSettings, next)
     if (readRes.hasDuplicates) {
-      this.deduplicateGraphStateIfNeeded(readRes.state, readRes.duplicateCount)
+      this.deduplicateGraphStateIfNeeded(next, readRes.duplicateCount)
+    }
+    if (readRes.hubViewHasDuplicates) {
+      this.persistHubViewState(next.hubViewState)
     }
     if (prevJson === nextJson) {
       return false
@@ -274,6 +349,26 @@ export class TaskManagerStore {
     this.rebuildLabels()
     this.notify()
     return true
+  }
+
+  /**
+   * Whether the Hub view read from `[[Tasks]]` must not replace `current.hubViewState`:
+   * a `latm-hub-view` write is still pending (memory is newer), the block is our own
+   * write, or (no such block) memory has no Hub view either.
+   */
+  private isHubViewUnchangedOrPending(readRes: ReadGraphStateResult, current: GraphState): boolean {
+    if (this.graphPersistence.hasPendingHubViewWrite()) return true
+    if (readRes.rawHubViewComment === null) {
+      return JSON.stringify(readRes.state?.hubViewState) === JSON.stringify(current.hubViewState)
+    }
+    return (
+      !readRes.hubViewHasDuplicates &&
+      this.graphPersistence.isHubViewSelfWrite(
+        readRes.rawHubViewComment,
+        current.hubViewState,
+        this.settings.defaultHubGroupBy
+      )
+    )
   }
 
   public getEntityByPageName(pageName: string | null | undefined): EntityRecord | null {
@@ -351,6 +446,7 @@ export class TaskManagerStore {
     this.graphStateLoadedFromPage = false
     this.graphStateSettled = false
     this.pendingGraphStatePersist = false
+    this.pendingHubViewPersist = false
     this.lastDedupeKey = ''
     this.lastDedupeAt = 0
     this.graphPersistence.reset()
@@ -463,14 +559,22 @@ export class TaskManagerStore {
       // Apply graph-scoped state from [[Tasks]] BEFORE building entity records so
       // omitted status:: defaults and label colors reflect the graph's workflow.
       if (tasksGraphState.found && tasksGraphState.state) {
-        this.graphState = tasksGraphState.state
+        // A debounced Hub view write not yet on disk is newer than what was just read.
+        const diskState =
+          this.graphState && this.graphPersistence.hasPendingHubViewWrite()
+            ? sanitizeGraphState(
+                withHubViewState(tasksGraphState.state, this.graphState.hubViewState),
+                this.settings.defaultHubGroupBy
+              )
+            : tasksGraphState.state
+        this.graphState = diskState
         this.graphStateLoadedFromPage = true
-        this.settings = buildMergedSettings(this.rawLocalSettings, tasksGraphState.state)
+        this.settings = buildMergedSettings(this.rawLocalSettings, diskState)
         if (tasksGraphState.hasDuplicates) {
-          this.deduplicateGraphStateIfNeeded(
-            tasksGraphState.state,
-            tasksGraphState.duplicateCount
-          )
+          this.deduplicateGraphStateIfNeeded(diskState, tasksGraphState.duplicateCount)
+        }
+        if (tasksGraphState.hubViewHasDuplicates) {
+          this.persistHubViewState(diskState.hubViewState)
         }
       } else if (pages.length > 0 && !this.graphStateLoadedFromPage && !this.graphState) {
         const cleanGraphState = createEmptyGraphState()

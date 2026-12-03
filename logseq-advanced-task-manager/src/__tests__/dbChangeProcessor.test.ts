@@ -205,6 +205,13 @@ describe('DbChangeProcessor', () => {
     expect(h2.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
     expect(h2.store.refreshPages).not.toHaveBeenCalled()
 
+    // The separate, debounced Hub view block (S3.3) hot-reloads [[Tasks]] state too.
+    const hHub = createHarness()
+    hHub.processor.enqueue([block('hv1', null, '<!-- latm-hub-view: {"v":1} -->')])
+    await hHub.processor.flush()
+    expect(hHub.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
+    expect(hHub.store.refreshPages).not.toHaveBeenCalled()
+
     // Status history now lives on each entity's own page: a page-less history block no longer
     // marks [[Tasks]] as changed.
     const h3 = createHarness()

@@ -174,9 +174,10 @@ export class DbChangeProcessor {
           this.pendingPageIds.add(page.id)
           if (blk.uuid) addToSetMap(this.pendingPageIdBlocks, page.id, blk.uuid)
         }
+        // Either `[[Tasks]]` metadata block (durable `latm-state` or Hub `latm-hub-view`).
         if (
           typeof blk.content === 'string' &&
-          blk.content.includes('latm-state:')
+          (blk.content.includes('latm-state:') || blk.content.includes('latm-hub-view:'))
         ) {
           this.pendingTasksPageChanged = true
         }

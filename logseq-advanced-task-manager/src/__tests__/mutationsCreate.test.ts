@@ -14,7 +14,8 @@ import {
 } from '../model/graphState'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import { isStatusHistoryBlockContent, parsePageStatusHistoryComment } from '../model/statusHistory'
-import { createSavedViewFromState } from '../model/views'
+import { parseHubViewStateComment } from '../model/hubViewState'
+import { createSavedViewFromState, sanitizeHubViewState } from '../model/views'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import {
   createFakeLogseq,
@@ -504,7 +505,12 @@ describe('S3.2 never-reused ticket IDs and delete pruning', () => {
     await flush()
     expect(store.settings.hubViewState?.activePane).toBe('projects')
     expect(store.settings.hubViewState?.tasks.filter.projects).toEqual(['P-2'])
-    expect(sanitizeGraphState(tasksState(fake)).hubViewState?.tasks.filter.projects).toEqual(['P-2'])
+    // Hub view state is persisted (debounced) in its own `latm-hub-view` block.
+    await store.flushPendingWrites()
+    const hubLine = fake.inspect.contents('Tasks').find((c) => c.includes('latm-hub-view:'))
+    expect(hubLine).toBeDefined()
+    const savedHub = sanitizeHubViewState(parseHubViewStateComment(hubLine!).parsed, 'project')
+    expect(savedHub?.tasks.filter.projects).toEqual(['P-2'])
     pageViews.destroy()
   })
 })
