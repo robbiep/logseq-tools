@@ -11,7 +11,8 @@ import { TodoSyncManager } from './data/todoSync'
 import { InlinePillsManager } from './host/inlinePills'
 import { HostDomObserver } from './host/observer'
 import { PageViewsManager } from './host/pageViews'
-import { redirectProjectsPageToTasksHub } from './host/projectsRedirect'
+import { TASKS_HUB_PAGE_LOWER, TASKS_HUB_PAGE_NAME } from './hubPage'
+import { redirectNamespacePagesToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
 import {
@@ -128,17 +129,17 @@ async function main(): Promise<void> {
   const openTasksHubPage = async (shiftKey = false) => {
     await mutations.ensureTasksHubPage()
     if (shiftKey) {
-      openPage('Tasks', true)
+      openPage(TASKS_HUB_PAGE_NAME, true)
     } else {
-      logseq.App.pushState('page', { name: 'Tasks' })
+      logseq.App.pushState('page', { name: TASKS_HUB_PAGE_NAME })
     }
   }
 
   const openTasksHubFromUi = (shiftKey = false) =>
     reportFailure({ showToast }, openTasksHubPage(shiftKey), 'Could not open Tasks')
 
-  const redirectProjectsPage = () =>
-    redirectProjectsPageToTasksHub(() => mutations.ensureTasksHubPage())
+  const redirectNamespacePage = () =>
+    redirectNamespacePagesToTasksHub(() => mutations.ensureTasksHubPage())
 
   const showToast = (
     msg: string,
@@ -173,7 +174,12 @@ async function main(): Promise<void> {
       } else {
         pageViews.setHubPane(pane)
       }
-      openPage('Tasks', shiftKey)
+      // Ensure the page first: a Right Sidebar open needs its UUID.
+      reportFailure(
+        { showToast },
+        mutations.ensureTasksHubPage().then(() => openPage(TASKS_HUB_PAGE_NAME, shiftKey)),
+        'Could not open Tasks Hub'
+      )
     },
     showToast,
     copyToClipboard,
@@ -487,8 +493,9 @@ async function main(): Promise<void> {
   const handleRouteChanged = async () => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
     dbChangeProcessor.scheduleFlushDeferred(120)
-    // The replacement route re-enters this handler for [[Tasks]].
-    if (await redirectProjectsPage()) return
+    pageViews.syncHubRoute()
+    // The replacement route re-enters this handler for [[Tasks Hub]].
+    if (await redirectNamespacePage()) return
     const page = (await logseq.Editor.getCurrentPage()) as {
       originalName?: string
       name?: string
@@ -500,11 +507,14 @@ async function main(): Promise<void> {
           ? page.name
           : ''
     const lower = pageName.trim().toLowerCase()
-    sidebar.setActive(lower === 'tasks')
+    const isHubPage = lower === TASKS_HUB_PAGE_LOWER
+    sidebar.setActive(isHubPage)
     hydration.ensureHydrated('route-changed', {
-      forceIfEmpty: lower === 'tasks' || Boolean(parseEntityPageName(pageName)),
+      forceIfEmpty: isHubPage || Boolean(parseEntityPageName(pageName)),
     })
-    observer.scheduleScan(60)
+    // Mount the Hub right away (its page is otherwise briefly empty); the DOM observer rescans
+    // if Logseq hasn't rendered the page container yet.
+    observer.scheduleScan(isHubPage ? 0 : 60)
   }
 
   const offRoute = logseq.App.onRouteChanged(() => {
@@ -579,7 +589,7 @@ async function main(): Promise<void> {
   observer.start()
   void hydration.trigger('startup')
   // onRouteChanged doesn't fire for the page already open when the plugin loads.
-  void redirectProjectsPage()
+  void redirectNamespacePage()
 }
 
 logseq.ready(main).catch((err) => {

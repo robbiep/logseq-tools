@@ -35,6 +35,7 @@ import {
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
+import { isTasksHubRouteHash, TASKS_HUB_PAGE_LOWER, TASKS_HUB_ROUTE_CLASS } from '../hubPage'
 
 type MountedKind = 'task' | 'project' | 'hub'
 
@@ -398,6 +399,66 @@ export class PageViewsManager {
     }
   }
 
+  /**
+   * Synchronous `[[Tasks Hub]]` fast path, driven by the host URL hash instead of the
+   * `getCurrentPage()` IPC. Toggles `TASKS_HUB_ROUTE_CLASS` on the host `<html>` (CSS pre-hides
+   * the native page) and, on the Hub route, mounts the Hub into the main page container as soon
+   * as Logseq has rendered it. `HostDomObserver` calls this from its MutationObserver callback,
+   * a microtask that runs before the browser paints, so the native page is never shown.
+   *
+   * Returns `true` when the route is the Hub (whether or not it could mount yet). With
+   * `force`, an already-mounted Hub is re-synced through `mountHub` (classes, guards, render on a
+   * newer store version); without it, an already-mounted Hub is left alone so frequent
+   * mutation callbacks stay cheap.
+   */
+  public syncHubRoute(force = false): boolean {
+    const isHubRoute = isTasksHubRouteHash(this.readRouteHash())
+    const root = this.ctx.doc.documentElement
+    if (root && root.classList.contains(TASKS_HUB_ROUTE_CLASS) !== isHubRoute) {
+      root.classList.toggle(TASKS_HUB_ROUTE_CLASS, isHubRoute)
+    }
+    if (!isHubRoute) return false
+
+    const pageEl = this.findMainPageContainer()
+    // No page yet, or Logseq still shows the previous route's page: the next mutation retries.
+    if (!pageEl || this.isStaleForHubRoute(pageEl)) return true
+    if (
+      !force &&
+      this.mountedMain?.kind === 'hub' &&
+      this.mountedMain.mountEl.isConnected &&
+      this.mountedMain.containerEl === pageEl
+    ) {
+      return true
+    }
+    this.ctx.ensureHydrated?.('hub-mount', { forceIfEmpty: true })
+    // mountHub has no await, so the Hub is in the DOM when this returns.
+    this.mountHub(pageEl).catch((err: unknown) => {
+      console.error('[logseq-advanced-task-manager] Tasks Hub mount failed:', err)
+    })
+    return true
+  }
+
+  /** The host URL hash (Logseq OG uses `#/page/<name>` routes), or `''` if unreadable. */
+  private readRouteHash(): string {
+    try {
+      return this.ctx.doc.defaultView?.location?.hash ?? ''
+    } catch {
+      return ''
+    }
+  }
+
+  /**
+   * Whether `pageEl` still shows another page (the hash changes before Logseq re-renders).
+   * Judged by the native title's `data-ref`, else its text; a page without a title counts as
+   * current.
+   */
+  private isStaleForHubRoute(pageEl: HTMLElement): boolean {
+    const titleEl = pageEl.querySelector('.ls-page-title [data-ref], .ls-page-title .title')
+    if (!titleEl) return false
+    const name = (titleEl.getAttribute('data-ref') ?? titleEl.textContent ?? '').trim().toLowerCase()
+    return Boolean(name) && name !== TASKS_HUB_PAGE_LOWER
+  }
+
   public async sync(): Promise<void> {
     if (this.syncing) {
       this.resyncRequested = true
@@ -406,6 +467,9 @@ export class PageViewsManager {
     this.syncing = true
     try {
       this.syncRightSidebarPages()
+
+      // The hash already names the Hub: mount without waiting on the getCurrentPage IPC.
+      if (this.syncHubRoute(true)) return
 
       const currentPage = (await logseq.Editor.getCurrentPage()) as {
         originalName?: string
@@ -419,13 +483,16 @@ export class PageViewsManager {
             : ''
       const lowerName = rawName.trim().toLowerCase()
 
+      // The route moved to the Hub during the IPC; don't act on the stale page name.
+      if (this.syncHubRoute(true)) return
+
       const mainPageEl = this.findMainPageContainer()
       if (!mainPageEl || !lowerName) {
         this.unmountMain()
         return
       }
 
-      if (lowerName === 'tasks') {
+      if (lowerName === TASKS_HUB_PAGE_LOWER) {
         this.ctx.ensureHydrated?.('hub-mount', { forceIfEmpty: true })
         await this.mountHub(mainPageEl)
         return
@@ -513,6 +580,7 @@ export class PageViewsManager {
   }
 
   public destroy(): void {
+    this.ctx.doc.documentElement?.classList.remove(TASKS_HUB_ROUTE_CLASS)
     this.unmountMain()
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)
@@ -598,7 +666,7 @@ export class PageViewsManager {
 
     this.mountedMain = {
       kind: 'hub',
-      pageLower: 'tasks',
+      pageLower: TASKS_HUB_PAGE_LOWER,
       containerEl: pageEl,
       mountEl,
       renderedVersion: this.ctx.store.version,
@@ -1016,7 +1084,7 @@ export class PageViewsManager {
       const lower = rawName.toLowerCase()
       const hasItemTypeClass = Array.from(itemEl.classList).some((c) => c.startsWith('item-type-'))
       const isPageItem = !hasItemTypeClass || itemEl.classList.contains('item-type-page')
-      const isHub = isPageItem && lower === 'tasks'
+      const isHub = isPageItem && lower === TASKS_HUB_PAGE_LOWER
       const isEntity = isPageItem && Boolean(rawName && parseEntityPageName(rawName))
       const shouldHideHierarchy = isHub || isEntity
       const entity = isEntity ? this.ctx.store.getEntityByPageName(rawName) : null

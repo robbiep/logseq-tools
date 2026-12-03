@@ -30,6 +30,7 @@ import { stopEvents, toAnchorRect } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder, persistGraphStatePatch } from './sortUi'
 import { openStatusPopover } from './statusPopover'
+import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 
 export interface TaskViewState {
   subtasksCollapsed: boolean
@@ -84,7 +85,11 @@ export function renderTaskHeader(
   tasksCrumb.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    ctx.openPage('Tasks', e.shiftKey)
+    if (ctx.openTasksHub) {
+      ctx.openTasksHub('tasks', e.shiftKey)
+    } else {
+      ctx.openPage(TASKS_HUB_PAGE_NAME, e.shiftKey)
+    }
   })
   identityRow.appendChild(tasksCrumb)
 

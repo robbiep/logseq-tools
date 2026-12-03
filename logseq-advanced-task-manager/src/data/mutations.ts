@@ -26,6 +26,7 @@ import type {
 } from '../model/types'
 import type { StatusTransition } from '../model/statusHistory'
 import { getDefaultStatusName, getLabelColor, resolveStatusDefinition } from '../model/workflows'
+import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import type { TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
@@ -392,10 +393,14 @@ export class EntityMutations {
     return formatTimestamp(new Date(), this.store.dateFormat)
   }
 
+  /** Creates the `[[Tasks Hub]]` page that hosts the Hub UI if it doesn't exist yet. */
   public async ensureTasksHubPage(): Promise<void> {
-    const existing = await logseq.Editor.getPage('Tasks')
+    const existing = await logseq.Editor.getPage(TASKS_HUB_PAGE_NAME)
     if (!existing) {
-      await logseq.Editor.createPage('Tasks', {}, { redirect: false, createFirstBlock: false })
+      await logseq.Editor.createPage(TASKS_HUB_PAGE_NAME, {}, {
+        redirect: false,
+        createFirstBlock: false,
+      })
     }
   }
 

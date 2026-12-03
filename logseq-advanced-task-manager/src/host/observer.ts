@@ -134,6 +134,8 @@ export class HostDomObserver {
     if (WinMutationObserver && this.doc.body) {
       this.observer = new WinMutationObserver((mutations) => {
         if (mutations.every(isPluginOnlyMutation)) return
+        // Pre-hide / mount the main-view Tasks Hub before paint (no debounce, no IPC).
+        this.pageViews.syncHubRoute()
         if (mutations.some(mutationTouchesRightSidebar)) {
           this.pageViews.syncRightSidebarPages()
         }
