@@ -1,5 +1,6 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
+import { buildDeleteCleanupGraphStatePatch } from '../model/graphState'
 import { getDescendantTasks, wouldCreateCycle } from '../model/hierarchy'
 import {
   computeNextNumericId,
@@ -255,6 +256,10 @@ export class EntityMutations {
    * store plus this epoch's earlier allocations; only before hydration does it fall back to
    * the O(N) `getAllPages()` IPC. The `getPage(candidate)` / ticket-ID loop still skips IDs
    * taken by pages the store hasn't seen yet.
+   *
+   * Scanning starts at the graph-synced `nextTaskId` / `nextProjectId` floor when that is
+   * higher, so IDs of deleted entities are never reused. Callers advance the floor with
+   * `advanceNextEntityIdCounter` once the page claiming the ID exists.
    */
   public async allocateUniquePageName(
     entityType: EntityType,
@@ -291,7 +296,10 @@ export class EntityMutations {
       }
     }
 
-    let numericId = computeNextNumericId(existingNames, entityType)
+    let numericId = Math.max(
+      computeNextNumericId(existingNames, entityType),
+      this.persistedNextEntityId(entityType) ?? 1
+    )
     while (true) {
       const candidate = formatEntityPageName(entityType, numericId, sanitized)
       const ticketId = formatTicketId(entityType, numericId)
@@ -310,6 +318,40 @@ export class EntityMutations {
         }
       }
       numericId++
+    }
+  }
+
+  private persistedNextEntityId(entityType: EntityType): number | undefined {
+    return entityType === 'task' ? this.store.settings.nextTaskId : this.store.settings.nextProjectId
+  }
+
+  /**
+   * Raises the graph-synced next-ID counter past `numericId` (never lowers it) and queues
+   * the `[[Tasks]]` write. Call once a page holding `numericId` exists (create, reassign).
+   */
+  public advanceNextEntityIdCounter(entityType: EntityType, numericId: number): void {
+    const persistedNext = this.persistedNextEntityId(entityType)
+    const nextCounter = Math.max(persistedNext ?? 1, numericId + 1)
+    if (nextCounter === persistedNext) return
+    this.store.updateGraphState(
+      entityType === 'task' ? { nextTaskId: nextCounter } : { nextProjectId: nextCounter },
+      { persist: true, notify: false }
+    )
+  }
+
+  /**
+   * After a delete: locks the deleted ID out of reuse and prunes its ticket ID / page name
+   * from `viewSorts`, `manualOrder`s and project filters (`buildDeleteCleanupGraphStatePatch`).
+   */
+  private cleanUpGraphStateAfterDelete(entity: EntityRecord): void {
+    const { changed, patch } = buildDeleteCleanupGraphStatePatch(this.store.getGraphState(), {
+      entityType: entity.entityType,
+      ticketId: entity.ticketId,
+      numericId: entity.numericId,
+      lowerName: entity.lowerName,
+    })
+    if (changed) {
+      this.store.updateGraphState(patch, { persist: true, notify: false })
     }
   }
 
@@ -422,6 +464,7 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(record)
+    this.advanceNextEntityIdCounter('task', alloc.numericId)
     return { task: record, titleChanged: alloc.titleChanged }
   }
 
@@ -504,6 +547,7 @@ export class EntityMutations {
     }
 
     this.store.upsertLocalEntity(record)
+    this.advanceNextEntityIdCounter('project', alloc.numericId)
     return { project: record, titleChanged: alloc.titleChanged }
   }
 
@@ -1029,6 +1073,7 @@ export class EntityMutations {
     this.store.removeLocalEntity(proj.originalName)
     // `deletePage` removed the page's history block with it: only the cache entry remains.
     this.store.statusHistory.evict(proj.ticketId)
+    this.cleanUpGraphStateAfterDelete(proj)
   }
 
   public async deleteTask(taskPageName: string): Promise<void> {
@@ -1061,6 +1106,7 @@ export class EntityMutations {
     this.assertGraphAfterWrite(epoch)
     this.store.removeLocalEntity(task.originalName)
     this.store.statusHistory.evict(task.ticketId)
+    this.cleanUpGraphStateAfterDelete(task)
   }
 
   public async bulkUpdateTaskFields(taskPageNames: string[], patch: TaskFieldsPatch): Promise<void> {
