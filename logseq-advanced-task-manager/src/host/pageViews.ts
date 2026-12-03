@@ -1,4 +1,4 @@
-import { presetViewSortKey } from '../model/graphState'
+import { presetViewSortKey, type DeletedEntityRef } from '../model/graphState'
 import { parseEntityPageName } from '../model/naming'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
@@ -7,6 +7,7 @@ import {
   cloneProjectFilterState,
   normalizeProjectViewMode,
   normalizeTaskViewMode,
+  removeProjectFromFilterList,
   rewriteStatusFilterList,
   type StatusFilterChanges,
 } from '../model/views'
@@ -287,6 +288,25 @@ export class PageViewsManager {
           projectChanges.renamedMap,
           projectChanges.deletedLower
         ).updated
+      }
+    }
+  }
+
+  /**
+   * Drops a deleted entity from the live state of every mounted Hub (main + sidebar), which
+   * is never re-read from `hubViewState`: a deleted project leaves the task project filter,
+   * a deleted task leaves the live manual order. Without this the Hub keeps filtering on
+   * the deleted project and its next view-state save writes it back to `[[Tasks]]`.
+   * Called via `EntityMutations.setEntityDeletedListener` before the store re-renders.
+   */
+  public pruneDeletedEntityFromHubs(deleted: DeletedEntityRef): void {
+    const ticketUpper = deleted.ticketId.trim().toUpperCase()
+    const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
+    for (const state of [this.hubState, ...sidebarStates]) {
+      if (deleted.entityType === 'project') {
+        state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted)
+      } else if (state.manualOrder) {
+        state.manualOrder = state.manualOrder.filter((id) => id.trim().toUpperCase() !== ticketUpper)
       }
     }
   }

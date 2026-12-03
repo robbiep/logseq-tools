@@ -2,7 +2,7 @@ import { stringifyForHtmlComment } from './commentJson'
 import type { EntityType, GraphState, PluginSettings, StatusGroupTab } from './types'
 import {
   cloneHubViewState,
-  normalizeProjectFilterEntry,
+  removeProjectFromFilterList,
   DEFAULT_VIEW_SORT,
   normalizeSortDirection,
   normalizeTaskSortBy,
@@ -561,11 +561,7 @@ export function buildDeleteCleanupGraphStatePatch(
   }
   if (viewSortsChanged) patch.viewSorts = viewSorts
 
-  const lowerName = deleted.lowerName.trim().toLowerCase()
-  const isDeletedProjectRef = (entry: string): boolean =>
-    entry.trim().toLowerCase() === lowerName ||
-    (normalizeProjectFilterEntry(entry) ?? '').toUpperCase() === ticketUpper
-  const withoutProject = (projects: readonly string[]) => projects.filter((p) => !isDeletedProjectRef(p))
+  const withoutProject = (projects: string[]) => removeProjectFromFilterList(projects, deleted)
 
   let savedViewsChanged = false
   const savedViews = state.savedViews.map((view) => {

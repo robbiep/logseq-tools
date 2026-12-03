@@ -4,6 +4,7 @@ import { EntityMutations } from '../data/mutations'
 import { TicketReconciler } from '../data/reconcile'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
+import { PageViewsManager } from '../host/pageViews'
 import {
   parseGraphStateComment,
   presetViewSortKey,
@@ -11,7 +12,7 @@ import {
   sanitizeGraphState,
   taskViewSortKey,
 } from '../model/graphState'
-import { createDefaultFilterState } from '../model/query'
+import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import { isStatusHistoryBlockContent, parsePageStatusHistoryComment } from '../model/statusHistory'
 import { createSavedViewFromState } from '../model/views'
 import { DEFAULT_SETTINGS } from '../model/workflows'
@@ -21,6 +22,7 @@ import {
   type FakeLogseq,
   type FakePageSeed,
 } from './helpers/logseqFake'
+import { createMockUiContext } from './helpers/factories'
 
 /** Lets fire-and-forget status-history / graph-state writes drain. */
 const flush = () => new Promise((r) => setTimeout(r, 10))
@@ -463,5 +465,46 @@ describe('S3.2 never-reused ticket IDs and delete pruning', () => {
     expect(disk.viewSorts).toEqual({})
     expect(disk.savedViews[0].filter.projects).toEqual(['P-1'])
     expect(disk.nextProjectId).toBe(3)
+  })
+
+  it('prunes a deleted project from a mounted Hub live filter before it re-renders', async () => {
+    const { fake, store, mutations } = await setup([NOTE_PAGE])
+    await mutations.createProject({ title: 'Alpha' })
+    await mutations.createProject({ title: 'Beta' })
+    const taskFilter = { ...createDefaultFilterState(DEFAULT_SETTINGS), projects: ['P-1', 'P-2'] }
+    store.updateGraphState({
+      hubViewState: {
+        activePane: 'tasks',
+        tasks: { preset: 'active', activeViewId: null, viewMode: 'list', showSubtasks: true, filter: taskFilter },
+        projects: {
+          preset: 'active',
+          activeViewId: null,
+          viewMode: 'list',
+          filter: createDefaultProjectFilterState(),
+        },
+      },
+    })
+    // The Hub copies hubViewState into its own live state once and never re-reads it.
+    const pageViews = new PageViewsManager(createMockUiContext({ store, mutations }))
+    const order: string[] = []
+    mutations.setEntityDeletedListener((deleted) => {
+      order.push(`prune ${deleted.ticketId}`)
+      pageViews.pruneDeletedEntityFromHubs(deleted)
+    })
+    store.subscribe(() => order.push('notify'))
+
+    await mutations.deleteProject('Projects/(P-1) Alpha')
+    // Pruned before the store notification that re-renders mounted Hubs.
+    expect(order[0]).toBe('prune P-1')
+    expect(order).toContain('notify')
+    expect(store.settings.hubViewState?.tasks.filter.projects).toEqual(['P-2'])
+
+    // The next Hub view-state save comes from the live state and must not restore P-1.
+    pageViews.setHubPane('projects')
+    await flush()
+    expect(store.settings.hubViewState?.activePane).toBe('projects')
+    expect(store.settings.hubViewState?.tasks.filter.projects).toEqual(['P-2'])
+    expect(sanitizeGraphState(tasksState(fake)).hubViewState?.tasks.filter.projects).toEqual(['P-2'])
+    pageViews.destroy()
   })
 })
