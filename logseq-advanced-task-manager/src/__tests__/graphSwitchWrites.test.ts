@@ -3,7 +3,12 @@ import { GraphChangedError } from '../data/graphChanged'
 import { EntityMutations, type BulkProgressEvent } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
+import { HUB_VIEW_WRITE_DEBOUNCE_MS } from '../data/graphState'
 import { createEmptyGraphState, serializeGraphStateComment } from '../model/graphState'
+import { parseHubViewStateComment } from '../model/hubViewState'
+import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
+import type { HubViewState } from '../model/types'
+import { DEFAULT_SETTINGS } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import { BulkProgressDialog } from '../ui/bulkProgress'
 import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
@@ -33,6 +38,26 @@ function createGraphs(): { fakeA: FakeLogseq; fakeB: FakeLogseq } {
     pages: [{ name: 'Tasks/(T-1) Other graph task', uuid: 'b-page-t-1', blocks: ['status:: Todo'] }],
   })
   return { fakeA, fakeB }
+}
+
+function hubViewStateFixture(activePane: HubViewState['activePane']): HubViewState {
+  return {
+    activePane,
+    tasks: {
+      preset: 'active',
+      activeViewId: null,
+      viewMode: 'list',
+      showSubtasks: true,
+      showClosedSubtasks: false,
+      filter: createDefaultFilterState(DEFAULT_SETTINGS),
+    },
+    projects: {
+      preset: 'backlog',
+      activeViewId: null,
+      viewMode: 'grid',
+      filter: createDefaultProjectFilterState(),
+    },
+  }
 }
 
 function expectGraphUntouched(fake: FakeLogseq, pageNamesBefore: string[]): void {
@@ -187,6 +212,48 @@ describe('graph switch during writes', () => {
     expect(store.settings.labelColors).toEqual({})
     expect(listener).toHaveBeenCalledTimes(1)
     expectGraphUntouched(fakeB, bNamesBefore)
+  })
+
+  it('cancels a pending debounced Hub view write on graph switch so it never lands on graph B', async () => {
+    vi.useFakeTimers()
+    try {
+      const bNamesBefore = fakeB.inspect.pageNames()
+      const hub = hubViewStateFixture('projects')
+      store.updateGraphState({ hubViewState: hub }, { notify: false })
+
+      switchToGraphB()
+      await vi.advanceTimersByTimeAsync(HUB_VIEW_WRITE_DEBOUNCE_MS * 2)
+      await store.flushPendingWrites()
+
+      expect(fakeA.inspect.page('Tasks')).toBeNull()
+      expectGraphUntouched(fakeB, bNamesBefore)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('flushPendingWrites() writes a pending debounced Hub view immediately', async () => {
+    vi.useFakeTimers()
+    try {
+      store.updateGraphState({ hubViewState: hubViewStateFixture('projects') }, { notify: false })
+      expect(fakeA.inspect.page('Tasks')).toBeNull() // still debounced
+
+      await store.flushPendingWrites()
+
+      const contents = fakeA.inspect.contents('Tasks')
+      expect(contents).toHaveLength(1)
+      expect(parseHubViewStateComment(contents[0]).parsed).toMatchObject({ v: 1, activePane: 'projects' })
+      expect(contents[0]).not.toContain('latm-state:')
+
+      // The cancelled timer does not write a second time.
+      fakeA.Editor.updateBlock.mockClear()
+      fakeA.Editor.appendBlockInPage.mockClear()
+      await vi.advanceTimersByTimeAsync(HUB_VIEW_WRITE_DEBOUNCE_MS * 2)
+      expect(fakeA.Editor.updateBlock).not.toHaveBeenCalled()
+      expect(fakeA.Editor.appendBlockInPage).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('aborts the per-page status history write when the graph switches mid status edit', async () => {

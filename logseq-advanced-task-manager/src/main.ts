@@ -536,6 +536,13 @@ async function main(): Promise<void> {
   })
 
   logseq.beforeunload(async () => {
+    // First, while the Logseq API is still usable: write the debounced Hub view
+    // (`latm-hub-view`) so quitting right after a Hub click doesn't lose it.
+    try {
+      await store.flushPendingWrites()
+    } catch (err) {
+      console.warn('[logseq-advanced-task-manager] failed flushing [[Tasks]] writes on unload:', err)
+    }
     dbChangeProcessor.destroy()
     hostDoc.removeEventListener('focusout', onEditorFocusOut, true)
     hydration.destroy()

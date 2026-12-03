@@ -1,5 +1,5 @@
 import { stringifyForHtmlComment } from './commentJson'
-import type { GraphState, PluginSettings, StatusGroupTab } from './types'
+import type { GraphState, HubViewState, PluginSettings, StatusGroupTab } from './types'
 import {
   cloneHubViewState,
   DEFAULT_VIEW_SORT,
@@ -98,6 +98,26 @@ export function sanitizeGraphState(raw: unknown, defaultHubGroupBy: PluginSettin
   return extractGraphStateFromSettings(parsed)
 }
 
+/**
+ * The durable part of `state`: everything persisted in `latm-state`, i.e. `state`
+ * without the ephemeral `hubViewState` (persisted separately in `latm-hub-view`).
+ */
+export function withoutHubViewState(state: GraphState): GraphState {
+  if (!('hubViewState' in state)) return state
+  const { hubViewState: _omit, ...durable } = state
+  return durable
+}
+
+/** `durable` with `hubViewState` set (or removed when `hubViewState` is undefined). */
+export function withHubViewState(durable: GraphState, hubViewState: HubViewState | undefined): GraphState {
+  const clean = withoutHubViewState(durable)
+  return hubViewState ? { ...clean, hubViewState } : clean
+}
+
+/**
+ * Serializes the durable graph state as the `latm-state` comment. `hubViewState` is
+ * intentionally omitted (it has its own `latm-hub-view` block).
+ */
 export function serializeGraphStateComment(state: GraphState): string {
   const clean = sanitizeGraphState(state)
   const payload = {
@@ -108,7 +128,8 @@ export function serializeGraphStateComment(state: GraphState): string {
     savedViews: clean.savedViews,
     projectSavedViews: clean.projectSavedViews,
     viewSorts: sanitizeViewSortsMap(clean.viewSorts),
-    ...(clean.hubViewState ? { hubViewState: clean.hubViewState } : {}),
+    // `hubViewState` is never written here: it lives in its own debounced
+    // `<!-- latm-hub-view: ... -->` block (see `model/hubViewState.ts`).
   }
   const safeJson = stringifyForHtmlComment(payload)
   return `<!-- ${GRAPH_STATE_COMMENT_PREFIX} ${safeJson} -->`
@@ -159,8 +180,18 @@ export interface AllExtractedBlockGraphStates {
   totalCommentLines: number
 }
 
-function collectGraphStatesFromBlocks(
-  blocks: ReadonlyArray<{ uuid?: string; content?: string; children?: unknown[] }>,
+type CommentBlock = { uuid?: string; content?: string; children?: unknown[] }
+
+type CommentLineParser = (line: string) => {
+  found: boolean
+  rawComment: string | null
+  parsed: Record<string, unknown> | null
+}
+
+function collectCommentsFromBlocks(
+  blocks: ReadonlyArray<CommentBlock>,
+  anyLineRe: RegExp,
+  parseLine: CommentLineParser,
   matches: ExtractedBlockGraphState[],
   commentBlockUuids: string[],
   seenBlockUuids: Set<string>,
@@ -173,14 +204,14 @@ function collectGraphStatesFromBlocks(
       const lines = content.split(/\r?\n/)
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i]
-        if (GRAPH_STATE_ANY_LINE_RE.test(line)) {
+        if (anyLineRe.test(line)) {
           counter.totalCommentLines++
           if (blockUuid && !seenBlockUuids.has(blockUuid)) {
             seenBlockUuids.add(blockUuid)
             commentBlockUuids.push(blockUuid)
           }
         }
-        const res = parseGraphStateComment(line)
+        const res = parseLine(line)
         if (res.found && res.parsed) {
           matches.push({
             found: true,
@@ -193,8 +224,10 @@ function collectGraphStatesFromBlocks(
       }
     }
     if (Array.isArray(block.children) && block.children.length > 0) {
-      collectGraphStatesFromBlocks(
-        block.children as ReadonlyArray<{ uuid?: string; content?: string; children?: unknown[] }>,
+      collectCommentsFromBlocks(
+        block.children as ReadonlyArray<CommentBlock>,
+        anyLineRe,
+        parseLine,
         matches,
         commentBlockUuids,
         seenBlockUuids,
@@ -204,19 +237,33 @@ function collectGraphStatesFromBlocks(
   }
 }
 
-export function extractAllGraphStatesFromBlocks(
-  blocks: ReadonlyArray<{ uuid?: string; content?: string; children?: unknown[] }>
+/**
+ * Walks a block tree (recursively) collecting every single-line metadata comment
+ * matched by `anyLineRe` (counted, with its block uuid recorded once) and every line
+ * `parseLine` parses successfully. Shared by the `latm-state` and `latm-hub-view`
+ * extractors so both blocks can be read from the same tree in one pass each.
+ */
+export function extractAllCommentsFromBlocks(
+  blocks: ReadonlyArray<CommentBlock>,
+  anyLineRe: RegExp,
+  parseLine: CommentLineParser
 ): AllExtractedBlockGraphStates {
   const matches: ExtractedBlockGraphState[] = []
   const commentBlockUuids: string[] = []
   const seenBlockUuids = new Set<string>()
   const counter = { totalCommentLines: 0 }
-  collectGraphStatesFromBlocks(blocks, matches, commentBlockUuids, seenBlockUuids, counter)
+  collectCommentsFromBlocks(blocks, anyLineRe, parseLine, matches, commentBlockUuids, seenBlockUuids, counter)
   return {
     matches,
     commentBlockUuids,
     totalCommentLines: counter.totalCommentLines,
   }
+}
+
+export function extractAllGraphStatesFromBlocks(
+  blocks: ReadonlyArray<CommentBlock>
+): AllExtractedBlockGraphStates {
+  return extractAllCommentsFromBlocks(blocks, GRAPH_STATE_ANY_LINE_RE, parseGraphStateComment)
 }
 
 export function extractGraphStateFromBlocks(
@@ -317,8 +364,6 @@ export function mergeGraphStates(
     }
   }
 
-  const hubViewState = first.hubViewState ?? rest.find((s) => s.hubViewState)?.hubViewState
-
   return sanitizeGraphState(
     {
       taskStatuses,
@@ -327,7 +372,6 @@ export function mergeGraphStates(
       savedViews,
       projectSavedViews,
       viewSorts,
-      ...(hubViewState ? { hubViewState } : {}),
     },
     defaultHubGroupBy
   )
@@ -432,8 +476,12 @@ function mergeViewListForWrite<V extends { id: string; name: string }>(
  *   confirmed-missing read): conservative union via `mergeGraphStates([local, disk])`;
  *   local wins on conflicts, disk's views/colors/sorts and non-default statuses survive.
  * - otherwise a field-by-field 3-way merge: whole-value fields (`taskStatuses`,
- *   `projectStatuses`, `hubViewState`) keep disk unless changed locally; record maps
- *   and id-keyed view lists merge per key/id (see the helpers above).
+ *   `projectStatuses`) keep disk unless changed locally; record maps and id-keyed
+ *   view lists merge per key/id (see the helpers above).
+ *
+ * Only durable `latm-state` fields are merged: the result never carries
+ * `hubViewState`, which is persisted (last writer wins) in its own `latm-hub-view`
+ * block. Callers that keep `hubViewState` in memory re-attach it themselves.
  */
 export function mergeGraphStateForWrite(
   base: GraphState | null,
@@ -441,21 +489,16 @@ export function mergeGraphStateForWrite(
   local: GraphState,
   defaultHubGroupBy: PluginSettings['defaultHubGroupBy'] = 'project'
 ): GraphState {
-  const cleanDisk = sanitizeGraphState(disk, defaultHubGroupBy)
-  const cleanLocal = sanitizeGraphState(local, defaultHubGroupBy)
+  const cleanDisk = withoutHubViewState(sanitizeGraphState(disk, defaultHubGroupBy))
+  const cleanLocal = withoutHubViewState(sanitizeGraphState(local, defaultHubGroupBy))
   if (base === null) {
     return mergeGraphStates([cleanLocal, cleanDisk], defaultHubGroupBy)
   }
-  const cleanBase = sanitizeGraphState(base, defaultHubGroupBy)
+  const cleanBase = withoutHubViewState(sanitizeGraphState(base, defaultHubGroupBy))
   if (sameJson(cleanDisk, cleanBase)) {
     return cleanLocal
   }
 
-  const hubViewState = mergeScalarForWrite(
-    cleanBase.hubViewState,
-    cleanDisk.hubViewState,
-    cleanLocal.hubViewState
-  )
   const merged: GraphState = {
     taskStatuses: mergeScalarForWrite(cleanBase.taskStatuses, cleanDisk.taskStatuses, cleanLocal.taskStatuses),
     projectStatuses: mergeScalarForWrite(
@@ -471,7 +514,6 @@ export function mergeGraphStateForWrite(
       cleanDisk.projectSavedViews,
       cleanLocal.projectSavedViews
     ),
-    ...(hubViewState ? { hubViewState } : {}),
   }
   return sanitizeGraphState(merged, defaultHubGroupBy)
 }

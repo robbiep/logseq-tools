@@ -1,6 +1,6 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { GraphStatePersistence } from '../data/graphState'
+import { GraphStatePersistence, HUB_VIEW_WRITE_DEBOUNCE_MS } from '../data/graphState'
 import { TaskManagerStore } from '../data/store'
 import { stringifyForHtmlComment } from '../model/commentJson'
 import {
@@ -17,9 +17,21 @@ import {
   serializeGraphStateComment,
   taskViewSortKey,
 } from '../model/graphState'
+import {
+  extractAllHubViewStatesFromBlocks,
+  HUB_VIEW_STATE_LINE_RE,
+  parseHubViewStateComment,
+  removeHubViewStateFromBlockContent,
+  replaceHubViewStateInBlockContent,
+  serializeHubViewStateComment,
+} from '../model/hubViewState'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
-import type { Priority, StatusDefinition } from '../model/types'
-import { createProjectSavedViewFromState, createSavedViewFromState } from '../model/views'
+import type { HubViewState, Priority, StatusDefinition } from '../model/types'
+import {
+  createProjectSavedViewFromState,
+  createSavedViewFromState,
+  sanitizeHubViewState,
+} from '../model/views'
 import { DEFAULT_SETTINGS, getDefaultStatusName } from '../model/workflows'
 import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
@@ -462,7 +474,7 @@ describe('graphState model & hydration', () => {
     expect(readRes.state?.savedViews.map((v) => v.name)).toEqual(['sdfadsf', 'LOOK HERE'])
   })
 
-  it('round-trips hubViewState through [[Tasks]] metadata comment and preserves it in mergeGraphStates', () => {
+  it('keeps hubViewState out of latm-state and round-trips it via latm-hub-view', () => {
     const state = createEmptyGraphState()
     state.hubViewState = {
       activePane: 'projects',
@@ -493,13 +505,18 @@ describe('graphState model & hydration', () => {
     const comment = serializeGraphStateComment(state)
     expect(comment).not.toContain('[[')
     expect(comment).not.toContain(']]')
+    expect(comment).not.toContain('hubViewState')
+    expect(comment).not.toContain('activePane')
 
     const parsed = parseGraphStateComment(comment)
     expect(parsed.found).toBe(true)
+    expect(parsed.parsed).not.toHaveProperty('hubViewState')
 
-    const emptyOther = createEmptyGraphState()
-    const merged = mergeGraphStates([emptyOther, state])
-    expect(merged.hubViewState).toEqual(state.hubViewState)
+    const hubComment = serializeHubViewStateComment(state.hubViewState)
+    expect(hubComment.startsWith('<!-- latm-hub-view: {"v":1,')).toBe(true)
+    const hubParsed = parseHubViewStateComment(hubComment)
+    expect(hubParsed.found).toBe(true)
+    expect(sanitizeHubViewState(hubParsed.parsed, 'project')).toEqual(state.hubViewState)
   })
 
   it('escapes [[ ]] and --> inside strings and keys while round-tripping losslessly', () => {
@@ -557,11 +574,56 @@ describe('graphState model & hydration', () => {
           filter: { search: query, projects: ['P-1'] },
         },
       ],
-      hubViewState: {
-        tasks: { filter: { search: query } },
-        projects: { filter: { statuses: ['[[Blocked]]'] } },
-      },
     })
+
+    const hubComment = serializeHubViewStateComment(state.hubViewState)
+    expect(hubComment).not.toContain('[[')
+    expect(hubComment).not.toContain(']]')
+    expect(hubComment.match(/-->/g)).toHaveLength(1)
+    expect(hubComment.endsWith(' -->')).toBe(true)
+    expect(parseHubViewStateComment(hubComment).parsed).toMatchObject({
+      tasks: { filter: { search: query } },
+      projects: { filter: { statuses: ['[[Blocked]]'] } },
+    })
+  })
+
+  it('escapes [[ ]] and --> in latm-hub-view search queries and round-trips losslessly', () => {
+    const hub = sanitizeHubViewState(
+      { activePane: 'tasks', tasks: { filter: { search: '[[Foo]] --> bar' } } },
+      'project'
+    )!
+    const comment = serializeHubViewStateComment(hub)
+    expect(comment).not.toContain('[[')
+    expect(comment).not.toContain(']]')
+    expect(comment.match(/-->/g)).toHaveLength(1)
+    expect(HUB_VIEW_STATE_LINE_RE.test(comment)).toBe(true)
+    const parsed = parseHubViewStateComment(`Intro\n${comment}`)
+    expect(parsed.found).toBe(true)
+    expect(parsed.rawComment).toBe(comment)
+    expect(sanitizeHubViewState(parsed.parsed, 'project')).toEqual(hub)
+  })
+
+  it('extracts, replaces, and removes latm-hub-view lines without touching latm-state lines', () => {
+    const hubA = serializeHubViewStateComment(sanitizeHubViewState({ activePane: 'tasks' }, 'project')!)
+    const hubB = serializeHubViewStateComment(sanitizeHubViewState({ activePane: 'projects' }, 'project')!)
+    const stateComment = serializeGraphStateComment(createEmptyGraphState())
+    const blocks = [
+      { uuid: 's', content: stateComment },
+      { uuid: 'h1', content: `note\n${hubA}` },
+      { uuid: 'parent', content: 'Parent', children: [{ uuid: 'h2', content: hubB }] },
+    ]
+    const extracted = extractAllHubViewStatesFromBlocks(blocks)
+    expect(extracted.matches.map((m) => m.blockUuid)).toEqual(['h1', 'h2'])
+    expect(extracted.commentBlockUuids).toEqual(['h1', 'h2'])
+    expect(extracted.totalCommentLines).toBe(2)
+    expect(extractAllGraphStatesFromBlocks(blocks).matches.map((m) => m.blockUuid)).toEqual(['s'])
+
+    const both = `${stateComment}\n${hubA}`
+    expect(replaceHubViewStateInBlockContent(both, hubB)).toBe(`${stateComment}\n${hubB}`)
+    expect(replaceHubViewStateInBlockContent('note', hubB)).toBe(`note\n${hubB}`)
+    expect(removeHubViewStateFromBlockContent(both)).toBe(stateComment)
+    expect(removeHubViewStateFromBlockContent(hubA)).toBe('')
+    expect(replaceGraphStateInBlockContent(both, stateComment)).toBe(both)
   })
 
   it('leaves structural brackets of nested arrays intact so the JSON stays valid', () => {
@@ -1063,5 +1125,165 @@ describe('GraphStatePersistence read-before-write (end to end)', () => {
 
       expect((diskState()?.savedViews as Array<{ id: string }>).map((v) => v.id)).toEqual(['v-2'])
     })
+  })
+})
+
+describe('separate debounced latm-hub-view block on [[Tasks]] (S3.3)', () => {
+  let restore: (() => void) | null = null
+
+  afterEach(() => {
+    vi.useRealTimers()
+    restore?.()
+    restore = null
+    vi.restoreAllMocks()
+  })
+
+  const taskPage = { name: 'Tasks/(T-1) Alpha', blocks: ['status:: Todo'] }
+
+  function hub(activePane: HubViewState['activePane'], viewMode: 'list' | 'table' = 'list'): HubViewState {
+    return sanitizeHubViewState({ activePane, tasks: { viewMode } }, 'project')!
+  }
+
+  /** A hydrated store on a graph whose [[Tasks]] has a `latm-state` block (uuid `tasks-state`). */
+  async function setup(extraTasksBlocks: Array<{ uuid: string; content: string }> = []) {
+    const fake = createFakeLogseq({
+      pages: [
+        taskPage,
+        {
+          name: 'Tasks',
+          blocks: [
+            { uuid: 'tasks-state', content: serializeGraphStateComment(createEmptyGraphState()) },
+            ...extraTasksBlocks,
+          ],
+        },
+      ],
+    })
+    restore = installFakeLogseq(fake)
+    const store = new TaskManagerStore()
+    await store.hydrate()
+    fake.Editor.updateBlock.mockClear()
+    fake.Editor.appendBlockInPage.mockClear()
+    return { fake, store }
+  }
+
+  it('coalesces 5 rapid hubViewState updates into 1 latm-hub-view write and 0 latm-state writes', async () => {
+    const { fake, store } = await setup()
+    vi.useFakeTimers()
+    const panes: Array<HubViewState['activePane']> = ['projects', 'tasks', 'projects', 'tasks', 'projects']
+    for (const [i, pane] of panes.entries()) {
+      store.updateGraphState({ hubViewState: hub(pane, i % 2 ? 'table' : 'list') }, { notify: false })
+      await vi.advanceTimersByTimeAsync(20)
+    }
+    expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(HUB_VIEW_WRITE_DEBOUNCE_MS)
+
+    expect(fake.Editor.updateBlock).not.toHaveBeenCalled() // latm-state untouched
+    expect(fake.Editor.appendBlockInPage).toHaveBeenCalledTimes(1)
+    const contents = fake.inspect.contents('Tasks')
+    expect(contents).toHaveLength(2)
+    expect(contents[0]).toBe(serializeGraphStateComment(createEmptyGraphState()))
+    expect(contents[1]).toBe(serializeHubViewStateComment(hub('projects', 'list')))
+  })
+
+  it('keeps latm-state and latm-hub-view in distinct blocks, each updated only by its own changes', async () => {
+    const { fake, store } = await setup()
+    store.updateGraphState({ hubViewState: hub('projects') })
+    await store.flushPendingWrites()
+    const [stateBlock, hubBlock] = fake.inspect.blocks('Tasks')
+    expect(stateBlock.uuid).toBe('tasks-state')
+    expect(hubBlock.content).toBe(serializeHubViewStateComment(hub('projects')))
+
+    fake.Editor.updateBlock.mockClear()
+    fake.Editor.appendBlockInPage.mockClear()
+    store.updateGraphState({ labelColors: { ui: '#0000ff' } })
+    await store.flushPendingWrites()
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
+    expect(fake.Editor.updateBlock.mock.calls[0][0]).toBe('tasks-state')
+    expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+
+    fake.Editor.updateBlock.mockClear()
+    store.updateGraphState({ hubViewState: hub('tasks', 'table') })
+    await store.flushPendingWrites()
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
+    expect(fake.Editor.updateBlock.mock.calls[0][0]).toBe(hubBlock.uuid)
+
+    const contents = fake.inspect.contents('Tasks')
+    expect(contents).toHaveLength(2)
+    expect(parseGraphStateComment(contents[0]).parsed).toMatchObject({ labelColors: { ui: '#0000ff' } })
+    expect(contents[0]).not.toContain('hubViewState')
+    expect(contents[1]).toBe(serializeHubViewStateComment(hub('tasks', 'table')))
+    expect(store.settings.hubViewState).toEqual(hub('tasks', 'table'))
+  })
+
+  it('treats its own latm-hub-view write as a self-write on refresh (no notify)', async () => {
+    const { store } = await setup()
+    store.updateGraphState({ hubViewState: hub('projects') }, { notify: false })
+    await store.flushPendingWrites()
+    const listener = vi.fn()
+    store.subscribe(listener)
+
+    expect(await store.refreshGraphStateFromTasksPage()).toBe(false)
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it('adopts an externally synced latm-hub-view change on refresh', async () => {
+    const { fake, store } = await setup([
+      { uuid: 'tasks-hub', content: serializeHubViewStateComment(hub('tasks')) },
+    ])
+    expect(store.settings.hubViewState).toEqual(hub('tasks'))
+    await fake.Editor.updateBlock('tasks-hub', serializeHubViewStateComment(hub('projects', 'table')))
+    const listener = vi.fn()
+    store.subscribe(listener)
+
+    expect(await store.refreshGraphStateFromTasksPage()).toBe(true)
+    expect(store.settings.hubViewState).toEqual(hub('projects', 'table'))
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the in-memory Hub view over [[Tasks]] while its debounced write is pending', async () => {
+    const { store } = await setup([
+      { uuid: 'tasks-hub', content: serializeHubViewStateComment(hub('tasks')) },
+    ])
+    vi.useFakeTimers()
+    store.updateGraphState({ hubViewState: hub('projects') }, { notify: false })
+    await store.refreshGraphStateFromTasksPage()
+    expect(store.settings.hubViewState).toEqual(hub('projects'))
+    await store.flushPendingWrites()
+  })
+
+  it('reads the Hub view only from latm-hub-view, and reads a hub-view-only page as found', async () => {
+    const stateWithHub = `<!-- latm-state: ${stringifyForHtmlComment({
+      v: 1,
+      ...createEmptyGraphState(),
+      hubViewState: hub('tasks'),
+    })} -->`
+    const fake = createFakeLogseq({ pages: [{ name: 'Tasks', blocks: [stateWithHub] }] })
+    restore = installFakeLogseq(fake)
+    const stateOnly = await new GraphStatePersistence().readFromTasksPage()
+    expect(stateOnly.found).toBe(true)
+    expect(stateOnly.state?.hubViewState).toBeUndefined()
+
+    const fakeHubOnly = createFakeLogseq({
+      pages: [{ name: 'Tasks', blocks: [serializeHubViewStateComment(hub('projects'))] }],
+    })
+    restore()
+    restore = installFakeLogseq(fakeHubOnly)
+    const hubOnly = await new GraphStatePersistence().readFromTasksPage()
+    expect(hubOnly.found).toBe(true)
+    expect(hubOnly.rawComment).toBeNull()
+    expect(hubOnly.state).toEqual({ ...createEmptyGraphState(), hubViewState: hub('projects') })
+  })
+
+  it('consolidates duplicate latm-hub-view blocks into the first on write', async () => {
+    const { fake, store } = await setup([
+      { uuid: 'hub-1', content: serializeHubViewStateComment(hub('tasks')) },
+      { uuid: 'hub-2', content: serializeHubViewStateComment(hub('projects')) },
+    ])
+    store.updateGraphState({ hubViewState: hub('projects', 'table') }, { notify: false })
+    await store.flushPendingWrites()
+    expect(fake.inspect.contents('Tasks')).toEqual([
+      serializeGraphStateComment(createEmptyGraphState()),
+      serializeHubViewStateComment(hub('projects', 'table')),
+    ])
   })
 })
