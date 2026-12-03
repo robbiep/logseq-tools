@@ -1,0 +1,33 @@
+/**
+ * Cross-realm-safe host DOM helpers.
+ *
+ * Logseq plugins run inside a sandboxed `<iframe>` while reading and mutating the host
+ * (`window.top` / `window.parent`) document, so `hostNode instanceof Element` (or
+ * `HTMLElement`) is always `false` there: each realm has its own `Element` constructor.
+ * Identify elements by `nodeType === 1` plus duck-typed `closest` / `matches` instead.
+ * Never use `instanceof Element` / `instanceof HTMLElement` on host DOM nodes.
+ */
+
+/** True for an element node from any realm (`nodeType === 1` with `closest` and `matches`). */
+export function isHostElement(node: unknown): node is HTMLElement {
+  if (!node || typeof node !== 'object') return false
+  const candidate = node as { nodeType?: unknown; closest?: unknown; matches?: unknown }
+  return (
+    candidate.nodeType === 1 &&
+    typeof candidate.closest === 'function' &&
+    typeof candidate.matches === 'function'
+  )
+}
+
+/**
+ * The element for an event target or node: the node itself when it is an element, else its
+ * `parentElement` (e.g. for a text node), else `null`.
+ */
+export function asHostElement(
+  target: EventTarget | Node | null | undefined
+): HTMLElement | null {
+  if (!target || typeof target !== 'object') return null
+  if (isHostElement(target)) return target
+  const parent = (target as { parentElement?: unknown }).parentElement
+  return isHostElement(parent) ? parent : null
+}

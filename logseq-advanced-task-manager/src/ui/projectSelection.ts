@@ -6,22 +6,23 @@ import { createUiIcon } from './icons'
 import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
+import {
+  bindSelectionController,
+  destroySelectionController,
+  SelectionController,
+} from './selectionController'
 import { openStatusPopover } from './statusPopover'
 
 /**
  * Checkbox multi-select + floating Bulk Action Bar for the Projects pane of the Tasks Hub.
- * Mirrors the Tasks pane behavior in `groupedList.ts` (click / Shift+Click range / drag-select
- * over checkboxes, group select-all, row-click-to-select while selecting, Escape and outside-click
- * dismissal), but selection spans every Projects layout (list, table, card grid) and group.
+ * The selection mechanics (click / Shift+Click range / drag-select over checkboxes, group
+ * select-all, row-click-to-select while selecting, Escape and outside-click dismissal) come from
+ * the shared `SelectionController`, as on the Tasks pane (`groupedList.ts`); selection here spans
+ * every Projects layout (list, table, card grid) and group, keyed by project lower name.
  */
 
-const OVERLAY_CONTEXT_SELECTOR =
-  '[data-latm-mount="modal"], [data-latm-mount="hub-popover"], [data-latm-mount="status-popover"], [data-latm-mount="date-popover"], [data-latm-mount="picker-popover"], .latm-popover, .latm-modal-backdrop, .latm-drawer-backdrop, .latm-settings-drawer, .latm-autocomplete-menu'
-const SELECTION_CONTEXT_SELECTOR = `[data-latm-bulk-bar="true"], ${OVERLAY_CONTEXT_SELECTOR}`
 const PROJECT_ITEM_SELECTOR = '.latm-proj-row, .latm-proj-list-row, .latm-proj-card'
 const SELECTED_CLASS = 'latm-proj-item-selected'
-
-const selectionControllers = new WeakMap<HTMLElement, ProjectSelectionController>()
 
 export interface ProjectSelectionController {
   /** Start a new body render: forget previous rows/groups and mount the bulk bar host. */
@@ -36,36 +37,8 @@ export interface ProjectSelectionController {
   destroy(): void
 }
 
-interface RenderedItem {
-  lowerName: string
-  originalName: string
-  itemEl: HTMLElement
-  checkboxEl: HTMLInputElement
-}
-
-interface RenderedGroup {
-  lowerNames: string[]
-  checkboxEl: HTMLInputElement
-}
-
-function asHostElement(target: EventTarget | null): Element | null {
-  if (!target || typeof target !== 'object') return null
-  const node = target as Node
-  if (node.nodeType === 1 && typeof (node as Element).closest === 'function') {
-    return node as Element
-  }
-  const parent = (node as { parentElement?: Element | null }).parentElement
-  if (parent && parent.nodeType === 1 && typeof parent.closest === 'function') {
-    return parent
-  }
-  return null
-}
-
 export function clearProjectSelectionResources(hubContainer: HTMLElement): void {
-  const ctrl = selectionControllers.get(hubContainer)
-  if (!ctrl) return
-  selectionControllers.delete(hubContainer)
-  ctrl.destroy()
+  destroySelectionController(hubContainer)
 }
 
 export function createProjectSelectionController(opts: {
@@ -79,31 +52,31 @@ export function createProjectSelectionController(opts: {
 }): ProjectSelectionController {
   const { ctx, rootEl, selected, anchor } = opts
   const { doc, store, mutations } = ctx
-  const win = (doc.defaultView || window) as Window
   clearProjectSelectionResources(opts.hubContainer)
 
-  let items: RenderedItem[] = []
-  let groups: RenderedGroup[] = []
+  /** Rendered projects' original names by lower name (reset each render). */
+  let originalNames = new Map<string, string>()
   let bulkBarHost: HTMLElement | null = null
-  const cleanups: Array<() => void> = []
+
+  const selection = new SelectionController({
+    doc,
+    rootEl,
+    selected,
+    anchor,
+    selectedClass: SELECTED_CLASS,
+    itemSelector: PROJECT_ITEM_SELECTOR,
+    rowClickSelect: true,
+    rowClickIgnoreSelector: '.latm-row-select',
+    dismissOnOutsideClick: true,
+    // Cards in the grid layout wrap, so sweep-select hit-tests each item's full rect.
+    sweepHitTest: 'rects',
+    onChange: () => syncBulkBar(),
+  })
 
   const getSelectedNames = (): string[] =>
-    items.filter((it) => selected.has(it.lowerName)).map((it) => it.originalName)
+    selection.getSelectedKeys().map((lower) => originalNames.get(lower) ?? lower)
 
-  const clearSelection = () => {
-    selected.clear()
-    anchor.current = null
-    syncDom()
-  }
-
-  const selectRange = (fromLower: string, toLower: string) => {
-    const fromIdx = items.findIndex((it) => it.lowerName === fromLower)
-    const toIdx = items.findIndex((it) => it.lowerName === toLower)
-    if (fromIdx === -1 || toIdx === -1) return
-    for (let i = Math.min(fromIdx, toIdx); i <= Math.max(fromIdx, toIdx); i++) {
-      selected.add(items[i].lowerName)
-    }
-  }
+  const clearSelection = () => selection.clear()
 
   const syncBulkBar = () => {
     if (!bulkBarHost) return
@@ -293,247 +266,53 @@ export function createProjectSelectionController(opts: {
     bulkBarHost.appendChild(bar)
   }
 
-  const syncDom = () => {
-    const hasSelection = selected.size > 0
-    rootEl.classList.toggle('latm-has-selection', hasSelection)
-    rootEl.classList.toggle('latm-selection-row-click', hasSelection)
-    for (const it of items) {
-      const isSel = selected.has(it.lowerName)
-      it.checkboxEl.checked = isSel
-      it.itemEl.classList.toggle(SELECTED_CLASS, isSel)
-    }
-    for (const grp of groups) {
-      const total = grp.lowerNames.length
-      const selCount = grp.lowerNames.filter((lower) => selected.has(lower)).length
-      grp.checkboxEl.disabled = total === 0
-      grp.checkboxEl.checked = total > 0 && selCount === total
-      grp.checkboxEl.indeterminate = selCount > 0 && selCount < total
-    }
-    syncBulkBar()
-  }
-
-  // Escape clears the selection (even while a bulk-action popover is open).
-  const keyTargets: Array<Window | Document> = [win]
-  if (typeof window !== 'undefined' && window !== win) keyTargets.push(window)
-  if (!doc.defaultView) keyTargets.push(doc)
-  const onEscape = (e: KeyboardEvent) => {
-    if (selected.size === 0) return
-    if (e.key !== 'Escape' && e.key !== 'Esc' && e.code !== 'Escape') return
-    const hasOpenOverlay = Boolean(doc.querySelector(OVERLAY_CONTEXT_SELECTOR))
-    const activeEl = asHostElement(doc.activeElement)
-    const inTextInput = Boolean(
-      activeEl && activeEl.matches('input:not([type="checkbox"]), textarea, select')
-    )
-    if (!hasOpenOverlay && !inTextInput) {
-      e.preventDefault()
-      e.stopPropagation()
-    }
-    clearSelection()
-  }
-  for (const target of keyTargets) {
-    target.addEventListener('keydown', onEscape as EventListener, true)
-  }
-  cleanups.push(() => {
-    for (const target of keyTargets) {
-      target.removeEventListener('keydown', onEscape as EventListener, true)
-    }
-  })
-
-  // Clicking outside the project rows/cards (and outside bulk-action dialogs) dismisses selection.
-  const pointerTarget: Window | Document = doc.defaultView || doc
-  const onOutsidePointerDown = (e: Event) => {
-    if (selected.size === 0) return
-    const targetEl = asHostElement(e.target)
-    const inItems = Boolean(
-      targetEl &&
-      rootEl.contains(targetEl) &&
-      targetEl.closest(`${PROJECT_ITEM_SELECTOR}, .latm-group-select`)
-    )
-    const inContextDialog = Boolean(targetEl?.closest(SELECTION_CONTEXT_SELECTOR))
-    if (inItems || inContextDialog) return
-    clearSelection()
-  }
-  pointerTarget.addEventListener('pointerdown', onOutsidePointerDown, true)
-  pointerTarget.addEventListener('mousedown', onOutsidePointerDown, true)
-  cleanups.push(() => {
-    pointerTarget.removeEventListener('pointerdown', onOutsidePointerDown, true)
-    pointerTarget.removeEventListener('mousedown', onOutsidePointerDown, true)
-  })
-
-  let activeDragCleanup: (() => void) | null = null
-  cleanups.push(() => activeDragCleanup?.())
-
   const controller: ProjectSelectionController = {
     beginRender(host) {
-      activeDragCleanup?.()
-      items = []
-      groups = []
+      selection.beginRender()
+      originalNames = new Map()
       bulkBarHost = host
     },
 
     registerItem(proj, itemEl) {
-      const lowerName = proj.lowerName
       const chk = doc.createElement('input')
       chk.type = 'checkbox'
       chk.className = 'latm-row-select forbid-edit'
       chk.setAttribute('data-latm-project-select', proj.ticketId)
       chk.title = `Select ${proj.ticketId}`
       chk.setAttribute('aria-label', `Select ${proj.ticketId} ${proj.title}`)
-      items.push({ lowerName, originalName: proj.originalName, itemEl, checkboxEl: chk })
-
+      originalNames.set(proj.lowerName, proj.originalName)
       // While a selection is active, clicking anywhere on a row/card adds it to the selection
       // instead of triggering the clicked control (status, priority, title edit, open, ...).
-      itemEl.addEventListener(
-        'click',
-        (e) => {
-          if (selected.size === 0) return
-          if (asHostElement(e.target)?.closest('.latm-row-select')) return
-          e.preventDefault()
-          e.stopPropagation()
-          if (e.shiftKey && anchor.current) {
-            selectRange(anchor.current, lowerName)
-          } else {
-            selected.add(lowerName)
-            anchor.current = lowerName
-          }
-          syncDom()
-        },
-        true
-      )
-
-      let skipClick = false
-      chk.addEventListener('mousedown', (downEv) => {
-        if (downEv.button !== 0) return
-        downEv.preventDefault()
-        downEv.stopPropagation()
-        skipClick = true
-        if (downEv.shiftKey && anchor.current) {
-          selectRange(anchor.current, lowerName)
-          syncDom()
-          return
-        }
-        const startIdx = items.findIndex((it) => it.lowerName === lowerName)
-        const willSelect = !selected.has(lowerName)
-        const baseSelected = new Set(selected)
-        if (willSelect) selected.add(lowerName)
-        else selected.delete(lowerName)
-        anchor.current = lowerName
-        syncDom()
-
-        // Drag across checkboxes to extend (or clear) the selection. Cards in the grid layout
-        // wrap, so hit-test against each item's full rect rather than only its bottom edge.
-        const onMove = (moveEv: MouseEvent) => {
-          if (startIdx === -1) return
-          const hoverIdx = items.findIndex((it) => {
-            const r = it.itemEl.getBoundingClientRect()
-            return (
-              moveEv.clientY >= r.top &&
-              moveEv.clientY <= r.bottom &&
-              moveEv.clientX >= r.left &&
-              moveEv.clientX <= r.right
-            )
-          })
-          if (hoverIdx === -1) return
-          selected.clear()
-          for (const key of baseSelected) selected.add(key)
-          for (let i = Math.min(startIdx, hoverIdx); i <= Math.max(startIdx, hoverIdx); i++) {
-            if (willSelect) selected.add(items[i].lowerName)
-            else selected.delete(items[i].lowerName)
-          }
-          syncDom()
-        }
-        const cleanupDrag = () => {
-          win.removeEventListener('mousemove', onMove, true)
-          win.removeEventListener('mouseup', cleanupDrag, true)
-          if (activeDragCleanup === cleanupDrag) activeDragCleanup = null
-        }
-        activeDragCleanup?.()
-        activeDragCleanup = cleanupDrag
-        win.addEventListener('mousemove', onMove, true)
-        win.addEventListener('mouseup', cleanupDrag, true)
-      })
-      chk.addEventListener('click', (e) => {
-        e.stopPropagation()
-        if (skipClick) {
-          skipClick = false
-          e.preventDefault()
-          return
-        }
-        if (e.shiftKey && anchor.current) {
-          selectRange(anchor.current, lowerName)
-        } else {
-          if (selected.has(lowerName)) selected.delete(lowerName)
-          else selected.add(lowerName)
-          anchor.current = lowerName
-        }
-        syncDom()
-      })
+      selection.registerItem(proj.lowerName, itemEl, chk)
       return chk
     },
 
     registerGroup(groupKey, groupLabel, projects) {
-      const lowerNames = projects.map((p) => p.lowerName)
       const chk = doc.createElement('input')
       chk.type = 'checkbox'
       chk.className = 'latm-row-select latm-group-select forbid-edit'
       chk.setAttribute('data-latm-project-group-select', groupKey)
       chk.title = `Select all projects in ${groupLabel}`
       chk.setAttribute('aria-label', `Select all projects in ${groupLabel}`)
-      groups.push({ lowerNames, checkboxEl: chk })
-
-      let skipClick = false
-      const toggle = () => {
-        if (lowerNames.length === 0) return
-        if (lowerNames.every((lower) => selected.has(lower))) {
-          for (const lower of lowerNames) selected.delete(lower)
-        } else {
-          for (const lower of lowerNames) selected.add(lower)
-          anchor.current = lowerNames[0]
-        }
-        syncDom()
-      }
-      chk.addEventListener('mousedown', (e) => {
-        if (e.button !== 0) return
-        e.preventDefault()
-        e.stopPropagation()
-        skipClick = true
-        toggle()
-      })
-      chk.addEventListener('click', (e) => {
-        e.stopPropagation()
-        if (skipClick) {
-          skipClick = false
-          e.preventDefault()
-          return
-        }
-        toggle()
-      })
+      selection.registerGroup(
+        projects.map((p) => p.lowerName),
+        chk
+      )
       return chk
     },
 
     endRender() {
       // Collapsed groups don't render their rows, so their selections are dropped (as on Tasks).
-      const renderedLowers = new Set(items.map((it) => it.lowerName))
-      for (const lower of Array.from(selected)) {
-        if (!renderedLowers.has(lower)) selected.delete(lower)
-      }
-      if (anchor.current && !renderedLowers.has(anchor.current)) anchor.current = null
-      syncDom()
+      selection.endRender()
     },
 
     clear: clearSelection,
 
     destroy() {
-      for (const fn of cleanups.splice(0)) {
-        try {
-          fn()
-        } catch {
-          // Ignore cleanup error
-        }
-      }
+      selection.destroy()
     },
   }
 
-  selectionControllers.set(opts.hubContainer, controller)
+  bindSelectionController(opts.hubContainer, selection)
   return controller
 }

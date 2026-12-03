@@ -23,35 +23,20 @@ import type { LiveTicketConflict, TicketReconciler } from '../data/reconcile'
 import { isGraphChangedError } from '../data/graphChanged'
 import { reportFailure, showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
-import { closeActiveDatePicker, hasActiveDatePicker, openDatePicker } from './datePicker'
+import { openDatePicker } from './datePicker'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { PageAutocompleteController } from './pageAutocomplete'
 import {
-  closeActivePageAutocomplete,
-  hasActivePageAutocomplete,
-  PageAutocompleteController,
-} from './pageAutocomplete'
-import {
-  closeActivePicker,
   createProjectInline,
-  hasActivePicker,
   openLabelsPicker,
   openPriorityPicker,
   openProjectPicker,
 } from './pickers'
+import { closeAllPopovers, hasAnyActivePopover } from './popoverManager'
 import { stopEvents, toAnchorRect } from './popoverPosition'
-import { closeActiveStatusPopover, hasActiveStatusPopover, openStatusPopover } from './statusPopover'
+import { openStatusPopover } from './statusPopover'
 
 const modalStack: Array<() => void> = []
-
-function hasAnyActivePopover(): boolean {
-  return hasActiveStatusPopover() || hasActivePicker() || hasActiveDatePicker()
-}
-
-function closeAllActivePopovers(): void {
-  closeActiveStatusPopover()
-  closeActivePicker()
-  closeActiveDatePicker()
-}
 
 export function closeActiveModal(): void {
   while (modalStack.length > 0) {
@@ -107,7 +92,7 @@ function createModalShell(
   const isTopModal = () => modalStack[modalStack.length - 1] === close
   const onDocMouseDownCapture = (e: MouseEvent) => {
     if (!isTopModal()) return
-    if (e.target === backdrop && (hasActivePageAutocomplete() || hasAnyActivePopover())) {
+    if (e.target === backdrop && hasAnyActivePopover()) {
       suppressNextBackdropClick = true
     } else {
       suppressNextBackdropClick = false
@@ -118,12 +103,10 @@ function createModalShell(
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
-      if (hasActivePageAutocomplete()) {
-        closeActivePageAutocomplete()
-        return
-      }
+      // Any open popover (picker, date/status/icon picker, `[[Page]]` autocomplete, ...)
+      // takes the Escape first; the modal closes on the next one.
       if (hasAnyActivePopover()) {
-        closeAllActivePopovers()
+        closeAllPopovers()
         return
       }
       close()
@@ -132,7 +115,7 @@ function createModalShell(
   const close = () => {
     if (closed) return
     closed = true
-    closeAllActivePopovers()
+    closeAllPopovers()
     for (const cb of closeCallbacks) {
       try {
         cb()
@@ -307,7 +290,7 @@ export function openCreateTaskModal(
   statusBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    closeAllActivePopovers()
+    closeAllPopovers()
     openStatusPopover(doc, toAnchorRect(statusBtn), {
       entityType: 'task',
       statuses: store.settings.taskStatuses,
@@ -342,7 +325,7 @@ export function openCreateTaskModal(
   priorityBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    closeAllActivePopovers()
+    closeAllPopovers()
     openPriorityPicker(doc, toAnchorRect(priorityBtn), selectedPriority, (nextPrio) => {
       selectedPriority = nextPrio
       renderPriorityBtn()
@@ -371,7 +354,7 @@ export function openCreateTaskModal(
   projectBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    closeAllActivePopovers()
+    closeAllPopovers()
     openProjectPicker(doc, toAnchorRect(projectBtn), {
       projects: store.getAllProjects(),
       currentProject: selectedProject,
@@ -413,7 +396,7 @@ export function openCreateTaskModal(
   scheduledBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    closeAllActivePopovers()
+    closeAllPopovers()
     openDatePicker(doc, toAnchorRect(scheduledBtn), {
       currentRaw: selectedScheduled,
       dateFormat: store.dateFormat,
@@ -448,7 +431,7 @@ export function openCreateTaskModal(
   dueBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    closeAllActivePopovers()
+    closeAllPopovers()
     openDatePicker(doc, toAnchorRect(dueBtn), {
       currentRaw: selectedDue,
       dateFormat: store.dateFormat,
@@ -470,7 +453,7 @@ export function openCreateTaskModal(
   labelsField.className = 'latm-modal-labels-field forbid-edit'
   labelsField.dataset.latmField = 'labels'
   const openLabelsFrom = (anchorEl: HTMLElement) => {
-    closeAllActivePopovers()
+    closeAllPopovers()
     openLabelsPicker(doc, toAnchorRect(anchorEl), {
       selectedLabels: [...selectedLabels],
       availableLabels: Array.from(store.allLabels ?? []),

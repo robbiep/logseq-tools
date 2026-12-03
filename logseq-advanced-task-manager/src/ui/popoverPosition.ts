@@ -54,3 +54,24 @@ export function positionAnchoredElement(
   el.style.left = `${Math.max(8, left)}px`
   el.style.top = `${Math.max(8, top)}px`
 }
+
+/** Scrolling body of the Hub Filter / Display popovers and the project-page Sort popover. */
+export const POPOVER_SCROLL_BODY_SELECTOR = '.latm-hub-pop-body'
+
+/**
+ * Keeps a popover's scroll offset across a full content rebuild. Popovers that re-render on every
+ * option toggle (`pop.textContent = ''` + new body) replace their scrolling body, which would jump
+ * back to the top. Call before clearing `pop`; call the returned function once the new body is
+ * appended to `pop`.
+ */
+export function keepPopoverScroll(
+  pop: HTMLElement,
+  selector: string = POPOVER_SCROLL_BODY_SELECTOR
+): () => void {
+  const previous = (pop.querySelector(selector) as HTMLElement | null)?.scrollTop ?? 0
+  return () => {
+    if (previous <= 0) return
+    const next = pop.querySelector(selector) as HTMLElement | null
+    if (next) next.scrollTop = previous
+  }
+}

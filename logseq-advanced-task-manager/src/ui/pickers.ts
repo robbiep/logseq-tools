@@ -4,18 +4,14 @@ import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition } from '../model
 import type { UiContext } from './context'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
-
-let activePickerClose: (() => void) | null = null
+import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export function hasActivePicker(): boolean {
-  return activePickerClose !== null
+  return isPopoverOpen(POPOVER_KEYS.picker)
 }
 
 export function closeActivePicker(): void {
-  if (activePickerClose) {
-    activePickerClose()
-    activePickerClose = null
-  }
+  closePopover(POPOVER_KEYS.picker)
 }
 
 function createBasePopover(
@@ -36,12 +32,13 @@ function createBasePopover(
   let closed = false
   let cleanupListeners: (() => void) | null = null
 
+  let unregisterPopover = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
     cleanupListeners?.()
     pop.remove()
-    if (activePickerClose === close) activePickerClose = null
+    unregisterPopover()
   }
 
   const attachGlobalListeners = (onEscape?: () => void) => {
@@ -75,7 +72,7 @@ function createBasePopover(
   doc.body.appendChild(pop)
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
-  activePickerClose = close
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.picker, close)
 
   return { pop, close, attachGlobalListeners }
 }

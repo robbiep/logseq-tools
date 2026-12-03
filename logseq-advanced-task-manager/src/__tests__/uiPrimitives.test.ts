@@ -1,0 +1,419 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { asHostElement, isHostElement } from '../ui/dom'
+import { closeActiveIconPicker, openIconPicker } from '../ui/iconPicker'
+import { closeActiveModal, openConfirmDeleteModal } from '../ui/modals'
+import {
+  closeAllPopovers,
+  closePopover,
+  hasAnyActivePopover,
+  isPopoverOpen,
+  POPOVER_KEYS,
+  registerActivePopover,
+} from '../ui/popoverManager'
+import {
+  bindSelectionController,
+  destroySelectionController,
+  SelectionController,
+  type SelectionControllerOptions,
+} from '../ui/selectionController'
+import { createMockUiContext } from './helpers/factories'
+
+const ANCHOR = { top: 10, left: 10, bottom: 30, right: 60, width: 50, height: 20 }
+
+afterEach(() => {
+  closeAllPopovers()
+  closeActiveModal()
+  document.body.innerHTML = ''
+})
+
+describe('dom.ts cross-realm helpers', () => {
+  it('accepts element-like objects from another realm by nodeType + duck typing', () => {
+    const foreign = { nodeType: 1, closest: () => null, matches: () => false }
+    expect(foreign instanceof Element).toBe(false)
+    expect(isHostElement(foreign)).toBe(true)
+    expect(asHostElement(foreign as unknown as Node)).toBe(foreign)
+    expect(isHostElement(document.createElement('div'))).toBe(true)
+  })
+
+  it('rejects non-elements and element-like objects missing closest/matches', () => {
+    expect(isHostElement(null)).toBe(false)
+    expect(isHostElement(undefined)).toBe(false)
+    expect(isHostElement('div')).toBe(false)
+    expect(isHostElement({ nodeType: 1, closest: () => null })).toBe(false)
+    expect(isHostElement({ nodeType: 1, matches: () => false })).toBe(false)
+    expect(isHostElement({ nodeType: 3, closest: () => null, matches: () => false })).toBe(false)
+    expect(asHostElement(null)).toBeNull()
+    expect(asHostElement(undefined)).toBeNull()
+  })
+
+  it('falls back to parentElement for text nodes', () => {
+    const span = document.createElement('span')
+    span.textContent = 'hello'
+    expect(asHostElement(span.firstChild)).toBe(span)
+
+    const foreignParent = { nodeType: 1, closest: () => null, matches: () => false }
+    const foreignText = { nodeType: 3, parentElement: foreignParent }
+    expect(asHostElement(foreignText as unknown as Node)).toBe(foreignParent)
+    expect(asHostElement({ nodeType: 3, parentElement: null } as unknown as Node)).toBeNull()
+    expect(asHostElement(document.createTextNode('detached'))).toBeNull()
+  })
+})
+
+describe('popoverManager', () => {
+  it('replacing a keyed popover closes the previous one; the stale disposer is a no-op', () => {
+    const closeA = vi.fn()
+    const closeB = vi.fn()
+    const disposeA = registerActivePopover('k', closeA)
+    expect(isPopoverOpen('k')).toBe(true)
+
+    registerActivePopover('k', closeB)
+    expect(closeA).toHaveBeenCalledTimes(1)
+    expect(closeB).not.toHaveBeenCalled()
+
+    disposeA()
+    expect(isPopoverOpen('k')).toBe(true)
+
+    closePopover('k')
+    expect(closeB).toHaveBeenCalledTimes(1)
+    expect(isPopoverOpen('k')).toBe(false)
+    closePopover('k')
+    expect(closeB).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-registering the same close callback does not close it', () => {
+    const close = vi.fn()
+    registerActivePopover('k', close)
+    registerActivePopover('k', close)
+    expect(close).not.toHaveBeenCalled()
+    expect(isPopoverOpen('k')).toBe(true)
+  })
+
+  it('hasAnyActivePopover honors excludeKeys', () => {
+    expect(hasAnyActivePopover()).toBe(false)
+    registerActivePopover(POPOVER_KEYS.hub, vi.fn())
+    expect(hasAnyActivePopover()).toBe(true)
+    expect(hasAnyActivePopover({ excludeKeys: [POPOVER_KEYS.hub] })).toBe(false)
+    registerActivePopover(POPOVER_KEYS.icon, vi.fn())
+    expect(hasAnyActivePopover({ excludeKeys: [POPOVER_KEYS.hub] })).toBe(true)
+  })
+
+  it('closeAllPopovers is idempotent, honors excludeKeys, and survives re-entrant callbacks', () => {
+    const order: string[] = []
+    const disposers: Record<string, () => void> = {}
+    const closeA = vi.fn(() => {
+      order.push('a')
+      disposers.a()
+      // Re-entrant: closes another key and calls closeAll again from inside a close.
+      closePopover('b')
+      closeAllPopovers()
+    })
+    const closeB = vi.fn(() => {
+      order.push('b')
+      disposers.b()
+    })
+    const closeKept = vi.fn()
+    disposers.a = registerActivePopover('a', closeA)
+    disposers.b = registerActivePopover('b', closeB)
+    registerActivePopover('kept', closeKept)
+
+    closeAllPopovers({ excludeKeys: ['kept'] })
+    expect(closeA).toHaveBeenCalledTimes(1)
+    expect(closeB).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['a', 'b'])
+    // The nested unfiltered closeAll closed `kept` as well.
+    expect(closeKept).toHaveBeenCalledTimes(1)
+    expect(hasAnyActivePopover()).toBe(false)
+
+    closeAllPopovers()
+    expect(closeA).toHaveBeenCalledTimes(1)
+    expect(closeB).toHaveBeenCalledTimes(1)
+  })
+
+  it('closeAllPopovers closes popovers opened by a close callback and keeps going after a throw', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const reopened = vi.fn()
+    registerActivePopover('throws', () => {
+      throw new Error('boom')
+    })
+    registerActivePopover('reopens', () => {
+      registerActivePopover('late', reopened)
+    })
+    closeAllPopovers()
+    expect(reopened).toHaveBeenCalledTimes(1)
+    expect(hasAnyActivePopover()).toBe(false)
+    expect(consoleError).toHaveBeenCalledTimes(1)
+    consoleError.mockRestore()
+  })
+
+  it('real popover modules register under their key and close through the registry', () => {
+    openIconPicker(document, ANCHOR, { currentIcon: 'circle', currentColor: '#3b82f6', onChange: vi.fn() })
+    expect(document.querySelector('[data-latm-mount="icon-picker"]')).toBeTruthy()
+    expect(isPopoverOpen(POPOVER_KEYS.icon)).toBe(true)
+
+    closeAllPopovers()
+    expect(document.querySelector('[data-latm-mount="icon-picker"]')).toBeNull()
+    expect(isPopoverOpen(POPOVER_KEYS.icon)).toBe(false)
+
+    openIconPicker(document, ANCHOR, { currentIcon: 'circle', currentColor: '#3b82f6', onChange: vi.fn() })
+    closeActiveIconPicker()
+    expect(isPopoverOpen(POPOVER_KEYS.icon)).toBe(false)
+  })
+
+  it('modal Escape closes any registered popover (e.g. the icon picker) before the modal', () => {
+    const ctx = createMockUiContext()
+    openConfirmDeleteModal(ctx, {
+      title: 'Delete?',
+      message: 'Sure?',
+      confirmLabel: 'Delete',
+      onConfirm: async () => {},
+    })
+    expect(document.querySelector('[data-latm-mount="modal"]')).toBeTruthy()
+    const closeForeign = vi.fn()
+    registerActivePopover(POPOVER_KEYS.icon, closeForeign)
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(closeForeign).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[data-latm-mount="modal"]')).toBeTruthy()
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(document.querySelector('[data-latm-mount="modal"]')).toBeNull()
+  })
+})
+
+describe('SelectionController', () => {
+  let root: HTMLElement
+  let rows: Array<{ key: string; rowEl: HTMLElement; chk: HTMLInputElement }>
+  let groupChk: HTMLInputElement
+  let selected: Set<string>
+  let anchor: { current: string | null }
+  let onChange: ReturnType<typeof vi.fn<() => void>>
+  let ctrl: SelectionController
+
+  const keys = ['a', 'b', 'c', 'd', 'e']
+
+  const create = (overrides: Partial<SelectionControllerOptions> = {}) => {
+    ctrl = new SelectionController({
+      doc: document,
+      rootEl: root,
+      selected,
+      anchor,
+      selectedClass: 'is-selected',
+      itemSelector: '.row',
+      rowClickSelect: true,
+      rowClickIgnoreSelector: '.latm-row-select',
+      dismissOnOutsideClick: true,
+      sweepHitTest: 'rows',
+      onChange,
+      ...overrides,
+    })
+    ctrl.beginRender()
+    for (const r of rows) ctrl.registerItem(r.key, r.rowEl, r.chk)
+    ctrl.registerGroup(keys, groupChk)
+    ctrl.endRender()
+    return ctrl
+  }
+
+  const shiftClick = (el: HTMLElement) =>
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+  const escape = () => {
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    window.dispatchEvent(ev)
+    return ev
+  }
+
+  beforeEach(() => {
+    root = document.createElement('div')
+    groupChk = document.createElement('input')
+    groupChk.type = 'checkbox'
+    groupChk.className = 'latm-row-select latm-group-select'
+    root.appendChild(groupChk)
+    rows = keys.map((key, i) => {
+      const rowEl = document.createElement('div')
+      rowEl.className = 'row'
+      rowEl.getBoundingClientRect = () =>
+        ({ top: i * 20, bottom: i * 20 + 20, left: 0, right: 200, width: 200, height: 20 }) as DOMRect
+      const chk = document.createElement('input')
+      chk.type = 'checkbox'
+      chk.className = 'latm-row-select'
+      const btn = document.createElement('button')
+      btn.className = 'row-action'
+      rowEl.append(chk, btn)
+      root.appendChild(rowEl)
+      return { key, rowEl, chk }
+    })
+    document.body.appendChild(root)
+    selected = new Set()
+    anchor = { current: null }
+    onChange = vi.fn<() => void>()
+  })
+
+  afterEach(() => {
+    ctrl.destroy()
+  })
+
+  it('toggles single items and syncs checkbox, item class, root class and onChange', () => {
+    create()
+    onChange.mockClear()
+    rows[1].chk.click()
+    expect([...selected]).toEqual(['b'])
+    expect(anchor.current).toBe('b')
+    expect(rows[1].chk.checked).toBe(true)
+    expect(rows[1].rowEl.classList.contains('is-selected')).toBe(true)
+    expect(root.classList.contains('latm-has-selection')).toBe(true)
+    expect(root.classList.contains('latm-selection-row-click')).toBe(true)
+    expect(onChange).toHaveBeenCalled()
+
+    rows[1].chk.click()
+    expect(selected.size).toBe(0)
+    expect(root.classList.contains('latm-has-selection')).toBe(false)
+  })
+
+  it('Shift+Click selects the contiguous range from the anchor in rendered order', () => {
+    create()
+    rows[3].chk.click()
+    shiftClick(rows[1].chk)
+    expect(ctrl.getSelectedKeys()).toEqual(['b', 'c', 'd'])
+    expect(anchor.current).toBe('d')
+  })
+
+  it('group checkbox selects all with an indeterminate state in between, then clears', () => {
+    create()
+    rows[0].chk.click()
+    expect(groupChk.indeterminate).toBe(true)
+    groupChk.click()
+    expect(selected.size).toBe(keys.length)
+    expect(groupChk.checked).toBe(true)
+    expect(groupChk.indeterminate).toBe(false)
+    expect(anchor.current).toBe('a')
+    groupChk.click()
+    expect(selected.size).toBe(0)
+    expect(groupChk.checked).toBe(false)
+  })
+
+  it('clear() and endRender() pruning drop selections and the anchor', () => {
+    create()
+    groupChk.click()
+    ctrl.beginRender()
+    for (const r of rows.slice(0, 2)) ctrl.registerItem(r.key, r.rowEl, r.chk)
+    ctrl.endRender()
+    expect([...selected]).toEqual(['a', 'b'])
+    ctrl.clear()
+    expect(selected.size).toBe(0)
+    expect(anchor.current).toBeNull()
+  })
+
+  it('selects rows clicked while selecting, except on ignored targets', () => {
+    create()
+    const action = vi.fn()
+    rows[3].rowEl.querySelector('.row-action')!.addEventListener('click', action)
+    ;(rows[3].rowEl.querySelector('.row-action') as HTMLButtonElement).click()
+    expect(action).toHaveBeenCalledTimes(1)
+    expect(selected.size).toBe(0)
+
+    rows[0].chk.click()
+    ;(rows[3].rowEl.querySelector('.row-action') as HTMLButtonElement).click()
+    expect(action).toHaveBeenCalledTimes(1)
+    expect([...selected].sort()).toEqual(['a', 'd'])
+    expect(ctrl.selectForRowClick('e', true)).toBe(true)
+    expect(ctrl.getSelectedKeys()).toEqual(['a', 'd', 'e'])
+  })
+
+  it('sweeps the selection across rows on checkbox mousedown + mousemove', () => {
+    create()
+    rows[1].chk.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    expect([...selected]).toEqual(['b'])
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 65 }))
+    expect(ctrl.getSelectedKeys()).toEqual(['b', 'c', 'd'])
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 95 }))
+    expect(ctrl.getSelectedKeys()).toEqual(['b', 'c', 'd'])
+    // The click that follows the mousedown is swallowed rather than toggling again.
+    rows[1].chk.click()
+    expect(ctrl.getSelectedKeys()).toEqual(['b', 'c', 'd'])
+  })
+
+  it('Escape clears and consumes the event when nothing else is open', () => {
+    create()
+    rows[0].chk.click()
+    const ev = escape()
+    expect(selected.size).toBe(0)
+    expect(ev.defaultPrevented).toBe(true)
+  })
+
+  it('Escape still clears but is not consumed while a popover is open', () => {
+    create()
+    rows[0].chk.click()
+    const closeForeign = vi.fn()
+    registerActivePopover(POPOVER_KEYS.date, closeForeign)
+    const ev = escape()
+    expect(selected.size).toBe(0)
+    expect(ev.defaultPrevented).toBe(false)
+    // The popover's own Escape handler is left to close it.
+    expect(closeForeign).not.toHaveBeenCalled()
+  })
+
+  it('Escape still clears but is not consumed while shouldYieldEscape returns true', () => {
+    let dragging = true
+    create({ shouldYieldEscape: () => dragging })
+    rows[0].chk.click()
+    expect(escape().defaultPrevented).toBe(false)
+    expect(selected.size).toBe(0)
+    dragging = false
+    rows[0].chk.click()
+    expect(escape().defaultPrevented).toBe(true)
+  })
+
+  it('dismisses on outside pointer down but not inside items, the bulk bar, or overlays', () => {
+    create()
+    rows[0].chk.click()
+    rows[2].rowEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(selected.size).toBe(1)
+
+    const bulkBar = document.createElement('div')
+    bulkBar.setAttribute('data-latm-bulk-bar', 'true')
+    const popover = document.createElement('div')
+    popover.className = 'latm-popover'
+    document.body.append(bulkBar, popover)
+    bulkBar.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    popover.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(selected.size).toBe(1)
+
+    root.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(selected.size).toBe(0)
+  })
+
+  it('does not dismiss on outside clicks when dismissOnOutsideClick is off', () => {
+    create({ dismissOnOutsideClick: false, rowClickSelect: false })
+    rows[0].chk.click()
+    expect(root.classList.contains('latm-selection-row-click')).toBe(false)
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(selected.size).toBe(1)
+  })
+
+  it('destroy() removes Escape, outside-click and sweep listeners', () => {
+    create()
+    rows[0].chk.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    ctrl.destroy()
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 95 }))
+    expect([...selected]).toEqual(['a'])
+    escape()
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect([...selected]).toEqual(['a'])
+    ctrl.destroy()
+  })
+
+  it('bindSelectionController destroys the previously bound controller; destroy is owner-keyed', () => {
+    const owner = {}
+    const first = create()
+    const firstDestroy = vi.spyOn(first, 'destroy')
+    bindSelectionController(owner, first)
+    const second = create()
+    bindSelectionController(owner, second)
+    expect(firstDestroy).toHaveBeenCalledTimes(1)
+
+    const secondDestroy = vi.spyOn(second, 'destroy')
+    destroySelectionController(owner)
+    destroySelectionController(owner)
+    expect(secondDestroy).toHaveBeenCalledTimes(1)
+  })
+})

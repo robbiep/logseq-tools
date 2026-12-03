@@ -5,6 +5,7 @@ import {
   type PageSearchResult,
 } from '../model/pageIndex'
 import { positionAnchoredElement, toAnchorRect } from './popoverPosition'
+import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface PageAutocompleteOptions {
   doc: Document
@@ -16,16 +17,13 @@ export interface PageAutocompleteOptions {
 
 const IGNORED_KEYUP_KEYS = new Set(['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab'])
 
-let activeController: PageAutocompleteController | null = null
-
+/** True while any controller's dropdown is shown (it is registered only while rendered). */
 export function hasActivePageAutocomplete(): boolean {
-  return Boolean(activeController?.isOpen())
+  return isPopoverOpen(POPOVER_KEYS.pageAutocomplete)
 }
 
 export function closeActivePageAutocomplete(): void {
-  if (activeController) {
-    activeController.close()
-  }
+  closePopover(POPOVER_KEYS.pageAutocomplete)
 }
 
 export class PageAutocompleteController {
@@ -46,6 +44,9 @@ export class PageAutocompleteController {
   private onClickBound: () => void
   private onKeyUpBound: (e: Event) => void
   private onOutsideMouseDownBound: (e: MouseEvent) => void
+  /** Stable identity registered with the popover registry while the dropdown is shown. */
+  private readonly closeBound = (): void => this.close()
+  private unregisterPopover: (() => void) | null = null
 
   constructor(opts: PageAutocompleteOptions) {
     this.doc = opts.doc
@@ -158,10 +159,8 @@ export class PageAutocompleteController {
   }
 
   private renderDropdown(trigger: PageLinkTrigger): void {
-    if (activeController && activeController !== this) {
-      activeController.close()
-    }
-    activeController = this
+    // One dropdown at a time: registering closes another controller's open dropdown.
+    this.unregisterPopover = registerActivePopover(POPOVER_KEYS.pageAutocomplete, this.closeBound)
 
     if (!this.dropdownEl) {
       this.dropdownEl = this.doc.createElement('div')
@@ -345,9 +344,8 @@ export class PageAutocompleteController {
       this.dropdownEl.remove()
       this.dropdownEl = null
     }
-    if (activeController === this) {
-      activeController = null
-    }
+    this.unregisterPopover?.()
+    this.unregisterPopover = null
   }
 
   public destroy(): void {

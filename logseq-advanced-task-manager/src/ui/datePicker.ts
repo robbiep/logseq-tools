@@ -9,6 +9,7 @@ import {
 } from '../model/dates'
 import { createUiIcon } from './icons'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface DatePickerOptions {
   currentRaw: string | null
@@ -20,17 +21,12 @@ export interface DatePickerOptions {
   onClose?: () => void
 }
 
-let activeDatePickerClose: (() => void) | null = null
-
 export function hasActiveDatePicker(): boolean {
-  return activeDatePickerClose !== null
+  return isPopoverOpen(POPOVER_KEYS.date)
 }
 
 export function closeActiveDatePicker(): void {
-  if (activeDatePickerClose) {
-    activeDatePickerClose()
-    activeDatePickerClose = null
-  }
+  closePopover(POPOVER_KEYS.date)
 }
 
 export function openDatePicker(
@@ -104,13 +100,14 @@ export function openDatePicker(
   pop.append(headerEl, weekdaysEl, gridEl)
 
   let closed = false
+  let unregisterPopover = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onDocKey, true)
     pop.remove()
-    if (activeDatePickerClose === close) activeDatePickerClose = null
+    unregisterPopover()
     opts.onClose?.()
   }
 
@@ -266,7 +263,7 @@ export function openDatePicker(
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 
-  activeDatePickerClose = close
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.date, close)
   setTimeout(() => {
     if (!closed) {
       doc.addEventListener('mousedown', onOutside, true)

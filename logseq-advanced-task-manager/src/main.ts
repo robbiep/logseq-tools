@@ -26,8 +26,6 @@ import { reportFailure, showFailureToast } from './reportFailure'
 import { STYLES } from './styles'
 import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
-import { closeActiveDatePicker } from './ui/datePicker'
-import { closeActiveIconPicker } from './ui/iconPicker'
 import {
   closeActiveModal,
   openConfirmDeleteModal,
@@ -37,13 +35,8 @@ import {
   openPromoteTaskModal,
   openTicketConflictModal,
 } from './ui/modals'
-import { closeActivePageAutocomplete } from './ui/pageAutocomplete'
-import { closeActivePicker } from './ui/pickers'
-import { closeActiveProjectSortPopover } from './ui/projectHeader'
-import { closeActiveRenamePopover } from './ui/renamePopover'
+import { closeAllPopovers } from './ui/popoverManager'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from './ui/settingsDrawer'
-import { closeActiveStatusPopover } from './ui/statusPopover'
-import { closeActiveHubPopover } from './ui/tasksHub'
 
 const SETTINGS_SCHEMA: SettingSchemaDesc[] = [
   {
@@ -559,14 +552,9 @@ async function main(): Promise<void> {
     searchResults.destroy()
     pageViews.destroy()
     sidebar.destroy()
-    closeActiveStatusPopover()
-    closeActiveIconPicker()
-    closeActiveRenamePopover()
-    closeActivePageAutocomplete()
-    closeActiveDatePicker()
-    closeActivePicker()
-    closeActiveHubPopover()
-    closeActiveProjectSortPopover()
+    // Every popover module (status, icon, rename, `[[Page]]` autocomplete, date, pickers, Hub
+    // popovers, project sort) registers with `ui/popoverManager`, so one call closes them all.
+    closeAllPopovers()
     closeActiveModal()
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
