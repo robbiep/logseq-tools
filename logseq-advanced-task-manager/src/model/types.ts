@@ -150,12 +150,12 @@ export interface SavedView {
   id: string
   name: string
   preset: StatusGroupTab
-  viewMode?: TaskViewMode
+  viewMode: TaskViewMode
   filter: FilterState
   showSubtasks: boolean
-  /** Show subtasks in the Closed status group (default false; absent on older views). */
-  showClosedSubtasks?: boolean
-  manualOrder?: string[]
+  /** Show subtasks in the Closed status group (default false). */
+  showClosedSubtasks: boolean
+  manualOrder: string[]
 }
 
 export interface HubTasksViewState {
@@ -163,7 +163,7 @@ export interface HubTasksViewState {
   activeViewId: string | null
   viewMode: TaskViewMode
   showSubtasks: boolean
-  showClosedSubtasks?: boolean
+  showClosedSubtasks: boolean
   filter: FilterState
 }
 
@@ -277,7 +277,6 @@ export interface FilterState {
   showCompleted: boolean
   statuses: string[]
   statusGroups: StatusGroupId[]
-  categories: TaskStatusCategory[]
   priorities: Array<Priority | 'None'>
   labels: string[]
   projects: Array<string | '__unassigned__'>

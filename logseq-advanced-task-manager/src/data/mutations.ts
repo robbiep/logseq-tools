@@ -506,7 +506,6 @@ export class EntityMutations {
       entityType: entity.entityType,
       ticketId: entity.ticketId,
       numericId: entity.numericId,
-      lowerName: entity.lowerName,
     }
     const { changed, patch } = buildDeleteCleanupGraphStatePatch(this.store.getGraphState(), deleted)
     if (changed) {
@@ -1462,77 +1461,6 @@ export class EntityMutations {
       this.store.notify()
     }
 
-    return { updatedCount, failedPages }
-  }
-
-  private statusChangedBackfillRunning = false
-
-  /**
-   * Housekeeping: copy `edited::` (falling back to `created::`) into a missing
-   * `status-changed::` on existing Tasks/Projects. Idempotent; never bumps `edited::`.
-   */
-  public async backfillStatusChangedTimestamps(): Promise<{
-    updatedCount: number
-    failedPages: string[]
-  }> {
-    const failedPages: string[] = []
-    let updatedCount = 0
-    if (this.statusChangedBackfillRunning || !this.store.hasHydratedGraph) {
-      return { updatedCount, failedPages }
-    }
-    this.statusChangedBackfillRunning = true
-    const epoch = this.store.graphEpoch
-    try {
-      const targets: EntityRecord[] = [
-        ...this.store.getAllTasks(),
-        ...this.store.getAllProjects(),
-      ].filter((e) => !e.statusChangedAt && Boolean(e.editedAt || e.createdAt))
-
-      for (const entity of targets) {
-        // Housekeeping: after a graph switch just stop; the next hydration re-runs it.
-        if (this.store.graphEpoch !== epoch) break
-        // Re-read in case the entity changed while earlier pages were being patched.
-        const current = this.store.getEntityByPageName(entity.originalName)
-        if (!current || current.statusChangedAt) continue
-        const stamp = current.editedAt || current.createdAt
-        if (!stamp) continue
-        try {
-          this.suppressEditedTouch(current.originalName)
-          if (current.entityType === 'task') {
-            this.todoSync.suppress(`page:${current.lowerName}`)
-          }
-          const nextBlock1 = await this.patchPageBlock1(
-            current,
-            { 'status-changed': stamp },
-            epoch
-          )
-          this.assertGraph(epoch)
-          this.store.upsertLocalEntity(
-            {
-              ...current,
-              statusChangedAt: stamp,
-              rawBlock1Content: nextBlock1,
-              hasPropertiesBlock: isPropertiesBlock(nextBlock1),
-            },
-            false
-          )
-          updatedCount++
-        } catch (err) {
-          if (isGraphChangedError(err)) break
-          console.error(
-            `[logseq-advanced-task-manager] failed to backfill status-changed on "${current.originalName}":`,
-            err
-          )
-          failedPages.push(current.originalName)
-        }
-      }
-    } finally {
-      this.statusChangedBackfillRunning = false
-    }
-
-    if (updatedCount > 0) {
-      this.store.notify()
-    }
     return { updatedCount, failedPages }
   }
 

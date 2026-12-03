@@ -302,7 +302,7 @@ function nextNumericId(store: TaskManagerStore, entityType: EntityType): number 
  *   NOT add it to the store;
  * - `renameEntity` resolves the renamed page name without touching the store;
  * - `withCreationLock` runs its callback immediately (no serialization);
- * - `applyStatusMigrations` / `backfillStatusChangedTimestamps` resolve zero updates;
+ * - `applyStatusMigrations` resolves zero updates;
  * - every other write resolves `undefined` (`touchEditedTimeIfNeeded` resolves `false`).
  */
 export function createMockMutations(
@@ -379,7 +379,6 @@ export function createMockMutations(
       bulkModifyProjectLabels: noop,
       bulkDeleteProjects: noop,
       applyStatusMigrations: async () => ({ updatedCount: 0, failedPages: [] }),
-      backfillStatusChangedTimestamps: async () => ({ updatedCount: 0, failedPages: [] }),
       touchEditedTimeIfNeeded: async () => false,
     },
     ['suppressEditedTouch', 'isEditedTouchSuppressed', 'normalizeDateInput'],

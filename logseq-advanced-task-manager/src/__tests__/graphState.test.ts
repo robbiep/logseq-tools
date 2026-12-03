@@ -62,7 +62,9 @@ describe('graphState model & hydration', () => {
         id: 'v-1',
         name: 'Sprint --> Focus',
         preset: 'active',
+        viewMode: 'list',
         showSubtasks: true,
+        showClosedSubtasks: false,
         filter: {
           ...createDefaultFilterState(DEFAULT_SETTINGS),
           sortBy: 'priority',
@@ -534,7 +536,7 @@ describe('graphState model & hydration', () => {
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             search: query,
-            projects: ['[[Projects/(P-1) Core]]'],
+            projects: ['P-1'],
           },
           showSubtasks: true,
         },
@@ -573,7 +575,6 @@ describe('graphState model & hydration', () => {
       savedViews: [
         {
           name: '[[Tasks]] --> Review',
-          // Project filters are normalized to immutable ticket IDs (S3.4).
           filter: { search: query, projects: ['P-1'] },
         },
       ],
@@ -1379,7 +1380,6 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
       entityType: 'task',
       ticketId: 't-5',
       numericId: 5,
-      lowerName: 'tasks/(t-5) five',
     })
     expect(changed).toBe(true)
     expect(patch.nextTaskId).toBe(6)
@@ -1394,10 +1394,9 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
     expect(state.savedViews[0].manualOrder).toEqual(['T-4', 'T-5', 'T-6'])
   })
 
-  it('prunes a deleted project from its viewSorts key and project filters (ID and legacy name)', () => {
+  it('prunes a deleted project from its viewSorts key and project filters (by ticket ID)', () => {
     const state = stateWithRefs()
-    // Legacy lowercased page name entry (pre-S3.4) alongside a ticket ID.
-    state.savedViews[0].filter.projects = ['P-2', 'projects/(p-2) alpha', 'P-3']
+    state.savedViews[0].filter.projects = ['P-2', 'P-3']
     state.hubViewState = {
       activePane: 'tasks',
       tasks: {
@@ -1405,6 +1404,7 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
         activeViewId: null,
         viewMode: 'list',
         showSubtasks: true,
+        showClosedSubtasks: false,
         filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), projects: ['p-2', '__unassigned__'] },
       },
       projects: {
@@ -1418,7 +1418,6 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
       entityType: 'project',
       ticketId: 'P-2',
       numericId: 2,
-      lowerName: 'projects/(p-2) alpha',
     })
     expect(changed).toBe(true)
     expect(patch.nextProjectId).toBe(3)
@@ -1437,7 +1436,6 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
       entityType: 'task',
       ticketId: 'T-30',
       numericId: 30,
-      lowerName: 'tasks/(t-30) x',
     })
     expect(res).toEqual({ changed: false, patch: {} })
   })
@@ -1447,7 +1445,6 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
       entityType: 'project',
       ticketId: 'P-3',
       numericId: 3,
-      lowerName: 'projects/(p-3) beta',
     })
     expect(patch).not.toHaveProperty('hubViewState')
     expect(patch.nextProjectId).toBe(4)

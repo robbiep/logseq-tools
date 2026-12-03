@@ -129,7 +129,6 @@ export class PageViewsManager {
         groupBy: 'status',
       },
       manualOrder: [],
-      projectSearch: '',
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: null,
@@ -175,7 +174,6 @@ export class PageViewsManager {
     this.hubState.projectViewMode = normalizeProjectViewMode(persisted.projects.viewMode)
     this.hubState.activeProjectViewId = projActiveView ? projActiveView.id : null
     this.hubState.projectFilter = cloneProjectFilterState(persisted.projects.filter)
-    this.hubState.projectSearch = this.hubState.projectFilter.search
 
     const activeSearch =
       this.hubState.activePane === 'projects'
@@ -230,15 +228,12 @@ export class PageViewsManager {
       viewsScrollLeft: 0,
       projectPreset: this.hubState.projectPreset,
       projectViewMode: 'list',
-      projectFilter: this.hubState.projectFilter
-        ? cloneProjectFilterState(this.hubState.projectFilter)
-        : createDefaultProjectFilterState(),
+      projectFilter: cloneProjectFilterState(this.hubState.projectFilter),
       showCompletedProjects: this.hubState.showCompletedProjects,
       showSubtasks: this.hubState.showSubtasks,
       showClosedSubtasks: this.hubState.showClosedSubtasks === true,
       filter: cloneFilterState(this.hubState.filter),
       manualOrder: [...(this.hubState.manualOrder ?? [])],
-      projectSearch: this.hubState.projectSearch,
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: this.hubState.legacyItems,
@@ -271,13 +266,11 @@ export class PageViewsManager {
         taskChanges.renamedMap,
         taskChanges.deletedLower
       ).updated
-      if (state.projectFilter) {
-        state.projectFilter.statuses = rewriteStatusFilterList(
-          state.projectFilter.statuses,
-          projectChanges.renamedMap,
-          projectChanges.deletedLower
-        ).updated
-      }
+      state.projectFilter.statuses = rewriteStatusFilterList(
+        state.projectFilter.statuses,
+        projectChanges.renamedMap,
+        projectChanges.deletedLower
+      ).updated
     }
   }
 
@@ -293,7 +286,7 @@ export class PageViewsManager {
     const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
     for (const state of [this.hubState, ...sidebarStates]) {
       if (deleted.entityType === 'project') {
-        state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted)
+        state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted.ticketId)
       } else if (state.manualOrder) {
         state.manualOrder = state.manualOrder.filter((id) => id.trim().toUpperCase() !== ticketUpper)
       }

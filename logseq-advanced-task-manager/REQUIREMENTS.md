@@ -130,7 +130,6 @@ status-changed:: Nov 26th, 2026 09:14
 - **Non-destructive updates:** Updating or removing any managed property MUST preserve all other user-authored properties in Block 1 and MUST never overwrite or reorder Block 2+ content.
 - **Missing Block 1 handling:** If a manually created Task/Project page has no blocks, prepend a page-properties block. If its first block is empty or already a properties block, patch it in place. If its first block is regular text (not a page-properties block), prepend a new properties block above it so the user's text moves to Block 2 unchanged.
 - **Removing empty properties:** Setting a field to `None` / clearing it removes that property line cleanly rather than leaving `due:: ` blank.
-- **Timestamp backfill:** After every hydration, `EntityMutations.backfillStatusChangedTimestamps()` idempotently fills a missing `status-changed::` from `edited::` (falling back to `created::`) without bumping `edited::`.
 
 ### 3.4 Relationship & Integrity Rules
 - **Standalone Tasks & Empty Projects:**

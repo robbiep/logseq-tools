@@ -476,7 +476,14 @@ describe('S3.2 never-reused ticket IDs and delete pruning', () => {
     store.updateGraphState({
       hubViewState: {
         activePane: 'tasks',
-        tasks: { preset: 'active', activeViewId: null, viewMode: 'list', showSubtasks: true, filter: taskFilter },
+        tasks: {
+          preset: 'active',
+          activeViewId: null,
+          viewMode: 'list',
+          showSubtasks: true,
+          showClosedSubtasks: false,
+          filter: taskFilter,
+        },
         projects: {
           preset: 'active',
           activeViewId: null,
