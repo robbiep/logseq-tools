@@ -1,9 +1,9 @@
 import {
-  compareTimestampsWithNullsLast,
   isDateOverdue,
   isDateToday,
   isDateUpcoming,
   parsePlaintextDate,
+  parseTimestamp,
   startOfLocalDay,
 } from './dates'
 import { type FilteredTaskTree, withAnchorGroupingFields } from './hierarchy'
@@ -160,6 +160,63 @@ function buildProjectFilterSet(projects: readonly string[]): Set<string> {
   return out
 }
 
+/**
+ * Shared task filter predicate behind `filterTasks` and `countTasksForStatusGroupTab`,
+ * so filtering and counting can never drift. Builds the lookup sets once.
+ */
+function createTaskFilterPredicate(
+  filters: FilterState,
+  settings: PluginSettings,
+  projectsByLower: ReadonlyMap<string, ProjectRecord> | undefined,
+  today: Date,
+  dateFormat: string | undefined
+): (task: TaskRecord) => boolean {
+  const statusSet = new Set(filters.statuses.map((s) => s.toLowerCase()))
+  const statusGroupSet = new Set((filters.statusGroups ?? []).map((g) => g.toLowerCase()))
+  const categorySet = new Set(filters.categories)
+  const prioritySet = new Set(filters.priorities)
+  const labelSet = new Set(filters.labels.map((l) => l.toLowerCase()))
+  const projectSet = buildProjectFilterSet(filters.projects)
+  const dueSet = new Set(filters.dueStates)
+
+  return (task) => {
+    const statusDef = resolveStatusDefinition('task', task.status, settings)
+    const closed = isStatusClosed('task', statusDef, settings)
+
+    if (!filters.showCompleted && closed) {
+      return false
+    }
+    if (statusSet.size > 0 && !statusSet.has(statusDef.name.toLowerCase())) {
+      return false
+    }
+    if (statusGroupSet.size > 0 && !statusGroupSet.has(statusDef.group.toLowerCase())) {
+      return false
+    }
+    if (categorySet.size > 0 && !categorySet.has(statusDef.category as never)) {
+      return false
+    }
+    if (prioritySet.size > 0) {
+      const pKey = task.priority ?? 'None'
+      if (!prioritySet.has(pKey)) return false
+    }
+    if (labelSet.size > 0) {
+      const hasLabel = task.labels.some((l) => labelSet.has(l.toLowerCase()))
+      if (!hasLabel) return false
+    }
+    if (projectSet.size > 0) {
+      const projKey = resolveProjectFilterKey(task.project, projectsByLower).toLowerCase()
+      if (!projectSet.has(projKey)) return false
+    }
+    if (dueSet.size > 0 && !matchesDueFilterStates(task.due, closed, dueSet, today, dateFormat)) {
+      return false
+    }
+    if (filters.search && !matchesTaskSearch(task, filters.search, projectsByLower)) {
+      return false
+    }
+    return true
+  }
+}
+
 export function filterTasks(
   tasks: Iterable<TaskRecord>,
   filters: FilterState,
@@ -170,50 +227,9 @@ export function filterTasks(
   dateFormat?: string
 ): TaskRecord[] {
   const out: TaskRecord[] = []
-  const statusSet = new Set(filters.statuses.map((s) => s.toLowerCase()))
-  const statusGroupSet = new Set((filters.statusGroups ?? []).map((g) => g.toLowerCase()))
-  const categorySet = new Set(filters.categories)
-  const prioritySet = new Set(filters.priorities)
-  const labelSet = new Set(filters.labels.map((l) => l.toLowerCase()))
-  const projectSet = buildProjectFilterSet(filters.projects)
-  const dueSet = new Set(filters.dueStates)
-
+  const matches = createTaskFilterPredicate(filters, settings, projectsByLower, today, dateFormat)
   for (const task of tasks) {
-    const statusDef = resolveStatusDefinition('task', task.status, settings)
-    const closed = isStatusClosed('task', statusDef, settings)
-
-    if (!filters.showCompleted && closed) {
-      continue
-    }
-    if (statusSet.size > 0 && !statusSet.has(statusDef.name.toLowerCase())) {
-      continue
-    }
-    if (statusGroupSet.size > 0 && !statusGroupSet.has(statusDef.group.toLowerCase())) {
-      continue
-    }
-    if (categorySet.size > 0 && !categorySet.has(statusDef.category as never)) {
-      continue
-    }
-    if (prioritySet.size > 0) {
-      const pKey = task.priority ?? 'None'
-      if (!prioritySet.has(pKey)) continue
-    }
-    if (labelSet.size > 0) {
-      const hasLabel = task.labels.some((l) => labelSet.has(l.toLowerCase()))
-      if (!hasLabel) continue
-    }
-    if (projectSet.size > 0) {
-      const projKey = resolveProjectFilterKey(task.project, projectsByLower).toLowerCase()
-      if (!projectSet.has(projKey)) continue
-    }
-    if (dueSet.size > 0 && !matchesDueFilterStates(task.due, closed, dueSet, today, dateFormat)) {
-      continue
-    }
-    if (filters.search && !matchesTaskSearch(task, filters.search, projectsByLower)) {
-      continue
-    }
-
-    out.push(task)
+    if (matches(task)) out.push(task)
   }
 
   return sortTasks(out, settings, {
@@ -260,39 +276,127 @@ export interface SortTasksOptions {
   dateFormat?: string
 }
 
-function compareParsedDatesWithNullsLast(
-  aRaw: string | null | undefined,
-  bRaw: string | null | undefined,
-  dir: number,
+/** Day-precision epoch ms of a stored date (`null` when empty or unparseable). */
+function parsedDayMs(
+  raw: string | null | undefined,
   today: Date,
   dateFormat: string | undefined
-): number {
-  const a = parsePlaintextDate(aRaw, today, dateFormat)
-  const b = parsePlaintextDate(bRaw, today, dateFormat)
-  if (!a && !b) return 0
-  if (!a) return 1
-  if (!b) return -1
-  return dir * (startOfLocalDay(a).getTime() - startOfLocalDay(b).getTime())
+): number | null {
+  const d = parsePlaintextDate(raw, today, dateFormat)
+  return d ? startOfLocalDay(d).getTime() : null
 }
 
-function compareDefaultFallback(
-  a: TaskRecord,
-  b: TaskRecord,
-  settings: PluginSettings,
+/** Epoch ms of a stored `created`/`edited`/`status-changed` timestamp (`null` when empty or unparseable). */
+function timestampMs(
+  raw: string | null | undefined,
   today: Date,
   dateFormat: string | undefined
+): number | null {
+  const d = parseTimestamp(raw, today, dateFormat)
+  return d ? d.getTime() : null
+}
+
+/** Nulls always sort last regardless of `dir` (same contract as `compareTimestampsWithNullsLast`). */
+function compareMsWithNullsLast(a: number | null, b: number | null, dir: number): number {
+  if (a === null && b === null) return 0
+  if (a === null) return 1
+  if (b === null) return -1
+  return dir * (a - b)
+}
+
+/**
+ * Schwartzian transform: compute each item's sort key once (date/timestamp parsing,
+ * status resolution) instead of on both sides of every `O(N log N)` comparison.
+ * `Array.prototype.sort` is stable, so ordering is identical to comparing raw items.
+ */
+function sortByPrecomputedKey<T, K>(
+  items: readonly T[],
+  keyOf: (item: T) => K,
+  compare: (a: T, aKey: K, b: T, bKey: K) => number
+): T[] {
+  const decorated = items.map((item) => ({ item, key: keyOf(item) }))
+  decorated.sort((x, y) => compare(x.item, x.key, y.item, y.key))
+  return decorated.map((d) => d.item)
+}
+
+/** Sort by a precomputed nullable epoch-ms key (nulls last), ties broken by `numericId`. */
+function sortByMsKey<T extends { numericId: number }>(
+  items: readonly T[],
+  keyOf: (item: T) => number | null,
+  dir: number
+): T[] {
+  return sortByPrecomputedKey(items, keyOf, (a, aMs, b, bMs) => {
+    const cmp = compareMsWithNullsLast(aMs, bMs, dir)
+    if (cmp !== 0) return cmp
+    return a.numericId - b.numericId
+  })
+}
+
+/**
+ * Sort by configured status order (from `orderStatusesByGroup`): configured statuses
+ * first in `dir` order, unknown statuses after them by name, ties by `numericId`.
+ */
+function sortByStatusKey<T extends { status: string | null; numericId: number }>(
+  items: readonly T[],
+  entityType: EntityType,
+  settings: PluginSettings,
+  dir: number
+): T[] {
+  const statusOrderMap = new Map<string, number>()
+  orderStatusesByGroup(
+    entityType === 'task' ? settings.taskStatuses : settings.projectStatuses
+  ).forEach((s, idx) => {
+    statusOrderMap.set(s.name.toLowerCase(), idx)
+  })
+  return sortByPrecomputedKey(
+    items,
+    (item) => {
+      const name = resolveStatusDefinition(entityType, item.status, settings).name
+      return { idx: statusOrderMap.get(name.toLowerCase()), name }
+    },
+    (a, ak, b, bk) => {
+      if (ak.idx !== undefined && bk.idx !== undefined) {
+        if (ak.idx !== bk.idx) return dir * (ak.idx - bk.idx)
+      } else if (ak.idx !== undefined) {
+        return -1
+      } else if (bk.idx !== undefined) {
+        return 1
+      } else {
+        const nameCmp = dir * ak.name.localeCompare(bk.name, undefined, { sensitivity: 'base' })
+        if (nameCmp !== 0) return nameCmp
+      }
+      return a.numericId - b.numericId
+    }
+  )
+}
+
+/** Priorities first (Urgent → Low, flipped by `dir`), no priority last, ties by `numericId`. */
+function compareByPriority(
+  a: { priority: Priority | null; numericId: number },
+  b: { priority: Priority | null; numericId: number },
+  dir: number
 ): number {
-  const aDone = isStatusClosed('task', resolveStatusDefinition('task', a.status, settings), settings)
-  const bDone = isStatusClosed('task', resolveStatusDefinition('task', b.status, settings), settings)
-  if (aDone !== bDone) return aDone ? 1 : -1
+  const aHas = a.priority !== null
+  const bHas = b.priority !== null
+  if (aHas && !bHas) return -1
+  if (!aHas && bHas) return 1
+  if (aHas && bHas) {
+    const cmp = PRIORITY_RANK[a.priority!] - PRIORITY_RANK[b.priority!]
+    if (cmp !== 0) return dir * cmp
+  }
+  return a.numericId - b.numericId
+}
 
-  const aPrio = PRIORITY_RANK[a.priority ?? 'None']
-  const bPrio = PRIORITY_RANK[b.priority ?? 'None']
-  if (aPrio !== bPrio) return aPrio - bPrio
+/** Equivalent to `a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })`. */
+const TITLE_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
-  const dueCmp = compareParsedDatesWithNullsLast(a.due, b.due, 1, today, dateFormat)
-  if (dueCmp !== 0) return dueCmp
-
+function compareByTitle(
+  a: { title: string; numericId: number },
+  b: { title: string; numericId: number },
+  dir: number
+): number {
+  const cmp = dir * TITLE_COLLATOR.compare(a.title, b.title)
+  if (cmp !== 0) return cmp
   return a.numericId - b.numericId
 }
 
@@ -309,111 +413,71 @@ export function sortTasks(
   const today = opts.today ?? new Date()
   const { dateFormat } = opts
 
-  const manualRank = new Map<string, number>()
-  if (sortBy === 'custom' && opts.manualOrder && opts.manualOrder.length > 0) {
-    opts.manualOrder.forEach((id, idx) => {
-      const key = id.trim().toUpperCase()
-      if (key && !manualRank.has(key)) {
-        manualRank.set(key, idx)
-      }
-    })
-  }
-
-  const statusOrderMap = new Map<string, number>()
-  if (sortBy === 'status') {
-    orderStatusesByGroup(settings.taskStatuses).forEach((s, idx) => {
-      statusOrderMap.set(s.name.toLowerCase(), idx)
-    })
-  }
-
-  return [...tasks].sort((a, b) => {
-    switch (sortBy) {
-      case 'custom': {
-        const aRank = manualRank.get(a.ticketId.toUpperCase())
-        const bRank = manualRank.get(b.ticketId.toUpperCase())
-        if (aRank !== undefined && bRank !== undefined) {
-          if (aRank !== bRank) return aRank - bRank
-        } else if (aRank !== undefined) {
-          return -1
-        } else if (bRank !== undefined) {
-          return 1
-        }
-        return compareDefaultFallback(a, b, settings, today, dateFormat)
-      }
-
-      case 'id':
-        return dir * (a.numericId - b.numericId)
-
-      case 'status': {
-        const aDef = resolveStatusDefinition('task', a.status, settings)
-        const bDef = resolveStatusDefinition('task', b.status, settings)
-        const aIdx = statusOrderMap.get(aDef.name.toLowerCase())
-        const bIdx = statusOrderMap.get(bDef.name.toLowerCase())
-        if (aIdx !== undefined && bIdx !== undefined) {
-          if (aIdx !== bIdx) return dir * (aIdx - bIdx)
-        } else if (aIdx !== undefined) {
-          return -1
-        } else if (bIdx !== undefined) {
-          return 1
-        } else {
-          const nameCmp = dir * aDef.name.localeCompare(bDef.name, undefined, { sensitivity: 'base' })
-          if (nameCmp !== 0) return nameCmp
-        }
-        return a.numericId - b.numericId
-      }
-
-      case 'priority': {
-        const aHas = a.priority !== null
-        const bHas = b.priority !== null
-        if (aHas && !bHas) return -1
-        if (!aHas && bHas) return 1
-        if (aHas && bHas) {
-          const cmp = PRIORITY_RANK[a.priority!] - PRIORITY_RANK[b.priority!]
-          if (cmp !== 0) return dir * cmp
-        }
-        return a.numericId - b.numericId
-      }
-
-      case 'due': {
-        const cmp = compareParsedDatesWithNullsLast(a.due, b.due, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'scheduled': {
-        const cmp = compareParsedDatesWithNullsLast(a.scheduled, b.scheduled, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'created': {
-        const cmp = compareTimestampsWithNullsLast(a.createdAt, b.createdAt, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'edited': {
-        const cmp = compareTimestampsWithNullsLast(a.editedAt, b.editedAt, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'statusChanged': {
-        const cmp = compareTimestampsWithNullsLast(a.statusChangedAt, b.statusChangedAt, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'name': {
-        const cmp = dir * a.title.localeCompare(b.title, undefined, {
-          numeric: true,
-          sensitivity: 'base',
+  switch (sortBy) {
+    case 'custom': {
+      // Manual rank first (ignores `dir`), then the default fallback:
+      // open before closed, priority, due date (nulls last), numericId.
+      const manualRank = new Map<string, number>()
+      if (opts.manualOrder && opts.manualOrder.length > 0) {
+        opts.manualOrder.forEach((id, idx) => {
+          const key = id.trim().toUpperCase()
+          if (key && !manualRank.has(key)) {
+            manualRank.set(key, idx)
+          }
         })
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
       }
+      return sortByPrecomputedKey(
+        tasks,
+        (t) => ({
+          rank: manualRank.get(t.ticketId.toUpperCase()),
+          done: isStatusClosed('task', resolveStatusDefinition('task', t.status, settings), settings),
+          prio: PRIORITY_RANK[t.priority ?? 'None'],
+          dueMs: parsedDayMs(t.due, today, dateFormat),
+        }),
+        (a, ak, b, bk) => {
+          if (ak.rank !== undefined && bk.rank !== undefined) {
+            if (ak.rank !== bk.rank) return ak.rank - bk.rank
+          } else if (ak.rank !== undefined) {
+            return -1
+          } else if (bk.rank !== undefined) {
+            return 1
+          }
+          if (ak.done !== bk.done) return ak.done ? 1 : -1
+          if (ak.prio !== bk.prio) return ak.prio - bk.prio
+          const dueCmp = compareMsWithNullsLast(ak.dueMs, bk.dueMs, 1)
+          if (dueCmp !== 0) return dueCmp
+          return a.numericId - b.numericId
+        }
+      )
     }
-  })
+
+    case 'id':
+      return [...tasks].sort((a, b) => dir * (a.numericId - b.numericId))
+
+    case 'status':
+      return sortByStatusKey(tasks, 'task', settings, dir)
+
+    case 'priority':
+      return [...tasks].sort((a, b) => compareByPriority(a, b, dir))
+
+    case 'due':
+      return sortByMsKey(tasks, (t) => parsedDayMs(t.due, today, dateFormat), dir)
+
+    case 'scheduled':
+      return sortByMsKey(tasks, (t) => parsedDayMs(t.scheduled, today, dateFormat), dir)
+
+    case 'created':
+      return sortByMsKey(tasks, (t) => timestampMs(t.createdAt, today, dateFormat), dir)
+
+    case 'edited':
+      return sortByMsKey(tasks, (t) => timestampMs(t.editedAt, today, dateFormat), dir)
+
+    case 'statusChanged':
+      return sortByMsKey(tasks, (t) => timestampMs(t.statusChangedAt, today, dateFormat), dir)
+
+    case 'name':
+      return [...tasks].sort((a, b) => compareByTitle(a, b, dir))
+  }
 }
 
 export function materializeManualOrder(
@@ -776,6 +840,33 @@ export function filterTasksByStatusGroupTab(
   )
 }
 
+/**
+ * `filterTasksByStatusGroupTab(...).length` without allocating the result or sorting
+ * it (saved view badge counts). Shares `createTaskFilterPredicate` with `filterTasks`.
+ */
+export function countTasksForStatusGroupTab(
+  tasks: Iterable<TaskRecord>,
+  tabId: StatusGroupTab,
+  filters: FilterState,
+  settings: PluginSettings,
+  projectsByLower?: ReadonlyMap<string, ProjectRecord>,
+  today: Date = new Date(),
+  dateFormat?: string
+): number {
+  const matches = createTaskFilterPredicate(
+    { ...filters, showCompleted: true },
+    settings,
+    projectsByLower,
+    today,
+    dateFormat
+  )
+  let count = 0
+  for (const task of tasks) {
+    if (matchesStatusGroupTab('task', task.status, tabId, settings) && matches(task)) count++
+  }
+  return count
+}
+
 export interface HierarchicalTabFilterOptions {
   projectsByLower?: ReadonlyMap<string, ProjectRecord>
   today?: Date
@@ -801,7 +892,7 @@ export interface HierarchicalTabFilterResult {
  * Explicit filters (search, priority, labels, ...) stay strict: related tasks failing
  * them are not pulled in (failing ancestors render as read-only context rows instead).
  * Closed-group subtasks are hidden unless `showClosedSubtasks` is on or the tab is
- * itself a Closed group, except when needed as an ancestor of a visible match.
+ * `All` or itself a Closed group, except when needed as an ancestor of a visible match.
  */
 export function filterTasksForHierarchicalTab(
   tasks: Iterable<TaskRecord>,
@@ -825,7 +916,10 @@ export function filterTasksForHierarchicalTab(
 
   const tabGroup =
     tabId === ALL_STATUS_GROUP_TAB ? null : settings.taskStatusGroups.find((g) => g.id === tabId)
-  const hideClosedSubtasks = !opts.showClosedSubtasks && !tabGroup?.isClosed
+  // `All` shows every task regardless of status or nesting; Closed-group tabs always
+  // show their closed subtasks. Only the other tabs honor `showClosedSubtasks`.
+  const hideClosedSubtasks =
+    tabId !== ALL_STATUS_GROUP_TAB && !opts.showClosedSubtasks && !tabGroup?.isClosed
   const parentLowerOf = (t: TaskRecord): string | null => {
     const lower = t.parentTask?.toLowerCase() ?? null
     return lower && lower !== t.lowerName && byLower.has(lower) ? lower : null
@@ -921,91 +1015,86 @@ export function sortProjects(
   const today = opts.today ?? new Date()
   const { dateFormat } = opts
 
-  const statusOrderMap = new Map<string, number>()
-  if (sortBy === 'status') {
-    orderStatusesByGroup(settings.projectStatuses).forEach((s, idx) => {
-      statusOrderMap.set(s.name.toLowerCase(), idx)
-    })
+  switch (sortBy) {
+    case 'default':
+      return [...projects].sort((a, b) => a.numericId - b.numericId)
+
+    case 'id':
+      return [...projects].sort((a, b) => dir * (a.numericId - b.numericId))
+
+    case 'status':
+      return sortByStatusKey(projects, 'project', settings, dir)
+
+    case 'priority':
+      return [...projects].sort((a, b) => compareByPriority(a, b, dir))
+
+    case 'targetDate':
+      return sortByMsKey(projects, (p) => parsedDayMs(p.targetDate, today, dateFormat), dir)
+
+    case 'startDate':
+      return sortByMsKey(projects, (p) => parsedDayMs(p.startDate, today, dateFormat), dir)
+
+    case 'created':
+      return sortByMsKey(projects, (p) => timestampMs(p.createdAt, today, dateFormat), dir)
+
+    case 'edited':
+      return sortByMsKey(projects, (p) => timestampMs(p.editedAt, today, dateFormat), dir)
+
+    case 'statusChanged':
+      return sortByMsKey(projects, (p) => timestampMs(p.statusChangedAt, today, dateFormat), dir)
+
+    case 'name':
+      return [...projects].sort((a, b) => compareByTitle(a, b, dir))
   }
+}
 
-  return [...projects].sort((a, b) => {
-    switch (sortBy) {
-      case 'default':
-        return a.numericId - b.numericId
+/**
+ * Shared project tab + filter predicate behind `filterAndSortProjectsByStatusGroupTab`
+ * and `countProjectsForStatusGroupTab`, so filtering and counting can never drift.
+ */
+function createProjectTabFilterPredicate(
+  tabId: StatusGroupTab,
+  filters: ProjectFilterState,
+  settings: PluginSettings,
+  today: Date,
+  dateFormat: string | undefined
+): (project: ProjectRecord) => boolean {
+  const statusSet = new Set(filters.statuses.map((s) => s.toLowerCase()))
+  const statusGroupSet = new Set(filters.statusGroups.map((g) => g.toLowerCase()))
+  const prioritySet = new Set(filters.priorities)
+  const labelSet = new Set(filters.labels.map((l) => l.toLowerCase()))
+  const dueSet = new Set(filters.targetDueStates)
+  const q = filters.search.trim()
 
-      case 'id':
-        return dir * (a.numericId - b.numericId)
-
-      case 'status': {
-        const aDef = resolveStatusDefinition('project', a.status, settings)
-        const bDef = resolveStatusDefinition('project', b.status, settings)
-        const aIdx = statusOrderMap.get(aDef.name.toLowerCase())
-        const bIdx = statusOrderMap.get(bDef.name.toLowerCase())
-        if (aIdx !== undefined && bIdx !== undefined) {
-          if (aIdx !== bIdx) return dir * (aIdx - bIdx)
-        } else if (aIdx !== undefined) {
-          return -1
-        } else if (bIdx !== undefined) {
-          return 1
-        } else {
-          const nameCmp = dir * aDef.name.localeCompare(bDef.name, undefined, { sensitivity: 'base' })
-          if (nameCmp !== 0) return nameCmp
-        }
-        return a.numericId - b.numericId
-      }
-
-      case 'priority': {
-        const aHas = a.priority !== null
-        const bHas = b.priority !== null
-        if (aHas && !bHas) return -1
-        if (!aHas && bHas) return 1
-        if (aHas && bHas) {
-          const cmp = PRIORITY_RANK[a.priority!] - PRIORITY_RANK[b.priority!]
-          if (cmp !== 0) return dir * cmp
-        }
-        return a.numericId - b.numericId
-      }
-
-      case 'targetDate': {
-        const cmp = compareParsedDatesWithNullsLast(a.targetDate, b.targetDate, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'startDate': {
-        const cmp = compareParsedDatesWithNullsLast(a.startDate, b.startDate, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'created': {
-        const cmp = compareTimestampsWithNullsLast(a.createdAt, b.createdAt, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'edited': {
-        const cmp = compareTimestampsWithNullsLast(a.editedAt, b.editedAt, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'statusChanged': {
-        const cmp = compareTimestampsWithNullsLast(a.statusChangedAt, b.statusChangedAt, dir, today, dateFormat)
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
-
-      case 'name': {
-        const cmp = dir * a.title.localeCompare(b.title, undefined, {
-          numeric: true,
-          sensitivity: 'base',
-        })
-        if (cmp !== 0) return cmp
-        return a.numericId - b.numericId
-      }
+  return (project) => {
+    if (!matchesStatusGroupTab('project', project.status, tabId, settings)) {
+      return false
     }
-  })
+    const statusDef = resolveStatusDefinition('project', project.status, settings)
+    const closed = isStatusClosed('project', statusDef, settings)
+
+    if (statusSet.size > 0 && !statusSet.has(statusDef.name.toLowerCase())) {
+      return false
+    }
+    if (statusGroupSet.size > 0 && !statusGroupSet.has(statusDef.group.toLowerCase())) {
+      return false
+    }
+    if (prioritySet.size > 0) {
+      const pKey = project.priority ?? 'None'
+      if (!prioritySet.has(pKey)) return false
+    }
+    if (labelSet.size > 0) {
+      const hasLabel = project.labels.some((l) => labelSet.has(l.toLowerCase()))
+      if (!hasLabel) return false
+    }
+    if (dueSet.size > 0 && !matchesDueFilterStates(project.targetDate, closed, dueSet, today, dateFormat)) {
+      return false
+    }
+    if (q && !matchesProjectSearch(project, q)) {
+      return false
+    }
+    return true
+  }
 }
 
 export function filterAndSortProjectsByStatusGroupTab(
@@ -1017,41 +1106,9 @@ export function filterAndSortProjectsByStatusGroupTab(
   dateFormat?: string
 ): ProjectRecord[] {
   const out: ProjectRecord[] = []
-  const statusSet = new Set(filters.statuses.map((s) => s.toLowerCase()))
-  const statusGroupSet = new Set(filters.statusGroups.map((g) => g.toLowerCase()))
-  const prioritySet = new Set(filters.priorities)
-  const labelSet = new Set(filters.labels.map((l) => l.toLowerCase()))
-  const dueSet = new Set(filters.targetDueStates)
-  const q = filters.search.trim()
-
+  const matches = createProjectTabFilterPredicate(tabId, filters, settings, today, dateFormat)
   for (const project of projects) {
-    if (!matchesStatusGroupTab('project', project.status, tabId, settings)) {
-      continue
-    }
-    const statusDef = resolveStatusDefinition('project', project.status, settings)
-    const closed = isStatusClosed('project', statusDef, settings)
-
-    if (statusSet.size > 0 && !statusSet.has(statusDef.name.toLowerCase())) {
-      continue
-    }
-    if (statusGroupSet.size > 0 && !statusGroupSet.has(statusDef.group.toLowerCase())) {
-      continue
-    }
-    if (prioritySet.size > 0) {
-      const pKey = project.priority ?? 'None'
-      if (!prioritySet.has(pKey)) continue
-    }
-    if (labelSet.size > 0) {
-      const hasLabel = project.labels.some((l) => labelSet.has(l.toLowerCase()))
-      if (!hasLabel) continue
-    }
-    if (dueSet.size > 0 && !matchesDueFilterStates(project.targetDate, closed, dueSet, today, dateFormat)) {
-      continue
-    }
-    if (q && !matchesProjectSearch(project, q)) {
-      continue
-    }
-    out.push(project)
+    if (matches(project)) out.push(project)
   }
 
   return sortProjects(out, settings, {
@@ -1060,6 +1117,26 @@ export function filterAndSortProjectsByStatusGroupTab(
     today,
     dateFormat,
   })
+}
+
+/**
+ * `filterAndSortProjectsByStatusGroupTab(...).length` without allocating the result
+ * or sorting it (Projects saved view badge counts).
+ */
+export function countProjectsForStatusGroupTab(
+  projects: Iterable<ProjectRecord>,
+  tabId: StatusGroupTab,
+  filters: ProjectFilterState,
+  settings: PluginSettings,
+  today: Date = new Date(),
+  dateFormat?: string
+): number {
+  const matches = createProjectTabFilterPredicate(tabId, filters, settings, today, dateFormat)
+  let count = 0
+  for (const project of projects) {
+    if (matches(project)) count++
+  }
+  return count
 }
 
 /**

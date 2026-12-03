@@ -222,6 +222,123 @@ export function getProjectProgress(
   }
 }
 
+/** Progress of an entity with no counted tasks (what `get*Progress` returns for an unknown key). */
+export const EMPTY_PROGRESS_STATS: Readonly<ProgressStats> = Object.freeze({
+  completed: 0,
+  total: 0,
+  allCount: 0,
+  percent: 0,
+})
+
+/** `O(1)` lookup into a map from `buildProjectProgressMap` / `buildSubtaskProgressMap`. */
+export function getProgressFromMap(
+  map: ReadonlyMap<string, ProgressStats>,
+  lowerName: string
+): ProgressStats {
+  return map.get(lowerName.toLowerCase()) ?? EMPTY_PROGRESS_STATS
+}
+
+interface ProgressCounter {
+  completed: number
+  total: number
+  allCount: number
+}
+
+function toProgressStats(c: ProgressCounter): ProgressStats {
+  return {
+    completed: c.completed,
+    total: c.total,
+    allCount: c.allCount,
+    percent: c.total > 0 ? Math.round((c.completed / c.total) * 100) : 0,
+  }
+}
+
+/** Per-task contribution to a rollup, matching `getSubtaskProgress`/`getProjectProgress`. */
+function classifyProgress(task: TaskRecord, settings: PluginSettings): { counted: boolean; done: boolean } {
+  const def = resolveStatusDefinition('task', task.status, settings)
+  if (def.category === 'canceled') return { counted: false, done: false }
+  return { counted: true, done: def.category === 'completed' || def.group === 'closed' }
+}
+
+/**
+ * Single-pass `O(N)` equivalent of calling `getProjectProgress` for every project:
+ * keyed by lowercased `project::` reference (tasks without a project under `''`).
+ * Lookups for a project with no tasks miss; use `getProgressFromMap` for the
+ * zero fallback. Build once per render instead of rescanning `tasks` per row.
+ */
+export function buildProjectProgressMap(
+  tasks: Iterable<TaskRecord>,
+  settings: PluginSettings
+): Map<string, ProgressStats> {
+  const counters = new Map<string, ProgressCounter>()
+  for (const task of tasks) {
+    const key = (task.project ?? '').toLowerCase()
+    let c = counters.get(key)
+    if (!c) {
+      c = { completed: 0, total: 0, allCount: 0 }
+      counters.set(key, c)
+    }
+    c.allCount++
+    const { counted, done } = classifyProgress(task, settings)
+    if (!counted) continue
+    c.total++
+    if (done) c.completed++
+  }
+  const out = new Map<string, ProgressStats>()
+  for (const [key, c] of counters) out.set(key, toProgressStats(c))
+  return out
+}
+
+/**
+ * Single-pass equivalent of calling `getSubtaskProgress` for every task: keyed by
+ * lowercased parent task page name, aggregating all (transitive) descendants. Uses
+ * the same cycle-broken `buildSubtaskIndex` forest as `getDescendantTasks`, then
+ * rolls counts up bottom-up (iteratively, so deep chains can't overflow the stack).
+ * Only tasks with at least one descendant get an entry.
+ */
+export function buildSubtaskProgressMap(
+  tasks: Iterable<TaskRecord>,
+  settings: PluginSettings
+): Map<string, ProgressStats> {
+  const index = buildSubtaskIndex(tasks, { preserveOrder: true })
+  const counters = new Map<string, ProgressCounter>()
+
+  // Iterative post-order over the forest: children are finished before their parent.
+  const order: TaskRecord[] = []
+  const stack: TaskRecord[] = [...index.topLevelTasks]
+  while (stack.length > 0) {
+    const t = stack.pop()!
+    order.push(t)
+    for (const child of index.childrenByParent.get(t.lowerName) ?? []) stack.push(child)
+  }
+
+  for (let i = order.length - 1; i >= 0; i--) {
+    const task = order[i]
+    const parentLower = index.parentMap.get(task.lowerName) ?? null
+    if (!parentLower) continue
+    let parent = counters.get(parentLower)
+    if (!parent) {
+      parent = { completed: 0, total: 0, allCount: 0 }
+      counters.set(parentLower, parent)
+    }
+    const own = counters.get(task.lowerName)
+    if (own) {
+      parent.completed += own.completed
+      parent.total += own.total
+      parent.allCount += own.allCount
+    }
+    parent.allCount++
+    const { counted, done } = classifyProgress(task, settings)
+    if (!counted) continue
+    parent.total++
+    if (done) parent.completed++
+  }
+
+  const out = new Map<string, ProgressStats>()
+  for (const [key, c] of counters) out.set(key, toProgressStats(c))
+  return out
+}
+
 export interface FilteredTaskTree {
   /** Visible tasks plus context ancestors, in display order (context ancestors precede their first visible descendant). */
   tasks: TaskRecord[]

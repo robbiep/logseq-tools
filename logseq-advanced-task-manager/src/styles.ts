@@ -911,6 +911,11 @@ export const STYLES = `
 }
 
 .latm-progress-track {
+  /* Hub rows/cards build the track and fill as <span>s: without an explicit display
+     an inline fill ignores its width and the bar never fills. */
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
   width: 84px;
   height: 6px;
   border-radius: 999px;
@@ -919,6 +924,7 @@ export const STYLES = `
 }
 
 .latm-progress-fill {
+  display: block;
   height: 100%;
   border-radius: 999px;
   background: #22c55e;
@@ -3077,7 +3083,7 @@ export const STYLES = `
 }
 
 .latm-progress-track-flex {
-  flex: 1;
+  flex: 1 1 auto;
   width: auto;
 }
 
