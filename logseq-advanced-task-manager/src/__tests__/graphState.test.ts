@@ -4,6 +4,7 @@ import { GraphStatePersistence, HUB_VIEW_WRITE_DEBOUNCE_MS } from '../data/graph
 import { TaskManagerStore } from '../data/store'
 import { stringifyForHtmlComment } from '../model/commentJson'
 import {
+  buildDeleteCleanupGraphStatePatch,
   createEmptyGraphState,
   extractAllGraphStatesFromBlocks,
   extractGraphStateFromBlocks,
@@ -14,6 +15,8 @@ import {
   projectViewSortKey,
   removeGraphStateFromBlockContent,
   replaceGraphStateInBlockContent,
+  sanitizeGraphState,
+  sanitizeNextEntityId,
   serializeGraphStateComment,
   taskViewSortKey,
 } from '../model/graphState'
@@ -1285,5 +1288,168 @@ describe('separate debounced latm-hub-view block on [[Tasks]] (S3.3)', () => {
       serializeGraphStateComment(createEmptyGraphState()),
       serializeHubViewStateComment(hub('projects', 'table')),
     ])
+  })
+})
+
+describe('S3.2 monotonic ID counters (nextTaskId / nextProjectId)', () => {
+  const parseState = (comment: string) => sanitizeGraphState(parseGraphStateComment(comment).parsed)
+
+  it('sanitizes counters to floored positive integers', () => {
+    expect(sanitizeNextEntityId(7)).toBe(7)
+    expect(sanitizeNextEntityId(7.9)).toBe(7)
+    expect(sanitizeNextEntityId(1)).toBe(1)
+    for (const bad of [0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, '5', null, undefined, {}]) {
+      expect(sanitizeNextEntityId(bad)).toBeUndefined()
+    }
+  })
+
+  it('round-trips counters through the latm-state comment and drops invalid values', () => {
+    const state = { ...createEmptyGraphState(), nextTaskId: 16, nextProjectId: 4 }
+    const comment = serializeGraphStateComment(state)
+    expect(comment).toContain('"nextTaskId":16')
+    expect(comment).toContain('"nextProjectId":4')
+    const parsed = parseState(comment)
+    expect(parsed.nextTaskId).toBe(16)
+    expect(parsed.nextProjectId).toBe(4)
+
+    for (const bad of [0, -1, 'NaN', '12', null]) {
+      const raw = `<!-- latm-state: ${JSON.stringify({ v: 1, nextTaskId: bad, nextProjectId: bad })} -->`
+      const clean = parseState(raw)
+      expect(clean).not.toHaveProperty('nextTaskId')
+      expect(clean).not.toHaveProperty('nextProjectId')
+      expect(serializeGraphStateComment(clean)).not.toContain('next')
+    }
+    // Absent counters are omitted, not serialized as null/1.
+    expect(serializeGraphStateComment(createEmptyGraphState())).not.toContain('next')
+  })
+
+  it('mergeGraphStates keeps the max counter across duplicate blocks', () => {
+    const a = { ...createEmptyGraphState(), nextTaskId: 10 }
+    const b = { ...createEmptyGraphState(), nextTaskId: 4, nextProjectId: 3 }
+    const merged = mergeGraphStates([a, b])
+    expect(merged.nextTaskId).toBe(10)
+    expect(merged.nextProjectId).toBe(3)
+    expect(mergeGraphStates([b, a]).nextTaskId).toBe(10)
+  })
+
+  it('mergeGraphStateForWrite never moves a counter backward (all base/disk/local cases)', () => {
+    const base = { ...createEmptyGraphState(), nextTaskId: 5, nextProjectId: 2 }
+    // No external change: local as is, but still never below disk.
+    expect(mergeGraphStateForWrite(base, base, { ...base, nextTaskId: 6 }).nextTaskId).toBe(6)
+    // Disk advanced past local (another machine created tasks): disk wins.
+    const disk = { ...base, nextTaskId: 9, labelColors: { ops: '#111111' } }
+    const local = { ...base, nextTaskId: 7, nextProjectId: 3 }
+    const merged = mergeGraphStateForWrite(base, disk, local)
+    expect(merged.nextTaskId).toBe(9)
+    expect(merged.nextProjectId).toBe(3)
+    // Local ahead of disk: local wins; base is ignored even when it is higher.
+    expect(mergeGraphStateForWrite({ ...base, nextTaskId: 50 }, disk, { ...local, nextTaskId: 12 }).nextTaskId).toBe(12)
+    // Cold base.
+    expect(mergeGraphStateForWrite(null, disk, local).nextTaskId).toBe(9)
+    // Counter only on one side survives.
+    const noCounters = createEmptyGraphState()
+    expect(mergeGraphStateForWrite(noCounters, { ...noCounters, labelColors: { a: '#000000' } }, local).nextProjectId).toBe(3)
+  })
+})
+
+describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
+  function stateWithRefs() {
+    const state = createEmptyGraphState()
+    const filterState = { ...createDefaultFilterState(DEFAULT_SETTINGS), projects: ['P-2', 'P-3'] }
+    const view = createSavedViewFromState(
+      'Mine',
+      { preset: 'active', filter: filterState, showSubtasks: true, viewMode: 'list' },
+      []
+    )
+    view.manualOrder = ['T-4', 'T-5', 'T-6']
+    state.savedViews = [view]
+    state.viewSorts = {
+      [presetViewSortKey('active')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-5', 'T-1'] },
+      [taskViewSortKey('T-5')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-9'] },
+      [taskViewSortKey('T-9')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-5', 'T-10'] },
+      [projectViewSortKey('P-2')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-1'] },
+      [projectViewSortKey('P-3')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-2'] },
+    }
+    return state
+  }
+
+  it('prunes a deleted task from viewSorts keys and every manualOrder and floors nextTaskId', () => {
+    const state = stateWithRefs()
+    const { changed, patch } = buildDeleteCleanupGraphStatePatch(state, {
+      entityType: 'task',
+      ticketId: 't-5',
+      numericId: 5,
+      lowerName: 'tasks/(t-5) five',
+    })
+    expect(changed).toBe(true)
+    expect(patch.nextTaskId).toBe(6)
+    expect(patch).not.toHaveProperty('nextProjectId')
+    expect(patch.viewSorts).not.toHaveProperty(taskViewSortKey('T-5'))
+    expect(patch.viewSorts?.[presetViewSortKey('active')].manualOrder).toEqual(['T-1'])
+    expect(patch.viewSorts?.[taskViewSortKey('T-9')].manualOrder).toEqual(['T-10'])
+    expect(patch.viewSorts?.[projectViewSortKey('P-2')]).toEqual(state.viewSorts[projectViewSortKey('P-2')])
+    expect(patch.savedViews?.[0].manualOrder).toEqual(['T-4', 'T-6'])
+    expect(patch.savedViews?.[0].filter.projects).toEqual(['P-2', 'P-3'])
+    // Input untouched.
+    expect(state.savedViews[0].manualOrder).toEqual(['T-4', 'T-5', 'T-6'])
+  })
+
+  it('prunes a deleted project from its viewSorts key and project filters (ID and legacy name)', () => {
+    const state = stateWithRefs()
+    // Legacy lowercased page name entry (pre-S3.4) alongside a ticket ID.
+    state.savedViews[0].filter.projects = ['P-2', 'projects/(p-2) alpha', 'P-3']
+    state.hubViewState = {
+      activePane: 'tasks',
+      tasks: {
+        preset: 'active',
+        activeViewId: null,
+        viewMode: 'list',
+        showSubtasks: true,
+        filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), projects: ['p-2', '__unassigned__'] },
+      },
+      projects: {
+        preset: 'active',
+        activeViewId: null,
+        viewMode: 'list',
+        filter: createDefaultProjectFilterState(),
+      },
+    }
+    const { changed, patch } = buildDeleteCleanupGraphStatePatch(state, {
+      entityType: 'project',
+      ticketId: 'P-2',
+      numericId: 2,
+      lowerName: 'projects/(p-2) alpha',
+    })
+    expect(changed).toBe(true)
+    expect(patch.nextProjectId).toBe(3)
+    expect(patch).not.toHaveProperty('nextTaskId')
+    expect(Object.keys(patch.viewSorts ?? {}).sort()).toEqual(
+      Object.keys(state.viewSorts).filter((k) => k !== projectViewSortKey('P-2')).sort()
+    )
+    expect(patch.savedViews?.[0].filter.projects).toEqual(['P-3'])
+    expect(patch.savedViews?.[0].manualOrder).toEqual(['T-4', 'T-5', 'T-6'])
+    expect(patch.hubViewState?.tasks.filter.projects).toEqual(['__unassigned__'])
+  })
+
+  it('reports no change when nothing references the entity and the counter is already ahead', () => {
+    const state = { ...stateWithRefs(), nextTaskId: 40 }
+    const res = buildDeleteCleanupGraphStatePatch(state, {
+      entityType: 'task',
+      ticketId: 'T-30',
+      numericId: 30,
+      lowerName: 'tasks/(t-30) x',
+    })
+    expect(res).toEqual({ changed: false, patch: {} })
+  })
+
+  it('omits hubViewState from the patch when absent', () => {
+    const { patch } = buildDeleteCleanupGraphStatePatch(stateWithRefs(), {
+      entityType: 'project',
+      ticketId: 'P-3',
+      numericId: 3,
+      lowerName: 'projects/(p-3) beta',
+    })
+    expect(patch).not.toHaveProperty('hubViewState')
+    expect(patch.nextProjectId).toBe(4)
   })
 })

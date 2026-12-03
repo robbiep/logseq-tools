@@ -248,6 +248,10 @@ export class TicketReconciler {
       await this.mutations.repairReferencesAfterRename(entityType, actualDupName, alloc.pageName)
       this.store.removeLocalEntity(actualDupName, false)
       await this.store.refreshPages([alloc.pageName])
+      // The rename landed; only advance the counter if it still belongs to this graph.
+      if (this.store.graphEpoch === epoch) {
+        this.mutations.advanceNextEntityIdCounter(entityType, alloc.numericId)
+      }
       return alloc
     })
 

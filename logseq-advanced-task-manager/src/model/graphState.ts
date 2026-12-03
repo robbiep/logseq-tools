@@ -1,7 +1,8 @@
 import { stringifyForHtmlComment } from './commentJson'
-import type { GraphState, HubViewState, PluginSettings, StatusGroupTab } from './types'
+import type { EntityType, GraphState, HubViewState, PluginSettings, StatusGroupTab } from './types'
 import {
   cloneHubViewState,
+  removeProjectFromFilterList,
   DEFAULT_VIEW_SORT,
   normalizeSortDirection,
   normalizeTaskSortBy,
@@ -9,7 +10,13 @@ import {
   sanitizeViewSortConfig,
   sanitizeViewSortsMap,
 } from './views'
-import { DEFAULT_PROJECT_STATUSES, DEFAULT_TASK_STATUSES, parseSettings } from './workflows'
+import {
+  DEFAULT_PROJECT_STATUSES,
+  DEFAULT_TASK_STATUSES,
+  maxNextEntityId,
+  parseSettings,
+  sanitizeNextEntityId,
+} from './workflows'
 
 export const GRAPH_STATE_VERSION = 1
 export const GRAPH_STATE_COMMENT_PREFIX = 'latm-state:'
@@ -23,6 +30,15 @@ export {
   sanitizeManualOrder,
   sanitizeViewSortConfig,
   sanitizeViewSortsMap,
+}
+export { maxNextEntityId, sanitizeNextEntityId }
+
+/** Spread helper: the defined `nextTaskId` / `nextProjectId` fields only. */
+function counterFields(nextTaskId: number | undefined, nextProjectId: number | undefined): Pick<GraphState, 'nextTaskId' | 'nextProjectId'> {
+  return {
+    ...(nextTaskId !== undefined ? { nextTaskId } : {}),
+    ...(nextProjectId !== undefined ? { nextProjectId } : {}),
+  }
 }
 
 export function presetViewSortKey(tab: StatusGroupTab): string {
@@ -80,6 +96,10 @@ export function extractGraphStateFromSettings(settings: PluginSettings): GraphSt
     })),
     viewSorts: sanitizeViewSortsMap(settings.viewSorts),
     ...(settings.hubViewState ? { hubViewState: cloneHubViewState(settings.hubViewState) } : {}),
+    ...counterFields(
+      sanitizeNextEntityId(settings.nextTaskId),
+      sanitizeNextEntityId(settings.nextProjectId)
+    ),
   }
 }
 
@@ -93,6 +113,8 @@ export function sanitizeGraphState(raw: unknown, defaultHubGroupBy: PluginSettin
     projectSavedViews: src.projectSavedViews,
     viewSorts: src.viewSorts,
     hubViewState: src.hubViewState,
+    nextTaskId: src.nextTaskId,
+    nextProjectId: src.nextProjectId,
     defaultHubGroupBy,
   })
   return extractGraphStateFromSettings(parsed)
@@ -130,6 +152,7 @@ export function serializeGraphStateComment(state: GraphState): string {
     viewSorts: sanitizeViewSortsMap(clean.viewSorts),
     // `hubViewState` is never written here: it lives in its own debounced
     // `<!-- latm-hub-view: ... -->` block (see `model/hubViewState.ts`).
+    ...counterFields(clean.nextTaskId, clean.nextProjectId),
   }
   const safeJson = stringifyForHtmlComment(payload)
   return `<!-- ${GRAPH_STATE_COMMENT_PREFIX} ${safeJson} -->`
@@ -372,6 +395,11 @@ export function mergeGraphStates(
       savedViews,
       projectSavedViews,
       viewSorts,
+      // Counters only ever move forward: take the max across every copy.
+      ...counterFields(
+        maxNextEntityId(...sanitized.map((s) => s.nextTaskId)),
+        maxNextEntityId(...sanitized.map((s) => s.nextProjectId))
+      ),
     },
     defaultHubGroupBy
   )
@@ -482,6 +510,9 @@ function mergeViewListForWrite<V extends { id: string; name: string }>(
  * Only durable `latm-state` fields are merged: the result never carries
  * `hubViewState`, which is persisted (last writer wins) in its own `latm-hub-view`
  * block. Callers that keep `hubViewState` in memory re-attach it themselves.
+ *
+ * In every case `nextTaskId` / `nextProjectId` are the max of disk and local (base is
+ * ignored), so an ID counter never moves backward across devices.
  */
 export function mergeGraphStateForWrite(
   base: GraphState | null,
@@ -494,9 +525,13 @@ export function mergeGraphStateForWrite(
   if (base === null) {
     return mergeGraphStates([cleanLocal, cleanDisk], defaultHubGroupBy)
   }
+  const counters = counterFields(
+    maxNextEntityId(cleanDisk.nextTaskId, cleanLocal.nextTaskId),
+    maxNextEntityId(cleanDisk.nextProjectId, cleanLocal.nextProjectId)
+  )
   const cleanBase = withoutHubViewState(sanitizeGraphState(base, defaultHubGroupBy))
   if (sameJson(cleanDisk, cleanBase)) {
-    return cleanLocal
+    return { ...cleanLocal, ...counters }
   }
 
   const merged: GraphState = {
@@ -514,8 +549,91 @@ export function mergeGraphStateForWrite(
       cleanDisk.projectSavedViews,
       cleanLocal.projectSavedViews
     ),
+    ...counters,
   }
   return sanitizeGraphState(merged, defaultHubGroupBy)
+}
+
+export interface DeletedEntityRef {
+  entityType: EntityType
+  ticketId: string
+  numericId: number
+  lowerName: string
+}
+
+/**
+ * Builds the `GraphState` patch that cleans up after a Task/Project page was deleted
+ * (Decision B2), returning only the fields that actually change:
+ * - raises `nextTaskId` / `nextProjectId` to at least `numericId + 1`, so the deleted ID
+ *   is never handed out again (also for graphs that predate the counters);
+ * - drops `viewSorts['task:T-N']` / `viewSorts['project:P-N']`;
+ * - tasks: strips the ticket ID from every `manualOrder` (`viewSorts` and `savedViews`);
+ * - projects: strips the ticket ID or legacy lowercased page name from every task
+ *   `filter.projects` (`savedViews` and, when present, `hubViewState.tasks`).
+ */
+export function buildDeleteCleanupGraphStatePatch(
+  state: GraphState,
+  deleted: DeletedEntityRef
+): { changed: boolean; patch: Partial<GraphState> } {
+  const patch: Partial<GraphState> = {}
+  const ticketUpper = deleted.ticketId.trim().toUpperCase()
+  const isTask = deleted.entityType === 'task'
+
+  const counterKey = isTask ? 'nextTaskId' : 'nextProjectId'
+  const current = sanitizeNextEntityId(state[counterKey])
+  const floor = maxNextEntityId(current, deleted.numericId + 1)
+  if (floor !== undefined && floor !== current) {
+    patch[counterKey] = floor
+  }
+
+  const sortKey = isTask ? taskViewSortKey(ticketUpper) : projectViewSortKey(ticketUpper)
+  const withoutId = (order: readonly string[]) => order.filter((id) => id.trim().toUpperCase() !== ticketUpper)
+  let viewSortsChanged = hasOwn(state.viewSorts, sortKey)
+  const viewSorts: GraphState['viewSorts'] = {}
+  for (const [key, cfg] of Object.entries(state.viewSorts)) {
+    if (key === sortKey) continue
+    if (isTask) {
+      const manualOrder = withoutId(cfg.manualOrder)
+      if (manualOrder.length !== cfg.manualOrder.length) {
+        viewSortsChanged = true
+        viewSorts[key] = { ...cfg, manualOrder }
+        continue
+      }
+    }
+    viewSorts[key] = cfg
+  }
+  if (viewSortsChanged) patch.viewSorts = viewSorts
+
+  const withoutProject = (projects: string[]) => removeProjectFromFilterList(projects, deleted)
+
+  let savedViewsChanged = false
+  const savedViews = state.savedViews.map((view) => {
+    if (isTask) {
+      const order = view.manualOrder ?? []
+      const manualOrder = withoutId(order)
+      if (manualOrder.length === order.length) return view
+      savedViewsChanged = true
+      return { ...view, manualOrder }
+    }
+    const projects = withoutProject(view.filter.projects)
+    if (projects.length === view.filter.projects.length) return view
+    savedViewsChanged = true
+    return { ...view, filter: { ...view.filter, projects } }
+  })
+  if (savedViewsChanged) patch.savedViews = savedViews
+
+  const hub = state.hubViewState
+  if (!isTask && hub) {
+    const projects = withoutProject(hub.tasks.filter.projects)
+    if (projects.length !== hub.tasks.filter.projects.length) {
+      patch.hubViewState = {
+        ...hub,
+        tasks: { ...hub.tasks, filter: { ...hub.tasks.filter, projects } },
+      }
+    }
+  }
+
+  return { changed: Object.keys(patch).length > 0, patch }
 }
 
 export function replaceGraphStateInBlockContent(

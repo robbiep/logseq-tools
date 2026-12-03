@@ -245,6 +245,7 @@ async function main(): Promise<void> {
   }
 
   pageViews = new PageViewsManager(ctx)
+  mutations.setEntityDeletedListener((deleted) => pageViews.pruneDeletedEntityFromHubs(deleted))
 
   const reconciler = new TicketReconciler(store, mutations, {
     showToast,
@@ -569,6 +570,7 @@ async function main(): Promise<void> {
     closeActiveModal()
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
+    mutations.setEntityDeletedListener(null)
     bulkProgress.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
