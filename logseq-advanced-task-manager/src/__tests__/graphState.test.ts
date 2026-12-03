@@ -994,6 +994,79 @@ describe('GraphStatePersistence read-before-write (end to end)', () => {
     expect(parsed.parsed?.labelColors).toEqual(expected)
     expect(store.settings.labelColors).toEqual(expected)
   })
+
+  describe('back-to-back queued writes: add then delete', () => {
+    const viewOf = (name: string, id: string) =>
+      createSavedViewFromState(
+        name,
+        { preset: 'active', filter: createDefaultFilterState(DEFAULT_SETTINGS), showSubtasks: true },
+        [],
+        id
+      )
+
+    async function setupStore() {
+      const initial = createEmptyGraphState()
+      const fake = createFakeLogseq({
+        pages: [
+          { name: 'Tasks/(T-1) Alpha', blocks: ['status:: Todo'] },
+          { name: 'Tasks', blocks: [{ uuid: 'tasks-state', content: serializeGraphStateComment(initial) }] },
+        ],
+      })
+      restore = installFakeLogseq(fake)
+      const store = new TaskManagerStore()
+      await store.hydrate()
+      const diskState = () => parseGraphStateComment(fake.inspect.contents('Tasks')[0]).parsed
+      return { initial, fake, store, diskState }
+    }
+
+    it('does not resurrect a viewSorts key deleted while the write that added it was pending', async () => {
+      const { initial, fake, store, diskState } = await setupStore()
+      // Another machine syncs a saved view in: the first write merges it in, and the
+      // second (queued behind it) must still keep it rather than read it as deleted.
+      await fake.Editor.updateBlock(
+        'tasks-state',
+        serializeGraphStateComment({ ...initial, savedViews: [viewOf('Synced', 'v-remote')] })
+      )
+      const key = taskViewSortKey('T-5')
+      store.updateGraphState({ viewSorts: { [key]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-1'] } } })
+      store.updateGraphState({ viewSorts: {} })
+      await flushWrites()
+
+      expect(diskState()?.viewSorts).toEqual({})
+      expect((diskState()?.savedViews as Array<{ id: string }>).map((v) => v.id)).toEqual(['v-remote'])
+      expect(store.settings.viewSorts).toEqual({})
+      expect(store.settings.savedViews.map((v) => v.id)).toEqual(['v-remote'])
+    })
+
+    it('does not resurrect a saved view deleted while the write that created it was pending', async () => {
+      const { store, diskState } = await setupStore()
+      store.updateGraphState({ savedViews: [viewOf('Quick', 'v-quick')] })
+      store.updateGraphState({ savedViews: [] })
+      await flushWrites()
+
+      expect(diskState()?.savedViews).toEqual([])
+      expect(store.settings.savedViews).toEqual([])
+    })
+
+    it('uses the latest landed write as base across three queued writes when one fails', async () => {
+      const { fake, store, diskState } = await setupStore()
+      const real = fake.Editor.updateBlock.getMockImplementation()!
+      let calls = 0
+      fake.Editor.updateBlock.mockImplementation(async (...args) => {
+        calls++
+        if (calls === 2) throw new Error('write failed')
+        return real(...args)
+      })
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      store.updateGraphState({ savedViews: [viewOf('One', 'v-1')] }) // lands
+      store.updateGraphState({ savedViews: [viewOf('One', 'v-1'), viewOf('Two', 'v-2')] }) // fails
+      store.updateGraphState({ savedViews: [viewOf('Two', 'v-2')] }) // drops v-1, keeps v-2
+      await flushWrites()
+
+      expect((diskState()?.savedViews as Array<{ id: string }>).map((v) => v.id)).toEqual(['v-2'])
+    })
+  })
 })
 
 describe('S3.2 monotonic ID counters (nextTaskId / nextProjectId)', () => {
