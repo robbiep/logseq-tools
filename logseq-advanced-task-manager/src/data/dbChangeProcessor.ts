@@ -32,6 +32,7 @@ export interface DbChangeProcessorDeps {
     | 'getEntityByPageName'
     | 'refreshGraphStateFromTasksPage'
     | 'refreshPages'
+    | 'batch'
   >
   mutations: Pick<
     EntityMutations,
@@ -86,6 +87,8 @@ type StageRunner = (stage: DbChangeStage, work: () => void | Promise<unknown>) =
 interface DbChangeBatch {
   /** Page db ids whose names were not in the payload; resolved at the start of the batch. */
   pageIdBatch: number[]
+  /** When each page id's latest change was received, for the own-write suppression check. */
+  pageIdReceivedAt: Map<number, number>
   pageBatch: string[]
   editedPageBatch: string[]
   /** Changed block uuids per page name (blocks whose payload carried the page name). */
@@ -126,6 +129,8 @@ export class DbChangeProcessor {
 
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
   private readonly pendingPageIds = new Set<number>()
+  /** `Date.now()` when each pending page id's latest change was received. */
+  private readonly pendingPageIdReceivedAt = new Map<number, number>()
   private readonly pendingChangedPages = new Set<string>()
   private readonly pendingEditedPages = new Set<string>()
   /** Changed block uuids per page name, for the mid-edit check. */
@@ -172,6 +177,7 @@ export class DbChangeProcessor {
         }
         if (typeof page?.id === 'number') {
           this.pendingPageIds.add(page.id)
+          this.pendingPageIdReceivedAt.set(page.id, Date.now())
           if (blk.uuid) addToSetMap(this.pendingPageIdBlocks, page.id, blk.uuid)
         }
         // Either `[[Tasks]]` metadata block (durable `latm-state` or Hub `latm-hub-view`).
@@ -204,6 +210,7 @@ export class DbChangeProcessor {
 
     const batch: DbChangeBatch = {
       pageIdBatch: Array.from(this.pendingPageIds),
+      pageIdReceivedAt: new Map(this.pendingPageIdReceivedAt),
       pageBatch: Array.from(this.pendingChangedPages),
       editedPageBatch: Array.from(this.pendingEditedPages),
       pageBlocks: toArrayMap(this.pendingPageBlocks),
@@ -215,7 +222,8 @@ export class DbChangeProcessor {
 
     const gen = this.generation
     this.queue = this.queue
-      .then(() => this.processBatch(batch, gen))
+      // One store notification per batch, however many pages it refreshes or stamps.
+      .then(() => this.deps.store.batch(() => this.processBatch(batch, gen)))
       .catch(() => undefined)
     return this.queue
   }
@@ -243,10 +251,12 @@ export class DbChangeProcessor {
     if (this.destroyed) return this.queue
     const gen = this.generation
     this.queue = this.queue
-      .then(async () => {
-        const { runStage } = this.createStageRunner(gen)
-        await this.settleDeferredPages(new Set(), runStage)
-      })
+      .then(() =>
+        this.deps.store.batch(async () => {
+          const { runStage } = this.createStageRunner(gen)
+          await this.settleDeferredPages(new Set(), runStage)
+        })
+      )
       .catch(() => undefined)
     return this.queue
   }
@@ -274,6 +284,7 @@ export class DbChangeProcessor {
 
   private clearPending(): void {
     this.pendingPageIds.clear()
+    this.pendingPageIdReceivedAt.clear()
     this.pendingChangedPages.clear()
     this.pendingEditedPages.clear()
     this.pendingPageBlocks.clear()
@@ -285,14 +296,21 @@ export class DbChangeProcessor {
   /**
    * Adds an entity page to `changed` (and to `edited` unless the plugin's own write is
    * suppressed). Returns `true` for `[[Tasks]]`, whose state the caller must reload; other
-   * pages are ignored.
+   * pages are ignored. `receivedAt` is when the change arrived: suppression is judged then,
+   * not when a backlogged batch gets to it (a long bulk edit's own writes would otherwise be
+   * re-stamped as user edits once their suppression window closed).
    */
-  private classifyPage(pageName: string, changed: Set<string>, edited: Set<string>): boolean {
+  private classifyPage(
+    pageName: string,
+    changed: Set<string>,
+    edited: Set<string>,
+    receivedAt = Date.now()
+  ): boolean {
     const { store, mutations } = this.deps
     if (pageName.trim().toLowerCase() === 'tasks') return true
     if (parseEntityPageName(pageName)) {
       changed.add(pageName)
-      if (store.hasHydratedGraph && !mutations.isEditedTouchSuppressed(pageName)) {
+      if (store.hasHydratedGraph && !mutations.isEditedTouchSuppressed(pageName, receivedAt)) {
         edited.add(pageName)
       }
     }
@@ -341,9 +359,9 @@ export class DbChangeProcessor {
       return
     }
 
-    // Logseq OG sends `page: { id }` only, so blocks are attributed to their page here. The
-    // edited-touch suppression check therefore runs ~debounceMs after the change, well inside
-    // the plugin's self-write suppression window.
+    // Logseq OG sends `page: { id }` only, so blocks are attributed to their page here, possibly
+    // long after the change (a fast bulk edit keeps re-arming the debounce, then lands as one
+    // big batch). The edited-touch suppression check therefore uses each page id's receipt time.
     const changedPages = new Set(batch.pageBatch)
     const editedPages = new Set(batch.editedPageBatch)
     let shouldRefreshTasksState = batch.shouldRefreshTasksState
@@ -352,7 +370,10 @@ export class DbChangeProcessor {
         const name = await this.deps.resolvePageName(pageId)
         if (!name) return
         for (const uuid of batch.pageIdBlocks.get(pageId) ?? []) addToSetMap(pageBlocks, name, uuid)
-        if (this.classifyPage(name, changedPages, editedPages)) shouldRefreshTasksState = true
+        const receivedAt = batch.pageIdReceivedAt.get(pageId)
+        if (this.classifyPage(name, changedPages, editedPages, receivedAt)) {
+          shouldRefreshTasksState = true
+        }
       })
       if (!ok) return
     }

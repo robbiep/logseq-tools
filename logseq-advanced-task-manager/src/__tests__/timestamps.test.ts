@@ -406,6 +406,21 @@ describe('Created and Edited timestamps', () => {
       expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:00')
     })
 
+    it('judges suppression at the given change time, keeping expired entries for backlogs', async () => {
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 0, 0))
+      mutations.suppressEditedTouch('Tasks/(T-9) Backlog', 2000)
+      const writeAt = Date.now()
+
+      // Processed 5s later: a change received inside the window is still our own write...
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 0, 5))
+      expect(mutations.isEditedTouchSuppressed('Tasks/(T-9) Backlog', writeAt + 100)).toBe(true)
+      // ...one received after it is a user edit, as is "now".
+      expect(mutations.isEditedTouchSuppressed('Tasks/(T-9) Backlog', writeAt + 3000)).toBe(false)
+      expect(mutations.isEditedTouchSuppressed('Tasks/(T-9) Backlog')).toBe(false)
+      // The expired entry survived those checks for later backlogged ones.
+      expect(mutations.isEditedTouchSuppressed('Tasks/(T-9) Backlog', writeAt)).toBe(true)
+    })
+
     it('respects self-write suppression and same-minute deduplication in touchEditedTimeIfNeeded', async () => {
       const { task } = await mutations.createTask({ title: 'Live Edit Task' })
 

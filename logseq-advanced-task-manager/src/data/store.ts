@@ -105,6 +105,12 @@ export class TaskManagerStore {
    */
   private graphStateSettled = false
   private epoch = 0
+  /** Nesting depth of active `batch()` calls in the current graph epoch (0 = not batching). */
+  private batchDepth = 0
+  /** A `notify()` was deferred by an active batch; the outermost batch flushes it. */
+  private batchDirty = false
+  /** Entities changed during the active batch, so `rebuildLabels()` runs before the flush. */
+  private batchLabelsDirty = false
   /** An in-memory durable (`latm-state`) change made before settling that still needs persisting. */
   private pendingGraphStatePersist = false
   /** An in-memory `hubViewState` change made before settling that still needs persisting. */
@@ -229,7 +235,43 @@ export class TaskManagerStore {
     }
   }
 
+  /**
+   * Runs `fn` with store notifications deferred: every `notify()` (including those from
+   * `upsertLocalEntity` / `removeLocalEntity` / `renameLocalEntity` / `updateGraphState`)
+   * made while it runs is collapsed into at most one `rebuildLabels()` + `notify()` when
+   * the outermost batch settles (resolves or rejects), so a multi-entity loop re-renders
+   * mounted views once instead of once per entity. Re-entrant: nested batches only flush
+   * at depth 0. Explicit (not microtask coalescing) because each loop step awaits Logseq IPC.
+   *
+   * A graph switch (`resetForGraphChange()`) clears the batch state and notifies at once;
+   * a batch started in the old epoch then never decrements the new depth nor flushes a
+   * stale `notify()` into the new graph.
+   */
+  public async batch<T>(fn: () => Promise<T>): Promise<T> {
+    const epoch = this.epoch
+    this.batchDepth++
+    try {
+      return await fn()
+    } finally {
+      if (this.epoch === epoch && this.batchDepth > 0) {
+        this.batchDepth--
+        if (this.batchDepth === 0 && this.batchDirty) {
+          const rebuild = this.batchLabelsDirty
+          this.batchDirty = false
+          this.batchLabelsDirty = false
+          if (rebuild) this.rebuildLabels()
+          this.notify()
+        }
+      }
+    }
+  }
+
+  /** Bumps `version` and calls listeners; deferred to the outermost `batch()` while batching. */
   public notify(): void {
+    if (this.batchDepth > 0) {
+      this.batchDirty = true
+      return
+    }
     this.version++
     for (const fn of this.listeners) {
       try {
@@ -442,6 +484,11 @@ export class TaskManagerStore {
     this.lastHydratedGraphUrl = null
     this.lastHydratedGraphName = null
     this.epoch++
+    // Abandon any batch of the old graph before notifying, so this reset notification
+    // fires now and the aborted batch can never flush into the new graph.
+    this.batchDepth = 0
+    this.batchDirty = false
+    this.batchLabelsDirty = false
     this.graphState = null
     this.graphStateLoadedFromPage = false
     this.graphStateSettled = false
@@ -705,6 +752,17 @@ export class TaskManagerStore {
     }
   }
 
+  /** `rebuildLabels()` + `notify()`, both deferred to the outermost `batch()` while batching. */
+  private notifyEntitiesChanged(): void {
+    if (this.batchDepth > 0) {
+      this.batchLabelsDirty = true
+      this.batchDirty = true
+      return
+    }
+    this.rebuildLabels()
+    this.notify()
+  }
+
   public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
     if (record.entityType === 'task') {
       this.projectsByLower.delete(record.lowerName)
@@ -714,10 +772,7 @@ export class TaskManagerStore {
       this.projectsByLower.set(record.lowerName, record)
     }
     this.rebuildTicketIndex()
-    if (notifyListeners) {
-      this.rebuildLabels()
-      this.notify()
-    }
+    if (notifyListeners) this.notifyEntitiesChanged()
   }
 
   public removeLocalEntity(pageName: string, notifyListeners = true): boolean {
@@ -727,10 +782,7 @@ export class TaskManagerStore {
     this.tasksByLower.delete(lower)
     this.projectsByLower.delete(lower)
     this.rebuildTicketIndex()
-    if (notifyListeners) {
-      this.rebuildLabels()
-      this.notify()
-    }
+    if (notifyListeners) this.notifyEntitiesChanged()
     return true
   }
 

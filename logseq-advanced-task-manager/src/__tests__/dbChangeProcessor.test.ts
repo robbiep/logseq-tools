@@ -46,6 +46,11 @@ const PAGE_IDS = new Map<number, string>([
   [13, 'Journal page'],
 ])
 
+/** `store.batch` stand-in: runs `fn` directly (notifications are not modelled here). */
+function passThroughBatch<T>(fn: () => Promise<T>): Promise<T> {
+  return fn()
+}
+
 /** Plain-object deps that record every stage call (in order) into `log`. */
 function createHarness(opts: { debounceMs?: number } = {}) {
   const log: string[] = []
@@ -68,9 +73,10 @@ function createHarness(opts: { debounceMs?: number } = {}) {
     refreshPages: vi.fn(async (names: string[]) => {
       log.push(`refresh:${names.join(',')}`)
     }),
+    batch: passThroughBatch,
   }
   const mutations = {
-    isEditedTouchSuppressed: vi.fn((_name: string) => false),
+    isEditedTouchSuppressed: vi.fn((_name: string, _at?: number) => false),
     touchEditedTimeIfNeeded: vi.fn(
       async (name: string, _opts?: { previousStatus?: string | null }) => {
         log.push(`touch:${name}`)
@@ -261,6 +267,25 @@ describe('DbChangeProcessor', () => {
       await h.processor.flush()
       expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
       expect(h.mutations.touchEditedTimeIfNeeded.mock.calls.map((c) => c[0])).toEqual([TASK_B])
+    })
+
+    it('judges own-write suppression at receipt time, not when a backlog is processed', async () => {
+      vi.useFakeTimers()
+      const h = createHarness()
+      // The plugin's own write to Task A: suppressed for changes received until `windowEnd`.
+      const windowEnd = Date.now() + 2000
+      h.mutations.isEditedTouchSuppressed.mockImplementation(
+        (name: string, at = Date.now()) => name === TASK_A && at <= windowEnd
+      )
+      h.processor.enqueue([ogBlock('a1', 11)])
+      // A long bulk edit keeps the processor busy past the window before it gets to the batch.
+      vi.advanceTimersByTime(5000)
+      await h.processor.flush()
+
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A])
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+      const [, at] = h.mutations.isEditedTouchSuppressed.mock.calls[0] ?? []
+      expect(at).toBeLessThanOrEqual(windowEnd)
     })
 
     it('classifies a page entity in the payload by its own name', async () => {

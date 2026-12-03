@@ -170,6 +170,7 @@ const STORE_PASS_THROUGH = [
   'upsertLocalEntity',
   'removeLocalEntity',
   'renameLocalEntity',
+  'batch',
 ] as const satisfies ReadonlyArray<MethodKeys<TaskManagerStore>>
 
 /**

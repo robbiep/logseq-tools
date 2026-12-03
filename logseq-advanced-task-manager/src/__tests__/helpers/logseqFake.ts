@@ -328,6 +328,8 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       }
     ),
     deletePage: vi.fn(async (name: string): Promise<void> => {
+      // Logseq OG's `page-handler/delete!` always redirects to home (journals) first.
+      state.currentPage = null
       const page = findPage(name)
       if (!page) return
       forgetTree(page.children)
@@ -467,6 +469,10 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     getUserConfigs: vi.fn(async (): Promise<Record<string, unknown>> => ({ ...state.userConfigs })),
     pushState: vi.fn((route: string, params?: Record<string, unknown>): void => {
       if (route === 'page' && typeof params?.name === 'string') state.currentPage = params.name
+    }),
+    replaceState: vi.fn((route: string, params?: Record<string, unknown>): void => {
+      if (route === 'page' && typeof params?.name === 'string') state.currentPage = params.name
+      else if (route === 'home') state.currentPage = null
     }),
     onCurrentGraphChanged: vi.fn((cb: (e: { graph: FakeGraphInfo | null }) => void) => {
       graphListeners.add(cb)
