@@ -246,6 +246,41 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     expect(STYLES).toContain('.latm-hub-page .add-block')
   })
 
+  it('patches a mounted Hub in place for a single-task edit, else re-renders it (S6.7)', async () => {
+    const other = createTaskRecord({ numericId: 43, title: 'Ship fix', status: 'TODO' })
+    ctx.store.upsertLocalEntity({ ...task, status: 'TODO' })
+    ctx.store.upsertLocalEntity(other)
+    await manager.sync()
+    const mount = document.querySelector('[data-latm-mount="tasks-hub"]') as HTMLElement
+    const row = (ticket: string) => mount.querySelector(`.latm-task-row[data-latm-task-ticket="${ticket}"]`)
+    const editPriority = (name: string, priority: TaskRecord['priority']) =>
+      ctx.store.upsertLocalEntity({ ...ctx.store.getTask(name)!, priority })
+    const hub = mount.querySelector('.latm-hub')
+    const otherRow = row('T-43')
+    const editedRow = row('T-42')
+    expect(otherRow).not.toBeNull()
+    expect(editedRow).not.toBeNull()
+
+    // One task edited since the last render: patched in place.
+    editPriority(task.originalName, 'Low')
+    manager.refreshMounted()
+    expect(mount.querySelector('.latm-hub')).toBe(hub)
+    expect(row('T-43')).toBe(otherRow)
+    expect(row('T-42')).not.toBe(editedRow)
+
+    // A missed notification (two versions since the last render): full re-render.
+    editPriority(task.originalName, 'High')
+    editPriority(task.originalName, 'Medium')
+    manager.refreshMounted()
+    expect(mount.querySelector('.latm-hub')).not.toBe(hub)
+
+    // Any full change: full re-render.
+    const hub2 = mount.querySelector('.latm-hub')
+    ctx.store.notify()
+    manager.refreshMounted()
+    expect(mount.querySelector('.latm-hub')).not.toBe(hub2)
+  })
+
   it('hides Hierarchy, Page References, and blocks on Tasks Management Page while blocking native edits', async () => {
     await manager.sync()
 

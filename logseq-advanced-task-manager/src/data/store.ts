@@ -43,6 +43,40 @@ import { normalizeUuid } from './uuid'
 
 type StoreListener = () => void
 
+/**
+ * What a store notification changed (S6.7), exposed as `store.lastChange` for the
+ * `version` it was delivered at. Mounted Tasks Hubs use a `task-updated` change to patch
+ * the edited row in place instead of re-rendering; anything else is `full`.
+ *
+ * - `task-updated`: exactly one existing Task record was replaced (same `lowerName`) since
+ *   the previous notification. `prev` is the record as of that previous notification, so a
+ *   view rendered at `version - 1` can compare against it.
+ * - `full`: everything else (several entities, creates, deletes, renames, graph state,
+ *   settings, hydration, graph switches, or any plain `notify()`).
+ *
+ * Changes noted between two notifications merge: two updates of the same task stay one
+ * `task-updated` (first `prev`, last `next`); any other combination becomes `full`. A
+ * `batch()` delivers what it accumulated, so a batch that touched one task stays
+ * `task-updated` and a multi-entity batch is `full`.
+ */
+export type StoreChange =
+  | { kind: 'full'; version: number }
+  | {
+      kind: 'task-updated'
+      version: number
+      lowerName: string
+      prev: TaskRecord
+      next: TaskRecord
+    }
+
+export type TaskUpdatedChange = Extract<StoreChange, { kind: 'task-updated' }>
+
+type PendingStoreChange =
+  | { kind: 'full' }
+  | { kind: 'task-updated'; lowerName: string; prev: TaskRecord; next: TaskRecord }
+
+const FULL_CHANGE: PendingStoreChange = { kind: 'full' }
+
 interface PreBlockRow {
   pageLower: string
   content: string
@@ -100,6 +134,8 @@ export class TaskManagerStore {
   public startOfWeek = 0
   public settings: PluginSettings = DEFAULT_SETTINGS
   public version = 0
+  /** What the notification that produced `version` changed; see `StoreChange`. */
+  public lastChange: StoreChange = { kind: 'full', version: 0 }
   /**
    * Monotonic counter bumped by every status-history-only notification
    * (`notifyStatusHistory()`). Status Change History sections key their render on
@@ -114,6 +150,8 @@ export class TaskManagerStore {
   public isInitialLoading = false
 
   private listeners = new Set<StoreListener>()
+  /** Changes noted since the last delivered notification (`null` = none yet). */
+  private pendingChange: PendingStoreChange | null = null
   private statusHistoryListeners = new Set<StoreListener>()
   private hydrating: Promise<HydrateResult> | null = null
   private rehydrateRequested = false
@@ -307,20 +345,58 @@ export class TaskManagerStore {
           }
           if (this.batchDirty) {
             this.batchDirty = false
-            this.notify()
+            // Delivers what the batch noted (one task's update stays `task-updated`).
+            this.deliver()
           }
         }
       }
     }
   }
 
-  /** Bumps `version` and calls listeners; deferred to the outermost `batch()` while batching. */
+  /**
+   * Bumps `version` and calls listeners; deferred to the outermost `batch()` while batching.
+   * A plain `notify()` is always a `full` change (see `StoreChange`).
+   */
   public notify(): void {
+    this.noteChange(FULL_CHANGE)
+    this.deliver()
+  }
+
+  /** Records a change for the next delivered notification, merging per `StoreChange`. */
+  private noteChange(change: PendingStoreChange): void {
+    const pending = this.pendingChange
+    if (pending === null) {
+      this.pendingChange = change
+    } else if (
+      pending.kind === 'task-updated' &&
+      change.kind === 'task-updated' &&
+      pending.lowerName === change.lowerName
+    ) {
+      this.pendingChange = { ...pending, next: change.next }
+    } else {
+      this.pendingChange = FULL_CHANGE
+    }
+  }
+
+  /** Notes the replacement of `prev` by `record` (a `task-updated` change only for Tasks). */
+  private noteEntityReplaced(prev: EntityRecord | undefined, record: EntityRecord): void {
+    this.noteChange(
+      prev && prev.entityType === 'task' && record.entityType === 'task' && prev.lowerName === record.lowerName
+        ? { kind: 'task-updated', lowerName: record.lowerName, prev, next: record }
+        : FULL_CHANGE
+    )
+  }
+
+  /** Delivers the noted changes: bumps `version`, sets `lastChange`, calls listeners. */
+  private deliver(): void {
     if (this.batchDepth > 0) {
       this.batchDirty = true
       return
     }
     this.version++
+    const change = this.pendingChange ?? FULL_CHANGE
+    this.pendingChange = null
+    this.lastChange = { ...change, version: this.version }
     for (const fn of this.listeners) {
       try {
         fn()
@@ -557,6 +633,7 @@ export class TaskManagerStore {
     this.batchDepth = 0
     this.batchDirty = false
     this.batchStatusHistoryDirty = false
+    this.pendingChange = null
     this.graphState = null
     this.graphStateLoadedFromPage = false
     this.graphStateSettled = false
@@ -830,13 +907,14 @@ export class TaskManagerStore {
     if (historyChanged) {
       this.notifyStatusHistory()
     }
-    // Upserts/removes above marked labels dirty only if some entity's labels changed.
-    if (changed) this.notify()
+    // Upserts/removes above marked labels dirty only if some entity's labels changed, and
+    // noted what changed (one task's refresh stays patchable).
+    if (changed) this.deliver()
   }
 
   public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
-    this.applyLocalUpsert(record)
-    if (notifyListeners) this.notify()
+    this.noteEntityReplaced(this.applyLocalUpsert(record), record)
+    if (notifyListeners) this.deliver()
   }
 
   /**
@@ -845,8 +923,13 @@ export class TaskManagerStore {
    */
   public upsertLocalEntities(records: readonly EntityRecord[], notifyListeners = true): void {
     if (records.length === 0) return
-    for (const record of records) this.applyLocalUpsert(record)
-    if (notifyListeners) this.notify()
+    for (const record of records) {
+      const prev = this.applyLocalUpsert(record)
+      // One record is a single-task change; several are always `full` (see `StoreChange`).
+      if (records.length === 1) this.noteEntityReplaced(prev, record)
+    }
+    if (records.length > 1) this.noteChange(FULL_CHANGE)
+    if (notifyListeners) this.deliver()
   }
 
   public removeLocalEntity(pageName: string, notifyListeners = true): boolean {
@@ -857,7 +940,8 @@ export class TaskManagerStore {
     this.projectsByLower.delete(lower)
     if (!this.removeFromTicketIndex(existing)) this.rebuildTicketIndex()
     if (existing.labels.length > 0) this.labelsDirty = true
-    if (notifyListeners) this.notify()
+    this.noteChange(FULL_CHANGE)
+    if (notifyListeners) this.deliver()
     return true
   }
 
@@ -867,9 +951,10 @@ export class TaskManagerStore {
    * the order a full rebuild would give: a replaced record stays in its slot (its map key
    * keeps its position) and a new key goes last. A task ↔ project switch under one page
    * name, or an index that no longer holds the previous record, falls back to the full
-   * rebuild. Marks labels dirty only when the record's labels changed.
+   * rebuild. Marks labels dirty only when the record's labels changed. Returns the record
+   * it replaced (if any), for change tracking.
    */
-  private applyLocalUpsert(record: EntityRecord): void {
+  private applyLocalUpsert(record: EntityRecord): EntityRecord | undefined {
     const prevSameType =
       record.entityType === 'task'
         ? this.tasksByLower.get(record.lowerName)
@@ -895,6 +980,7 @@ export class TaskManagerStore {
 
     const prevLabels = (prevSameType ?? prevOtherType)?.labels ?? []
     if (!sameLabels(prevLabels, record.labels)) this.labelsDirty = true
+    return prevSameType ?? prevOtherType
   }
 
   /**

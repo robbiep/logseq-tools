@@ -145,6 +145,24 @@ export class SelectionController {
    */
   registerItem(key: string, itemEl: HTMLElement, checkboxEl: HTMLInputElement): void {
     this.items.push({ key, itemEl, checkboxEl })
+    this.wireItem(key, itemEl, checkboxEl)
+  }
+
+  /**
+   * Swaps the elements of an already registered item (an in-place row patch) and wires the
+   * new ones, keeping its position, selection and anchor. Returns `false` when `key` is not
+   * registered. Call `sync()` afterwards to apply the selected state to the new elements.
+   */
+  replaceItem(key: string, itemEl: HTMLElement, checkboxEl: HTMLInputElement): boolean {
+    const item = this.items.find((it) => it.key === key)
+    if (!item) return false
+    item.itemEl = itemEl
+    item.checkboxEl = checkboxEl
+    this.wireItem(key, itemEl, checkboxEl)
+    return true
+  }
+
+  private wireItem(key: string, itemEl: HTMLElement, checkboxEl: HTMLInputElement): void {
     const { selected, anchor } = this.opts
 
     if (this.opts.rowClickSelect) {

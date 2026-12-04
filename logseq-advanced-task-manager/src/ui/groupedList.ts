@@ -34,6 +34,7 @@ import {
   resolveStatusGroup,
 } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
+import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { asHostElement } from './dom'
@@ -49,7 +50,12 @@ import {
 } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
-import { applyRowHeights, captureRowLayout, restoreScrollAnchor } from './rowLayout'
+import {
+  applyRowHeights,
+  captureRowLayout,
+  copyRowIntrinsicSize,
+  restoreScrollAnchor,
+} from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import { appendRichTitle } from './richTitle'
 import { openStatusPopover } from './statusPopover'
@@ -63,6 +69,11 @@ const fallbackSelectionState = new WeakMap<
 const keyboardGrabStateByDoc = new WeakMap<
   Document,
   { ticketId: string; refocus: boolean; announcement: string | null }
+>()
+/** In-place patchers of rendered lists (S6.7), registered by `renderGroupedList`. */
+const groupedListPatchers = new WeakMap<
+  HTMLElement,
+  (nextOpts: GroupedListOptions, change: TaskUpdatedChange) => boolean
 >()
 
 const DRAG_THRESHOLD_PX = 4
@@ -93,7 +104,30 @@ export function flushPendingKeyboardGrabFocus(root: HTMLElement): void {
   handle.focus({ preventScroll: true })
 }
 
+/**
+ * Applies a single-task store change (`store.lastChange`, `task-updated`) to a list that
+ * `renderGroupedList` rendered into `container` from the previous store version, without
+ * rebuilding it (S6.7): only the edited task's row and its rendered ancestors' rows (their
+ * subtask progress) are rebuilt and swapped in place, and every group header's count and
+ * project progress is updated. `nextOpts` are the options a full render would use now.
+ *
+ * Returns `false`, changing nothing, whenever a full `renderGroupedList` is needed instead:
+ * the change moves the task to another parent, group or sort position, makes it enter or
+ * leave the view, changes any other row's place, expansion or context state, or any option
+ * other than the task data changed; also while a row drag is in progress, when nothing was
+ * rendered (empty state) or the container is detached.
+ */
+export function patchGroupedList(
+  container: HTMLElement,
+  nextOpts: GroupedListOptions,
+  change: TaskUpdatedChange
+): boolean {
+  const patcher = groupedListPatchers.get(container)
+  return patcher ? patcher(nextOpts, change) : false
+}
+
 export function clearGroupedListResources(container: HTMLElement): void {
+  groupedListPatchers.delete(container)
   const controllers = groupedListControllers.get(container)
   if (controllers) {
     for (const ctrl of controllers) ctrl.destroy()
@@ -172,11 +206,27 @@ interface RenderedTaskEntry {
 }
 
 interface RenderedGroupEntry {
+  /** Replaced by an in-place patch with the equal-keyed group of the newer data. */
   group: TaskGroup
   groupEl: HTMLElement
   checkboxEl: HTMLInputElement | null
   rootLowerNames: string[]
   entries: RenderedTaskEntry[]
+  /** Header task count (`null` without a header); updated in place by a patch. */
+  countEl: HTMLElement | null
+  /** Project group progress bar parts; updated in place by a patch. */
+  progressEls: { fill: HTMLElement; count: HTMLElement } | null
+}
+
+/** Lookup data for a rendered row (delegated events and in-place patches). */
+interface RowMeta {
+  lowerName: string
+  rowEl: HTMLElement
+  /** `null` for read-only context rows. */
+  entry: RenderedTaskEntry | null
+  groupEntry: RenderedGroupEntry
+  depth: number
+  parentOriginalName: string | null
 }
 
 export async function applyGroupPropertyDrop(
@@ -301,9 +351,12 @@ async function applyTaskDropMutationsUnbatched(
 export function renderGroupedList(
   container: HTMLElement,
   ctx: UiContext,
-  opts: GroupedListOptions
+  initialOpts: GroupedListOptions
 ): void {
   const { doc, store, mutations } = ctx
+  // Reassigned (with the derived data below) by an in-place patch, so every closure of this
+  // render reads the latest options and task data.
+  let opts = initialOpts
   const settings = store.settings
   const showSubtasks = opts.showSubtasks !== false
   const viewMode: TaskViewMode = opts.viewMode === 'table' ? 'table' : 'list'
@@ -338,7 +391,7 @@ export function renderGroupedList(
     opts.groupBy === 'priority'
   const canDragRows = canDragBetweenGroups || Boolean(opts.onReorderTasks)
 
-  const allTasks = store.getAllTasks()
+  let allTasks = store.getAllTasks()
   // Progress rollups: built lazily at most once per render (one O(N) pass each), then
   // O(1) per group header / row instead of rescanning `allTasks` every time.
   let projectProgress: Map<string, ProgressStats> | null = null
@@ -350,23 +403,27 @@ export function renderGroupedList(
 
   // Notion-style filtered hierarchy: ancestors excluded by filters stay visible as
   // de-emphasized context rows so matching subtasks keep their nested position.
-  const filteredTree = buildFilteredTaskTree(opts.tasks, store.tasksByLower, {
-    includeContext: showSubtasks,
-    rootParentLowerName,
-    primaryLowerNames: opts.primaryLowerNames,
-  })
-  const subtaskIndex = filteredTree.subtaskIndex
-  const contextLowerNames = filteredTree.contextLowerNames
-  const forcedExpandedLowerNames = filteredTree.forcedExpandedLowerNames
+  const buildTree = (o: GroupedListOptions) =>
+    buildFilteredTaskTree(o.tasks, store.tasksByLower, {
+      includeContext: showSubtasks,
+      rootParentLowerName,
+      primaryLowerNames: o.primaryLowerNames,
+    })
+  const buildGroups = (o: GroupedListOptions, tree: ReturnType<typeof buildFilteredTaskTree>) =>
+    groupFilteredTaskTree(tree, {
+      groupBy: o.groupBy,
+      projects: o.projects,
+      settings,
+      search: o.search,
+      includeEmptyGroups: false,
+      hideUnassignedIfEmpty: o.hideUnassignedIfEmpty,
+    })
+  let filteredTree = buildTree(opts)
+  let subtaskIndex = filteredTree.subtaskIndex
+  let contextLowerNames = filteredTree.contextLowerNames
+  let forcedExpandedLowerNames = filteredTree.forcedExpandedLowerNames
 
-  const groups = groupFilteredTaskTree(filteredTree, {
-    groupBy: opts.groupBy,
-    projects: opts.projects,
-    settings,
-    search: opts.search,
-    includeEmptyGroups: false,
-    hideUnassignedIfEmpty: opts.hideUnassignedIfEmpty,
-  })
+  let groups = buildGroups(opts, filteredTree)
 
   if (groups.length === 0) {
     container.classList.remove('latm-has-selection')
@@ -1734,6 +1791,363 @@ export function renderGroupedList(
     })
   }
 
+  /**
+   * Keyboard grab-move-drop on a row's drag handle (delegated `keydown`): Space/Enter picks the
+   * row up or drops it, arrows move / nest / promote it, Escape cancels.
+   */
+  const onHandleKeydown = (e: KeyboardEvent, entry: RenderedTaskEntry, group: TaskGroup) => {
+    const handleEl = entry.handleEl
+    if (!handleEl) return
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      const cur = keyboardGrabStateByDoc.get(doc)
+      if (cur?.ticketId === entry.ticketId) {
+        keyboardGrabStateByDoc.delete(doc)
+        handleEl.setAttribute('aria-pressed', 'false')
+        entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
+        announce(`Dropped ${entry.ticketId} ${entry.title}.`)
+      } else {
+        keyboardGrabStateByDoc.set(doc, {
+          ticketId: entry.ticketId,
+          refocus: false,
+          announcement: null,
+        })
+        handleEl.setAttribute('aria-pressed', 'true')
+        entry.rowEl.classList.add('latm-task-row-kbd-grabbed')
+        announce(
+          `Picked up ${entry.ticketId} ${entry.title}. Use Up and Down arrow keys to move, Left and Right to nest or promote, Space or Enter to drop, Escape to cancel.`
+        )
+      }
+      return
+    }
+
+    const cur = keyboardGrabStateByDoc.get(doc)
+    if (!cur || cur.ticketId !== entry.ticketId) return
+
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      keyboardGrabStateByDoc.delete(doc)
+      handleEl.setAttribute('aria-pressed', 'false')
+      entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
+      announce(`Reorder canceled for ${entry.ticketId}.`)
+      return
+    }
+
+    const dispatchKeyboardMove = (
+      req: ReorderTasksRequest,
+      msg: string
+    ) => {
+      cur.refocus = true
+      cur.announcement = msg
+      if (opts.onReorderTasks) {
+        opts.onReorderTasks(req)
+      } else if (canDragBetweenGroups && (req.isCrossGroup || req.isParentChange)) {
+        reportFailure(
+          ctx,
+          applyTaskDropMutations(ctx, req, opts.groupBy, {
+            expandedSubtasks: opts.expandedSubtasks,
+            rootParentTaskName: opts.rootParentTaskName,
+          })
+        )
+      }
+
+      if (doc.querySelector('[data-latm-modal]') || handleEl.isConnected) {
+        if (doc.querySelector('[data-latm-modal]')) {
+          keyboardGrabStateByDoc.delete(doc)
+          handleEl.setAttribute('aria-pressed', 'false')
+          entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
+        } else {
+          cur.refocus = false
+        }
+      }
+    }
+
+    const curIdx = renderedEntries.findIndex((r) => r.lowerName === entry.lowerName)
+    if (curIdx === -1) return
+    const forbidden = collectForbiddenDropTargets([entry.lowerName], allTasks)
+
+    if (e.key === 'ArrowRight' && showSubtasks) {
+      e.preventDefault()
+      e.stopPropagation()
+      let prevSibling: RenderedTaskEntry | null = null
+      for (let i = curIdx - 1; i >= 0; i--) {
+        const cand = renderedEntries[i]
+        if (cand.groupKey !== entry.groupKey || cand.depth < entry.depth) break
+        if (cand.parentLowerName === entry.parentLowerName) {
+          prevSibling = cand
+          break
+        }
+      }
+      if (!prevSibling || forbidden.has(prevSibling.lowerName)) {
+        announce(`Cannot nest ${entry.ticketId} further here.`)
+        return
+      }
+      dispatchKeyboardMove(
+        {
+          draggedTaskNames: [entry.originalName],
+          targetTaskName: prevSibling.originalName,
+          position: 'inside',
+          targetGroup: group,
+          targetParentName: prevSibling.originalName,
+          isCrossGroup: false,
+          isParentChange: true,
+        },
+        `Nested ${entry.ticketId} under ${prevSibling.ticketId}.`
+      )
+      return
+    }
+
+    if (e.key === 'ArrowLeft' && showSubtasks && entry.depth > 0 && entry.parentLowerName) {
+      e.preventDefault()
+      e.stopPropagation()
+      const parentEntry = renderedEntries.find(
+        (r) => r.lowerName === entry.parentLowerName && r.groupKey === entry.groupKey
+      )
+      if (!parentEntry) return
+      dispatchKeyboardMove(
+        {
+          draggedTaskNames: [entry.originalName],
+          targetTaskName: parentEntry.originalName,
+          position: 'after',
+          targetGroup: group,
+          targetParentName: parentEntry.parentOriginalName,
+          isCrossGroup: false,
+          isParentChange: true,
+        },
+        `Moved ${entry.ticketId} out of ${parentEntry.ticketId}.`
+      )
+      return
+    }
+
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      e.stopPropagation()
+      const step = e.key === 'ArrowUp' ? -1 : 1
+      let nextIdx = curIdx + step
+      while (
+        nextIdx >= 0 &&
+        nextIdx < renderedEntries.length &&
+        (forbidden.has(renderedEntries[nextIdx].lowerName) ||
+          Boolean(
+            renderedEntries[nextIdx].parentLowerName &&
+            forbidden.has(renderedEntries[nextIdx].parentLowerName!)
+          ))
+      ) {
+        nextIdx += step
+      }
+      if (nextIdx < 0 || nextIdx >= renderedEntries.length) {
+        announce(
+          e.key === 'ArrowUp'
+            ? `${entry.ticketId} is at the top of the list.`
+            : `${entry.ticketId} is at the bottom of the list.`
+        )
+        return
+      }
+
+      const targetEntry = renderedEntries[nextIdx]
+      const targetGroupEntry = renderedGroups.find(
+        (g) => g.group.key === targetEntry.groupKey
+      )
+      const targetTask = targetGroupEntry
+        ? getTaskRecord(targetEntry.lowerName, targetGroupEntry.group)
+        : null
+      if (!targetGroupEntry || !targetTask) return
+
+      const position = e.key === 'ArrowUp' ? 'before' : 'after'
+      const isCrossGroup = targetEntry.groupKey !== entry.groupKey
+      const isParentChange =
+        (entry.parentLowerName ?? null) !== (targetEntry.parentLowerName ?? null)
+      dispatchKeyboardMove(
+        {
+          draggedTaskNames: [entry.originalName],
+          targetTaskName: targetTask.originalName,
+          position,
+          targetGroup: targetGroupEntry.group,
+          targetParentName: targetEntry.parentOriginalName,
+          isCrossGroup,
+          isParentChange,
+        },
+        `Moved ${entry.ticketId} to position ${nextIdx + 1} of ${renderedEntries.length}.`
+      )
+    }
+  }
+
+  /** Drag handle lost focus (delegated `focusout`): drop an un-moved keyboard grab. */
+  const onHandleBlur = (entry: RenderedTaskEntry) => {
+    const cur = keyboardGrabStateByDoc.get(doc)
+    if (cur && cur.ticketId === entry.ticketId && !cur.refocus) {
+      keyboardGrabStateByDoc.delete(doc)
+      entry.handleEl?.setAttribute('aria-pressed', 'false')
+      entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
+    }
+  }
+
+  // Rendered rows by element (delegated events) and by task (in-place patches).
+  let rowMetaByEl = new WeakMap<HTMLElement, RowMeta>()
+  const rowMetaByLower = new Map<string, RowMeta>()
+  const setRowMeta = (meta: RowMeta) => {
+    rowMetaByEl.set(meta.rowEl, meta)
+    rowMetaByLower.set(meta.lowerName, meta)
+  }
+
+  /** Marks a row's handle as keyboard-grabbed when the document's grab targets its task. */
+  const applyKeyboardGrabState = (entry: RenderedTaskEntry) => {
+    if (!canDragRows || !entry.handleEl) return
+    const isGrabbed = keyboardGrabStateByDoc.get(doc)?.ticketId === entry.ticketId
+    entry.handleEl.setAttribute('aria-pressed', String(isGrabbed))
+    entry.rowEl.classList.toggle('latm-task-row-kbd-grabbed', isGrabbed)
+  }
+
+  /** Registers a freshly rendered row (selection, drag hit-testing, delegated events). */
+  const registerRow = (info: RenderedRowInfo, groupEntry: RenderedGroupEntry) => {
+    setRowMeta({ ...info, groupEntry })
+    const entry = info.entry
+    if (!entry) return
+    renderedEntries.push(entry)
+    groupEntry.entries.push(entry)
+    groupEntry.rootLowerNames.push(entry.lowerName)
+    selection.registerItem(entry.lowerName, entry.rowEl, entry.checkboxEl)
+    applyKeyboardGrabState(entry)
+  }
+
+  const rowRenderOptions = (
+    groupEntry: RenderedGroupEntry,
+    depth: number,
+    parentOriginalName: string | null,
+    onRow: (info: RenderedRowInfo, groupEntry: RenderedGroupEntry) => void,
+    rowOnly = false
+  ): TaskRowRenderOptions => ({
+    depth,
+    parentOriginalName,
+    group: groupEntry.group,
+    subtaskIndex,
+    contextLowerNames,
+    forcedExpandedLowerNames,
+    getSubtaskProgress: getSubtaskProgressFor,
+    showSubtasks,
+    viewMode,
+    activeSortBy: opts.activeSortBy,
+    hideProjectPill: hideProjectColumn,
+    lockedProjectName: opts.lockedProjectName ?? null,
+    defaultStatusForQuickAdd: opts.defaultStatusForQuickAdd,
+    expandedSubtasks: opts.expandedSubtasks,
+    canDrag: canDragRows,
+    activeControllers,
+    onRowRendered: (info) => onRow(info, groupEntry),
+    rowOnly,
+  })
+
+  // -------------------------------------------------------------------------------------
+  // Delegated row events (S6.7): one set of listeners on the list container instead of
+  // ~10-15 per row. Row controls are found by `data-latm-row-action` / `.latm-drag-handle`
+  // and their row by `rowMetaByEl`; the task is read from the store when the event fires.
+  // Each handler stops propagation at the container, like the old per-control listeners
+  // did at the control (the Hub mount also stops `mousedown`/`click` from reaching Logseq).
+  // -------------------------------------------------------------------------------------
+  const rowMetaFor = (el: HTMLElement | null): RowMeta | null => {
+    const rowEl = el?.closest<HTMLElement>('.latm-task-row')
+    if (!rowEl || !container.contains(rowEl)) return null
+    return rowMetaByEl.get(rowEl) ?? null
+  }
+  const latestTask = (meta: RowMeta): TaskRecord | null =>
+    store.getTask(meta.lowerName) ?? opts.tasks.find((t) => t.lowerName === meta.lowerName) ?? null
+  /** The row control (`data-latm-row-action` or drag handle) an event targets, if any. */
+  const rowControlFor = (target: HTMLElement | null): HTMLElement | null => {
+    const el = target?.closest<HTMLElement>('[data-latm-row-action], .latm-drag-handle')
+    return el && rowMetaFor(el) ? el : null
+  }
+
+  const onListMouseDown = (e: MouseEvent) => {
+    // Keep focus where it is and Logseq's outliner out of it (was per control).
+    if (!rowControlFor(asHostElement(e.target))) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  const onListClickCapture = (e: MouseEvent) => {
+    // Row click while selecting adds subtask rows too (root rows: `SelectionController`).
+    if (!opts.selectRowsOnClickWhenSelecting) return
+    const target = asHostElement(e.target)
+    const meta = rowMetaFor(target)
+    if (!meta?.entry || meta.depth === 0) return
+    if (target?.closest('.latm-row-select, .latm-drag-handle, .latm-subtask-toggle')) return
+    if (selection.selectForRowClick(meta.lowerName, e.shiftKey)) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  }
+
+  const onListClick = (e: MouseEvent) => {
+    const controlEl = rowControlFor(asHostElement(e.target))
+    if (!controlEl) return
+    e.preventDefault()
+    e.stopPropagation()
+    const action = controlEl.getAttribute('data-latm-row-action')
+    if (!action || !ROW_ACTIONS.has(action)) return // drag handle: click does nothing
+    if ((controlEl as HTMLButtonElement).disabled) return
+    const meta = rowMetaFor(controlEl)
+    if (!meta) return
+    if (action === 'subtask-toggle') {
+      if (forcedExpandedLowerNames.has(meta.lowerName)) return
+      if (opts.expandedSubtasks.has(meta.lowerName)) opts.expandedSubtasks.delete(meta.lowerName)
+      else opts.expandedSubtasks.add(meta.lowerName)
+      renderGroupedList(container, ctx, opts)
+      return
+    }
+    const task = latestTask(meta)
+    if (!task) return
+    dispatchRowAction(ctx, action as Exclude<RowAction, 'subtask-toggle'>, task, controlEl, e.shiftKey)
+  }
+
+  const onListPointerDown = (e: PointerEvent) => {
+    if (!canDragRows) return
+    const target = asHostElement(e.target)
+    const meta = rowMetaFor(target)
+    if (!meta?.entry) return
+    const fromHandle = Boolean(meta.entry.handleEl && target && meta.entry.handleEl.contains(target))
+    startPointerDrag(e, meta.entry, meta.groupEntry.group, fromHandle)
+  }
+
+  const handleEntryFor = (target: HTMLElement | null): RowMeta | null => {
+    const handle = target?.closest<HTMLElement>('.latm-drag-handle')
+    if (!handle) return null
+    const meta = rowMetaFor(handle)
+    return meta?.entry?.handleEl === handle ? meta : null
+  }
+
+  const onListKeyDown = (e: KeyboardEvent) => {
+    if (!canDragRows) return
+    const meta = handleEntryFor(asHostElement(e.target))
+    if (meta?.entry) onHandleKeydown(e, meta.entry, meta.groupEntry.group)
+  }
+
+  // Set while a patch swaps rows, so the old handle's focus loss never drops a grab.
+  let patchingRows = false
+  const onListFocusOut = (e: FocusEvent) => {
+    if (!canDragRows || patchingRows) return
+    const meta = handleEntryFor(asHostElement(e.target))
+    if (meta?.entry) onHandleBlur(meta.entry)
+  }
+
+  container.addEventListener('mousedown', onListMouseDown)
+  container.addEventListener('click', onListClickCapture, true)
+  container.addEventListener('click', onListClick)
+  container.addEventListener('pointerdown', onListPointerDown)
+  container.addEventListener('keydown', onListKeyDown)
+  container.addEventListener('focusout', onListFocusOut)
+  activeCleanups.push(() => {
+    container.removeEventListener('mousedown', onListMouseDown)
+    container.removeEventListener('click', onListClickCapture, true)
+    container.removeEventListener('click', onListClick)
+    container.removeEventListener('pointerdown', onListPointerDown)
+    container.removeEventListener('keydown', onListKeyDown)
+    container.removeEventListener('focusout', onListFocusOut)
+    rowMetaByEl = new WeakMap()
+    rowMetaByLower.clear()
+  })
+
   for (const group of groups) {
     const groupEl = doc.createElement('div')
     groupEl.className = 'latm-group forbid-edit'
@@ -1745,6 +2159,8 @@ export function renderGroupedList(
     const groupEntries: RenderedTaskEntry[] = []
     let groupChk: HTMLInputElement | null = null
     let quickInputRef: HTMLInputElement | null = null
+    let groupCountEl: HTMLElement | null = null
+    let groupProgressEls: RenderedGroupEntry['progressEls'] = null
 
     if (!opts.hideGroupHeader) {
       // Flat Linear-style hairline section header
@@ -1839,6 +2255,7 @@ export function renderGroupedList(
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
         countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
+        groupCountEl = countSpan
 
         leftPart.append(ticket, statusBtn, titleBtn, countSpan)
 
@@ -1858,6 +2275,7 @@ export function renderGroupedList(
         cnt.className = 'latm-tabular-nums'
         cnt.textContent = `${prog.completed}/${prog.total}`
         progWrap.append(track, cnt)
+        groupProgressEls = { fill, count: cnt }
         meta.appendChild(progWrap)
 
         if (proj.targetDate) {
@@ -1887,6 +2305,7 @@ export function renderGroupedList(
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
         countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
+        groupCountEl = countSpan
         leftPart.append(lbl, countSpan)
       } else if (group.kind === 'status' && group.statusDef) {
         leftPart.appendChild(
@@ -1898,6 +2317,7 @@ export function renderGroupedList(
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
         countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
+        groupCountEl = countSpan
         leftPart.append(lbl, countSpan)
       } else if (group.kind === 'priority') {
         leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
@@ -1907,6 +2327,7 @@ export function renderGroupedList(
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
         countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
+        groupCountEl = countSpan
         leftPart.append(lbl, countSpan)
       } else {
         leftPart.appendChild(createUiIcon(doc, 'tasks', 13))
@@ -1916,6 +2337,7 @@ export function renderGroupedList(
         const countSpan = doc.createElement('span')
         countSpan.className = 'latm-group-count'
         countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
+        groupCountEl = countSpan
         leftPart.append(lbl, countSpan)
       }
 
@@ -1954,13 +2376,16 @@ export function renderGroupedList(
       groupEl.appendChild(header)
     }
 
-    renderedGroups.push({
+    const groupEntry: RenderedGroupEntry = {
       group,
       groupEl,
       checkboxEl: groupChk,
       rootLowerNames: groupRootLowers,
       entries: groupEntries,
-    })
+      countEl: groupCountEl,
+      progressEls: groupProgressEls,
+    }
+    renderedGroups.push(groupEntry)
 
     if (!isCollapsed) {
       const body = doc.createElement('div')
@@ -1975,247 +2400,12 @@ export function renderGroupedList(
         }
       } else {
         for (const task of group.tasks) {
-          renderTaskRowAndSubtasks(body, ctx, task, {
-            depth: 0,
-            parentOriginalName: rootParentOriginalName,
-            group,
-            subtaskIndex,
-            contextLowerNames,
-            forcedExpandedLowerNames,
-            getSubtaskProgress: getSubtaskProgressFor,
-            showSubtasks,
-            viewMode,
-            activeSortBy: opts.activeSortBy,
-            hideProjectPill: hideProjectColumn,
-            lockedProjectName: opts.lockedProjectName ?? null,
-            defaultStatusForQuickAdd: opts.defaultStatusForQuickAdd,
-            expandedSubtasks: opts.expandedSubtasks,
-            canDrag: canDragRows,
-            activeControllers,
-            onSelectRowWhenSelecting: opts.selectRowsOnClickWhenSelecting
-              ? (targetLowerName, shiftKey) => selection.selectForRowClick(targetLowerName, shiftKey)
-              : undefined,
-            onRegisterEntry: (entry) => {
-              renderedEntries.push(entry)
-              groupEntries.push(entry)
-              groupRootLowers.push(entry.lowerName)
-              selection.registerItem(entry.lowerName, entry.rowEl, entry.checkboxEl)
-
-              if (canDragRows) {
-                const handleEl = entry.handleEl
-                if (handleEl) {
-                  const activeKbd = keyboardGrabStateByDoc.get(doc)
-                  const isGrabbed = activeKbd?.ticketId === entry.ticketId
-                  handleEl.setAttribute('aria-pressed', String(isGrabbed))
-                  if (isGrabbed) {
-                    entry.rowEl.classList.add('latm-task-row-kbd-grabbed')
-                  }
-
-                  handleEl.addEventListener('mousedown', (e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                  })
-                  handleEl.addEventListener('click', (e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                  })
-                  handleEl.addEventListener('pointerdown', (e) => {
-                    startPointerDrag(e, entry, group, true)
-                  })
-                  handleEl.addEventListener('keydown', (e) => {
-                    if (e.key === ' ' || e.key === 'Enter') {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      const cur = keyboardGrabStateByDoc.get(doc)
-                      if (cur?.ticketId === entry.ticketId) {
-                        keyboardGrabStateByDoc.delete(doc)
-                        handleEl.setAttribute('aria-pressed', 'false')
-                        entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
-                        announce(`Dropped ${entry.ticketId} ${entry.title}.`)
-                      } else {
-                        keyboardGrabStateByDoc.set(doc, {
-                          ticketId: entry.ticketId,
-                          refocus: false,
-                          announcement: null,
-                        })
-                        handleEl.setAttribute('aria-pressed', 'true')
-                        entry.rowEl.classList.add('latm-task-row-kbd-grabbed')
-                        announce(
-                          `Picked up ${entry.ticketId} ${entry.title}. Use Up and Down arrow keys to move, Left and Right to nest or promote, Space or Enter to drop, Escape to cancel.`
-                        )
-                      }
-                      return
-                    }
-
-                    const cur = keyboardGrabStateByDoc.get(doc)
-                    if (!cur || cur.ticketId !== entry.ticketId) return
-
-                    if (e.key === 'Escape') {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      keyboardGrabStateByDoc.delete(doc)
-                      handleEl.setAttribute('aria-pressed', 'false')
-                      entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
-                      announce(`Reorder canceled for ${entry.ticketId}.`)
-                      return
-                    }
-
-                    const dispatchKeyboardMove = (
-                      req: ReorderTasksRequest,
-                      msg: string
-                    ) => {
-                      cur.refocus = true
-                      cur.announcement = msg
-                      if (opts.onReorderTasks) {
-                        opts.onReorderTasks(req)
-                      } else if (canDragBetweenGroups && (req.isCrossGroup || req.isParentChange)) {
-                        reportFailure(
-                          ctx,
-                          applyTaskDropMutations(ctx, req, opts.groupBy, {
-                            expandedSubtasks: opts.expandedSubtasks,
-                            rootParentTaskName: opts.rootParentTaskName,
-                          })
-                        )
-                      }
-
-                      if (doc.querySelector('[data-latm-modal]') || handleEl.isConnected) {
-                        if (doc.querySelector('[data-latm-modal]')) {
-                          keyboardGrabStateByDoc.delete(doc)
-                          handleEl.setAttribute('aria-pressed', 'false')
-                          entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
-                        } else {
-                          cur.refocus = false
-                        }
-                      }
-                    }
-
-                    const curIdx = renderedEntries.findIndex((r) => r.lowerName === entry.lowerName)
-                    if (curIdx === -1) return
-                    const forbidden = collectForbiddenDropTargets([entry.lowerName], allTasks)
-
-                    if (e.key === 'ArrowRight' && showSubtasks) {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      let prevSibling: RenderedTaskEntry | null = null
-                      for (let i = curIdx - 1; i >= 0; i--) {
-                        const cand = renderedEntries[i]
-                        if (cand.groupKey !== entry.groupKey || cand.depth < entry.depth) break
-                        if (cand.parentLowerName === entry.parentLowerName) {
-                          prevSibling = cand
-                          break
-                        }
-                      }
-                      if (!prevSibling || forbidden.has(prevSibling.lowerName)) {
-                        announce(`Cannot nest ${entry.ticketId} further here.`)
-                        return
-                      }
-                      dispatchKeyboardMove(
-                        {
-                          draggedTaskNames: [entry.originalName],
-                          targetTaskName: prevSibling.originalName,
-                          position: 'inside',
-                          targetGroup: group,
-                          targetParentName: prevSibling.originalName,
-                          isCrossGroup: false,
-                          isParentChange: true,
-                        },
-                        `Nested ${entry.ticketId} under ${prevSibling.ticketId}.`
-                      )
-                      return
-                    }
-
-                    if (e.key === 'ArrowLeft' && showSubtasks && entry.depth > 0 && entry.parentLowerName) {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      const parentEntry = renderedEntries.find(
-                        (r) => r.lowerName === entry.parentLowerName && r.groupKey === entry.groupKey
-                      )
-                      if (!parentEntry) return
-                      dispatchKeyboardMove(
-                        {
-                          draggedTaskNames: [entry.originalName],
-                          targetTaskName: parentEntry.originalName,
-                          position: 'after',
-                          targetGroup: group,
-                          targetParentName: parentEntry.parentOriginalName,
-                          isCrossGroup: false,
-                          isParentChange: true,
-                        },
-                        `Moved ${entry.ticketId} out of ${parentEntry.ticketId}.`
-                      )
-                      return
-                    }
-
-                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      const step = e.key === 'ArrowUp' ? -1 : 1
-                      let nextIdx = curIdx + step
-                      while (
-                        nextIdx >= 0 &&
-                        nextIdx < renderedEntries.length &&
-                        (forbidden.has(renderedEntries[nextIdx].lowerName) ||
-                          Boolean(
-                            renderedEntries[nextIdx].parentLowerName &&
-                            forbidden.has(renderedEntries[nextIdx].parentLowerName!)
-                          ))
-                      ) {
-                        nextIdx += step
-                      }
-                      if (nextIdx < 0 || nextIdx >= renderedEntries.length) {
-                        announce(
-                          e.key === 'ArrowUp'
-                            ? `${entry.ticketId} is at the top of the list.`
-                            : `${entry.ticketId} is at the bottom of the list.`
-                        )
-                        return
-                      }
-
-                      const targetEntry = renderedEntries[nextIdx]
-                      const targetGroupEntry = renderedGroups.find(
-                        (g) => g.group.key === targetEntry.groupKey
-                      )
-                      const targetTask = targetGroupEntry
-                        ? getTaskRecord(targetEntry.lowerName, targetGroupEntry.group)
-                        : null
-                      if (!targetGroupEntry || !targetTask) return
-
-                      const position = e.key === 'ArrowUp' ? 'before' : 'after'
-                      const isCrossGroup = targetEntry.groupKey !== entry.groupKey
-                      const isParentChange =
-                        (entry.parentLowerName ?? null) !== (targetEntry.parentLowerName ?? null)
-                      dispatchKeyboardMove(
-                        {
-                          draggedTaskNames: [entry.originalName],
-                          targetTaskName: targetTask.originalName,
-                          position,
-                          targetGroup: targetGroupEntry.group,
-                          targetParentName: targetEntry.parentOriginalName,
-                          isCrossGroup,
-                          isParentChange,
-                        },
-                        `Moved ${entry.ticketId} to position ${nextIdx + 1} of ${renderedEntries.length}.`
-                      )
-                    }
-                  })
-                  handleEl.addEventListener('blur', () => {
-                    const cur = keyboardGrabStateByDoc.get(doc)
-                    if (cur && cur.ticketId === entry.ticketId && !cur.refocus) {
-                      keyboardGrabStateByDoc.delete(doc)
-                      handleEl.setAttribute('aria-pressed', 'false')
-                      entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
-                    }
-                  })
-                }
-
-                entry.rowEl.addEventListener('pointerdown', (e) => {
-                  if (entry.handleEl && entry.handleEl.contains(e.target as Node | null)) return
-                  startPointerDrag(e, entry, group, false)
-                })
-              }
-            },
-            onToggleSubtasks: () => renderGroupedList(container, ctx, opts),
-          })
+          renderTaskRowAndSubtasks(
+            body,
+            ctx,
+            task,
+            rowRenderOptions(groupEntry, 0, rootParentOriginalName, registerRow)
+          )
         }
       }
 
@@ -2364,6 +2554,150 @@ export function renderGroupedList(
   }
 
   syncTicketColumnWidth(container)
+
+  // -------------------------------------------------------------------------------------
+  // In-place single-task patch (S6.7); see `patchGroupedList` for the contract.
+  // -------------------------------------------------------------------------------------
+  const configKey = listConfigKey(opts)
+  let signature = computeListSignature(groups, filteredTree, opts)
+
+  /** Where focus was inside `rowEl`, as a selector to find the same control in its replacement. */
+  const describeRowFocus = (rowEl: HTMLElement): string | null => {
+    const active = asHostElement(doc.activeElement)
+    if (!active || !rowEl.contains(active)) return null
+    const action = active.getAttribute('data-latm-row-action')
+    if (action) return `[data-latm-row-action="${action}"]`
+    if (active.matches('.latm-drag-handle')) return '.latm-drag-handle'
+    if (active.matches('.latm-row-select')) return '.latm-row-select'
+    return null
+  }
+
+  /** Rebuilds one rendered row from the latest record and swaps it in place. */
+  const replaceRow = (meta: RowMeta, task: TaskRecord) => {
+    let built: RenderedRowInfo | null = null
+    const frag = doc.createDocumentFragment()
+    renderTaskRowAndSubtasks(
+      frag,
+      ctx,
+      task,
+      rowRenderOptions(
+        meta.groupEntry,
+        meta.depth,
+        meta.parentOriginalName,
+        (info) => {
+          built = info
+        },
+        true
+      )
+    )
+    const next = built as RenderedRowInfo | null
+    if (!next) return
+    const oldRow = meta.rowEl
+    const focusSelector = describeRowFocus(oldRow)
+    copyRowIntrinsicSize(oldRow, next.rowEl)
+
+    const oldEntry = meta.entry
+    const newEntry = next.entry
+    if (oldEntry && newEntry) {
+      // Subtask rows and the add-subtask row stay; the entry keeps pointing at the latter.
+      newEntry.addSubtaskRowEl = oldEntry.addSubtaskRowEl
+      const idx = renderedEntries.indexOf(oldEntry)
+      if (idx !== -1) renderedEntries[idx] = newEntry
+      const groupIdx = meta.groupEntry.entries.indexOf(oldEntry)
+      if (groupIdx !== -1) meta.groupEntry.entries[groupIdx] = newEntry
+      selection.replaceItem(meta.lowerName, newEntry.rowEl, newEntry.checkboxEl)
+      applyKeyboardGrabState(newEntry)
+    }
+
+    patchingRows = true
+    try {
+      oldRow.replaceWith(next.rowEl)
+    } finally {
+      patchingRows = false
+    }
+    rowMetaByEl.delete(oldRow)
+    setRowMeta({ ...meta, rowEl: next.rowEl, entry: newEntry })
+    if (focusSelector) {
+      next.rowEl.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true })
+    }
+  }
+
+  /** Updates every group header's task count and project progress in place. */
+  const updateGroupHeaders = () => {
+    for (const grp of renderedGroups) {
+      if (grp.countEl) {
+        const text = String(countMatchingGroupTasks(grp.group, filteredTree))
+        if (grp.countEl.textContent !== text) grp.countEl.textContent = text
+      }
+      const proj = grp.group.kind === 'project' ? grp.group.project : null
+      if (grp.progressEls && proj) {
+        const prog = getProgressFromMap(
+          (projectProgress ??= buildProjectProgressMap(allTasks, settings)),
+          proj.lowerName
+        )
+        const width = `${prog.percent}%`
+        if (grp.progressEls.fill.style.width !== width) grp.progressEls.fill.style.width = width
+        const text = `${prog.completed}/${prog.total}`
+        if (grp.progressEls.count.textContent !== text) grp.progressEls.count.textContent = text
+      }
+    }
+  }
+
+  groupedListPatchers.set(container, (nextOpts, change) => {
+    if (activeDragCleanup || !container.isConnected) return false
+    // A new parent always moves the row (and changes both parents' subtask rows).
+    if ((change.prev.parentTask ?? '').toLowerCase() !== (change.next.parentTask ?? '').toLowerCase()) {
+      return false
+    }
+    if (
+      listConfigKey(nextOpts) !== configKey ||
+      nextOpts.collapsedGroups !== opts.collapsedGroups ||
+      nextOpts.expandedSubtasks !== opts.expandedSubtasks ||
+      nextOpts.selectedTasks !== opts.selectedTasks ||
+      nextOpts.selectionAnchor !== opts.selectionAnchor
+    ) {
+      return false
+    }
+    const nextTree = buildTree(nextOpts)
+    const nextGroups = buildGroups(nextOpts, nextTree)
+    if (nextGroups.length !== renderedGroups.length) return false
+    const nextSignature = computeListSignature(nextGroups, nextTree, nextOpts)
+    if (
+      nextSignature.length !== signature.length ||
+      nextSignature.some((part, i) => part !== signature[i])
+    ) {
+      return false
+    }
+
+    // Same rows in the same places: adopt the new data, then rebuild only the rows whose
+    // content can depend on this task (itself, plus its ancestors' subtask progress).
+    opts = nextOpts
+    allTasks = store.getAllTasks()
+    filteredTree = nextTree
+    subtaskIndex = nextTree.subtaskIndex
+    contextLowerNames = nextTree.contextLowerNames
+    forcedExpandedLowerNames = nextTree.forcedExpandedLowerNames
+    groups = nextGroups
+    signature = nextSignature
+    projectProgress = null
+    subtaskProgress = null
+    renderedGroups.forEach((grp, i) => {
+      grp.group = nextGroups[i]
+    })
+
+    const seen = new Set<string>()
+    let cur: TaskRecord | null = store.getTask(change.lowerName) ?? change.next
+    while (cur && !seen.has(cur.lowerName)) {
+      seen.add(cur.lowerName)
+      const meta = rowMetaByLower.get(cur.lowerName)
+      if (meta) replaceRow(meta, cur)
+      cur = cur.parentTask ? store.getTask(cur.parentTask) ?? null : null
+    }
+    updateGroupHeaders()
+    // Selected classes / checkbox state on the new rows (also refreshes the bulk bar).
+    selection.sync()
+    return true
+  })
 }
 
 function getGroupDefaults(
@@ -2424,32 +2758,214 @@ async function handleDropIntoGroup(
   }
 }
 
+/** Row control kinds handled by the list's delegated listeners (`data-latm-row-action`). */
+type RowAction =
+  | 'subtask-toggle'
+  | 'status'
+  | 'priority'
+  | 'date'
+  | 'labels'
+  | 'project-open'
+  | 'project-pick'
+
+/**
+ * Runs a row control's action for `task` (the latest record, looked up when the event fires,
+ * so a row patched in place or rendered from an older record never edits stale data).
+ * `subtask-toggle` is handled by the caller (it re-renders the list).
+ */
+function dispatchRowAction(
+  ctx: UiContext,
+  action: Exclude<RowAction, 'subtask-toggle'>,
+  task: TaskRecord,
+  actionEl: HTMLElement,
+  shiftKey: boolean
+): void {
+  const { doc, store, mutations } = ctx
+  const settings = store.settings
+  const update = (patch: Parameters<typeof mutations.updateTaskFields>[1]) =>
+    reportFailure(ctx, mutations.updateTaskFields(task.originalName, patch))
+
+  switch (action) {
+    case 'status':
+      openStatusPopover(doc, toAnchorRect(actionEl), {
+        entityType: 'task',
+        statuses: settings.taskStatuses,
+        statusGroups: settings.taskStatusGroups,
+        currentStatus: task.status,
+        onSelect: (nextStatus) => update({ status: nextStatus }),
+      })
+      return
+    case 'priority':
+      openPriorityPicker(doc, toAnchorRect(actionEl), task.priority, (prio) => update({ priority: prio }))
+      return
+    case 'date':
+      openDatePicker(doc, toAnchorRect(actionEl), {
+        currentRaw: task.due,
+        dateFormat: store.dateFormat,
+        startOfWeek: store.startOfWeek,
+        onSelect: (formatted) => update({ due: formatted }),
+        onClear: () => update({ due: null }),
+      })
+      return
+    case 'labels':
+      openLabelsPicker(doc, toAnchorRect(actionEl), {
+        selectedLabels: task.labels,
+        availableLabels: Array.from(store.allLabels),
+        labelColors: settings.labelColors,
+        onChange: (nextLabels) => update({ labels: nextLabels }),
+      })
+      return
+    case 'project-open': {
+      const proj = task.project ? store.getProject(task.project) : null
+      if (proj) ctx.openPage(proj.originalName, shiftKey)
+      return
+    }
+    case 'project-pick': {
+      // The pill's edit button anchors on the whole pill, like the old per-row handler did.
+      const anchorEl = actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl
+      openProjectPicker(doc, toAnchorRect(anchorEl), {
+        projects: store.getAllProjects(),
+        currentProject: task.project,
+        settings,
+        onSelect: (projName) => update({ project: projName }),
+        onCreateNewProject: (title) => {
+          reportFailure(
+            ctx,
+            createProjectInline(ctx, title).then(async (created) => {
+              if (created) {
+                await mutations.updateTaskFields(task.originalName, {
+                  project: created.originalName,
+                })
+              }
+            })
+          )
+        },
+      })
+      return
+    }
+  }
+}
+
+const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
+  'subtask-toggle',
+  'status',
+  'priority',
+  'date',
+  'labels',
+  'project-open',
+  'project-pick',
+])
+
+/**
+ * Structural fingerprint of what `renderGroupedList` renders: each group's key and collapsed /
+ * empty state and, in render order, each row's task, depth, context / expanded /
+ * forced-expanded state and subtask count (which decides its chevron). Mirrors the renderer's
+ * expansion rules. Two renders with equal signatures put the same rows in the same places,
+ * so a single-task change can patch rows in place instead of re-rendering (S6.7).
+ */
+function computeListSignature(
+  groups: readonly TaskGroup[],
+  tree: ReturnType<typeof buildFilteredTaskTree>,
+  opts: Pick<GroupedListOptions, 'hideGroupHeader' | 'collapsedGroups' | 'expandedSubtasks' | 'showSubtasks'>
+): string[] {
+  const showSubtasks = opts.showSubtasks !== false
+  const out: string[] = []
+  const visit = (task: TaskRecord, depth: number) => {
+    const children = showSubtasks ? tree.subtaskIndex.childrenByParent.get(task.lowerName) ?? [] : []
+    const forced = tree.forcedExpandedLowerNames.has(task.lowerName)
+    const expanded = showSubtasks && (forced || opts.expandedSubtasks.has(task.lowerName))
+    const isContext = tree.contextLowerNames.has(task.lowerName)
+    out.push(
+      `r\u0000${task.lowerName}\u0000${depth}\u0000${isContext ? 1 : 0}${expanded ? 1 : 0}${forced ? 1 : 0}\u0000${children.length}`
+    )
+    if (expanded) {
+      for (const child of children) visit(child, depth + 1)
+    }
+  }
+  for (const group of groups) {
+    const collapsed = !opts.hideGroupHeader && opts.collapsedGroups.has(group.key)
+    out.push(`g\u0000${group.key}\u0000${collapsed ? 1 : 0}\u0000${group.tasks.length === 0 ? 1 : 0}`)
+    if (collapsed) continue
+    for (const task of group.tasks) visit(task, 0)
+  }
+  return out
+}
+
+/** Options that must be unchanged (besides the task data) for an in-place patch. */
+function listConfigKey(o: GroupedListOptions): string {
+  return JSON.stringify([
+    o.groupBy,
+    o.viewMode === 'table' ? 'table' : 'list',
+    o.showSubtasks !== false,
+    o.activeSortBy ?? null,
+    o.search ?? '',
+    o.showCompleted,
+    Boolean(o.hideProjectPillOnRows),
+    Boolean(o.hideUnassignedIfEmpty),
+    Boolean(o.hideGroupHeader),
+    Boolean(o.hideEmptyGroupMessage),
+    o.lockedProjectName ?? null,
+    o.rootParentTaskName ?? null,
+    o.quickAddPlaceholder ?? null,
+    o.defaultStatusForQuickAdd ?? null,
+    o.emptyMessage ?? null,
+    Boolean(o.dismissSelectionOnOutsideClick),
+    Boolean(o.selectRowsOnClickWhenSelecting),
+    Boolean(o.onReorderTasks),
+  ])
+}
+
+/** A row `renderTaskRowAndSubtasks` built (context rows have no `entry`). */
+interface RenderedRowInfo {
+  lowerName: string
+  rowEl: HTMLElement
+  entry: RenderedTaskEntry | null
+  depth: number
+  parentOriginalName: string | null
+}
+
+interface TaskRowRenderOptions {
+  depth: number
+  parentOriginalName: string | null
+  group: TaskGroup
+  subtaskIndex: ReturnType<typeof buildSubtaskIndex>
+  contextLowerNames: ReadonlySet<string>
+  forcedExpandedLowerNames: ReadonlySet<string>
+  /** `O(1)` lookup into the render's shared `buildSubtaskProgressMap`. */
+  getSubtaskProgress: (taskLowerName: string) => ProgressStats
+  showSubtasks: boolean
+  viewMode: TaskViewMode
+  activeSortBy?: TaskSortBy
+  hideProjectPill: boolean
+  lockedProjectName: string | null
+  defaultStatusForQuickAdd?: string
+  expandedSubtasks: Set<string>
+  canDrag: boolean
+  activeControllers: PageAutocompleteController[]
+  /**
+   * Called for every row (context rows included) right after its entry exists, before its
+   * subtasks render, so rows are reported in visual order.
+   */
+  onRowRendered: (info: RenderedRowInfo) => void
+  /**
+   * Build only this task's row (no subtask rows, no add-subtask row): an in-place row patch
+   * (S6.7) keeps the rows around it.
+   */
+  rowOnly?: boolean
+}
+
+/**
+ * Builds one task row (plus, unless `rowOnly`, its expanded subtasks and add-subtask row)
+ * into `parentEl`. Row controls carry no listeners of their own: they are tagged with
+ * `data-latm-row-action` (and the drag handle with `data-latm-drag-handle`) and handled by
+ * the list container's delegated listeners in `renderGroupedList`, which look the current
+ * task up when the event fires.
+ */
 function renderTaskRowAndSubtasks(
-  parentEl: HTMLElement,
+  parentEl: HTMLElement | DocumentFragment,
   ctx: UiContext,
   task: TaskRecord,
-  opts: {
-    depth: number
-    parentOriginalName: string | null
-    group: TaskGroup
-    subtaskIndex: ReturnType<typeof buildSubtaskIndex>
-    contextLowerNames: ReadonlySet<string>
-    forcedExpandedLowerNames: ReadonlySet<string>
-    /** `O(1)` lookup into the render's shared `buildSubtaskProgressMap`. */
-    getSubtaskProgress: (taskLowerName: string) => ProgressStats
-    showSubtasks: boolean
-    viewMode: TaskViewMode
-    activeSortBy?: TaskSortBy
-    hideProjectPill: boolean
-    lockedProjectName: string | null
-    defaultStatusForQuickAdd?: string
-    expandedSubtasks: Set<string>
-    canDrag: boolean
-    activeControllers: PageAutocompleteController[]
-    onSelectRowWhenSelecting?: (taskLowerName: string, shiftKey: boolean) => boolean
-    onRegisterEntry: (entry: RenderedTaskEntry) => void
-    onToggleSubtasks: () => void
-  }
+  opts: TaskRowRenderOptions
 ): void {
   const { doc, store, mutations } = ctx
   const settings = store.settings
@@ -2487,21 +3003,6 @@ function renderTaskRowAndSubtasks(
       row.style.paddingLeft = `${indentPx}px`
     }
   }
-  if (opts.onSelectRowWhenSelecting && opts.depth > 0 && !isContext) {
-    row.addEventListener(
-      'click',
-      (e) => {
-        const targetEl = asHostElement(e.target)
-        if (targetEl?.closest('.latm-row-select, .latm-drag-handle, .latm-subtask-toggle')) return
-        if (opts.onSelectRowWhenSelecting?.(task.lowerName, e.shiftKey)) {
-          e.preventDefault()
-          e.stopPropagation()
-        }
-      },
-      true
-    )
-  }
-
   const chkEl = doc.createElement('input')
   chkEl.type = 'checkbox'
   chkEl.className = 'latm-row-select forbid-edit'
@@ -2542,7 +3043,13 @@ function renderTaskRowAndSubtasks(
     hasExpandedChildrenArea: isExpanded,
     addSubtaskRowEl: null,
   }
-  if (!isContext) opts.onRegisterEntry(entry)
+  opts.onRowRendered({
+    lowerName: task.lowerName,
+    rowEl: row,
+    entry: isContext ? null : entry,
+    depth: opts.depth,
+    parentOriginalName: opts.parentOriginalName,
+  })
 
   let subChev: HTMLButtonElement | null = null
   if (opts.showSubtasks) {
@@ -2553,94 +3060,14 @@ function renderTaskRowAndSubtasks(
     subChev.setAttribute('aria-expanded', String(isExpanded))
     subChev.setAttribute('aria-label', isExpanded ? 'Collapse subtasks' : 'Expand subtasks')
     subChev.title = isExpanded ? 'Collapse subtasks' : 'Expand subtasks'
+    subChev.setAttribute('data-latm-row-action', 'subtask-toggle')
     subChev.appendChild(createUiIcon(doc, isExpanded ? 'chevronDown' : 'chevronRight', 12))
-    subChev.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
     if (isForcedExpanded) {
       subChev.disabled = true
       subChev.tabIndex = -1
       subChev.title = 'Expanded to show matching subtasks'
       subChev.setAttribute('aria-label', subChev.title)
     }
-    subChev.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (isForcedExpanded) return
-      if (opts.expandedSubtasks.has(task.lowerName)) {
-        opts.expandedSubtasks.delete(task.lowerName)
-      } else {
-        opts.expandedSubtasks.add(task.lowerName)
-      }
-      opts.onToggleSubtasks()
-    })
-  }
-
-  const openRowStatusPopover = (anchorEl: HTMLElement) => {
-    openStatusPopover(doc, toAnchorRect(anchorEl), {
-      entityType: 'task',
-      statuses: settings.taskStatuses,
-      statusGroups: settings.taskStatusGroups,
-      currentStatus: task.status,
-      onSelect: (nextStatus) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { status: nextStatus }))
-      },
-    })
-  }
-
-  const openRowPriorityPicker = (anchorEl: HTMLElement) => {
-    openPriorityPicker(doc, toAnchorRect(anchorEl), task.priority, (prio) => {
-      reportFailure(ctx, mutations.updateTaskFields(task.originalName, { priority: prio }))
-    })
-  }
-
-  const openRowDatePicker = (anchorEl: HTMLElement) => {
-    openDatePicker(doc, toAnchorRect(anchorEl), {
-      currentRaw: task.due,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: formatted }))
-      },
-      onClear: () => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: null }))
-      },
-    })
-  }
-
-  const openRowLabelsPicker = (anchorEl: HTMLElement) => {
-    openLabelsPicker(doc, toAnchorRect(anchorEl), {
-      selectedLabels: task.labels,
-      availableLabels: Array.from(store.allLabels),
-      labelColors: settings.labelColors,
-      onChange: (nextLabels) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: nextLabels }))
-      },
-    })
-  }
-
-  const openRowProjectPicker = (anchorEl: HTMLElement) => {
-    openProjectPicker(doc, toAnchorRect(anchorEl), {
-      projects: store.getAllProjects(),
-      currentProject: task.project,
-      settings,
-      onSelect: (projName) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { project: projName }))
-      },
-      onCreateNewProject: (title) => {
-        reportFailure(
-          ctx,
-          createProjectInline(ctx, title).then(async (created) => {
-            if (created) {
-              await mutations.updateTaskFields(task.originalName, {
-                project: created.originalName,
-              })
-            }
-          })
-        )
-      },
-    })
   }
 
   const createProjectCellContent = (): HTMLElement => {
@@ -2661,15 +3088,7 @@ function renderTaskRowAndSubtasks(
       txt.className = 'latm-truncate'
       txt.textContent = formatTableBadgeLabel(proj.title)
       projLinkBtn.append(dot, txt)
-      projLinkBtn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      projLinkBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        ctx.openPage(proj.originalName, e.shiftKey)
-      })
+      projLinkBtn.setAttribute('data-latm-row-action', 'project-open')
 
       const editBtn = doc.createElement('button')
       editBtn.type = 'button'
@@ -2677,15 +3096,8 @@ function renderTaskRowAndSubtasks(
       editBtn.setAttribute('aria-label', `Change project from ${proj.title}`)
       editBtn.title = 'Change project'
       editBtn.appendChild(createUiIcon(doc, 'pencil', 11))
-      editBtn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      editBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        openRowProjectPicker(projPill)
-      })
+      // Anchored on the whole pill (`.latm-row-proj-pill`), see `dispatchRowAction`.
+      editBtn.setAttribute('data-latm-row-action', 'project-pick')
 
       projPill.append(projLinkBtn, editBtn)
       return projPill
@@ -2698,15 +3110,7 @@ function renderTaskRowAndSubtasks(
       : 'latm-row-ghost-btn latm-hover-reveal forbid-edit'
     projBtn.textContent = isTable ? '—' : '+ Project'
     projBtn.title = 'Assign project'
-    projBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    projBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openRowProjectPicker(projBtn)
-    })
+    projBtn.setAttribute('data-latm-row-action', 'project-pick')
     return projBtn
   }
 
@@ -2782,15 +3186,7 @@ function renderTaskRowAndSubtasks(
     stTxt.className = 'latm-truncate'
     stTxt.textContent = formatTableBadgeLabel(statusDef.name)
     statusPill.appendChild(stTxt)
-    statusPill.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    statusPill.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openRowStatusPopover(statusPill)
-    })
+    statusPill.setAttribute('data-latm-row-action', 'status')
     statusCol.appendChild(statusPill)
 
     // Col 3: Priority
@@ -2805,15 +3201,7 @@ function renderTaskRowAndSubtasks(
     prioLbl.textContent = task.priority ?? '—'
     if (task.priority) prioLbl.style.color = PRIORITY_COLORS[task.priority]
     prioBtn.appendChild(prioLbl)
-    prioBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    prioBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openRowPriorityPicker(prioBtn)
-    })
+    prioBtn.setAttribute('data-latm-row-action', 'priority')
     prioCol.appendChild(prioBtn)
 
     // Col 4: Project (optional)
@@ -2836,15 +3224,7 @@ function renderTaskRowAndSubtasks(
         ? `Scheduled: ${task.scheduled}`
         : 'Set due date'
     dateBtn.textContent = dateText ? formatShortDateDisplay(dateText, undefined, store.dateFormat) : '—'
-    dateBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    dateBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openRowDatePicker(dateBtn)
-    })
+    dateBtn.setAttribute('data-latm-row-action', 'date')
     dueCol.appendChild(dateBtn)
 
     // Col 6: Labels
@@ -2879,15 +3259,7 @@ function renderTaskRowAndSubtasks(
       dash.textContent = '—'
       lblTrigger.appendChild(dash)
     }
-    lblTrigger.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    lblTrigger.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openRowLabelsPicker(lblTrigger)
-    })
+    lblTrigger.setAttribute('data-latm-row-action', 'labels')
     labelsCol.appendChild(lblTrigger)
 
     if (projCol) {
@@ -2913,15 +3285,7 @@ function renderTaskRowAndSubtasks(
     if (task.priority) {
       prioBtn.style.color = PRIORITY_COLORS[task.priority]
     }
-    prioBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    prioBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openRowPriorityPicker(prioBtn)
-    })
+    prioBtn.setAttribute('data-latm-row-action', 'priority')
     left.appendChild(prioBtn)
 
     // Status indicator
@@ -2930,15 +3294,7 @@ function renderTaskRowAndSubtasks(
     statusBtn.className = 'latm-pill-status-btn forbid-edit'
     statusBtn.title = `Status: ${statusDef.name}`
     statusBtn.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
-    statusBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    statusBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openRowStatusPopover(statusBtn)
-    })
+    statusBtn.setAttribute('data-latm-row-action', 'status')
 
     const ticket = createTicketColumn(doc, task.ticketId)
 
@@ -2984,15 +3340,7 @@ function renderTaskRowAndSubtasks(
         const txt = doc.createElement('span')
         txt.textContent = label
         chip.append(dot, txt)
-        chip.addEventListener('mousedown', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
-        chip.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          openRowLabelsPicker(chip)
-        })
+        chip.setAttribute('data-latm-row-action', 'labels')
         right.appendChild(chip)
       }
       if (task.labels.length > 2) {
@@ -3025,15 +3373,7 @@ function renderTaskRowAndSubtasks(
       dateLbl.textContent = formatShortDateDisplay(dateText, undefined, store.dateFormat)
       dateBtn.appendChild(dateLbl)
     }
-    dateBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    dateBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openRowDatePicker(dateBtn)
-    })
+    dateBtn.setAttribute('data-latm-row-action', 'date')
     right.appendChild(dateBtn)
 
     if (rawTs) {
@@ -3058,7 +3398,7 @@ function renderTaskRowAndSubtasks(
     }
   }
 
-  if (opts.showSubtasks && isExpanded) {
+  if (opts.showSubtasks && isExpanded && !opts.rowOnly) {
     const childDepth = opts.depth + 1
     for (const child of directChildren) {
       renderTaskRowAndSubtasks(parentEl, ctx, child, {
@@ -3090,9 +3430,11 @@ function renderTaskRowAndSubtasks(
     plusBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
+      // The parent row may have been patched in place since: read its latest record.
+      const parent = store.getTask(task.lowerName) ?? task
       ctx.openCreateTaskModal({
-        parentTask: task.originalName,
-        project: task.project ?? opts.lockedProjectName ?? null,
+        parentTask: parent.originalName,
+        project: parent.project ?? opts.lockedProjectName ?? null,
         status: opts.defaultStatusForQuickAdd,
       })
     })
@@ -3128,10 +3470,11 @@ function renderTaskRowAndSubtasks(
         if (!rawTitle) return
         try {
           addSubInput.disabled = true
+          const parent = store.getTask(task.lowerName) ?? task
           const res = await mutations.createTask({
             title: rawTitle,
-            parentTask: task.originalName,
-            project: task.project ?? opts.lockedProjectName ?? null,
+            parentTask: parent.originalName,
+            project: parent.project ?? opts.lockedProjectName ?? null,
             status: opts.defaultStatusForQuickAdd,
           })
           addSubInput.value = ''

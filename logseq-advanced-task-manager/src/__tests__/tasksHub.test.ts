@@ -2778,7 +2778,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     renderTaskHeader(taskContainer, ctx, parentTask, uiState)
 
     // Uses shared GroupedList without duplicate group header, keeping .latm-task-row-left + right
-    const grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
+    let grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
     expect(grouped).toBeTruthy()
     expect(grouped.querySelector('.latm-group-header')).toBeNull()
 
@@ -2816,7 +2816,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       project: 'Projects/(P-1) Linear Redesign',
     })
 
-    // Dragging sub-subtask T-82 out of T-80 to top level of Task 2 sets parentTask to T-10 (NOT null)
+    // Dragging sub-subtask T-82 out of T-80 to top level of Task 2 sets parentTask to T-10 (NOT null).
+    // The create above re-rendered the header: drag in the live list (row events are delegated
+    // to the list container, so the detached old list no longer reacts).
+    grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
     const grp = grouped.querySelector('[data-latm-group-key="all"]') as HTMLElement
     const r80 = grouped.querySelector('[data-latm-task-ticket="T-80"]') as HTMLElement
     const r82 = grouped.querySelector('[data-latm-task-ticket="T-82"]') as HTMLElement
@@ -2835,7 +2838,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       parentTask: 'Tasks/(T-10) Task 2',
     })
 
-    // Dragging T-81 onto middle of T-80 nests T-81 under T-80
+    // Dragging T-81 onto middle of T-80 nests T-81 under T-80 (in the re-rendered live list)
+    grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
     const r80b = grouped.querySelector('[data-latm-task-ticket="T-80"]') as HTMLElement
     const r81b = grouped.querySelector('[data-latm-task-ticket="T-81"]') as HTMLElement
     const grpb = grouped.querySelector('[data-latm-group-key="all"]') as HTMLElement
