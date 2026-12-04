@@ -96,6 +96,24 @@ export interface HydrateResult {
   tasksPageExists: boolean
 }
 
+/**
+ * Whether a read and a locally written record describe the same entity state (`null` = no
+ * page). Ignores what a read legitimately fills in or reformats without contradicting the
+ * write: the raw Block 1 text (Logseq may normalize it), the page uuid and the order block
+ * uuid.
+ */
+function sameEntityState(a: EntityRecord | null, b: EntityRecord | null): boolean {
+  if (a === null || b === null) return a === b
+  const comparable = (r: EntityRecord): string => {
+    const fields: Record<string, unknown> = { ...r }
+    for (const key of ['rawBlock1Content', 'hasPropertiesBlock', 'uuid', 'orderBlockUuid']) {
+      delete fields[key]
+    }
+    return JSON.stringify(Object.keys(fields).sort().map((key) => [key, fields[key]]))
+  }
+  return comparable(a) === comparable(b)
+}
+
 function areRecordMapsEqual<T extends EntityRecord>(
   a: Map<string, T>,
   b: Map<string, T>
@@ -115,6 +133,29 @@ export class TaskManagerStore {
   public entitiesByTicketId = new Map<string, EntityRecord>()
   private entitiesByTicketIdAll = new Map<string, EntityRecord[]>()
   private labelsCache = new Set<string>()
+  /**
+   * Stale-read guard (B2.4). Every in-memory entity write that does not come from a Logseq
+   * read (`upsertLocalEntity`, `upsertLocalEntities`, `removeLocalEntity`,
+   * `renameLocalEntity`: mutation results) is recorded here as unconfirmed, keyed by lower-case
+   * page name: the record as written (`null` for a removal or a rename's old name) and when.
+   * A read can be older than such a write: it was in flight when the write landed (a startup
+   * settle hydration, the `DB.onChanged` refresh of a just-created task), or Logseq still
+   * served the pre-write page to a read issued after it. So for `localWriteConfirmMs` after a
+   * local write, `refreshPages` / `hydrate` do not apply a read that disagrees with it
+   * (`sameEntityState`): the local state stays and the page is re-read once the window ends
+   * (`scheduleUnconfirmedRecheck`), when a disagreeing read (a genuine external edit) applies
+   * normally. A read that agrees confirms and clears the entry. Cleared by
+   * `resetForGraphChange()`.
+   */
+  private unconfirmedWrites = new Map<
+    string,
+    { record: EntityRecord | null; pageName: string; at: number }
+  >()
+  /** How long a local write overrides disagreeing reads; see `unconfirmedWrites`. */
+  public localWriteConfirmMs = 5000
+  private recheckPageNames = new Map<string, string>()
+  private recheckTimer: ReturnType<typeof setTimeout> | null = null
+  private recheckDueAt = 0
   /**
    * An entity's `labels` changed since the last `rebuildLabels()`. Entity upserts/removes
    * that keep every label as it was (status, priority, dates, custom order, ...) leave it
@@ -624,6 +665,8 @@ export class TaskManagerStore {
     this.projectsByLower.clear()
     this.entitiesByTicketId.clear()
     this.entitiesByTicketIdAll.clear()
+    this.unconfirmedWrites.clear()
+    this.cancelUnconfirmedRechecks()
     this.hasHydratedGraph = false
     this.lastHydratedGraphUrl = null
     this.lastHydratedGraphName = null
@@ -811,6 +854,18 @@ export class TaskManagerStore {
         }
       }
 
+      // Keep the in-memory state of entities written locally that this (possibly older) read
+      // disagrees with, e.g. a task created or edited mid-hydration. See `unconfirmedWrites`.
+      for (const lower of Array.from(this.unconfirmedWrites.keys())) {
+        const read = nextTasks.get(lower) ?? nextProjects.get(lower) ?? null
+        if (!this.rejectsReadForUnconfirmedWrite(lower, read)) continue
+        nextTasks.delete(lower)
+        nextProjects.delete(lower)
+        const current = this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower)
+        if (current?.entityType === 'task') nextTasks.set(lower, current)
+        else if (current) nextProjects.set(lower, current)
+      }
+
       const changed =
         !areRecordMapsEqual(this.tasksByLower, nextTasks) ||
         !areRecordMapsEqual(this.projectsByLower, nextProjects) ||
@@ -874,9 +929,10 @@ export class TaskManagerStore {
       if (!parsed) continue
       const page = await logseq.Editor.getPage(name)
       if (!page) {
+        if (this.rejectsReadForUnconfirmedWrite(parsed.lowerName, null)) continue
         // The page (and with it its status history block) was deleted externally.
         this.statusHistory.evict(parsed.ticketId)
-        if (this.removeLocalEntity(name, false)) {
+        if (this.applyLocalRemove(name)) {
           changed = true
         }
         continue
@@ -889,13 +945,17 @@ export class TaskManagerStore {
         : this.knownOrderInfo(parsed.lowerName)
       const record = this.buildEntityRecord(page, block1Content, orderInfo)
       if (record) {
+        // A stale read of a page just written locally: keep the local state (and the
+        // history already known); a re-read is scheduled. See `unconfirmedWrites`.
+        if (this.rejectsReadForUnconfirmedWrite(parsed.lowerName, record)) continue
         // Reuse the fetched tree to keep the page's status history current (no extra IPC).
         if (this.statusHistory.hydrateFromBlocks(record.ticketId, blocks, { notify: false })) {
           historyChanged = true
         }
         const prev = this.getEntityByPageName(record.lowerName)
         if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
-          this.upsertLocalEntity(record, false)
+          // Read result, not a local write: no revision stamp.
+          this.noteEntityReplaced(this.applyLocalUpsert(record), record)
           changed = true
         }
       }
@@ -913,6 +973,7 @@ export class TaskManagerStore {
   }
 
   public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
+    this.markLocalWrite(record.lowerName, record, record.originalName)
     this.noteEntityReplaced(this.applyLocalUpsert(record), record)
     if (notifyListeners) this.deliver()
   }
@@ -924,6 +985,7 @@ export class TaskManagerStore {
   public upsertLocalEntities(records: readonly EntityRecord[], notifyListeners = true): void {
     if (records.length === 0) return
     for (const record of records) {
+      this.markLocalWrite(record.lowerName, record, record.originalName)
       const prev = this.applyLocalUpsert(record)
       // One record is a single-task change; several are always `full` (see `StoreChange`).
       if (records.length === 1) this.noteEntityReplaced(prev, record)
@@ -933,6 +995,73 @@ export class TaskManagerStore {
   }
 
   public removeLocalEntity(pageName: string, notifyListeners = true): boolean {
+    this.markLocalWrite(pageName.trim().toLowerCase(), null, pageName.trim())
+    const removed = this.applyLocalRemove(pageName)
+    if (removed && notifyListeners) this.deliver()
+    return removed
+  }
+
+  /**
+   * Records a local (non-read) write of `lowerName` as unconfirmed (see `unconfirmedWrites`):
+   * `record` is the entity as written, `null` when it was removed.
+   */
+  private markLocalWrite(lowerName: string, record: EntityRecord | null, pageName: string): void {
+    this.unconfirmedWrites.set(lowerName, { record, pageName, at: Date.now() })
+  }
+
+  /**
+   * Whether a read of `lowerName` (`read`, `null` = page not found) must be dropped because
+   * it disagrees with an unconfirmed local write still inside `localWriteConfirmMs`; then a
+   * re-read is scheduled. A read that agrees confirms the write; once the window is over the
+   * write no longer overrides anything.
+   */
+  private rejectsReadForUnconfirmedWrite(lowerName: string, read: EntityRecord | null): boolean {
+    const pending = this.unconfirmedWrites.get(lowerName)
+    if (!pending) return false
+    const now = Date.now()
+    if (sameEntityState(pending.record, read) || now - pending.at >= this.localWriteConfirmMs) {
+      this.unconfirmedWrites.delete(lowerName)
+      return false
+    }
+    this.scheduleUnconfirmedRecheck(lowerName, pending.pageName, pending.at + this.localWriteConfirmMs)
+    return true
+  }
+
+  /** Cancels the pending re-read of `scheduleUnconfirmedRecheck` (graph switch, unload). */
+  public cancelUnconfirmedRechecks(): void {
+    if (this.recheckTimer !== null) clearTimeout(this.recheckTimer)
+    this.recheckTimer = null
+    this.recheckDueAt = 0
+    this.recheckPageNames.clear()
+  }
+
+  /**
+   * Re-reads `pageName` (via `refreshPages`) just after `dueAt`, when its unconfirmed write
+   * no longer overrides reads, so a genuine external edit dropped meanwhile still lands.
+   * One timer serves every pending page, fired at the latest due time.
+   */
+  private scheduleUnconfirmedRecheck(lowerName: string, pageName: string, dueAt: number): void {
+    this.recheckPageNames.set(lowerName, pageName)
+    if (this.recheckTimer !== null && this.recheckDueAt >= dueAt) return
+    if (this.recheckTimer !== null) clearTimeout(this.recheckTimer)
+    this.recheckDueAt = dueAt
+    const epoch = this.epoch
+    this.recheckTimer = setTimeout(() => {
+      this.recheckTimer = null
+      if (this.epoch !== epoch) return
+      const names = Array.from(this.recheckPageNames.values())
+      this.recheckPageNames.clear()
+      this.refreshPages(names).catch((err) => {
+        console.error('[logseq-advanced-task-manager] re-read of locally written pages failed:', err)
+      })
+    }, Math.max(0, dueAt - Date.now()) + 50)
+  }
+
+  /**
+   * Removes an entity from the maps and ticket index and notes a `full` change, without
+   * stamping a local write or delivering.
+   */
+  private applyLocalRemove(pageName: string): boolean {
     const lower = pageName.trim().toLowerCase()
     const existing = this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower)
     if (!existing) return false
@@ -941,7 +1070,6 @@ export class TaskManagerStore {
     if (!this.removeFromTicketIndex(existing)) this.rebuildTicketIndex()
     if (existing.labels.length > 0) this.labelsDirty = true
     this.noteChange(FULL_CHANGE)
-    if (notifyListeners) this.deliver()
     return true
   }
 
@@ -1048,6 +1176,8 @@ export class TaskManagerStore {
       ticketId: parsedNew.ticketId,
       numericId: parsedNew.numericId,
     }
+    this.markLocalWrite(oldLower, null, existing.originalName)
+    this.markLocalWrite(updated.lowerName, updated, updated.originalName)
     if (updated.entityType === 'task') {
       this.tasksByLower.set(updated.lowerName, updated)
     } else {
