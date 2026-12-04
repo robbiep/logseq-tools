@@ -59,6 +59,11 @@ export interface SavedViewsBarHandle {
   syncLayout: () => void
   destroy: () => void
   getActiveTabEl: () => HTMLButtonElement | null
+  /**
+   * Re-reads every tab's count (`getViewCount`) and updates changed ones in place, then
+   * re-fits the bar (used by the Tasks Hub's in-place patch, S6.7).
+   */
+  updateCounts: () => void
   openCreateViewPopover: (anchorEl: HTMLElement) => void
 }
 
@@ -866,6 +871,18 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
     syncLayout,
     destroy,
     getActiveTabEl: () => activeTabEl,
+    updateCounts: () => {
+      let changed = false
+      for (const view of views) {
+        const countText = String(opts.getViewCount(view))
+        if (tabCountTexts.get(view.id) === countText) continue
+        tabCountTexts.set(view.id, countText)
+        const cnt = tabMap.get(view.id)?.querySelector('.latm-preset-count')
+        if (cnt) cnt.textContent = countText
+        changed = true
+      }
+      if (changed) syncLayout()
+    },
     openCreateViewPopover: (anchorEl: HTMLElement) =>
       openViewsDialog(anchorEl, { initialMode: 'create' }),
   }

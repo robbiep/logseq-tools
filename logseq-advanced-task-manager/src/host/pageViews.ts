@@ -30,6 +30,7 @@ import {
 import {
   clearTasksHubResources,
   closeActiveHubPopover,
+  patchTasksHub,
   persistHubViewState,
   renderTasksHub,
   type TasksHubState,
@@ -178,14 +179,41 @@ export class PageViewsManager {
     this.hubState.searchExpanded = activeSearch.length > 0
   }
 
-  private hydrateHubViewStateIfNeeded(): void {
-    if (this.hasHydratedHubViewState) return
-    if (!this.ctx.store.hasLoadedGraphStateFromPage) return
+  /** Applies the persisted Hub view state once per graph; `true` when it did just now. */
+  private hydrateHubViewStateIfNeeded(): boolean {
+    if (this.hasHydratedHubViewState) return false
+    if (!this.ctx.store.hasLoadedGraphStateFromPage) return false
     this.hasHydratedHubViewState = true
     const persisted = this.ctx.store.settings.hubViewState
     if (persisted) {
       this.applyPersistedHubViewState(persisted)
     }
+    return true
+  }
+
+  /**
+   * Brings a mounted Hub up to the current store version. When the only change since its
+   * last render is one task's update (`store.lastChange`, S6.7) and `allowPatch`, the Hub is
+   * patched in place (`patchTasksHub`: the edited row and the counts); otherwise, or when the
+   * patch declines, it is fully re-rendered.
+   */
+  private refreshHub(
+    mount: { mountEl: HTMLElement; renderedVersion: number },
+    state: TasksHubState,
+    compact: boolean,
+    allowPatch = true
+  ): void {
+    const { store } = this.ctx
+    const change = store.lastChange
+    const patched =
+      allowPatch &&
+      change.kind === 'task-updated' &&
+      change.version === store.version &&
+      mount.renderedVersion === store.version - 1 &&
+      patchTasksHub(mount.mountEl, state, change)
+    mount.renderedVersion = store.version
+    if (patched) return
+    renderTasksHub(mount.mountEl, this.ctx, state, compact ? { compact: true } : undefined)
   }
 
   /**
@@ -510,8 +538,7 @@ export class PageViewsManager {
     this.syncRightSidebarPages()
     for (const entry of this.mountedSidebarHubs.values()) {
       if (!entry.mountEl.isConnected) continue
-      entry.renderedVersion = this.ctx.store.version
-      renderTasksHub(entry.mountEl, this.ctx, entry.state, { compact: true })
+      this.refreshHub(entry, entry.state, true)
     }
     if (!this.mountedMain) return
     if (!this.mountedMain.mountEl.isConnected) {
@@ -520,9 +547,9 @@ export class PageViewsManager {
     }
 
     if (this.mountedMain.kind === 'hub') {
-      this.hydrateHubViewStateIfNeeded()
-      this.mountedMain.renderedVersion = this.ctx.store.version
-      renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
+      // Newly applied persisted view state changes more than the list: render in full.
+      const hydratedNow = this.hydrateHubViewStateIfNeeded()
+      this.refreshHub(this.mountedMain, this.hubState, false, !hydratedNow)
       return
     }
 
@@ -645,9 +672,8 @@ export class PageViewsManager {
       this.applyHubPageClasses(pageEl)
       this.attachHubReadOnlyGuards()
       if (this.mountedMain.renderedVersion !== this.ctx.store.version) {
-        this.hydrateHubViewStateIfNeeded()
-        this.mountedMain.renderedVersion = this.ctx.store.version
-        renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
+        const hydratedNow = this.hydrateHubViewStateIfNeeded()
+        this.refreshHub(this.mountedMain, this.hubState, false, !hydratedNow)
       }
       return
     }
@@ -1164,8 +1190,7 @@ export class PageViewsManager {
     const existing = this.mountedSidebarHubs.get(itemEl)
     if (existing && existing.mountEl.isConnected && existing.contentEl === contentRegion) {
       if (existing.renderedVersion !== this.ctx.store.version) {
-        existing.renderedVersion = this.ctx.store.version
-        renderTasksHub(existing.mountEl, this.ctx, existing.state, { compact: true })
+        this.refreshHub(existing, existing.state, true)
       }
       return
     }

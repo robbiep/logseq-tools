@@ -67,12 +67,15 @@ import {
   SETTINGS_STATUS_GROUP_ORDER,
 } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
+import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { asHostElement } from './dom'
 import {
   clearGroupedListResources,
   flushPendingKeyboardGrabFocus,
+  type GroupedListOptions,
+  patchGroupedList,
   renderGroupedList,
 } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
@@ -151,6 +154,8 @@ let activeHubPopover: {
 } | null = null
 let activeHubSubPopover: { anchor: HTMLElement; el: HTMLElement } | null = null
 const viewsBarCleanups = new WeakMap<HTMLElement, () => void>()
+/** In-place single-task patchers of rendered Tasks panes (S6.7), keyed by Hub container. */
+const tasksPanePatchers = new WeakMap<HTMLElement, (change: TaskUpdatedChange) => boolean>()
 const syncedPresetSortState = new WeakMap<
   TasksHubState,
   { preset: StatusGroupTab; viewSorts: unknown }
@@ -166,6 +171,7 @@ function clearViewsBarCleanup(hubContainer: HTMLElement): void {
 
 export function clearTasksHubResources(container: HTMLElement): void {
   clearViewsBarCleanup(container)
+  tasksPanePatchers.delete(container)
   clearProjectSelectionResources(container)
   // Project list/table cleanups are keyed by render target: `.latm-hub-body` when ungrouped,
   // otherwise each project group body.
@@ -176,6 +182,24 @@ export function clearTasksHubResources(container: HTMLElement): void {
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
     .forEach((el) => clearGroupedListResources(el as HTMLElement))
+}
+
+/**
+ * Applies a single-task store change to a Hub that `renderTasksHub` rendered into `container`
+ * from the previous store version, without re-rendering it (S6.7): the Tasks list patches the
+ * edited row in place (`patchGroupedList`), and the status-tab and saved-view counts are
+ * updated in place. Returns `false`, changing nothing in the list, when a full
+ * `renderTasksHub` is needed: another pane is shown, or the list cannot be patched (the task
+ * moves, enters or leaves the view, ...). The caller must then re-render.
+ */
+export function patchTasksHub(
+  container: HTMLElement,
+  state: TasksHubState,
+  change: TaskUpdatedChange
+): boolean {
+  if (state.activePane !== 'tasks') return false
+  const patcher = tasksPanePatchers.get(container)
+  return patcher ? patcher(change) : false
 }
 
 export function closeActiveHubSubPopover(): void {
@@ -935,6 +959,7 @@ function renderTasksPane(
   // Left: Core status-group tabs (default: Active | Backlog | Closed | All)
   const presetBar = doc.createElement('div')
   presetBar.className = 'latm-preset-tabs latm-core-tabs'
+  const presetCountEls = new Map<StatusGroupTab, HTMLElement>()
   const presets: Array<{ key: StatusGroupTab; label: string; count: number }> = [
     ...settings.taskStatusGroups.map((g) => ({
       key: g.id,
@@ -958,6 +983,7 @@ function renderTasksPane(
     const cnt = doc.createElement('span')
     cnt.className = 'latm-preset-count latm-tabular-nums'
     cnt.textContent = String(p.count)
+    presetCountEls.set(p.key, cnt)
     btn.append(lbl, cnt)
     btn.addEventListener('mousedown', (e) => {
       e.preventDefault()
@@ -1006,9 +1032,10 @@ function renderTasksPane(
     views: savedViews,
     activeViewId: activeView?.id ?? null,
     isActiveViewDirty: activeView ? isSavedViewModified(activeView, toTaskViewSnapshot(state), settings) : false,
+    // Latest tasks (not this render's): `updateCounts` re-reads it after an in-place patch.
     getViewCount: (view) =>
       countTasksForStatusGroupTab(
-        allTasks,
+        store.getAllTasks(),
         view.preset,
         view.filter,
         settings,
@@ -1230,6 +1257,99 @@ function renderTasksPane(
       : 'Display options'
     displayBtn.title = label
     displayBtn.setAttribute('aria-label', label)
+  }
+
+  /**
+   * The grouped-list options for the current state and store data: used by full list renders
+   * and by the in-place patch (S6.7), which must see exactly what a full render would.
+   */
+  const buildListOptions = (activeTaskViewMode: TaskViewMode): GroupedListOptions => {
+    const activeGroupDef =
+      state.preset === ALL_STATUS_GROUP_TAB
+        ? null
+        : settings.taskStatusGroups.find((g) => g.id === state.preset) ?? null
+    const includesClosed =
+      state.preset === ALL_STATUS_GROUP_TAB || Boolean(activeGroupDef?.isClosed)
+
+    const { tasks, primaryLowerNames } = filterTasksForHierarchicalTab(
+      store.getAllTasks(),
+      state.preset,
+      state.filter,
+      settings,
+      {
+        projectsByLower: store.projectsByLower,
+        dateFormat: store.dateFormat,
+        showSubtasks: state.showSubtasks !== false,
+        showClosedSubtasks: state.showClosedSubtasks === true,
+      }
+    )
+    const projects = filterProjects(
+      store.getAllProjects(),
+      { ...state.filter, showCompleted: includesClosed || state.showCompletedProjects },
+      settings
+    )
+
+    const defaultTaskTab = getDefaultStatusGroupTab('task', settings)
+    const defaultStatusForQuickAdd =
+      state.preset !== ALL_STATUS_GROUP_TAB && state.preset !== defaultTaskTab
+        ? getPrimaryStatusForGroup('task', state.preset, settings)
+        : undefined
+
+    return {
+      groupBy: state.filter.groupBy,
+      viewMode: activeTaskViewMode,
+      tasks,
+      projects,
+      search: state.filter.search,
+      showCompleted: includesClosed,
+      showSubtasks: state.showSubtasks,
+      primaryLowerNames,
+      activeSortBy: state.filter.sortBy,
+      defaultStatusForQuickAdd,
+      emptyMessage:
+        store.isInitialLoading && store.getAllTasks().length === 0
+          ? 'Loading tasks…'
+          : undefined,
+      hideUnassignedIfEmpty:
+        state.filter.projects.length > 0 && !state.filter.projects.includes('__unassigned__'),
+      collapsedGroups: state.collapsedGroups,
+      expandedSubtasks: state.expandedSubtasks,
+      selectedTasks: state.selectedTasks,
+      selectionAnchor: state.selectionAnchor,
+      dismissSelectionOnOutsideClick: true,
+      selectRowsOnClickWhenSelecting: true,
+      onReorderTasks: (req) => {
+        void handleTaskListReorder({
+          ctx,
+          groupBy: state.filter.groupBy,
+          sortBy: state.filter.sortBy,
+          sortDir: state.filter.sortDir,
+          visibleTasks: tasks,
+          primaryLowerNames,
+          projects,
+          search: state.filter.search,
+          showSubtasks: state.showSubtasks,
+          hideUnassignedIfEmpty:
+            state.filter.projects.length > 0 && !state.filter.projects.includes('__unassigned__'),
+          collapsedGroups: state.collapsedGroups,
+          expandedSubtasks: state.expandedSubtasks,
+          req,
+          selectedTasks: state.selectedTasks!,
+          selectionAnchor: state.selectionAnchor!,
+          onApplyCustomSort: () => {
+            state.filter.sortBy = 'custom'
+            state.filter.sortDir = 'asc'
+            if (activeView) {
+              persistActiveSavedViewCustomSort(ctx, activeView)
+            } else {
+              persistPresetSortConfig(ctx, state.preset, { sortBy: 'custom', sortDir: 'asc' })
+            }
+            persistHubViewState(ctx, state)
+            if (listBody.isConnected) renderTaskListBody()
+          },
+        })
+      },
+    }
   }
 
   const renderTaskListBody = () => {
@@ -1457,92 +1577,7 @@ function renderTasksPane(
 
     chipsStrip.style.display = chipsStrip.childElementCount > 0 ? 'flex' : 'none'
 
-    const activeGroupDef =
-      state.preset === ALL_STATUS_GROUP_TAB
-        ? null
-        : settings.taskStatusGroups.find((g) => g.id === state.preset) ?? null
-    const includesClosed =
-      state.preset === ALL_STATUS_GROUP_TAB || Boolean(activeGroupDef?.isClosed)
-
-    const { tasks, primaryLowerNames } = filterTasksForHierarchicalTab(
-      store.getAllTasks(),
-      state.preset,
-      state.filter,
-      settings,
-      {
-        projectsByLower: store.projectsByLower,
-        dateFormat: store.dateFormat,
-        showSubtasks: state.showSubtasks !== false,
-        showClosedSubtasks: state.showClosedSubtasks === true,
-      }
-    )
-    const projects = filterProjects(
-      store.getAllProjects(),
-      { ...state.filter, showCompleted: includesClosed || state.showCompletedProjects },
-      settings
-    )
-
-    const defaultTaskTab = getDefaultStatusGroupTab('task', settings)
-    const defaultStatusForQuickAdd =
-      state.preset !== ALL_STATUS_GROUP_TAB && state.preset !== defaultTaskTab
-        ? getPrimaryStatusForGroup('task', state.preset, settings)
-        : undefined
-
-    renderGroupedList(listBody, ctx, {
-      groupBy: state.filter.groupBy,
-      viewMode: activeTaskViewMode,
-      tasks,
-      projects,
-      search: state.filter.search,
-      showCompleted: includesClosed,
-      showSubtasks: state.showSubtasks,
-      primaryLowerNames,
-      activeSortBy: state.filter.sortBy,
-      defaultStatusForQuickAdd,
-      emptyMessage:
-        store.isInitialLoading && store.getAllTasks().length === 0
-          ? 'Loading tasks…'
-          : undefined,
-      hideUnassignedIfEmpty:
-        state.filter.projects.length > 0 && !state.filter.projects.includes('__unassigned__'),
-      collapsedGroups: state.collapsedGroups,
-      expandedSubtasks: state.expandedSubtasks,
-      selectedTasks: state.selectedTasks,
-      selectionAnchor: state.selectionAnchor,
-      dismissSelectionOnOutsideClick: true,
-      selectRowsOnClickWhenSelecting: true,
-      onReorderTasks: (req) => {
-        void handleTaskListReorder({
-          ctx,
-          groupBy: state.filter.groupBy,
-          sortBy: state.filter.sortBy,
-          sortDir: state.filter.sortDir,
-          visibleTasks: tasks,
-          primaryLowerNames,
-          projects,
-          search: state.filter.search,
-          showSubtasks: state.showSubtasks,
-          hideUnassignedIfEmpty:
-            state.filter.projects.length > 0 && !state.filter.projects.includes('__unassigned__'),
-          collapsedGroups: state.collapsedGroups,
-          expandedSubtasks: state.expandedSubtasks,
-          req,
-          selectedTasks: state.selectedTasks!,
-          selectionAnchor: state.selectionAnchor!,
-          onApplyCustomSort: () => {
-            state.filter.sortBy = 'custom'
-            state.filter.sortDir = 'asc'
-            if (activeView) {
-              persistActiveSavedViewCustomSort(ctx, activeView)
-            } else {
-              persistPresetSortConfig(ctx, state.preset, { sortBy: 'custom', sortDir: 'asc' })
-            }
-            persistHubViewState(ctx, state)
-            if (listBody.isConnected) renderTaskListBody()
-          },
-        })
-      },
-    })
+    renderGroupedList(listBody, ctx, buildListOptions(activeTaskViewMode))
   }
 
   taskListBtn.addEventListener('mousedown', (e) => {
@@ -1598,6 +1633,24 @@ function renderTasksPane(
   })
 
   renderTaskListBody()
+
+  tasksPanePatchers.set(hubContainer, (change) => {
+    if (!listBody.isConnected) return false
+    const viewMode = normalizeTaskViewMode(state.taskViewMode)
+    if (!patchGroupedList(listBody, buildListOptions(viewMode), change)) return false
+    const counts = computeStatusGroupTabCounts('task', store.getAllTasks(), settings)
+    let presetCountsChanged = false
+    for (const [key, el] of presetCountEls) {
+      const text = String(counts[key] ?? 0)
+      if (el.textContent === text) continue
+      el.textContent = text
+      presetCountsChanged = true
+    }
+    viewsBar.updateCounts()
+    // Wider/narrower status tabs change the room left for the saved-view tabs.
+    if (presetCountsChanged) viewsBar.syncLayout()
+    return true
+  })
   return viewsBar
 }
 

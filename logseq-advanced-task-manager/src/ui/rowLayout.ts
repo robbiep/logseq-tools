@@ -143,6 +143,25 @@ export function applyRowHeights(root: ParentNode, snapshot: RowLayoutSnapshot): 
   }
 }
 
+/**
+ * Gives `newRow`, built to replace `oldRow` in place (an S6.7 row patch), the old row's
+ * placeholder height: its inline `contain-intrinsic-size` if a re-render set one, else its
+ * measured content height (one layout read). Keeps an off-screen replacement from
+ * collapsing to the default intrinsic size and shifting the scroll position.
+ */
+export function copyRowIntrinsicSize(oldRow: HTMLElement, newRow: HTMLElement): void {
+  const inline = oldRow.style.getPropertyValue('contain-intrinsic-size')
+  if (inline) {
+    newRow.style.setProperty('contain-intrinsic-size', inline)
+    return
+  }
+  const h = oldRow.getBoundingClientRect().height
+  if (h > 0) {
+    const chrome = verticalChrome(oldRow, new Map())
+    newRow.style.setProperty('contain-intrinsic-size', `auto ${Math.max(0, h - chrome)}px`)
+  }
+}
+
 const NO_OP = (): void => {}
 
 /**
