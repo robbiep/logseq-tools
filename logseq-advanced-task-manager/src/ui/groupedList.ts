@@ -66,6 +66,8 @@ const keyboardGrabStateByDoc = new WeakMap<
 >()
 
 const DRAG_THRESHOLD_PX = 4
+/** Most row clones in the pointer-drag ghost; extra dragged tasks show as a "+N more" pill. */
+const MAX_DRAG_GHOST_ROWS = 5
 // Per-depth list-mode indent: drag handle width (18px) + `.latm-task-row-left` gap (7px),
 // so a subtask's drag handle lines up directly under its parent's subtask caret.
 const LIST_SUBTASK_INDENT_PX = 25
@@ -164,9 +166,12 @@ export async function applyGroupPropertyDrop(
   groupBy: HubGroupBy,
   group: TaskGroup
 ): Promise<void> {
-  for (const name of taskOriginalNames) {
-    await handleDropIntoGroup(ctx, name, groupBy, group)
-  }
+  // One batched store notification for the whole multi-task drop (not one re-render per task).
+  await ctx.store.batch(async () => {
+    for (const name of taskOriginalNames) {
+      await handleDropIntoGroup(ctx, name, groupBy, group)
+    }
+  })
 }
 
 export async function applyTaskDropMutations(
@@ -180,7 +185,20 @@ export async function applyTaskDropMutations(
 ): Promise<void> {
   const effectiveNames = filterEffectiveMovedTasks(req.draggedTaskNames, ctx.store.tasksByLower)
   if (effectiveNames.length === 0) return
+  // One batched store notification for the whole multi-task drop (not one re-render per task).
+  await ctx.store.batch(() => applyTaskDropMutationsUnbatched(ctx, req, groupBy, effectiveNames, opts))
+}
 
+async function applyTaskDropMutationsUnbatched(
+  ctx: UiContext,
+  req: ReorderTasksRequest,
+  groupBy: HubGroupBy,
+  effectiveNames: readonly string[],
+  opts?: {
+    expandedSubtasks?: Set<string>
+    rootParentTaskName?: string | null
+  }
+): Promise<void> {
   if (req.targetParentName) {
     const targetParent = ctx.store.getTask(req.targetParentName)
     if (!targetParent) return
@@ -282,9 +300,6 @@ export function renderGroupedList(
   container.classList.toggle('latm-task-table-no-project', viewMode === 'table' && hideProjectColumn)
   container.setAttribute('data-latm-grouped-list', 'true')
   container.removeAttribute('data-drop')
-  container.style.removeProperty('--latm-drop-x')
-  container.style.removeProperty('--latm-drop-y')
-  container.style.removeProperty('--latm-drop-w')
   // Read before the old rows go away; see ui/rowLayout.ts.
   const rowLayout = captureRowLayout(container)
   container.textContent = ''
@@ -415,17 +430,41 @@ export function renderGroupedList(
   const win = doc.defaultView || window
   let activeDragCleanup: (() => void) | null = null
 
+  // Drag hot path state (S6.4): the drop line is one fixed-position element on `doc.body`
+  // moved with `transform` (no inherited custom properties on the list), and the
+  // highlighted row/group are tracked so clearing them is O(1), not a loop over every row.
+  let dropIndicatorEl: HTMLElement | null = null
+  let activeDropInsideEl: HTMLElement | null = null
+  let activeDropGroupEl: HTMLElement | null = null
+
   const clearDropMarker = () => {
-    container.removeAttribute('data-drop')
-    container.style.removeProperty('--latm-drop-x')
-    container.style.removeProperty('--latm-drop-y')
-    container.style.removeProperty('--latm-drop-w')
-    for (const grpEntry of renderedGroups) {
-      grpEntry.groupEl.classList.remove('latm-group-drop-active')
-    }
-    for (const re of renderedEntries) {
-      re.rowEl.classList.remove('latm-task-row-drop-inside')
-    }
+    // Attribute writes only on change: `data-drop` stays as a cheap "line shown" flag.
+    if (container.hasAttribute('data-drop')) container.removeAttribute('data-drop')
+    if (dropIndicatorEl && !dropIndicatorEl.hidden) dropIndicatorEl.hidden = true
+    activeDropGroupEl?.classList.remove('latm-group-drop-active')
+    activeDropGroupEl = null
+    activeDropInsideEl?.classList.remove('latm-task-row-drop-inside')
+    activeDropInsideEl = null
+  }
+
+  const markDropGroup = (el: HTMLElement) => {
+    if (activeDropGroupEl === el) return
+    activeDropGroupEl?.classList.remove('latm-group-drop-active')
+    el.classList.add('latm-group-drop-active')
+    activeDropGroupEl = el
+  }
+
+  const markDropInside = (el: HTMLElement) => {
+    el.classList.add('latm-task-row-drop-inside')
+    activeDropInsideEl = el
+  }
+
+  const showDropLine = (x: number, y: number, w: number) => {
+    if (!container.hasAttribute('data-drop')) container.setAttribute('data-drop', 'true')
+    if (!dropIndicatorEl) return
+    dropIndicatorEl.style.transform = `translate3d(${x}px, ${y}px, 0)`
+    dropIndicatorEl.style.width = `${w}px`
+    if (dropIndicatorEl.hidden) dropIndicatorEl.hidden = false
   }
 
   const findScrollContainer = (startEl: HTMLElement): HTMLElement | null => {
@@ -505,6 +544,12 @@ export function renderGroupedList(
     } | null = null
     let rafId: number | null = null
     let lastFrameTime = 0
+    // rAF coalescing (S6.4): the first `pointermove` of a frame resolves the drop target at
+    // once; later moves in the same frame only move the ghost and set `pendingDropUpdate`,
+    // which the per-frame `stepAutoScroll` (or `pointerup`) flushes with the latest position.
+    const hasRaf = typeof win.requestAnimationFrame === 'function'
+    let dropComputedThisFrame = false
+    let pendingDropUpdate = false
 
     const isSamePointer = (ev: PointerEvent): boolean =>
       activePointerId === null || typeof ev.pointerId !== 'number' || ev.pointerId === activePointerId
@@ -527,15 +572,75 @@ export function renderGroupedList(
       return best
     }
 
-    const updateDropTarget = (clientX: number, clientY: number) => {
+    // Element → rendered entry lookups for O(1) hit-testing, built once per drag (rows do
+    // not change mid-drag; a store re-render cancels the drag via `activeCleanups`).
+    let rowHitMap = new WeakMap<HTMLElement, { grp: RenderedGroupEntry; idx: number }>()
+    let addRowHitMap = new WeakMap<HTMLElement, { grp: RenderedGroupEntry; idx: number }>()
+    let groupHitMap = new WeakMap<HTMLElement, RenderedGroupEntry>()
+    const groupIndexByLower = new Map<RenderedGroupEntry, Map<string, number>>()
+    const buildHitMaps = () => {
+      rowHitMap = new WeakMap()
+      addRowHitMap = new WeakMap()
+      groupHitMap = new WeakMap()
+      for (const grp of renderedGroups) {
+        groupHitMap.set(grp.groupEl, grp)
+        const byLower = new Map<string, number>()
+        grp.entries.forEach((re, idx) => {
+          byLower.set(re.lowerName, idx)
+          rowHitMap.set(re.rowEl, { grp, idx })
+          if (re.addSubtaskRowEl) addRowHitMap.set(re.addSubtaskRowEl, { grp, idx })
+        })
+        groupIndexByLower.set(grp, byLower)
+      }
+    }
+
+    /**
+     * O(1) hit-test via `elementFromPoint` (the drag overlay and drop line are
+     * `pointer-events: none`). Returns `undefined` when unavailable (e.g. jsdom) or when it
+     * hits nothing of this list, so callers fall back to the rect scan.
+     */
+    const hitTest = (
+      clientX: number,
+      clientY: number
+    ):
+      | { grp: RenderedGroupEntry; rowIdx: number; addIdx: number }
+      | undefined => {
+      if (typeof doc.elementFromPoint !== 'function') return undefined
+      let hitEl: HTMLElement | null
+      try {
+        hitEl = asHostElement(doc.elementFromPoint(clientX, clientY))
+      } catch {
+        return undefined
+      }
+      const el = hitEl?.closest('.latm-task-row, .latm-subtask-quick-add-row, .latm-group')
+      if (!el || !container.contains(el)) return undefined
+      const row = rowHitMap.get(el as HTMLElement)
+      if (row) return { grp: row.grp, rowIdx: row.idx, addIdx: -1 }
+      const add = addRowHitMap.get(el as HTMLElement)
+      if (add) return { grp: add.grp, rowIdx: -1, addIdx: add.idx }
+      const grp = groupHitMap.get(el as HTMLElement)
+      return grp ? { grp, rowIdx: -1, addIdx: -1 } : undefined
+    }
+
+    // Per-drag cache of same-parent sibling orders for the no-op drop check, keyed by group
+    // and parent, so dragging within a large group allocates nothing per frame.
+    const siblingCache = new Map<string, { curOrder: string[]; movedSibs: string[]; remaining: string[] }>()
+
+    const moveOverlay = (clientX: number, clientY: number) => {
       if (dragging && dragOverlayEl) {
         currentDx = clientX - startX
         currentDy = clientY - startY
         dragOverlayEl.style.translate = `${currentDx}px ${currentDy}px`
       }
+    }
+
+    const updateDropTarget = (clientX: number, clientY: number) => {
+      moveOverlay(clientX, clientY)
+      pendingDropUpdate = false
 
       clearDropMarker()
-      const targetGrpEntry = findTargetGroupEntry(clientY)
+      const hit = hitTest(clientX, clientY)
+      const targetGrpEntry = hit?.grp ?? findTargetGroupEntry(clientY)
       if (!targetGrpEntry) {
         currentDrop = null
         return
@@ -552,7 +657,7 @@ export function renderGroupedList(
           return curParent !== rootParentLowerName
         })
         if (isCrossGroup || draggedHasDiffParent) {
-          targetGrpEntry.groupEl.classList.add('latm-group-drop-active')
+          markDropGroup(targetGrpEntry.groupEl)
           currentDrop = {
             targetGroup: targetGrpEntry.group,
             targetTask: null,
@@ -567,30 +672,31 @@ export function renderGroupedList(
         return
       }
 
-      const rawRects = entries.map((re) => {
-        const r = re.rowEl.getBoundingClientRect()
-        return {
-          left: r.left,
-          right: r.right,
-          width: r.width,
-          top: r.top,
-          bottom: r.bottom,
-          height: r.height,
+      // Rects are read lazily and only for the rows the hit-test needs (S6.4): never a full
+      // `getBoundingClientRect()` sweep of the group per frame when `elementFromPoint` works.
+      type Rect = { left: number; right: number; width: number; top: number; bottom: number; height: number }
+      const toRect = (el: HTMLElement): Rect => {
+        const r = el.getBoundingClientRect()
+        return { left: r.left, right: r.right, width: r.width, top: r.top, bottom: r.bottom, height: r.height }
+      }
+      const rowRectCache = new Map<number, Rect>()
+      const rowRect = (i: number): Rect => {
+        let r = rowRectCache.get(i)
+        if (!r) {
+          r = toRect(entries[i].rowEl)
+          rowRectCache.set(i, r)
         }
-      })
-
-      const addSubRects = entries.map((re) => {
-        if (!re.addSubtaskRowEl) return null
-        const ar = re.addSubtaskRowEl.getBoundingClientRect()
-        return {
-          left: ar.left,
-          right: ar.right,
-          width: ar.width,
-          top: ar.top,
-          bottom: ar.bottom,
-          height: ar.height,
-        }
-      })
+        return r
+      }
+      const addRectCache = new Map<number, Rect | null>()
+      const addRect = (i: number): Rect | null => {
+        if (addRectCache.has(i)) return addRectCache.get(i)!
+        const el = entries[i].addSubtaskRowEl
+        const r = el ? toRect(el) : null
+        addRectCache.set(i, r)
+        return r
+      }
+      const sameGroupHit = hit && hit.grp === targetGrpEntry ? hit : undefined
 
       type ResolvedDrop = {
         targetEntry: RenderedTaskEntry | null
@@ -604,13 +710,23 @@ export function renderGroupedList(
       }
       let resolved: ResolvedDrop | null = null
 
-      const hitRowIdx = rawRects.findIndex(
-        (r) => r.height > 0 && clientY >= r.top && clientY <= r.bottom
-      )
+      const inY = (r: Rect | null): boolean =>
+        r !== null && r.height > 0 && clientY >= r.top && clientY <= r.bottom
+      let hitRowIdx = -1
+      if (sameGroupHit) {
+        if (sameGroupHit.rowIdx !== -1 && inY(rowRect(sameGroupHit.rowIdx))) hitRowIdx = sameGroupHit.rowIdx
+      } else {
+        for (let i = 0; i < entries.length; i++) {
+          if (inY(rowRect(i))) {
+            hitRowIdx = i
+            break
+          }
+        }
+      }
 
       if (hitRowIdx !== -1) {
         const re = entries[hitRowIdx]
-        const r = rawRects[hitRowIdx]
+        const r = rowRect(hitRowIdx)
         if (forbiddenTargetLowers.has(re.lowerName)) {
           currentDrop = null
           return
@@ -696,12 +812,20 @@ export function renderGroupedList(
           }
         }
       } else {
-        const hitAddIdx = addSubRects.findIndex(
-          (ar) => ar !== null && ar.height > 0 && clientY >= ar.top && clientY <= ar.bottom
-        )
+        let hitAddIdx = -1
+        if (sameGroupHit) {
+          if (sameGroupHit.addIdx !== -1 && inY(addRect(sameGroupHit.addIdx))) hitAddIdx = sameGroupHit.addIdx
+        } else {
+          for (let i = 0; i < entries.length; i++) {
+            if (entries[i].addSubtaskRowEl && inY(addRect(i))) {
+              hitAddIdx = i
+              break
+            }
+          }
+        }
         if (hitAddIdx !== -1) {
           const owner = entries[hitAddIdx]
-          const ar = addSubRects[hitAddIdx]!
+          const ar = addRect(hitAddIdx)!
           const isOutdent =
             clientY > ar.top + ar.height * 0.65 || clientX < ar.left + 16 + owner.depth * LIST_SUBTASK_INDENT_PX + 20
           if (!isOutdent) {
@@ -757,13 +881,20 @@ export function renderGroupedList(
             }
           }
         } else {
-          const firstRect = rawRects[0]
-          const lastRect = rawRects[rawRects.length - 1]
+          const firstRect = rowRect(0)
+          const lastRect = rowRect(entries.length - 1)
+          // The group's bottom edge is the last row or an add-subtask row of it or one of its
+          // ancestors (each renders after its expanded children): O(depth), not O(rows).
           let maxBottom = lastRect.bottom
-          for (const ar of addSubRects) {
-            if (ar && ar.height > 0 && ar.bottom > maxBottom) {
-              maxBottom = ar.bottom
-            }
+          const byLower = groupIndexByLower.get(targetGrpEntry)
+          let chainIdx: number | undefined = entries.length - 1
+          const seen = new Set<number>()
+          while (chainIdx !== undefined && !seen.has(chainIdx)) {
+            seen.add(chainIdx)
+            const ar = addRect(chainIdx)
+            if (ar && ar.height > 0 && ar.bottom > maxBottom) maxBottom = ar.bottom
+            const parentLower: string | null = entries[chainIdx].parentLowerName
+            chainIdx = parentLower ? byLower?.get(parentLower) : undefined
           }
 
           if (firstRect.height > 0 && clientY < firstRect.top) {
@@ -801,15 +932,17 @@ export function renderGroupedList(
               }
             }
           } else {
-            let slotIdx = entries.length
-            for (let i = 0; i < rawRects.length; i++) {
-              const r = rawRects[i]
-              const mid = r.top + r.height / 2
-              if (clientY < mid) {
-                slotIdx = i
-                break
-              }
+            // Rows are in vertical order: binary-search the first row whose midpoint is
+            // below the pointer (O(log n) rect reads).
+            let lo = 0
+            let hi = entries.length
+            while (lo < hi) {
+              const mid = (lo + hi) >> 1
+              const r = rowRect(mid)
+              if (clientY < r.top + r.height / 2) hi = mid
+              else lo = mid + 1
             }
+            const slotIdx = lo
             let refIdx = -1
             let pos: 'before' | 'after' = 'before'
             for (let i = slotIdx; i < entries.length; i++) {
@@ -830,7 +963,7 @@ export function renderGroupedList(
             }
             if (refIdx !== -1) {
               const refEntry = entries[refIdx]
-              const refRect = rawRects[refIdx]
+              const refRect = rowRect(refIdx)
               if (isParentForbidden(refEntry.parentLowerName)) {
                 currentDrop = null
                 return
@@ -856,7 +989,7 @@ export function renderGroupedList(
           return curParent !== rootParentLowerName
         })
         if (isCrossGroup || draggedHasDiffParent) {
-          targetGrpEntry.groupEl.classList.add('latm-group-drop-active')
+          markDropGroup(targetGrpEntry.groupEl)
           currentDrop = {
             targetGroup: targetGrpEntry.group,
             targetTask: null,
@@ -878,24 +1011,35 @@ export function renderGroupedList(
       })
 
       if (!isCrossGroup && !isParentChange && resolved.position !== 'inside') {
-        const siblings = entries.filter((e) => e.parentLowerName === targetParentLower)
-        const curOrder = siblings.map((e) => e.lowerName)
-        const movedSibs = siblings
-          .filter((e) => draggingLowerSet.has(e.lowerName))
-          .map((e) => e.lowerName)
+        const sibKey = `${targetGrpEntry.group.key}\u0000${targetParentLower ?? ''}`
+        let sib = siblingCache.get(sibKey)
+        if (!sib) {
+          sib = { curOrder: [], movedSibs: [], remaining: [] }
+          for (const e of entries) {
+            if (e.parentLowerName !== targetParentLower) continue
+            sib.curOrder.push(e.lowerName)
+            ;(draggingLowerSet.has(e.lowerName) ? sib.movedSibs : sib.remaining).push(e.lowerName)
+          }
+          siblingCache.set(sibKey, sib)
+        }
+        const { curOrder, movedSibs, remaining } = sib
         if (movedSibs.length === draggingLowerSet.size && movedSibs.length > 0) {
-          const remaining = siblings
-            .filter((e) => !draggingLowerSet.has(e.lowerName))
-            .map((e) => e.lowerName)
           const targetSibIdx = remaining.indexOf(resolved.targetEntry.lowerName)
           if (targetSibIdx !== -1) {
+            // No-op iff the moved block would land exactly where it already sits:
+            // compare the simulated order with the current one without allocating it.
             const insertAt = resolved.position === 'before' ? targetSibIdx : targetSibIdx + 1
-            const simOrder = [...remaining]
-            simOrder.splice(insertAt, 0, ...movedSibs)
-            if (
-              simOrder.length === curOrder.length &&
-              simOrder.every((v, idx) => v === curOrder[idx])
-            ) {
+            let same = true
+            for (let k = 0; k < curOrder.length && same; k++) {
+              const simVal =
+                k < insertAt
+                  ? remaining[k]
+                  : k < insertAt + movedSibs.length
+                    ? movedSibs[k - insertAt]
+                    : remaining[k - movedSibs.length]
+              same = simVal === curOrder[k]
+            }
+            if (same) {
               currentDrop = null
               return
             }
@@ -904,15 +1048,12 @@ export function renderGroupedList(
       }
 
       if (resolved.position === 'inside' && !resolved.drawLine) {
-        resolved.targetEntry.rowEl.classList.add('latm-task-row-drop-inside')
+        markDropInside(resolved.targetEntry.rowEl)
       } else {
-        container.setAttribute('data-drop', 'true')
-        container.style.setProperty('--latm-drop-x', `${resolved.markerX}px`)
-        container.style.setProperty('--latm-drop-y', `${resolved.markerY}px`)
-        container.style.setProperty('--latm-drop-w', `${resolved.markerW}px`)
+        showDropLine(resolved.markerX, resolved.markerY, resolved.markerW)
       }
       if (isCrossGroup) {
-        targetGrpEntry.groupEl.classList.add('latm-group-drop-active')
+        markDropGroup(targetGrpEntry.groupEl)
       }
 
       const targetTask = getTaskRecord(resolved.targetEntry.lowerName, targetGrpEntry.group)
@@ -931,6 +1072,8 @@ export function renderGroupedList(
       if (lastFrameTime === 0) lastFrameTime = now
       const dt = Math.min(48, Math.max(0, now - lastFrameTime))
       lastFrameTime = now
+      dropComputedThisFrame = false
+      let scrolled = false
       if (scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight + 1) {
         const sr = scrollEl.getBoundingClientRect()
         const edgeZone = Math.min(48, sr.height / 3)
@@ -947,10 +1090,12 @@ export function renderGroupedList(
         if (delta !== 0) {
           const prevTop = scrollEl.scrollTop
           scrollEl.scrollTop += delta
-          if (scrollEl.scrollTop !== prevTop) {
-            updateDropTarget(lastClientX, lastClientY)
-          }
+          scrolled = scrollEl.scrollTop !== prevTop
         }
+      }
+      if (scrolled || pendingDropUpdate) {
+        updateDropTarget(lastClientX, lastClientY)
+        dropComputedThisFrame = true
       }
       if (typeof win.requestAnimationFrame === 'function') {
         rafId = win.requestAnimationFrame(stepAutoScroll)
@@ -1012,6 +1157,7 @@ export function renderGroupedList(
       }
       doc.documentElement?.classList.remove('latm-dragging-active')
       doc.body?.classList.remove('latm-dragging-active')
+      pendingDropUpdate = false
       for (const r of renderedEntries) {
         r.rowEl.classList.remove(
           'latm-task-row-dragging',
@@ -1024,6 +1170,8 @@ export function renderGroupedList(
       }
       dragOverlayEl = null
       clearDropMarker()
+      dropIndicatorEl?.remove()
+      dropIndicatorEl = null
       if (activeDragCleanup === cleanup) {
         activeDragCleanup = null
       }
@@ -1051,6 +1199,7 @@ export function renderGroupedList(
         draggingLowerSet = new Set(draggingTaskNames.map((n) => n.toLowerCase()))
         const draggingEntries = renderedEntries.filter((r) => draggingLowerSet.has(r.lowerName))
         forbiddenTargetLowers = collectForbiddenDropTargets(draggingLowerSet, allTasks)
+        buildHitMaps()
 
         if (activePointerId !== null && typeof captureEl.setPointerCapture === 'function') {
           try {
@@ -1069,8 +1218,13 @@ export function renderGroupedList(
         overlay.className = 'latm-drag-overlay forbid-edit'
         overlay.setAttribute('data-latm-mount', 'drag-overlay')
         overlay.setAttribute('aria-hidden', 'true')
-        for (const draggedEntry of draggingEntries) {
+        // Cap the lifted ghost at MAX_DRAG_GHOST_ROWS clones plus a "+N more" pill, so a
+        // large multi-select drag never deep-clones hundreds of rows (all still move on drop).
+        const ghostEntries = draggingEntries.slice(0, MAX_DRAG_GHOST_ROWS)
+        let lastGhostRect: DOMRect | null = null
+        for (const draggedEntry of ghostEntries) {
           const rect = draggedEntry.rowEl.getBoundingClientRect()
+          lastGhostRect = rect
           const ghost = draggedEntry.rowEl.cloneNode(true) as HTMLElement
           ghost.removeAttribute('id')
           ghost.removeAttribute('data-latm-task-ticket')
@@ -1098,8 +1252,33 @@ export function renderGroupedList(
           ghost.style.boxSizing = 'border-box'
           overlay.appendChild(ghost)
         }
+        const hiddenCount = draggingTaskNames.length - ghostEntries.length
+        if (hiddenCount > 0) {
+          const more = doc.createElement('div')
+          more.className = 'latm-drag-ghost-more'
+          more.setAttribute('data-latm-drag-ghost-more', String(hiddenCount))
+          more.textContent = `+${hiddenCount} more`
+          if (lastGhostRect) {
+            more.style.left = `${lastGhostRect.left + 12}px`
+            more.style.top = `${lastGhostRect.bottom + 4}px`
+          }
+          overlay.appendChild(more)
+        }
         doc.body.appendChild(overlay)
         dragOverlayEl = overlay
+
+        for (const oldIndicator of Array.from(
+          doc.querySelectorAll('[data-latm-mount="drag-drop-indicator"]')
+        )) {
+          oldIndicator.remove()
+        }
+        const indicator = doc.createElement('div')
+        indicator.className = 'latm-drop-indicator forbid-edit'
+        indicator.setAttribute('data-latm-mount', 'drag-drop-indicator')
+        indicator.setAttribute('aria-hidden', 'true')
+        indicator.hidden = true
+        doc.body.appendChild(indicator)
+        dropIndicatorEl = indicator
 
         doc.documentElement?.classList.add('latm-dragging-active')
         doc.body?.classList.add('latm-dragging-active')
@@ -1118,11 +1297,25 @@ export function renderGroupedList(
       }
 
       moveEv.preventDefault()
+      if (hasRaf && dropComputedThisFrame) {
+        moveOverlay(cx, cy)
+        pendingDropUpdate = true
+        return
+      }
       updateDropTarget(cx, cy)
+      dropComputedThisFrame = hasRaf
     }
 
     const onPointerUp = (upEv: PointerEvent) => {
       if (!isSamePointer(upEv)) return
+      // Flush a coalesced move so a fast flick never drops at a stale target.
+      if (dragging) {
+        if (typeof upEv.clientX === 'number') lastClientX = upEv.clientX
+        if (typeof upEv.clientY === 'number') lastClientY = upEv.clientY
+        if (pendingDropUpdate || lastClientX !== startX + currentDx || lastClientY !== startY + currentDy) {
+          updateDropTarget(lastClientX, lastClientY)
+        }
+      }
       const wasDragging = dragging
       const finalDrop = currentDrop
       const finalDragged = [...draggingTaskNames]

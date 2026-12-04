@@ -2056,41 +2056,58 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   --latm-drop-marker-color: var(--ls-link-text-color, #3b82f6);
 }
 
-.latm-grouped-list[data-drop='true']::before,
-.latm-grouped-list[data-drop='true']::after {
-  content: '';
+/* Drop line: one fixed element on <body>, moved with transform during drag (S6.4), so no
+   inherited custom properties invalidate the list's descendants on every pointermove. */
+.latm-drop-indicator {
   position: fixed;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 999px;
+  background: var(--ls-link-text-color, #3b82f6);
   pointer-events: none;
   z-index: 9999;
+  will-change: transform;
 }
 
-.latm-grouped-list[data-drop='true']::before {
-  left: calc(var(--latm-drop-x, 0px) - 8px);
-  top: calc(var(--latm-drop-y, 0px) - 5px);
+.latm-drop-indicator[hidden] {
+  display: none;
+}
+
+.latm-drop-indicator::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: -3px;
   width: 10px;
   height: 10px;
   border-radius: 999px;
-  border: 2.5px solid var(--latm-drop-marker-color, #3b82f6);
+  border: 2.5px solid var(--ls-link-text-color, #3b82f6);
   background: var(--ls-primary-background-color, #ffffff);
   box-sizing: border-box;
 }
 
-.latm-grouped-list[data-drop='true']::after {
-  left: var(--latm-drop-x, 0px);
-  top: calc(var(--latm-drop-y, 0px) - 2px);
-  width: var(--latm-drop-w, 0px);
-  height: 4px;
-  border-radius: 999px;
-  background: var(--latm-drop-marker-color, #3b82f6);
-}
-
 @media (forced-colors: active) {
-  .latm-grouped-list[data-drop='true']::before {
-    border-color: Highlight;
-  }
-  .latm-grouped-list[data-drop='true']::after {
+  .latm-drop-indicator {
     background: Highlight;
   }
+  .latm-drop-indicator::before {
+    border-color: Highlight;
+  }
+}
+
+.latm-drag-ghost-more {
+  position: fixed;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--ls-link-text-color, #3b82f6);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  white-space: nowrap;
 }
 
 .latm-drag-overlay {
@@ -2174,8 +2191,12 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   border-radius: 5px;
 }
 
-.latm-dragging-active,
-.latm-dragging-active * {
+/* No universal selector (S6.4): cursor/user-select on <html>/<body> plus the rows and
+   handles that set their own cursor, instead of restyling every node in the document. */
+html.latm-dragging-active,
+body.latm-dragging-active,
+.latm-dragging-active .latm-task-row,
+.latm-dragging-active .latm-drag-handle {
   cursor: grabbing !important;
   -webkit-user-select: none !important;
   user-select: none !important;
