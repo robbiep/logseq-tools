@@ -2074,12 +2074,113 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(STYLES).toMatch(
       /\.latm-task-row-dragging[^{]*\.latm-task-row-dragging\.latm-task-row-selected[^{]*\{[^}]*background:\s*transparent\s*!important;/s
     )
-    expect(STYLES).toMatch(
-      /\.latm-grouped-list\[data-drop='true'\]::after\s*\{[^}]*height:\s*4px;/s
-    )
-    expect(STYLES).toMatch(
-      /\.latm-grouped-list\[data-drop='true'\]::before\s*\{[^}]*width:\s*10px;\s*height:\s*10px;/s
-    )
+    expect(STYLES).toMatch(/\.latm-drop-indicator\s*\{[^}]*height:\s*4px;/s)
+    expect(STYLES).toMatch(/\.latm-drop-indicator::before\s*\{[^}]*width:\s*10px;\s*height:\s*10px;/s)
+    // S6.4: no document-wide universal selector while dragging, no inherited drop vars.
+    expect(STYLES).not.toMatch(/\.latm-dragging-active \*/)
+    expect(STYLES).not.toMatch(/--latm-drop-[xyw]/)
+  })
+
+  it('positions a body-mounted drop indicator without touching list custom properties, and batches cross-group drops', () => {
+    state.filter.groupBy = 'status'
+    state.filter.sortBy = 'name'
+    renderTasksHub(container, ctx, state)
+
+    const t1Row = container.querySelector('[data-latm-task-ticket="T-1"]') as HTMLElement
+    const t4Row = container.querySelector('[data-latm-task-ticket="T-4"]') as HTMLElement
+    const inProgGroup = container.querySelector('[data-latm-group-key="status:In Progress"]') as HTMLElement
+    const todoGroup = container.querySelector('[data-latm-group-key="status:TODO"]') as HTMLElement
+    mockRect(inProgGroup, 0, 80)
+    mockRect(t1Row, 30, 40)
+    mockRect(todoGroup, 100, 80)
+    mockRect(t4Row, 130, 40)
+
+    const list = container.querySelector('.latm-grouped-list') as HTMLElement
+    const t1Handle = t1Row.querySelector('[data-latm-drag-handle="T-1"]') as HTMLButtonElement
+    t1Handle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 10, clientY: 50, pointerId: 31 }))
+    document.dispatchEvent(makePointerEvent('pointermove', { clientX: 10, clientY: 135, pointerId: 31 }))
+
+    const indicator = document.body.querySelector('[data-latm-mount="drag-drop-indicator"]') as HTMLElement
+    expect(indicator).toBeTruthy()
+    expect(indicator.hidden).toBe(false)
+    expect(indicator.style.transform).toBe('translate3d(12px, 130px, 0)')
+    expect(indicator.style.width).toBe('476px')
+    expect(list.getAttribute('style') ?? '').not.toContain('--latm-drop')
+    expect(todoGroup.classList.contains('latm-group-drop-active')).toBe(true)
+    expect(inProgGroup.classList.contains('latm-group-drop-active')).toBe(false)
+
+    const batchSpy = vi.mocked(ctx.store.batch)
+    batchSpy.mockClear()
+    document.dispatchEvent(makePointerEvent('pointerup', { clientX: 10, clientY: 135, pointerId: 31 }))
+    expect(document.body.querySelector('[data-latm-mount="drag-drop-indicator"]')).toBeNull()
+    expect(todoGroup.classList.contains('latm-group-drop-active')).toBe(false)
+    expect(batchSpy).toHaveBeenCalledTimes(1)
+    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith('Tasks/(T-1) Build top segmented bar', {
+      status: 'TODO',
+    })
+  })
+
+  it('hit-tests pointer drags with elementFromPoint, reading only the hovered row rect', () => {
+    const many = Array.from({ length: 8 }, (_, i) => makeTask(i + 1, `Hit task ${i + 1}`, { status: 'TODO' }))
+    const hitCtx = createMockUiContext({ store: createMockStore({ tasks: many, projects: [] }) })
+    state.preset = 'all'
+    state.filter.groupBy = 'none'
+    state.filter.sortBy = 'custom'
+    renderTasksHub(container, hitCtx, state)
+
+    const rows = Array.from(container.querySelectorAll('.latm-task-row')) as HTMLElement[]
+    const groupEl = container.querySelector('[data-latm-group-key="all"]') as HTMLElement
+    mockRect(groupEl, 0, 320)
+    rows.forEach((r, i) => mockRect(r, i * 40, 40))
+    const fromPoint = vi.fn(() => rows[2].querySelector('.latm-task-title, span') ?? rows[2])
+    Object.defineProperty(document, 'elementFromPoint', { value: fromPoint, configurable: true })
+    try {
+      const handle = rows[7].querySelector('[data-latm-drag-handle]') as HTMLButtonElement
+      handle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 10, clientY: 300, pointerId: 33 }))
+      document.dispatchEvent(makePointerEvent('pointermove', { clientX: 10, clientY: 82, pointerId: 33 }))
+
+      expect(fromPoint).toHaveBeenCalledWith(10, 82)
+      for (const [i, r] of rows.entries()) {
+        if (i === 2 || i === 7) continue // hovered row, and the dragged row's ghost
+        expect(vi.mocked(r.getBoundingClientRect)).not.toHaveBeenCalled()
+      }
+      const indicator = document.body.querySelector('[data-latm-mount="drag-drop-indicator"]') as HTMLElement
+      expect(indicator.style.transform).toBe('translate3d(12px, 80px, 0)')
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    } finally {
+      delete (document as { elementFromPoint?: unknown }).elementFromPoint
+    }
+  })
+
+  it('caps the drag ghost at 5 row clones plus a "+N more" pill while still moving every selected task', () => {
+    const many = Array.from({ length: 8 }, (_, i) => makeTask(i + 1, `Bulk task ${i + 1}`, { status: 'TODO' }))
+    const bulkStore = createMockStore({ tasks: many, projects: [] })
+    const bulkCtx = createMockUiContext({ store: bulkStore })
+    state.preset = 'all'
+    state.filter.groupBy = 'none'
+    state.filter.sortBy = 'custom'
+    renderTasksHub(container, bulkCtx, state)
+
+    const rows = Array.from(container.querySelectorAll('.latm-task-row')) as HTMLElement[]
+    expect(rows).toHaveLength(8)
+    const groupEl = container.querySelector('[data-latm-group-key="all"]') as HTMLElement
+    mockRect(groupEl, 0, 320)
+    rows.forEach((r, i) => mockRect(r, i * 40, 40))
+    for (const r of rows.slice(0, 7)) {
+      ; (r.querySelector('[data-latm-row-select]') as HTMLInputElement).click()
+    }
+
+    const handle = rows[0].querySelector('[data-latm-drag-handle]') as HTMLButtonElement
+    handle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 10, clientY: 20, pointerId: 32 }))
+    document.dispatchEvent(makePointerEvent('pointermove', { clientX: 10, clientY: 310, pointerId: 32 }))
+
+    const overlay = document.body.querySelector('[data-latm-mount="drag-overlay"]') as HTMLElement
+    expect(overlay.querySelectorAll('.latm-task-row-dragging')).toHaveLength(5)
+    expect(overlay.querySelector('.latm-drag-ghost-more')?.textContent).toBe('+2 more')
+
+    document.dispatchEvent(makePointerEvent('pointerup', { clientX: 10, clientY: 310, pointerId: 32 }))
+    const order = bulkStore.settings.viewSorts['preset:all']?.manualOrder ?? []
+    expect(order.slice(-7)).toEqual(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-7'])
   })
 
   it('supports checkbox multi-select, Shift+Click range, group select-all, Escape clear, and Bulk Action Bar', async () => {
