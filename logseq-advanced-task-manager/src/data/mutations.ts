@@ -1762,12 +1762,17 @@ export class EntityMutations {
       throw err
     }
     const nextBlock1 = patched.block1Content
+    // Stamp onto the record as it is now: a UI edit (e.g. a status change) that landed while
+    // the patch was awaited is newer than `existing` and must not be reverted. Its Block 1 is
+    // then newer than `nextBlock1` too, so only the timestamps are taken from this stamp.
+    const current = this.store.getEntityByPageName(existing.lowerName) ?? existing
     this.store.upsertLocalEntity({
-      ...existing,
+      ...current,
       editedAt: nowTs,
       ...(stampStatus ? { statusChangedAt: nowTs } : {}),
-      rawBlock1Content: nextBlock1,
-      hasPropertiesBlock: isPropertiesBlock(nextBlock1),
+      ...(current === existing
+        ? { rawBlock1Content: nextBlock1, hasPropertiesBlock: isPropertiesBlock(nextBlock1) }
+        : {}),
     })
     if (stampStatus) {
       try {

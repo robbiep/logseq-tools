@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
+import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
 import { InlinePillsManager } from '../host/inlinePills'
 import { HostDomObserver } from '../host/observer'
 import { PageViewsManager } from '../host/pageViews'
@@ -15,6 +17,7 @@ import {
   createProjectRecord,
   createTaskRecord,
 } from './helpers/factories'
+import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
 function makeTask(): TaskRecord {
   return createTaskRecord({
@@ -1664,5 +1667,101 @@ describe('PageViewsManager (per-page status history block hiding & lazy load)', 
     expect(isHidden('main-history')).toBe(true)
     manager.resetForGraphChange()
     expect(isHidden('main-history')).toBe(false)
+  })
+})
+
+describe('PageViewsManager (B2.4: first task on an empty Project page)', () => {
+  const PROJECT_NAME = 'Projects/(P-1) Launch'
+  let restore: (() => void) | null = null
+  let manager: PageViewsManager | null = null
+
+  afterEach(() => {
+    manager?.destroy()
+    manager = null
+    restore?.()
+    restore = null
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+  })
+
+  /** The status group (`status:<name>`) the task's row renders under on the Project page. */
+  function renderedGroupOf(ticketId: string): string | null {
+    const row = document.querySelector(
+      `[data-latm-mount="project-header"] [data-latm-task-ticket="${ticketId}"]`
+    )
+    return row?.closest('[data-latm-group-key]')?.getAttribute('data-latm-group-key') ?? null
+  }
+
+  const header = () => document.querySelector('[data-latm-mount="project-header"]')
+
+  /** An empty Project page mounted on the fake graph, re-rendered on every store change. */
+  async function mountEmptyProjectPage() {
+    const fake = createFakeLogseq({
+      pages: [
+        { name: 'Some note', uuid: 'page-note', blocks: ['hello'] },
+        { name: PROJECT_NAME, uuid: 'page-p1', blocks: ['status:: Active'] },
+      ],
+      currentPage: PROJECT_NAME,
+    })
+    restore = installFakeLogseq(fake)
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="page"><div class="relative"><div class="page-blocks-inner"></div></div></div>
+      </div>`
+    const store = new TaskManagerStore()
+    await store.hydrate()
+    const mutations = new EntityMutations(store, new TodoSyncManager(store))
+    const views = new PageViewsManager(createMockUiContext({ store, mutations }))
+    manager = views
+    store.subscribe(() => views.refreshMounted())
+    await views.sync()
+    expect(header()).not.toBeNull()
+    expect(header()?.querySelector('[data-latm-task-ticket]')).toBeNull() // 0 tasks
+    const { task } = await mutations.createTask({ title: 'First', project: PROJECT_NAME })
+    expect(renderedGroupOf(task.ticketId)).toBe('status:TODO')
+    return { fake, store, mutations, task }
+  }
+
+  function expectRenderedInProgress(ticketId: string): void {
+    expect(renderedGroupOf(ticketId)).toBe('status:In Progress')
+    expect(header()?.textContent).toContain('0 / 1 tasks completed')
+  }
+
+  it('keeps the new status when a graph read that started before the change lands afterwards', async () => {
+    const { fake, store, mutations, task } = await mountEmptyProjectPage()
+
+    // A startup settle hydration is in flight, holding pre-change data.
+    const getAllPages = fake.Editor.getAllPages
+    const realGetAllPages = getAllPages.getMockImplementation()!
+    let releaseRead!: () => void
+    const readHeld = new Promise<void>((r) => (releaseRead = r))
+    let readStarted!: () => void
+    const started = new Promise<void>((r) => (readStarted = r))
+    getAllPages.mockImplementationOnce(async () => {
+      const pages = await realGetAllPages()
+      readStarted()
+      await readHeld
+      return pages
+    })
+    const hydrating = store.hydrate()
+    await started
+
+    await mutations.updateTaskFields(task.originalName, { status: 'In Progress' })
+    expectRenderedInProgress(task.ticketId)
+    releaseRead()
+    await hydrating
+    expectRenderedInProgress(task.ticketId)
+  })
+
+  it('keeps the new status when Logseq answers a read issued after the change with the old Block 1', async () => {
+    const { fake, store, mutations, task } = await mountEmptyProjectPage()
+    const preChangeTree = structuredClone(await fake.Editor.getPageBlocksTree(task.originalName))
+    await mutations.updateTaskFields(task.originalName, { status: 'In Progress' })
+    expectRenderedInProgress(task.ticketId)
+
+    // The write's own `DB.onChanged` refresh still gets the pre-change page from Logseq.
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(preChangeTree)
+    await store.refreshPages([task.originalName])
+    expectRenderedInProgress(task.ticketId)
   })
 })
