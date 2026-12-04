@@ -28,6 +28,7 @@ import {
   openLabelsPicker,
   openPriorityPicker,
   openProjectPicker,
+  liveEntityLabels,
 } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
@@ -415,6 +416,7 @@ export function renderTaskHeader(
       e.stopPropagation()
       openLabelsPicker(doc, toAnchorRect(chip), {
         selectedLabels: task.labels,
+        live: liveEntityLabels(store, 'task', task.originalName),
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
         onChange: (next) =>
@@ -436,6 +438,7 @@ export function renderTaskHeader(
     e.stopPropagation()
     openLabelsPicker(doc, toAnchorRect(addLabelBtn), {
       selectedLabels: task.labels,
+      live: liveEntityLabels(store, 'task', task.originalName),
       availableLabels: Array.from(store.allLabels),
       labelColors: settings.labelColors,
       onChange: (next) =>
@@ -562,7 +565,7 @@ export function renderTaskHeader(
             req,
             selectedTasks: uiState.selectedTasks!,
             selectionAnchor: uiState.selectionAnchor!,
-            // Subtasks are always custom-sorted (global per-task `latm-order` rank): never prompts to remove a sort.
+            // Subtasks are always custom-sorted (global per-task Block 1 `latm` rank): never prompts to remove a sort.
             onApplyCustomSort: () => {},
           })
         },

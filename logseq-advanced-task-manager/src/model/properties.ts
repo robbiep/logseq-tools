@@ -1,5 +1,6 @@
+import { isLatmBlock1Line, parseBlock1Meta, serializeBlock1MetaComment, type Block1Meta } from './latmBlock1'
 import { stripWikiLink, toWikiLink } from './naming'
-import type { Priority } from './types'
+import type { EntityRecord, Priority } from './types'
 
 const PROP_LINE_RE = /^([A-Za-z0-9_-]+)::\s*(.*)$/
 
@@ -9,14 +10,26 @@ export function isPropertyLine(line: string): boolean {
   return PROP_LINE_RE.test(trimmed)
 }
 
+/**
+ * True when `content` is a Block 1 properties block: at least one `key:: value` line, and
+ * otherwise only property lines plus the `<!-- latm: ... -->` metadata comment
+ * (`model/latmBlock1.ts`). The comment normally is the single last line; a comment above
+ * hand-edited property lines, or a duplicate one (e.g. a sync-conflict merge), still counts, so
+ * the next write repairs it (`patchPropertiesContent`) instead of prepending a second
+ * properties block.
+ */
 export function isPropertiesBlock(content: string | null | undefined): boolean {
   if (!content || typeof content !== 'string') return false
   const nonEmptyLines = content
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
-  if (nonEmptyLines.length === 0) return false
-  return nonEmptyLines.every((l) => PROP_LINE_RE.test(l))
+  let propLines = 0
+  for (const line of nonEmptyLines) {
+    if (PROP_LINE_RE.test(line)) propLines++
+    else if (!isLatmBlock1Line(line)) return false
+  }
+  return propLines > 0
 }
 
 export interface RawPropertyEntry {
@@ -179,10 +192,17 @@ export function parseProjectProperties(
  * Preserves any unrelated user-authored properties in original order,
  * updates existing keys in place, removes keys set to null/undefined/'',
  * and appends new non-empty keys.
+ *
+ * The `<!-- latm: ... -->` metadata comment (`model/latmBlock1.ts`) is always re-emitted as
+ * the LAST line, because Logseq ignores property lines below it: new keys go above it, and
+ * property lines a hand edit left below it move above it. `meta` replaces the stored metadata
+ * (`null` drops the comment); when omitted, the existing comment line is kept verbatim. Extra
+ * `latm` comment lines are dropped (the first one wins, as in `parseBlock1Meta`).
  */
 export function patchPropertiesContent(
   existingContent: string | null | undefined,
-  updates: Record<string, string | null | undefined>
+  updates: Record<string, string | null | undefined>,
+  meta?: Readonly<Block1Meta> | null
 ): string {
   const normalizedUpdates = new Map<string, string | null>()
   for (const [k, v] of Object.entries(updates)) {
@@ -195,10 +215,15 @@ export function patchPropertiesContent(
   const lines = (existingContent ?? '').split(/\r?\n/)
   const outLines: string[] = []
   const handledKeys = new Set<string>()
+  let existingComment: string | null = null
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim()
     if (!trimmed) continue
+    if (isLatmBlock1Line(trimmed)) {
+      if (existingComment === null) existingComment = trimmed
+      continue
+    }
     const match = trimmed.match(PROP_LINE_RE)
     if (!match) {
       outLines.push(rawLine)
@@ -224,13 +249,18 @@ export function patchPropertiesContent(
     }
   }
 
+  const comment = meta === undefined ? existingComment : meta ? serializeBlock1MetaComment(meta) : null
+  // A comment with no property line above it would not be a properties block at all.
+  if (comment && outLines.length > 0) outLines.push(comment)
+
   return outLines.join('\n')
 }
 
 export function serializeProperties(
-  entries: Record<string, string | null | undefined>
+  entries: Record<string, string | null | undefined>,
+  meta?: Readonly<Block1Meta> | null
 ): string {
-  return patchPropertiesContent('', entries)
+  return patchPropertiesContent('', entries, meta)
 }
 
 export function replacePropertyLinkTarget(
@@ -262,5 +292,20 @@ export function replacePropertyLinkTarget(
   return {
     content: changed ? nextLines.join('\n') : content,
     changed,
+  }
+}
+
+/**
+ * The entity-record fields derived from Block 1's content. Spread into a record whenever its
+ * Block 1 is (re)written or re-read, so the content, its properties-block flag and the status
+ * history from its `latm` comment never disagree.
+ */
+export function block1RecordFields(
+  content: string
+): Pick<EntityRecord, 'rawBlock1Content' | 'hasPropertiesBlock' | 'statusHistory'> {
+  return {
+    rawBlock1Content: content,
+    hasPropertiesBlock: isPropertiesBlock(content),
+    statusHistory: parseBlock1Meta(content).history,
   }
 }

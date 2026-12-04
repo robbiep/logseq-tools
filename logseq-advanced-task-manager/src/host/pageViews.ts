@@ -49,8 +49,8 @@ interface MountedView {
   renderedVersion: number
   /** Task/Project pages only: "Status Change History" section above Linked References. */
   historyEl?: HTMLDivElement
-  /** `${store.version}:${store.statusHistoryVersion}` the history section was last rendered at. */
-  historyRenderedKey?: string
+  /** `store.version` the history section was last rendered at. */
+  historyRenderedVersion?: number
 }
 
 interface MountedSidebarHub {
@@ -579,32 +579,6 @@ export class PageViewsManager {
     this.syncStatusHistory(this.mountedMain.containerEl, entity)
   }
 
-  /**
-   * Status-history-only refresh (`store.subscribeStatusHistory`): re-syncs the hidden
-   * history blocks and the Status Change History section of the mounted Task/Project
-   * main view, and the hidden history blocks of Right Sidebar entity pages. Never touches
-   * Tasks Hubs (main or sidebar) or entity headers, which don't show history, so a status
-   * change from the Hub re-renders it once (via `refreshMounted`), not twice.
-   */
-  public refreshStatusHistory(): void {
-    const mounted = this.mountedMain
-    if (mounted && mounted.kind !== 'hub' && mounted.mountEl.isConnected) {
-      const entity = this.ctx.store.getEntityByPageName(mounted.pageLower)
-      if (entity) {
-        this.syncHiddenMetadataBlocks(mounted.containerEl, entity)
-        this.syncStatusHistory(mounted.containerEl, entity)
-      }
-    }
-    const sidebar = this.ctx.doc.querySelector('#right-sidebar')
-    sidebar?.querySelectorAll('.sidebar-item').forEach((node) => {
-      const itemEl = node as HTMLElement
-      const { rawName, isPageItem } = this.readSidebarItemPage(itemEl)
-      if (!isPageItem || !rawName || !parseEntityPageName(rawName)) return
-      const entity = this.ctx.store.getEntityByPageName(rawName)
-      if (entity) this.syncHiddenMetadataBlocks(itemEl, entity)
-    })
-  }
-
   public destroy(): void {
     this.ctx.doc.documentElement?.classList.remove(TASKS_HUB_ROUTE_CLASS)
     this.unmountMain()
@@ -618,7 +592,7 @@ export class PageViewsManager {
       .forEach((el) => el.remove())
     this.ctx.doc
       .querySelectorAll(
-        '.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .latm-hidden-status-history-block'
+        '.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block'
       )
       .forEach((el) => {
         el.classList.remove(
@@ -629,8 +603,7 @@ export class PageViewsManager {
           'latm-hub-page',
           'latm-hub-main-container',
           'latm-hidden-hierarchy-section',
-          'latm-hidden-raw-props-block',
-          'latm-hidden-status-history-block'
+          'latm-hidden-raw-props-block'
         )
       })
   }
@@ -801,8 +774,8 @@ export class PageViewsManager {
 
   /**
    * Keep the "Status Change History" section mounted directly above the page's
-   * Linked References. Only moves/re-renders when placement, `store.version` or
-   * `store.statusHistoryVersion` changed.
+   * Linked References. Only moves/re-renders when placement or `store.version` changed (the
+   * history comes from the entity's Block 1, so it changes with the record).
    */
   private syncStatusHistory(pageEl: HTMLElement, entity: EntityRecord): void {
     const mounted = this.mountedMain
@@ -813,7 +786,7 @@ export class PageViewsManager {
       // Same layout classes as Logseq's `.references.page-linked` sibling.
       el.classList.add('flex-1', 'flex-row')
       mounted.historyEl = el
-      mounted.historyRenderedKey = undefined
+      mounted.historyRenderedVersion = undefined
     }
 
     const refs = this.findLinkedReferencesEl(pageEl)
@@ -830,9 +803,8 @@ export class PageViewsManager {
       }
     }
 
-    const renderKey = `${this.ctx.store.version}:${this.ctx.store.statusHistoryVersion}`
-    if (mounted.historyRenderedKey !== renderKey) {
-      mounted.historyRenderedKey = renderKey
+    if (mounted.historyRenderedVersion !== this.ctx.store.version) {
+      mounted.historyRenderedVersion = this.ctx.store.version
       renderStatusHistorySection(el, this.ctx, entity, this.getStatusHistoryUiState(entity.lowerName))
     }
   }
@@ -874,7 +846,6 @@ export class PageViewsManager {
       pageEl.classList.remove('latm-hide-raw-props')
     }
     this.syncPagePropertiesBlocks(pageEl, false, false)
-    this.syncHiddenMetadataBlocks(pageEl, null)
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
       if (!mainEl.classList.contains('latm-hide-hierarchy')) {
@@ -910,7 +881,6 @@ export class PageViewsManager {
       pageEl.classList.toggle('latm-hide-raw-props', shouldHideRaw)
     }
     this.syncPagePropertiesBlocks(pageEl, shouldHidePageProps, entity.hasPropertiesBlock)
-    this.syncHiddenMetadataBlocks(pageEl, entity)
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
       if (!mainEl.classList.contains('latm-hide-hierarchy')) {
@@ -1010,72 +980,6 @@ export class PageViewsManager {
     })
   }
 
-  /**
-   * Hides the entity page's own plugin metadata blocks, `<!-- latm-status-history: ... -->` and
-   * (Tasks) `<!-- latm-order: ... -->`, which Logseq OG renders as empty bullets. Their
-   * `.block-content` text is empty, so they can only be matched by the `blockid` UUIDs the
-   * plugin knows for the entity (`StatusHistoryStore` / `TaskRecord.orderBlockUuid`; top-level
-   * blocks only; embeds, queries and references are ignored). `entity: null` (Hub /
-   * non-entity page) only clears the classes.
-   *
-   * History is never loaded at startup, so the first sync of an entity page whose history isn't
-   * cached yet starts `loadForEntity` (deduplicated in flight, swallows its own errors). Its
-   * `store.notifyStatusHistory()` re-runs this sync via `refreshStatusHistory()` (never
-   * re-rendering Hubs), which then hides the block and re-renders the Status Change History
-   * section. Order block UUIDs are known from hydration.
-   */
-  private syncHiddenMetadataBlocks(rootEl: HTMLElement, entity: EntityRecord | null): void {
-    const history = this.ctx.store.statusHistory
-    if (entity && !history.hasLoaded(entity.ticketId)) {
-      void history.loadForEntity(entity)
-    }
-    const historyUuids = new Set(entity ? history.getBlockUuids(entity.ticketId) : [])
-    const orderUuid = entity?.entityType === 'task' ? entity.orderBlockUuid : null
-    this.syncHiddenBlocksByUuid(rootEl, historyUuids, 'latm-hidden-status-history-block')
-    this.syncHiddenBlocksByUuid(
-      rootEl,
-      new Set(orderUuid ? [orderUuid] : []),
-      'latm-hidden-order-block'
-    )
-  }
-
-  /**
-   * Puts `className` on exactly the top-level page blocks whose `blockid` is in `uuids`.
-   * Classes are diffed in place (zero DOM churn on unchanged scans).
-   */
-  private syncHiddenBlocksByUuid(
-    rootEl: HTMLElement,
-    uuids: ReadonlySet<string>,
-    className: string
-  ): void {
-    const blocksRoot = (rootEl.querySelector('.page-blocks-inner') ??
-      rootEl.querySelector('.sidebar-item-content')) as HTMLElement | null
-    const targets = new Set<HTMLElement>()
-
-    if (blocksRoot && uuids.size > 0) {
-      blocksRoot.querySelectorAll('.ls-block[blockid]').forEach((node) => {
-        const el = node as HTMLElement
-        const uuid = el.getAttribute('blockid')
-        if (!uuid || !uuids.has(uuid)) return
-        if (el.closest('[data-latm-mount], .embed-page, .custom-query, .references')) return
-        const parentBlock = el.parentElement?.closest('.ls-block')
-        if (parentBlock && blocksRoot.contains(parentBlock)) return
-        targets.add(el)
-      })
-    }
-
-    rootEl.querySelectorAll(`.${className}`).forEach((el) => {
-      if (!targets.has(el as HTMLElement)) {
-        el.classList.remove(className)
-      }
-    })
-    targets.forEach((el) => {
-      if (!el.classList.contains(className)) {
-        el.classList.add(className)
-      }
-    })
-  }
-
   private markHierarchySections(rootEl: HTMLElement): void {
     const foldableTitles = rootEl.querySelectorAll('.foldable-title')
     foldableTitles.forEach((titleEl) => {
@@ -1159,7 +1063,6 @@ export class PageViewsManager {
         itemEl.classList.toggle('latm-hide-raw-props', shouldHideRaw)
       }
       this.syncPagePropertiesBlocks(itemEl, shouldHidePageProps, Boolean(entity?.hasPropertiesBlock))
-      this.syncHiddenMetadataBlocks(itemEl, entity)
 
       if (shouldHideHierarchy) {
         this.markHierarchySections(itemEl)
@@ -1432,13 +1335,12 @@ export class PageViewsManager {
     )
     this.mountedMain.containerEl
       .querySelectorAll(
-        '.latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .latm-hidden-status-history-block'
+        '.latm-hidden-hierarchy-section, .latm-hidden-raw-props-block'
       )
       .forEach((el) => {
         el.classList.remove(
           'latm-hidden-hierarchy-section',
-          'latm-hidden-raw-props-block',
-          'latm-hidden-status-history-block'
+          'latm-hidden-raw-props-block'
         )
       })
     this.mountedMain.mountEl.remove()

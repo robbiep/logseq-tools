@@ -33,7 +33,6 @@ describe('openCreateTaskModal interactive property pickers', () => {
       task: {
         entityType: 'task',
         order: null,
-        orderBlockUuid: null,
         originalName: `Tasks/(T-1) ${input.title}`,
         lowerName: `tasks/(t-1) ${input.title}`.toLowerCase(),
         ticketId: 'T-1',
@@ -48,6 +47,7 @@ describe('openCreateTaskModal interactive property pickers', () => {
         labels: input.labels ?? [],
         rawBlock1Content: null,
         hasPropertiesBlock: true,
+        statusHistory: [],
       },
       titleChanged: false,
     }))
@@ -67,6 +67,7 @@ describe('openCreateTaskModal interactive property pickers', () => {
         labels: input.labels ?? [],
         rawBlock1Content: null,
         hasPropertiesBlock: true,
+        statusHistory: [],
       }
       store.upsertLocalEntity(created)
       return { project: created, titleChanged: false }

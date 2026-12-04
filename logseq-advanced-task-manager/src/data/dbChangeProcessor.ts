@@ -32,6 +32,7 @@ export interface DbChangeProcessorDeps {
     | 'getEntityByPageName'
     | 'refreshGraphStateFromTasksPage'
     | 'refreshPages'
+    | 'dropUnconfirmedWrites'
     | 'batch'
   >
   mutations: Pick<
@@ -97,7 +98,13 @@ interface DbChangeBatch {
   pageIdBatch: number[]
   /** When each page id's latest change was received, for the own-write suppression check. */
   pageIdReceivedAt: Map<number, number>
+  /** Page ids changed by at least one regular (non undo/redo) transaction. */
+  editablePageIds: Set<number>
+  /** Page ids changed by at least one undo/redo transaction. */
+  historyPageIds: Set<number>
   pageBatch: string[]
+  /** Page names (from the payload) changed by at least one undo/redo transaction. */
+  historyPageBatch: string[]
   editedPageBatch: string[]
   /** Changed block uuids per page name (blocks whose payload carried the page name). */
   pageBlocks: Map<string, string[]>
@@ -126,7 +133,21 @@ interface DbChangeBatch {
  *   records exactly one transition and an edit-and-revert records none.
  */
 /** Page name carried by a pulled entity (`originalName`, falling back to `name`). */
-function nameOf(entity: { originalName?: unknown; name?: unknown } | null | undefined): string | null {
+/**
+ * Whether a `DB.onChanged` payload's `txMeta` marks a Logseq undo or redo transaction.
+ *
+ * Logseq OG tags them `:undo? true` / `:redo? true` (`frontend.modules.editor.undo-redo`);
+ * plugins receive tx-meta keys camel-cased, so the flags arrive as `'undo?'` / `'redo?'`
+ * (`undo` / `redo` are accepted too, unverified in a running app). Every other transaction
+ * clears Logseq's redo stack, so the plugin must never write in reaction to these.
+ */
+export function isHistoryTx(txMeta: unknown): boolean {
+  if (!txMeta || typeof txMeta !== 'object') return false
+  const meta = txMeta as Record<string, unknown>
+  return meta['undo?'] === true || meta['redo?'] === true || meta.undo === true || meta.redo === true
+}
+
+function nameOf(entity:{ originalName?: unknown; name?: unknown } | null | undefined): string | null {
   const name = entity?.originalName || entity?.name
   return typeof name === 'string' && name ? name : null
 }
@@ -139,6 +160,11 @@ export class DbChangeProcessor {
   private readonly pendingPageIds = new Set<number>()
   /** `Date.now()` when each pending page id's latest change was received. */
   private readonly pendingPageIdReceivedAt = new Map<number, number>()
+  /** Pending page ids changed by a regular transaction (see `enqueue`'s `fromHistory`). */
+  private readonly pendingEditablePageIds = new Set<number>()
+  /** Pending page ids / names changed by an undo/redo transaction (see `enqueue`). */
+  private readonly pendingHistoryPageIds = new Set<number>()
+  private readonly pendingHistoryPages = new Set<string>()
   private readonly pendingChangedPages = new Set<string>()
   private readonly pendingEditedPages = new Set<string>()
   /** Changed block uuids per page name, for the mid-edit check. */
@@ -165,20 +191,39 @@ export class DbChangeProcessor {
     this.debounceMs = deps.debounceMs ?? 180
   }
 
-  /** Classify one `DB.onChanged` payload into the pending batch and (re)arm the debounce. */
-  public enqueue(blocks: BlockEntity[] | null | undefined): void {
+  /**
+   * Classify one `DB.onChanged` payload into the pending batch and (re)arm the debounce.
+   *
+   * `fromHistory` marks a Logseq undo/redo transaction (`isHistoryTx(txMeta)`, B2.6): its
+   * pages are still refreshed, but it never stamps `edited::` / `status-changed::`, records a
+   * status transition, syncs linked `TODO`s or runs the reconciler. Any such write would push a
+   * new entry onto Logseq's undo stack, clearing its redo stack and recording the undone change
+   * as a new one.
+   */
+  public enqueue(
+    blocks: BlockEntity[] | null | undefined,
+    opts: { fromHistory?: boolean } = {}
+  ): void {
     if (this.destroyed) return
+    const fromHistory = opts.fromHistory === true
     if (Array.isArray(blocks)) {
       for (const blk of blocks) {
         if (!blk) continue
-        if (blk.uuid) this.pendingChangedBlocks.set(blk.uuid, blk)
+        if (blk.uuid && !fromHistory) this.pendingChangedBlocks.set(blk.uuid, blk)
         const page = blk.page as { id?: unknown; originalName?: unknown; name?: unknown } | undefined
         const pageName =
           nameOf(page) ?? (page ? null : nameOf(blk as { originalName?: unknown; name?: unknown }))
         if (pageName) {
           // A block of a named page, or a page entity itself (pages have no `page`).
           if (page && blk.uuid) addToSetMap(this.pendingPageBlocks, pageName, blk.uuid)
-          if (this.classifyPage(pageName, this.pendingChangedPages, this.pendingEditedPages)) {
+          if (fromHistory) this.pendingHistoryPages.add(pageName)
+          if (
+            this.classifyPage(
+              pageName,
+              this.pendingChangedPages,
+              fromHistory ? new Set() : this.pendingEditedPages
+            )
+          ) {
             this.pendingTasksPageChanged = true
           }
           continue
@@ -186,6 +231,8 @@ export class DbChangeProcessor {
         if (typeof page?.id === 'number') {
           this.pendingPageIds.add(page.id)
           this.pendingPageIdReceivedAt.set(page.id, Date.now())
+          if (fromHistory) this.pendingHistoryPageIds.add(page.id)
+          else this.pendingEditablePageIds.add(page.id)
           if (blk.uuid) addToSetMap(this.pendingPageIdBlocks, page.id, blk.uuid)
         }
         // Either `[[Tasks]]` metadata block (durable `latm-state` or Hub `latm-hub-view`).
@@ -219,7 +266,10 @@ export class DbChangeProcessor {
     const batch: DbChangeBatch = {
       pageIdBatch: Array.from(this.pendingPageIds),
       pageIdReceivedAt: new Map(this.pendingPageIdReceivedAt),
+      editablePageIds: new Set(this.pendingEditablePageIds),
+      historyPageIds: new Set(this.pendingHistoryPageIds),
       pageBatch: Array.from(this.pendingChangedPages),
+      historyPageBatch: Array.from(this.pendingHistoryPages),
       editedPageBatch: Array.from(this.pendingEditedPages),
       pageBlocks: toArrayMap(this.pendingPageBlocks),
       pageIdBlocks: toArrayMap(this.pendingPageIdBlocks),
@@ -293,6 +343,9 @@ export class DbChangeProcessor {
   private clearPending(): void {
     this.pendingPageIds.clear()
     this.pendingPageIdReceivedAt.clear()
+    this.pendingEditablePageIds.clear()
+    this.pendingHistoryPageIds.clear()
+    this.pendingHistoryPages.clear()
     this.pendingChangedPages.clear()
     this.pendingEditedPages.clear()
     this.pendingPageBlocks.clear()
@@ -372,6 +425,7 @@ export class DbChangeProcessor {
     // big batch). The edited-touch suppression check therefore uses each page id's receipt time.
     const changedPages = new Set(batch.pageBatch)
     const editedPages = new Set(batch.editedPageBatch)
+    const historyPages = new Set(batch.historyPageBatch)
     let shouldRefreshTasksState = batch.shouldRefreshTasksState
     for (const pageId of pageIdBatch) {
       const ok = await runStage('resolve-pages', async () => {
@@ -379,7 +433,9 @@ export class DbChangeProcessor {
         if (!name) return
         for (const uuid of batch.pageIdBlocks.get(pageId) ?? []) addToSetMap(pageBlocks, name, uuid)
         const receivedAt = batch.pageIdReceivedAt.get(pageId)
-        if (this.classifyPage(name, changedPages, editedPages, receivedAt)) {
+        const edited = batch.editablePageIds.has(pageId) ? editedPages : new Set<string>()
+        if (batch.historyPageIds.has(pageId)) historyPages.add(name)
+        if (this.classifyPage(name, changedPages, edited, receivedAt)) {
           shouldRefreshTasksState = true
         }
       })
@@ -399,6 +455,10 @@ export class DbChangeProcessor {
     }
 
     if (pageBatch.length > 0) {
+      // An undo/redo read is Logseq's current truth, never a stale read: it must replace the
+      // plugin's own unconfirmed write of that page (B2.4 guard) right away, or the UI would
+      // keep showing the undone change until the guard window ends.
+      if (historyPages.size > 0) store.dropUnconfirmedWrites(historyPages)
       if (!(await runStage('refresh-pages', () => store.refreshPages(pageBatch)))) return
     }
 

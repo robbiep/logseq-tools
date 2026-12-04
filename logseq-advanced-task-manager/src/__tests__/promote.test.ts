@@ -4,7 +4,6 @@ import { isGraphChangedError } from '../data/graphChanged'
 import { type PromoteBlockOptions, promoteBlockToTask } from '../data/promote'
 import type { EntityMutations } from '../data/mutations'
 import type { TaskManagerStore } from '../data/store'
-import { serializePageStatusHistoryComment } from '../model/statusHistory'
 import {
   createMockMutations,
   createMockStore,
@@ -167,9 +166,6 @@ describe('promoteBlockToTask child migration', () => {
     expect(fake.inspect.block('src')?.content).toBe(`[[${TASK_PAGE}]]`)
   })
 
-  const HISTORY = serializePageStatusHistoryComment([
-    { at: '2026-11-30 09:00', from: null, to: 'Todo' },
-  ])
   const createTaskPageWith = (blocks: Array<string | { content: string; uuid: string }>) =>
     vi.mocked(mutations.createTask).mockImplementationOnce(async (input) => {
       const page = fake.addPage({ name: TASK_PAGE, blocks })
@@ -190,34 +186,16 @@ describe('promoteBlockToTask child migration', () => {
     )
   })
 
-  it('places moved children above the trailing status-history block, keeping every UUID', async () => {
-    createTaskPageWith(['status:: Todo', { content: HISTORY, uuid: 'hist' }])
+  it('places moved children below Block 1 (with its latm comment), keeping every UUID', async () => {
+    const block1 = 'status:: Todo\n<!-- latm: {"v":1,"history":[{"at":"2026-11-30 09:00","from":null,"to":"Todo"}]} -->'
+    createTaskPageWith([block1])
 
     await promoteBlockToTask('src', OPTIONS, mutations, store)
 
-    expect(taskPageShape()).toEqual([
-      ['status:: Todo', []],
-      ...SOURCE_CHILDREN_SHAPE,
-      [HISTORY, []],
-    ])
-    expect(taskPageUuids().slice(1)).toEqual([...SOURCE_CHILD_UUIDS, 'hist'])
+    expect(taskPageShape()).toEqual([[block1, []], ...SOURCE_CHILDREN_SHAPE])
+    expect(taskPageUuids().slice(1)).toEqual(SOURCE_CHILD_UUIDS)
     expect(fake.Editor.moveBlock.mock.calls[0][1]).toBe(fake.inspect.blocks(TASK_PAGE)[0].uuid)
     expect(fake.inspect.block('src')?.content).toBe(`[[${TASK_PAGE}]]`)
-  })
-
-  it('moves children before the first history block on a page holding only history', async () => {
-    createTaskPageWith([{ content: HISTORY, uuid: 'hist' }])
-
-    await promoteBlockToTask('src', OPTIONS, mutations, store)
-
-    expect(taskPageShape()).toEqual([...SOURCE_CHILDREN_SHAPE, [HISTORY, []]])
-    expect(taskPageUuids()).toEqual([...SOURCE_CHILD_UUIDS, 'hist'])
-    expect(fake.Editor.moveBlock.mock.calls).toEqual([
-      ['c1', 'hist', { before: true, children: false }],
-      ['c2', 'c1', { before: false, children: false }],
-      ['c3', 'c2', { before: false, children: false }],
-    ])
-    expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
   })
 
   it('resolves children given as BlockUUIDTuples', async () => {

@@ -157,4 +157,21 @@ describe('TaskManagerStore stale-read guard (B2.4)', () => {
     expect(await touching).toBe(true)
     expect(store.getTask(TASK_NAME)?.status).toBe('In Progress')
   })
+
+  it('an undo/redo read applies at once after dropUnconfirmedWrites (B2.6 Cmd+Z within the window)', async () => {
+    const { fake, store, mutations } = await setup()
+    const before = fake.inspect.contents(TASK_NAME)[0]
+    await mutations.updateTaskFields(TASK_NAME, { status: 'In Progress' }, { syncTodos: false })
+    expect(store.getTask(TASK_NAME)?.status).toBe('In Progress')
+
+    // Cmd+Z reverts Block 1 well inside the guard window.
+    const tree = await logseq.Editor.getPageBlocksTree(TASK_NAME)
+    await logseq.Editor.updateBlock(tree![0].uuid, before)
+    store.dropUnconfirmedWrites([TASK_NAME])
+    await store.refreshPages([TASK_NAME])
+    const reverted = store.getTask(TASK_NAME)!
+    expect(reverted.status).not.toBe('In Progress')
+    expect(reverted.statusHistory).toHaveLength(1)
+    store.cancelUnconfirmedRechecks()
+  })
 })

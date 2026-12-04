@@ -23,7 +23,6 @@ function makeTask(
   return {
     entityType: 'task',
     order: null,
-    orderBlockUuid: null,
     originalName,
     lowerName: originalName.toLowerCase(),
     ticketId: `T-${id}`,
@@ -38,6 +37,7 @@ function makeTask(
     labels: [],
     rawBlock1Content: null,
     hasPropertiesBlock: false,
+    statusHistory: [],
     ...overrides,
   }
 }

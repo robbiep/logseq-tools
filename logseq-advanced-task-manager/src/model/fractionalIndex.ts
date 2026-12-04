@@ -1,5 +1,5 @@
 /**
- * Fractional indexing (LexoRank-style) keys for the global custom task order (`latm-order` blocks, see `orderBlock.ts`).
+ * Fractional indexing (LexoRank-style) keys for the global custom task order (Block 1 `latm` comment `order`, see `latmBlock1.ts`).
  *
  * Pure, zero-dependency. Keys are base-62 strings over `0-9A-Za-z`, whose ASCII order equals
  * digit order, so keys compare with plain code-point comparison (`a < b`), never

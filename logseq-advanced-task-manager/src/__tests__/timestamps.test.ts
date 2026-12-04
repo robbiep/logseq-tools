@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { serializeOrderComment } from '../model/orderBlock'
+import { parseBlock1Meta } from '../model/latmBlock1'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
@@ -12,7 +12,6 @@ import {
 } from '../model/dates'
 import { parseProjectProperties, parseTaskProperties } from '../model/properties'
 import { sortProjects, sortTasks } from '../model/query'
-import { isStatusHistoryBlockContent, parsePageStatusHistoryComment } from '../model/statusHistory'
 import { normalizeProjectSortBy, normalizeTaskSortBy } from '../model/views'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
@@ -31,7 +30,6 @@ function makeTask(
   return {
     entityType: 'task',
     order: null,
-    orderBlockUuid: null,
     uuid: `uuid-t-${id}`,
     originalName,
     lowerName: originalName.toLowerCase(),
@@ -49,6 +47,7 @@ function makeTask(
     editedAt: null,
     rawBlock1Content: 'status:: TODO',
     hasPropertiesBlock: true,
+    statusHistory: [],
     ...extra,
   }
 }
@@ -76,6 +75,7 @@ function makeProject(
     editedAt: null,
     rawBlock1Content: 'status:: Active',
     hasPropertiesBlock: true,
+    statusHistory: [],
     ...extra,
   }
 }
@@ -253,6 +253,10 @@ describe('Created and Edited timestamps', () => {
     let mutations: EntityMutations
     let pages: Map<string, { uuid: string; originalName: string; name: string }>
     let pageBlocks: Map<string, Array<{ uuid: string; content: string }>>
+    /** Total `Editor.updateBlock` calls so far (each one is a Logseq undo entry). */
+    const updateBlockCalls = () =>
+      ((globalThis as unknown as { logseq: { Editor: { updateBlock: { mock: { calls: unknown[] } } } } })
+        .logseq.Editor.updateBlock.mock.calls.length)
 
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['Date'] })
@@ -509,40 +513,38 @@ describe('Created and Edited timestamps', () => {
       expect(pageBlocks.get(task.lowerName)!.slice(1)).toEqual(taskBody)
     })
 
-    it('never modifies Block 1, edited:: or status-changed:: when reordering', async () => {
+    it('stores the rank in Block 1\'s latm comment with one write, never stamping edited:: or status-changed::', async () => {
       const { task } = await mutations.createTask({ title: 'Sort Immutable' })
-      const block1Before = store.getTask(task.originalName)!.rawBlock1Content
+      const block1Before = store.getTask(task.originalName)!.rawBlock1Content!
+      const propsBefore = block1Before.split('\n').slice(0, -1).join('\n')
       vi.setSystemTime(new Date(2026, 10, 27, 14, 0))
+      const updatesBefore = updateBlockCalls()
 
       await mutations.updateTaskOrders([{ ticketId: task.ticketId, order: 'a0V' }])
       const ranked = store.getTask(task.originalName)!
       expect(ranked.order).toBe('a0V')
       expect(ranked.editedAt).toBe('2026-11-27 09:00')
       expect(ranked.statusChangedAt).toBe('2026-11-27 09:00')
-      expect(ranked.rawBlock1Content).toBe(block1Before)
-      // The rank lives in its own hidden comment block, not in Block 1.
+      // One Block 1 write (one Logseq undo entry); properties unchanged, rank in the comment.
+      expect(updateBlockCalls() - updatesBefore).toBe(1)
       const blocks = pageBlocks.get(task.lowerName)!
-      expect(blocks[0].content).toBe(block1Before)
-      const orderBlock = blocks.find((b) => b.content === serializeOrderComment('a0V'))
-      expect(orderBlock).toBeDefined()
-      expect(ranked.orderBlockUuid).toBe(orderBlock!.uuid)
+      expect(blocks).toHaveLength(2)
+      expect(blocks[0].content).toBe(ranked.rawBlock1Content)
+      expect(blocks[0].content.startsWith(propsBefore + '\n<!-- latm: ')).toBe(true)
+      expect(parseBlock1Meta(blocks[0].content)).toMatchObject({ order: 'a0V' })
       // The echoed DB change is our own write: DbChangeProcessor must not stamp edited::.
       expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(false)
 
-      // Re-ranking updates the same block in place.
       await mutations.updateTaskOrders([{ ticketId: task.ticketId, order: 'a1' }])
-      expect(pageBlocks.get(task.lowerName)!.filter((b) => b.content.includes('latm-order'))).toEqual([
-        { uuid: orderBlock!.uuid, content: serializeOrderComment('a1') },
-      ])
+      expect(parseBlock1Meta(pageBlocks.get(task.lowerName)![0].content).order).toBe('a1')
 
-      // Clearing the rank removes the block and still leaves the timestamps alone.
+      // Clearing the rank keeps the history and still leaves the timestamps alone.
       await mutations.updateTaskOrders([{ ticketId: task.ticketId, order: null }])
       const cleared = store.getTask(task.originalName)!
       expect(cleared.order).toBeNull()
-      expect(cleared.orderBlockUuid).toBeNull()
-      expect(pageBlocks.get(task.lowerName)!.some((b) => b.content.includes('latm-order'))).toBe(false)
       expect(cleared.rawBlock1Content).toBe(block1Before)
       expect(cleared.editedAt).toBe('2026-11-27 09:00')
+      expect(cleared.statusHistory).toHaveLength(1)
     })
     it('stamps status-changed on create and only on real status changes', async () => {
       const { task } = await mutations.createTask({ title: 'Status Task' })
@@ -584,51 +586,52 @@ describe('Created and Edited timestamps', () => {
       expect(store.getProject(project.originalName)?.statusChangedAt).toBe('2026-11-27 12:00')
 
       // Every transition is recorded in history; non-status edits and no-ops are not
-      expect(store.statusHistory.get(task.ticketId)).toEqual([
+      expect(store.getTask(task.originalName)!.statusHistory).toEqual([
         { at: '2026-11-27 09:00', from: null, to: task.status },
         { at: '2026-11-27 11:00', from: task.status, to: 'In Progress' },
         { at: '2026-11-27 11:30', from: 'In Progress', to: 'Done' },
       ])
-      expect(store.statusHistory.get(project.ticketId)).toEqual([
+      expect(store.getProject(project.originalName)!.statusHistory).toEqual([
         { at: '2026-11-27 09:00', from: null, to: project.status },
         { at: '2026-11-27 12:00', from: project.status, to: 'Completed' },
       ])
 
-      // Persisted as one trailing history block on each entity's own page, never on [[Tasks]].
+      // Persisted in each entity's own Block 1 `latm` comment (B2.6): no separate history
+      // block, never on [[Tasks]].
       const taskBlocks = pageBlocks.get(task.lowerName)!
-      expect(taskBlocks.filter((b) => isStatusHistoryBlockContent(b.content))).toHaveLength(1)
-      expect(parsePageStatusHistoryComment(taskBlocks.at(-1)!.content)).toEqual(
-        store.statusHistory.get(task.ticketId)
+      expect(parseBlock1Meta(taskBlocks[0].content).history).toEqual(
+        store.getTask(task.originalName)!.statusHistory
       )
-      expect(parsePageStatusHistoryComment(pageBlocks.get(project.lowerName)!.at(-1)!.content)).toEqual(
-        store.statusHistory.get(project.ticketId)
+      expect(parseBlock1Meta(pageBlocks.get(project.lowerName)![0].content).history).toEqual(
+        store.getProject(project.originalName)!.statusHistory
       )
       expect(pages.has('tasks')).toBe(false)
     })
 
-    it('notifies entity listeners once per status change; history goes to its own topic (S6.1)', async () => {
+    it('notifies entity listeners once per status change, with its history, in ONE Block 1 write', async () => {
       const { task } = await mutations.createTask({ title: 'Notify Once' })
       const onEntities = vi.fn()
-      const onHistory = vi.fn()
       store.subscribe(onEntities)
-      store.subscribeStatusHistory(onHistory)
       const version = store.version
-      const historyVersion = store.statusHistoryVersion
 
       vi.setSystemTime(new Date(2026, 10, 27, 10, 0))
+      const updatesBefore = updateBlockCalls()
       await mutations.updateTaskFields(task.originalName, { status: 'In Progress' }, { syncTodos: false })
 
-      // One Hub re-render (store.subscribe), not two; history refreshes only entity pages.
+      // One Block 1 write (one Logseq undo entry) carries status, timestamps and history.
+      expect(updateBlockCalls() - updatesBefore).toBe(1)
+      // One Hub re-render (store.subscribe); the history arrives with the record itself.
       expect(onEntities).toHaveBeenCalledTimes(1)
       expect(store.version).toBe(version + 1)
-      expect(onHistory).toHaveBeenCalledTimes(1)
-      expect(store.statusHistoryVersion).toBe(historyVersion + 1)
-      expect(store.statusHistory.get(task.ticketId).at(-1)).toMatchObject({ to: 'In Progress' })
+      expect(store.getTask(task.originalName)!.statusHistory.at(-1)).toMatchObject({ to: 'In Progress' })
 
-      // Non-status edits never touch the history topic.
-      await mutations.updateTaskFields(task.originalName, { priority: 'High' })
+      // Non-status edits never add history; labels never write [[Tasks]] (no color persisted).
+      await mutations.updateTaskFields(task.originalName, { priority: 'High', labels: ['NewLabel'] })
       expect(onEntities).toHaveBeenCalledTimes(2)
-      expect(onHistory).toHaveBeenCalledTimes(1)
+      expect(updateBlockCalls() - updatesBefore).toBe(2)
+      expect(store.getTask(task.originalName)!.statusHistory).toHaveLength(2)
+      expect(store.settings.labelColors.NewLabel).toBeUndefined()
+      expect(pages.has('tasks')).toBe(false)
     })
 
     it('does not stamp status-changed during Settings status migrations', async () => {
@@ -639,7 +642,7 @@ describe('Created and Edited timestamps', () => {
       expect(store.getTask(task.originalName)?.status).toBe('Renamed Status')
       expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
       // A status rename is not a transition: history keeps only the creation entry
-      expect(store.statusHistory.get(task.ticketId)).toHaveLength(1)
+      expect(store.getTask(task.originalName)!.statusHistory).toHaveLength(1)
     })
 
     it('stamps status-changed and records history from touchEditedTimeIfNeeded only for real manual status edits', async () => {
@@ -662,7 +665,7 @@ describe('Created and Edited timestamps', () => {
       const t = store.getTask(task.originalName)!
       expect(t.statusChangedAt).toBe('2026-11-27 09:06')
       expect(t.rawBlock1Content).toContain('status-changed:: 2026-11-27 09:06')
-      expect(store.statusHistory.get(task.ticketId)).toEqual([
+      expect(store.getTask(task.originalName)!.statusHistory).toEqual([
         { at: '2026-11-27 09:00', from: null, to: task.status },
         { at: '2026-11-27 09:06', from: 'Backlog', to: task.status },
       ])

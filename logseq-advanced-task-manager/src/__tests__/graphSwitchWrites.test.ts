@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { serializeOrderComment } from '../model/orderBlock'
 import { GraphChangedError } from '../data/graphChanged'
 import { EntityMutations, type BulkProgressEvent } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { HUB_VIEW_WRITE_DEBOUNCE_MS } from '../data/graphState'
+import { parseBlock1Meta } from '../model/latmBlock1'
 import { createEmptyGraphState, serializeGraphStateComment } from '../model/graphState'
 import { parseHubViewStateComment } from '../model/hubViewState'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
@@ -176,7 +176,6 @@ describe('graph switch during writes', () => {
     expect(store.hasSettledGraphState).toBe(true)
     expect(fakeB.inspect.page('Tasks')).toBeNull()
     expect(store.settings.labelColors).not.toHaveProperty('graph-a-label')
-    expect(store.statusHistory.get('T-2')).toEqual([])
   })
 
   it('never adopts a [[Tasks]] read-and-merge result into the next graph', async () => {
@@ -257,7 +256,7 @@ describe('graph switch during writes', () => {
     }
   })
 
-  it('aborts the per-page status history write when the graph switches mid status edit', async () => {
+  it('lands status and its history entry in ONE Block 1 write before a graph switch (B2.6)', async () => {
     const bNamesBefore = fakeB.inspect.pageNames()
     switchAfterNthWrite(1)
 
@@ -270,15 +269,15 @@ describe('graph switch during writes', () => {
     await expect(run).rejects.toMatchObject({ landed: true })
     await flush()
 
-    // Graph A: Block 1 landed, but no history block was appended after the switch.
+    // Graph A: the single Block 1 write carries the status and its transition; no other block.
     const contents = fakeA.inspect.contents('Tasks/(T-1) Task 1')
     expect(contents).toHaveLength(1)
     expect(contents[0]).toContain('status:: Done')
+    expect(parseBlock1Meta(contents[0]).history.at(-1)).toMatchObject({ to: 'Done' })
     expect(fakeA.Editor.appendBlockInPage).not.toHaveBeenCalled()
-    // Graph B: untouched, and the new graph's cache holds nothing from graph A.
+    // Graph B: untouched, and the new graph's store holds nothing from graph A.
     expectGraphUntouched(fakeB, bNamesBefore)
-    expect(store.statusHistory.get('T-1')).toEqual([])
-    expect(store.statusHistory.hasLoaded('T-1')).toBe(false)
+    expect(store.getAllTasks()).toEqual([])
   })
 
   it('reports bulk progress per item and a final done event, also when interrupted', async () => {
@@ -328,14 +327,8 @@ describe('graph switch during writes', () => {
 
   it('stops a multi-task order write at the graph switch, leaving graph B untouched', async () => {
     const bNamesBefore = fakeB.inspect.pageNames()
-    // Pages without an order block get one appended: switch right after the first append.
-    const realAppend = fakeA.Editor.appendBlockInPage.getMockImplementation()!
-    let appends = 0
-    fakeA.Editor.appendBlockInPage.mockImplementation(async (...args) => {
-      const result = await realAppend(...args)
-      if (++appends === 1) switchToGraphB()
-      return result
-    })
+    // Each rank is one Block 1 write: switch right after the first.
+    switchAfterNthWrite(1)
 
     const run = mutations.updateTaskOrders([
       { ticketId: 'T-3', order: 'a0' },
@@ -344,10 +337,9 @@ describe('graph switch during writes', () => {
     await expect(run).rejects.toThrow(GraphChangedError)
     await flush()
 
-    // Graph A: only the first page got its hidden order block; Block 1 is untouched.
+    // Graph A: only the first page got its rank (in Block 1's latm comment).
     expect(fakeA.inspect.contents('Tasks/(T-3) Task 3')).toEqual([
-      'status:: Todo',
-      serializeOrderComment('a0'),
+      'status:: Todo\n<!-- latm: {"v":1,"order":"a0"} -->',
     ])
     expect(fakeA.inspect.contents('Tasks/(T-1) Task 1')).toEqual(['status:: Todo'])
     // Graph B: nothing written or created, and no rank from graph A leaks into its store.
@@ -373,14 +365,12 @@ describe('graph switch during writes', () => {
     // Applied optimistically (one notify), then reverted (one notify); T-1's landed rank stays.
     expect(ranked).toEqual(['a1', null])
     expect(store.getTask('Tasks/(T-1) Task 1')?.order).toBe('a0')
-    expect(store.getTask('Tasks/(T-1) Task 1')?.orderBlockUuid).toBeTruthy()
     expect(fakeA.inspect.contents('Tasks/(T-1) Task 1')).toEqual([
-      'status:: Todo',
-      serializeOrderComment('a0'),
+      'status:: Todo\n<!-- latm: {"v":1,"order":"a0"} -->',
     ])
     // Addressed by uuid: the deleted page is never recreated by name.
     expect(fakeA.inspect.page('Tasks/(T-2) Task 2')).toBeNull()
-    expect(fakeA.Editor.appendBlockInPage).toHaveBeenCalledTimes(1)
+    expect(fakeA.Editor.appendBlockInPage).not.toHaveBeenCalled()
     expect(fakeA.Editor.createPage).not.toHaveBeenCalled()
   })
 

@@ -393,7 +393,7 @@ export function sortTasks(
 
   switch (sortBy) {
     case 'custom': {
-      // Purely manual: the global rank from each task's `latm-order` block (code-point order,
+      // Purely manual: the global rank from each task's Block 1 `latm` comment (code-point order,
       // flipped by `dir`; unranked after ranked in both directions). Unranked tasks and equal
       // ranks fall back to ticket number (creation order) only, never status / priority / due,
       // so manual mode never looks sorted by a field the user didn't pick.

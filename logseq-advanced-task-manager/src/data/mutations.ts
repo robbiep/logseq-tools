@@ -1,4 +1,3 @@
-import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
 import { buildDeleteCleanupGraphStatePatch, type DeletedEntityRef } from '../model/graphState'
 import { getDescendantTasks, wouldCreateCycle } from '../model/hierarchy'
@@ -12,6 +11,7 @@ import {
   toWikiLink,
 } from '../model/naming'
 import {
+  block1RecordFields,
   isPropertiesBlock,
   patchPropertiesContent,
   replacePropertyLinkTarget,
@@ -24,19 +24,39 @@ import type {
   ProjectRecord,
   TaskRecord,
 } from '../model/types'
-import { extractOrderFromBlocks, serializeOrderComment } from '../model/orderBlock'
-import type { StatusTransition } from '../model/statusHistory'
-import { getDefaultStatusName, getLabelColor, resolveStatusDefinition } from '../model/workflows'
+import { parseBlock1Meta, type Block1Meta } from '../model/latmBlock1'
+import {
+  appendStatusTransition,
+  mergeStatusHistoryEntries,
+  type StatusTransition,
+} from '../model/statusHistory'
+import { getDefaultStatusName, resolveStatusDefinition } from '../model/workflows'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import type { TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
 
-/** Result of a Block 1 patch: the new content plus the page uuid and the tree read before it. */
-interface PatchedBlock1 {
-  block1Content: string
-  pageUuid: string
-  blocks: BlockEntity[]
+/**
+ * Computes Block 1's next `latm` metadata (`model/latmBlock1.ts`) from the metadata currently
+ * on disk, so it lands in the same `updateBlock` as the property changes (B2.6).
+ */
+type Block1MetaUpdate = (current: Block1Meta) => Block1Meta
+
+/** Metadata update appending one status transition to the history. */
+function appendTransitionMeta(transition: StatusTransition): Block1MetaUpdate {
+  return (current) => ({ ...current, history: appendStatusTransition(current.history, transition) })
+}
+
+/**
+ * Metadata update for a field patch: appends `from → to` at `at` when the patch changes the
+ * status (`to` given and different) and is stamped; otherwise `undefined` (comment kept as is).
+ */
+function statusChangeMeta(
+  from: string,
+  to: string | undefined,
+  at: string | null
+): Block1MetaUpdate | undefined {
+  return to !== undefined && to !== from && at ? appendTransitionMeta({ at, from, to }) : undefined
 }
 
 export interface CreateTaskInput {
@@ -51,7 +71,7 @@ export interface CreateTaskInput {
   bodyLines?: string[]
   /**
    * Internal (promotion with children to move): skip the blank editable note block that a
-   * body-less new page otherwise gets above its hidden history block.
+   * body-less new page otherwise gets below its (hidden) Block 1.
    */
   skipInitialBlankBlock?: boolean
 }
@@ -556,8 +576,6 @@ export class EntityMutations {
     const labels = (input.labels ?? []).map((l) => l.trim()).filter(Boolean)
     const nowTs = this.formatNowTimestamp()
 
-    await this.ensureLabelColors(labels)
-
     const propsMap: Record<string, string | null> = {
       status,
       project,
@@ -570,7 +588,11 @@ export class EntityMutations {
       edited: nowTs,
       'status-changed': nowTs,
     }
-    const block1Content = serializeProperties(propsMap)
+    // The initial transition lives in Block 1's `latm` comment (B2.6): no separate history block.
+    const block1Content = serializeProperties(propsMap, {
+      order: null,
+      history: [{ at: nowTs, from: null, to: status }],
+    })
 
     this.suppressEditedTouch(alloc.pageName)
     this.todoSync.suppress(`page:${alloc.pageName.toLowerCase()}`)
@@ -593,16 +615,6 @@ export class EntityMutations {
     } else if (!input.skipInitialBlankBlock) {
       await this.appendInitialBlankNoteBlock(page.uuid, epoch)
     }
-    // Initial transition on the new page's own history block. The page was created just now,
-    // so its only history is this one (`existingBlocks: []` skips a tree read).
-    this.suppressEditedTouch(alloc.pageName)
-    await this.store.statusHistory.recordOnPage({
-      ticketId: alloc.ticketId,
-      pageUuid: page.uuid,
-      transition: { at: nowTs, from: null, to: status },
-      existingBlocks: [],
-      assertCurrent: () => this.assertGraph(epoch),
-    })
     this.assertGraph(epoch)
 
     const record: TaskRecord = {
@@ -625,9 +637,7 @@ export class EntityMutations {
       statusChangedAt: nowTs,
       // New tasks start unranked: they sort after ranked tasks in custom order.
       order: null,
-      orderBlockUuid: null,
-      rawBlock1Content: block1Content,
-      hasPropertiesBlock: Boolean(block1Content),
+      ...block1RecordFields(block1Content),
     }
 
     this.store.upsertLocalEntity(record)
@@ -656,8 +666,6 @@ export class EntityMutations {
     const labels = (input.labels ?? []).map((l) => l.trim()).filter(Boolean)
     const nowTs = this.formatNowTimestamp()
 
-    await this.ensureLabelColors(labels)
-
     const propsMap: Record<string, string | null> = {
       status,
       priority: input.priority ?? null,
@@ -668,7 +676,10 @@ export class EntityMutations {
       edited: nowTs,
       'status-changed': nowTs,
     }
-    const block1Content = serializeProperties(propsMap)
+    const block1Content = serializeProperties(propsMap, {
+      order: null,
+      history: [{ at: nowTs, from: null, to: status }],
+    })
 
     this.suppressEditedTouch(alloc.pageName)
     this.assertGraph(epoch)
@@ -683,14 +694,6 @@ export class EntityMutations {
 
     await this.writeInitialBlock1(page.uuid, block1Content, epoch)
     await this.appendInitialBlankNoteBlock(page.uuid, epoch)
-    this.suppressEditedTouch(alloc.pageName)
-    await this.store.statusHistory.recordOnPage({
-      ticketId: alloc.ticketId,
-      pageUuid: page.uuid,
-      transition: { at: nowTs, from: null, to: status },
-      existingBlocks: [],
-      assertCurrent: () => this.assertGraph(epoch),
-    })
     this.assertGraph(epoch)
 
     const record: ProjectRecord = {
@@ -709,8 +712,7 @@ export class EntityMutations {
       createdAt: nowTs,
       editedAt: nowTs,
       statusChangedAt: nowTs,
-      rawBlock1Content: block1Content,
-      hasPropertiesBlock: Boolean(block1Content),
+      ...block1RecordFields(block1Content),
     }
 
     this.store.upsertLocalEntity(record)
@@ -727,18 +729,20 @@ export class EntityMutations {
   }
 
   /**
-   * Writes global custom-sort ranks to each task's hidden `<!-- latm-order: ... -->` block
-   * (`model/orderBlock.ts`; keys from `model/fractionalIndex.ts`). A drag writes only the
+   * Writes global custom-sort ranks into each task's Block 1 `latm` comment
+   * (`model/latmBlock1.ts`; keys from `model/fractionalIndex.ts`). A drag writes only the
    * moved task(s), plus any unranked neighbors that `planCustomOrderMove` had to seed;
-   * Block 1 and `[[Tasks]]` are never touched.
+   * `[[Tasks]]` is never touched.
+   *
+   * Each task is ONE Block 1 `updateBlock`, so every moved task is one Logseq undo entry: a
+   * single-task drop is undone by one `Cmd+Z`, a drop that also seeded neighbors needs one per
+   * written task (B2.6, accepted: Logseq offers no way for a plugin to merge entries).
    *
    * Reordering is not an entity edit: `edited::` / `status-changed::` are never stamped,
    * and each page's own-write suppression keeps `DbChangeProcessor` from stamping them
-   * when the change echoes back. Each page's tree is read first so the existing order block
-   * is updated in place (duplicates from a sync conflict are removed); a page without one
-   * gets it appended at the end, next to the status-history block. A `null` order removes
-   * the block(s). Pages are addressed by cached uuid (`resolveEntityPageUuid`) and the graph
-   * is re-checked around every write.
+   * when the change echoes back. A `null` order drops the rank. Pages are addressed by cached uuid (`resolveEntityPageUuid`) and the graph is re-checked
+   * around every write. A task whose Block 1 is not a properties block cannot hold a rank: its
+   * write fails.
    *
    * Optimistic: the new ranks are applied in memory first, synchronously and with one notify
    * (one re-render, so a drop shows its result immediately), then the pages are written one by
@@ -763,14 +767,18 @@ export class EntityMutations {
     this.store.upsertLocalEntities(targets.map(({ before, order }) => ({ ...before, order })))
 
     let written = 0
-    const landedBlockUuids = new Map<string, string | null>()
-    // Mirrors the written block uuids into the store (no notify: the ranks already show).
+    const landed = new Map<string, string>()
+    // Mirrors the written Block 1 into the store (no notify: the ranks already show).
     const syncLanded = () => {
       if (this.store.graphEpoch !== epoch) return
       const synced: TaskRecord[] = []
-      for (const [name, orderBlockUuid] of landedBlockUuids) {
+      for (const [name, block1Content] of landed) {
         const latest = this.store.getTask(name)
-        if (latest && latest.orderBlockUuid !== orderBlockUuid) synced.push({ ...latest, orderBlockUuid })
+        if (!latest) continue
+        synced.push({
+          ...latest,
+          ...block1RecordFields(block1Content),
+        })
       }
       this.store.upsertLocalEntities(synced, false)
     }
@@ -778,9 +786,9 @@ export class EntityMutations {
       for (const { before, order } of targets) {
         this.assertGraph(epoch)
         this.suppressEditedTouch(before.originalName)
-        const orderBlockUuid = await this.writeOrderBlock(before, order, epoch)
+        const block1Content = await this.writeTaskOrder(before, order, epoch)
         written++
-        landedBlockUuids.set(before.originalName, orderBlockUuid)
+        landed.set(before.originalName, block1Content)
         // The write landed in this graph; never mirror it into a newer graph's store.
         this.assertGraphAfterWrite(epoch)
       }
@@ -801,45 +809,22 @@ export class EntityMutations {
   }
 
   /**
-   * Sets (or, for `null`, removes) the task page's `latm-order` block and returns the uuid of
-   * the block now holding the rank (`null` when removed). Duplicate order blocks are removed.
+   * Sets (or, for `null`, clears) the rank in the task's Block 1 `latm` comment with one
+   * `updateBlock`. Returns the new Block 1 content.
    */
-  private async writeOrderBlock(
-    task: TaskRecord,
-    order: string | null,
-    epoch: number
-  ): Promise<string | null> {
-    const pageUuid = await this.resolveEntityPageUuid(task, epoch)
-    const blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
-    this.assertGraph(epoch)
-    const onDisk = extractOrderFromBlocks(blocks)
-    const [canonical, ...duplicates] = onDisk.blockUuids
-    const toRemove = order === null ? onDisk.blockUuids : duplicates
-    for (const uuid of toRemove) {
-      this.assertGraph(epoch)
-      await logseq.Editor.removeBlock(uuid)
-    }
-    if (order === null) return null
-
-    const serialized = serializeOrderComment(order)
-    if (canonical) {
-      if (onDisk.order !== order) {
-        this.assertGraph(epoch)
-        await logseq.Editor.updateBlock(canonical, serialized)
-      }
-      return canonical
-    }
-    // An empty tree is also what an unknown uuid returns (deleted page, or Logseq already
-    // switched graphs): confirm the page exists before appending.
-    if (!blocks || blocks.length === 0) {
-      const page = await logseq.Editor.getPage(pageUuid)
+  private async writeTaskOrder(task: TaskRecord, order: string | null, epoch: number): Promise<string> {
+    const block1Content = await this.patchPageBlock1(task, {}, epoch, {
+      onlyExistingPropertiesBlock: true,
+      meta: (current) => ({ ...current, order }),
+    })
+    if (block1Content === null) {
+      // An empty tree is also what a deleted page returns: report that, not a generic failure.
+      const page = await logseq.Editor.getPage(task.uuid ?? task.originalName)
       this.assertGraph(epoch)
       if (!page) throw new Error(`Page "${task.originalName}" no longer exists.`)
+      throw new Error(`Could not save the order of "${task.originalName}".`)
     }
-    this.assertGraph(epoch)
-    const created = await logseq.Editor.appendBlockInPage(pageUuid, serialized)
-    if (!created?.uuid) throw new Error(`Could not save the order of "${task.originalName}".`)
-    return created.uuid
+    return block1Content
   }
 
   private async applyTaskFields(
@@ -903,10 +888,8 @@ export class EntityMutations {
 
     if (!hasFieldChange) return
 
-    if (patch.labels) {
-      await this.ensureLabelColors(patch.labels)
-    }
-
+    // Label colors are derived from the label name (`getLabelColor`) until the user picks one
+    // in Settings: a label change never writes `latm-state`, so it stays one Block 1 write.
     const shouldTouchEdited = opts.touchEdited !== false
     const nextEditedAt = shouldTouchEdited ? this.formatNowTimestamp() : existing.editedAt ?? null
     if (shouldTouchEdited && nextEditedAt) {
@@ -923,8 +906,17 @@ export class EntityMutations {
 
     this.suppressEditedTouch(existing.originalName)
     this.todoSync.suppress(`page:${existing.lowerName}`)
-    const patched = await this.patchPageBlock1WithTree(existing, propUpdates, epoch)
-    const nextBlock1 = patched.block1Content
+    // Linked `TODO` markers live on other pages (the user's own blocks), so they are separate
+    // undo entries: written BEFORE Block 1, so the first `Cmd+Z` reverts the status (B2.6).
+    if (statusChanged && opts.syncTodos !== false) {
+      const def = resolveStatusDefinition('task', patch.status!, this.store.settings)
+      await this.todoSync.syncLinkedTodosForTask(existing.originalName, def.category)
+      this.assertGraph(epoch)
+    }
+    // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
+    const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
+      meta: statusChangeMeta(existing.status, patch.status, nextStatusChangedAt),
+    })
     // The block write landed in this graph; never mirror it into a newer graph's store.
     this.assertGraphAfterWrite(epoch)
 
@@ -943,20 +935,12 @@ export class EntityMutations {
           : existing.labels,
       editedAt: nextEditedAt,
       statusChangedAt: nextStatusChangedAt,
-      rawBlock1Content: nextBlock1,
-      hasPropertiesBlock: isPropertiesBlock(nextBlock1),
+      ...block1RecordFields(nextBlock1),
     }
 
     const cascadeProject = patch.project !== undefined && patch.project !== existing.project
     const applyLocally = async (): Promise<void> => {
       this.store.upsertLocalEntity(updated)
-      if (statusChanged && nextStatusChangedAt) {
-        await this.recordStatusTransition(existing, patched, epoch, {
-          at: nextStatusChangedAt,
-          from: existing.status,
-          to: updated.status,
-        })
-      }
 
       // Cascade project:: update to all descendant subtasks
       if (cascadeProject) {
@@ -977,16 +961,6 @@ export class EntityMutations {
       await this.store.batch(applyLocally)
     } else {
       await applyLocally()
-    }
-
-    if (
-      patch.status !== undefined &&
-      patch.status !== existing.status &&
-      opts.syncTodos !== false
-    ) {
-      this.assertGraph(epoch)
-      const def = resolveStatusDefinition('task', patch.status, this.store.settings)
-      await this.todoSync.syncLinkedTodosForTask(existing.originalName, def.category)
     }
   }
 
@@ -1041,10 +1015,8 @@ export class EntityMutations {
 
     if (!hasFieldChange) return
 
-    if (patch.labels) {
-      await this.ensureLabelColors(patch.labels)
-    }
-
+    // Label colors are derived from the label name (`getLabelColor`) until the user picks one
+    // in Settings: a label change never writes `latm-state`, so it stays one Block 1 write.
     const shouldTouchEdited = opts.touchEdited !== false
     const nextEditedAt = shouldTouchEdited ? this.formatNowTimestamp() : existing.editedAt ?? null
     if (shouldTouchEdited && nextEditedAt) {
@@ -1060,8 +1032,10 @@ export class EntityMutations {
     }
 
     this.suppressEditedTouch(existing.originalName)
-    const patched = await this.patchPageBlock1WithTree(existing, propUpdates, epoch)
-    const nextBlock1 = patched.block1Content
+    // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
+    const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
+      meta: statusChangeMeta(existing.status, patch.status, nextStatusChangedAt),
+    })
     this.assertGraphAfterWrite(epoch)
 
     const updated: ProjectRecord = {
@@ -1078,18 +1052,10 @@ export class EntityMutations {
           : existing.labels,
       editedAt: nextEditedAt,
       statusChangedAt: nextStatusChangedAt,
-      rawBlock1Content: nextBlock1,
-      hasPropertiesBlock: isPropertiesBlock(nextBlock1),
+      ...block1RecordFields(nextBlock1),
     }
 
     this.store.upsertLocalEntity(updated)
-    if (statusChanged && nextStatusChangedAt) {
-      await this.recordStatusTransition(existing, patched, epoch, {
-        at: nextStatusChangedAt,
-        from: existing.status,
-        to: updated.status,
-      })
-    }
   }
 
   public async renameEntity(
@@ -1145,8 +1111,7 @@ export class EntityMutations {
       this.store.upsertLocalEntity({
         ...renamedEntity,
         editedAt: nowTs,
-        rawBlock1Content: nextBlock1,
-        hasPropertiesBlock: isPropertiesBlock(nextBlock1),
+        ...block1RecordFields(nextBlock1),
       })
     }
     return { newPageName, titleChanged: changed, renamed: true }
@@ -1377,8 +1342,6 @@ export class EntityMutations {
     this.assertGraphAfterWrite(epoch)
     this.cleanUpGraphStateAfterDelete(proj)
     this.store.removeLocalEntity(proj.originalName)
-    // `deletePage` removed the page's history block with it: only the cache entry remains.
-    this.store.statusHistory.evict(proj.ticketId)
   }
 
   public async deleteTask(taskPageName: string): Promise<void> {
@@ -1422,7 +1385,6 @@ export class EntityMutations {
     this.assertGraphAfterWrite(epoch)
     this.cleanUpGraphStateAfterDelete(task)
     this.store.removeLocalEntity(task.originalName)
-    this.store.statusHistory.evict(task.ticketId)
   }
 
   public async bulkUpdateTaskFields(taskPageNames: string[], patch: TaskFieldsPatch): Promise<void> {
@@ -1523,8 +1485,7 @@ export class EntityMutations {
           const updated: TaskRecord = {
             ...task,
             status: nextStatus,
-            rawBlock1Content: nextBlock1,
-            hasPropertiesBlock: isPropertiesBlock(nextBlock1),
+            ...block1RecordFields(nextBlock1),
           }
           this.store.upsertLocalEntity(updated, false)
           if (opts.categoryChangedLower?.has(oldLower)) {
@@ -1561,8 +1522,7 @@ export class EntityMutations {
           const updated: ProjectRecord = {
             ...project,
             status: nextStatus,
-            rawBlock1Content: nextBlock1,
-            hasPropertiesBlock: isPropertiesBlock(nextBlock1),
+            ...block1RecordFields(nextBlock1),
           }
           this.store.upsertLocalEntity(updated, false)
           updatedCount++
@@ -1584,23 +1544,6 @@ export class EntityMutations {
     return { updatedCount, failedPages }
   }
 
-  private async ensureLabelColors(labels: string[]): Promise<void> {
-    if (labels.length === 0) return
-    const currentColors = { ...this.store.settings.labelColors }
-    let changed = false
-    for (const label of labels) {
-      const clean = label.trim()
-      if (!clean) continue
-      if (!currentColors[clean]) {
-        currentColors[clean] = getLabelColor(clean, currentColors)
-        changed = true
-      }
-    }
-    if (changed) {
-      this.store.updateGraphState({ labelColors: currentColors })
-    }
-  }
-
   private async writeInitialBlock1(
     pageUuid: string,
     block1Content: string,
@@ -1620,9 +1563,9 @@ export class EntityMutations {
   }
 
   /**
-   * Appends one empty note block to a just-created entity page, between Block 1 and the history
-   * block appended next. Both of those are hidden by CSS on entity pages, so without it a new
-   * page would show no editable bullet (or a click would land in the hidden history comment).
+   * Appends one empty note block to a just-created entity page, below Block 1. Block 1 (the
+   * properties block with its `latm` comment) is hidden on entity pages, so without it a new
+   * page would show no editable bullet.
    */
   private async appendInitialBlankNoteBlock(pageUuid: string, epoch: number): Promise<void> {
     this.assertGraph(epoch)
@@ -1646,42 +1589,35 @@ export class EntityMutations {
 
   /**
    * Non-destructively patches an existing entity's Block 1 properties (see AGENTS.md:
-   * prose Block 1 is pushed down by prepending a properties block). Addresses the page only
-   * by uuid and re-checks the graph before every write.
+   * prose Block 1 is pushed down by prepending a properties block) and returns the new
+   * Block 1 content. Addresses the page only by uuid and re-checks the graph before every write.
+   *
+   * `meta` computes Block 1's next `latm` metadata from what is on disk, written in the SAME
+   * `updateBlock` (B2.6); without it the existing comment is kept as is. Either way the comment
+   * is re-emitted as Block 1's last line (`patchPropertiesContent`).
    */
   private async patchPageBlock1(
     entity: EntityRecord,
     updates: Record<string, string | null | undefined>,
-    epoch: number
-  ): Promise<string> {
-    return (await this.patchPageBlock1WithTree(entity, updates, epoch)).block1Content
-  }
-
-  /**
-   * `patchPageBlock1`, also returning the page uuid and the block tree it read before patching,
-   * so a status write can record its history transition without another `getPageBlocksTree`.
-   */
-  private async patchPageBlock1WithTree(
-    entity: EntityRecord,
-    updates: Record<string, string | null | undefined>,
-    epoch: number
-  ): Promise<PatchedBlock1>
-  private async patchPageBlock1WithTree(
-    entity: EntityRecord,
-    updates: Record<string, string | null | undefined>,
     epoch: number,
-    opts: { onlyExistingPropertiesBlock: true }
-  ): Promise<PatchedBlock1 | null>
+    opts?: { meta?: Block1MetaUpdate }
+  ): Promise<string>
   /**
    * With `onlyExistingPropertiesBlock`, writes nothing and resolves `null` unless Block 1 is
    * already a properties block (background `edited::` stamps never create or replace Block 1).
    */
-  private async patchPageBlock1WithTree(
+  private async patchPageBlock1(
     entity: EntityRecord,
     updates: Record<string, string | null | undefined>,
     epoch: number,
-    opts: { onlyExistingPropertiesBlock?: boolean } = {}
-  ): Promise<PatchedBlock1 | null> {
+    opts: { onlyExistingPropertiesBlock: true; meta?: Block1MetaUpdate }
+  ): Promise<string | null>
+  private async patchPageBlock1(
+    entity: EntityRecord,
+    updates: Record<string, string | null | undefined>,
+    epoch: number,
+    opts: { onlyExistingPropertiesBlock?: boolean; meta?: Block1MetaUpdate } = {}
+  ): Promise<string | null> {
     this.assertGraph(epoch)
     const pageUuid = await this.resolveEntityPageUuid(entity, epoch)
     const blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
@@ -1710,54 +1646,37 @@ export class EntityMutations {
       }
     }
 
+    const nextMeta = (content: string): Block1Meta | undefined =>
+      opts.meta ? opts.meta(parseBlock1Meta(content)) : undefined
+
     if (!first) {
-      const next = patchPropertiesContent('', updates)
+      const next = patchPropertiesContent('', updates, nextMeta(''))
       if (next) {
         await logseq.Editor.prependBlockInPage(pageUuid, next)
       }
-      return { block1Content: next, pageUuid, blocks: blocks ?? [] }
+      return next
     }
 
     if (!firstContent.trim() || isPropertiesBlock(firstContent)) {
-      const next = patchPropertiesContent(firstContent, updates)
+      const next = patchPropertiesContent(firstContent, updates, nextMeta(firstContent))
       await logseq.Editor.updateBlock(first.uuid, next)
-      return { block1Content: next, pageUuid, blocks }
+      return next
     }
 
     // First block holds user-authored prose (manually created Task/Project page):
     // prepend a dedicated properties Block 1 above it so zero user text is lost.
-    const next = patchPropertiesContent('', updates)
+    const next = patchPropertiesContent('', updates, nextMeta(''))
     if (next) {
       await logseq.Editor.prependBlockInPage(pageUuid, next)
     }
-    return { block1Content: next, pageUuid, blocks }
-  }
-
-  /**
-   * Records a status transition on the entity's own page right after its Block 1 write
-   * landed, reusing that write's page uuid and pre-patch tree. Re-arms the edited-touch
-   * suppression so the history block write is not mistaken for a hand edit.
-   */
-  private async recordStatusTransition(
-    entity: EntityRecord,
-    patched: PatchedBlock1,
-    epoch: number,
-    transition: StatusTransition
-  ): Promise<void> {
-    this.suppressEditedTouch(entity.originalName)
-    await this.store.statusHistory.recordOnPage({
-      ticketId: entity.ticketId,
-      pageUuid: patched.pageUuid,
-      transition,
-      existingBlocks: patched.blocks,
-      assertCurrent: () => this.assertGraphAfterWrite(epoch),
-    })
+    return next
   }
 
   /**
    * Stamp `edited::` after a user edit made directly in the page Markdown.
    * When `previousStatus` differs from the current status (the user hand-edited
-   * `status::`), also stamp `status-changed::` and record the transition.
+   * `status::`), also stamp `status-changed::` and record the transition, in the same Block 1
+   * write as the stamp (B2.6). Never called for undo/redo transactions (`DbChangeProcessor`).
    */
   public async touchEditedTimeIfNeeded(
     pageName: string,
@@ -1781,13 +1700,16 @@ export class EntityMutations {
       this.todoSync.suppress(`page:${existing.lowerName}`)
     }
     const epoch = this.store.graphEpoch
-    let patched: PatchedBlock1 | null
+    let nextBlock1: string | null
     try {
       // Only ever patch a Block 1 that already holds properties: a DB change can arrive while
       // Block 1 reads as blank or missing (Logseq re-parsing the file after an app reload),
       // and stamping then would replace every property with a lone `edited::`.
-      patched = await this.patchPageBlock1WithTree(existing, updates, epoch, {
+      nextBlock1 = await this.patchPageBlock1(existing, updates, epoch, {
         onlyExistingPropertiesBlock: true,
+        meta: stampStatus
+          ? appendTransitionMeta({ at: nowTs, from: previousStatus, to: existing.status })
+          : undefined,
       })
       this.assertGraph(epoch)
     } catch (err) {
@@ -1795,8 +1717,7 @@ export class EntityMutations {
       if (isGraphChangedError(err)) return false
       throw err
     }
-    if (!patched) return false
-    const nextBlock1 = patched.block1Content
+    if (nextBlock1 === null) return false
     // Stamp onto the record as it is now: a UI edit (e.g. a status change) that landed while
     // the patch was awaited is newer than `existing` and must not be reverted. Its Block 1 is
     // then newer than `nextBlock1` too, so only the timestamps are taken from this stamp.
@@ -1805,23 +1726,34 @@ export class EntityMutations {
       ...current,
       editedAt: nowTs,
       ...(stampStatus ? { statusChangedAt: nowTs } : {}),
-      ...(current === existing
-        ? { rawBlock1Content: nextBlock1, hasPropertiesBlock: isPropertiesBlock(nextBlock1) }
-        : {}),
+      ...(current === existing ? block1RecordFields(nextBlock1) : {}),
     })
-    if (stampStatus) {
-      try {
-        await this.recordStatusTransition(existing, patched, epoch, {
-          at: nowTs,
-          from: previousStatus,
-          to: existing.status,
-        })
-      } catch (err) {
-        // The stamp landed; a graph switch only drops its history entry.
-        if (!isGraphChangedError(err)) throw err
-      }
-    }
     return true
+  }
+
+  /**
+   * Merges `entries` (e.g. a duplicate page's history, `ReconcileManager`) into `entity`'s
+   * Block 1 history with one `updateBlock`, without stamping `edited::`.
+   */
+  public async mergeStatusHistoryIntoBlock1(
+    entity: EntityRecord,
+    entries: ReadonlyArray<StatusTransition>,
+    epoch: number = this.store.graphEpoch
+  ): Promise<void> {
+    if (entries.length === 0) return
+    this.suppressEditedTouch(entity.originalName)
+    const nextBlock1 = await this.patchPageBlock1(entity, {}, epoch, {
+      onlyExistingPropertiesBlock: true,
+      meta: (current) => ({
+        ...current,
+        // Canonical's own entries first, then the duplicate's extras (as before B2.6).
+        history: mergeStatusHistoryEntries([current.history, entries]),
+      }),
+    })
+    this.assertGraphAfterWrite(epoch)
+    if (nextBlock1 === null) return
+    const latest = this.store.getEntityByPageName(entity.originalName)
+    if (latest) this.store.upsertLocalEntity({ ...latest, ...block1RecordFields(nextBlock1) })
   }
 
   private async repairPropertyLinkIfNeeded(

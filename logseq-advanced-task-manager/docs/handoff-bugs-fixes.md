@@ -26,6 +26,7 @@
 | **Wave 2** | `B2.3` | P1 Core | Fix inline pill field update failing after entity rename | `src/host/inlinePills.ts`, `src/ui/entityPill.ts`, `src/data/mutations.ts` |
 | **Wave 2** | `B2.4` | P1 Core | Fix project page not reflecting first task status transition from 0-task state | `src/ui/projectHeader.ts`, `src/host/pageViews.ts`, `src/data/store.ts` |
 | **Wave 2** | `B2.5` | P1 Core | Render Task/Project detail view in Right Sidebar | `src/host/pageViews.ts`, `src/styles.ts` |
+| **Wave 2** | `B2.6` | P1 Core | Consolidate per-task metadata into Block 1 so native undo/redo works (supersedes B2.2's approach) | `src/model/properties.ts`, `src/data/mutations.ts`, `src/data/statusHistory.ts`, `src/model/orderBlock.ts`, `src/data/dbChangeProcessor.ts` |
 | **Wave 3** | `B3.1` | P2 UI | Fix "All" view not showing closed subtasks | `src/model/query.ts`, `src/model/hierarchy.ts`, `src/ui/tasksHub.ts` |
 | **Wave 3** | `B3.2` | P2 UI | Fix unclosed `[[` in inline task title dropping brackets on blur | `src/ui/inlineTitleCell.ts`, `src/model/naming.ts`, `src/ui/pageAutocomplete.ts` |
 | **Wave 3** | `B3.3` | P2 UI | Fix Settings → Status Icon Picker search input layout/display | `src/ui/iconPicker.ts`, `src/styles.ts` |
@@ -246,6 +247,95 @@
   - Opening any Task or Project page in Logseq's Right Sidebar (e.g., via `Shift+Click` on an inline pill or Hub "Open" button) renders the full Task/Project detail header and Status Change History.
   - Edits in the sidebar update the main view and Hub live, and vice versa, with zero DOM churn when unchanged.
   - Tests in `src/__tests__/pageViews.test.ts` cover mounting, updating, switching, and unmounting Task/Project views in `#right-sidebar`.
+
+---
+
+### `B2.6` — Consolidate Per-Task Metadata into Block 1 for Native Undo/Redo
+
+- **Branch / Session:** `B2-6-block1-latm-metadata-native-undo` / `B2.6 - Consolidate per-task metadata into Block 1 for native undo/redo`
+- **Severity:** P1 — Core UX / Data model
+- **Supersedes:** the implementation approach attempted for `B2.2` (undo-group coalescing). B2.2's acceptance criteria still apply and are satisfied by this story.
+- **Reported Problem (B2.2, plus findings from attempting it):**
+  `Cmd+Z` / `Cmd+Shift+Z` after a status or label change from Tasks Hub or a Task/Project page does not cleanly revert/reapply the change. Observed in Logseq OG during B2.2 testing:
+  - Two status changes in a row needed three `Cmd+Z` presses to return to the original state.
+  - After three changes, undo/redo left the visible status and the Status Change History count out of step (e.g. status 3 with 4 history entries, then status 3 with 3 entries, then status 2 with 4 entries).
+  - Change → undo → redo → undo returned to the original state, but the next redo did nothing (redo stack lost).
+
+#### What was learned (verified against Logseq OG's own source)
+
+Logseq OG source was read from the installed app (`/Applications/Logseq-OG.app/Contents/Resources/app/js/main.js.map` embeds `sourcesContent`; extract `frontend/modules/editor/undo_redo.cljs`, `frontend/handler/history.cljs`, `frontend/modules/outliner/pipeline.cljs`, `logseq/api.cljs`, `frontend/handler/plugin.cljs`).
+
+1. **One undo entry per transaction.** Every plugin `Editor` call (`updateBlock`, `appendBlockInPage`, `prependBlockInPage`, `removeBlock`, …) is its own transaction and its own undo entry. Nothing a plugin can pass merges them (`:replace? true` tx-meta merges into the previous entry, but it is internal-only and also skips plugin hooks/file sync).
+2. **Any non-undo/redo transaction clears the redo stack.** `listen-db-changes!` calls `reset-redo` for every transaction without `:undo?`/`:redo?`. So **any plugin write made in reaction to an undo/redo** (stamping `edited::`, recording a status transition, linked-`TODO` sync, reconciler) kills redo and records the undone change as a new one. This was the cause of the lost redo and stray history entries.
+3. **Undo/redo are flagged.** Undo/redo transactions carry `:undo? true` / `:redo? true` in tx-meta. Plugins receive tx-meta via `DB.onChanged` after `csk/->camelCase` on keyword names, so expect `txMeta['undo?']` / `txMeta['redo?']` (unverified in a running app; check both `undo?` and `undo`).
+4. **Undo restores the editor cursor.** Undoing an entry made while editing a block re-opens that block in the editor (observed: undoing a hand edit of Block 1 focused the properties block, exposing raw text).
+5. **`invokeExternalCommand('logseq.editor/undo' | 'logseq.editor/redo')` works in OG** (they are registered palette commands; missing from the 0.0.17 `ExternalCommandType` typings). Not needed by this story, but useful to know.
+6. **Why B2.2's multi-write design failed:** a status change wrote the `latm-status-history` block (and linked `TODO` markers) plus Block 1; a new label wrote `latm-state` on `[[Tasks]]` plus Block 1. Writing Block 1 *last* made the first `Cmd+Z` revert the status, but each change still cost 2+ undo entries, and the "hide the undone history entry" heuristic compared minute-resolution timestamps (`at` vs `status-changed::`), which broke when changes happened within the same minute. Coalescing the entries with replayed `invokeExternalCommand` undos (`src/data/undoGroups.ts` on branch `claude/story-b2-2-e160db`, uncommitted) was built and unit-tested but is fragile (depends on event counting, overlapping writes, Logseq's "page-only" undo mode) and was not proven in the app.
+7. **Timestamps in Block 1 are not the problem.** `created::`, `edited::`, `status-changed::` change in the same write as `status::`, so they undo atomically with it. Keep them as properties (they stay Datalog-queryable).
+
+#### Manual OG experiments (by the user, Logseq OG, Markdown graph)
+
+- A Block 1 of `key:: value` lines **followed by an HTML comment line** stays the page's properties block: `{{query (page-property :status "In Progress")}}` and `(property …)` both return the page. (`page-property` only matches properties in the first block, which confirms Block 1 is still the pre-block.)
+- **The comment must be the last line.** Any property line placed after the comment is ignored by Logseq.
+- The comment is **not rendered** (hidden in the page view).
+- A large comment string works. (Pasting ~10 KB into the editor crashed the app; that was the editor paste path, not storage. Plugin writes via `updateBlock` do not go through the editor, but anyone who opens Block 1 sees the raw comment, so keep it compact.)
+- **Current plugin code is incompatible:** with the comment present, the plugin rewrote `status::` and `edited::` *below* the comment / as a new properties block (legacy behavior). Causes: `isPropertiesBlock` rejects Block 1 because of the comment line, so `patchPageBlock1WithTree` takes the "prose Block 1" path and prepends a new properties block (same stacking pattern as `B1.2`); and `patchPropertiesContent` appends new keys at the end of the block, after the comment, where Logseq ignores them.
+- `Cmd+Z` after editing the comment by hand reverted that edit in one step (one block, one undo entry) but focused the properties block (finding 4).
+
+#### Design
+
+Make every user action on a single Task/Project **exactly one block write (Block 1)**, so Logseq's native undo/redo reverts and reapplies status, timestamps, history and order atomically. No plugin-managed undo.
+
+- **Block 1 format:**
+  ```markdown
+  status:: In Progress
+  priority:: High
+  created:: Dec 4th, 2026 16:35
+  edited:: Dec 4th, 2026 16:45
+  status-changed:: Dec 4th, 2026 16:44
+  <!-- latm: {"v":1,"order":"a0V","history":[{"at":"…","from":"Todo","to":"In Progress"}]} -->
+  ```
+  - One single-line `<!-- latm: {...} -->` comment, **always the last line** of Block 1, holding the per-entity metadata currently in separate blocks: manual order key (today `<!-- latm-order: … -->`, `model/orderBlock.ts`) and status history (today `<!-- latm-status-history: … -->`, `data/statusHistory.ts`). Versioned (`"v":1`), serialized via `stringifyForHtmlComment` (`model/commentJson.ts`: escape `[[`, `]]`, `-->`; no wiki-links). Omit keys that are empty; omit the whole comment when nothing to store.
+  - Cap history (suggest 50 newest instead of 200) and keep entries compact (`at`, `from`, `to`).
+  - `[[Tasks]]` keeps its graph-scoped `latm-state` / `latm-hub-view` blocks (they are not per-entity).
+- **Parser / patcher (`src/model/properties.ts`):**
+  - `isPropertiesBlock` accepts property lines plus at most one trailing `latm` comment line.
+  - `patchPropertiesContent` inserts/updates/removes property lines **above** the comment and always re-emits the comment last (a new `latm` payload may be passed in the same patch). Never append after the comment; never prepend a second properties block when Block 1 is a properties block with a comment.
+  - Repair: property lines found *below* the comment (hand edit) are moved above it on the next write; malformed `latm` JSON is ignored (treated as empty) and replaced on the next write, never crashing hydration.
+  - Parse the `latm` comment when reading Block 1 (`store.refreshPages`, hydration). Startup order hydration (`store.queryOrderBlocks`) can read Block 1 content instead of separate order blocks.
+- **Mutations (`src/data/mutations.ts`):**
+  - `updateTaskFields` / `updateProjectFields`: status transition appended to the in-Block-1 history in the **same** `updateBlock` as `status::` / `status-changed::` / `edited::`. Remove the separate `recordOnPage` write and the `beforeWrite` hook.
+  - `updateTaskOrders` / `writeOrderBlock`: write the order key into Block 1's comment (still no `edited::` stamp, still own-write suppressed). Decide and document whether reorders should be individually undoable (they now are: one Block 1 write per moved task; a multi-task drop is several entries).
+  - Entity creation writes `[Block 1 (with latm comment), blank note block]` — no history block.
+  - Linked `TODO` sync stays a separate write on other pages (it is the user's own content; a second undo reverting the marker is acceptable). Write it *before* Block 1 so the first `Cmd+Z` reverts the status.
+  - Labels: make a label change a single Block 1 write. Do not persist an auto-assigned color to `latm-state` when a label is added (derive it deterministically from the label name, `getLabelColor`); persist to `latm-state` only when the user explicitly picks a color in Settings. Remove `ensureLabelColors`' write from the label-change path.
+- **Never write in reaction to undo/redo (keep from B2.2 work):** `main.ts` passes `txMeta` from `DB.onChanged`; `DbChangeProcessor.enqueue(blocks, { fromHistory })` refreshes pages but skips `edited::`/`status-changed::` stamping, transition recording, linked-`TODO` sync and the reconciler for undo/redo transactions. (Implemented and tested on the B2.2 branch: `src/data/dbChangeProcessor.ts` + tests "undo/redo transactions (B2.2)"; port it.)
+- **Hand edits of Block 1:** the comment is visible raw in the editor. Treat its contents as untrusted. A hand-edited `status::` still records a transition via `touchEditedTimeIfNeeded` — now in the same Block 1 write as the stamp.
+- **Optional:** if undoing a Hub change re-opens Block 1 in the editor (finding 4; unverified for `updateBlock` writes, which have no editor cursor), call `logseq.Editor.exitEditingMode()` when an undo/redo touches Block 1 of an entity page the user was not editing.
+- **Migration:** ~~one-time per-entity migration of `latm-status-history` / `latm-order` blocks into Block 1~~ — **dropped (decision):** no backward compatibility. Legacy blocks are neither read, migrated nor hidden; `model/orderBlock.ts` and the uuid-based hiding (`.latm-hidden-status-history-block`, `.latm-hidden-order-block`) are removed.
+- **Remove:** `src/data/undoGroups.ts` approach (do not port), the separate history/order block write paths, `StatusHistoryStore`'s per-page write queue (history now comes from the entity record).
+- **Future (out of scope):** user custom properties will live in a separate, visible Block 2 of `key:: value` lines (block properties, each edit its own single-block write). Note `(page-property …)` only sees Block 1, so custom properties needing page-level queries would have to live in Block 1 instead — decide when that story is written.
+
+#### Key Codebase Touchpoints
+
+- `src/model/properties.ts` (`isPropertiesBlock`, `patchPropertiesContent`), new `src/model/latmBlock1.ts` (parse/serialize the Block 1 comment)
+- `src/data/mutations.ts` (`applyTaskFields`, `applyProjectFields`, `patchPageBlock1WithTree`, `touchEditedTimeIfNeeded`, `ensureLabelColors`, `updateTaskOrders`, `createTask`, `createProject`)
+- `src/data/statusHistory.ts`, `src/model/statusHistory.ts`, `src/ui/statusHistory.ts`
+- `src/model/orderBlock.ts`, `src/data/store.ts` (`queryOrderBlocks`, `refreshPages`, hydration)
+- `src/data/dbChangeProcessor.ts`, `src/main.ts` (`DB.onChanged` → `txMeta`)
+- `src/host/pageViews.ts` (block hiding), `src/data/blockMove.ts` / promote (`isPluginMetadataBlockContent`)
+- `AGENTS.md` (sub-project): update the Block 1, manual-order and status-history contracts.
+
+#### Acceptance Criteria
+
+- Changing status, priority, dates, labels or project (non-cascading) from Tasks Hub or a Task/Project page produces **one** Block 1 write (plus linked-`TODO` writes for status, written first).
+- One `Cmd+Z` reverts the change (status, `edited::`, `status-changed::`, history entry together); one `Cmd+Shift+Z` reapplies it; repeated undo/redo/undo/redo keeps working (redo never lost); N changes need N undos.
+- Status Change History always matches Block 1 after any sequence of undo/redo (no orphaned/missing entries), with no timestamp heuristics.
+- The plugin makes no writes in response to undo/redo transactions.
+- Block 1 stays a valid page-properties block: `(page-property …)` queries keep matching; the comment is always the last line; properties are never written below it or into a second properties block.
+- ~~Existing graphs migrate~~ — dropped: no backward compatibility for pre-B2.6 history/order blocks (see Migration above).
+- Tests: properties patcher with trailing comment (insert/update/remove, repair stray properties below it, malformed JSON); single-write assertions for each mutation; `fromHistory` processor behavior; order hydration from Block 1.
+- Manual OG smoke test: the three B2.2 repro sequences above, plus a page-property query, plus a reorder + undo.
 
 ---
 
