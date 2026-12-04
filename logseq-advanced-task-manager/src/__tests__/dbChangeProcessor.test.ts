@@ -73,6 +73,9 @@ function createHarness(opts: { debounceMs?: number } = {}) {
     refreshPages: vi.fn(async (names: string[]) => {
       log.push(`refresh:${names.join(',')}`)
     }),
+    dropUnconfirmedWrites: vi.fn((names: Iterable<string>) => {
+      log.push(`drop-unconfirmed:${Array.from(names).join(',')}`)
+    }),
     batch: passThroughBatch,
   }
   const mutations = {
@@ -238,6 +241,25 @@ describe('DbChangeProcessor', () => {
       expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
       expect(h.todoSync.handleDbChangedBlocks).not.toHaveBeenCalled()
       expect(h.reconciler.handleChangedBlocks).not.toHaveBeenCalled()
+    })
+
+    it('lets an undo/redo read replace the plugin\'s unconfirmed write (B2.4 guard) before refreshing', async () => {
+      const h = createHarness()
+      h.processor.enqueue([block('a1', TASK_A), ogBlock('b1', 12)], { fromHistory: true })
+      h.processor.enqueue([ogBlock('c1', 13)])
+      await h.processor.flush()
+      // Named and id-only undo pages alike; the regular page keeps its guard.
+      expect(h.store.dropUnconfirmedWrites).toHaveBeenCalledTimes(1)
+      expect(Array.from(h.store.dropUnconfirmedWrites.mock.calls[0][0]).sort()).toEqual([TASK_A, TASK_B].sort())
+      expect(h.log.indexOf(`drop-unconfirmed:${TASK_A},${TASK_B}`)).toBeLessThan(
+        h.log.findIndex((l) => l.startsWith('refresh:'))
+      )
+
+      // A regular batch never drops the guard.
+      const h2 = createHarness()
+      h2.processor.enqueue([block('a1', TASK_A)])
+      await h2.processor.flush()
+      expect(h2.store.dropUnconfirmedWrites).not.toHaveBeenCalled()
     })
 
     it('still stamps a page that also had a regular change in the same batch', async () => {

@@ -549,6 +549,7 @@ async function main(): Promise<void> {
     } catch (err) {
       console.warn('[logseq-advanced-task-manager] failed flushing [[Tasks]] writes on unload:', err)
     }
+    store.cancelUnconfirmedRechecks()
     dbChangeProcessor.destroy()
     hostDoc.removeEventListener('focusout', onEditorFocusOut, true)
     hydration.destroy()
