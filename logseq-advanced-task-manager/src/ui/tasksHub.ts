@@ -70,7 +70,11 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { asHostElement } from './dom'
-import { clearGroupedListResources, renderGroupedList } from './groupedList'
+import {
+  clearGroupedListResources,
+  flushPendingKeyboardGrabFocus,
+  renderGroupedList,
+} from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
 import {
@@ -117,7 +121,6 @@ export interface TasksHubState {
   /** Show subtasks in the Closed status group (persisted; default false). */
   showClosedSubtasks?: boolean
   filter: FilterState
-  manualOrder?: string[]
   legacySearch: string
   legacyMarkerFilter: string | null
   legacyItems: LegacyTodoItem[] | null
@@ -294,7 +297,6 @@ function toTaskViewSnapshot(state: TasksHubState) {
     filter: state.filter,
     showSubtasks: state.showSubtasks,
     showClosedSubtasks: state.showClosedSubtasks === true,
-    manualOrder: state.manualOrder,
   }
 }
 
@@ -341,7 +343,7 @@ function getPresetSortConfig(settings: UiContext['store']['settings'], preset: S
 function persistPresetSortConfig(
   ctx: UiContext,
   preset: StatusGroupTab,
-  cfg: { sortBy: TaskSortBy; sortDir: SortDirection; manualOrder: string[] }
+  cfg: { sortBy: TaskSortBy; sortDir: SortDirection }
 ): void {
   const key = presetViewSortKey(preset)
   const nextMap = sanitizeViewSortsMap({
@@ -351,19 +353,12 @@ function persistPresetSortConfig(
   persistGraphStatePatch(ctx, { viewSorts: nextMap })
 }
 
-function persistActiveSavedViewOrder(
-  ctx: UiContext,
-  activeView: SavedView,
-  nextOrder: string[],
-  alsoForceCustomSort = false
-): void {
+/** Switches a saved view to custom sort (the order itself is global, per task `latm-order` block). */
+function persistActiveSavedViewCustomSort(ctx: UiContext, activeView: SavedView): void {
   const savedViews = ctx.store.settings.savedViews ?? []
   const updated: SavedView = {
     ...activeView,
-    filter: alsoForceCustomSort
-      ? { ...activeView.filter, sortBy: 'custom', sortDir: 'asc' }
-      : activeView.filter,
-    manualOrder: [...nextOrder],
+    filter: { ...activeView.filter, sortBy: 'custom', sortDir: 'asc' },
   }
   persistSavedViews(ctx, upsertSavedView(savedViews, updated))
 }
@@ -876,6 +871,7 @@ export function renderTasksHub(
   applyRowHeights(hub, rowLayout)
   container.appendChild(hub)
   restoreScrollAnchor(container, rowLayout)
+  flushPendingKeyboardGrabFocus(container)
 
   if (viewsBar) {
     viewsBar.syncLayout()
@@ -925,14 +921,11 @@ function renderTasksPane(
       const presetCfg = presetEntry ?? DEFAULT_VIEW_SORT
       state.filter.sortBy = presetCfg.sortBy
       state.filter.sortDir = presetCfg.sortDir
-      state.manualOrder = [...presetCfg.manualOrder]
     }
     syncedPresetSortState.set(state, {
       preset: state.preset,
       viewSorts: settings.viewSorts,
     })
-  } else if (!state.manualOrder) {
-    state.manualOrder = [...(activeView.manualOrder ?? [])]
   }
   const tabCounts = computeStatusGroupTabCounts('task', allTasks, settings)
 
@@ -981,7 +974,6 @@ function renderTasksPane(
         const nextPresetSort = getPresetSortConfig(settings, p.key)
         state.filter.sortBy = nextPresetSort.sortBy
         state.filter.sortDir = nextPresetSort.sortDir
-        state.manualOrder = [...nextPresetSort.manualOrder]
         state.selectedTasks?.clear()
         if (state.selectionAnchor) state.selectionAnchor.current = null
         closeActiveHubPopover()
@@ -994,7 +986,6 @@ function renderTasksPane(
       const nextPresetSort = getPresetSortConfig(settings, p.key)
       state.filter.sortBy = nextPresetSort.sortBy
       state.filter.sortDir = nextPresetSort.sortDir
-      state.manualOrder = [...nextPresetSort.manualOrder]
       state.selectedTasks?.clear()
       if (state.selectionAnchor) state.selectionAnchor.current = null
       closeActiveHubPopover()
@@ -1036,7 +1027,6 @@ function renderTasksPane(
       state.filter = applied.filter
       state.showSubtasks = applied.showSubtasks
       state.showClosedSubtasks = applied.showClosedSubtasks
-      state.manualOrder = [...(applied.manualOrder ?? [])]
       state.searchExpanded = applied.filter.search.length > 0
       state.selectedTasks?.clear()
       if (state.selectionAnchor) state.selectionAnchor.current = null
@@ -1073,7 +1063,6 @@ function renderTasksPane(
       state.filter = applied.filter
       state.showSubtasks = applied.showSubtasks
       state.showClosedSubtasks = applied.showClosedSubtasks
-      state.manualOrder = [...(applied.manualOrder ?? [])]
       state.searchExpanded = applied.filter.search.length > 0
       state.selectedTasks?.clear()
       if (state.selectionAnchor) state.selectionAnchor.current = null
@@ -1326,7 +1315,6 @@ function renderTasksPane(
           persistPresetSortConfig(ctx, state.preset, {
             sortBy: 'custom',
             sortDir: 'asc',
-            manualOrder: state.manualOrder ?? [],
           })
         }
       })
@@ -1357,7 +1345,6 @@ function renderTasksPane(
             persistPresetSortConfig(ctx, state.preset, {
               sortBy: 'custom',
               sortDir: 'asc',
-              manualOrder: state.manualOrder ?? [],
             })
           }
         }
@@ -1440,7 +1427,6 @@ function renderTasksPane(
           state.filter = restored.filter
           state.showSubtasks = restored.showSubtasks
           state.showClosedSubtasks = restored.showClosedSubtasks
-          state.manualOrder = [...(restored.manualOrder ?? [])]
           state.searchExpanded = state.filter.search.length > 0
           searchCtrl.setValue(state.filter.search)
           persistHubViewState(ctx, state)
@@ -1478,10 +1464,6 @@ function renderTasksPane(
     const includesClosed =
       state.preset === ALL_STATUS_GROUP_TAB || Boolean(activeGroupDef?.isClosed)
 
-    const activeManualOrder = activeView
-      ? state.manualOrder ?? activeView.manualOrder ?? []
-      : state.manualOrder ?? getPresetSortConfig(settings, state.preset).manualOrder
-
     const { tasks, primaryLowerNames } = filterTasksForHierarchicalTab(
       store.getAllTasks(),
       state.preset,
@@ -1489,7 +1471,6 @@ function renderTasksPane(
       settings,
       {
         projectsByLower: store.projectsByLower,
-        manualOrder: activeManualOrder,
         dateFormat: store.dateFormat,
         showSubtasks: state.showSubtasks !== false,
         showClosedSubtasks: state.showClosedSubtasks === true,
@@ -1531,12 +1512,11 @@ function renderTasksPane(
       dismissSelectionOnOutsideClick: true,
       selectRowsOnClickWhenSelecting: true,
       onReorderTasks: (req) => {
-        handleTaskListReorder({
+        void handleTaskListReorder({
           ctx,
           groupBy: state.filter.groupBy,
           sortBy: state.filter.sortBy,
           sortDir: state.filter.sortDir,
-          manualOrder: activeManualOrder,
           visibleTasks: tasks,
           primaryLowerNames,
           projects,
@@ -1549,33 +1529,15 @@ function renderTasksPane(
           req,
           selectedTasks: state.selectedTasks!,
           selectionAnchor: state.selectionAnchor!,
-          onApplyCustomSort: (materialized) => {
+          onApplyCustomSort: () => {
             state.filter.sortBy = 'custom'
             state.filter.sortDir = 'asc'
-            state.manualOrder = materialized
             if (activeView) {
-              persistActiveSavedViewOrder(ctx, activeView, materialized, true)
+              persistActiveSavedViewCustomSort(ctx, activeView)
             } else {
-              persistPresetSortConfig(ctx, state.preset, {
-                sortBy: 'custom',
-                sortDir: 'asc',
-                manualOrder: materialized,
-              })
+              persistPresetSortConfig(ctx, state.preset, { sortBy: 'custom', sortDir: 'asc' })
             }
             persistHubViewState(ctx, state)
-            if (listBody.isConnected) renderTaskListBody()
-          },
-          onUpdateManualOrder: (nextOrder) => {
-            state.manualOrder = nextOrder
-            if (activeView) {
-              persistActiveSavedViewOrder(ctx, activeView, nextOrder, false)
-            } else {
-              persistPresetSortConfig(ctx, state.preset, {
-                sortBy: 'custom',
-                sortDir: 'asc',
-                manualOrder: nextOrder,
-              })
-            }
             if (listBody.isConnected) renderTaskListBody()
           },
         })
@@ -1975,13 +1937,7 @@ function openTasksDisplayPopover(
       state.filter.sortBy = nextSortBy
       state.filter.sortDir = nextSortDir
       if (!hasActiveCustomView) {
-        const manualOrder =
-          state.manualOrder ?? getPresetSortConfig(ctx.store.settings, state.preset).manualOrder
-        persistPresetSortConfig(ctx, state.preset, {
-          sortBy: nextSortBy,
-          sortDir: nextSortDir,
-          manualOrder,
-        })
+        persistPresetSortConfig(ctx, state.preset, { sortBy: nextSortBy, sortDir: nextSortDir })
       }
       onChanged()
       renderDisplayBody(pop, close)

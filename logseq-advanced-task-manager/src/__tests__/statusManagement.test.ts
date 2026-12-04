@@ -238,7 +238,6 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
               viewMode: 'list' as const,
               showSubtasks: true,
               showClosedSubtasks: false,
-              manualOrder: [],
               filter: {
                 ...createDefaultFilterState(DEFAULT_SETTINGS),
                 statuses: ['Complete', 'Canceled'],

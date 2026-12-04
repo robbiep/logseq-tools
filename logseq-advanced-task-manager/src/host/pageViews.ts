@@ -1,4 +1,4 @@
-import { presetViewSortKey, type DeletedEntityRef } from '../model/graphState'
+import type { DeletedEntityRef } from '../model/graphState'
 import { parseEntityPageName } from '../model/naming'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
@@ -129,7 +129,6 @@ export class PageViewsManager {
         ...baseFilter,
         groupBy: 'status',
       },
-      manualOrder: [],
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: null,
@@ -151,7 +150,6 @@ export class PageViewsManager {
       ? savedViews.find((v) => v.id === persisted.tasks.activeViewId) ?? null
       : null
     const taskPreset = normalizeStatusGroupTab('task', persisted.tasks.preset, settings)
-    const presetSort = settings.viewSorts?.[presetViewSortKey(taskPreset)]
 
     this.hubState.activePane = persisted.activePane === 'projects' ? 'projects' : 'tasks'
     this.hubState.preset = taskPreset
@@ -160,9 +158,6 @@ export class PageViewsManager {
     this.hubState.showClosedSubtasks = persisted.tasks.showClosedSubtasks === true
     this.hubState.activeViewId = taskActiveView ? taskActiveView.id : null
     this.hubState.filter = cloneFilterState(persisted.tasks.filter)
-    this.hubState.manualOrder = taskActiveView
-      ? [...(taskActiveView.manualOrder ?? [])]
-      : [...(presetSort?.manualOrder ?? [])]
 
     const projActiveView = persisted.projects.activeViewId
       ? projectSavedViews.find((v) => v.id === persisted.projects.activeViewId) ?? null
@@ -234,7 +229,6 @@ export class PageViewsManager {
       showSubtasks: this.hubState.showSubtasks,
       showClosedSubtasks: this.hubState.showClosedSubtasks === true,
       filter: cloneFilterState(this.hubState.filter),
-      manualOrder: [...(this.hubState.manualOrder ?? [])],
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: this.hubState.legacyItems,
@@ -277,20 +271,17 @@ export class PageViewsManager {
 
   /**
    * Drops a deleted entity from the live state of every mounted Hub (main + sidebar), which
-   * is never re-read from `hubViewState`: a deleted project leaves the task project filter,
-   * a deleted task leaves the live manual order. Without this the Hub keeps filtering on
-   * the deleted project and its next view-state save writes it back to `[[Tasks]]`.
+   * is never re-read from `hubViewState`: a deleted project leaves the task project filter
+   * (a deleted task's custom rank lived on its own page, so there is nothing to prune). Without
+   * this the Hub keeps filtering on the deleted project and its next view-state save writes it
+   * back to `[[Tasks]]`.
    * Called via `EntityMutations.setEntityDeletedListener` before the store re-renders.
    */
   public pruneDeletedEntityFromHubs(deleted: DeletedEntityRef): void {
-    const ticketUpper = deleted.ticketId.trim().toUpperCase()
+    if (deleted.entityType !== 'project') return
     const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
     for (const state of [this.hubState, ...sidebarStates]) {
-      if (deleted.entityType === 'project') {
-        state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted.ticketId)
-      } else if (state.manualOrder) {
-        state.manualOrder = state.manualOrder.filter((id) => id.trim().toUpperCase() !== ticketUpper)
-      }
+      state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted.ticketId)
     }
   }
 
@@ -573,7 +564,7 @@ export class PageViewsManager {
     if (mounted && mounted.kind !== 'hub' && mounted.mountEl.isConnected) {
       const entity = this.ctx.store.getEntityByPageName(mounted.pageLower)
       if (entity) {
-        this.syncStatusHistoryBlocks(mounted.containerEl, entity)
+        this.syncHiddenMetadataBlocks(mounted.containerEl, entity)
         this.syncStatusHistory(mounted.containerEl, entity)
       }
     }
@@ -583,7 +574,7 @@ export class PageViewsManager {
       const { rawName, isPageItem } = this.readSidebarItemPage(itemEl)
       if (!isPageItem || !rawName || !parseEntityPageName(rawName)) return
       const entity = this.ctx.store.getEntityByPageName(rawName)
-      if (entity) this.syncStatusHistoryBlocks(itemEl, entity)
+      if (entity) this.syncHiddenMetadataBlocks(itemEl, entity)
     })
   }
 
@@ -857,7 +848,7 @@ export class PageViewsManager {
       pageEl.classList.remove('latm-hide-raw-props')
     }
     this.syncPagePropertiesBlocks(pageEl, false, false)
-    this.syncStatusHistoryBlocks(pageEl, null)
+    this.syncHiddenMetadataBlocks(pageEl, null)
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
       if (!mainEl.classList.contains('latm-hide-hierarchy')) {
@@ -893,7 +884,7 @@ export class PageViewsManager {
       pageEl.classList.toggle('latm-hide-raw-props', shouldHideRaw)
     }
     this.syncPagePropertiesBlocks(pageEl, shouldHidePageProps, entity.hasPropertiesBlock)
-    this.syncStatusHistoryBlocks(pageEl, entity)
+    this.syncHiddenMetadataBlocks(pageEl, entity)
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
       if (!mainEl.classList.contains('latm-hide-hierarchy')) {
@@ -994,33 +985,52 @@ export class PageViewsManager {
   }
 
   /**
-   * Hides the entity page's own `<!-- latm-status-history: ... -->` block, which Logseq OG
-   * renders as an empty bullet. Its `.block-content` text is empty, so the block can only be
-   * matched by the `blockid` UUIDs `StatusHistoryStore` knows for the entity (top-level blocks
-   * only; embeds, queries and references are ignored). Classes are diffed in place (zero DOM
-   * churn on unchanged scans). `entity: null` (Hub / non-entity page) only clears the class.
+   * Hides the entity page's own plugin metadata blocks, `<!-- latm-status-history: ... -->` and
+   * (Tasks) `<!-- latm-order: ... -->`, which Logseq OG renders as empty bullets. Their
+   * `.block-content` text is empty, so they can only be matched by the `blockid` UUIDs the
+   * plugin knows for the entity (`StatusHistoryStore` / `TaskRecord.orderBlockUuid`; top-level
+   * blocks only; embeds, queries and references are ignored). `entity: null` (Hub /
+   * non-entity page) only clears the classes.
    *
    * History is never loaded at startup, so the first sync of an entity page whose history isn't
    * cached yet starts `loadForEntity` (deduplicated in flight, swallows its own errors). Its
    * `store.notifyStatusHistory()` re-runs this sync via `refreshStatusHistory()` (never
    * re-rendering Hubs), which then hides the block and re-renders the Status Change History
-   * section.
+   * section. Order block UUIDs are known from hydration.
    */
-  private syncStatusHistoryBlocks(rootEl: HTMLElement, entity: EntityRecord | null): void {
+  private syncHiddenMetadataBlocks(rootEl: HTMLElement, entity: EntityRecord | null): void {
     const history = this.ctx.store.statusHistory
     if (entity && !history.hasLoaded(entity.ticketId)) {
       void history.loadForEntity(entity)
     }
     const historyUuids = new Set(entity ? history.getBlockUuids(entity.ticketId) : [])
+    const orderUuid = entity?.entityType === 'task' ? entity.orderBlockUuid : null
+    this.syncHiddenBlocksByUuid(rootEl, historyUuids, 'latm-hidden-status-history-block')
+    this.syncHiddenBlocksByUuid(
+      rootEl,
+      new Set(orderUuid ? [orderUuid] : []),
+      'latm-hidden-order-block'
+    )
+  }
+
+  /**
+   * Puts `className` on exactly the top-level page blocks whose `blockid` is in `uuids`.
+   * Classes are diffed in place (zero DOM churn on unchanged scans).
+   */
+  private syncHiddenBlocksByUuid(
+    rootEl: HTMLElement,
+    uuids: ReadonlySet<string>,
+    className: string
+  ): void {
     const blocksRoot = (rootEl.querySelector('.page-blocks-inner') ??
       rootEl.querySelector('.sidebar-item-content')) as HTMLElement | null
     const targets = new Set<HTMLElement>()
 
-    if (blocksRoot && historyUuids.size > 0) {
+    if (blocksRoot && uuids.size > 0) {
       blocksRoot.querySelectorAll('.ls-block[blockid]').forEach((node) => {
         const el = node as HTMLElement
         const uuid = el.getAttribute('blockid')
-        if (!uuid || !historyUuids.has(uuid)) return
+        if (!uuid || !uuids.has(uuid)) return
         if (el.closest('[data-latm-mount], .embed-page, .custom-query, .references')) return
         const parentBlock = el.parentElement?.closest('.ls-block')
         if (parentBlock && blocksRoot.contains(parentBlock)) return
@@ -1028,14 +1038,14 @@ export class PageViewsManager {
       })
     }
 
-    rootEl.querySelectorAll('.latm-hidden-status-history-block').forEach((el) => {
+    rootEl.querySelectorAll(`.${className}`).forEach((el) => {
       if (!targets.has(el as HTMLElement)) {
-        el.classList.remove('latm-hidden-status-history-block')
+        el.classList.remove(className)
       }
     })
     targets.forEach((el) => {
-      if (!el.classList.contains('latm-hidden-status-history-block')) {
-        el.classList.add('latm-hidden-status-history-block')
+      if (!el.classList.contains(className)) {
+        el.classList.add(className)
       }
     })
   }
@@ -1123,7 +1133,7 @@ export class PageViewsManager {
         itemEl.classList.toggle('latm-hide-raw-props', shouldHideRaw)
       }
       this.syncPagePropertiesBlocks(itemEl, shouldHidePageProps, Boolean(entity?.hasPropertiesBlock))
-      this.syncStatusHistoryBlocks(itemEl, entity)
+      this.syncHiddenMetadataBlocks(itemEl, entity)
 
       if (shouldHideHierarchy) {
         this.markHierarchySections(itemEl)
@@ -1433,7 +1443,6 @@ export class PageViewsManager {
         groupBy: 'status',
         sortBy: 'custom',
         sortDir: 'asc',
-        manualOrder: [],
         showCompleted: this.ctx.store.settings.showCompletedByDefault,
         collapsedGroups: new Set(),
         expandedSubtasks: new Set(),

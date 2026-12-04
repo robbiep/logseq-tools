@@ -74,6 +74,25 @@ const LIST_SUBTASK_INDENT_PX = 25
 const INTERACTIVE_DESCENDANT_SELECTOR =
   'button, input, a, select, textarea, [role="button"], .latm-row-select, .latm-drag-handle, .latm-title-page-link'
 
+/**
+ * Finishes a keyboard grab-move-drop refocus that `renderGroupedList` had to leave pending
+ * because it rendered into a detached container (a full Tasks Hub / header re-render builds
+ * its DOM before attaching it, e.g. when a reorder's store notify re-renders the mounted
+ * view). Call once the rendered view is attached; a no-op when nothing is pending.
+ */
+export function flushPendingKeyboardGrabFocus(root: HTMLElement): void {
+  const doc = root.ownerDocument
+  const pending = keyboardGrabStateByDoc.get(doc)
+  if (!pending?.refocus || !root.isConnected) return
+  const handle = root.querySelector<HTMLElement>(
+    `[data-latm-drag-handle="${pending.ticketId.replace(/["\\]/g, '\\$&')}"]`
+  )
+  if (!handle) return
+  pending.refocus = false
+  handle.closest<HTMLElement>('.latm-task-row')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  handle.focus({ preventScroll: true })
+}
+
 export function clearGroupedListResources(container: HTMLElement): void {
   const controllers = groupedListControllers.get(container)
   if (controllers) {
@@ -2324,13 +2343,16 @@ export function renderGroupedList(
   if (pendingKbd) {
     const grabbedEntry = renderedEntries.find((r) => r.ticketId === pendingKbd.ticketId)
     if (grabbedEntry && pendingKbd.refocus) {
-      if (grabbedEntry.handleEl) {
-        // Keep the moved row in view; don't let the anchor pass scroll it back.
-        cancelScrollAnchor()
-        grabbedEntry.rowEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-        grabbedEntry.handleEl.focus({ preventScroll: true })
+      // Detached (full view re-render): leave it to `flushPendingKeyboardGrabFocus`.
+      if (container.isConnected) {
+        if (grabbedEntry.handleEl) {
+          // Keep the moved row in view; don't let the anchor pass scroll it back.
+          cancelScrollAnchor()
+          grabbedEntry.rowEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+          grabbedEntry.handleEl.focus({ preventScroll: true })
+        }
+        pendingKbd.refocus = false
       }
-      pendingKbd.refocus = false
     } else if (!grabbedEntry) {
       keyboardGrabStateByDoc.delete(doc)
     }

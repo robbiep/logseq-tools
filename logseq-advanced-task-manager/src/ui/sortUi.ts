@@ -1,9 +1,5 @@
 import { buildFilteredTaskTree } from '../model/hierarchy'
-import {
-  groupFilteredTaskTree,
-  materializeManualOrder,
-  reorderManualOrder,
-} from '../model/query'
+import { groupFilteredTaskTree, planCustomOrderMove } from '../model/query'
 import type {
   GraphState,
   HubGroupBy,
@@ -184,12 +180,24 @@ export function renderSortOptionsSection<TSort extends string = TaskSortBy>(
   return sec
 }
 
+/**
+ * Shared drop handler of the Tasks Hub, Project Header and Task Header (subtasks) lists.
+ *
+ * - Non-custom sort: a cross-group / re-parenting drop applies only its property or parent
+ *   change; a plain reorder asks to remove the sort (`onApplyCustomSort` then switches the
+ *   view to `custom`, persisting only `sortBy`/`sortDir`) and selects the dragged tasks.
+ * - Custom sort: plans the drop against the visible siblings at the drop point
+ *   (`planCustomOrderMove`) and writes only the changed tasks' `latm-order` blocks via
+ *   `mutations.updateTaskOrders` (applied in memory first), after any cross-group / parent change.
+ *   Custom order is global: `[[Tasks]]` is never written by a reorder.
+ *
+ * Returns the write (already wrapped in `reportFailure`) so callers/tests can await it.
+ */
 export function handleTaskListReorder(opts: {
   ctx: UiContext
   groupBy: HubGroupBy
   sortBy: TaskSortBy
   sortDir: SortDirection
-  manualOrder: readonly string[]
   visibleTasks: TaskRecord[]
   /** Direct matches among visibleTasks (see GroupedListOptions.primaryLowerNames). */
   primaryLowerNames?: ReadonlySet<string>
@@ -203,64 +211,21 @@ export function handleTaskListReorder(opts: {
   req: ReorderTasksRequest
   selectedTasks: Set<string>
   selectionAnchor: { current: string | null }
-  onApplyCustomSort: (materializedOrder: string[]) => void
-  onUpdateManualOrder: (nextOrder: string[]) => void
-}): void {
+  /** Switch the view to custom sort (persist `{ sortBy: 'custom', sortDir }` only). */
+  onApplyCustomSort: () => void
+}): Promise<void> {
   const { ctx, req } = opts
-  const settings = ctx.store.settings
-  // Mirror renderGroupedList: filtered-out ancestors stay as context rows (always expanded)
-  const filteredTree = buildFilteredTaskTree(opts.visibleTasks, ctx.store.tasksByLower, {
-    includeContext: opts.showSubtasks,
-    rootParentLowerName: opts.rootParentTaskName?.toLowerCase() ?? null,
-    primaryLowerNames: opts.primaryLowerNames,
-  })
-  const subtaskIndex = filteredTree.subtaskIndex
-
-  const groups = groupFilteredTaskTree(filteredTree, {
-    groupBy: opts.groupBy,
-    projects: opts.projects,
-    settings,
-    search: opts.search,
-    includeEmptyGroups: false,
-    hideUnassignedIfEmpty: opts.hideUnassignedIfEmpty,
-  })
-
-  const collectTreeIds = (tasks: readonly TaskRecord[], out: string[]) => {
-    for (const t of tasks) {
-      out.push(t.ticketId)
-      if (
-        opts.showSubtasks &&
-        (filteredTree.forcedExpandedLowerNames.has(t.lowerName) ||
-          opts.expandedSubtasks?.has(t.lowerName))
-      ) {
-        const children = subtaskIndex.childrenByParent.get(t.lowerName) ?? []
-        if (children.length > 0) {
-          collectTreeIds(children, out)
-        }
-      }
-    }
-  }
-
-  const visibleTicketIds: string[] = []
-  for (const g of groups) {
-    if (opts.collapsedGroups.has(g.key)) continue
-    collectTreeIds(g.tasks, visibleTicketIds)
-  }
-
-  const validTicketIds = new Set(
-    ctx.store.getAllTasks().map((t) => t.ticketId.trim().toUpperCase())
-  )
+  const dropMutations = () =>
+    applyTaskDropMutations(ctx, req, opts.groupBy, {
+      expandedSubtasks: opts.expandedSubtasks,
+      rootParentTaskName: opts.rootParentTaskName,
+    })
 
   // Cross-group or hierarchy drop while non-custom sorted: apply property/parent change without removing sort
   if ((req.isCrossGroup || req.isParentChange) && opts.sortBy !== 'custom') {
-    reportFailure(
-      ctx,
-      applyTaskDropMutations(ctx, req, opts.groupBy, {
-        expandedSubtasks: opts.expandedSubtasks,
-        rootParentTaskName: opts.rootParentTaskName,
-      })
-    )
-    return
+    const work = dropMutations()
+    reportFailure(ctx, work)
+    return work.catch(() => undefined)
   }
 
   // Reorder attempt while non-custom sorted: prompt to remove sorting and select dragged task(s)
@@ -268,82 +233,90 @@ export function handleTaskListReorder(opts: {
     openRemoveSortConfirmModal(ctx, {
       sortLabel: formatSortChipLabel(opts.sortBy, opts.sortDir),
       onRemove: () => {
-        const materialized = materializeManualOrder(
-          visibleTicketIds,
-          opts.manualOrder,
-          validTicketIds
-        )
         for (const name of req.draggedTaskNames) {
           opts.selectedTasks.add(name.toLowerCase())
         }
         if (req.draggedTaskNames.length > 0) {
           opts.selectionAnchor.current = req.draggedTaskNames[0].toLowerCase()
         }
-        opts.onApplyCustomSort(materialized)
+        opts.onApplyCustomSort()
       },
     })
-    return
+    return Promise.resolve()
   }
 
-  // Custom sort mode: apply reorder immediately (and cross-group / parent change if needed)
-  const movedTicketIds: string[] = []
-  const movedLowerSet = new Set<string>()
-  for (const name of req.draggedTaskNames) {
-    const t = ctx.store.getTask(name)
-    if (t) {
-      movedTicketIds.push(t.ticketId)
-      movedLowerSet.add(t.lowerName)
+  // Custom sort mode: siblings at the drop point, as renderGroupedList shows them
+  // (filtered-out ancestors stay as context rows).
+  const filteredTree = buildFilteredTaskTree(opts.visibleTasks, ctx.store.tasksByLower, {
+    includeContext: opts.showSubtasks,
+    rootParentLowerName: opts.rootParentTaskName?.toLowerCase() ?? null,
+    primaryLowerNames: opts.primaryLowerNames,
+  })
+  const childrenByParent = filteredTree.subtaskIndex.childrenByParent
+  const groups = groupFilteredTaskTree(filteredTree, {
+    groupBy: opts.groupBy,
+    projects: opts.projects,
+    settings: ctx.store.settings,
+    search: opts.search,
+    includeEmptyGroups: false,
+    hideUnassignedIfEmpty: opts.hideUnassignedIfEmpty,
+  })
+  const groupRoots =
+    groups.find((g) => g.key === req.targetGroup.key)?.tasks ?? req.targetGroup.tasks
+
+  const displayIndex = new Map(opts.visibleTasks.map((t, i) => [t.lowerName, i] as const))
+  const moved = req.draggedTaskNames
+    .map((name) => ctx.store.getTask(name))
+    .filter((t): t is TaskRecord => Boolean(t))
+    .sort(
+      (a, b) =>
+        (displayIndex.get(a.lowerName) ?? Number.MAX_SAFE_INTEGER) -
+        (displayIndex.get(b.lowerName) ?? Number.MAX_SAFE_INTEGER)
+    )
+
+  const rootLower = (opts.rootParentTaskName ?? '').toLowerCase()
+  let siblings: readonly TaskRecord[] = groupRoots
+  let targetTicketId: string | null = null
+  let position: 'before' | 'after' = 'after'
+  const targetTask = req.targetTaskName ? ctx.store.getTask(req.targetTaskName) : undefined
+  if (req.position === 'inside' && targetTask) {
+    // Dropped onto a task: becomes its last child.
+    siblings = childrenByParent.get(targetTask.lowerName) ?? []
+  } else {
+    const parentLower = req.targetParentName?.toLowerCase() ?? null
+    if (parentLower && parentLower !== rootLower && childrenByParent.has(parentLower)) {
+      siblings = childrenByParent.get(parentLower) ?? []
     }
+    targetTicketId = targetTask?.ticketId ?? null
+    position = req.position === 'before' ? 'before' : 'after'
   }
 
-  let reorderTargetId: string | null = req.targetTaskName
-    ? ctx.store.getTask(req.targetTaskName)?.ticketId ?? null
-    : null
-  let reorderPosition: 'before' | 'after' = req.position === 'inside' ? 'after' : req.position
-
-  if (req.position === 'inside' && req.targetTaskName) {
-    const targetTask = ctx.store.getTask(req.targetTaskName)
-    if (targetTask) {
-      const directChildren = (subtaskIndex.childrenByParent.get(targetTask.lowerName) ?? []).filter(
-        (c) => !movedLowerSet.has(c.lowerName)
-      )
-      reorderTargetId =
-        directChildren.length > 0
-          ? directChildren[directChildren.length - 1].ticketId
-          : targetTask.ticketId
-      reorderPosition = 'after'
-    }
-  }
-
-  const targetGroupVisibleIds: string[] = []
-  collectTreeIds(req.targetGroup.tasks, targetGroupVisibleIds)
-
-  const nextOrder = reorderManualOrder({
-    visibleTicketIds,
-    existingOrder: opts.manualOrder,
-    movedTicketIds,
-    targetTicketId: reorderTargetId,
-    position: reorderPosition,
-    targetGroupVisibleIds,
-    validTicketIds,
+  const updates = planCustomOrderMove({
+    siblings,
+    moved,
+    targetTicketId,
+    position,
+    sortDir: opts.sortDir,
+    allTasks: ctx.store.getAllTasks(),
   })
 
   if (
     req.targetParentName &&
     opts.expandedSubtasks &&
-    req.targetParentName.toLowerCase() !== (opts.rootParentTaskName ?? '').toLowerCase()
+    req.targetParentName.toLowerCase() !== rootLower
   ) {
     opts.expandedSubtasks.add(req.targetParentName.toLowerCase())
   }
 
-  opts.onUpdateManualOrder(nextOrder)
-  if (req.isCrossGroup || req.isParentChange) {
-    reportFailure(
-      ctx,
-      applyTaskDropMutations(ctx, req, opts.groupBy, {
-        expandedSubtasks: opts.expandedSubtasks,
-        rootParentTaskName: opts.rootParentTaskName,
-      })
-    )
-  }
+  // Sequential, never concurrent: both patch the moved task's Block 1, and two concurrent
+  // read-patch-write cycles would drop one property. The property / parent change starts
+  // synchronously; a plain reorder re-renders as soon as `updateTaskOrders` puts the new
+  // ranks in memory, before its page writes, so the drop lands without waiting on Logseq.
+  // Not one store batch, which would hold that re-render until every write finished.
+  const work = (async () => {
+    if (req.isCrossGroup || req.isParentChange) await dropMutations()
+    await ctx.mutations.updateTaskOrders(updates)
+  })()
+  reportFailure(ctx, work)
+  return work.catch(() => undefined)
 }

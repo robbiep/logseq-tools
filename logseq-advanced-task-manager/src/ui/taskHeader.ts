@@ -3,7 +3,6 @@ import {
   formatShortTimestampDisplay,
   isDateOverdue,
 } from '../model/dates'
-import { DEFAULT_VIEW_SORT, sanitizeViewSortsMap, taskViewSortKey } from '../model/graphState'
 import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
 import { formatRenameNotification, sanitizeTitleForPageName, toWikiLink } from '../model/naming'
 import { sortTasks } from '../model/query'
@@ -17,7 +16,11 @@ import {
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
-import { clearGroupedListResources, renderGroupedList } from './groupedList'
+import {
+  clearGroupedListResources,
+  flushPendingKeyboardGrabFocus,
+  renderGroupedList,
+} from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -28,7 +31,7 @@ import {
 } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
-import { handleTaskListReorder, persistGraphStatePatch } from './sortUi'
+import { handleTaskListReorder } from './sortUi'
 import { openStatusPopover } from './statusPopover'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 
@@ -514,22 +517,6 @@ export function renderTaskHeader(
     const listWrap = doc.createElement('div')
     listShell.appendChild(listWrap)
 
-    const sortKey = taskViewSortKey(task.ticketId)
-    let manualOrder = [...(settings.viewSorts?.[sortKey] ?? DEFAULT_VIEW_SORT).manualOrder]
-
-    const persistTaskSubtaskOrder = (nextOrder: string[]) => {
-      manualOrder = [...nextOrder]
-      const nextMap = sanitizeViewSortsMap({
-        ...(ctx.store.settings.viewSorts ?? {}),
-        [sortKey]: {
-          sortBy: 'custom',
-          sortDir: 'asc',
-          manualOrder: nextOrder,
-        },
-      })
-      persistGraphStatePatch(ctx, { viewSorts: nextMap })
-    }
-
     const renderSubtasksList = () => {
       const latestTasks = store.getAllTasks()
       const latestSettings = store.settings
@@ -537,7 +524,6 @@ export function renderTaskHeader(
       const sortedDescendants = sortTasks(descendants, latestSettings, {
         sortBy: 'custom',
         sortDir: 'asc',
-        manualOrder,
         dateFormat: store.dateFormat,
       })
       const projects = store.getAllProjects()
@@ -562,12 +548,11 @@ export function renderTaskHeader(
         dismissSelectionOnOutsideClick: true,
         selectRowsOnClickWhenSelecting: true,
         onReorderTasks: (req) => {
-          handleTaskListReorder({
+          void handleTaskListReorder({
             ctx,
             groupBy: 'none',
             sortBy: 'custom',
             sortDir: 'asc',
-            manualOrder,
             visibleTasks: sortedDescendants,
             projects,
             showSubtasks: true,
@@ -577,14 +562,8 @@ export function renderTaskHeader(
             req,
             selectedTasks: uiState.selectedTasks!,
             selectionAnchor: uiState.selectionAnchor!,
-            onApplyCustomSort: (materialized) => {
-              persistTaskSubtaskOrder(materialized)
-              if (listWrap.isConnected) renderSubtasksList()
-            },
-            onUpdateManualOrder: (nextOrder) => {
-              persistTaskSubtaskOrder(nextOrder)
-              if (listWrap.isConnected) renderSubtasksList()
-            },
+            // Subtasks are always custom-sorted (global per-task `latm-order` rank): never prompts to remove a sort.
+            onApplyCustomSort: () => {},
           })
         },
       })
@@ -596,4 +575,5 @@ export function renderTaskHeader(
 
   card.appendChild(subCard)
   container.appendChild(card)
+  flushPendingKeyboardGrabFocus(container)
 }

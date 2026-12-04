@@ -32,6 +32,8 @@ describe('openCreateTaskModal interactive property pickers', () => {
     createTaskSpy = vi.fn(async (input) => ({
       task: {
         entityType: 'task',
+        order: null,
+        orderBlockUuid: null,
         originalName: `Tasks/(T-1) ${input.title}`,
         lowerName: `tasks/(t-1) ${input.title}`.toLowerCase(),
         ticketId: 'T-1',

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { serializeOrderComment } from '../model/orderBlock'
 import { GraphChangedError } from '../data/graphChanged'
 import { EntityMutations, type BulkProgressEvent } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
@@ -323,6 +324,64 @@ describe('graph switch during writes', () => {
     expect(fakeA.inspect.contents('Tasks/(T-1) Task 1')[0]).toContain('project::')
     expect(fakeA.inspect.contents('Tasks/(T-2) Task 2')[0]).not.toContain('project::')
     expectGraphUntouched(fakeB, bNamesBefore)
+  })
+
+  it('stops a multi-task order write at the graph switch, leaving graph B untouched', async () => {
+    const bNamesBefore = fakeB.inspect.pageNames()
+    // Pages without an order block get one appended: switch right after the first append.
+    const realAppend = fakeA.Editor.appendBlockInPage.getMockImplementation()!
+    let appends = 0
+    fakeA.Editor.appendBlockInPage.mockImplementation(async (...args) => {
+      const result = await realAppend(...args)
+      if (++appends === 1) switchToGraphB()
+      return result
+    })
+
+    const run = mutations.updateTaskOrders([
+      { ticketId: 'T-3', order: 'a0' },
+      { ticketId: 'T-1', order: 'a1' },
+    ])
+    await expect(run).rejects.toThrow(GraphChangedError)
+    await flush()
+
+    // Graph A: only the first page got its hidden order block; Block 1 is untouched.
+    expect(fakeA.inspect.contents('Tasks/(T-3) Task 3')).toEqual([
+      'status:: Todo',
+      serializeOrderComment('a0'),
+    ])
+    expect(fakeA.inspect.contents('Tasks/(T-1) Task 1')).toEqual(['status:: Todo'])
+    // Graph B: nothing written or created, and no rank from graph A leaks into its store.
+    expectGraphUntouched(fakeB, bNamesBefore)
+    expect(store.getAllTasks()).toEqual([])
+  })
+
+  it('reverts optimistic ranks that were not written when an order write fails', async () => {
+    await fakeA.Editor.deletePage('Tasks/(T-2) Task 2')
+    fakeA.Editor.appendBlockInPage.mockClear()
+    fakeA.Editor.createPage.mockClear()
+    const ranked: Array<string | null | undefined> = []
+    const unsubscribe = store.subscribe(() => ranked.push(store.getTask('Tasks/(T-2) Task 2')?.order))
+
+    await expect(
+      mutations.updateTaskOrders([
+        { ticketId: 'T-1', order: 'a0' },
+        { ticketId: 'T-2', order: 'a1' },
+      ])
+    ).rejects.toThrow('Page "Tasks/(T-2) Task 2" no longer exists.')
+    unsubscribe()
+
+    // Applied optimistically (one notify), then reverted (one notify); T-1's landed rank stays.
+    expect(ranked).toEqual(['a1', null])
+    expect(store.getTask('Tasks/(T-1) Task 1')?.order).toBe('a0')
+    expect(store.getTask('Tasks/(T-1) Task 1')?.orderBlockUuid).toBeTruthy()
+    expect(fakeA.inspect.contents('Tasks/(T-1) Task 1')).toEqual([
+      'status:: Todo',
+      serializeOrderComment('a0'),
+    ])
+    // Addressed by uuid: the deleted page is never recreated by name.
+    expect(fakeA.inspect.page('Tasks/(T-2) Task 2')).toBeNull()
+    expect(fakeA.Editor.appendBlockInPage).toHaveBeenCalledTimes(1)
+    expect(fakeA.Editor.createPage).not.toHaveBeenCalled()
   })
 
   it('refuses to recreate a deleted entity page instead of writing by name', async () => {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { serializeOrderComment } from '../model/orderBlock'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
@@ -29,6 +30,8 @@ function makeTask(
   const originalName = `Tasks/(T-${id}) ${title}`
   return {
     entityType: 'task',
+    order: null,
+    orderBlockUuid: null,
     uuid: `uuid-t-${id}`,
     originalName,
     lowerName: originalName.toLowerCase(),
@@ -318,8 +321,15 @@ describe('Created and Edited timestamps', () => {
               : Array.from(pages.values()).find((p) => p.uuid === pageId)?.name
             if (!targetKey) return
             const list = pageBlocks.get(targetKey) ?? []
-            list.push({ uuid: `blk-${blockSeq++}`, content })
+            const block = { uuid: `blk-${blockSeq++}`, content }
+            list.push(block)
             pageBlocks.set(targetKey, list)
+            return block
+          }),
+          removeBlock: vi.fn(async (uuid: string) => {
+            for (const [key, blocks] of pageBlocks) {
+              pageBlocks.set(key, blocks.filter((b) => b.uuid !== uuid))
+            }
           }),
           renamePage: vi.fn(async (oldName: string, newName: string) => {
             const oldLower = oldName.trim().toLowerCase()
@@ -439,24 +449,40 @@ describe('Created and Edited timestamps', () => {
       expect(store.getTask(task.originalName)?.createdAt).toBe('2026-11-27 09:00')
     })
 
-    it('never modifies editedAt when changing sort order in graph state', async () => {
+    it('never modifies Block 1, edited:: or status-changed:: when reordering', async () => {
       const { task } = await mutations.createTask({ title: 'Sort Immutable' })
+      const block1Before = store.getTask(task.originalName)!.rawBlock1Content
       vi.setSystemTime(new Date(2026, 10, 27, 14, 0))
 
-      store.updateGraphState(
-        {
-          viewSorts: {
-            'preset:active': {
-              sortBy: 'edited',
-              sortDir: 'desc',
-              manualOrder: [task.ticketId],
-            },
-          },
-        },
-        { persist: false }
-      )
+      await mutations.updateTaskOrders([{ ticketId: task.ticketId, order: 'a0V' }])
+      const ranked = store.getTask(task.originalName)!
+      expect(ranked.order).toBe('a0V')
+      expect(ranked.editedAt).toBe('2026-11-27 09:00')
+      expect(ranked.statusChangedAt).toBe('2026-11-27 09:00')
+      expect(ranked.rawBlock1Content).toBe(block1Before)
+      // The rank lives in its own hidden comment block, not in Block 1.
+      const blocks = pageBlocks.get(task.lowerName)!
+      expect(blocks[0].content).toBe(block1Before)
+      const orderBlock = blocks.find((b) => b.content === serializeOrderComment('a0V'))
+      expect(orderBlock).toBeDefined()
+      expect(ranked.orderBlockUuid).toBe(orderBlock!.uuid)
+      // The echoed DB change is our own write: DbChangeProcessor must not stamp edited::.
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(false)
 
-      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:00')
+      // Re-ranking updates the same block in place.
+      await mutations.updateTaskOrders([{ ticketId: task.ticketId, order: 'a1' }])
+      expect(pageBlocks.get(task.lowerName)!.filter((b) => b.content.includes('latm-order'))).toEqual([
+        { uuid: orderBlock!.uuid, content: serializeOrderComment('a1') },
+      ])
+
+      // Clearing the rank removes the block and still leaves the timestamps alone.
+      await mutations.updateTaskOrders([{ ticketId: task.ticketId, order: null }])
+      const cleared = store.getTask(task.originalName)!
+      expect(cleared.order).toBeNull()
+      expect(cleared.orderBlockUuid).toBeNull()
+      expect(pageBlocks.get(task.lowerName)!.some((b) => b.content.includes('latm-order'))).toBe(false)
+      expect(cleared.rawBlock1Content).toBe(block1Before)
+      expect(cleared.editedAt).toBe('2026-11-27 09:00')
     })
     it('stamps status-changed on create and only on real status changes', async () => {
       const { task } = await mutations.createTask({ title: 'Status Task' })
@@ -616,7 +642,6 @@ describe('Created and Edited timestamps', () => {
             [`project:${project.ticketId}`]: {
               sortBy: 'edited',
               sortDir: 'desc',
-              manualOrder: [],
             },
           },
         },
@@ -646,7 +671,6 @@ describe('Created and Edited timestamps', () => {
         groupBy: 'none',
         sortBy: 'edited',
         sortDir: 'desc',
-        manualOrder: [],
         showCompleted: true,
         collapsedGroups: new Set(),
         expandedSubtasks: new Set(),

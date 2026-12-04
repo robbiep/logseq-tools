@@ -35,6 +35,8 @@ function makeTask(
   const originalName = title ? `Tasks/(T-${numericId}) ${title}` : `Tasks/(T-${numericId})`
   return {
     entityType: 'task',
+    order: null,
+    orderBlockUuid: null,
     originalName,
     lowerName: originalName.toLowerCase(),
     ticketId: `T-${numericId}`,

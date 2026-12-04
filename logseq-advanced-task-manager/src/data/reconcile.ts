@@ -6,10 +6,8 @@ import {
   sanitizeTitleForPageName,
 } from '../model/naming'
 import { isPropertiesBlock } from '../model/properties'
-import {
-  extractPageStatusHistoryFromBlocks,
-  isStatusHistoryBlockContent,
-} from '../model/statusHistory'
+import { isPluginMetadataBlockContent } from '../model/orderBlock'
+import { extractPageStatusHistoryFromBlocks } from '../model/statusHistory'
 import { classifyEditedLinkCollision } from '../model/reconcile'
 import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
 import { reportFailure } from '../reportFailure'
@@ -184,10 +182,11 @@ export class TicketReconciler {
         // whose whole subtree is blank (Logseq's placeholder bullets), so no stray empty
         // bullets land on canonical. Everything else moves with its subtree and UUIDs intact.
         // The duplicate's own status-history block is plugin metadata, not a note: it is merged
-        // into canonical's single history block below instead of being moved as a block.
+        // into canonical's single history block below instead of being moved as a block. Its
+        // `latm-order` block stays behind too (canonical keeps its own custom-sort rank).
         const contentBlockUuids = dupBlocks
           .filter((b, idx) => !(idx === 0 && isPropertiesBlock(b.content)))
-          .filter((b) => !isStatusHistoryBlockContent(b.content))
+          .filter((b) => !isPluginMetadataBlockContent(b.content))
           .filter((b) => !isBlankSubtree(b))
           .map((b) => b.uuid)
         const dupHistory = extractPageStatusHistoryFromBlocks(dupBlocks)

@@ -110,7 +110,6 @@ describe('Autocomplete controller teardown on unmount', () => {
       groupBy: 'status',
       sortBy: 'custom',
       sortDir: 'asc',
-      manualOrder: [],
       showCompleted: false,
       collapsedGroups: new Set(),
       expandedSubtasks: new Set(),

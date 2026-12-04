@@ -6,6 +6,7 @@ import {
   parseTimestamp,
   startOfLocalDay,
 } from './dates'
+import { compareOrderKeys, generateNKeysBetween } from './fractionalIndex'
 import { type FilteredTaskTree, withAnchorGroupingFields } from './hierarchy'
 import {
   ALL_STATUS_GROUP_TAB,
@@ -30,7 +31,6 @@ import {
   normalizeProjectSortBy,
   normalizeSortDirection,
   normalizeTaskSortBy,
-  sanitizeManualOrder,
   UNASSIGNED_PROJECT_FILTER,
 } from './views'
 import {
@@ -208,7 +208,6 @@ export function filterTasks(
   settings: PluginSettings,
   projectsByLower?: ReadonlyMap<string, ProjectRecord>,
   today: Date = new Date(),
-  manualOrder?: readonly string[],
   dateFormat?: string
 ): TaskRecord[] {
   const out: TaskRecord[] = []
@@ -220,7 +219,6 @@ export function filterTasks(
   return sortTasks(out, settings, {
     sortBy: filters.sortBy,
     sortDir: filters.sortDir,
-    manualOrder,
     today,
     dateFormat,
   })
@@ -251,7 +249,6 @@ export function filterProjects(
 export interface SortTasksOptions {
   sortBy?: TaskSortBy
   sortDir?: SortDirection
-  manualOrder?: readonly string[]
   today?: Date
   /** Graph `preferredDateFormat`, needed to read stored numeric dates correctly. */
   dateFormat?: string
@@ -396,37 +393,21 @@ export function sortTasks(
 
   switch (sortBy) {
     case 'custom': {
-      // Manual rank first (ignores `dir`), then the default fallback:
-      // open before closed, priority, due date (nulls last), numericId.
-      const manualRank = new Map<string, number>()
-      if (opts.manualOrder && opts.manualOrder.length > 0) {
-        opts.manualOrder.forEach((id, idx) => {
-          const key = id.trim().toUpperCase()
-          if (key && !manualRank.has(key)) {
-            manualRank.set(key, idx)
-          }
-        })
-      }
+      // Purely manual: the global rank from each task's `latm-order` block (code-point order,
+      // flipped by `dir`; unranked after ranked in both directions). Unranked tasks and equal
+      // ranks fall back to ticket number (creation order) only, never status / priority / due,
+      // so manual mode never looks sorted by a field the user didn't pick.
       return sortByPrecomputedKey(
         tasks,
-        (t) => ({
-          rank: manualRank.get(t.ticketId.toUpperCase()),
-          done: isStatusClosed('task', resolveStatusDefinition('task', t.status, settings), settings),
-          prio: PRIORITY_RANK[t.priority ?? 'None'],
-          dueMs: parsedDayMs(t.due, today, dateFormat),
-        }),
+        (t) => t.order,
         (a, ak, b, bk) => {
-          if (ak.rank !== undefined && bk.rank !== undefined) {
-            if (ak.rank !== bk.rank) return ak.rank - bk.rank
-          } else if (ak.rank !== undefined) {
+          if (ak !== null && bk !== null) {
+            if (ak !== bk) return dir * compareOrderKeys(ak, bk)
+          } else if (ak !== null) {
             return -1
-          } else if (bk.rank !== undefined) {
+          } else if (bk !== null) {
             return 1
           }
-          if (ak.done !== bk.done) return ak.done ? 1 : -1
-          if (ak.prio !== bk.prio) return ak.prio - bk.prio
-          const dueCmp = compareMsWithNullsLast(ak.dueMs, bk.dueMs, 1)
-          if (dueCmp !== 0) return dueCmp
           return a.numericId - b.numericId
         }
       )
@@ -461,105 +442,112 @@ export function sortTasks(
   }
 }
 
-export function materializeManualOrder(
-  visibleTicketIds: readonly string[],
-  existingOrder: readonly string[],
-  validTicketIds?: ReadonlySet<string>
-): string[] {
-  const cleanVisible = sanitizeManualOrder(visibleTicketIds)
-  const cleanExisting = sanitizeManualOrder(existingOrder)
-  const out: string[] = []
-  const seen = new Set<string>()
-
-  const pushIfValid = (id: string) => {
-    if (seen.has(id)) return
-    if (validTicketIds && !validTicketIds.has(id)) return
-    seen.add(id)
-    out.push(id)
-  }
-
-  for (const id of cleanVisible) pushIfValid(id)
-  for (const id of cleanExisting) pushIfValid(id)
-  return out
+/** A task's identity and current global rank, as `planCustomOrderMove` sees it. */
+export interface OrderedTaskRef {
+  ticketId: string
+  order: string | null
 }
 
-export interface ReorderManualOrderOptions {
-  visibleTicketIds: readonly string[]
-  existingOrder: readonly string[]
-  movedTicketIds: readonly string[]
+export interface CustomOrderMoveOptions {
+  /**
+   * The drop target's visible siblings (same parent, same group) in display order; may
+   * include the moved tasks (they are skipped).
+   */
+  siblings: readonly OrderedTaskRef[]
+  /** Moved tasks, in the display order they should land in. */
+  moved: readonly OrderedTaskRef[]
+  /** Sibling to drop next to; `null` (or not found) drops at the end of `siblings`. */
   targetTicketId: string | null
   position: 'before' | 'after'
-  targetGroupVisibleIds?: readonly string[]
-  validTicketIds?: ReadonlySet<string>
+  sortDir: SortDirection
+  /**
+   * Every task in the graph (visible or not). Used to keep new keys clear of hidden
+   * tasks' keys and to place newly seeded tasks after every ranked task. `O(N)` scan.
+   */
+  allTasks: Iterable<OrderedTaskRef>
 }
 
-export function reorderManualOrder(opts: ReorderManualOrderOptions): string[] {
-  const cleanVisible = sanitizeManualOrder(opts.visibleTicketIds)
-  const cleanExisting = sanitizeManualOrder(opts.existingOrder)
-  const movedInputSet = new Set(sanitizeManualOrder(opts.movedTicketIds))
-  if (movedInputSet.size === 0) {
-    return materializeManualOrder(cleanVisible, cleanExisting, opts.validTicketIds)
+/**
+ * Plans a custom-order drop as the minimal set of rank writes (lazy rank assignment):
+ * - Ranked neighbors: one key between them for the moved task(s); nothing else changes.
+ * - Dropped among unranked tasks: unranked tasks sort after every ranked one by the
+ *   deterministic fallback, so the unranked siblings visually *before* the drop point are
+ *   seeded (in display order, after every ranked key in the graph) together with the moved
+ *   tasks; unranked tasks after the drop point stay unranked. This is the smallest set
+ *   that keeps every other visible row where it was; a drop near the top of an unranked
+ *   list writes only the moved task.
+ * - Colliding neighbors (equal keys, e.g. the same slot ranked on two machines): the run of
+ *   following siblings that do not sort strictly after the previous key is re-keyed too.
+ * - Hidden tasks (filtered out of this view) never get new keys, and new keys are placed
+ *   before the nearest hidden key, so no new key ever equals an existing one.
+ * `sortDir === 'desc'` displays keys descending, so its bounds and key order are mirrored.
+ * Returns only tasks whose key changes, in display order.
+ */
+export function planCustomOrderMove(opts: CustomOrderMoveOptions): OrderedTaskRef[] {
+  const dir = opts.sortDir === 'desc' ? -1 : 1
+  // Display-order comparison of two keys: > 0 when `a` is shown after `b`.
+  const cmpVis = (a: string, b: string) => dir * compareOrderKeys(a, b)
+  const movedIds = new Set(opts.moved.map((t) => t.ticketId.toUpperCase()))
+  if (movedIds.size === 0) return []
+  const rest = opts.siblings.filter((t) => !movedIds.has(t.ticketId.toUpperCase()))
+
+  let idx = rest.length
+  if (opts.targetTicketId) {
+    const targetUpper = opts.targetTicketId.toUpperCase()
+    const found = rest.findIndex((t) => t.ticketId.toUpperCase() === targetUpper)
+    if (found !== -1) idx = opts.position === 'before' ? found : found + 1
   }
 
-  // Order moved IDs according to their current visible order, falling back to input order
-  const movedOrdered: string[] = []
-  const movedSeen = new Set<string>()
-  for (const id of cleanVisible) {
-    if (movedInputSet.has(id) && !movedSeen.has(id)) {
-      movedSeen.add(id)
-      movedOrdered.push(id)
+  const prev = idx > 0 ? rest[idx - 1] : null
+  const next = idx < rest.length ? rest[idx] : null
+  const allTasks = Array.from(opts.allTasks)
+  let seq: OrderedTaskRef[]
+  // Display-order bounds (`null` = open-ended): keys must sort after `before` and before `after`.
+  let before: string | null
+  let after: string | null
+
+  if (prev && prev.order === null) {
+    const seeds = rest.slice(0, idx).filter((t) => t.order === null)
+    seq = [...seeds, ...opts.moved]
+    const seqIds = new Set(seq.map((t) => t.ticketId.toUpperCase()))
+    // After the last-displayed ranked key in the whole graph.
+    before = null
+    for (const t of allTasks) {
+      if (t.order === null || seqIds.has(t.ticketId.toUpperCase())) continue
+      if (before === null || cmpVis(t.order, before) > 0) before = t.order
     }
-  }
-  for (const id of sanitizeManualOrder(opts.movedTicketIds)) {
-    if (!movedSeen.has(id)) {
-      movedSeen.add(id)
-      movedOrdered.push(id)
-    }
-  }
-
-  // Build baseline preserving interleaved hidden items from existingOrder when available
-  const base: string[] = []
-  const baseSeen = new Set<string>()
-  const pushBase = (id: string) => {
-    if (baseSeen.has(id)) return
-    if (opts.validTicketIds && !opts.validTicketIds.has(id)) return
-    baseSeen.add(id)
-    base.push(id)
-  }
-  for (const id of cleanExisting) pushBase(id)
-  for (const id of cleanVisible) pushBase(id)
-
-  const remaining = base.filter((id) => !movedSeen.has(id))
-  const targetId = opts.targetTicketId ? opts.targetTicketId.trim().toUpperCase() : null
-
-  let insertIndex = -1
-  if (targetId && !movedSeen.has(targetId)) {
-    const idx = remaining.indexOf(targetId)
-    if (idx !== -1) {
-      insertIndex = opts.position === 'before' ? idx : idx + 1
-    }
-  }
-
-  if (insertIndex === -1 && opts.targetGroupVisibleIds && opts.targetGroupVisibleIds.length > 0) {
-    const cleanGroupIds = sanitizeManualOrder(opts.targetGroupVisibleIds).filter(
-      (id) => !movedSeen.has(id)
-    )
-    if (cleanGroupIds.length > 0) {
-      const lastGroupId = cleanGroupIds[cleanGroupIds.length - 1]
-      const idx = remaining.indexOf(lastGroupId)
-      if (idx !== -1) {
-        insertIndex = idx + 1
+    after = null
+  } else {
+    seq = [...opts.moved]
+    before = prev?.order ?? null
+    after = next?.order ?? null
+    if (before !== null && after !== null && cmpVis(after, before) <= 0) {
+      let j = idx
+      while (j < rest.length && rest[j].order !== null && cmpVis(rest[j].order!, before) <= 0) {
+        seq.push(rest[j])
+        j++
       }
+      after = j < rest.length ? rest[j].order : null
     }
   }
 
-  if (insertIndex === -1) {
-    return [...remaining, ...movedOrdered]
+  // Tighten `after` to the nearest existing key (visible or hidden) past `before`.
+  const seqIds = new Set(seq.map((t) => t.ticketId.toUpperCase()))
+  for (const t of allTasks) {
+    if (t.order === null || seqIds.has(t.ticketId.toUpperCase())) continue
+    if (before !== null && cmpVis(t.order, before) <= 0) continue
+    if (after === null || cmpVis(t.order, after) < 0) after = t.order
   }
 
-  const next = [...remaining]
-  next.splice(insertIndex, 0, ...movedOrdered)
-  return next
+  const keys =
+    dir === 1
+      ? generateNKeysBetween(before, after, seq.length)
+      : generateNKeysBetween(after, before, seq.length).reverse()
+  const out: OrderedTaskRef[] = []
+  seq.forEach((t, i) => {
+    if (t.order !== keys[i]) out.push({ ticketId: t.ticketId, order: keys[i] })
+  })
+  return out
 }
 
 export interface GroupTasksOptions {
@@ -801,7 +789,6 @@ export function filterTasksByStatusGroupTab(
   settings: PluginSettings,
   projectsByLower?: ReadonlyMap<string, ProjectRecord>,
   today: Date = new Date(),
-  manualOrder?: readonly string[],
   dateFormat?: string
 ): TaskRecord[] {
   const tabPool: TaskRecord[] = []
@@ -816,7 +803,6 @@ export function filterTasksByStatusGroupTab(
     settings,
     projectsByLower,
     today,
-    manualOrder,
     dateFormat
   )
 }
@@ -851,7 +837,6 @@ export function countTasksForStatusGroupTab(
 export interface HierarchicalTabFilterOptions {
   projectsByLower?: ReadonlyMap<string, ProjectRecord>
   today?: Date
-  manualOrder?: readonly string[]
   dateFormat?: string
   /** Nested subtask display; when false the result is the flat tab match list. */
   showSubtasks: boolean
@@ -890,7 +875,6 @@ export function filterTasksForHierarchicalTab(
     settings,
     opts.projectsByLower,
     opts.today ?? new Date(),
-    opts.manualOrder,
     opts.dateFormat
   )
   const passingSet = new Set(passing.map((t) => t.lowerName))

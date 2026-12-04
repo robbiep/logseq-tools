@@ -1420,6 +1420,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
 
 describe('PageViewsManager (per-page status history block hiding & lazy load)', () => {
   const HISTORY_UUID = '6750a1b2-0000-4000-8000-000000000042'
+  const ORDER_UUID = '6750a1b2-0000-4000-8000-000000000043'
   let currentPage: { originalName?: string; name?: string } | null
   let ctx: UiContext
   let manager: PageViewsManager
@@ -1437,6 +1438,9 @@ describe('PageViewsManager (per-page status history block hiding & lazy load)', 
     </div>
     <div class="embed-page"><div class="ls-block" blockid="${HISTORY_UUID}" id="${prefix}-embed-history"></div></div>
     <div class="ls-block" blockid="${HISTORY_UUID}" id="${prefix}-history">
+      <div class="block-content"></div>
+    </div>
+    <div class="ls-block" blockid="${ORDER_UUID}" id="${prefix}-order">
       <div class="block-content"></div>
     </div>`
 
@@ -1492,8 +1496,31 @@ describe('PageViewsManager (per-page status history block hiding & lazy load)', 
   const isHidden = (id: string) => byId(id).classList.contains('latm-hidden-status-history-block')
   const section = () => document.querySelector('[data-latm-mount="status-history"]') as HTMLElement
 
-  it('includes the status history hiding rule in STYLES', () => {
-    expect(STYLES).toMatch(/\.latm-hidden-status-history-block\s*\{\s*display:\s*none !important;/)
+  it('includes the status history and order block hiding rules in STYLES', () => {
+    expect(STYLES).toMatch(
+      /\.latm-hidden-status-history-block,\s*\.latm-hidden-order-block\s*\{\s*display:\s*none !important;/
+    )
+  })
+
+  it('hides the task\'s latm-order block by its known UUID in main view and Right Sidebar', async () => {
+    const isOrderHidden = (id: string) => byId(id).classList.contains('latm-hidden-order-block')
+    await manager.sync()
+    // Unknown order block uuid: nothing is hidden.
+    expect(isOrderHidden('main-order')).toBe(false)
+
+    store.upsertLocalEntity({ ...task, order: 'a0', orderBlockUuid: ORDER_UUID })
+    await manager.sync()
+    manager.syncRightSidebarPages()
+    for (const prefix of ['main', 'side']) {
+      expect(isOrderHidden(`${prefix}-order`)).toBe(true)
+      expect(isOrderHidden(`${prefix}-history`)).toBe(false)
+      expect(isOrderHidden(`${prefix}-note`)).toBe(false)
+    }
+
+    // Rank cleared (block removed): the class goes away again.
+    store.upsertLocalEntity({ ...task, order: null, orderBlockUuid: null })
+    await manager.sync()
+    expect(isOrderHidden('main-order')).toBe(false)
   })
 
   it('lazily loads on first open, shows a loading state, then hides the history block by UUID', async () => {

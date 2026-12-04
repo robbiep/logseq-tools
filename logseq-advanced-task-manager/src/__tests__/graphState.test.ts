@@ -70,7 +70,6 @@ describe('graphState model & hydration', () => {
           sortBy: 'priority',
           sortDir: 'desc',
         },
-        manualOrder: ['T-2', 'T-1'],
       },
     ]
     state.projectSavedViews = [
@@ -89,19 +88,16 @@ describe('graphState model & hydration', () => {
     ]
     state.viewSorts = {
       [presetViewSortKey('active')]: {
-        sortBy: 'custom',
+        sortBy: 'name',
         sortDir: 'asc',
-        manualOrder: ['T-3', 'T-1', '[[T-2]]'],
       },
       [projectViewSortKey('p-5')]: {
         sortBy: 'due',
         sortDir: 'desc',
-        manualOrder: [],
       },
       [taskViewSortKey('t-9')]: {
         sortBy: 'custom',
-        sortDir: 'asc',
-        manualOrder: ['T-12', 'T-11'],
+        sortDir: 'desc',
       },
     }
 
@@ -132,10 +128,8 @@ describe('graphState model & hydration', () => {
       'Active --> Roadmap'
     )
     expect(
-      (extracted.parsed?.viewSorts as Record<string, { manualOrder: string[] }>)[
-        taskViewSortKey('t-9')
-      ]?.manualOrder
-    ).toEqual(['T-12', 'T-11'])
+      (extracted.parsed?.viewSorts as Record<string, { sortDir: string }>)[taskViewSortKey('t-9')]
+    ).toEqual({ sortBy: 'custom', sortDir: 'desc' })
 
     const updated = replaceGraphStateInBlockContent(
       `Header line\n${comment}\nTrailing note`,
@@ -329,7 +323,7 @@ describe('graphState model & hydration', () => {
     stateTwo.savedViews = [viewSdf, viewCow]
     stateTwo.labelColors = { alpha: '#3b82f6' }
     stateTwo.viewSorts = {
-      [presetViewSortKey('active')]: { sortBy: 'priority', sortDir: 'desc', manualOrder: [] },
+      [presetViewSortKey('active')]: { sortBy: 'priority', sortDir: 'desc' },
     }
 
     const stateThree = createEmptyGraphState()
@@ -837,7 +831,7 @@ describe('mergeGraphStateForWrite (3-way read-and-merge before writing [[Tasks]]
     return { ...createEmptyGraphState(), ...patch }
   }
 
-  const manualSort = (...ids: string[]) => ({ sortBy: 'custom' as const, sortDir: 'asc' as const, manualOrder: ids })
+  const sortSpec = (sortBy: 'priority' | 'name' | 'due') => ({ sortBy, sortDir: 'asc' as const })
 
   it('returns local as is when disk still equals base (no external change)', () => {
     const base = stateWith({ savedViews: [view('v-a', 'A')], labelColors: { bug: '#f00' } })
@@ -849,7 +843,7 @@ describe('mergeGraphStateForWrite (3-way read-and-merge before writing [[Tasks]]
     const base = stateWith({
       savedViews: [view('v-a', 'A')],
       labelColors: { bug: '#ff0000' },
-      viewSorts: { [presetViewSortKey('active')]: manualSort('T-1', 'T-2') },
+      viewSorts: { [presetViewSortKey('active')]: sortSpec('priority') },
     })
     const disk = stateWith({
       ...base,
@@ -859,13 +853,13 @@ describe('mergeGraphStateForWrite (3-way read-and-merge before writing [[Tasks]]
     const local = stateWith({
       ...base,
       labelColors: { bug: '#ff0000', ui: '#0000ff' },
-      viewSorts: { [presetViewSortKey('active')]: manualSort('T-2', 'T-1') },
+      viewSorts: { [presetViewSortKey('active')]: sortSpec('name') },
     })
 
     const merged = mergeGraphStateForWrite(base, disk, local)
     expect(merged.savedViews.map((v) => v.id)).toEqual(['v-a', 'v-b'])
     expect(merged.labelColors).toEqual({ bug: '#ff0000', ops: '#00ff00', ui: '#0000ff' })
-    expect(merged.viewSorts[presetViewSortKey('active')].manualOrder).toEqual(['T-2', 'T-1'])
+    expect(merged.viewSorts[presetViewSortKey('active')].sortBy).toBe('name')
   })
 
   it('respects intentional local deletions (no resurrection)', () => {
@@ -873,7 +867,7 @@ describe('mergeGraphStateForWrite (3-way read-and-merge before writing [[Tasks]]
       savedViews: [view('v-a', 'A')],
       projectSavedViews: [projectView('pv-a', 'PA')],
       labelColors: { bug: '#ff0000' },
-      viewSorts: { [projectViewSortKey('P-1')]: manualSort('T-1') },
+      viewSorts: { [projectViewSortKey('P-1')]: sortSpec('due') },
     })
     // Disk also changed something unrelated, so the full 3-way path runs.
     const disk = stateWith({ ...base, labelColors: { bug: '#ff0000', ops: '#00ff00' } })
@@ -1091,7 +1085,7 @@ describe('GraphStatePersistence read-before-write (end to end)', () => {
         serializeGraphStateComment({ ...initial, savedViews: [viewOf('Synced', 'v-remote')] })
       )
       const key = taskViewSortKey('T-5')
-      store.updateGraphState({ viewSorts: { [key]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-1'] } } })
+      store.updateGraphState({ viewSorts: { [key]: { sortBy: 'priority', sortDir: 'asc' } } })
       store.updateGraphState({ viewSorts: {} })
       await flushWrites()
 
@@ -1362,19 +1356,18 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
       { preset: 'active', filter: filterState, showSubtasks: true, viewMode: 'list' },
       []
     )
-    view.manualOrder = ['T-4', 'T-5', 'T-6']
     state.savedViews = [view]
     state.viewSorts = {
-      [presetViewSortKey('active')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-5', 'T-1'] },
-      [taskViewSortKey('T-5')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-9'] },
-      [taskViewSortKey('T-9')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-5', 'T-10'] },
-      [projectViewSortKey('P-2')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-1'] },
-      [projectViewSortKey('P-3')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-2'] },
+      [presetViewSortKey('active')]: { sortBy: 'priority', sortDir: 'asc' },
+      [taskViewSortKey('T-5')]: { sortBy: 'name', sortDir: 'asc' },
+      [taskViewSortKey('T-9')]: { sortBy: 'due', sortDir: 'desc' },
+      [projectViewSortKey('P-2')]: { sortBy: 'name', sortDir: 'desc' },
+      [projectViewSortKey('P-3')]: { sortBy: 'id', sortDir: 'asc' },
     }
     return state
   }
 
-  it('prunes a deleted task from viewSorts keys and every manualOrder and floors nextTaskId', () => {
+  it('drops a deleted task\'s own viewSorts key and floors nextTaskId', () => {
     const state = stateWithRefs()
     const { changed, patch } = buildDeleteCleanupGraphStatePatch(state, {
       entityType: 'task',
@@ -1385,13 +1378,11 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
     expect(patch.nextTaskId).toBe(6)
     expect(patch).not.toHaveProperty('nextProjectId')
     expect(patch.viewSorts).not.toHaveProperty(taskViewSortKey('T-5'))
-    expect(patch.viewSorts?.[presetViewSortKey('active')].manualOrder).toEqual(['T-1'])
-    expect(patch.viewSorts?.[taskViewSortKey('T-9')].manualOrder).toEqual(['T-10'])
-    expect(patch.viewSorts?.[projectViewSortKey('P-2')]).toEqual(state.viewSorts[projectViewSortKey('P-2')])
-    expect(patch.savedViews?.[0].manualOrder).toEqual(['T-4', 'T-6'])
-    expect(patch.savedViews?.[0].filter.projects).toEqual(['P-2', 'P-3'])
+    expect(patch.viewSorts?.[presetViewSortKey('active')]).toEqual(state.viewSorts[presetViewSortKey('active')])
+    expect(patch.viewSorts?.[taskViewSortKey('T-9')]).toEqual(state.viewSorts[taskViewSortKey('T-9')])
+    expect(patch).not.toHaveProperty('savedViews')
     // Input untouched.
-    expect(state.savedViews[0].manualOrder).toEqual(['T-4', 'T-5', 'T-6'])
+    expect(state.viewSorts).toHaveProperty(taskViewSortKey('T-5'))
   })
 
   it('prunes a deleted project from its viewSorts key and project filters (by ticket ID)', () => {
@@ -1426,7 +1417,6 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
       Object.keys(state.viewSorts).filter((k) => k !== projectViewSortKey('P-2')).sort()
     )
     expect(patch.savedViews?.[0].filter.projects).toEqual(['P-3'])
-    expect(patch.savedViews?.[0].manualOrder).toEqual(['T-4', 'T-5', 'T-6'])
     expect(patch.hubViewState?.tasks.filter.projects).toEqual(['__unassigned__'])
   })
 

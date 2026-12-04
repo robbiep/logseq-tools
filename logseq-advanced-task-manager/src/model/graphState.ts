@@ -6,7 +6,6 @@ import {
   DEFAULT_VIEW_SORT,
   normalizeSortDirection,
   normalizeTaskSortBy,
-  sanitizeManualOrder,
   sanitizeViewSortConfig,
   sanitizeViewSortsMap,
 } from './views'
@@ -27,7 +26,6 @@ export {
   DEFAULT_VIEW_SORT,
   normalizeSortDirection,
   normalizeTaskSortBy,
-  sanitizeManualOrder,
   sanitizeViewSortConfig,
   sanitizeViewSortsMap,
 }
@@ -80,7 +78,6 @@ export function extractGraphStateFromSettings(settings: PluginSettings): GraphSt
         projects: [...v.filter.projects],
         dueStates: [...v.filter.dueStates],
       },
-      manualOrder: [...v.manualOrder],
     })),
     projectSavedViews: settings.projectSavedViews.map((v) => ({
       ...v,
@@ -565,7 +562,6 @@ export interface DeletedEntityRef {
  * - raises `nextTaskId` / `nextProjectId` to at least `numericId + 1`, so the deleted ID
  *   is never handed out again (also for graphs that predate the counters);
  * - drops `viewSorts['task:T-N']` / `viewSorts['project:P-N']`;
- * - tasks: strips the ticket ID from every `manualOrder` (`viewSorts` and `savedViews`);
  * - projects: strips the ticket ID from every task
  *   `filter.projects` (`savedViews` and, when present, `hubViewState.tasks`).
  */
@@ -585,33 +581,18 @@ export function buildDeleteCleanupGraphStatePatch(
   }
 
   const sortKey = isTask ? taskViewSortKey(ticketUpper) : projectViewSortKey(ticketUpper)
-  const withoutId = (order: readonly string[]) => order.filter((id) => id.trim().toUpperCase() !== ticketUpper)
-  let viewSortsChanged = hasOwn(state.viewSorts, sortKey)
-  const viewSorts: GraphState['viewSorts'] = {}
-  for (const [key, cfg] of Object.entries(state.viewSorts)) {
-    if (key === sortKey) continue
-    if (isTask) {
-      const manualOrder = withoutId(cfg.manualOrder)
-      if (manualOrder.length !== cfg.manualOrder.length) {
-        viewSortsChanged = true
-        viewSorts[key] = { ...cfg, manualOrder }
-        continue
-      }
-    }
-    viewSorts[key] = cfg
+  if (hasOwn(state.viewSorts, sortKey)) {
+    const viewSorts: GraphState['viewSorts'] = { ...state.viewSorts }
+    delete viewSorts[sortKey]
+    patch.viewSorts = viewSorts
   }
-  if (viewSortsChanged) patch.viewSorts = viewSorts
 
   const withoutProject = (projects: string[]) => removeProjectFromFilterList(projects, deleted.ticketId)
 
   let savedViewsChanged = false
   const savedViews = state.savedViews.map((view) => {
-    if (isTask) {
-      const manualOrder = withoutId(view.manualOrder)
-      if (manualOrder.length === view.manualOrder.length) return view
-      savedViewsChanged = true
-      return { ...view, manualOrder }
-    }
+    // Saved views only reference projects (by ticket ID); a deleted task leaves them as is.
+    if (isTask) return view
     const projects = withoutProject(view.filter.projects)
     if (projects.length === view.filter.projects.length) return view
     savedViewsChanged = true

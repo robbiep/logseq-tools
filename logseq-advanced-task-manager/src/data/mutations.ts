@@ -24,6 +24,7 @@ import type {
   ProjectRecord,
   TaskRecord,
 } from '../model/types'
+import { extractOrderFromBlocks, serializeOrderComment } from '../model/orderBlock'
 import type { StatusTransition } from '../model/statusHistory'
 import { getDefaultStatusName, getLabelColor, resolveStatusDefinition } from '../model/workflows'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
@@ -497,7 +498,7 @@ export class EntityMutations {
 
   /**
    * After a delete: locks the deleted ID out of reuse, prunes its ticket ID / page name
-   * from `viewSorts`, `manualOrder`s and project filters (`buildDeleteCleanupGraphStatePatch`),
+   * from `viewSorts` and project filters (`buildDeleteCleanupGraphStatePatch`),
    * and lets `entityDeletedListener` prune live UI state. Runs before `removeLocalEntity`,
    * whose notify re-renders mounted views with the pruned state.
    */
@@ -622,6 +623,9 @@ export class EntityMutations {
       createdAt: nowTs,
       editedAt: nowTs,
       statusChangedAt: nowTs,
+      // New tasks start unranked: they sort after ranked tasks in custom order.
+      order: null,
+      orderBlockUuid: null,
       rawBlock1Content: block1Content,
       hasPropertiesBlock: Boolean(block1Content),
     }
@@ -720,6 +724,122 @@ export class EntityMutations {
     opts: { syncTodos?: boolean; touchEdited?: boolean } = {}
   ): Promise<void> {
     await this.applyTaskFields(taskPageName, patch, opts, this.store.graphEpoch)
+  }
+
+  /**
+   * Writes global custom-sort ranks to each task's hidden `<!-- latm-order: ... -->` block
+   * (`model/orderBlock.ts`; keys from `model/fractionalIndex.ts`). A drag writes only the
+   * moved task(s), plus any unranked neighbors that `planCustomOrderMove` had to seed;
+   * Block 1 and `[[Tasks]]` are never touched.
+   *
+   * Reordering is not an entity edit: `edited::` / `status-changed::` are never stamped,
+   * and each page's own-write suppression keeps `DbChangeProcessor` from stamping them
+   * when the change echoes back. Each page's tree is read first so the existing order block
+   * is updated in place (duplicates from a sync conflict are removed); a page without one
+   * gets it appended at the end, next to the status-history block. A `null` order removes
+   * the block(s). Pages are addressed by cached uuid (`resolveEntityPageUuid`) and the graph
+   * is re-checked around every write.
+   *
+   * Optimistic: the new ranks are applied in memory first, synchronously and with one notify
+   * (one re-render, so a drop shows its result immediately), then the pages are written one by
+   * one without further notifications. If a write fails, the tasks not yet written go back
+   * to their previous rank (one more re-render) and the error is rethrown; after a graph
+   * switch nothing is reverted (the store already belongs to the new graph).
+   */
+  public async updateTaskOrders(
+    updates: ReadonlyArray<{ ticketId: string; order: string | null }>
+  ): Promise<void> {
+    const epoch = this.store.graphEpoch
+    const targets: Array<{ before: TaskRecord; order: string | null }> = []
+    for (const { ticketId, order } of updates) {
+      const existing = this.store
+        .getEntitiesByTicketId(ticketId)
+        .find((e): e is TaskRecord => e.entityType === 'task')
+      if (existing && existing.order !== order) targets.push({ before: existing, order })
+    }
+    if (targets.length === 0) return
+
+    // Synchronous (before the first await), so the caller's view re-renders right away.
+    this.store.upsertLocalEntities(targets.map(({ before, order }) => ({ ...before, order })))
+
+    let written = 0
+    const landedBlockUuids = new Map<string, string | null>()
+    // Mirrors the written block uuids into the store (no notify: the ranks already show).
+    const syncLanded = () => {
+      if (this.store.graphEpoch !== epoch) return
+      const synced: TaskRecord[] = []
+      for (const [name, orderBlockUuid] of landedBlockUuids) {
+        const latest = this.store.getTask(name)
+        if (latest && latest.orderBlockUuid !== orderBlockUuid) synced.push({ ...latest, orderBlockUuid })
+      }
+      this.store.upsertLocalEntities(synced, false)
+    }
+    try {
+      for (const { before, order } of targets) {
+        this.assertGraph(epoch)
+        this.suppressEditedTouch(before.originalName)
+        const orderBlockUuid = await this.writeOrderBlock(before, order, epoch)
+        written++
+        landedBlockUuids.set(before.originalName, orderBlockUuid)
+        // The write landed in this graph; never mirror it into a newer graph's store.
+        this.assertGraphAfterWrite(epoch)
+      }
+      syncLanded()
+    } catch (err) {
+      syncLanded()
+      if (this.store.graphEpoch === epoch) {
+        const reverted: TaskRecord[] = []
+        for (const { before, order } of targets.slice(written)) {
+          const latest = this.store.getTask(before.originalName)
+          // Only undo our own optimistic rank, never a newer change.
+          if (latest && latest.order === order) reverted.push({ ...latest, order: before.order })
+        }
+        this.store.upsertLocalEntities(reverted)
+      }
+      throw err
+    }
+  }
+
+  /**
+   * Sets (or, for `null`, removes) the task page's `latm-order` block and returns the uuid of
+   * the block now holding the rank (`null` when removed). Duplicate order blocks are removed.
+   */
+  private async writeOrderBlock(
+    task: TaskRecord,
+    order: string | null,
+    epoch: number
+  ): Promise<string | null> {
+    const pageUuid = await this.resolveEntityPageUuid(task, epoch)
+    const blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
+    this.assertGraph(epoch)
+    const onDisk = extractOrderFromBlocks(blocks)
+    const [canonical, ...duplicates] = onDisk.blockUuids
+    const toRemove = order === null ? onDisk.blockUuids : duplicates
+    for (const uuid of toRemove) {
+      this.assertGraph(epoch)
+      await logseq.Editor.removeBlock(uuid)
+    }
+    if (order === null) return null
+
+    const serialized = serializeOrderComment(order)
+    if (canonical) {
+      if (onDisk.order !== order) {
+        this.assertGraph(epoch)
+        await logseq.Editor.updateBlock(canonical, serialized)
+      }
+      return canonical
+    }
+    // An empty tree is also what an unknown uuid returns (deleted page, or Logseq already
+    // switched graphs): confirm the page exists before appending.
+    if (!blocks || blocks.length === 0) {
+      const page = await logseq.Editor.getPage(pageUuid)
+      this.assertGraph(epoch)
+      if (!page) throw new Error(`Page "${task.originalName}" no longer exists.`)
+    }
+    this.assertGraph(epoch)
+    const created = await logseq.Editor.appendBlockInPage(pageUuid, serialized)
+    if (!created?.uuid) throw new Error(`Could not save the order of "${task.originalName}".`)
+    return created.uuid
   }
 
   private async applyTaskFields(

@@ -27,8 +27,9 @@ export const STYLES = `
   display: none !important;
 }
 
-/* Hide the plugin-owned latm-status-history comment block (rendered by Logseq as an empty bullet) */
-.latm-hidden-status-history-block {
+/* Hide the plugin-owned latm-status-history / latm-order comment blocks (rendered by Logseq as empty bullets) */
+.latm-hidden-status-history-block,
+.latm-hidden-order-block {
   display: none !important;
 }
 

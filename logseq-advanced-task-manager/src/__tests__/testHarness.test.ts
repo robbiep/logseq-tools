@@ -218,7 +218,6 @@ describe('test factories', () => {
       viewMode: 'list' as const,
       showSubtasks: true,
       showClosedSubtasks: false,
-      manualOrder: [],
       filter: createDefaultFilterState(DEFAULT_SETTINGS),
     }
     const store = createMockStore({

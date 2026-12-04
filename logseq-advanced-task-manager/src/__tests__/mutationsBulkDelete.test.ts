@@ -267,8 +267,8 @@ describe('EntityMutations bulk / delete / cascade', () => {
       store.updateGraphState(
         {
           viewSorts: {
-            'task:T-2': { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-3', 'T-4'] },
-            'task:T-1': { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-2', 'T-5'] },
+            'task:T-2': { sortBy: 'name', sortDir: 'asc' },
+            'task:T-1': { sortBy: 'priority', sortDir: 'asc' },
           },
         },
         { notify: false }
@@ -285,7 +285,7 @@ describe('EntityMutations bulk / delete / cascade', () => {
       }
       const viewSorts = store.getGraphState().viewSorts
       expect(viewSorts).not.toHaveProperty('task:T-2')
-      expect(viewSorts['task:T-1']?.manualOrder).toEqual(['T-5'])
+      expect(viewSorts['task:T-1']).toEqual({ sortBy: 'priority', sortDir: 'asc' })
       expect(evict).toHaveBeenCalledWith('T-2')
       expect(listener).toHaveBeenCalledTimes(1)
     })
