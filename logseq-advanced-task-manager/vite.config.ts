@@ -42,6 +42,8 @@ export default defineConfig(({ mode }) => {
       outDir: isQa ? resolveQaOutDir() : 'dist',
       emptyOutDir: true,
       sourcemap: false,
+      // QA builds stay unminified so the dist JS can be inspected in Logseq devtools.
+      minify: !isQa,
       rollupOptions: {
         output: {
           entryFileNames: 'assets/[name]-[hash].js',

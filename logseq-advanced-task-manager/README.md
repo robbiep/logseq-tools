@@ -69,6 +69,7 @@ GitHub Actions runs the same check on pull requests and pushes to `main` that to
 
 `npm run build:qa` is a build for manual testing that shows which code is loaded:
 
+- The JS in `dist/` is not minified, so it can be read and debugged in Logseq's devtools.
 - The Tasks Hub top bar shows a `QA · <branch> @ <commit>` badge. A trailing `*` means the sub-project had uncommitted changes at build time. Hover over the badge to see the worktree name and build time.
 - Run from a linked git worktree, it writes to the **main checkout's** `logseq-advanced-task-manager/dist/`, which is the folder loaded into Logseq. Run from the main checkout, it writes to the local `dist/`.
 

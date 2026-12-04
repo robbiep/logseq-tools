@@ -17,7 +17,7 @@ npm run typecheck   # tsc --noEmit
 npm run lint        # eslint src (type-aware, correctness rules only)
 npm test            # vitest run (unit + jsdom tests)
 npm run build       # emits dist/index.html + dist/assets/
-npm run build:qa    # QA build: Tasks Hub shows a branch/commit badge; from a worktree, writes to the main checkout's dist/
+npm run build:qa    # QA build: unminified JS; Tasks Hub shows a branch/commit badge; from a worktree, writes to the main checkout's dist/
 npm run dev         # vite dev server
 ```
 
