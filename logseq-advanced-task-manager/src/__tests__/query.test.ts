@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { generateNKeysBetween } from '../model/fractionalIndex'
 import { buildFilteredTaskTree } from '../model/hierarchy'
 import {
   computeStatusGroupTabCounts,
@@ -16,8 +17,7 @@ import {
   groupFilteredTaskTree,
   groupProjects,
   groupTasks,
-  materializeManualOrder,
-  reorderManualOrder,
+  planCustomOrderMove,
   resolveProjectFilterKey,
   sortProjects,
   sortTasks,
@@ -42,7 +42,6 @@ import {
 } from '../model/types'
 import {
   DEFAULT_SETTINGS,
-  isStatusClosed,
   orderStatusesByGroup,
   parseSettings,
   resolveStatusDefinition,
@@ -71,6 +70,8 @@ function makeTask(id: number, title: string, overrides: Partial<TaskRecord> = {}
   const originalName = `Tasks/(T-${id}) ${title}`
   return {
     entityType: 'task',
+    order: null,
+    orderBlockUuid: null,
     originalName,
     lowerName: originalName.toLowerCase(),
     ticketId: `T-${id}`,
@@ -118,7 +119,8 @@ describe('query & grouping', () => {
   it('filters completed items, search queries, statusGroups, and due states', () => {
     const def = createDefaultFilterState(DEFAULT_SETTINGS)
     const activeTasks = filterTasks(tasks, def, DEFAULT_SETTINGS, projectsByLower, today)
-    expect(activeTasks.map((t) => t.ticketId)).toEqual(['T-2', 'T-1'])
+    // Manual (default) order: unranked tasks keep ticket order, never priority.
+    expect(activeTasks.map((t) => t.ticketId)).toEqual(['T-1', 'T-2'])
 
     const overdueOnly = filterTasks(
       tasks,
@@ -207,7 +209,8 @@ describe('query & grouping', () => {
       settings: DEFAULT_SETTINGS,
     })
     expect(byStatusGroup.map((g) => g.label)).toEqual(['Active', 'Backlog', 'Closed'])
-    expect(byStatusGroup[0].tasks.map((t) => t.ticketId)).toEqual(['T-2', 'T-1'])
+    // Manual (default) order: unranked tasks keep ticket order, never priority.
+    expect(byStatusGroup[0].tasks.map((t) => t.ticketId)).toEqual(['T-1', 'T-2'])
     expect(byStatusGroup[1].tasks.map((t) => t.ticketId)).toEqual(['T-4'])
     expect(byStatusGroup[2].tasks.map((t) => t.ticketId)).toEqual(['T-3', 'T-5'])
 
@@ -241,7 +244,8 @@ describe('query & grouping', () => {
       projectsByLower,
       today
     )
-    expect(active.map((t) => t.ticketId)).toEqual(['T-2', 'T-1'])
+    // Manual (default) order: unranked tasks keep ticket order, never priority.
+    expect(active.map((t) => t.ticketId)).toEqual(['T-1', 'T-2'])
 
     const backlog = filterTasksByStatusGroupTab(
       pool,
@@ -354,18 +358,38 @@ describe('query & grouping', () => {
       due: null,
       scheduled: 'Nov 25th, 2026',
     })
-    const pool = [s1, s2, s3]
+    const pool = [{ ...s1, order: 'a0' }, s2, { ...s3, order: 'Zz' }]
 
-    // Custom manual order places ranked IDs first, unranked fall back to default order
+    // Custom order: ranked (code-point order) first, unranked after them in ticket order only
     expect(
-      sortTasks(pool, DEFAULT_SETTINGS, {
-        sortBy: 'custom',
-        manualOrder: ['T-1', 'T-3'],
-        today,
-      }).map((t) => t.ticketId)
+      sortTasks(pool, DEFAULT_SETTINGS, { sortBy: 'custom', today }).map((t) => t.ticketId)
+    ).toEqual(['T-3', 'T-1', 'T-2'])
+    // `desc` flips ranked tasks only; unranked still sort last
+    expect(
+      sortTasks(pool, DEFAULT_SETTINGS, { sortBy: 'custom', sortDir: 'desc', today }).map(
+        (t) => t.ticketId
+      )
     ).toEqual(['T-1', 'T-3', 'T-2'])
+    // Equal keys fall back to ticket order
+    expect(
+      sortTasks(
+        [{ ...s3, order: 'a0' }, { ...s1, order: 'a0' }],
+        DEFAULT_SETTINGS,
+        { sortBy: 'custom', today }
+      ).map((t) => t.ticketId)
+    ).toEqual(['T-1', 'T-3'])
 
-    // ID asc / desc
+    // Manual mode never sorts by a field the user didn't pick: unranked tasks keep ticket
+    // order regardless of status, priority or due date.
+    const unranked = [
+      makeTask(3, 'Urgent and due', { priority: 'Urgent', due: 'Nov 20th, 2026' }),
+      makeTask(1, 'Closed', { status: 'Complete', priority: null }),
+      makeTask(2, 'Low', { priority: 'Low' }),
+    ]
+    expect(
+      sortTasks(unranked, DEFAULT_SETTINGS, { sortBy: 'custom', today }).map((t) => t.ticketId)
+    ).toEqual(['T-1', 'T-2', 'T-3'])
+
     expect(
       sortTasks(pool, DEFAULT_SETTINGS, { sortBy: 'id', sortDir: 'asc', today }).map(
         (t) => t.ticketId
@@ -436,27 +460,6 @@ describe('query & grouping', () => {
         (t) => t.ticketId
       )
     ).toEqual(['T-3', 'T-1', 'T-2'])
-  })
-
-  it('materializes and reorders manualOrder preserving hidden items and multi-select relative order', () => {
-    const valid = new Set(['T-1', 'T-2', 'T-3', 'T-4', 'T-HIDDEN'])
-    const materialized = materializeManualOrder(
-      ['T-3', 'T-1', 'T-2'],
-      ['T-HIDDEN', 'T-2', 'T-DELETED'],
-      valid
-    )
-    expect(materialized).toEqual(['T-3', 'T-1', 'T-2', 'T-HIDDEN'])
-
-    // Multi-row drag of T-1 and T-4 before T-2 preserves hidden T-HIDDEN and relative order T-1, T-4
-    const reordered = reorderManualOrder({
-      visibleTicketIds: ['T-1', 'T-2', 'T-3', 'T-4'],
-      existingOrder: ['T-1', 'T-HIDDEN', 'T-2', 'T-3', 'T-4'],
-      movedTicketIds: ['T-4', 'T-1'],
-      targetTicketId: 'T-2',
-      position: 'before',
-      validTicketIds: valid,
-    })
-    expect(reordered).toEqual(['T-HIDDEN', 'T-1', 'T-4', 'T-2', 'T-3'])
   })
 
   it('filters and sorts projects by status, statusGroups, priority, labels, targetDueStates, and sortBy', () => {
@@ -797,22 +800,13 @@ function legacySortTasks(
   sortBy: TaskSortBy,
   sortDir: 'asc' | 'desc',
   today: Date,
-  dateFormat: string | undefined,
-  manualOrder: readonly string[] = []
+  dateFormat: string | undefined
 ): TaskRecord[] {
   const dir = sortDir === 'desc' ? -1 : 1
-  const rank: Record<string, number> = { Urgent: 0, High: 1, Medium: 2, Low: 3, None: 4 }
-  const manualRank = new Map<string, number>()
-  manualOrder.forEach((id, idx) => {
-    const key = id.trim().toUpperCase()
-    if (key && !manualRank.has(key)) manualRank.set(key, idx)
-  })
   const statusOrderMap = new Map<string, number>()
   orderStatusesByGroup(DEFAULT_SETTINGS.taskStatuses).forEach((s, idx) => {
     statusOrderMap.set(s.name.toLowerCase(), idx)
   })
-  const done = (t: TaskRecord) =>
-    isStatusClosed('task', resolveStatusDefinition('task', t.status, DEFAULT_SETTINGS), DEFAULT_SETTINGS)
   const ts = (
     a: string | null | undefined,
     b: string | null | undefined,
@@ -829,21 +823,15 @@ function legacySortTasks(
   return [...tasks].sort((a, b) => {
     switch (sortBy) {
       case 'custom': {
-        const aRank = manualRank.get(a.ticketId.toUpperCase())
-        const bRank = manualRank.get(b.ticketId.toUpperCase())
-        if (aRank !== undefined && bRank !== undefined) {
-          if (aRank !== bRank) return aRank - bRank
-        } else if (aRank !== undefined) {
+        const aRank = a.order
+        const bRank = b.order
+        if (aRank !== null && bRank !== null) {
+          if (aRank !== bRank) return aRank < bRank ? -dir : dir
+        } else if (aRank !== null) {
           return -1
-        } else if (bRank !== undefined) {
+        } else if (bRank !== null) {
           return 1
         }
-        if (done(a) !== done(b)) return done(a) ? 1 : -1
-        const ap = rank[a.priority ?? 'None']
-        const bp = rank[b.priority ?? 'None']
-        if (ap !== bp) return ap - bp
-        const dueCmp = legacyCompareParsedDates(a.due, b.due, 1, today, dateFormat)
-        if (dueCmp !== 0) return dueCmp
         return a.numericId - b.numericId
       }
       case 'id':
@@ -973,10 +961,10 @@ function makeSortFixtures(seed: number, dateFormat: string | undefined) {
     editedAt: tsValue(),
     statusChangedAt: tsValue(),
   }))
-  const manualOrder = [...ids]
-    .filter(() => rand() < 0.4)
-    .map((id) => (rand() < 0.2 ? ` t-${id} ` : `T-${id}`))
-  return { tasks, projects, manualOrder }
+  // ~40% ranked, drawn from a small key pool so equal keys exercise the fallback.
+  const keyPool = generateNKeysBetween(null, null, 12)
+  for (const t of tasks) t.order = rand() < 0.4 ? pick(keyPool) : null
+  return { tasks, projects }
 }
 
 const ALL_TASK_SORTS: TaskSortBy[] = ['custom', 'id', 'status', 'priority', 'due', 'scheduled', 'created', 'edited', 'statusChanged', 'name']
@@ -986,15 +974,14 @@ describe('S4.2 precomputed sort keys preserve ordering', () => {
   for (const dateFormat of SORT_DATE_FORMATS) {
     for (const seed of [1, 42]) {
       it(`sortTasks matches the legacy comparator (format ${dateFormat ?? 'default'}, seed ${seed})`, () => {
-        const { tasks, manualOrder } = makeSortFixtures(seed, dateFormat)
+        const { tasks } = makeSortFixtures(seed, dateFormat)
         for (const sortBy of ALL_TASK_SORTS) {
           for (const sortDir of ['asc', 'desc'] as const) {
-            const order = (manual?: readonly string[]) =>
-              sortTasks(tasks, DEFAULT_SETTINGS, { sortBy, sortDir, today: SORT_TODAY, dateFormat, manualOrder: manual }).map(
-                (t) => t.ticketId
-              )
-            const expected = legacySortTasks(tasks, sortBy, sortDir, SORT_TODAY, dateFormat, sortBy === 'custom' ? manualOrder : [])
-            expect(order(manualOrder), `${sortBy} ${sortDir}`).toEqual(expected.map((t) => t.ticketId))
+            const actual = sortTasks(tasks, DEFAULT_SETTINGS, { sortBy, sortDir, today: SORT_TODAY, dateFormat }).map(
+              (t) => t.ticketId
+            )
+            const expected = legacySortTasks(tasks, sortBy, sortDir, SORT_TODAY, dateFormat)
+            expect(actual, `${sortBy} ${sortDir}`).toEqual(expected.map((t) => t.ticketId))
           }
         }
       })
@@ -1077,7 +1064,7 @@ describe('S4.2 saved view counts without sorting', () => {
     for (const tab of tabs) {
       for (const variant of filterVariants) {
         const filters = { ...base, ...variant }
-        const expected = filterTasksByStatusGroupTab(tasks, tab, filters, DEFAULT_SETTINGS, projectsByLower, today, undefined, dateFormat).length
+        const expected = filterTasksByStatusGroupTab(tasks, tab, filters, DEFAULT_SETTINGS, projectsByLower, today, dateFormat).length
         expect(
           countTasksForStatusGroupTab(tasks, tab, filters, DEFAULT_SETTINGS, projectsByLower, today, dateFormat),
           `${tab} ${JSON.stringify(variant)}`
@@ -1116,5 +1103,112 @@ describe('S4.2 saved view counts without sorting', () => {
         ).toBe(expected)
       }
     }
+  })
+})
+
+describe('S6.8 planCustomOrderMove (lazy fractional ranks)', () => {
+  type Ref = { ticketId: string; order: string | null }
+  const r = (id: number, order: string | null): Ref => ({ ticketId: `T-${id}`, order })
+  /** Applies a plan and returns the custom-sorted ticket IDs of `pool` (asc or desc). */
+  function applyAndSort(pool: Ref[], plan: Ref[], dir: 'asc' | 'desc' = 'asc'): string[] {
+    const byId = new Map(plan.map((p) => [p.ticketId, p.order] as const))
+    const tasks = pool.map((t, i) =>
+      makeTask(Number(t.ticketId.slice(2)), `Task ${i}`, {
+        order: byId.has(t.ticketId) ? byId.get(t.ticketId)! : t.order,
+      })
+    )
+    return sortTasks(tasks, DEFAULT_SETTINGS, { sortBy: 'custom', sortDir: dir }).map((t) => t.ticketId)
+  }
+
+  it('writes only the moved task between ranked neighbors', () => {
+    const pool = [r(1, 'a0'), r(2, 'a1'), r(3, 'a2'), r(4, 'a3')]
+    const plan = planCustomOrderMove({
+      siblings: pool,
+      moved: [pool[3]],
+      targetTicketId: 'T-2',
+      position: 'before',
+      sortDir: 'asc',
+      allTasks: pool,
+    })
+    expect(plan).toHaveLength(1)
+    expect(plan[0].ticketId).toBe('T-4')
+    expect(plan[0].order! > 'a0' && plan[0].order! < 'a1').toBe(true)
+    expect(applyAndSort(pool, plan)).toEqual(['T-1', 'T-4', 'T-2', 'T-3'])
+  })
+
+  it('inserts at the start and end of the list', () => {
+    const pool = [r(1, 'a0'), r(2, 'a1'), r(3, 'a2')]
+    const toStart = planCustomOrderMove({ siblings: pool, moved: [pool[2]], targetTicketId: 'T-1', position: 'before', sortDir: 'asc', allTasks: pool })
+    expect(toStart).toHaveLength(1)
+    expect(applyAndSort(pool, toStart)).toEqual(['T-3', 'T-1', 'T-2'])
+    const toEnd = planCustomOrderMove({ siblings: pool, moved: [pool[0]], targetTicketId: null, position: 'after', sortDir: 'asc', allTasks: pool })
+    expect(toEnd).toHaveLength(1)
+    expect(applyAndSort(pool, toEnd)).toEqual(['T-2', 'T-3', 'T-1'])
+  })
+
+  it('keeps multi-task moves in display order', () => {
+    const pool = [r(1, 'a0'), r(2, 'a1'), r(3, 'a2'), r(4, 'a3')]
+    const plan = planCustomOrderMove({ siblings: pool, moved: [pool[0], pool[3]], targetTicketId: 'T-3', position: 'after', sortDir: 'asc', allTasks: pool })
+    expect(plan.map((p) => p.ticketId)).toEqual(['T-1', 'T-4'])
+    expect(applyAndSort(pool, plan)).toEqual(['T-2', 'T-3', 'T-1', 'T-4'])
+  })
+
+  it('writes one task when the first drag lands at the top of an unranked list', () => {
+    const pool = Array.from({ length: 6 }, (_, i) => r(i + 1, null))
+    const plan = planCustomOrderMove({ siblings: pool, moved: [pool[4]], targetTicketId: 'T-1', position: 'before', sortDir: 'asc', allTasks: pool })
+    expect(plan).toEqual([{ ticketId: 'T-5', order: expect.any(String) }])
+    expect(applyAndSort(pool, plan)).toEqual(['T-5', 'T-1', 'T-2', 'T-3', 'T-4', 'T-6'])
+  })
+
+  it('seeds only the unranked rows before the drop point, never the rest of the list', () => {
+    // Ranked T-1, T-2, then unranked T-3..T-8 (default fallback = numericId here).
+    const pool = [r(1, 'a0'), r(2, 'a1'), ...[3, 4, 5, 6, 7, 8].map((id) => r(id, null))]
+    const hidden = r(99, 'a5') // filtered out of this view, highest key in the graph
+    const plan = planCustomOrderMove({ siblings: pool, moved: [pool[6]], targetTicketId: 'T-5', position: 'before', sortDir: 'asc', allTasks: [...pool, hidden] })
+    // T-3, T-4 (unranked, above the drop) + moved T-7; T-5, T-6, T-8 stay unranked.
+    expect(plan.map((p) => p.ticketId)).toEqual(['T-3', 'T-4', 'T-7'])
+    for (const p of plan) expect(p.order! > 'a5').toBe(true)
+    expect(applyAndSort(pool, plan)).toEqual(['T-1', 'T-2', 'T-3', 'T-4', 'T-7', 'T-5', 'T-6', 'T-8'])
+  })
+
+  it('ranks a task dropped right after the last ranked row without seeding anything', () => {
+    const pool = [r(1, 'a0'), r(2, 'a1'), r(3, null), r(4, null)]
+    const plan = planCustomOrderMove({ siblings: pool, moved: [pool[3]], targetTicketId: 'T-2', position: 'after', sortDir: 'asc', allTasks: pool })
+    expect(plan.map((p) => p.ticketId)).toEqual(['T-4'])
+    expect(applyAndSort(pool, plan)).toEqual(['T-1', 'T-2', 'T-4', 'T-3'])
+  })
+
+  it('never reuses a hidden task key between visible neighbors', () => {
+    const pool = [r(1, 'a0'), r(2, 'a2'), r(3, 'a3')]
+    const hidden = r(50, 'a1')
+    const plan = planCustomOrderMove({ siblings: pool, moved: [pool[2]], targetTicketId: 'T-2', position: 'before', sortDir: 'asc', allTasks: [...pool, hidden] })
+    expect(plan).toHaveLength(1)
+    expect(plan[0].order! > 'a0' && plan[0].order! < 'a1').toBe(true)
+  })
+
+  it('rebalances colliding (equal) neighbor keys locally', () => {
+    const pool = [r(1, 'a0'), r(2, 'a1'), r(3, 'a1'), r(4, 'a1'), r(5, 'a9')]
+    const plan = planCustomOrderMove({ siblings: pool, moved: [pool[4]], targetTicketId: 'T-3', position: 'before', sortDir: 'asc', allTasks: pool })
+    // Moved T-5 plus the colliding run after the drop point (T-3, T-4); T-1/T-2 untouched.
+    expect(plan.map((p) => p.ticketId)).toEqual(['T-5', 'T-3', 'T-4'])
+    expect(applyAndSort(pool, plan)).toEqual(['T-1', 'T-2', 'T-5', 'T-3', 'T-4'])
+  })
+
+  it('mirrors bounds for desc so the drop lands where it was shown', () => {
+    // desc display: T-4 (a3), T-3 (a2), T-2 (a1), T-1 (a0), then unranked T-5, T-6
+    const display = [r(4, 'a3'), r(3, 'a2'), r(2, 'a1'), r(1, 'a0'), r(5, null), r(6, null)]
+    const mid = planCustomOrderMove({ siblings: display, moved: [display[3]], targetTicketId: 'T-3', position: 'before', sortDir: 'desc', allTasks: display })
+    expect(mid).toHaveLength(1)
+    expect(applyAndSort(display, mid, 'desc')).toEqual(['T-4', 'T-1', 'T-3', 'T-2', 'T-5', 'T-6'])
+
+    const multi = planCustomOrderMove({ siblings: display, moved: [display[0], display[1]], targetTicketId: null, position: 'after', sortDir: 'desc', allTasks: display })
+    // Dropped after the unranked T-5, T-6: they are seeded (display order) before the moved pair.
+    expect(multi.map((p) => p.ticketId)).toEqual(['T-5', 'T-6', 'T-4', 'T-3'])
+    expect(applyAndSort(display, multi, 'desc')).toEqual(['T-2', 'T-1', 'T-5', 'T-6', 'T-4', 'T-3'])
+  })
+
+  it('returns nothing when nothing moves', () => {
+    const pool = [r(1, 'a0')]
+    expect(planCustomOrderMove({ siblings: pool, moved: [], targetTicketId: 'T-1', position: 'before', sortDir: 'asc', allTasks: pool })).toEqual([])
   })
 })

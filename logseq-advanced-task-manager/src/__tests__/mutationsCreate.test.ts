@@ -412,19 +412,19 @@ describe('S3.2 never-reused ticket IDs and delete pruning', () => {
     expect(tasksState(fake).nextTaskId).toBe(9)
   })
 
-  it('prunes a deleted task from viewSorts and manual orders on [[Tasks]]', async () => {
+  it('drops a deleted task\'s own viewSorts key on [[Tasks]]', async () => {
     const { fake, store, mutations } = await setup([NOTE_PAGE])
     for (const t of ['A', 'B', 'C', 'D', 'E']) await mutations.createTask({ title: t })
     const view = createSavedViewFromState(
       'Mine',
-      { preset: 'active', filter: createDefaultFilterState(DEFAULT_SETTINGS), showSubtasks: true, manualOrder: ['T-5', 'T-1'] },
+      { preset: 'active', filter: createDefaultFilterState(DEFAULT_SETTINGS), showSubtasks: true },
       []
     )
     store.updateGraphState({
       savedViews: [view],
       viewSorts: {
-        [presetViewSortKey('active')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-2', 'T-5', 'T-3'] },
-        [taskViewSortKey('T-5')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-1'] },
+        [presetViewSortKey('active')]: { sortBy: 'priority', sortDir: 'asc' },
+        [taskViewSortKey('T-5')]: { sortBy: 'name', sortDir: 'asc' },
       },
     })
     // No flush: the delete's write queues behind the still-pending write above and must
@@ -433,11 +433,10 @@ describe('S3.2 never-reused ticket IDs and delete pruning', () => {
     await flush()
     const disk = sanitizeGraphState(tasksState(fake))
     expect(disk.viewSorts).toEqual({
-      [presetViewSortKey('active')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-2', 'T-3'] },
+      [presetViewSortKey('active')]: { sortBy: 'priority', sortDir: 'asc' },
     })
-    expect(disk.savedViews[0].manualOrder).toEqual(['T-1'])
+    expect(disk.savedViews.map((v) => v.id)).toEqual([view.id])
     expect(disk.nextTaskId).toBe(6)
-    expect(store.settings.savedViews[0].manualOrder).toEqual(['T-1'])
   })
 
   it('prunes a deleted project from its viewSorts key and saved view project filters', async () => {
@@ -456,7 +455,7 @@ describe('S3.2 never-reused ticket IDs and delete pruning', () => {
     store.updateGraphState({
       savedViews: [view],
       viewSorts: {
-        [projectViewSortKey('P-2')]: { sortBy: 'custom', sortDir: 'asc', manualOrder: ['T-1'] },
+        [projectViewSortKey('P-2')]: { sortBy: 'name', sortDir: 'asc' },
       },
     })
 

@@ -69,6 +69,30 @@ function makeTask(id: number, title: string, overrides: Partial<TaskRecord> = {}
   return createTaskRecord({ numericId: id, title, status: 'TODO', ...overrides })
 }
 
+/**
+ * Makes the mocked `updateTaskOrders` apply ranks in memory (like the real optimistic path,
+ * synchronously) and re-renders on every store notify, as `pageViews.refreshMounted` does.
+ */
+function applyOrdersInMemory(ctx: UiContext, rerender: () => void): () => void {
+  vi.mocked(ctx.mutations.updateTaskOrders).mockImplementation(async (updates) => {
+    ctx.store.upsertLocalEntities(
+      updates.map((u) => ({
+        ...(ctx.store.getEntitiesByTicketId(u.ticketId).find((e) => e.entityType === 'task') as TaskRecord),
+        order: u.order,
+      }))
+    )
+  })
+  return ctx.store.subscribe(rerender)
+}
+
+function rowTickets(root: ParentNode): Array<string | null> {
+  return Array.from(root.querySelectorAll('.latm-task-row')).map((r) => r.getAttribute('data-latm-task-ticket'))
+}
+
+function orderedCalls(ctx: UiContext): string[][] {
+  return vi.mocked(ctx.mutations.updateTaskOrders).mock.calls.map(([u]) => u.map((x) => x.ticketId))
+}
+
 describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visual Icon Picker)', () => {
   let container: HTMLDivElement
   let state: TasksHubState
@@ -593,7 +617,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           viewMode: 'list' as const,
           showSubtasks: false,
           showClosedSubtasks: false,
-          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'priority',
@@ -649,7 +672,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           viewMode: 'list' as const,
           showSubtasks: true,
           showClosedSubtasks: false,
-          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'status',
@@ -802,7 +824,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           viewMode: 'list' as const,
           showSubtasks: true,
           showClosedSubtasks: false,
-          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
         {
@@ -812,7 +833,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           viewMode: 'list' as const,
           showSubtasks: true,
           showClosedSubtasks: false,
-          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
       ],
@@ -882,7 +902,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       viewMode: 'list' as const,
       showSubtasks: true,
       showClosedSubtasks: false,
-      manualOrder: [],
       filter: createDefaultFilterState(DEFAULT_SETTINGS),
     }))
     ctx.store.updateGraphState({
@@ -1009,7 +1028,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         viewMode: 'list' as const,
         showSubtasks: true,
         showClosedSubtasks: false,
-        manualOrder: [],
         filter: createDefaultFilterState(DEFAULT_SETTINGS),
       })),
     })
@@ -1072,7 +1090,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           viewMode: 'list' as const,
           showSubtasks: true,
           showClosedSubtasks: false,
-          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
         {
@@ -1082,7 +1099,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           viewMode: 'list' as const,
           showSubtasks: true,
           showClosedSubtasks: false,
-          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'status',
@@ -1785,7 +1801,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       groupBy: 'status' as const,
       sortBy: 'custom' as const,
       sortDir: 'asc' as const,
-      manualOrder: [],
       showCompleted: false,
       collapsedGroups: new Set<string>(),
       expandedSubtasks: new Set<string>(),
@@ -1858,10 +1873,16 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const confirmBtn = document.body.querySelector(
       '[data-latm-remove-sort-confirm="true"]'
     ) as HTMLButtonElement
+    const unsubscribe = applyOrdersInMemory(ctx, () => renderTasksHub(container, ctx, state))
     confirmBtn.click()
 
+    // Removing the sort persists only `{ sortBy: 'custom', sortDir: 'asc' }` (the default,
+    // so the preset key disappears); no task is ranked yet, so the global custom order's
+    // fallback (priority) shows T-1 before T-4.
     expect(state.filter.sortBy).toBe('custom')
-    expect(ctx.store.settings.viewSorts['preset:active']?.manualOrder).toEqual(['T-4', 'T-1'])
+    expect(ctx.store.settings.viewSorts['preset:active']).toBeUndefined()
+    expect(ctx.mutations.updateTaskOrders).not.toHaveBeenCalled()
+    expect(rowTickets(container)).toEqual(['T-1', 'T-4'])
     expect(
       container
         .querySelector('[data-latm-open-display="true"]')
@@ -1872,56 +1893,57 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ) as HTMLInputElement
     expect(t4Checkbox.checked).toBe(true)
 
-    // Escape mid-drag cancels cleanly without changing manualOrder
+    // Escape mid-drag cancels cleanly without writing any order
     const rowsEsc = Array.from(container.querySelectorAll('.latm-task-row')) as HTMLElement[]
     const groupEsc = container.querySelector('[data-latm-group-key="all"]') as HTMLElement
     mockRect(groupEsc, 0, 80)
     mockRect(rowsEsc[0], 0, 40)
     mockRect(rowsEsc[1], 40, 40)
-    const handleEsc = rowsEsc[0].querySelector('[data-latm-drag-handle="T-4"]') as HTMLButtonElement
+    const handleEsc = rowsEsc[0].querySelector('[data-latm-drag-handle="T-1"]') as HTMLButtonElement
     handleEsc.dispatchEvent(makePointerEvent('pointerdown', { clientX: 10, clientY: 20, pointerId: 3 }))
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 10, clientY: 70, pointerId: 3 }))
     expect(document.documentElement.classList.contains('latm-dragging-active')).toBe(true)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(document.documentElement.classList.contains('latm-dragging-active')).toBe(false)
-    expect(ctx.store.settings.viewSorts['preset:active']?.manualOrder).toEqual(['T-4', 'T-1'])
+    expect(ctx.mutations.updateTaskOrders).not.toHaveBeenCalled()
 
-    // Now dragging T-4 after T-1 in manual mode reorders immediately without modal
+    // Now dragging T-1 after T-4 in manual mode reorders without a modal. T-4 is unranked
+    // and above the drop point, so it is ranked too (else it would fall below ranked T-1).
     const customRows = Array.from(container.querySelectorAll('.latm-task-row')) as HTMLElement[]
     const customGroup = container.querySelector('[data-latm-group-key="all"]') as HTMLElement
     mockRect(customGroup, 0, 80)
     mockRect(customRows[0], 0, 40)
     mockRect(customRows[1], 40, 40)
     const customHandle = customRows[0].querySelector(
-      '[data-latm-drag-handle="T-4"]'
+      '[data-latm-drag-handle="T-1"]'
     ) as HTMLButtonElement
     customHandle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 10, clientY: 20, pointerId: 4 }))
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 10, clientY: 70, pointerId: 4 }))
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 10, clientY: 70, pointerId: 4 }))
 
-    expect(ctx.store.settings.viewSorts['preset:active']?.manualOrder).toEqual(['T-1', 'T-4'])
-    expect(
-      Array.from(container.querySelectorAll('.latm-task-row')).map((r) =>
-        r.getAttribute('data-latm-task-ticket')
-      )
-    ).toEqual(['T-1', 'T-4'])
+    expect(document.body.querySelector('[data-latm-modal="remove-sort"]')).toBeNull()
+    expect(orderedCalls(ctx)).toEqual([['T-4', 'T-1']])
+    expect(rowTickets(container)).toEqual(['T-4', 'T-1'])
+    expect(ctx.store.settings.viewSorts['preset:active']).toBeUndefined()
 
-    // Keyboard grab-move-drop: Space on T-1 handle -> ArrowDown -> Space drops at index 1
-    const kbdHandle = container.querySelector('[data-latm-drag-handle="T-1"]') as HTMLButtonElement
+    // Keyboard grab-move-drop: Space on T-4 handle -> ArrowDown -> Space drops at index 1
+    const kbdHandle = container.querySelector('[data-latm-drag-handle="T-4"]') as HTMLButtonElement
     kbdHandle.focus()
     kbdHandle.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
     expect(kbdHandle.getAttribute('aria-pressed')).toBe('true')
     kbdHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
 
-    expect(ctx.store.settings.viewSorts['preset:active']?.manualOrder).toEqual(['T-4', 'T-1'])
-    const movedHandle = container.querySelector('[data-latm-drag-handle="T-1"]') as HTMLButtonElement
+    expect(orderedCalls(ctx)).toEqual([['T-4', 'T-1'], ['T-4']])
+    expect(rowTickets(container)).toEqual(['T-1', 'T-4'])
+    const movedHandle = container.querySelector('[data-latm-drag-handle="T-4"]') as HTMLButtonElement
     expect(document.activeElement).toBe(movedHandle)
     expect(movedHandle.getAttribute('aria-pressed')).toBe('true')
     movedHandle.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
     expect(movedHandle.getAttribute('aria-pressed')).toBe('false')
+    unsubscribe()
   })
 
-  it('allows cross-group pointer drag while sorted without removing sort, and updates both order and group in manual mode', () => {
+  it('allows cross-group pointer drag while sorted without removing sort, and updates both order and group in manual mode', async () => {
     state.filter.groupBy = 'status'
     state.filter.sortBy = 'name'
     renderTasksHub(container, ctx, state)
@@ -1947,7 +1969,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       status: 'TODO',
     })
 
-    // In manual mode, cross-group drag updates both manualOrder and group property
+    // In manual mode, cross-group drag writes the moved task's order block and its group property
     state.filter.sortBy = 'custom'
     renderTasksHub(container, ctx, state)
     const t1Row2 = container.querySelector('[data-latm-task-ticket="T-1"]') as HTMLElement
@@ -1964,25 +1986,28 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 10, clientY: 135, pointerId: 6 }))
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 10, clientY: 135, pointerId: 6 }))
 
-    expect(ctx.store.settings.viewSorts['preset:active']?.manualOrder).toEqual(['T-1', 'T-4'])
+    // Group property first, then the rank (sequential, never concurrent page writes).
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledTimes(2)
+    await vi.waitFor(() => expect(orderedCalls(ctx)).toEqual([['T-1']]))
+    expect(ctx.store.settings.viewSorts['preset:active']).toBeUndefined()
   })
 
   it('reorders multiple selected tasks together in manual mode via pointer drag', () => {
     state.preset = 'all'
     state.filter.groupBy = 'none'
     renderTasksHub(container, ctx, state)
+    const unsubscribe = applyOrdersInMemory(ctx, () => renderTasksHub(container, ctx, state))
 
-    // Initial order in All: T-1 (High), T-2 (Low), T-4 (None), T-3 (Complete)
+    // Initial manual order in All with nothing ranked: ticket order only (never priority/status)
     const initialRows = Array.from(container.querySelectorAll('.latm-task-row')) as HTMLElement[]
     expect(initialRows.map((r) => r.getAttribute('data-latm-task-ticket'))).toEqual([
       'T-1',
       'T-2',
-      'T-4',
       'T-3',
+      'T-4',
     ])
 
-      // Select T-1 and T-2, then drag T-1 handle past T-3
+      // Select T-1 and T-2, then drag T-1 handle past T-4
       ; (container.querySelector('[data-latm-row-select="T-1"]') as HTMLInputElement).click()
       ; (container.querySelector('[data-latm-row-select="T-2"]') as HTMLInputElement).click()
 
@@ -2010,17 +2035,12 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 10, clientY: 150, pointerId: 7 }))
     expect(document.body.querySelector('[data-latm-mount="drag-overlay"]')).toBeNull()
 
-    expect(ctx.store.settings.viewSorts['preset:all']?.manualOrder).toEqual([
-      'T-4',
-      'T-3',
-      'T-1',
-      'T-2',
-    ])
-    expect(
-      Array.from(container.querySelectorAll('.latm-task-row')).map((r) =>
-        r.getAttribute('data-latm-task-ticket')
-      )
-    ).toEqual(['T-4', 'T-3', 'T-1', 'T-2'])
+    // Dropped after the unranked T-4: the unranked rows above the drop point (T-3, T-4) are
+    // seeded with the moved pair so no other row moves; nothing is written to [[Tasks]].
+    expect(orderedCalls(ctx)).toEqual([['T-3', 'T-4', 'T-1', 'T-2']])
+    expect(ctx.store.settings.viewSorts['preset:all']).toBeUndefined()
+    expect(rowTickets(container)).toEqual(['T-3', 'T-4', 'T-1', 'T-2'])
+    unsubscribe()
   })
 
   it('animates all selected rows back cleanly on Escape cancel and styles drag overlay transparently with thicker drop indicator', () => {
@@ -2030,7 +2050,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     const rows = Array.from(container.querySelectorAll('.latm-task-row')) as HTMLElement[]
       ; (container.querySelector('[data-latm-row-select="T-1"]') as HTMLInputElement).click()
-      ; (container.querySelector('[data-latm-row-select="T-4"]') as HTMLInputElement).click()
+      ; (container.querySelector('[data-latm-row-select="T-3"]') as HTMLInputElement).click()
 
     const groupEl = container.querySelector('[data-latm-group-key="all"]') as HTMLElement
     mockRect(groupEl, 0, 160)
@@ -2179,7 +2199,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(overlay.querySelector('.latm-drag-ghost-more')?.textContent).toBe('+2 more')
 
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 10, clientY: 310, pointerId: 32 }))
-    const order = bulkStore.settings.viewSorts['preset:all']?.manualOrder ?? []
+    const [order] = orderedCalls(bulkCtx)
     expect(order.slice(-7)).toEqual(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-7'])
   })
 
@@ -2570,6 +2590,13 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           renderTasksHub(container, ctx, state)
         }
       )
+    vi.mocked(ctx.mutations.updateTaskOrders).mockImplementation(async (updates) => {
+      for (const u of updates) {
+        const rec = tasks.find((t) => t.ticketId === u.ticketId)
+        if (rec) rec.order = u.order
+      }
+      renderTasksHub(container, ctx, state)
+    })
 
     state.filter.groupBy = 'none'
     state.expandedSubtasks.add(p1.lowerName)

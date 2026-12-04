@@ -1,5 +1,5 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
-import { isStatusHistoryBlockContent } from '../model/statusHistory'
+import { isPluginMetadataBlockContent } from '../model/orderBlock'
 
 export interface MoveBlocksOptions {
   /**
@@ -20,9 +20,9 @@ export interface MoveBlocksOptions {
  * children: false })` places `src` and its subtree right after `target` as a sibling, across
  * pages, with all UUIDs intact. `children: true` would nest it under `target` instead.
  *
- * - Blocks land after the last top-level block that is not a `latm-status-history` comment
- *   block, i.e. above the page's trailing hidden history block. When the page holds only history
- *   blocks, the first moved block goes before the first of them.
+ * - Blocks land after the last top-level block that is not a plugin metadata comment block
+ *   (`latm-status-history` / `latm-order`), i.e. above the page's trailing hidden blocks. When the
+ *   page holds only such blocks, the first moved block goes before the first of them.
  * - The target page must exist; it is never created (an unknown name throws).
  * - When the page has no top-level block to anchor on (a transient `null`/`[]` tree right after
  *   creation), a temporary empty anchor is appended and removed again once the moves finish.
@@ -46,16 +46,16 @@ export async function moveBlocksToPageEnd(
 
   const targetBlocks = await logseq.Editor.getPageBlocksTree(targetPage.uuid)
   const topLevel = Array.isArray(targetBlocks) ? targetBlocks : []
-  // Moved blocks are user notes: keep them above the page's hidden status-history block(s).
+  // Moved blocks are user notes: keep them above the page's hidden metadata block(s).
   let anchorUuid: string | null = null
   for (let i = topLevel.length - 1; i >= 0; i--) {
     const blk = topLevel[i]
-    if (blk?.uuid && !isStatusHistoryBlockContent(blk.content)) {
+    if (blk?.uuid && !isPluginMetadataBlockContent(blk.content)) {
       anchorUuid = blk.uuid
       break
     }
   }
-  // Only history blocks on the page: put the first moved block before the first of them.
+  // Only metadata blocks on the page: put the first moved block before the first of them.
   let firstMoveBefore = false
   if (!anchorUuid) {
     const firstHistory = topLevel.find((blk) => typeof blk?.uuid === 'string' && blk.uuid)

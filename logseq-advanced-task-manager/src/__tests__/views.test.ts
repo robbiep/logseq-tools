@@ -86,7 +86,6 @@ describe('saved views model', () => {
       viewMode: 'list' as const,
       showSubtasks: true,
       showClosedSubtasks: false,
-      manualOrder: [],
       filter: {
         ...createDefaultFilterState(DEFAULT_SETTINGS),
         groupBy: 'status',
@@ -190,7 +189,7 @@ describe('saved views model', () => {
       )
     ).toBe(true)
 
-    // Manual reorder (manualOrder change while sortBy stays 'custom') does NOT mark view dirty
+    // Manual reorder writes per-task `latm-order` blocks, never the view: an unchanged snapshot stays clean
     expect(
       isSavedViewModified(
         view,
@@ -198,7 +197,6 @@ describe('saved views model', () => {
           preset: 'active',
           showSubtasks: true,
           filter: view.filter,
-          manualOrder: ['T-2', 'T-1'],
         },
         DEFAULT_SETTINGS
       )
@@ -313,7 +311,6 @@ describe('saved views model', () => {
       viewMode: 'list' as const,
       showSubtasks: true,
       showClosedSubtasks: false,
-      manualOrder: [],
       filter: {
         ...baseFilter,
         statuses: ['Complete', 'Done', 'Canceled'],
@@ -326,7 +323,6 @@ describe('saved views model', () => {
       viewMode: 'list' as const,
       showSubtasks: true,
       showClosedSubtasks: false,
-      manualOrder: [],
       filter: { ...baseFilter, statuses: [] },
     }
 
@@ -558,7 +554,7 @@ describe('saved views model', () => {
     f.labels = ['ops']
     const v1 = createSavedViewFromState(
       'Due Date',
-      { preset: 'active', showSubtasks: false, filter: f, manualOrder: ['T-1'] },
+      { preset: 'active', showSubtasks: false, filter: f },
       [],
       'v1'
     )
@@ -850,7 +846,6 @@ describe('project filter ticket-ID normalization', () => {
       viewMode: 'list',
       showSubtasks: true,
       showClosedSubtasks: false,
-      manualOrder: [],
       filter: { ...base, projects: ['P-3'] },
     }
     const current = (projects: string[]) => ({

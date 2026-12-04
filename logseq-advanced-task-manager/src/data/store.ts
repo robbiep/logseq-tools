@@ -9,6 +9,7 @@ import {
   withoutHubViewState,
 } from '../model/graphState'
 import { parseEntityPageName } from '../model/naming'
+import { extractOrderFromBlocks, parseOrderComment } from '../model/orderBlock'
 import {
   isPropertiesBlock,
   parseProjectProperties,
@@ -38,6 +39,7 @@ import {
   type ReadGraphStateStatus,
 } from './graphState'
 import { StatusHistoryStore } from './statusHistory'
+import { normalizeUuid } from './uuid'
 
 type StoreListener = () => void
 
@@ -613,9 +615,10 @@ export class TaskManagerStore {
       const prevSettingsJson = JSON.stringify(this.settings)
 
       await this.refreshUserConfigs()
-      const [pages, preBlocksResult, tasksGraphState] = await Promise.all([
+      const [pages, preBlocksResult, orderBlocksResult, tasksGraphState] = await Promise.all([
         logseq.Editor.getAllPages(),
         this.queryPreBlocks(),
+        this.queryOrderBlocks(),
         this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy),
       ])
 
@@ -708,7 +711,11 @@ export class TaskManagerStore {
         if (!parsed) continue
 
         const block1Content = preBlocksResult.map.get(parsed.lowerName) ?? null
-        const record = this.buildEntityRecord(page, block1Content)
+        // A failed order query keeps the ranks already known instead of dropping them all.
+        const orderInfo = orderBlocksResult.ok
+          ? orderBlocksResult.map.get(parsed.lowerName) ?? NO_ORDER
+          : this.knownOrderInfo(parsed.lowerName)
+        const record = this.buildEntityRecord(page, block1Content, orderInfo)
         if (!record) continue
 
         if (record.entityType === 'task') {
@@ -790,7 +797,11 @@ export class TaskManagerStore {
       }
       const blocks = await logseq.Editor.getPageBlocksTree(page.uuid)
       const block1Content = blocks?.[0]?.content ?? null
-      const record = this.buildEntityRecord(page, block1Content)
+      // An unreadable tree (`null`) is unknown: keep the rank already known.
+      const orderInfo = Array.isArray(blocks)
+        ? orderInfoFromExtracted(extractOrderFromBlocks(blocks))
+        : this.knownOrderInfo(parsed.lowerName)
+      const record = this.buildEntityRecord(page, block1Content, orderInfo)
       if (record) {
         // Reuse the fetched tree to keep the page's status history current (no extra IPC).
         if (this.statusHistory.hydrateFromBlocks(record.ticketId, blocks, { notify: false })) {
@@ -839,6 +850,49 @@ export class TaskManagerStore {
     if (notifyListeners) this.notifyEntitiesChanged()
   }
 
+  /**
+   * `upsertLocalEntity` for several records with one ticket-index rebuild and at most one
+   * synchronous notify (used for optimistic custom-order updates, so a drop re-renders
+   * before its page writes start).
+   */
+  public upsertLocalEntities(records: readonly EntityRecord[], notifyListeners = true): void {
+    if (records.length === 0) return
+    let fullRebuild = false
+    for (const record of records) {
+      const prev =
+        record.entityType === 'task'
+          ? this.tasksByLower.get(record.lowerName)
+          : this.projectsByLower.get(record.lowerName)
+      if (record.entityType === 'task') {
+        this.projectsByLower.delete(record.lowerName)
+        this.tasksByLower.set(record.lowerName, record)
+      } else {
+        this.tasksByLower.delete(record.lowerName)
+        this.projectsByLower.set(record.lowerName, record)
+      }
+      if (!fullRebuild && !(prev && this.replaceInTicketIndex(prev, record))) fullRebuild = true
+    }
+    if (fullRebuild) this.rebuildTicketIndex()
+    if (notifyListeners) this.notifyEntitiesChanged()
+  }
+
+  /**
+   * Swaps `prev` for `next` in the ticket index in `O(duplicates)` instead of the `O(N)`
+   * `rebuildTicketIndex()`; only valid when the ticket ID is unchanged (e.g. a custom-order
+   * update). Returns `false` when the caller must rebuild instead.
+   */
+  private replaceInTicketIndex(prev: EntityRecord, next: EntityRecord): boolean {
+    if (prev.ticketId !== next.ticketId || prev.entityType !== next.entityType) return false
+    const list = this.entitiesByTicketIdAll.get(next.ticketId)
+    const idx = list ? list.indexOf(prev) : -1
+    if (!list || idx === -1) return false
+    const nextList = [...list]
+    nextList[idx] = next
+    this.entitiesByTicketIdAll.set(next.ticketId, nextList)
+    this.entitiesByTicketId.set(next.ticketId, chooseCanonicalEntity(nextList))
+    return true
+  }
+
   public removeLocalEntity(pageName: string, notifyListeners = true): boolean {
     const lower = pageName.trim().toLowerCase()
     const existing = this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower)
@@ -876,9 +930,15 @@ export class TaskManagerStore {
     this.notify()
   }
 
+  private knownOrderInfo(lowerName: string): OrderInfo {
+    const prev = this.tasksByLower.get(lowerName)
+    return prev ? { order: prev.order, blockUuid: prev.orderBlockUuid } : NO_ORDER
+  }
+
   private buildEntityRecord(
     page: PageEntity,
-    block1Content: string | null
+    block1Content: string | null,
+    orderInfo: OrderInfo = NO_ORDER
   ): EntityRecord | null {
     const originalName = page.originalName || page.name
     const parsed = parseEntityPageName(originalName)
@@ -920,6 +980,8 @@ export class TaskManagerStore {
         createdAt: fields.createdAt,
         editedAt: fields.editedAt,
         statusChangedAt: fields.statusChangedAt,
+        order: orderInfo.order,
+        orderBlockUuid: orderInfo.blockUuid,
         rawBlock1Content: block1Content,
         hasPropertiesBlock,
       }
@@ -986,6 +1048,43 @@ export class TaskManagerStore {
     }
   }
 
+  /**
+   * Batch-reads every Task page's hidden `<!-- latm-order: ... -->` block (one Datalog query,
+   * so custom order is known for all tasks right after hydration). With several order blocks
+   * on one page (a sync conflict) the lowest uuid wins until the next write consolidates them.
+   */
+  private async queryOrderBlocks(): Promise<{ map: Map<string, OrderInfo>; ok: boolean }> {
+    const map = new Map<string, OrderInfo>()
+    try {
+      const rows = (await logseq.DB.datascriptQuery(`
+        [:find ?page-name ?uuid ?content
+         :where
+         [?p :block/name ?page-name]
+         [(clojure.string/starts-with? ?page-name "tasks/(t-")]
+         [?b :block/page ?p]
+         [?b :block/content ?content]
+         [(clojure.string/includes? ?content "latm-order:")]
+         [?b :block/uuid ?uuid]]
+      `)) as Array<[unknown, unknown, unknown]> | null
+      const sorted = (rows ?? [])
+        .map(([pageLower, uuid, content]) => ({
+          pageLower: typeof pageLower === 'string' ? pageLower.toLowerCase() : '',
+          uuid: normalizeUuid(uuid),
+          content: typeof content === 'string' ? content : '',
+        }))
+        .filter((r) => r.pageLower && r.uuid && parseOrderComment(r.content) !== undefined)
+        .sort((a, b) => (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0))
+      for (const row of sorted) {
+        if (map.has(row.pageLower)) continue
+        map.set(row.pageLower, { order: parseOrderComment(row.content) ?? null, blockUuid: row.uuid })
+      }
+      return { map, ok: true }
+    } catch (err) {
+      console.warn('[logseq-advanced-task-manager] order block query failed:', err)
+      return { map, ok: false }
+    }
+  }
+
   private rebuildTicketIndex(): void {
     const allByTicket = new Map<string, EntityRecord[]>()
     for (const record of [...this.tasksByLower.values(), ...this.projectsByLower.values()]) {
@@ -1013,4 +1112,16 @@ export class TaskManagerStore {
     }
     this.allLabels = labels
   }
+}
+
+/** A task's custom-sort rank and the uuid of the `latm-order` block holding it. */
+interface OrderInfo {
+  order: string | null
+  blockUuid: string | null
+}
+
+const NO_ORDER: OrderInfo = { order: null, blockUuid: null }
+
+function orderInfoFromExtracted(extracted: { order: string | null; blockUuids: string[] }): OrderInfo {
+  return { order: extracted.order, blockUuid: extracted.blockUuids[0] ?? null }
 }

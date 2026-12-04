@@ -22,6 +22,8 @@ function makeTask(
   const originalName = `Tasks/(T-${id}) Task ${id}`
   return {
     entityType: 'task',
+    order: null,
+    orderBlockUuid: null,
     originalName,
     lowerName: originalName.toLowerCase(),
     ticketId: `T-${id}`,

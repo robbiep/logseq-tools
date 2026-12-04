@@ -219,7 +219,7 @@ describe('query engine with a day-first format', () => {
   )
   const ids = (list: ReadonlyArray<{ numericId: number }>) => list.map((x) => x.numericId)
 
-  it.each(['custom', 'due', 'scheduled', 'created', 'edited', 'statusChanged'] as const)(
+  it.each(['due', 'scheduled', 'created', 'edited', 'statusChanged'] as const)(
     'sorts tasks by %s chronologically',
     (sortBy) => {
       expect(ids(sortTasks(tasks, DEFAULT_SETTINGS, { sortBy, today, dateFormat }))).toEqual([
@@ -248,7 +248,6 @@ describe('query engine with a day-first format', () => {
           DEFAULT_SETTINGS,
           undefined,
           today,
-          undefined,
           dateFormat
         )
       )

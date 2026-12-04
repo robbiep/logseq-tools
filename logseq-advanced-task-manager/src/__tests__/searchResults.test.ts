@@ -15,6 +15,8 @@ describe('SearchResultsManager (jsdom)', () => {
         'tasks/(t-1) call dad',
         {
           entityType: 'task',
+          order: null,
+          orderBlockUuid: null,
           originalName: 'Tasks/(T-1) Call dad',
           lowerName: 'tasks/(t-1) call dad',
           ticketId: 'T-1',
@@ -35,6 +37,8 @@ describe('SearchResultsManager (jsdom)', () => {
         'tasks/(t-2) ship v1',
         {
           entityType: 'task',
+          order: null,
+          orderBlockUuid: null,
           originalName: 'Tasks/(T-2) Ship v1',
           lowerName: 'tasks/(t-2) ship v1',
           ticketId: 'T-2',

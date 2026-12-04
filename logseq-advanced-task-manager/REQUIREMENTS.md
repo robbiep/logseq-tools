@@ -235,7 +235,7 @@ Persisted on the `[[Tasks]]` page (`pages/Tasks.md`) as a single-line HTML comme
 - `taskStatuses`, `projectStatuses`: `StatusDefinition[]` (Section 4.1).
 - `labelColors`: map of `labelName -> color`. A color is auto-assigned (hashed from a fixed palette) and persisted the first time a label is used.
 - `savedViews`, `projectSavedViews`: Hub saved custom views for the Tasks and Projects panes.
-- `viewSorts`: sort configs keyed by `preset:<tab>` (Hub status-group tab), `project:<P-N>` (Project page task list), and `task:<T-N>` (Task page subtasks), each `{ sortBy, sortDir, manualOrder }` where `manualOrder` stores immutable ticket IDs.
+- `viewSorts`: sort configs keyed by `preset:<tab>` (Hub status-group tab), `project:<P-N>` (Project page task list), and `task:<T-N>` (Task page subtasks), each `{ sortBy, sortDir }`. Manual order is not stored here: it lives on each Task page (Section 4.5).
 - `hubViewState`: active Hub pane, status-group tab, layout, filters, grouping, sort, and nested/Closed-subtask visibility, restored when the Hub reopens.
 
 Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized strings; queue writes serially; suppress self-writes by comparing serialized payloads; when `logseq.DB.onChanged` reports changes on `[[Tasks]]` from elsewhere (e.g. Git or Logseq Sync), reload the state; merge and de-duplicate if more than one `latm-state` comment is found.
@@ -245,6 +245,13 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
 - Managed by `StatusHistoryStore` (`store.statusHistory`): loaded after hydration and on `[[Tasks]]` DB changes, writes queued and consolidated, duplicate blocks merged, removed on entity delete and reset on graph change.
 - Transitions are recorded by plugin status edits (UI, bulk edits, linked `TODO` sync), entity creation, and hand-edits of `status::`; never by Settings status migrations.
 - `status-changed::` stays in Block 1 as the cached latest-transition timestamp for sorting and native queries. Recording started with this feature, so older entities show an empty history until their status next changes.
+
+### 4.5 Manual Order (per Task page)
+- A Task's manual ("custom") sort rank lives on its own page in one hidden single-line block: `<!-- latm-order: {"v":1,"key":"a0V"} -->`. `key` is a base-62 fractional-index key compared by code point; a missing or malformed key means unranked. Not in Block 1 (properties stay untouched) and never in `latm-state`.
+- Hidden on entity pages (main view and Right Sidebar) like the status-history block, never moved as a note (Promote to Task, duplicate merges), and appended at the end of the page when first written.
+- All ranks are read at hydration with one Datalog query and refreshed when the page changes (e.g. Logseq Sync / Git).
+- Manual mode is purely manual: ranked tasks in key order (reversed for `Desc`), then unranked tasks in ticket-number order. Status, priority and due date never affect it.
+- A drop writes only the moved task(s) (plus, on the first drop deep into an unranked list, the unranked rows above the drop point so nothing else moves). Reordering never stamps `edited::` / `status-changed::`.
 
 ---
 
@@ -416,7 +423,7 @@ When the user navigates to any Project page:
 - **`Display` popover:**
   - Layout (List / Table).
   - Group by: `Status` (current initial grouping; see `defaultHubGroupBy` in Section 4.2), `Status Group`, `Project`, `Priority`, or `No Grouping`.
-  - Sort: manual order by default (no sort selected), or `ID`, `Status`, `Priority`, `Due`, `Scheduled`, `Created Time`, `Edited Time`, `Status Changed Time`, `Name`, each `Asc`/`Desc`. Manual order is stored per tab (`viewSorts["preset:<tab>"]`) or per saved view.
+  - Sort: manual order by default (no sort selected), or `ID`, `Status`, `Priority`, `Due`, `Scheduled`, `Created Time`, `Edited Time`, `Status Changed Time`, `Name`, each `Asc`/`Desc`. Manual (custom) order is one global per-task rank (Section 4.5) shared by every view; only the sort choice is stored per tab (`viewSorts["preset:<tab>"]`) or per saved view.
   - `Show nested subtasks` (default on) and `Show Closed sub-tasks` (default off; saved with the Hub state and with custom views).
 - **Hierarchy-preserving tabs:** with nested subtasks on, a matching task pulls in its ancestors and subtasks even when they belong to another status group; Closed sub-tasks stay hidden unless `Show Closed sub-tasks` is on (always shown on `Closed`/`All`); rows in the Closed group are de-emphasized; an ancestor that fails explicit filters (e.g. search or labels) is kept as a dimmed, read-only context row.
 
@@ -434,7 +441,7 @@ When the user navigates to any Project page:
   - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, scheduled/due date (red accent when overdue).
 - **Multi-select & bulk edit:** row checkboxes with `Shift+Click` range and drag selection show a floating bulk-edit bar (`Status`, `Priority`, `Project`, `Due`, `Scheduled`, `Labels`, `Delete`) that exits on outside click or `Esc`.
 - **Drag-and-drop:**
-  - Reordering within a group updates the manual order. Reordering while a sort is active asks `"Would you like to remove sorting?"` before switching to manual order.
+  - Reordering within a group writes a fractional-index key only on the moved task(s) (one hidden `latm-order` block write per moved task; Block 1 and `[[Tasks]]` are not rewritten). Reordering while a sort is active asks `"Would you like to remove sorting?"`; confirming switches the view to manual order without moving anything (drag again to reorder).
   - Dropping a row onto another group updates the grouping attribute (`project::`, `status::`, or `priority::`); moving a parent task to another Project cascades `project::` to its subtasks.
 - **Inline Quick-Add Row:** each group has an `Add task to <group>...` input; `Enter` creates `Tasks/(T-N) <Title>` with that group's Project/Status/Priority (and the active tab's primary status when not on the default tab) pre-populated. Supports `[[` page autocomplete.
 
@@ -504,10 +511,12 @@ logseq-advanced-task-manager/
     │   ├── workflows.ts           # Default statuses, fixed status groups, icon catalog, categories, marker <-> category, status migrations
     │   ├── dates.ts               # preferredDateFormat formatting, timestamps, natural-language & Org date parsing, overdue checks
     │   ├── hierarchy.ts           # Cycle-safe subtask trees, filtered trees with context rows, descendants, progress rollups
-    │   ├── query.ts               # Filter/search/sort/group engine, hierarchy-preserving status-tab filtering, manual order
+    │   ├── query.ts               # Filter/search/sort/group engine, hierarchy-preserving status-tab filtering, custom-order move planner
+    │   ├── fractionalIndex.ts     # Base-62 fractional-index keys for manual order (generateKeyBetween, sanitize)
     │   ├── views.ts               # Saved view snapshot/apply/dirty-check/sanitization helpers
     │   ├── graphState.ts          # <!-- latm-state: ... --> serialize/parse/merge/migrate helpers, view-sort keys
     │   ├── statusHistory.ts       # <!-- latm-status-history: ... --> serialize/parse/merge/cap helpers
+    │   ├── orderBlock.ts          # <!-- latm-order: ... --> serialize/parse/extract helpers
     │   ├── legacy.ts              # Promotion parsing (markers, priority cookies, SCHEDULED/DEADLINE), linked-TODO parsing
     │   ├── pageIndex.ts           # [[Page]] trigger detection, title link segments, page candidate ranking
     │   └── reconcile.ts           # Duplicate ticket-ID detection, canonical entity choice, edited-link collision classification

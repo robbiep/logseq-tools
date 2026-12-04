@@ -57,6 +57,8 @@ export function createTaskRecord(overrides: Partial<TaskRecord> = {}): TaskRecor
     due: null,
     parentTask: null,
     labels: [],
+    order: null,
+    orderBlockUuid: null,
     rawBlock1Content: null,
     hasPropertiesBlock: true,
     ...overrides,
@@ -357,6 +359,7 @@ export function createMockMutations(
         titleChanged: false,
       }),
       updateTaskFields: noop,
+      updateTaskOrders: noop,
       updateProjectFields: noop,
       renameEntity: async (oldPageName, newRawTitle) => {
         const parsed = parseEntityPageName(oldPageName)

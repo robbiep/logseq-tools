@@ -97,7 +97,6 @@ export type SortDirection = 'asc' | 'desc'
 export interface ViewSortConfig {
   sortBy: TaskSortBy
   sortDir: SortDirection
-  manualOrder: string[]
 }
 
 export type HubPane = 'tasks' | 'projects' | 'legacy'
@@ -155,7 +154,6 @@ export interface SavedView {
   showSubtasks: boolean
   /** Show subtasks in the Closed status group (default false). */
   showClosedSubtasks: boolean
-  manualOrder: string[]
 }
 
 export interface HubTasksViewState {
@@ -243,6 +241,14 @@ export interface TaskRecord {
   createdAt?: string | null
   editedAt?: string | null
   statusChangedAt?: string | null
+  /**
+   * Global custom-sort rank from the page's hidden `<!-- latm-order: ... -->` block
+   * (`model/orderBlock.ts`; a `model/fractionalIndex.ts` key compared by code point);
+   * `null` = unranked (sorts after ranked tasks, by ticket number).
+   */
+  order: string | null
+  /** UUID of the block holding `order` (`null` when the page has none or it is unknown). */
+  orderBlockUuid: string | null
   rawBlock1Content: string | null
   hasPropertiesBlock: boolean
 }

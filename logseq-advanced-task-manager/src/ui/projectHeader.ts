@@ -18,7 +18,11 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { asHostElement } from './dom'
-import { clearGroupedListResources, renderGroupedList } from './groupedList'
+import {
+  clearGroupedListResources,
+  flushPendingKeyboardGrabFocus,
+  renderGroupedList,
+} from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
@@ -62,7 +66,6 @@ export interface ProjectViewState {
   groupBy: Exclude<HubGroupBy, 'project'>
   sortBy: TaskSortBy
   sortDir: SortDirection
-  manualOrder: string[]
   showCompleted: boolean
   collapsedGroups: Set<string>
   expandedSubtasks: Set<string>
@@ -519,24 +522,14 @@ export function renderProjectHeader(
   const storedProjectSort = settings.viewSorts?.[sortKey] ?? DEFAULT_VIEW_SORT
   viewState.sortBy = storedProjectSort.sortBy
   viewState.sortDir = storedProjectSort.sortDir
-  viewState.manualOrder = [...storedProjectSort.manualOrder]
   updateSortBtnLabel()
 
-  const persistProjectSort = (
-    nextSortBy: TaskSortBy,
-    nextSortDir: SortDirection,
-    nextOrder: string[]
-  ) => {
+  const persistProjectSort = (nextSortBy: TaskSortBy, nextSortDir: SortDirection) => {
     viewState.sortBy = nextSortBy
     viewState.sortDir = nextSortDir
-    viewState.manualOrder = [...nextOrder]
     const nextMap = sanitizeViewSortsMap({
       ...(ctx.store.settings.viewSorts ?? {}),
-      [sortKey]: {
-        sortBy: nextSortBy,
-        sortDir: nextSortDir,
-        manualOrder: nextOrder,
-      },
+      [sortKey]: { sortBy: nextSortBy, sortDir: nextSortDir },
     })
     persistGraphStatePatch(ctx, { viewSorts: nextMap })
     updateSortBtnLabel()
@@ -558,7 +551,6 @@ export function renderProjectHeader(
       settings,
       store.projectsByLower,
       undefined,
-      viewState.manualOrder,
       store.dateFormat
     )
     renderGroupedList(listWrap, ctx, {
@@ -576,12 +568,11 @@ export function renderProjectHeader(
       selectedTasks: viewState.selectedTasks,
       selectionAnchor: viewState.selectionAnchor,
       onReorderTasks: (req) => {
-        handleTaskListReorder({
+        void handleTaskListReorder({
           ctx,
           groupBy: viewState.groupBy,
           sortBy: viewState.sortBy,
           sortDir: viewState.sortDir,
-          manualOrder: viewState.manualOrder,
           visibleTasks: filtered,
           projects: [project],
           search: viewState.search,
@@ -592,12 +583,8 @@ export function renderProjectHeader(
           req,
           selectedTasks: viewState.selectedTasks!,
           selectionAnchor: viewState.selectionAnchor!,
-          onApplyCustomSort: (materialized) => {
-            persistProjectSort('custom', 'asc', materialized)
-            if (listWrap.isConnected) renderList()
-          },
-          onUpdateManualOrder: (nextOrder) => {
-            persistProjectSort('custom', 'asc', nextOrder)
+          onApplyCustomSort: () => {
+            persistProjectSort('custom', 'asc')
             if (listWrap.isConnected) renderList()
           },
         })
@@ -670,17 +657,17 @@ export function renderProjectHeader(
           sortDir: viewState.sortDir,
           onSelectSortBy: (nextSortBy) => {
             const nextDir = nextSortBy === 'custom' ? 'asc' : viewState.sortDir
-            persistProjectSort(nextSortBy, nextDir, viewState.manualOrder)
+            persistProjectSort(nextSortBy, nextDir)
             if (listWrap.isConnected) renderList()
             renderBody()
           },
           onSelectSortDir: (nextDir) => {
-            persistProjectSort(viewState.sortBy, nextDir, viewState.manualOrder)
+            persistProjectSort(viewState.sortBy, nextDir)
             if (listWrap.isConnected) renderList()
             renderBody()
           },
           onRemoveSort: () => {
-            persistProjectSort('custom', 'asc', viewState.manualOrder)
+            persistProjectSort('custom', 'asc')
             if (listWrap.isConnected) renderList()
             renderBody()
           },
@@ -723,4 +710,5 @@ export function renderProjectHeader(
   renderList()
   card.appendChild(tasksSection)
   container.appendChild(card)
+  flushPendingKeyboardGrabFocus(container)
 }

@@ -40,6 +40,8 @@ describe('InlinePillsManager (jsdom)', () => {
         'tasks/(t-42) call dad',
         {
           entityType: 'task',
+          order: null,
+          orderBlockUuid: null,
           originalName: 'Tasks/(T-42) Call dad',
           lowerName: 'tasks/(t-42) call dad',
           ticketId: 'T-42',

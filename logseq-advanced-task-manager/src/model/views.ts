@@ -47,7 +47,6 @@ const VALID_DUE_FILTERS = new Set<DueFilter>(['overdue', 'today', 'upcoming', 'n
 export const DEFAULT_VIEW_SORT: ViewSortConfig = {
   sortBy: 'custom',
   sortDir: 'asc',
-  manualOrder: [],
 }
 
 export function normalizeTaskSortBy(raw: unknown): TaskSortBy {
@@ -67,31 +66,20 @@ export function normalizeSortDirection(raw: unknown): SortDirection {
   return 'asc'
 }
 
-export function sanitizeManualOrder(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return []
-  const out: string[] = []
-  const seen = new Set<string>()
-  for (const item of raw) {
-    if (typeof item !== 'string') continue
-    const clean = item.trim().toUpperCase()
-    if (!clean || seen.has(clean)) continue
-    seen.add(clean)
-    out.push(clean)
-  }
-  return out
-}
-
+/**
+ * Sanitizes one `viewSorts` entry to `{ sortBy, sortDir }`; any other key is dropped. Manual
+ * order itself is never stored here (it lives on each task page's `latm-order` block).
+ */
 export function sanitizeViewSortConfig(raw: unknown): ViewSortConfig {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   return {
     sortBy: normalizeTaskSortBy(src.sortBy),
     sortDir: normalizeSortDirection(src.sortDir),
-    manualOrder: sanitizeManualOrder(src.manualOrder),
   }
 }
 
 export function isDefaultViewSortConfig(cfg: ViewSortConfig): boolean {
-  return cfg.sortBy === 'custom' && cfg.sortDir === 'asc' && cfg.manualOrder.length === 0
+  return cfg.sortBy === 'custom' && cfg.sortDir === 'asc'
 }
 
 export function sanitizeViewSortsMap(raw: unknown): Record<string, ViewSortConfig> {
@@ -263,7 +251,6 @@ export interface ViewStateSnapshot {
   filter: FilterState
   showSubtasks: boolean
   showClosedSubtasks?: boolean
-  manualOrder?: string[]
 }
 
 export function normalizeTaskViewMode(raw: unknown): TaskViewMode {
@@ -284,7 +271,6 @@ export function createSavedViewFromState(
     filter: cloneFilterState(snapshot.filter),
     showSubtasks: snapshot.showSubtasks,
     showClosedSubtasks: snapshot.showClosedSubtasks === true,
-    manualOrder: sanitizeManualOrder(snapshot.manualOrder),
   }
 }
 
@@ -298,7 +284,6 @@ export function applySavedViewToState(
     filter: cloneFilterState(view.filter),
     showSubtasks: view.showSubtasks,
     showClosedSubtasks: view.showClosedSubtasks === true,
-    manualOrder: sanitizeManualOrder(view.manualOrder),
   }
 }
 
@@ -380,7 +365,6 @@ export function sanitizeSavedViews(raw: unknown, defaultGroupBy: HubGroupBy): Sa
       filter: sanitizeFilterState(rec.filter, defaultGroupBy),
       showSubtasks: rec.showSubtasks !== false,
       showClosedSubtasks: rec.showClosedSubtasks === true,
-      manualOrder: sanitizeManualOrder(rec.manualOrder),
     })
   }
 
@@ -393,7 +377,6 @@ export function upsertSavedView(views: readonly SavedView[], next: SavedView): S
     ...next,
     viewMode: normalizeTaskViewMode(next.viewMode),
     filter: cloneFilterState(next.filter),
-    manualOrder: sanitizeManualOrder(next.manualOrder),
   }
   if (idx >= 0) {
     const copy = [...views]
@@ -458,7 +441,6 @@ export function duplicateSavedView(
     name: nextName,
     viewMode: normalizeTaskViewMode(src.viewMode),
     filter: cloneFilterState(src.filter),
-    manualOrder: sanitizeManualOrder(src.manualOrder),
   }))
 }
 
