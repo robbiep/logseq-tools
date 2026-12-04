@@ -35,7 +35,7 @@ On a graph with 5,000 tasks (2,383 active on the Active tab), two core interacti
 | **Wave 1** | `S6.3` | Decouple `SelectionController` logical keys from mounted DOM rows | None | `S6.1`, `S6.2` | **Low** | `src/ui/selectionController.ts` |
 | **Wave 2** | `S6.4` | Fix drag-and-drop `pointermove` layout thrashing, ghost cap & drop batching | `S6.2` *(soft: `styles.ts`)* | `S6.1`, `S6.3` *(if not merged yet)* | **High** | `src/ui/groupedList.ts`, `src/styles.ts` |
 | **Wave 3** | `S6.5` | List-level 50-row lazy loading (`IntersectionObserver`) + Option A Select All | `S6.3`, `S6.4` | None *(owns `groupedList.ts`)* | **High** | `src/ui/groupedList.ts`, `src/ui/tasksHub.ts` |
-| **Wave 4** *(Optional)* | `S6.6` | Incremental store index updates & debounced `manualOrder` persistence | `S6.1` | `S6.4`, `S6.5` | **Medium** | `src/data/store.ts`, `src/data/graphState.ts` |
+| **Wave 4** *(Optional)* | `S6.6` | Incremental store index updates & label rebuild skipping | `S6.1`, `S6.8` | `S6.4`, `S6.5` | **Medium** | `src/data/store.ts` |
 | **Wave 4** *(Optional)* | `S6.7` | Targeted in-place row patching & delegated events for single-task edits | `S6.1`, `S6.5` | `S6.6` | **High** | `src/data/store.ts`, `src/host/pageViews.ts`, `src/ui/tasksHub.ts`, `src/ui/groupedList.ts` |
 
 ### Dependency Graph
@@ -47,13 +47,14 @@ flowchart LR
   S63["S6.3 SelectionController logical keys (Low)"]
   S64["S6.4 Drag-and-drop hot path + batching (High)"]
   S65["S6.5 50-row lazy load + Option A Select All (High)"]
-  S66["S6.6 Optional: Incremental store index + manualOrder debounce (Medium)"]
+  S66["S6.6 Optional: Incremental store index + label rebuild skipping (Medium)"]
   S67["S6.7 Optional: In-place row patching + event delegation (High)"]
 
   S62 -.->|soft: styles.ts| S64
   S63 --> S65
   S64 --> S65
   S61 --> S66
+  S68["S6.8 Fractional-index custom order"] --> S66
   S61 --> S67
   S65 --> S67
 ```
@@ -62,7 +63,7 @@ flowchart LR
 > - **Wave 1 (`S6.1`, `S6.2`, `S6.3`)** touch completely disjoint production files and can be dispatched to **3 agents in parallel** right away.
 > - **Wave 2 (`S6.4`)** can start as soon as `S6.2` lands (or in parallel with `S6.1` + `S6.3` if `styles.ts` edits stay in separate sections).
 > - **Wave 3 (`S6.5`)** must wait for both `S6.3` and `S6.4` because it builds on `SelectionController`'s logical-key API and modifies `groupedList.ts` heavily.
-> - **Wave 4 (`S6.6`)** can actually run in parallel with `S6.4`/`S6.5` once `S6.1` lands; `S6.7` must wait for `S6.1` and `S6.5`.
+> - **Wave 4 (`S6.6`)** can actually run in parallel with `S6.4`/`S6.5` once `S6.1` and `S6.8` land (it reuses S6.8's `upsertLocalEntities` / `replaceInTicketIndex`); `S6.7` must wait for `S6.1` and `S6.5`.
 
 ---
 
@@ -252,26 +253,26 @@ flowchart LR
 
 ---
 
-### `S6.6` *(Optional / Wave 4)* — Incremental Store Indexing & Debounced `manualOrder` Persistence
+### `S6.6` *(Optional / Wave 4)* — Incremental Store Indexing & Label Rebuild Skipping
 
-- **Branch / Session:** `S6-6-incremental-store-index-and-manual-order-debounce` / `S6.6 - Incremental store indexing and debounced manualOrder writes`
-- **Depends On:** `S6.1`
+- **Branch / Session:** `S6-6-incremental-store-index-and-label-skip` / `S6.6 - Incremental store indexing and label rebuild skipping`
+- **Depends On:** `S6.1`, `S6.8` *(reuses its `upsertLocalEntities` / `replaceInTicketIndex`)*
 - **Parallelizable With:** `S6.4`, `S6.5`
-- **Recommended LLM Effort:** **Medium** — Clean store/persistence optimization with strict graph-switch & 3-way merge safety invariants.
+- **Recommended LLM Effort:** **Medium** — Store-only optimization; the incremental index must stay identical to a full rebuild.
+- **Revised after `S6.8`:** `S6.8` moved manual order out of `latm-state` into a hidden `<!-- latm-order: ... -->` block per Task page (`viewSorts` keeps only `{ sortBy, sortDir }`), so drags no longer rewrite `[[Tasks]]`. The original "debounced `manualOrder` persistence" half (and its `src/data/graphState.ts` touchpoint) is obsolete and dropped; remaining `viewSorts` writes are rare sort-mode clicks.
 - **Goal:**
-  Eliminate O(5,000) full-store index rebuilds on single-entity edits and avoid synchronous 40KB+ `latm-state` comment rewrites on rapid drag-and-drop reorders.
+  Eliminate O(N) full ticket-index rebuilds and O(N) label scans on single-entity edits and custom-order drops.
 - **Key Codebase Touchpoints:**
-  - `src/data/store.ts` (`upsertLocalEntity`, `removeLocalEntity`, `rebuildTicketIndex`, `rebuildLabels`)
-  - `src/data/graphState.ts` (`GraphStatePersistence` — optional short debounce or coalescing for back-to-back `viewSorts` writes, flushed in `flushPendingWrites()`)
-  - `src/__tests__/graphState.test.ts`
+  - `src/data/store.ts` (`upsertLocalEntity`, `upsertLocalEntities`, `removeLocalEntity`, `replaceInTicketIndex`, `rebuildTicketIndex`, `rebuildLabels`, `allLabels`, `batch`, `refreshPages`)
+  - New: `src/__tests__/storeIndex.test.ts`
 - **Implementation Notes:**
-  - In `upsertLocalEntity`: update only the affected `record.ticketId` bucket in `entitiesByTicketIdAll` / `entitiesByTicketId` instead of iterating all 5,000 entities; only run `rebuildLabels()` when `labels` actually changed (or add new labels incrementally).
-  - Preserve full `rebuildTicketIndex()` / `rebuildLabels()` on full hydration and `renameLocalEntity`.
-  - Coalesce rapid `viewSorts` (`manualOrder`) writes cleanly while keeping `flushPendingWrites()` (awaited in `beforeunload`) and 3-way merge intact.
+  - `upsertLocalEntity` / `upsertLocalEntities` / `removeLocalEntity` update only the affected ticket ID's bucket in `entitiesByTicketIdAll` / `entitiesByTicketId` (replace in slot, append a new record, remove a deleted one, re-pick the canonical entity), keeping the order a full rebuild would produce. A task ↔ project switch under one page name, or an index that no longer holds the previous record, falls back to `rebuildTicketIndex()`.
+  - Labels rebuild only when some entity's `labels` changed (or a removed entity had labels): `allLabels` becomes a lazily rebuilt getter over a dirty flag, replacing the per-notify `rebuildLabels()` and the batch's `batchLabelsDirty`. Covers single edits, order-only drops (`upsertLocalEntities`), `batch()` flushes and `refreshPages`.
+  - Preserve full `rebuildTicketIndex()` / `rebuildLabels()` on hydration, `renameLocalEntity`, `resetForGraphChange`, and settings/graph-state changes (`labelColors`).
 - **Acceptance Criteria:**
-  - Single-task status/priority edits perform O(1) ticket-index updates and skip `rebuildLabels()` when labels are unchanged.
-  - Rapid consecutive drag reorders coalesce into a single `[[Tasks]]` write without losing edits on unload or graph switch.
-  - Existing `graphState` / `graphSwitchWrites` tests pass; `npm run check` passes.
+  - Single-task status/priority edits and custom-order drops update the ticket index per ticket ID (no `rebuildTicketIndex()`) and skip `rebuildLabels()` when labels are unchanged.
+  - Store tests prove the incremental index equals a full rebuild across edit, add, remove, duplicate-ID, task ↔ project and rename cases, and that `allLabels` stays correct after label add/remove, entity delete and `labelColors` changes.
+  - `npm run check` passes; optionally compare `npm run perf` before/after.
 
 ---
 
