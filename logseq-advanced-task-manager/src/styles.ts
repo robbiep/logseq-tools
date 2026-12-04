@@ -2024,6 +2024,19 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   border-bottom: 1px solid color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.25)) 55%, transparent);
   font-size: 16px;
   transition: background 0.1s ease, scale 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+  /*
+   * Let the browser skip layout/paint of off-screen rows in long lists. The
+   * intrinsic size is the content-box height of a row never rendered: padding
+   * (7px + 7px) and the 1px border are added on top, giving the usual 39px row.
+   * \`auto\` keeps a row's last rendered size. Full
+   * re-renders replace every row, so \`ui/rowLayout.ts\` copies each old row's
+   * height onto its replacement and restores the top visible row's position;
+   * without it rows above the viewport fall back to the placeholder and scroll jumps.
+   * Paint containment only clips descendants: the row's own box-shadow/outline
+   * still render, and popovers/menus mount on \`doc.body\`, outside the row.
+   */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
 }
 
 .latm-task-row:hover {
