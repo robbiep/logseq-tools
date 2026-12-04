@@ -139,7 +139,6 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
       task: {
         entityType: 'task',
         order: null,
-        orderBlockUuid: null,
         originalName: `Tasks/(T-1) ${input.title}`,
         lowerName: `tasks/(t-1) ${input.title}`.toLowerCase(),
         ticketId: 'T-1',
@@ -154,6 +153,7 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
         labels: input.labels ?? [],
         rawBlock1Content: null,
         hasPropertiesBlock: true,
+        statusHistory: [],
       },
       titleChanged: false,
     }))
@@ -172,6 +172,7 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
         labels: input.labels ?? [],
         rawBlock1Content: null,
         hasPropertiesBlock: true,
+        statusHistory: [],
       },
       titleChanged: false,
     }))

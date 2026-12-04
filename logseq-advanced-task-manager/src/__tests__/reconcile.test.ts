@@ -5,6 +5,7 @@ import { EntityMutations } from '../data/mutations'
 import { TicketReconciler, type TicketReconcilerCallbacks } from '../data/reconcile'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
+import { parseBlock1Meta, serializeBlock1MetaComment } from '../model/latmBlock1'
 import { extractEntityLinksFromText, parseEntityPageName } from '../model/naming'
 import {
   chooseCanonicalEntity,
@@ -12,11 +13,6 @@ import {
   detectTicketConflicts,
   isPageBlocksEmpty,
 } from '../model/reconcile'
-import {
-  isStatusHistoryBlockContent,
-  parsePageStatusHistoryComment,
-  serializePageStatusHistoryComment,
-} from '../model/statusHistory'
 import type { TaskRecord } from '../model/types'
 import { createMockMutations, createMockStore, createTaskRecord } from './helpers/factories'
 import {
@@ -36,7 +32,6 @@ function makeTask(
   return {
     entityType: 'task',
     order: null,
-    orderBlockUuid: null,
     originalName,
     lowerName: originalName.toLowerCase(),
     ticketId: `T-${numericId}`,
@@ -51,6 +46,7 @@ function makeTask(
     labels: [],
     rawBlock1Content: null,
     hasPropertiesBlock: false,
+    statusHistory: [],
     ...overrides,
   }
 }
@@ -399,46 +395,38 @@ describe('TicketReconciler', () => {
       expect(fake.inspect.page(DUP)).toBeNull()
     })
 
-    it('merges the duplicate history into canonical and moves only user notes above it', async () => {
+    it('merges the duplicate\'s Block 1 history into canonical\'s Block 1 and moves only user notes', async () => {
       const t = (at: string, from: string | null, to: string) => ({ at, from, to })
       const canonHistory = [t('2026-11-01 09:00', null, 'Todo'), t('2026-11-02 09:00', 'Todo', 'In Progress')]
       const dupHistory = [t('2026-11-03 09:00', null, 'Todo'), canonHistory[1]]
+      const canonBlock1 = `status:: In Progress\n${serializeBlock1MetaComment({ order: null, history: canonHistory })}`
       setup([
         {
           name: CANON,
           blocks: [
-            { content: 'status:: In Progress', uuid: 'canon-props' },
+            { content: canonBlock1, uuid: 'canon-props' },
             { content: 'Existing note', uuid: 'e1' },
-            { content: serializePageStatusHistoryComment(canonHistory), uuid: 'canon-hist' },
           ],
         },
         {
           name: DUP,
           blocks: [
-            ...(DUP_PAGE.blocks as FakeBlockSeed[]),
-            { content: serializePageStatusHistoryComment(dupHistory), uuid: 'dup-hist' },
+            {
+              content: `status:: Todo\n${serializeBlock1MetaComment({ order: null, history: dupHistory })}`,
+              uuid: 'dup-props',
+            },
+            ...(DUP_PAGE.blocks as FakeBlockSeed[]).slice(1),
           ],
         },
       ])
-      vi.mocked(store.statusHistory.mergeAndWriteOnPage).mockRestore()
+      store.upsertLocalEntity({ ...canonical, rawBlock1Content: canonBlock1 })
 
-      await reconciler.resolveByRenamingCanonical(canonical, DUP, 'Task 2')
+      await reconciler.resolveByRenamingCanonical(store.getTask(CANON)!, DUP, 'Task 2')
 
-      // The duplicate's history block was never moved as a note.
+      // The duplicate's Block 1 (with its history) was never moved as a note.
       expect(fake.Editor.moveBlock.mock.calls.map((c) => c[0])).toEqual(['n1', 'n2'])
-      expect(treeUuids(fake.inspect.blocks(CANON))).toEqual([
-        'canon-props',
-        'e1',
-        'n1',
-        'n1a',
-        'n2',
-        'canon-hist',
-      ])
-      const historyBlocks = fake.inspect
-        .blocks(CANON)
-        .filter((b) => isStatusHistoryBlockContent(b.content))
-      expect(historyBlocks).toHaveLength(1)
-      expect(parsePageStatusHistoryComment(historyBlocks[0].content)).toEqual([
+      expect(treeUuids(fake.inspect.blocks(CANON))).toEqual(['canon-props', 'e1', 'n1', 'n1a', 'n2'])
+      expect(parseBlock1Meta(fake.inspect.block('canon-props')!.content).history).toEqual([
         ...canonHistory,
         dupHistory[0],
       ])

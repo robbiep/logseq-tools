@@ -1,10 +1,9 @@
 /**
  * Per-entity status transition history (pure helpers, no @logseq/libs or DOM).
  *
- * Each Task/Project page stores its own history in one dedicated top-level block holding a
- * single-line HTML comment (the owning page identifies the entity, so no ticket ID is stored):
- *
- *   <!-- latm-status-history: {"v":1,"entries":[{"at":"2026-11-27 09:00","from":null,"to":"Todo"}]} -->
+ * Each Task/Project's history lives in its Block 1 `<!-- latm: {...} -->` comment (`history`
+ * key, `model/latmBlock1.ts`), written in the same block update as `status::`, so Logseq's
+ * native undo/redo reverts it together with the status.
  *
  * `at` uses the same plaintext `<preferredDateFormat> HH:mm` timestamp as `created::`
  * / `edited::` / `status-changed::`. Status names are stored as plain text (never
@@ -12,13 +11,11 @@
  * the JSON strings.
  */
 
-import { stringifyForHtmlComment } from './commentJson'
-
-export const STATUS_HISTORY_VERSION = 1
-export const STATUS_HISTORY_COMMENT_PREFIX = 'latm-status-history:'
-export const STATUS_HISTORY_LINE_RE = /^\s*<!--\s*latm-status-history:\s*(\{.*\})\s*-->\s*$/
-/** Upper bound per entity so a long-lived entity can't grow its block without limit. */
-export const MAX_STATUS_HISTORY_ENTRIES = 200
+/**
+ * Upper bound per entity (newest kept) so Block 1, which anyone opening the page in the editor
+ * sees raw, stays compact.
+ */
+export const MAX_STATUS_HISTORY_ENTRIES = 50
 
 export interface StatusTransition {
   /** Plaintext timestamp of the change. */
@@ -90,105 +87,4 @@ export function appendStatusTransition(
   const clean = sanitizeTransition(transition)
   if (!clean) return entries.slice()
   return [...entries, clean].slice(-MAX_STATUS_HISTORY_ENTRIES)
-}
-
-export function serializePageStatusHistoryComment(entries: ReadonlyArray<StatusTransition>): string {
-  const payload = {
-    v: STATUS_HISTORY_VERSION,
-    entries: sanitizeStatusHistoryEntries(entries),
-  }
-  const safeJson = stringifyForHtmlComment(payload)
-  return `<!-- ${STATUS_HISTORY_COMMENT_PREFIX} ${safeJson} -->`
-}
-
-/**
- * Parses the first valid `latm-status-history` comment line in `content`. Returns `null` when
- * no line parses to a payload with an `entries` array.
- */
-export function parsePageStatusHistoryComment(
-  content: string | null | undefined
-): StatusTransition[] | null {
-  if (!content || typeof content !== 'string') return null
-  for (const line of content.split(/\r?\n/)) {
-    const match = line.match(STATUS_HISTORY_LINE_RE)
-    if (!match) continue
-    try {
-      const parsed = JSON.parse(match[1]) as unknown
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue
-      const rawEntries = (parsed as Record<string, unknown>).entries
-      if (!Array.isArray(rawEntries)) continue
-      return sanitizeStatusHistoryEntries(rawEntries)
-    } catch {
-      continue
-    }
-  }
-  return null
-}
-
-/**
- * True when a block holds nothing but `latm-status-history` comment line(s), i.e. it is a
- * plugin-owned history block rather than a user note.
- */
-export function isStatusHistoryBlockContent(content: string | null | undefined): boolean {
-  if (!content || typeof content !== 'string') return false
-  const lines = content.split(/\r?\n/).filter((l) => l.trim())
-  if (lines.length === 0) return false
-  return lines.every((l) => STATUS_HISTORY_LINE_RE.test(l)) && parsePageStatusHistoryComment(content) !== null
-}
-
-export interface ExtractedPageStatusHistory {
-  entries: StatusTransition[]
-  /** Every block UUID holding a history comment on this page (first is canonical). */
-  blockUuids: string[]
-  canonicalBlockUuid: string | null
-}
-
-export interface BlockLike {
-  uuid?: unknown
-  content?: unknown
-  children?: unknown
-}
-
-/**
- * Collects a Task/Project page's status history from its block tree (recursively), merging
- * entries across duplicate history blocks (e.g. after a sync conflict).
- */
-export function extractPageStatusHistoryFromBlocks(
-  blocks: ReadonlyArray<BlockLike>
-): ExtractedPageStatusHistory {
-  const lists: StatusTransition[][] = []
-  const blockUuids: string[] = []
-
-  const visit = (list: ReadonlyArray<BlockLike>): void => {
-    for (const blk of list) {
-      const content = typeof blk.content === 'string' ? blk.content : null
-      if (isStatusHistoryBlockContent(content)) {
-        lists.push(parsePageStatusHistoryComment(content) ?? [])
-        if (typeof blk.uuid === 'string' && blk.uuid) blockUuids.push(blk.uuid)
-      }
-      if (Array.isArray(blk.children) && blk.children.length > 0) {
-        visit(blk.children as BlockLike[])
-      }
-    }
-  }
-  visit(blocks)
-
-  return {
-    entries: lists.length > 0 ? mergeStatusHistoryEntries(lists) : [],
-    blockUuids,
-    canonicalBlockUuid: blockUuids[0] ?? null,
-  }
-}
-
-export function statusHistoriesEqual(
-  a: ReadonlyArray<StatusTransition> | undefined,
-  b: ReadonlyArray<StatusTransition> | undefined
-): boolean {
-  const left = a ?? []
-  const right = b ?? []
-  if (left.length !== right.length) return false
-  for (let i = 0; i < left.length; i++) {
-    if (transitionKey(left[i]) !== transitionKey(right[i])) return false
-  }
-  return true
 }

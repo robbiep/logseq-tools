@@ -6,6 +6,8 @@ import {
   patchPropertiesContent,
   replacePropertyLinkTarget,
 } from '../model/properties'
+import { parseBlock1Meta, serializeBlock1MetaComment } from '../model/latmBlock1'
+import type { StatusTransition } from '../model/statusHistory'
 
 describe('properties', () => {
   it('detects pure properties blocks vs prose blocks', () => {
@@ -93,5 +95,85 @@ describe('properties', () => {
     expect(res.changed).toBe(true)
     expect(res.content).toContain('project:: [[Projects/(P-5) New Name]]')
     expect(res.content).toContain('priority:: Low')
+  })
+})
+
+describe('Block 1 latm metadata comment (B2.6)', () => {
+  const T1: StatusTransition = { at: '2026-12-04 16:35', from: null, to: 'Todo' }
+  const T2: StatusTransition = { at: '2026-12-04 16:44', from: 'Todo', to: 'In Progress' }
+  const comment = (meta: { order?: string | null; history?: StatusTransition[] }) =>
+    serializeBlock1MetaComment({ order: meta.order ?? null, history: meta.history ?? [] })!
+
+  it('round-trips compact metadata and omits empty keys / the whole comment', () => {
+    const line = comment({ order: 'a0V', history: [T1] })
+    expect(line).toBe(
+      '<!-- latm: {"v":1,"order":"a0V","history":[{"at":"2026-12-04 16:35","from":null,"to":"Todo"}]} -->'
+    )
+    expect(parseBlock1Meta(`status:: Todo\n${line}`)).toEqual({ order: 'a0V', history: [T1] })
+    expect(comment({ history: [T1] })).not.toContain('order')
+    expect(serializeBlock1MetaComment({ order: null, history: [] })).toBeNull()
+    // Wiki-links and `-->` are escaped inside the JSON.
+    const tricky = comment({ history: [{ at: 't', from: '[[A]]', to: 'x-->y' }] })
+    expect(tricky).not.toContain('[[')
+    expect(tricky.match(/-->/g)).toHaveLength(1)
+    expect(parseBlock1Meta(tricky).history[0].to).toBe('x-->y')
+  })
+
+  it('treats malformed or missing metadata as empty without throwing', () => {
+    expect(parseBlock1Meta('status:: Todo\n<!-- latm: {not json -->')).toEqual({ order: null, history: [] })
+    expect(parseBlock1Meta('status:: Todo\n<!-- latm: [1,2] -->')).toEqual({ order: null, history: [] })
+    expect(parseBlock1Meta('status:: Todo')).toEqual({ order: null, history: [] })
+    expect(parseBlock1Meta(null)).toEqual({ order: null, history: [] })
+    expect(
+      parseBlock1Meta('<!-- latm: {"v":1,"order":"??","history":[{"at":"","to":"x"},{"at":"t","to":"Done"}]} -->')
+    ).toEqual({ order: null, history: [{ at: 't', from: null, to: 'Done' }] })
+  })
+
+  it('keeps Block 1 a properties block with its comment; prose or a lone comment is not', () => {
+    const line = comment({ order: 'a0' })
+    expect(isPropertiesBlock(`status:: Todo\n${line}`)).toBe(true)
+    // A hand edit that left a property below the comment is still Block 1 (repaired on write).
+    expect(isPropertiesBlock(`status:: Todo\n${line}\npriority:: High`)).toBe(true)
+    // A duplicated comment (sync conflict) too: never prepend a second properties block.
+    expect(isPropertiesBlock(`status:: Todo\n${line}\n${line}`)).toBe(true)
+    expect(isPropertiesBlock(line)).toBe(false)
+    expect(isPropertiesBlock(`status:: Todo\n${line}\nsome prose`)).toBe(false)
+    expect(isPropertiesBlock('status:: Todo\n<!-- some other comment -->')).toBe(false)
+    // Parsed properties ignore the comment.
+    expect(parseTaskProperties(`status:: Done\n${line}`).status).toBe('Done')
+  })
+
+  it('inserts, updates and removes properties above the comment, re-emitting it last', () => {
+    const line = comment({ history: [T1] })
+    const base = `status:: Todo\nedited:: x\n${line}`
+    expect(patchPropertiesContent(base, { status: 'In Progress', priority: 'High', edited: null })).toBe(
+      `status:: In Progress\npriority:: High\n${line}`
+    )
+  })
+
+  it('replaces the metadata in the same patch, or drops it with null', () => {
+    const base = `status:: Todo\n${comment({ order: 'a0', history: [T1] })}`
+    expect(
+      patchPropertiesContent(base, { status: 'In Progress' }, { order: 'a0', history: [T1, T2] })
+    ).toBe(`status:: In Progress\n${comment({ order: 'a0', history: [T1, T2] })}`)
+    expect(patchPropertiesContent(base, {}, null)).toBe('status:: Todo')
+    expect(patchPropertiesContent('', { status: 'Todo' }, { order: null, history: [T1] })).toBe(
+      `status:: Todo\n${comment({ history: [T1] })}`
+    )
+    // A comment with no property above it is never written.
+    expect(patchPropertiesContent('', {}, { order: 'a0', history: [] })).toBe('')
+  })
+
+  it('repairs properties a hand edit left below the comment, and malformed / duplicate comments', () => {
+    const line = comment({ history: [T1] })
+    expect(patchPropertiesContent(`status:: Todo\n${line}\npriority:: High`, {})).toBe(
+      `status:: Todo\npriority:: High\n${line}`
+    )
+    expect(
+      patchPropertiesContent('status:: Todo\n<!-- latm: {broken -->', {}, { order: null, history: [T2] })
+    ).toBe(`status:: Todo\n${comment({ history: [T2] })}`)
+    expect(patchPropertiesContent(`status:: Todo\n${line}\n${comment({ order: 'a0' })}`, {})).toBe(
+      `status:: Todo\n${line}`
+    )
   })
 })

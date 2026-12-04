@@ -22,6 +22,7 @@ import { TodoSyncManager } from '../../data/todoSync'
 import { formatEntityPageName, formatTicketId, parseEntityPageName } from '../../model/naming'
 import type { StatusTransition } from '../../model/statusHistory'
 import type {
+  EntityRecord,
   EntityType,
   GraphState,
   PluginSettings,
@@ -58,9 +59,9 @@ export function createTaskRecord(overrides: Partial<TaskRecord> = {}): TaskRecor
     parentTask: null,
     labels: [],
     order: null,
-    orderBlockUuid: null,
     rawBlock1Content: null,
     hasPropertiesBlock: true,
+    statusHistory: [],
     ...overrides,
   }
 }
@@ -84,6 +85,7 @@ export function createProjectRecord(overrides: Partial<ProjectRecord> = {}): Pro
     labels: [],
     rawBlock1Content: null,
     hasPropertiesBlock: true,
+    statusHistory: [],
     ...overrides,
   }
 }
@@ -144,8 +146,7 @@ export interface MockStoreSeed {
   /** Initial `store.version` (applied after seeding). */
   version?: number
   /**
-   * Status history served by `store.statusHistory.get(ticketId)`, keyed by ticket ID (those
-   * entities also report `hasLoaded` and no history block UUIDs).
+   * Status history assigned to the seeded records' `statusHistory`, keyed by ticket ID.
    */
   statusHistory?: Record<string, StatusTransition[]>
   /** `'stub'` (default): no Logseq I/O. `'logseq'`: every method calls through. */
@@ -203,27 +204,18 @@ export function createMockStore(
   }
   // Notifying upserts also rebuild `allLabels`; nobody is subscribed yet, and `version` is
   // reset below.
-  for (const task of seed.tasks ?? []) store.upsertLocalEntity(task)
-  for (const project of seed.projects ?? []) store.upsertLocalEntity(project)
+  // Seeded history stands in for the entities' Block 1 `latm` histories. Assigned onto the
+  // seed record itself, so tests that later mutate or compare that object keep its identity.
+  const withHistory = <T extends EntityRecord>(entity: T): T => {
+    const history = seed.statusHistory?.[entity.ticketId.trim().toUpperCase()]
+    if (history) entity.statusHistory = history
+    return entity
+  }
+  for (const task of seed.tasks ?? []) store.upsertLocalEntity(withHistory(task))
+  for (const project of seed.projects ?? []) store.upsertLocalEntity(withHistory(project))
   if (seed.dateFormat !== undefined) store.dateFormat = seed.dateFormat
   if (seed.startOfWeek !== undefined) store.startOfWeek = seed.startOfWeek
   store.version = seed.version ?? 0
-
-  if (seed.statusHistory) {
-    // Seeded history stands in for entity pages already loaded this session.
-    const history = seed.statusHistory
-    vi.spyOn(store.statusHistory, 'get').mockImplementation(
-      (ticketId: string) => history[ticketId.trim().toUpperCase()] ?? []
-    )
-    vi.spyOn(store.statusHistory, 'hasLoaded').mockReturnValue(true)
-    vi.spyOn(store.statusHistory, 'getBlockUuids').mockReturnValue([])
-  }
-  if (stubIo) {
-    // Per-page history reads/writes need a Logseq host: inert unless `io: 'logseq'`.
-    vi.spyOn(store.statusHistory, 'loadForEntity').mockResolvedValue(false)
-    vi.spyOn(store.statusHistory, 'recordOnPage').mockResolvedValue(undefined)
-    vi.spyOn(store.statusHistory, 'mergeAndWriteOnPage').mockResolvedValue(undefined)
-  }
 
   const realUpdateGraphState = store.updateGraphState.bind(store)
   const defaults: StoreMethodOverrides = stubIo

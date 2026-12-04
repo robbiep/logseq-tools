@@ -9,7 +9,7 @@ import {
   withoutHubViewState,
 } from '../model/graphState'
 import { parseEntityPageName } from '../model/naming'
-import { extractOrderFromBlocks, parseOrderComment } from '../model/orderBlock'
+import { parseBlock1Meta } from '../model/latmBlock1'
 import {
   isPropertiesBlock,
   parseProjectProperties,
@@ -38,8 +38,6 @@ import {
   type ReadGraphStateResult,
   type ReadGraphStateStatus,
 } from './graphState'
-import { StatusHistoryStore } from './statusHistory'
-import { normalizeUuid } from './uuid'
 
 type StoreListener = () => void
 
@@ -136,13 +134,6 @@ export class TaskManagerStore {
   public version = 0
   /** What the notification that produced `version` changed; see `StoreChange`. */
   public lastChange: StoreChange = { kind: 'full', version: 0 }
-  /**
-   * Monotonic counter bumped by every status-history-only notification
-   * (`notifyStatusHistory()`). Status Change History sections key their render on
-   * `version` + this, so a history change re-renders them without bumping `version`
-   * (which would re-render every mounted Tasks Hub).
-   */
-  public statusHistoryVersion = 0
   public hasHydratedGraph = false
   public lastHydratedGraphUrl: string | null = null
   /** Display name of the graph last hydrated (for user-facing messages); null until hydrated. */
@@ -152,7 +143,6 @@ export class TaskManagerStore {
   private listeners = new Set<StoreListener>()
   /** Changes noted since the last delivered notification (`null` = none yet). */
   private pendingChange: PendingStoreChange | null = null
-  private statusHistoryListeners = new Set<StoreListener>()
   private hydrating: Promise<HydrateResult> | null = null
   private rehydrateRequested = false
   private rawLocalSettings: Record<string, unknown> = {}
@@ -172,8 +162,6 @@ export class TaskManagerStore {
   private batchDepth = 0
   /** A `notify()` was deferred by an active batch; the outermost batch flushes it. */
   private batchDirty = false
-  /** A `notifyStatusHistory()` was deferred by an active batch; the outermost batch flushes it. */
-  private batchStatusHistoryDirty = false
   /** An in-memory durable (`latm-state`) change made before settling that still needs persisting. */
   private pendingGraphStatePersist = false
   /** An in-memory `hubViewState` change made before settling that still needs persisting. */
@@ -181,13 +169,6 @@ export class TaskManagerStore {
   private lastDedupeKey = ''
   private lastDedupeAt = 0
   private graphPersistence = new GraphStatePersistence()
-  /**
-   * Per-entity status transition history, persisted on each entity's own page. Its changes
-   * go to the separate status-history topic (`subscribeStatusHistory`), never `notify()`:
-   * only Task/Project entity pages show history, so a history write/load must not
-   * re-render the Tasks Hub (a status change would otherwise rebuild it twice).
-   */
-  public readonly statusHistory = new StatusHistoryStore(() => this.notifyStatusHistory())
 
   public get hasLoadedGraphStateFromPage(): boolean {
     return this.graphStateLoadedFromPage
@@ -304,19 +285,6 @@ export class TaskManagerStore {
   }
 
   /**
-   * Subscribes to status-history-only changes (cache loads, hydrations and writes of
-   * `store.statusHistory`). Entity / graph-state / settings changes still go through
-   * `subscribe()`; its listeners are expected to re-sync history views as part of their
-   * full refresh, so the two topics never need to be combined by callers.
-   */
-  public subscribeStatusHistory(listener: StoreListener): () => void {
-    this.statusHistoryListeners.add(listener)
-    return () => {
-      this.statusHistoryListeners.delete(listener)
-    }
-  }
-
-  /**
    * Runs `fn` with store notifications deferred: every `notify()` (including those from
    * `upsertLocalEntity` / `removeLocalEntity` / `renameLocalEntity` / `updateGraphState`)
    * made while it runs is collapsed into at most one `notify()` when
@@ -337,12 +305,6 @@ export class TaskManagerStore {
       if (this.epoch === epoch && this.batchDepth > 0) {
         this.batchDepth--
         if (this.batchDepth === 0) {
-          // History first: a full `notify()` refresh then renders history sections with
-          // the already-bumped `statusHistoryVersion` and skips a second history render.
-          if (this.batchStatusHistoryDirty) {
-            this.batchStatusHistoryDirty = false
-            this.notifyStatusHistory()
-          }
           if (this.batchDirty) {
             this.batchDirty = false
             // Delivers what the batch noted (one task's update stays `task-updated`).
@@ -402,26 +364,6 @@ export class TaskManagerStore {
         fn()
       } catch (err) {
         console.error('[logseq-advanced-task-manager] store listener error:', err)
-      }
-    }
-  }
-
-  /**
-   * Bumps `statusHistoryVersion` and calls status-history listeners only (never the
-   * `subscribe()` listeners, so mounted Hubs are left alone); deferred to the outermost
-   * `batch()` while batching.
-   */
-  public notifyStatusHistory(): void {
-    if (this.batchDepth > 0) {
-      this.batchStatusHistoryDirty = true
-      return
-    }
-    this.statusHistoryVersion++
-    for (const fn of this.statusHistoryListeners) {
-      try {
-        fn()
-      } catch (err) {
-        console.error('[logseq-advanced-task-manager] status history listener error:', err)
       }
     }
   }
@@ -632,7 +574,6 @@ export class TaskManagerStore {
     // fires now and the aborted batch can never flush into the new graph.
     this.batchDepth = 0
     this.batchDirty = false
-    this.batchStatusHistoryDirty = false
     this.pendingChange = null
     this.graphState = null
     this.graphStateLoadedFromPage = false
@@ -642,7 +583,6 @@ export class TaskManagerStore {
     this.lastDedupeKey = ''
     this.lastDedupeAt = 0
     this.graphPersistence.reset()
-    this.statusHistory.reset()
     this.settings = buildMergedSettings(this.rawLocalSettings, null)
     this.rebuildLabels()
     if (hadEntities || hadGraphState) {
@@ -701,10 +641,9 @@ export class TaskManagerStore {
       const prevSettingsJson = JSON.stringify(this.settings)
 
       await this.refreshUserConfigs()
-      const [pages, preBlocksResult, orderBlocksResult, tasksGraphState] = await Promise.all([
+      const [pages, preBlocksResult, tasksGraphState] = await Promise.all([
         logseq.Editor.getAllPages(),
         this.queryPreBlocks(),
-        this.queryOrderBlocks(),
         this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy),
       ])
 
@@ -797,11 +736,7 @@ export class TaskManagerStore {
         if (!parsed) continue
 
         const block1Content = preBlocksResult.map.get(parsed.lowerName) ?? null
-        // A failed order query keeps the ranks already known instead of dropping them all.
-        const orderInfo = orderBlocksResult.ok
-          ? orderBlocksResult.map.get(parsed.lowerName) ?? NO_ORDER
-          : this.knownOrderInfo(parsed.lowerName)
-        const record = this.buildEntityRecord(page, block1Content, orderInfo)
+        const record = this.buildEntityRecord(page, block1Content)
         if (!record) continue
 
         if (record.entityType === 'task') {
@@ -867,15 +802,13 @@ export class TaskManagerStore {
   public async refreshPages(pageNames: string[]): Promise<void> {
     const unique = Array.from(new Set(pageNames.map((n) => n.trim()).filter(Boolean)))
     let changed = false
-    let historyChanged = false
 
     for (const name of unique) {
       const parsed = parseEntityPageName(name)
       if (!parsed) continue
       const page = await logseq.Editor.getPage(name)
       if (!page) {
-        // The page (and with it its status history block) was deleted externally.
-        this.statusHistory.evict(parsed.ticketId)
+        // The page was deleted externally.
         if (this.removeLocalEntity(name, false)) {
           changed = true
         }
@@ -883,16 +816,11 @@ export class TaskManagerStore {
       }
       const blocks = await logseq.Editor.getPageBlocksTree(page.uuid)
       const block1Content = blocks?.[0]?.content ?? null
-      // An unreadable tree (`null`) is unknown: keep the rank already known.
-      const orderInfo = Array.isArray(blocks)
-        ? orderInfoFromExtracted(extractOrderFromBlocks(blocks))
-        : this.knownOrderInfo(parsed.lowerName)
-      const record = this.buildEntityRecord(page, block1Content, orderInfo)
+      // Status, timestamps, history and rank all come from Block 1, so a refresh after an
+      // undo/redo brings every one of them back in step. Never writes (refreshes can be
+      // undo/redo echoes).
+      const record = this.buildEntityRecord(page, block1Content)
       if (record) {
-        // Reuse the fetched tree to keep the page's status history current (no extra IPC).
-        if (this.statusHistory.hydrateFromBlocks(record.ticketId, blocks, { notify: false })) {
-          historyChanged = true
-        }
         const prev = this.getEntityByPageName(record.lowerName)
         if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
           this.upsertLocalEntity(record, false)
@@ -901,12 +829,6 @@ export class TaskManagerStore {
       }
     }
 
-    // A history-only change (e.g. an external edit of the history block) must not re-render
-    // the Hub; it goes to the status-history topic. Notified before `notify()` so a full
-    // refresh renders history sections once, with the bumped `statusHistoryVersion`.
-    if (historyChanged) {
-      this.notifyStatusHistory()
-    }
     // Upserts/removes above marked labels dirty only if some entity's labels changed, and
     // noted what changed (one task's refresh stays patchable).
     if (changed) this.deliver()
@@ -1057,16 +979,7 @@ export class TaskManagerStore {
     this.notify()
   }
 
-  private knownOrderInfo(lowerName: string): OrderInfo {
-    const prev = this.tasksByLower.get(lowerName)
-    return prev ? { order: prev.order, blockUuid: prev.orderBlockUuid } : NO_ORDER
-  }
-
-  private buildEntityRecord(
-    page: PageEntity,
-    block1Content: string | null,
-    orderInfo: OrderInfo = NO_ORDER
-  ): EntityRecord | null {
+  private buildEntityRecord(page: PageEntity, block1Content: string | null): EntityRecord | null {
     const originalName = page.originalName || page.name
     const parsed = parseEntityPageName(originalName)
     if (!parsed) return null
@@ -1086,6 +999,8 @@ export class TaskManagerStore {
     )
     const hasPropertiesBlock =
       block1Content !== null ? isPropertiesBlock(block1Content) : hasFallbackProps
+    // Block 1's `latm` comment holds the manual rank (tasks) and the status history.
+    const meta = parseBlock1Meta(block1Content)
 
     if (parsed.entityType === 'task') {
       const fields = parseTaskProperties(block1Content, fallbackProps)
@@ -1107,10 +1022,10 @@ export class TaskManagerStore {
         createdAt: fields.createdAt,
         editedAt: fields.editedAt,
         statusChangedAt: fields.statusChangedAt,
-        order: orderInfo.order,
-        orderBlockUuid: orderInfo.blockUuid,
+        order: meta.order,
         rawBlock1Content: block1Content,
         hasPropertiesBlock,
+        statusHistory: meta.history,
       }
     }
 
@@ -1133,6 +1048,7 @@ export class TaskManagerStore {
       statusChangedAt: fields.statusChangedAt,
       rawBlock1Content: block1Content,
       hasPropertiesBlock,
+      statusHistory: meta.history,
     }
   }
 
@@ -1175,43 +1091,6 @@ export class TaskManagerStore {
     }
   }
 
-  /**
-   * Batch-reads every Task page's hidden `<!-- latm-order: ... -->` block (one Datalog query,
-   * so custom order is known for all tasks right after hydration). With several order blocks
-   * on one page (a sync conflict) the lowest uuid wins until the next write consolidates them.
-   */
-  private async queryOrderBlocks(): Promise<{ map: Map<string, OrderInfo>; ok: boolean }> {
-    const map = new Map<string, OrderInfo>()
-    try {
-      const rows = (await logseq.DB.datascriptQuery(`
-        [:find ?page-name ?uuid ?content
-         :where
-         [?p :block/name ?page-name]
-         [(clojure.string/starts-with? ?page-name "tasks/(t-")]
-         [?b :block/page ?p]
-         [?b :block/content ?content]
-         [(clojure.string/includes? ?content "latm-order:")]
-         [?b :block/uuid ?uuid]]
-      `)) as Array<[unknown, unknown, unknown]> | null
-      const sorted = (rows ?? [])
-        .map(([pageLower, uuid, content]) => ({
-          pageLower: typeof pageLower === 'string' ? pageLower.toLowerCase() : '',
-          uuid: normalizeUuid(uuid),
-          content: typeof content === 'string' ? content : '',
-        }))
-        .filter((r) => r.pageLower && r.uuid && parseOrderComment(r.content) !== undefined)
-        .sort((a, b) => (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0))
-      for (const row of sorted) {
-        if (map.has(row.pageLower)) continue
-        map.set(row.pageLower, { order: parseOrderComment(row.content) ?? null, blockUuid: row.uuid })
-      }
-      return { map, ok: true }
-    } catch (err) {
-      console.warn('[logseq-advanced-task-manager] order block query failed:', err)
-      return { map, ok: false }
-    }
-  }
-
   private rebuildTicketIndex(): void {
     const allByTicket = new Map<string, EntityRecord[]>()
     for (const record of [...this.tasksByLower.values(), ...this.projectsByLower.values()]) {
@@ -1239,18 +1118,6 @@ export class TaskManagerStore {
     }
     this.allLabels = labels
   }
-}
-
-/** A task's custom-sort rank and the uuid of the `latm-order` block holding it. */
-interface OrderInfo {
-  order: string | null
-  blockUuid: string | null
-}
-
-const NO_ORDER: OrderInfo = { order: null, blockUuid: null }
-
-function orderInfoFromExtracted(extracted: { order: string | null; blockUuids: string[] }): OrderInfo {
-  return { order: extracted.order, blockUuid: extracted.blockUuids[0] ?? null }
 }
 
 /** Whether two label lists are identical (same labels, same order); a reorder just rebuilds. */

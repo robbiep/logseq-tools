@@ -189,7 +189,7 @@ describe('saved views model', () => {
       )
     ).toBe(true)
 
-    // Manual reorder writes per-task `latm-order` blocks, never the view: an unchanged snapshot stays clean
+    // Manual reorder writes each task's Block 1 `latm` comment, never the view: an unchanged snapshot stays clean
     expect(
       isSavedViewModified(
         view,

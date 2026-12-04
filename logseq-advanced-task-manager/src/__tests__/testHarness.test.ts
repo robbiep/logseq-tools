@@ -177,7 +177,7 @@ describe('createFakeLogseq', () => {
     expect('logseq' in g).toBe(false)
   })
 
-  it('drives real EntityMutations.createTask end to end, writing Block 1 and label colors', async () => {
+  it('drives real EntityMutations.createTask end to end, writing Block 1 but no label colors (B2.6)', async () => {
     const fake = createFakeLogseq()
     restoreLogseq = installFakeLogseq(fake)
     const store = createMockStore()
@@ -189,11 +189,12 @@ describe('createFakeLogseq', () => {
     const [block1] = fake.inspect.contents('Tasks/(T-1) Alpha')
     expect(block1).toContain('status:: ')
     expect(block1).toContain('labels:: ux')
-    // ensureLabelColors now calls store.updateGraphState unconditionally.
-    expect(store.updateGraphState).toHaveBeenCalledWith({
-      labelColors: expect.objectContaining({ ux: expect.any(String) }),
-    })
-    expect(store.settings.labelColors.ux).toBeTruthy()
+    expect(block1.split('\n').at(-1)).toMatch(/^<!-- latm: /)
+    // Colors are derived from the label name until picked in Settings: nothing is persisted.
+    for (const [patch] of vi.mocked(store.updateGraphState).mock.calls) {
+      expect(patch).not.toHaveProperty('labelColors')
+    }
+    expect(store.settings.labelColors.ux).toBeUndefined()
   })
 })
 
@@ -234,21 +235,9 @@ describe('test factories', () => {
     expect(store.settings.savedViews.map((v) => v.id)).toEqual(['v1'])
     expect(store.hasLoadedGraphStateFromPage).toBe(true)
     expect(store.allLabels.has('ux')).toBe(true)
-    expect(store.getTask('tasks/(t-1) a')?.title).toBe('A')
-    expect(store.statusHistory.get('t-1')).toHaveLength(1)
-    expect(store.statusHistory.hasLoaded('T-1')).toBe(true)
-    expect(store.statusHistory.getBlockUuids('T-1')).toEqual([])
-    await expect(
-      store.statusHistory.loadForEntity({ ticketId: 'T-1', uuid: 'x', originalName: 'Tasks/(T-1) A' })
-    ).resolves.toBe(false)
-    await expect(
-      store.statusHistory.recordOnPage({
-        ticketId: 'T-1',
-        pageUuid: 'x',
-        transition: { at: 't', from: 'Todo', to: 'Done' },
-      })
-    ).resolves.toBeUndefined()
-    expect(store.statusHistory.recordOnPage).toHaveBeenCalledTimes(1)
+    const seeded = store.getTask('tasks/(t-1) a')
+    expect(seeded?.title).toBe('A')
+    expect(seeded?.statusHistory).toHaveLength(1)
     expect(store.getTask).toHaveBeenCalledTimes(1)
 
     // updateGraphState applies in memory but never persists without a Logseq host.

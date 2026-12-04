@@ -63,6 +63,7 @@ function makeProject(id: number, title: string, status = 'Active'): ProjectRecor
     labels: [],
     rawBlock1Content: null,
     hasPropertiesBlock: false,
+    statusHistory: [],
   }
 }
 
@@ -71,7 +72,6 @@ function makeTask(id: number, title: string, overrides: Partial<TaskRecord> = {}
   return {
     entityType: 'task',
     order: null,
-    orderBlockUuid: null,
     originalName,
     lowerName: originalName.toLowerCase(),
     ticketId: `T-${id}`,
@@ -86,6 +86,7 @@ function makeTask(id: number, title: string, overrides: Partial<TaskRecord> = {}
     labels: [],
     rawBlock1Content: null,
     hasPropertiesBlock: false,
+    statusHistory: [],
     ...overrides,
   }
 }

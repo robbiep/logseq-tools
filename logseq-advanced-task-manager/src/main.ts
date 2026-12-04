@@ -1,6 +1,6 @@
 import '@logseq/libs'
 import type { SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin'
-import { DbChangeProcessor } from './data/dbChangeProcessor'
+import { DbChangeProcessor, isHistoryTx } from './data/dbChangeProcessor'
 import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
 import { isPageConfirmedEmpty } from './data/pageEmptiness'
@@ -352,10 +352,6 @@ async function main(): Promise<void> {
   })
   // Status history is shown only on Task/Project entity pages: its loads/writes refresh just
   // those sections, never Hubs, inline pills, search results or the page index.
-  const unsubscribeStatusHistory = store.subscribeStatusHistory(() => {
-    pageViews.refreshStatusHistory()
-  })
-
   // Context menu, Slash commands, Command palette
   const insertLinkIntoBlock = async (blockUuid: string | undefined, pageName: string) => {
     if (!blockUuid) return
@@ -518,8 +514,10 @@ async function main(): Promise<void> {
     handleRouteChanged().catch(logFailure('Route change handling'))
   })
 
-  const offDb = logseq.DB.onChanged(({ blocks }) => {
-    dbChangeProcessor.enqueue(blocks)
+  // Undo/redo transactions refresh pages but never trigger plugin writes (B2.6): any write
+  // would clear Logseq's redo stack and record the undone change as a new one.
+  const offDb = logseq.DB.onChanged(({ blocks, txMeta }) => {
+    dbChangeProcessor.enqueue(blocks, { fromHistory: isHistoryTx(txMeta) })
   })
 
   const offGraph = logseq.App.onCurrentGraphChanged(() => {
@@ -561,7 +559,6 @@ async function main(): Promise<void> {
     offGraphIndexed?.()
     offSettings?.()
     unsubscribeStore()
-    unsubscribeStatusHistory()
     observer.destroy()
     inlinePills.destroy()
     searchResults.destroy()

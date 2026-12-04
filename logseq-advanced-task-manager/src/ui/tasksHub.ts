@@ -86,7 +86,7 @@ import {
   type ProjectSelectionController,
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
-import { openLabelsPicker, openPriorityPicker } from './pickers'
+import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   type AnchorRect,
@@ -377,7 +377,7 @@ function persistPresetSortConfig(
   persistGraphStatePatch(ctx, { viewSorts: nextMap })
 }
 
-/** Switches a saved view to custom sort (the order itself is global, per task `latm-order` block). */
+/** Switches a saved view to custom sort (the order itself is global, per task, in its Block 1 `latm` comment). */
 function persistActiveSavedViewCustomSort(ctx: UiContext, activeView: SavedView): void {
   const savedViews = ctx.store.settings.savedViews ?? []
   const updated: SavedView = {
@@ -3303,6 +3303,7 @@ function renderProjectsTable(
       e.stopPropagation()
       openLabelsPicker(doc, toAnchorRect(lblTrigger), {
         selectedLabels: proj.labels,
+        live: liveEntityLabels(store, 'project', proj.originalName),
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
         onChange: (next) =>
@@ -3443,6 +3444,7 @@ function renderProjectsList(
           e.stopPropagation()
           openLabelsPicker(doc, toAnchorRect(chip), {
             selectedLabels: proj.labels,
+            live: liveEntityLabels(store, 'project', proj.originalName),
             availableLabels: Array.from(store.allLabels),
             labelColors: settings.labelColors,
             onChange: (next) =>
@@ -3651,6 +3653,7 @@ function renderProjectsGrid(
         e.stopPropagation()
         openLabelsPicker(doc, toAnchorRect(chip), {
           selectedLabels: proj.labels,
+          live: liveEntityLabels(store, 'project', proj.originalName),
           availableLabels: Array.from(store.allLabels),
           labelColors: settings.labelColors,
           onChange: (next) =>

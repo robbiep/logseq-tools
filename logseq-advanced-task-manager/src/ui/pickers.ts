@@ -19,7 +19,13 @@ function createBasePopover(
   anchor: AnchorRect,
   ariaLabel: string,
   extraClass = ''
-): { pop: HTMLDivElement; close: () => void; attachGlobalListeners: (onEscape?: () => void) => void } {
+): {
+  pop: HTMLDivElement
+  close: () => void
+  attachGlobalListeners: (onEscape?: () => void) => void
+  /** Registers `fn` to run once when the popover closes (any way: outside click, Esc, replaced). */
+  onClose: (fn: () => void) => void
+} {
   closeActivePicker()
 
   const pop = doc.createElement('div')
@@ -33,12 +39,18 @@ function createBasePopover(
   let cleanupListeners: (() => void) | null = null
 
   let unregisterPopover = (): void => {}
+  const closeHooks: Array<() => void> = []
   const close = () => {
     if (closed) return
     closed = true
     cleanupListeners?.()
     pop.remove()
     unregisterPopover()
+    for (const fn of closeHooks.splice(0)) fn()
+  }
+  const onClose = (fn: () => void) => {
+    if (closed) fn()
+    else closeHooks.push(fn)
   }
 
   const attachGlobalListeners = (onEscape?: () => void) => {
@@ -74,7 +86,7 @@ function createBasePopover(
   pop.style.visibility = 'visible'
   unregisterPopover = registerActivePopover(POPOVER_KEYS.picker, close)
 
-  return { pop, close, attachGlobalListeners }
+  return { pop, close, attachGlobalListeners, onClose }
 }
 
 export function openPriorityPicker(
@@ -301,6 +313,46 @@ export function openProjectPicker(
   return close
 }
 
+/**
+ * Live view of one entity's labels for an open labels picker: `read()` returns the labels as
+ * the store has them now (`null` once the entity is gone), `subscribe` reports store changes.
+ */
+export interface LiveLabelsSource {
+  read: () => string[] | null
+  subscribe: (listener: () => void) => () => void
+}
+
+/** `LiveLabelsSource` for the Task/Project page `pageName` in `store`. */
+export function liveEntityLabels(
+  store: {
+    subscribe: (listener: () => void) => () => void
+    getTask: (name: string) => { labels: string[] } | null
+    getProject: (name: string) => { labels: string[] } | null
+  },
+  entityType: 'task' | 'project',
+  pageName: string
+): LiveLabelsSource {
+  return {
+    read: () => (entityType === 'task' ? store.getTask(pageName) : store.getProject(pageName))?.labels ?? null,
+    subscribe: (listener) => store.subscribe(listener),
+  }
+}
+
+/** Case-insensitive, order-insensitive identity of a label list. */
+function labelSetKey(labels: readonly string[]): string {
+  return Array.from(new Set(labels.map((l) => l.toLowerCase()))).sort().join('\u0000')
+}
+
+/**
+ * Multi-select labels popover. Every toggle calls `onChange` with the full next list.
+ *
+ * With `live`, the checkmarks follow changes the picker did not make itself, e.g. a Logseq
+ * `Cmd+Z` / `Cmd+Shift+Z` while the picker is open (B2.6): label writes are not optimistic,
+ * so the picker remembers the lists it committed that the store has not shown yet. A store
+ * value matching one of them is its own write landing (later commits stay checked); any other
+ * new value is an outside change and replaces the selection. The picker closes once the entity
+ * is gone.
+ */
 export function openLabelsPicker(
   doc: Document,
   anchor: AnchorRect,
@@ -309,9 +361,10 @@ export function openLabelsPicker(
     availableLabels: string[]
     labelColors: Record<string, string>
     onChange: (nextLabels: string[]) => void
+    live?: LiveLabelsSource
   }
 ): () => void {
-  const { pop, close, attachGlobalListeners } = createBasePopover(
+  const { pop, close, attachGlobalListeners, onClose } = createBasePopover(
     doc,
     anchor,
     'Select labels'
@@ -334,8 +387,14 @@ export function openLabelsPicker(
   list.className = 'latm-popover-list'
   pop.appendChild(list)
 
+  /** Store value last seen by the picker, and committed lists not yet seen in the store. */
+  let lastSeenKey = labelSetKey(opts.live?.read() ?? opts.selectedLabels)
+  let pendingKeys: string[] = []
+
   const commit = () => {
-    opts.onChange(Array.from(selected))
+    const next = Array.from(selected)
+    if (opts.live) pendingKeys.push(labelSetKey(next))
+    opts.onChange(next)
   }
 
   const render = () => {
@@ -424,6 +483,35 @@ export function openLabelsPicker(
       close()
     }
   })
+
+  if (opts.live) {
+    const live = opts.live
+    const syncFromStore = () => {
+      const current = live.read()
+      if (current === null) {
+        close()
+        return
+      }
+      const key = labelSetKey(current)
+      if (key === lastSeenKey) return
+      lastSeenKey = key
+      const own = pendingKeys.indexOf(key)
+      if (own >= 0) {
+        pendingKeys = pendingKeys.slice(own + 1)
+        if (pendingKeys.length > 0) return
+      } else {
+        pendingKeys = []
+      }
+      if (labelSetKey(Array.from(selected)) === key) return
+      selected.clear()
+      for (const label of current) {
+        selected.add(label)
+        known.add(label)
+      }
+      render()
+    }
+    onClose(live.subscribe(syncFromStore))
+  }
 
   render()
   attachGlobalListeners()

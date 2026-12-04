@@ -37,10 +37,8 @@ export function renderStatusHistorySection(
   state: StatusHistoryViewState
 ): void {
   const doc = ctx.doc
-  const entries: ReadonlyArray<StatusTransition> = ctx.store.statusHistory.get(entity.ticketId)
-  // History is loaded lazily when the page opens; until then show a loading state rather than a
-  // misleading "0" / "No transitions recorded yet.".
-  const loading = entries.length === 0 && !ctx.store.statusHistory.hasLoaded(entity.ticketId)
+  // Parsed from Block 1's `latm` comment into the entity record (B2.6): never loading.
+  const entries: ReadonlyArray<StatusTransition> = entity.statusHistory
   container.textContent = ''
 
   // Mirror Logseq's own Linked References DOM (`.references > .content.pt-6 >
@@ -97,8 +95,7 @@ export function renderStatusHistorySection(
   title.textContent = 'Status Change History'
   const count = doc.createElement('span')
   count.className = 'latm-progress-pill latm-status-history-count latm-tabular-nums'
-  count.textContent = loading ? '…' : String(entries.length)
-  if (loading) count.setAttribute('aria-label', 'Loading')
+  count.textContent = String(entries.length)
   title.appendChild(count)
   titleWrap.appendChild(title)
   headerRow.appendChild(titleWrap)
@@ -123,12 +120,7 @@ export function renderStatusHistorySection(
   if (!state.collapsed) {
     const list = doc.createElement('div')
     list.className = 'latm-status-history-list'
-    if (loading) {
-      const pending = doc.createElement('div')
-      pending.className = 'latm-status-history-empty latm-status-history-loading'
-      pending.textContent = 'Loading status history…'
-      list.appendChild(pending)
-    } else if (entries.length === 0) {
+    if (entries.length === 0) {
       const empty = doc.createElement('div')
       empty.className = 'latm-status-history-empty'
       empty.textContent = entity.statusChangedAt

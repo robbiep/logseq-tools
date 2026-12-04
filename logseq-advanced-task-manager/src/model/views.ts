@@ -68,7 +68,7 @@ export function normalizeSortDirection(raw: unknown): SortDirection {
 
 /**
  * Sanitizes one `viewSorts` entry to `{ sortBy, sortDir }`; any other key is dropped. Manual
- * order itself is never stored here (it lives on each task page's `latm-order` block).
+ * order itself is never stored here (it lives in each task page's Block 1 `latm` comment).
  */
 export function sanitizeViewSortConfig(raw: unknown): ViewSortConfig {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}

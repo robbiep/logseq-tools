@@ -41,7 +41,6 @@ describe('InlinePillsManager (jsdom)', () => {
         {
           entityType: 'task',
           order: null,
-          orderBlockUuid: null,
           originalName: 'Tasks/(T-42) Call dad',
           lowerName: 'tasks/(t-42) call dad',
           ticketId: 'T-42',
@@ -56,6 +55,7 @@ describe('InlinePillsManager (jsdom)', () => {
           labels: [],
           rawBlock1Content: null,
           hasPropertiesBlock: false,
+          statusHistory: [],
         },
       ],
     ])
@@ -77,6 +77,7 @@ describe('InlinePillsManager (jsdom)', () => {
           labels: [],
           rawBlock1Content: null,
           hasPropertiesBlock: false,
+          statusHistory: [],
         },
       ],
     ])

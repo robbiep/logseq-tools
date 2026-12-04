@@ -12,8 +12,8 @@ import {
   sanitizeGraphState,
   taskViewSortKey,
 } from '../model/graphState'
+import { parseBlock1Meta } from '../model/latmBlock1'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
-import { isStatusHistoryBlockContent, parsePageStatusHistoryComment } from '../model/statusHistory'
 import { parseHubViewStateComment } from '../model/hubViewState'
 import { createSavedViewFromState, sanitizeHubViewState } from '../model/views'
 import { DEFAULT_SETTINGS } from '../model/workflows'
@@ -222,14 +222,13 @@ describe('EntityMutations per-page status history', () => {
     vi.restoreAllMocks()
   })
 
-  /** History entries of every history block on a page (expected: exactly one block). */
+  /** History in a page's Block 1 `latm` comment. */
   function pageHistory(fake: FakeLogseq, pageName: string) {
-    const blocks = fake.inspect.blocks(pageName).filter((b) => isStatusHistoryBlockContent(b.content))
-    expect(blocks).toHaveLength(1)
-    return parsePageStatusHistoryComment(blocks[0].content)
+    const contents = fake.inspect.contents(pageName)
+    return parseBlock1Meta(contents[0]).history
   }
 
-  it('records create, update, bulk, hand-edit and delete on each entity page without touching [[Tasks]] history', async () => {
+  it('records create, update, bulk, hand-edit and delete in each entity\'s Block 1, one write each, never on [[Tasks]]', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 10, 27, 9, 0))
     const fake = createFakeLogseq({ pages: [NOTE_PAGE, TASKS_PAGE] })
@@ -238,38 +237,40 @@ describe('EntityMutations per-page status history', () => {
     await store.hydrate()
     store.dateFormat = 'yyyy-MM-dd'
     const mutations = new EntityMutations(store, new TodoSyncManager(store))
+    const history = (name: string) => store.getEntityByPageName(name)!.statusHistory
 
-    // Creation: Block 1, a blank editable note block, then the initial transition, on the new
-    // page itself.
+    // Creation: Block 1 (initial transition in its latm comment) and a blank editable note.
     const { project } = await mutations.createProject({ title: 'Launch' })
     const tasks = []
     for (let i = 1; i <= 5; i++) tasks.push((await mutations.createTask({ title: `Task ${i}` })).task)
-    expect(fake.inspect.contents(project.originalName)).toHaveLength(3)
+    expect(fake.inspect.contents(project.originalName)).toHaveLength(2)
     expect(fake.inspect.contents(project.originalName)[1]).toBe('')
     expect(pageHistory(fake, project.originalName)).toEqual([
       { at: '2026-11-27 09:00', from: null, to: project.status },
     ])
     for (const t of tasks) {
-      expect(fake.inspect.contents(t.originalName)).toHaveLength(3)
-      expect(store.statusHistory.get(t.ticketId)).toEqual([
-        { at: '2026-11-27 09:00', from: null, to: t.status },
-      ])
+      expect(fake.inspect.contents(t.originalName)).toHaveLength(2)
+      expect(history(t.originalName)).toEqual([{ at: '2026-11-27 09:00', from: null, to: t.status }])
     }
 
-    // Bulk status change: one tree read per task (shared by Block 1 and the history write).
+    // Bulk status change: one tree read and ONE block write per task.
     vi.setSystemTime(new Date(2026, 10, 27, 10, 0))
     fake.Editor.getPageBlocksTree.mockClear()
+    fake.Editor.updateBlock.mockClear()
+    fake.Editor.appendBlockInPage.mockClear()
     await mutations.bulkUpdateTaskFields(
       tasks.map((t) => t.originalName),
       { status: 'Done' }
     )
     expect(fake.Editor.getPageBlocksTree).toHaveBeenCalledTimes(5)
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(5)
+    expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
     for (const t of tasks) {
       expect(pageHistory(fake, t.originalName)).toEqual([
         { at: '2026-11-27 09:00', from: null, to: t.status },
         { at: '2026-11-27 10:00', from: t.status, to: 'Done' },
       ])
-      // The history write re-armed the edited-touch suppression.
+      expect(history(t.originalName)).toEqual(pageHistory(fake, t.originalName))
       expect(mutations.isEditedTouchSuppressed(t.originalName)).toBe(true)
     }
 
@@ -280,34 +281,34 @@ describe('EntityMutations per-page status history', () => {
       to: 'Completed',
     })
 
-    // Hand-edited status:: (detected by DbChangeProcessor) after the cache was dropped.
+    // Hand-edited status:: (detected by DbChangeProcessor): same write as the edited:: stamp.
     vi.setSystemTime(new Date(2026, 10, 27, 11, 0))
-    store.statusHistory.evict(tasks[1].ticketId)
+    fake.Editor.updateBlock.mockClear()
     expect(
       await mutations.touchEditedTimeIfNeeded(tasks[1].originalName, { previousStatus: 'Blocked' })
     ).toBe(true)
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
     expect(pageHistory(fake, tasks[1].originalName)).toEqual([
       { at: '2026-11-27 09:00', from: null, to: tasks[1].status },
       { at: '2026-11-27 10:00', from: tasks[1].status, to: 'Done' },
       { at: '2026-11-27 11:00', from: 'Blocked', to: 'Done' },
     ])
 
-    // Delete: the page (and its history block) go away; the cache entry is just evicted.
+    // Delete: the page (and its history in Block 1) goes away with no extra block writes.
     const writesBefore = fake.Editor.removeBlock.mock.calls.length
     await mutations.deleteTask(tasks[0].originalName)
     expect(fake.inspect.page(tasks[0].originalName)).toBeNull()
     expect(fake.Editor.removeBlock.mock.calls.length).toBe(writesBefore)
-    expect(store.statusHistory.get(tasks[0].ticketId)).toEqual([])
-    expect(store.statusHistory.hasLoaded(tasks[0].ticketId)).toBe(false)
+    expect(store.getTask(tasks[0].originalName)).toBeFalsy()
     await mutations.deleteProject(project.originalName)
-    expect(store.statusHistory.get(project.ticketId)).toEqual([])
+    expect(store.getProject(project.originalName)).toBeFalsy()
 
     await flush()
     // No status history ever lands on [[Tasks]]: it holds only the latm-state block, whose
     // only writes are the S3.2 ID counters (advanced on create, floored on delete).
     const tasksBlocks = fake.inspect.contents('Tasks')
     expect(tasksBlocks).toHaveLength(1)
-    expect(tasksBlocks.some(isStatusHistoryBlockContent)).toBe(false)
+    expect(tasksBlocks.some((c) => c.includes('status-history'))).toBe(false)
     expect(tasksBlocks[0]).toContain('"nextTaskId":6')
     expect(tasksBlocks[0]).toContain('"nextProjectId":2')
     for (const spy of [fake.Editor.prependBlockInPage, fake.Editor.removeBlock]) {

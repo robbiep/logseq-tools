@@ -187,7 +187,7 @@ export function renderSortOptionsSection<TSort extends string = TaskSortBy>(
  *   change; a plain reorder asks to remove the sort (`onApplyCustomSort` then switches the
  *   view to `custom`, persisting only `sortBy`/`sortDir`) and selects the dragged tasks.
  * - Custom sort: plans the drop against the visible siblings at the drop point
- *   (`planCustomOrderMove`) and writes only the changed tasks' `latm-order` blocks via
+ *   (`planCustomOrderMove`) and writes only the changed tasks' Block 1 ranks via
  *   `mutations.updateTaskOrders` (applied in memory first), after any cross-group / parent change.
  *   Custom order is global: `[[Tasks]]` is never written by a reorder.
  *

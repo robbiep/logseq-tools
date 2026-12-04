@@ -1,3 +1,5 @@
+import type { StatusTransition } from './statusHistory'
+
 export type EntityType = 'task' | 'project'
 
 export type TaskStatusCategory =
@@ -242,15 +244,18 @@ export interface TaskRecord {
   editedAt?: string | null
   statusChangedAt?: string | null
   /**
-   * Global custom-sort rank from the page's hidden `<!-- latm-order: ... -->` block
-   * (`model/orderBlock.ts`; a `model/fractionalIndex.ts` key compared by code point);
+   * Global custom-sort rank from Block 1's `<!-- latm: {"order":...} -->` comment
+   * (`model/latmBlock1.ts`); a `model/fractionalIndex.ts` key compared by code point.
    * `null` = unranked (sorts after ranked tasks, by ticket number).
    */
   order: string | null
-  /** UUID of the block holding `order` (`null` when the page has none or it is unknown). */
-  orderBlockUuid: string | null
   rawBlock1Content: string | null
   hasPropertiesBlock: boolean
+  /**
+   * Status transitions from Block 1's `<!-- latm: {"history":[...]} -->` comment, oldest first.
+   * Like `rawBlock1Content` / `hasPropertiesBlock`, set together via `block1RecordFields`.
+   */
+  statusHistory: StatusTransition[]
 }
 
 export interface ProjectRecord {
@@ -271,6 +276,11 @@ export interface ProjectRecord {
   statusChangedAt?: string | null
   rawBlock1Content: string | null
   hasPropertiesBlock: boolean
+  /**
+   * Status transitions from Block 1's `<!-- latm: {"history":[...]} -->` comment, oldest first.
+   * Like `rawBlock1Content` / `hasPropertiesBlock`, set together via `block1RecordFields`.
+   */
+  statusHistory: StatusTransition[]
 }
 
 export type EntityRecord = TaskRecord | ProjectRecord

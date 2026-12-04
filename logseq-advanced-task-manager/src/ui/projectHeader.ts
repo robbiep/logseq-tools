@@ -25,7 +25,7 @@ import {
 } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
-import { openLabelsPicker, openPriorityPicker } from './pickers'
+import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   keepPopoverScroll,
@@ -380,6 +380,7 @@ export function renderProjectHeader(
       e.stopPropagation()
       openLabelsPicker(doc, toAnchorRect(chip), {
         selectedLabels: project.labels,
+        live: liveEntityLabels(store, 'project', project.originalName),
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
         onChange: (next) =>
@@ -401,6 +402,7 @@ export function renderProjectHeader(
     e.stopPropagation()
     openLabelsPicker(doc, toAnchorRect(addLabelBtn), {
       selectedLabels: project.labels,
+      live: liveEntityLabels(store, 'project', project.originalName),
       availableLabels: Array.from(store.allLabels),
       labelColors: settings.labelColors,
       onChange: (next) =>

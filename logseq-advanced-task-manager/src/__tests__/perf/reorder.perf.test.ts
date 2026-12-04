@@ -1,7 +1,7 @@
 /**
  * Headless drag-and-drop reorder benchmark (S6.8): real `TaskManagerStore` +
  * `GraphStatePersistence` + `EntityMutations` + `handleTaskListReorder` on `createFakeLogseq()`.
- * Custom order lives per task in a hidden `<!-- latm-order: ... -->` block (fractional index keys).
+ * Custom order lives per task in its Block 1 `<!-- latm: ... -->` comment (fractional index keys).
  *
  * Skipped unless LATM_PERF=1:  `npm run perf`  (sizes via LATM_PERF_SIZES=5000,50000; results
  * JSON to LATM_PERF_OUT or stdout). The pre-S6.8 numbers (`manualOrder` arrays in `[[Tasks]]`)
@@ -139,7 +139,7 @@ async function steadyDrag(env: Env, filter: FilterState, from: number, to: numbe
 
 const results: Record<string, unknown>[] = []
 
-describe.skipIf(!RUN)('reorder benchmark (latm-order block, fractional index)', () => {
+describe.skipIf(!RUN)('reorder benchmark (Block 1 latm comment, fractional index)', () => {
   afterAll(() => {
     const out = process.env.LATM_PERF_OUT
     if (out) writeFileSync(out, JSON.stringify(results, null, 2))

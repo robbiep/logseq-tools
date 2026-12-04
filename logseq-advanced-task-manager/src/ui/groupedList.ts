@@ -47,6 +47,7 @@ import {
   openLabelsPicker,
   openPriorityPicker,
   openProjectPicker,
+  liveEntityLabels,
 } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
@@ -2810,6 +2811,7 @@ function dispatchRowAction(
     case 'labels':
       openLabelsPicker(doc, toAnchorRect(actionEl), {
         selectedLabels: task.labels,
+        live: liveEntityLabels(store, 'task', task.originalName),
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
         onChange: (nextLabels) => update({ labels: nextLabels }),

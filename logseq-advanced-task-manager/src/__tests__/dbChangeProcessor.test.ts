@@ -218,12 +218,41 @@ describe('DbChangeProcessor', () => {
     expect(hHub.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
     expect(hHub.store.refreshPages).not.toHaveBeenCalled()
 
-    // Status history now lives on each entity's own page: a page-less history block no longer
-    // marks [[Tasks]] as changed.
+    // Per-entity metadata lives in each entity's Block 1: a page-less `latm` comment never marks
+    // [[Tasks]] as changed.
     const h3 = createHarness()
-    h3.processor.enqueue([block('m2', null, '<!-- latm-status-history: {"v":1,"entries":[]} -->')])
+    h3.processor.enqueue([block('m2', null, '<!-- latm: {"v":1,"history":[]} -->')])
     await h3.processor.flush()
     expect(h3.store.refreshGraphStateFromTasksPage).not.toHaveBeenCalled()
+  })
+
+  describe('undo/redo transactions (B2.2)', () => {
+    it('refreshes pages but never stamps, syncs TODOs or reconciles for an undo', async () => {
+      const h = createHarness()
+      h.processor.enqueue([block('a1', TASK_A), ogBlock('b1', 12), block('t1', 'Tasks')], {
+        fromHistory: true,
+      })
+      await h.processor.flush()
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
+      expect(h.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+      expect(h.todoSync.handleDbChangedBlocks).not.toHaveBeenCalled()
+      expect(h.reconciler.handleChangedBlocks).not.toHaveBeenCalled()
+    })
+
+    it('still stamps a page that also had a regular change in the same batch', async () => {
+      const h = createHarness()
+      h.processor.enqueue([ogBlock('a1', 11)], { fromHistory: true })
+      h.processor.enqueue([ogBlock('a2', 11), ogBlock('b1', 12)])
+      h.processor.enqueue([ogBlock('b2', 12)], { fromHistory: true })
+      await h.processor.flush()
+      expect(h.mutations.touchEditedTimeIfNeeded.mock.calls.map((c) => c[0])).toEqual([
+        TASK_A,
+        TASK_B,
+      ])
+      const blocks = h.todoSync.handleDbChangedBlocks.mock.calls[0]?.[0] ?? []
+      expect(blocks.map((b) => b.uuid)).toEqual(['a2', 'b1'])
+    })
   })
 
   describe('Logseq OG payloads (page as { id } only)', () => {

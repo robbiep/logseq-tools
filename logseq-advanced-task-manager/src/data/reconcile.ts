@@ -6,8 +6,7 @@ import {
   sanitizeTitleForPageName,
 } from '../model/naming'
 import { isPropertiesBlock } from '../model/properties'
-import { isPluginMetadataBlockContent } from '../model/orderBlock'
-import { extractPageStatusHistoryFromBlocks } from '../model/statusHistory'
+import { parseBlock1Meta } from '../model/latmBlock1'
 import { classifyEditedLinkCollision } from '../model/reconcile'
 import type { EntityRecord, EntityType, ParsedEntityName } from '../model/types'
 import { reportFailure } from '../reportFailure'
@@ -181,16 +180,16 @@ export class TicketReconciler {
         // Block 1 properties stay behind (canonical keeps its own), and so do top-level blocks
         // whose whole subtree is blank (Logseq's placeholder bullets), so no stray empty
         // bullets land on canonical. Everything else moves with its subtree and UUIDs intact.
-        // The duplicate's own status-history block is plugin metadata, not a note: it is merged
-        // into canonical's single history block below instead of being moved as a block. Its
-        // `latm-order` block stays behind too (canonical keeps its own custom-sort rank).
+        // The duplicate's status history (in its Block 1 `latm` comment) is merged into
+        // canonical's Block 1 history below; its rank stays behind (canonical keeps its own).
         const contentBlockUuids = dupBlocks
           .filter((b, idx) => !(idx === 0 && isPropertiesBlock(b.content)))
-          .filter((b) => !isPluginMetadataBlockContent(b.content))
           .filter((b) => !isBlankSubtree(b))
           .map((b) => b.uuid)
-        const dupHistory = extractPageStatusHistoryFromBlocks(dupBlocks)
-        if (contentBlockUuids.length > 0 || dupHistory.entries.length > 0) {
+        const dupHistory = isPropertiesBlock(dupBlocks[0]?.content)
+          ? parseBlock1Meta(dupBlocks[0]?.content).history
+          : []
+        if (contentBlockUuids.length > 0 || dupHistory.length > 0) {
           const canonPage = await logseq.Editor.getPage(canonical.originalName)
           assertGraph()
           if (contentBlockUuids.length > 0) {
@@ -206,14 +205,11 @@ export class TicketReconciler {
               )
             }
           }
-          // Addressed by uuid only: a name-addressed append would create a missing page.
-          if (dupHistory.entries.length > 0 && canonPage?.uuid) {
-            await this.store.statusHistory.mergeAndWriteOnPage({
-              ticketId: canonical.ticketId,
-              pageUuid: canonPage.uuid,
-              extraEntries: dupHistory.entries,
-              assertCurrent: assertGraph,
-            })
+          // Into canonical's Block 1 `latm` comment, addressed by uuid only.
+          if (dupHistory.length > 0 && canonPage?.uuid) {
+            assertGraph()
+            await this.mutations.mergeStatusHistoryIntoBlock1(canonical, dupHistory)
+            assertGraph()
           }
         }
       }
