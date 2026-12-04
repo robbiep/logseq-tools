@@ -16,27 +16,44 @@ export function createTicketColumn(doc: Document, ticketId: string): HTMLElement
   return col
 }
 
+/**
+ * Finds the widest ticket pill in `container` with at most one layout read.
+ *
+ * Pills use a monospace font, so the pill with the most characters is
+ * the widest. The first pass reads only `textContent` (no layout), then only
+ * that pill is measured, instead of forcing a `getBoundingClientRect()` on every
+ * row (thousands of reads on large graphs).
+ */
 function measureMaxTicketWidth(container: HTMLElement): { maxWidth: number; maxChars: number } {
   const pills = container.querySelectorAll<HTMLElement>('.latm-task-row-ticket')
-  let maxWidth = 0
+  let longestPill: HTMLElement | null = null
   let maxChars = 0
 
   for (let i = 0; i < pills.length; i++) {
     const pill = pills[i]!
     const len = (pill.textContent ?? '').length
-    if (len > maxChars) maxChars = len
-    const rectWidth = pill.getBoundingClientRect().width
-    const width = rectWidth > 0 ? Math.ceil(rectWidth) : pill.offsetWidth
-    if (width > maxWidth) maxWidth = width
+    if (len > maxChars) {
+      maxChars = len
+      longestPill = pill
+    }
   }
 
+  if (!longestPill) return { maxWidth: 0, maxChars }
+  const rectWidth = longestPill.getBoundingClientRect().width
+  const maxWidth = rectWidth > 0 ? Math.ceil(rectWidth) : longestPill.offsetWidth
   return { maxWidth, maxChars }
 }
 
+/** Sets `--latm-ticket-col-width` only when it changes, to avoid restyling every row for nothing. */
+function setTicketColWidth(container: HTMLElement, value: string): void {
+  if (container.style.getPropertyValue('--latm-ticket-col-width') === value) return
+  container.style.setProperty('--latm-ticket-col-width', value)
+}
+
 /**
- * Measures all `.latm-task-row-ticket` pills in `container` and sets
- * `--latm-ticket-col-width` to the widest pill's width so that text following
- * the ticket column aligns vertically across rows.
+ * Measures the widest `.latm-task-row-ticket` pill in `container` (one layout
+ * read, see `measureMaxTicketWidth`) and sets `--latm-ticket-col-width` to its
+ * width so that text following the ticket column aligns vertically across rows.
  */
 export function syncTicketColumnWidth(container: HTMLElement): void {
   const { maxWidth, maxChars } = measureMaxTicketWidth(container)
@@ -46,12 +63,12 @@ export function syncTicketColumnWidth(container: HTMLElement): void {
   }
 
   if (maxWidth > 0) {
-    container.style.setProperty('--latm-ticket-col-width', `${maxWidth}px`)
+    setTicketColWidth(container, `${maxWidth}px`)
     return
   }
 
   // Fallback for detached containers (measured on next frame) or layout-less environments (e.g. jsdom).
-  container.style.setProperty('--latm-ticket-col-width', `max(34px, calc(${maxChars}ch + 12px))`)
+  setTicketColWidth(container, `max(34px, calc(${maxChars}ch + 12px))`)
 
   if (!container.isConnected) {
     const raf =
@@ -62,7 +79,7 @@ export function syncTicketColumnWidth(container: HTMLElement): void {
         if (!container.isConnected) return
         const next = measureMaxTicketWidth(container)
         if (next.maxWidth > 0) {
-          container.style.setProperty('--latm-ticket-col-width', `${next.maxWidth}px`)
+          setTicketColWidth(container, `${next.maxWidth}px`)
         }
       })
     }

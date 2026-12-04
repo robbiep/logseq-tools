@@ -1098,7 +1098,6 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
                 search: '',
                 statuses: [],
                 statusGroups: [],
-                categories: [],
                 priorities: [],
                 labels: [],
                 projects: [],
@@ -1273,6 +1272,41 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
     expect(regularKey.defaultPrevented).toBe(false)
   })
 
+  it('status-history-only notifications never re-render the main or Sidebar Hubs (S6.1)', async () => {
+    ctx.store.subscribeStatusHistory(() => manager.refreshStatusHistory())
+    const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+    const tasksItem = buildSidebarTasksItem()
+    sidebarList.prepend(tasksItem)
+
+    // Main Hub + Sidebar Hub.
+    currentPage = { originalName: 'Tasks Hub', name: 'tasks hub' }
+    await manager.sync()
+    const mainMount = document.querySelector('#main-content-container [data-latm-mount="tasks-hub"]') as HTMLElement
+    const sideMount = tasksItem.querySelector('[data-latm-mount="tasks-hub"]') as HTMLElement
+    const mainHubBefore = mainMount.querySelector('.latm-hub')
+    const sideHubBefore = sideMount.querySelector('.latm-hub')
+    expect(mainHubBefore).not.toBeNull()
+    expect(sideHubBefore).not.toBeNull()
+
+    ctx.store.notifyStatusHistory()
+    expect(mainMount.querySelector('.latm-hub')).toBe(mainHubBefore)
+    expect(sideMount.querySelector('.latm-hub')).toBe(sideHubBefore)
+
+    // Task page + Sidebar Hub: the history section re-renders, the Sidebar Hub does not.
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    await manager.sync()
+    const historySection = document.querySelector('[data-latm-mount="status-history"]') as HTMLElement
+    const historyBefore = historySection.firstElementChild
+    const header = document.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    const headerBefore = header.firstElementChild
+    expect(historyBefore).not.toBeNull()
+
+    ctx.store.notifyStatusHistory()
+    expect(historySection.firstElementChild).not.toBe(historyBefore)
+    expect(header.firstElementChild).toBe(headerBefore)
+    expect(sideMount.querySelector('.latm-hub')).toBe(sideHubBefore)
+  })
+
   it('supports Main + Right Sidebar Hubs simultaneously with independent state, scoped popovers, zero DOM churn, and live store updates', async () => {
     currentPage = { originalName: 'Tasks Hub', name: 'tasks hub' }
     const sidebarList = document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
@@ -1443,7 +1477,9 @@ describe('PageViewsManager (per-page status history block hiding & lazy load)', 
     )
     ctx = createMockUiContext({ store })
     manager = new PageViewsManager(ctx)
+    // Same wiring as main.ts.
     store.subscribe(() => manager.refreshMounted())
+    store.subscribeStatusHistory(() => manager.refreshStatusHistory())
   })
 
   afterEach(() => {
@@ -1530,6 +1566,34 @@ describe('PageViewsManager (per-page status history block hiding & lazy load)', 
 
     manager.destroy()
     expect(document.querySelectorAll('.latm-hidden-status-history-block').length).toBe(0)
+  })
+
+  it('history-only notifications refresh the entity page section without bumping store.version (S6.1)', async () => {
+    await manager.sync()
+    await Promise.resolve()
+    expect(section().querySelector('.latm-status-history-count')?.textContent).toBe('2')
+    const header = document.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    const headerChild = header.firstElementChild
+    const version = store.version
+
+    // A write landing for this entity (e.g. its status changed from the Hub).
+    store.statusHistory.hydrateFromBlocks(task.ticketId, [
+      {
+        uuid: HISTORY_UUID,
+        content: serializePageStatusHistoryComment([
+          { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+          { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'Doing' },
+          { at: 'Nov 22nd, 2026 11:00', from: 'Doing', to: 'Done' },
+        ]),
+      },
+    ])
+
+    expect(store.version).toBe(version)
+    expect(section().querySelector('.latm-status-history-count')?.textContent).toBe('3')
+    // The entity header is not rebuilt for a history-only change.
+    expect(header.firstElementChild).toBe(headerChild)
+    expect(isHidden('main-history')).toBe(true)
+    expect(isHidden('side-history')).toBe(true)
   })
 
   it('unmountMain via graph change strips the class from the main view', async () => {

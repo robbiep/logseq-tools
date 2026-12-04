@@ -341,7 +341,6 @@ async function main(): Promise<void> {
       pageIndex.invalidate()
       observer.scheduleScan(40)
       void pageViews.refreshLegacyCount()
-      void mutations.backfillStatusChangedTimestamps()
     },
   })
 
@@ -350,6 +349,11 @@ async function main(): Promise<void> {
     inlinePills.refreshAll()
     searchResults.refreshAll()
     pageViews.refreshMounted()
+  })
+  // Status history is shown only on Task/Project entity pages: its loads/writes refresh just
+  // those sections, never Hubs, inline pills, search results or the page index.
+  const unsubscribeStatusHistory = store.subscribeStatusHistory(() => {
+    pageViews.refreshStatusHistory()
   })
 
   // Context menu, Slash commands, Command palette
@@ -557,6 +561,7 @@ async function main(): Promise<void> {
     offGraphIndexed?.()
     offSettings?.()
     unsubscribeStore()
+    unsubscribeStatusHistory()
     observer.destroy()
     inlinePills.destroy()
     searchResults.destroy()

@@ -157,7 +157,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         ...createDefaultFilterState(DEFAULT_SETTINGS),
         groupBy: 'status',
       },
-      projectSearch: '',
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: null,
@@ -326,8 +325,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(titles).toEqual(expect.arrayContaining(['Build top segmented bar', 'Todo active task']))
     expect(titles).not.toContain('Idea in backlog')
 
-    // A legacy page-name entry shows as checked and is replaced by the ticket ID on toggle.
-    state.filter.projects = ['projects/(p-1) linear redesign']
+    // A lowercase ticket-ID entry shows as checked and is removed on toggle.
+    state.filter.projects = ['p-1']
     renderTasksHub(container, ctx, state)
     ;(container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
     const pop2 = document.querySelector('[data-latm-mount="hub-popover"]')!
@@ -591,7 +590,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           id: 'view-backlog',
           name: 'Backlog Focus',
           preset: 'all',
+          viewMode: 'list' as const,
           showSubtasks: false,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'priority',
@@ -644,7 +646,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           id: 'view-high',
           name: 'High Priority',
           preset: 'active',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'status',
@@ -794,14 +799,20 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           id: 'view-one',
           name: 'Sprint One',
           preset: 'active',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
         {
           id: 'view-two',
           name: 'Sprint Two',
           preset: 'backlog',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
       ],
@@ -868,7 +879,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       id: `v-${idx + 1}`,
       name: idx === 9 ? 'View 10 With A Very Long Descriptive Title' : `View ${idx + 1}`,
       preset: 'active' as const,
+      viewMode: 'list' as const,
       showSubtasks: true,
+      showClosedSubtasks: false,
+      manualOrder: [],
       filter: createDefaultFilterState(DEFAULT_SETTINGS),
     }))
     ctx.store.updateGraphState({
@@ -992,7 +1006,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         id: `sv-${idx + 1}`,
         name,
         preset: 'active' as const,
+        viewMode: 'list' as const,
         showSubtasks: true,
+        showClosedSubtasks: false,
+        manualOrder: [],
         filter: createDefaultFilterState(DEFAULT_SETTINGS),
       })),
     })
@@ -1052,14 +1069,20 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           id: 'view-plain',
           name: 'Clean View',
           preset: 'active',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
         {
           id: 'view-sorted',
           name: 'Sorted View',
           preset: 'active',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'status',
@@ -3115,5 +3138,58 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(listBody.style.getPropertyValue('--latm-ticket-col-width')).toBe('64px')
     expect(pills[0]!.parentElement?.className).toBe('latm-task-row-ticket-col')
     expect(pills[1]!.parentElement?.className).toBe('latm-task-row-ticket-col')
+  })
+
+  describe('row heights across re-renders (content-visibility scroll stability)', () => {
+    const rowSizes = (root: ParentNode) =>
+      Object.fromEntries(
+        Array.from(root.querySelectorAll<HTMLElement>('.latm-task-row[data-latm-task-ticket]')).map((r) => [
+          r.getAttribute('data-latm-task-ticket'),
+          r.style.getPropertyValue('contain-intrinsic-size'),
+        ])
+      )
+
+    beforeEach(() => {
+      // jsdom has no layout: give T-1 a taller "real" height than the other rows.
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const t = this.isConnected ? this.getAttribute('data-latm-task-ticket') : null
+        const height = t === 'T-1' ? 54 : t ? 39 : 0
+        return { top: 0, bottom: height, height, left: 0, right: 0, width: 0 } as DOMRect
+      })
+    })
+
+    afterEach(() => vi.restoreAllMocks())
+
+    it('renderTasksHub carries each row height onto its replacement row', () => {
+      state.activePane = 'tasks'
+      state.preset = 'all'
+      renderTasksHub(container, ctx, state)
+      expect(Object.values(rowSizes(container)).every((v) => v === '')).toBe(true)
+
+      renderTasksHub(container, ctx, state)
+      const sizes = rowSizes(container)
+      expect(sizes['T-1']).toBe('auto 54px')
+      expect(sizes['T-4']).toBe('auto 39px')
+    })
+
+    it('a subtask toggle re-render keeps existing row heights and leaves new subtask rows on the default', () => {
+      const parent = makeTask(10, 'Parent task', { status: 'TODO' })
+      const child = makeTask(11, 'Child task', { status: 'TODO', parentTask: parent.originalName })
+      for (const item of [parent, child]) {
+        ctx.store.getAllTasks().push(item)
+        ctx.store.tasksByLower.set(item.lowerName, item)
+      }
+      state.activePane = 'tasks'
+      renderTasksHub(container, ctx, state)
+
+      const toggle = container.querySelector<HTMLElement>('[data-latm-subtask-toggle="T-10"]')!
+      toggle.click()
+
+      const sizes = rowSizes(container)
+      expect(container.querySelector('[data-latm-task-ticket="T-11"]')).toBeTruthy()
+      expect(sizes['T-1']).toBe('auto 54px')
+      expect(sizes['T-10']).toBe('auto 39px')
+      expect(sizes['T-11']).toBe('')
+    })
   })
 })

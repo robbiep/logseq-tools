@@ -102,9 +102,8 @@ export function serializePageStatusHistoryComment(entries: ReadonlyArray<StatusT
 }
 
 /**
- * Parses the first valid `latm-status-history` comment line in `content`. Tolerates (and
- * ignores) the legacy `"id"` field of the old `[[Tasks]]`-based format. Returns `null` when no
- * line parses to a payload with an `entries` array.
+ * Parses the first valid `latm-status-history` comment line in `content`. Returns `null` when
+ * no line parses to a payload with an `entries` array.
  */
 export function parsePageStatusHistoryComment(
   content: string | null | undefined

@@ -42,7 +42,7 @@ describe('saved views model', () => {
     baseFilter.groupBy = 'priority'
     baseFilter.priorities = ['Urgent', 'High']
     baseFilter.labels = ['backend']
-    baseFilter.projects = ['projects/(p-1) alpha']
+    baseFilter.projects = ['P-1']
     baseFilter.dueStates = ['overdue', 'today']
     baseFilter.search = 'api'
 
@@ -83,7 +83,10 @@ describe('saved views model', () => {
       id: 'view-1',
       name: 'Sprint Focus',
       preset: 'active',
+      viewMode: 'list' as const,
       showSubtasks: true,
+      showClosedSubtasks: false,
+      manualOrder: [],
       filter: {
         ...createDefaultFilterState(DEFAULT_SETTINGS),
         groupBy: 'status',
@@ -202,12 +205,12 @@ describe('saved views model', () => {
     ).toBe(false)
   })
 
-  it('sanitizes persisted views from arrays or JSON strings and deduplicates names/ids', () => {
-    const raw = JSON.stringify([
+  it('sanitizes persisted views and deduplicates names/ids', () => {
+    const raw = [
       {
         id: 'v1',
         name: '  High Priority  ',
-        preset: 'complete',
+        preset: 'closed',
         showSubtasks: false,
         filter: {
           search: 'bug',
@@ -217,7 +220,7 @@ describe('saved views model', () => {
           priorities: ['Urgent', 'Bogus'],
           dueStates: ['today', 'never'],
           labels: ['ux'],
-          projects: ['projects/(p-1) core'],
+          projects: ['P-1', 'projects/(p-1) core'],
         },
       },
       {
@@ -235,7 +238,7 @@ describe('saved views model', () => {
         name: 'Overdue',
         preset: 'all',
       },
-    ])
+    ]
 
     const sanitized = sanitizeSavedViews(raw, 'status')
     expect(sanitized.length).toBe(2)
@@ -254,7 +257,6 @@ describe('saved views model', () => {
       showCompleted: false,
       statuses: ['TODO'],
       statusGroups: ['active'],
-      categories: [],
       priorities: ['Urgent'],
       labels: ['ux'],
       projects: ['P-1'],
@@ -266,7 +268,7 @@ describe('saved views model', () => {
     expect(sanitized[1].preset).toBe('all')
     expect(sanitized[1].showSubtasks).toBe(true)
 
-    expect(sanitizeSavedViews('not valid json', 'project')).toEqual([])
+    expect(sanitizeSavedViews('[]', 'project')).toEqual([])
     expect(sanitizeSavedViews(null, 'project')).toEqual([])
   })
 
@@ -308,7 +310,10 @@ describe('saved views model', () => {
       id: 'v1',
       name: 'Closing',
       preset: 'closed',
+      viewMode: 'list' as const,
       showSubtasks: true,
+      showClosedSubtasks: false,
+      manualOrder: [],
       filter: {
         ...baseFilter,
         statuses: ['Complete', 'Done', 'Canceled'],
@@ -318,7 +323,10 @@ describe('saved views model', () => {
       id: 'v2',
       name: 'Unfiltered',
       preset: 'active',
+      viewMode: 'list' as const,
       showSubtasks: true,
+      showClosedSubtasks: false,
+      manualOrder: [],
       filter: { ...baseFilter, statuses: [] },
     }
 
@@ -524,13 +532,11 @@ describe('saved views model', () => {
     list = renameProjectSavedView(list, created.id, 'Critical Projects')
     expect(list[0].name).toBe('Critical Projects')
 
-    const sanitized = sanitizeProjectSavedViews(
-      JSON.stringify([
-        list[0],
-        { id: 'dup', name: 'critical projects', preset: 'all' },
-        { id: 'bad', name: '   ' },
-      ])
-    )
+    const sanitized = sanitizeProjectSavedViews([
+      list[0],
+      { id: 'dup', name: 'critical projects', preset: 'all' },
+      { id: 'bad', name: '   ' },
+    ])
     expect(sanitized).toHaveLength(1)
     expect(sanitized[0].filter.sortBy).toBe('targetDate')
 
@@ -636,7 +642,7 @@ describe('saved views model', () => {
     ).toBe(true)
 
     const sanitizedTasks = sanitizeSavedViews(
-      JSON.stringify([tableView, { id: 'tv-2', name: 'Default Mode', preset: 'active' }]),
+      [tableView, { id: 'tv-2', name: 'Default Mode', preset: 'active' }],
       'status'
     )
     expect(sanitizedTasks[0].viewMode).toBe('table')
@@ -645,14 +651,12 @@ describe('saved views model', () => {
     const dupTaskView = duplicateSavedView(sanitizedTasks, 'tv-1')
     expect(dupTaskView.duplicated?.viewMode).toBe('table')
 
-    const sanitizedProjects = sanitizeProjectSavedViews(
-      JSON.stringify([
-        { id: 'pv-list', name: 'List', preset: 'active', viewMode: 'list' },
-        { id: 'pv-table', name: 'Table', preset: 'active', viewMode: 'table' },
-        { id: 'pv-grid', name: 'Grid', preset: 'backlog', viewMode: 'grid' },
-        { id: 'pv-unknown', name: 'Fallback', preset: 'all', viewMode: 'kanban' },
-      ])
-    )
+    const sanitizedProjects = sanitizeProjectSavedViews([
+      { id: 'pv-list', name: 'List', preset: 'active', viewMode: 'list' },
+      { id: 'pv-table', name: 'Table', preset: 'active', viewMode: 'table' },
+      { id: 'pv-grid', name: 'Grid', preset: 'backlog', viewMode: 'grid' },
+      { id: 'pv-unknown', name: 'Fallback', preset: 'all', viewMode: 'kanban' },
+    ])
     expect(sanitizedProjects.map((v) => v.viewMode)).toEqual(['list', 'table', 'grid', 'table'])
 
     const sanitizedHub = sanitizeHubViewState(
@@ -806,23 +810,23 @@ describe('rewriteHubViewStateForStatusChanges', () => {
 })
 
 describe('project filter ticket-ID normalization', () => {
-  it('normalizes single entries to immutable P-N ticket IDs', () => {
-    expect(normalizeProjectFilterEntry('projects/(p-3) old title')).toBe('P-3')
-    expect(normalizeProjectFilterEntry('[[Projects/(P-3) Q4 Launch]]')).toBe('P-3')
+  it('accepts only P-N ticket IDs and the unassigned sentinel', () => {
     expect(normalizeProjectFilterEntry(' p-3 ')).toBe('P-3')
     expect(normalizeProjectFilterEntry('P-03')).toBe('P-3')
     expect(normalizeProjectFilterEntry('__UNASSIGNED__')).toBe('__unassigned__')
-    expect(normalizeProjectFilterEntry('Some Other Page')).toBe('some other page')
-    expect(normalizeProjectFilterEntry('tasks/(t-1) not a project')).toBe('tasks/(t-1) not a project')
+    expect(normalizeProjectFilterEntry('projects/(p-3) old title')).toBeNull()
+    expect(normalizeProjectFilterEntry('[[Projects/(P-3) Q4 Launch]]')).toBeNull()
+    expect(normalizeProjectFilterEntry('Some Other Page')).toBeNull()
+    expect(normalizeProjectFilterEntry('P-0')).toBeNull()
     expect(normalizeProjectFilterEntry('   ')).toBeNull()
   })
 
-  it('sanitizeFilterState migrates legacy page names and deduplicates by ticket ID', () => {
+  it('sanitizeFilterState drops page-name entries and deduplicates by ticket ID', () => {
     const state = sanitizeHubViewState(
       {
         tasks: {
           filter: {
-            projects: ['projects/(p-3) old title', 'P-3', 'p-4', '__unassigned__', '', 42],
+            projects: ['projects/(p-3) old title', 'P-3', 'p-3', 'p-4', '__unassigned__', '', 42],
           },
         },
       },
@@ -831,19 +835,22 @@ describe('project filter ticket-ID normalization', () => {
     expect(state?.tasks.filter.projects).toEqual(['P-3', 'P-4', '__unassigned__'])
 
     const [view] = sanitizeSavedViews(
-      [{ id: 'v1', name: 'Legacy', filter: { projects: ['projects/(p-3) old title', 'P-3'] } }],
+      [{ id: 'v1', name: 'Old', filter: { projects: ['projects/(p-3) old title', 'P-3'] } }],
       'project'
     )
     expect(view.filter.projects).toEqual(['P-3'])
   })
 
-  it('does not report a migrated legacy saved view as modified', () => {
+  it('dirty-checks project filters by case-insensitive ticket ID only', () => {
     const base = createDefaultFilterState(DEFAULT_SETTINGS)
     const view: SavedView = {
       id: 'v1',
       name: 'P3',
       preset: 'active',
+      viewMode: 'list',
       showSubtasks: true,
+      showClosedSubtasks: false,
+      manualOrder: [],
       filter: { ...base, projects: ['P-3'] },
     }
     const current = (projects: string[]) => ({
@@ -852,28 +859,21 @@ describe('project filter ticket-ID normalization', () => {
       filter: { ...base, projects },
     })
     expect(isSavedViewModified(view, current(['P-3']), DEFAULT_SETTINGS)).toBe(false)
-    expect(isSavedViewModified(view, current(['projects/(p-3) old title']), DEFAULT_SETTINGS)).toBe(false)
-    expect(
-      isSavedViewModified({ ...view, filter: { ...base, projects: ['projects/(p-3) old title'] } }, current(['p-3']), DEFAULT_SETTINGS)
-    ).toBe(false)
+    expect(isSavedViewModified(view, current(['p-3']), DEFAULT_SETTINGS)).toBe(false)
+    expect(isSavedViewModified(view, current(['projects/(p-3) old title']), DEFAULT_SETTINGS)).toBe(true)
     expect(isSavedViewModified(view, current(['P-4']), DEFAULT_SETTINGS)).toBe(true)
   })
 })
 
 describe('removeProjectFromFilterList', () => {
-  const p2 = { ticketId: 'P-2', lowerName: 'projects/(p-2) alpha' }
-
-  it('removes ticket IDs in any case, legacy page names and wiki-links, keeping the rest', () => {
+  it('removes the ticket ID in any case, keeping the rest', () => {
     expect(
-      removeProjectFromFilterList(
-        ['P-2', 'p-2', 'projects/(p-2) alpha', '[[Projects/(P-2) Old Title]]', 'P-3', '__unassigned__'],
-        p2
-      )
-    ).toEqual(['P-3', '__unassigned__'])
+      removeProjectFromFilterList(['P-2', 'p-2', ' P-2 ', 'P-3', 'P-20', '__unassigned__'], 'P-2')
+    ).toEqual(['P-3', 'P-20', '__unassigned__'])
   })
 
   it('returns the same array when nothing matches', () => {
     const list = ['P-3', 'P-20']
-    expect(removeProjectFromFilterList(list, p2)).toBe(list)
+    expect(removeProjectFromFilterList(list, 'P-2')).toBe(list)
   })
 })

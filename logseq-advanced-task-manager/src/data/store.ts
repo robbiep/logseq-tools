@@ -83,6 +83,13 @@ export class TaskManagerStore {
   public startOfWeek = 0
   public settings: PluginSettings = DEFAULT_SETTINGS
   public version = 0
+  /**
+   * Monotonic counter bumped by every status-history-only notification
+   * (`notifyStatusHistory()`). Status Change History sections key their render on
+   * `version` + this, so a history change re-renders them without bumping `version`
+   * (which would re-render every mounted Tasks Hub).
+   */
+  public statusHistoryVersion = 0
   public hasHydratedGraph = false
   public lastHydratedGraphUrl: string | null = null
   /** Display name of the graph last hydrated (for user-facing messages); null until hydrated. */
@@ -90,6 +97,7 @@ export class TaskManagerStore {
   public isInitialLoading = false
 
   private listeners = new Set<StoreListener>()
+  private statusHistoryListeners = new Set<StoreListener>()
   private hydrating: Promise<HydrateResult> | null = null
   private rehydrateRequested = false
   private rawLocalSettings: Record<string, unknown> = {}
@@ -111,6 +119,8 @@ export class TaskManagerStore {
   private batchDirty = false
   /** Entities changed during the active batch, so `rebuildLabels()` runs before the flush. */
   private batchLabelsDirty = false
+  /** A `notifyStatusHistory()` was deferred by an active batch; the outermost batch flushes it. */
+  private batchStatusHistoryDirty = false
   /** An in-memory durable (`latm-state`) change made before settling that still needs persisting. */
   private pendingGraphStatePersist = false
   /** An in-memory `hubViewState` change made before settling that still needs persisting. */
@@ -118,8 +128,13 @@ export class TaskManagerStore {
   private lastDedupeKey = ''
   private lastDedupeAt = 0
   private graphPersistence = new GraphStatePersistence()
-  /** Per-entity status transition history persisted on [[Tasks]]. */
-  public readonly statusHistory = new StatusHistoryStore(() => this.notify())
+  /**
+   * Per-entity status transition history, persisted on each entity's own page. Its changes
+   * go to the separate status-history topic (`subscribeStatusHistory`), never `notify()`:
+   * only Task/Project entity pages show history, so a history write/load must not
+   * re-render the Tasks Hub (a status change would otherwise rebuild it twice).
+   */
+  public readonly statusHistory = new StatusHistoryStore(() => this.notifyStatusHistory())
 
   public get hasLoadedGraphStateFromPage(): boolean {
     return this.graphStateLoadedFromPage
@@ -236,6 +251,19 @@ export class TaskManagerStore {
   }
 
   /**
+   * Subscribes to status-history-only changes (cache loads, hydrations and writes of
+   * `store.statusHistory`). Entity / graph-state / settings changes still go through
+   * `subscribe()`; its listeners are expected to re-sync history views as part of their
+   * full refresh, so the two topics never need to be combined by callers.
+   */
+  public subscribeStatusHistory(listener: StoreListener): () => void {
+    this.statusHistoryListeners.add(listener)
+    return () => {
+      this.statusHistoryListeners.delete(listener)
+    }
+  }
+
+  /**
    * Runs `fn` with store notifications deferred: every `notify()` (including those from
    * `upsertLocalEntity` / `removeLocalEntity` / `renameLocalEntity` / `updateGraphState`)
    * made while it runs is collapsed into at most one `rebuildLabels()` + `notify()` when
@@ -255,12 +283,20 @@ export class TaskManagerStore {
     } finally {
       if (this.epoch === epoch && this.batchDepth > 0) {
         this.batchDepth--
-        if (this.batchDepth === 0 && this.batchDirty) {
-          const rebuild = this.batchLabelsDirty
-          this.batchDirty = false
-          this.batchLabelsDirty = false
-          if (rebuild) this.rebuildLabels()
-          this.notify()
+        if (this.batchDepth === 0) {
+          // History first: a full `notify()` refresh then renders history sections with
+          // the already-bumped `statusHistoryVersion` and skips a second history render.
+          if (this.batchStatusHistoryDirty) {
+            this.batchStatusHistoryDirty = false
+            this.notifyStatusHistory()
+          }
+          if (this.batchDirty) {
+            const rebuild = this.batchLabelsDirty
+            this.batchDirty = false
+            this.batchLabelsDirty = false
+            if (rebuild) this.rebuildLabels()
+            this.notify()
+          }
         }
       }
     }
@@ -278,6 +314,26 @@ export class TaskManagerStore {
         fn()
       } catch (err) {
         console.error('[logseq-advanced-task-manager] store listener error:', err)
+      }
+    }
+  }
+
+  /**
+   * Bumps `statusHistoryVersion` and calls status-history listeners only (never the
+   * `subscribe()` listeners, so mounted Hubs are left alone); deferred to the outermost
+   * `batch()` while batching.
+   */
+  public notifyStatusHistory(): void {
+    if (this.batchDepth > 0) {
+      this.batchStatusHistoryDirty = true
+      return
+    }
+    this.statusHistoryVersion++
+    for (const fn of this.statusHistoryListeners) {
+      try {
+        fn()
+      } catch (err) {
+        console.error('[logseq-advanced-task-manager] status history listener error:', err)
       }
     }
   }
@@ -489,6 +545,7 @@ export class TaskManagerStore {
     this.batchDepth = 0
     this.batchDirty = false
     this.batchLabelsDirty = false
+    this.batchStatusHistoryDirty = false
     this.graphState = null
     this.graphStateLoadedFromPage = false
     this.graphStateSettled = false
@@ -717,6 +774,7 @@ export class TaskManagerStore {
   public async refreshPages(pageNames: string[]): Promise<void> {
     const unique = Array.from(new Set(pageNames.map((n) => n.trim()).filter(Boolean)))
     let changed = false
+    let historyChanged = false
 
     for (const name of unique) {
       const parsed = parseEntityPageName(name)
@@ -736,7 +794,7 @@ export class TaskManagerStore {
       if (record) {
         // Reuse the fetched tree to keep the page's status history current (no extra IPC).
         if (this.statusHistory.hydrateFromBlocks(record.ticketId, blocks, { notify: false })) {
-          changed = true
+          historyChanged = true
         }
         const prev = this.getEntityByPageName(record.lowerName)
         if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
@@ -746,6 +804,12 @@ export class TaskManagerStore {
       }
     }
 
+    // A history-only change (e.g. an external edit of the history block) must not re-render
+    // the Hub; it goes to the status-history topic. Notified before `notify()` so a full
+    // refresh renders history sections once, with the bumped `statusHistoryVersion`.
+    if (historyChanged) {
+      this.notifyStatusHistory()
+    }
     if (changed) {
       this.rebuildLabels()
       this.notify()

@@ -1,4 +1,3 @@
-import type { StatusCategory } from './types'
 
 const MONTHS_SHORT = [
   'Jan',
@@ -445,17 +444,11 @@ export function getMonthCalendarGrid(
 
 export function isDateOverdue(
   rawDate: string | null | undefined,
-  statusCategoryOrClosed: StatusCategory | boolean,
+  closed: boolean,
   today: Date = new Date(),
   dateFormat?: string
 ): boolean {
-  if (
-    statusCategoryOrClosed === true ||
-    statusCategoryOrClosed === 'completed' ||
-    statusCategoryOrClosed === 'canceled'
-  ) {
-    return false
-  }
+  if (closed) return false
   const parsed = parsePlaintextDate(rawDate, today, dateFormat)
   if (!parsed) return false
   return startOfLocalDay(parsed).getTime() < startOfLocalDay(today).getTime()

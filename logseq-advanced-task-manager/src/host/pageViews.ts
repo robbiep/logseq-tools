@@ -48,7 +48,8 @@ interface MountedView {
   renderedVersion: number
   /** Task/Project pages only: "Status Change History" section above Linked References. */
   historyEl?: HTMLDivElement
-  historyRenderedVersion?: number
+  /** `${store.version}:${store.statusHistoryVersion}` the history section was last rendered at. */
+  historyRenderedKey?: string
 }
 
 interface MountedSidebarHub {
@@ -129,7 +130,6 @@ export class PageViewsManager {
         groupBy: 'status',
       },
       manualOrder: [],
-      projectSearch: '',
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: null,
@@ -175,7 +175,6 @@ export class PageViewsManager {
     this.hubState.projectViewMode = normalizeProjectViewMode(persisted.projects.viewMode)
     this.hubState.activeProjectViewId = projActiveView ? projActiveView.id : null
     this.hubState.projectFilter = cloneProjectFilterState(persisted.projects.filter)
-    this.hubState.projectSearch = this.hubState.projectFilter.search
 
     const activeSearch =
       this.hubState.activePane === 'projects'
@@ -230,15 +229,12 @@ export class PageViewsManager {
       viewsScrollLeft: 0,
       projectPreset: this.hubState.projectPreset,
       projectViewMode: 'list',
-      projectFilter: this.hubState.projectFilter
-        ? cloneProjectFilterState(this.hubState.projectFilter)
-        : createDefaultProjectFilterState(),
+      projectFilter: cloneProjectFilterState(this.hubState.projectFilter),
       showCompletedProjects: this.hubState.showCompletedProjects,
       showSubtasks: this.hubState.showSubtasks,
       showClosedSubtasks: this.hubState.showClosedSubtasks === true,
       filter: cloneFilterState(this.hubState.filter),
       manualOrder: [...(this.hubState.manualOrder ?? [])],
-      projectSearch: this.hubState.projectSearch,
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: this.hubState.legacyItems,
@@ -271,13 +267,11 @@ export class PageViewsManager {
         taskChanges.renamedMap,
         taskChanges.deletedLower
       ).updated
-      if (state.projectFilter) {
-        state.projectFilter.statuses = rewriteStatusFilterList(
-          state.projectFilter.statuses,
-          projectChanges.renamedMap,
-          projectChanges.deletedLower
-        ).updated
-      }
+      state.projectFilter.statuses = rewriteStatusFilterList(
+        state.projectFilter.statuses,
+        projectChanges.renamedMap,
+        projectChanges.deletedLower
+      ).updated
     }
   }
 
@@ -293,7 +287,7 @@ export class PageViewsManager {
     const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
     for (const state of [this.hubState, ...sidebarStates]) {
       if (deleted.entityType === 'project') {
-        state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted)
+        state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted.ticketId)
       } else if (state.manualOrder) {
         state.manualOrder = state.manualOrder.filter((id) => id.trim().toUpperCase() !== ticketUpper)
       }
@@ -567,6 +561,32 @@ export class PageViewsManager {
     this.syncStatusHistory(this.mountedMain.containerEl, entity)
   }
 
+  /**
+   * Status-history-only refresh (`store.subscribeStatusHistory`): re-syncs the hidden
+   * history blocks and the Status Change History section of the mounted Task/Project
+   * main view, and the hidden history blocks of Right Sidebar entity pages. Never touches
+   * Tasks Hubs (main or sidebar) or entity headers, which don't show history, so a status
+   * change from the Hub re-renders it once (via `refreshMounted`), not twice.
+   */
+  public refreshStatusHistory(): void {
+    const mounted = this.mountedMain
+    if (mounted && mounted.kind !== 'hub' && mounted.mountEl.isConnected) {
+      const entity = this.ctx.store.getEntityByPageName(mounted.pageLower)
+      if (entity) {
+        this.syncStatusHistoryBlocks(mounted.containerEl, entity)
+        this.syncStatusHistory(mounted.containerEl, entity)
+      }
+    }
+    const sidebar = this.ctx.doc.querySelector('#right-sidebar')
+    sidebar?.querySelectorAll('.sidebar-item').forEach((node) => {
+      const itemEl = node as HTMLElement
+      const { rawName, isPageItem } = this.readSidebarItemPage(itemEl)
+      if (!isPageItem || !rawName || !parseEntityPageName(rawName)) return
+      const entity = this.ctx.store.getEntityByPageName(rawName)
+      if (entity) this.syncStatusHistoryBlocks(itemEl, entity)
+    })
+  }
+
   public destroy(): void {
     this.ctx.doc.documentElement?.classList.remove(TASKS_HUB_ROUTE_CLASS)
     this.unmountMain()
@@ -764,7 +784,8 @@ export class PageViewsManager {
 
   /**
    * Keep the "Status Change History" section mounted directly above the page's
-   * Linked References. Only moves/re-renders when placement or store version changed.
+   * Linked References. Only moves/re-renders when placement, `store.version` or
+   * `store.statusHistoryVersion` changed.
    */
   private syncStatusHistory(pageEl: HTMLElement, entity: EntityRecord): void {
     const mounted = this.mountedMain
@@ -775,7 +796,7 @@ export class PageViewsManager {
       // Same layout classes as Logseq's `.references.page-linked` sibling.
       el.classList.add('flex-1', 'flex-row')
       mounted.historyEl = el
-      mounted.historyRenderedVersion = undefined
+      mounted.historyRenderedKey = undefined
     }
 
     const refs = this.findLinkedReferencesEl(pageEl)
@@ -792,8 +813,9 @@ export class PageViewsManager {
       }
     }
 
-    if (mounted.historyRenderedVersion !== this.ctx.store.version) {
-      mounted.historyRenderedVersion = this.ctx.store.version
+    const renderKey = `${this.ctx.store.version}:${this.ctx.store.statusHistoryVersion}`
+    if (mounted.historyRenderedKey !== renderKey) {
+      mounted.historyRenderedKey = renderKey
       renderStatusHistorySection(el, this.ctx, entity, this.getStatusHistoryUiState(entity.lowerName))
     }
   }
@@ -980,8 +1002,9 @@ export class PageViewsManager {
    *
    * History is never loaded at startup, so the first sync of an entity page whose history isn't
    * cached yet starts `loadForEntity` (deduplicated in flight, swallows its own errors). Its
-   * `store.notify()` re-runs this sync via `refreshMounted()`, which then hides the block and
-   * re-renders the Status Change History section.
+   * `store.notifyStatusHistory()` re-runs this sync via `refreshStatusHistory()` (never
+   * re-rendering Hubs), which then hides the block and re-renders the Status Change History
+   * section.
    */
   private syncStatusHistoryBlocks(rootEl: HTMLElement, entity: EntityRecord | null): void {
     const history = this.ctx.store.statusHistory
@@ -1053,6 +1076,15 @@ export class PageViewsManager {
     })
   }
 
+  /** Page name shown by a Right Sidebar item, and whether the item is a page (not a block). */
+  private readSidebarItemPage(itemEl: HTMLElement): { rawName: string; isPageItem: boolean } {
+    const header = itemEl.querySelector('.sidebar-item-header')
+    const titleNode = header?.querySelector('a.page-ref[data-ref], .page-title') as HTMLElement | null
+    const rawName = (titleNode?.getAttribute('data-ref') || titleNode?.textContent || '').trim()
+    const hasItemTypeClass = Array.from(itemEl.classList).some((c) => c.startsWith('item-type-'))
+    return { rawName, isPageItem: !hasItemTypeClass || itemEl.classList.contains('item-type-page') }
+  }
+
   public syncRightSidebarPages(): void {
     for (const [itemEl] of this.mountedSidebarHubs) {
       if (!itemEl.isConnected) {
@@ -1066,12 +1098,8 @@ export class PageViewsManager {
     const items = sidebar.querySelectorAll('.sidebar-item')
     items.forEach((node) => {
       const itemEl = node as HTMLElement
-      const header = itemEl.querySelector('.sidebar-item-header')
-      const titleNode = header?.querySelector('a.page-ref[data-ref], .page-title') as HTMLElement | null
-      const rawName = (titleNode?.getAttribute('data-ref') || titleNode?.textContent || '').trim()
+      const { rawName, isPageItem } = this.readSidebarItemPage(itemEl)
       const lower = rawName.toLowerCase()
-      const hasItemTypeClass = Array.from(itemEl.classList).some((c) => c.startsWith('item-type-'))
-      const isPageItem = !hasItemTypeClass || itemEl.classList.contains('item-type-page')
       const isHub = isPageItem && lower === TASKS_HUB_PAGE_LOWER
       const isEntity = isPageItem && Boolean(rawName && parseEntityPageName(rawName))
       const shouldHideHierarchy = isHub || isEntity

@@ -520,6 +520,31 @@ describe('Created and Edited timestamps', () => {
       expect(pages.has('tasks')).toBe(false)
     })
 
+    it('notifies entity listeners once per status change; history goes to its own topic (S6.1)', async () => {
+      const { task } = await mutations.createTask({ title: 'Notify Once' })
+      const onEntities = vi.fn()
+      const onHistory = vi.fn()
+      store.subscribe(onEntities)
+      store.subscribeStatusHistory(onHistory)
+      const version = store.version
+      const historyVersion = store.statusHistoryVersion
+
+      vi.setSystemTime(new Date(2026, 10, 27, 10, 0))
+      await mutations.updateTaskFields(task.originalName, { status: 'In Progress' }, { syncTodos: false })
+
+      // One Hub re-render (store.subscribe), not two; history refreshes only entity pages.
+      expect(onEntities).toHaveBeenCalledTimes(1)
+      expect(store.version).toBe(version + 1)
+      expect(onHistory).toHaveBeenCalledTimes(1)
+      expect(store.statusHistoryVersion).toBe(historyVersion + 1)
+      expect(store.statusHistory.get(task.ticketId).at(-1)).toMatchObject({ to: 'In Progress' })
+
+      // Non-status edits never touch the history topic.
+      await mutations.updateTaskFields(task.originalName, { priority: 'High' })
+      expect(onEntities).toHaveBeenCalledTimes(2)
+      expect(onHistory).toHaveBeenCalledTimes(1)
+    })
+
     it('does not stamp status-changed during Settings status migrations', async () => {
       const { task } = await mutations.createTask({ title: 'Migrated' })
       vi.setSystemTime(new Date(2026, 10, 27, 12, 0))
@@ -529,48 +554,6 @@ describe('Created and Edited timestamps', () => {
       expect(store.getTask(task.originalName)?.statusChangedAt).toBe('2026-11-27 09:00')
       // A status rename is not a transition: history keeps only the creation entry
       expect(store.statusHistory.get(task.ticketId)).toHaveLength(1)
-    })
-
-    it('backfills missing status-changed from edited (then created) without bumping edited', async () => {
-      const withEdited = makeTask(50, 'Legacy Edited', {
-        createdAt: '2026-11-01 08:00',
-        editedAt: '2026-11-20 14:30',
-        rawBlock1Content: 'status:: TODO\ncreated:: 2026-11-01 08:00\nedited:: 2026-11-20 14:30',
-      })
-      const createdOnly = makeProject(51, 'Legacy Created', {
-        createdAt: '2026-10-05 09:15',
-        rawBlock1Content: 'status:: Active\ncreated:: 2026-10-05 09:15',
-      })
-      const noStamps = makeTask(52, 'No Stamps', { rawBlock1Content: 'status:: TODO' })
-      const alreadySet = makeTask(53, 'Already Set', {
-        editedAt: '2026-11-25 10:00',
-        statusChangedAt: '2026-11-02 07:00',
-        rawBlock1Content: 'status:: TODO\nedited:: 2026-11-25 10:00\nstatus-changed:: 2026-11-02 07:00',
-      })
-      for (const e of [withEdited, createdOnly, noStamps, alreadySet]) {
-        pages.set(e.lowerName, { uuid: e.uuid!, originalName: e.originalName, name: e.lowerName })
-        pageBlocks.set(e.lowerName, [{ uuid: `blk-${e.ticketId}`, content: e.rawBlock1Content! }])
-        store.upsertLocalEntity(e, false)
-      }
-
-      vi.setSystemTime(new Date(2026, 10, 27, 15, 0))
-      const res = await mutations.backfillStatusChangedTimestamps()
-      expect(res).toEqual({ updatedCount: 2, failedPages: [] })
-
-      const t = store.getTask(withEdited.originalName)!
-      expect(t.statusChangedAt).toBe('2026-11-20 14:30')
-      expect(t.editedAt).toBe('2026-11-20 14:30')
-      expect(pageBlocks.get(withEdited.lowerName)![0].content).toContain(
-        'status-changed:: 2026-11-20 14:30'
-      )
-      expect(mutations.isEditedTouchSuppressed(withEdited.originalName)).toBe(true)
-
-      expect(store.getProject(createdOnly.originalName)?.statusChangedAt).toBe('2026-10-05 09:15')
-      expect(store.getTask(noStamps.originalName)?.statusChangedAt ?? null).toBeNull()
-      expect(store.getTask(alreadySet.originalName)?.statusChangedAt).toBe('2026-11-02 07:00')
-
-      // Idempotent
-      expect((await mutations.backfillStatusChangedTimestamps()).updatedCount).toBe(0)
     })
 
     it('stamps status-changed and records history from touchEditedTimeIfNeeded only for real manual status edits', async () => {

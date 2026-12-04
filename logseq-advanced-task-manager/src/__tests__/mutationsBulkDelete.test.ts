@@ -109,6 +109,63 @@ describe('EntityMutations bulk / delete / cascade', () => {
     })
   })
 
+  describe('status history notification topic (S6.1)', () => {
+    it('history notifications skip entity listeners and store.version, coalescing in batch()', async () => {
+      const store = new TaskManagerStore()
+      const onEntities = vi.fn()
+      const onHistory = vi.fn()
+      store.subscribe(onEntities)
+      const off = store.subscribeStatusHistory(onHistory)
+
+      store.notifyStatusHistory()
+      expect(onHistory).toHaveBeenCalledTimes(1)
+      expect(onEntities).not.toHaveBeenCalled()
+      expect(store.version).toBe(0)
+      expect(store.statusHistoryVersion).toBe(1)
+
+      // A cache change from StatusHistoryStore routes to the history topic only.
+      store.statusHistory.hydrateFromBlocks('T-1', [
+        { uuid: 'h', content: '<!-- latm-status-history: {"v":1,"entries":[{"at":"x","from":null,"to":"Todo"}]} -->' },
+      ])
+      expect(onHistory).toHaveBeenCalledTimes(2)
+      expect(onEntities).not.toHaveBeenCalled()
+
+      // Batched: one flush per topic, history first so a full refresh sees its new version.
+      const order: string[] = []
+      onHistory.mockImplementation(() => order.push('history'))
+      onEntities.mockImplementation(() => order.push('entities'))
+      await store.batch(async () => {
+        store.notifyStatusHistory()
+        store.notify()
+        store.notifyStatusHistory()
+        expect(order).toEqual([])
+      })
+      expect(order).toEqual(['history', 'entities'])
+
+      // History-only batch never fires entity listeners.
+      order.length = 0
+      await store.batch(async () => {
+        store.notifyStatusHistory()
+      })
+      expect(order).toEqual(['history'])
+
+      off()
+      store.notifyStatusHistory()
+      expect(order).toEqual(['history'])
+    })
+
+    it('resetForGraphChange() drops a pending batched history notification', async () => {
+      const store = new TaskManagerStore()
+      const onHistory = vi.fn()
+      store.subscribeStatusHistory(onHistory)
+      await store.batch(async () => {
+        store.notifyStatusHistory()
+        store.resetForGraphChange()
+      })
+      expect(onHistory).not.toHaveBeenCalled()
+    })
+  })
+
   describe('bulk updates', () => {
     const names = [1, 2, 3, 4, 5].map(taskName)
 

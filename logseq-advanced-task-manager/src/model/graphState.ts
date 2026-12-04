@@ -74,14 +74,13 @@ export function extractGraphStateFromSettings(settings: PluginSettings): GraphSt
       filter: {
         ...v.filter,
         statuses: [...v.filter.statuses],
-        statusGroups: [...(v.filter.statusGroups ?? [])],
-        categories: [...v.filter.categories],
+        statusGroups: [...v.filter.statusGroups],
         priorities: [...v.filter.priorities],
         labels: [...v.filter.labels],
         projects: [...v.filter.projects],
         dueStates: [...v.filter.dueStates],
       },
-      manualOrder: [...(v.manualOrder ?? [])],
+      manualOrder: [...v.manualOrder],
     })),
     projectSavedViews: settings.projectSavedViews.map((v) => ({
       ...v,
@@ -558,7 +557,6 @@ export interface DeletedEntityRef {
   entityType: EntityType
   ticketId: string
   numericId: number
-  lowerName: string
 }
 
 /**
@@ -568,7 +566,7 @@ export interface DeletedEntityRef {
  *   is never handed out again (also for graphs that predate the counters);
  * - drops `viewSorts['task:T-N']` / `viewSorts['project:P-N']`;
  * - tasks: strips the ticket ID from every `manualOrder` (`viewSorts` and `savedViews`);
- * - projects: strips the ticket ID or legacy lowercased page name from every task
+ * - projects: strips the ticket ID from every task
  *   `filter.projects` (`savedViews` and, when present, `hubViewState.tasks`).
  */
 export function buildDeleteCleanupGraphStatePatch(
@@ -604,14 +602,13 @@ export function buildDeleteCleanupGraphStatePatch(
   }
   if (viewSortsChanged) patch.viewSorts = viewSorts
 
-  const withoutProject = (projects: string[]) => removeProjectFromFilterList(projects, deleted)
+  const withoutProject = (projects: string[]) => removeProjectFromFilterList(projects, deleted.ticketId)
 
   let savedViewsChanged = false
   const savedViews = state.savedViews.map((view) => {
     if (isTask) {
-      const order = view.manualOrder ?? []
-      const manualOrder = withoutId(order)
-      if (manualOrder.length === order.length) return view
+      const manualOrder = withoutId(view.manualOrder)
+      if (manualOrder.length === view.manualOrder.length) return view
       savedViewsChanged = true
       return { ...view, manualOrder }
     }

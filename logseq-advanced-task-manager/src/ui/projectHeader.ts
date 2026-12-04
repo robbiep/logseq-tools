@@ -550,7 +550,7 @@ export function renderProjectHeader(
       sortBy: viewState.sortBy,
       sortDir: viewState.sortDir,
       showCompleted: viewState.showCompleted,
-      projects: [project.lowerName],
+      projects: [project.ticketId],
     }
     const filtered = filterTasks(
       allTasks,

@@ -27,7 +27,6 @@ import {
 } from './types'
 import { parseEntityPageName } from './naming'
 import {
-  normalizeProjectFilterEntry,
   normalizeProjectSortBy,
   normalizeSortDirection,
   normalizeTaskSortBy,
@@ -62,7 +61,6 @@ export function createDefaultFilterState(settings: PluginSettings): FilterState 
     showCompleted: settings.showCompletedByDefault,
     statuses: [],
     statusGroups: [],
-    categories: [],
     priorities: [],
     labels: [],
     projects: [],
@@ -146,18 +144,9 @@ export function resolveProjectFilterKey(
   )
 }
 
-/**
- * Lowercased set of normalized `filter.projects` keys. Normalizing here (not only
- * in `sanitizeFilterState`) keeps legacy lowercased page names passed directly by
- * callers matching by ticket ID.
- */
+/** Lowercased set of `filter.projects` keys (project ticket IDs and `'__unassigned__'`). */
 function buildProjectFilterSet(projects: readonly string[]): Set<string> {
-  const out = new Set<string>()
-  for (const p of projects) {
-    const key = normalizeProjectFilterEntry(p)
-    if (key) out.add(key.toLowerCase())
-  }
-  return out
+  return new Set(projects.map((p) => p.trim().toLowerCase()).filter(Boolean))
 }
 
 /**
@@ -172,8 +161,7 @@ function createTaskFilterPredicate(
   dateFormat: string | undefined
 ): (task: TaskRecord) => boolean {
   const statusSet = new Set(filters.statuses.map((s) => s.toLowerCase()))
-  const statusGroupSet = new Set((filters.statusGroups ?? []).map((g) => g.toLowerCase()))
-  const categorySet = new Set(filters.categories)
+  const statusGroupSet = new Set(filters.statusGroups.map((g) => g.toLowerCase()))
   const prioritySet = new Set(filters.priorities)
   const labelSet = new Set(filters.labels.map((l) => l.toLowerCase()))
   const projectSet = buildProjectFilterSet(filters.projects)
@@ -190,9 +178,6 @@ function createTaskFilterPredicate(
       return false
     }
     if (statusGroupSet.size > 0 && !statusGroupSet.has(statusDef.group.toLowerCase())) {
-      return false
-    }
-    if (categorySet.size > 0 && !categorySet.has(statusDef.category as never)) {
       return false
     }
     if (prioritySet.size > 0) {
@@ -254,11 +239,7 @@ export function filterProjects(
     if (!filters.showCompleted && isStatusClosed('project', statusDef, settings)) {
       continue
     }
-    if (
-      projectSet.size > 0 &&
-      !projectSet.has(project.ticketId.toLowerCase()) &&
-      !projectSet.has(project.lowerName)
-    ) {
+    if (projectSet.size > 0 && !projectSet.has(project.ticketId.toLowerCase())) {
       continue
     }
     out.push(project)
