@@ -114,7 +114,22 @@ export class TaskManagerStore {
   public projectsByLower = new Map<string, ProjectRecord>()
   public entitiesByTicketId = new Map<string, EntityRecord>()
   private entitiesByTicketIdAll = new Map<string, EntityRecord[]>()
-  public allLabels = new Set<string>()
+  private labelsCache = new Set<string>()
+  /**
+   * An entity's `labels` changed since the last `rebuildLabels()`. Entity upserts/removes
+   * that keep every label as it was (status, priority, dates, custom order, ...) leave it
+   * false, so they never pay for the O(N) label scan; `allLabels` rebuilds lazily on read.
+   */
+  private labelsDirty = false
+  /** Every label in use (entity labels plus configured `labelColors`), rebuilt lazily. */
+  public get allLabels(): Set<string> {
+    if (this.labelsDirty) this.rebuildLabels()
+    return this.labelsCache
+  }
+  public set allLabels(labels: Set<string>) {
+    this.labelsCache = labels
+    this.labelsDirty = false
+  }
   public dateFormat = 'MMM do, yyyy'
   public startOfWeek = 0
   public settings: PluginSettings = DEFAULT_SETTINGS
@@ -157,8 +172,6 @@ export class TaskManagerStore {
   private batchDepth = 0
   /** A `notify()` was deferred by an active batch; the outermost batch flushes it. */
   private batchDirty = false
-  /** Entities changed during the active batch, so `rebuildLabels()` runs before the flush. */
-  private batchLabelsDirty = false
   /** A `notifyStatusHistory()` was deferred by an active batch; the outermost batch flushes it. */
   private batchStatusHistoryDirty = false
   /** An in-memory durable (`latm-state`) change made before settling that still needs persisting. */
@@ -306,7 +319,7 @@ export class TaskManagerStore {
   /**
    * Runs `fn` with store notifications deferred: every `notify()` (including those from
    * `upsertLocalEntity` / `removeLocalEntity` / `renameLocalEntity` / `updateGraphState`)
-   * made while it runs is collapsed into at most one `rebuildLabels()` + `notify()` when
+   * made while it runs is collapsed into at most one `notify()` when
    * the outermost batch settles (resolves or rejects), so a multi-entity loop re-renders
    * mounted views once instead of once per entity. Re-entrant: nested batches only flush
    * at depth 0. Explicit (not microtask coalescing) because each loop step awaits Logseq IPC.
@@ -331,10 +344,7 @@ export class TaskManagerStore {
             this.notifyStatusHistory()
           }
           if (this.batchDirty) {
-            const rebuild = this.batchLabelsDirty
             this.batchDirty = false
-            this.batchLabelsDirty = false
-            if (rebuild) this.rebuildLabels()
             // Delivers what the batch noted (one task's update stays `task-updated`).
             this.deliver()
           }
@@ -622,7 +632,6 @@ export class TaskManagerStore {
     // fires now and the aborted batch can never flush into the new graph.
     this.batchDepth = 0
     this.batchDirty = false
-    this.batchLabelsDirty = false
     this.batchStatusHistoryDirty = false
     this.pendingChange = null
     this.graphState = null
@@ -898,87 +907,29 @@ export class TaskManagerStore {
     if (historyChanged) {
       this.notifyStatusHistory()
     }
-    if (changed) {
-      this.rebuildLabels()
-      // The upserts/removals above noted what changed (one task's refresh stays patchable).
-      this.deliver()
-    }
-  }
-
-  /**
-   * `rebuildLabels()` + delivery of the noted changes, both deferred to the outermost
-   * `batch()` while batching.
-   */
-  private notifyEntitiesChanged(): void {
-    if (this.batchDepth > 0) {
-      this.batchLabelsDirty = true
-      this.batchDirty = true
-      return
-    }
-    this.rebuildLabels()
-    this.deliver()
+    // Upserts/removes above marked labels dirty only if some entity's labels changed, and
+    // noted what changed (one task's refresh stays patchable).
+    if (changed) this.deliver()
   }
 
   public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
-    const prev =
-      this.tasksByLower.get(record.lowerName) ?? this.projectsByLower.get(record.lowerName)
-    if (record.entityType === 'task') {
-      this.projectsByLower.delete(record.lowerName)
-      this.tasksByLower.set(record.lowerName, record)
-    } else {
-      this.tasksByLower.delete(record.lowerName)
-      this.projectsByLower.set(record.lowerName, record)
-    }
-    // Same ticket ID (any field edit): swap it in the index instead of an O(N) rebuild.
-    if (!(prev && this.replaceInTicketIndex(prev, record))) this.rebuildTicketIndex()
-    this.noteEntityReplaced(prev, record)
-    if (notifyListeners) this.notifyEntitiesChanged()
+    this.noteEntityReplaced(this.applyLocalUpsert(record), record)
+    if (notifyListeners) this.deliver()
   }
 
   /**
-   * `upsertLocalEntity` for several records with one ticket-index rebuild and at most one
-   * synchronous notify (used for optimistic custom-order updates, so a drop re-renders
-   * before its page writes start).
+   * `upsertLocalEntity` for several records with at most one synchronous notify (used for
+   * optimistic custom-order updates, so a drop re-renders before its page writes start).
    */
   public upsertLocalEntities(records: readonly EntityRecord[], notifyListeners = true): void {
     if (records.length === 0) return
-    let fullRebuild = false
     for (const record of records) {
-      const prev =
-        record.entityType === 'task'
-          ? this.tasksByLower.get(record.lowerName)
-          : this.projectsByLower.get(record.lowerName)
-      if (record.entityType === 'task') {
-        this.projectsByLower.delete(record.lowerName)
-        this.tasksByLower.set(record.lowerName, record)
-      } else {
-        this.tasksByLower.delete(record.lowerName)
-        this.projectsByLower.set(record.lowerName, record)
-      }
-      if (!fullRebuild && !(prev && this.replaceInTicketIndex(prev, record))) fullRebuild = true
+      const prev = this.applyLocalUpsert(record)
       // One record is a single-task change; several are always `full` (see `StoreChange`).
       if (records.length === 1) this.noteEntityReplaced(prev, record)
     }
     if (records.length > 1) this.noteChange(FULL_CHANGE)
-    if (fullRebuild) this.rebuildTicketIndex()
-    if (notifyListeners) this.notifyEntitiesChanged()
-  }
-
-  /**
-   * Swaps `prev` for `next` in the ticket index in `O(duplicates)` instead of the `O(N)`
-   * `rebuildTicketIndex()`; only valid when the ticket ID is unchanged (e.g. a custom-order
-   * update). Returns `false` when the caller must rebuild instead.
-   */
-  private replaceInTicketIndex(prev: EntityRecord, next: EntityRecord): boolean {
-    if (prev.ticketId !== next.ticketId || prev.entityType !== next.entityType) return false
-    const list = this.entitiesByTicketIdAll.get(next.ticketId)
-    const idx = list ? list.indexOf(prev) : -1
-    if (!list || idx === -1) return false
-    const nextList = [...list]
-    nextList[idx] = next
-    this.entitiesByTicketIdAll.set(next.ticketId, nextList)
-    this.entitiesByTicketId.set(next.ticketId, chooseCanonicalEntity(nextList))
-    return true
+    if (notifyListeners) this.deliver()
   }
 
   public removeLocalEntity(pageName: string, notifyListeners = true): boolean {
@@ -987,10 +938,97 @@ export class TaskManagerStore {
     if (!existing) return false
     this.tasksByLower.delete(lower)
     this.projectsByLower.delete(lower)
-    this.rebuildTicketIndex()
+    if (!this.removeFromTicketIndex(existing)) this.rebuildTicketIndex()
+    if (existing.labels.length > 0) this.labelsDirty = true
     this.noteChange(FULL_CHANGE)
-    if (notifyListeners) this.notifyEntitiesChanged()
+    if (notifyListeners) this.deliver()
     return true
+  }
+
+  /**
+   * Puts `record` in the entity maps and updates only its ticket ID's bucket of the ticket
+   * index (`O(duplicates)` instead of the `O(N)` `rebuildTicketIndex()`). The bucket keeps
+   * the order a full rebuild would give: a replaced record stays in its slot (its map key
+   * keeps its position) and a new key goes last. A task ↔ project switch under one page
+   * name, or an index that no longer holds the previous record, falls back to the full
+   * rebuild. Marks labels dirty only when the record's labels changed. Returns the record
+   * it replaced (if any), for change tracking.
+   */
+  private applyLocalUpsert(record: EntityRecord): EntityRecord | undefined {
+    const prevSameType =
+      record.entityType === 'task'
+        ? this.tasksByLower.get(record.lowerName)
+        : this.projectsByLower.get(record.lowerName)
+    const prevOtherType =
+      record.entityType === 'task'
+        ? this.projectsByLower.get(record.lowerName)
+        : this.tasksByLower.get(record.lowerName)
+    if (record.entityType === 'task') {
+      this.projectsByLower.delete(record.lowerName)
+      this.tasksByLower.set(record.lowerName, record)
+    } else {
+      this.tasksByLower.delete(record.lowerName)
+      this.projectsByLower.set(record.lowerName, record)
+    }
+
+    const incremental = prevOtherType
+      ? false
+      : prevSameType
+        ? this.replaceInTicketIndex(prevSameType, record)
+        : this.appendToTicketIndex(record)
+    if (!incremental) this.rebuildTicketIndex()
+
+    const prevLabels = (prevSameType ?? prevOtherType)?.labels ?? []
+    if (!sameLabels(prevLabels, record.labels)) this.labelsDirty = true
+    return prevSameType ?? prevOtherType
+  }
+
+  /**
+   * Swaps `prev` for `next` in their ticket ID's bucket (same slot). With a changed ticket
+   * ID, removes `prev` from its bucket and appends `next` to its own. Returns `false` when
+   * `prev` is not indexed, so the caller must rebuild instead.
+   */
+  private replaceInTicketIndex(prev: EntityRecord, next: EntityRecord): boolean {
+    if (prev.ticketId !== next.ticketId) {
+      return this.removeFromTicketIndex(prev) && this.appendToTicketIndex(next)
+    }
+    const list = this.entitiesByTicketIdAll.get(next.ticketId)
+    const idx = list ? list.indexOf(prev) : -1
+    if (!list || idx === -1) return false
+    const nextList = [...list]
+    nextList[idx] = next
+    this.setTicketBucket(next.ticketId, nextList)
+    return true
+  }
+
+  /** Appends a newly added record to its ticket ID's bucket. */
+  private appendToTicketIndex(record: EntityRecord): boolean {
+    const list = this.entitiesByTicketIdAll.get(record.ticketId) ?? []
+    this.setTicketBucket(record.ticketId, [...list, record])
+    return true
+  }
+
+  /** Drops `record` from its ticket ID's bucket; `false` when it is not indexed. */
+  private removeFromTicketIndex(record: EntityRecord): boolean {
+    const list = this.entitiesByTicketIdAll.get(record.ticketId)
+    const idx = list ? list.indexOf(record) : -1
+    if (!list || idx === -1) return false
+    this.setTicketBucket(record.ticketId, list.filter((_, i) => i !== idx))
+    return true
+  }
+
+  /**
+   * Replaces one ticket ID's bucket (never mutated in place: `getEntitiesByTicketId` hands
+   * out copies, but callers may still hold an older list) and re-picks its canonical entity.
+   */
+  private setTicketBucket(ticketId: string, list: EntityRecord[]): void {
+    if (list.length === 0) {
+      this.entitiesByTicketIdAll.delete(ticketId)
+      this.entitiesByTicketId.delete(ticketId)
+      return
+    }
+    this.entitiesByTicketIdAll.set(ticketId, list)
+    this.entitiesByTicketId.set(ticketId, chooseCanonicalEntity(list))
   }
 
   public renameLocalEntity(oldPageName: string, newPageName: string): void {
@@ -1213,4 +1251,14 @@ const NO_ORDER: OrderInfo = { order: null, blockUuid: null }
 
 function orderInfoFromExtracted(extracted: { order: string | null; blockUuids: string[] }): OrderInfo {
   return { order: extracted.order, blockUuid: extracted.blockUuids[0] ?? null }
+}
+
+/** Whether two label lists are identical (same labels, same order); a reorder just rebuilds. */
+function sameLabels(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
 }
