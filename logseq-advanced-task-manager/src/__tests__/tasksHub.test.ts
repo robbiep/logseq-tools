@@ -3139,4 +3139,57 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(pills[0]!.parentElement?.className).toBe('latm-task-row-ticket-col')
     expect(pills[1]!.parentElement?.className).toBe('latm-task-row-ticket-col')
   })
+
+  describe('row heights across re-renders (content-visibility scroll stability)', () => {
+    const rowSizes = (root: ParentNode) =>
+      Object.fromEntries(
+        Array.from(root.querySelectorAll<HTMLElement>('.latm-task-row[data-latm-task-ticket]')).map((r) => [
+          r.getAttribute('data-latm-task-ticket'),
+          r.style.getPropertyValue('contain-intrinsic-size'),
+        ])
+      )
+
+    beforeEach(() => {
+      // jsdom has no layout: give T-1 a taller "real" height than the other rows.
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        const t = this.isConnected ? this.getAttribute('data-latm-task-ticket') : null
+        const height = t === 'T-1' ? 54 : t ? 39 : 0
+        return { top: 0, bottom: height, height, left: 0, right: 0, width: 0 } as DOMRect
+      })
+    })
+
+    afterEach(() => vi.restoreAllMocks())
+
+    it('renderTasksHub carries each row height onto its replacement row', () => {
+      state.activePane = 'tasks'
+      state.preset = 'all'
+      renderTasksHub(container, ctx, state)
+      expect(Object.values(rowSizes(container)).every((v) => v === '')).toBe(true)
+
+      renderTasksHub(container, ctx, state)
+      const sizes = rowSizes(container)
+      expect(sizes['T-1']).toBe('auto 54px')
+      expect(sizes['T-4']).toBe('auto 39px')
+    })
+
+    it('a subtask toggle re-render keeps existing row heights and leaves new subtask rows on the default', () => {
+      const parent = makeTask(10, 'Parent task', { status: 'TODO' })
+      const child = makeTask(11, 'Child task', { status: 'TODO', parentTask: parent.originalName })
+      for (const item of [parent, child]) {
+        ctx.store.getAllTasks().push(item)
+        ctx.store.tasksByLower.set(item.lowerName, item)
+      }
+      state.activePane = 'tasks'
+      renderTasksHub(container, ctx, state)
+
+      const toggle = container.querySelector<HTMLElement>('[data-latm-subtask-toggle="T-10"]')!
+      toggle.click()
+
+      const sizes = rowSizes(container)
+      expect(container.querySelector('[data-latm-task-ticket="T-11"]')).toBeTruthy()
+      expect(sizes['T-1']).toBe('auto 54px')
+      expect(sizes['T-10']).toBe('auto 39px')
+      expect(sizes['T-11']).toBe('')
+    })
+  })
 })

@@ -89,6 +89,7 @@ import {
   toAnchorRect,
 } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
+import { applyRowHeights, captureRowLayout, restoreScrollAnchor } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import { createSavedViewsBar, type SavedViewsBarHandle } from './savedViewsBar'
 import {
@@ -720,6 +721,8 @@ export function renderTasksHub(
   const { doc, store } = ctx
   const settings = store.settings
   clearTasksHubResources(container)
+  // Read before the old rows go away; see ui/rowLayout.ts.
+  const rowLayout = captureRowLayout(container)
   container.textContent = ''
 
   const isCompact = Boolean(opts?.compact || state.compact)
@@ -870,7 +873,9 @@ export function renderTasksHub(
   }
 
   hub.appendChild(shell)
+  applyRowHeights(hub, rowLayout)
   container.appendChild(hub)
+  restoreScrollAnchor(container, rowLayout)
 
   if (viewsBar) {
     viewsBar.syncLayout()

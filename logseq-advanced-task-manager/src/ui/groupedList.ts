@@ -49,6 +49,7 @@ import {
 } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
+import { applyRowHeights, captureRowLayout, restoreScrollAnchor } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import { appendRichTitle } from './richTitle'
 import { openStatusPopover } from './statusPopover'
@@ -284,6 +285,8 @@ export function renderGroupedList(
   container.style.removeProperty('--latm-drop-x')
   container.style.removeProperty('--latm-drop-y')
   container.style.removeProperty('--latm-drop-w')
+  // Read before the old rows go away; see ui/rowLayout.ts.
+  const rowLayout = captureRowLayout(container)
   container.textContent = ''
 
   let localSel = fallbackSelectionState.get(container)
@@ -2122,10 +2125,15 @@ export function renderGroupedList(
 
   // Restore focus + announce after keyboard grab-move-drop re-render
   const pendingKbd = keyboardGrabStateByDoc.get(doc)
+  applyRowHeights(container, rowLayout)
+  const cancelScrollAnchor = restoreScrollAnchor(container, rowLayout)
+
   if (pendingKbd) {
     const grabbedEntry = renderedEntries.find((r) => r.ticketId === pendingKbd.ticketId)
     if (grabbedEntry && pendingKbd.refocus) {
       if (grabbedEntry.handleEl) {
+        // Keep the moved row in view; don't let the anchor pass scroll it back.
+        cancelScrollAnchor()
         grabbedEntry.rowEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
         grabbedEntry.handleEl.focus({ preventScroll: true })
       }
