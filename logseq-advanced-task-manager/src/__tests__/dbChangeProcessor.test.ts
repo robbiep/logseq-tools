@@ -584,18 +584,22 @@ describe('DbChangeProcessor', () => {
       })
     })
 
-    it('re-checks a bounded number of times while the block stays focused', async () => {
+    it('re-checks fast, then slowly, while the block stays focused', async () => {
       const h = setup()
       fake.state.editingBlockUuid = 'a1'
       await typeStatus(h, 'Done')
       const callsAfterBatch = fake.Editor.checkEditing.mock.calls.length
 
-      await vi.advanceTimersByTimeAsync(60_000)
-      const polled = fake.Editor.checkEditing.mock.calls.length - callsAfterBatch
-      expect(polled).toBeGreaterThan(0)
-      expect(polled).toBeLessThanOrEqual(21)
-      await vi.advanceTimersByTimeAsync(60_000)
-      expect(fake.Editor.checkEditing.mock.calls.length - callsAfterBatch).toBe(polled)
+      // Fast budget: at most 20 re-checks at 650ms (plus the first one at 450ms).
+      await vi.advanceTimersByTimeAsync(450 + 20 * 650)
+      const fast = fake.Editor.checkEditing.mock.calls.length - callsAfterBatch
+      expect(fast).toBeGreaterThan(0)
+      expect(fast).toBeLessThanOrEqual(21)
+      // Then one slow re-check every 2s, never stopping while the page is deferred.
+      await vi.advanceTimersByTimeAsync(20_000)
+      const slow = fake.Editor.checkEditing.mock.calls.length - callsAfterBatch - fast
+      expect(slow).toBeGreaterThanOrEqual(9)
+      expect(slow).toBeLessThanOrEqual(11)
       expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
 
       // A later focusout still settles it.
@@ -605,6 +609,31 @@ describe('DbChangeProcessor', () => {
       expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
         previousStatus: 'Todo',
       })
+    })
+
+    it('stamps a Block 2+ body edit once editing ends after a long pause, with no focusout or batch', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a2'
+      h.processor.enqueue([ogBlock('a2', 11, 'Some body notes')])
+      await h.processor.flush()
+      h.processor.enqueue([ogBlock('a2', 11, 'Some body notes, more')])
+      await h.processor.flush()
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+
+      // The user pauses well past the fast re-check budget, then presses Escape: Logseq
+      // unmounts the textarea (no focusout) and saves nothing (no batch).
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+      fake.state.editingBlockUuid = null
+      await vi.advanceTimersByTimeAsync(2_000)
+
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledTimes(1)
+      // Body edits never stamp status-changed:: (no previous status passed).
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
+        previousStatus: null,
+      })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledTimes(1)
     })
 
     it('settles via the safety re-check when editing ends without a focusout', async () => {

@@ -449,6 +449,28 @@ describe('Created and Edited timestamps', () => {
       expect(store.getTask(task.originalName)?.createdAt).toBe('2026-11-27 09:00')
     })
 
+    it('a body (Block 2+) edit stamps edited:: on Tasks and Projects but never status-changed::', async () => {
+      const { task } = await mutations.createTask({ title: 'Body Task' })
+      const { project } = await mutations.createProject({ title: 'Body Project' })
+      const taskBody = pageBlocks.get(task.lowerName)!.slice(1).map((b) => ({ ...b }))
+
+      // DbChangeProcessor calls this with previousStatus: null once a body edit settles.
+      vi.setSystemTime(new Date(2026, 10, 27, 11, 20))
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName, { previousStatus: null })).toBe(true)
+      expect(await mutations.touchEditedTimeIfNeeded(project.originalName, { previousStatus: null })).toBe(true)
+
+      const t = store.getTask(task.originalName)!
+      expect(t.editedAt).toBe('2026-11-27 11:20')
+      expect(t.statusChangedAt).toBe('2026-11-27 09:00')
+      expect(t.rawBlock1Content).toContain('edited:: 2026-11-27 11:20')
+      expect(t.rawBlock1Content).toContain('status-changed:: 2026-11-27 09:00')
+      const p = store.getProject(project.originalName)!
+      expect(p.editedAt).toBe('2026-11-27 11:20')
+      expect(p.statusChangedAt).toBe('2026-11-27 09:00')
+      // Only Block 1 is patched; the body blocks the user edited are left alone.
+      expect(pageBlocks.get(task.lowerName)!.slice(1)).toEqual(taskBody)
+    })
+
     it('never modifies Block 1, edited:: or status-changed:: when reordering', async () => {
       const { task } = await mutations.createTask({ title: 'Sort Immutable' })
       const block1Before = store.getTask(task.originalName)!.rawBlock1Content
