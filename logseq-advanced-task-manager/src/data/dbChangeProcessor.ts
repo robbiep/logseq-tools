@@ -74,13 +74,21 @@ interface DeferredEditedPage {
 
 /** Delay of the safety re-check scheduled when a page is first deferred (as `TicketReconciler`). */
 const DEFER_FIRST_CHECK_MS = 450
-/** Interval of the bounded re-checks while a deferred page is still being edited. */
+/** Interval of the fast re-checks while a deferred page is still being edited. */
 const DEFER_RECHECK_MS = 650
 /**
- * Re-checks after which an idle focused textarea stops being polled; the deferred pages then
- * wait for the next `focusout`, route change, or `DB.onChanged` batch.
+ * Fast re-checks (at `DEFER_RECHECK_MS`) after the latest deferral; afterwards an idle focused
+ * textarea is polled at the slower `DEFER_IDLE_RECHECK_MS`.
  */
 const DEFER_MAX_RECHECKS = 20
+/**
+ * Slow re-check interval once the fast budget is spent. Never stops while a page is deferred:
+ * Logseq OG leaves edit mode (Escape, clicking outside the editor) by unmounting the textarea,
+ * which fires no `focusout`, and an unchanged block saves nothing, so no batch arrives either.
+ * Without this a body edit followed by a pause longer than the fast budget was never stamped.
+ * Each tick is a host DOM check (no IPC while the deferred block's textarea still has focus).
+ */
+const DEFER_IDLE_RECHECK_MS = 2000
 
 type StageRunner = (stage: DbChangeStage, work: () => void | Promise<unknown>) => Promise<boolean>
 
@@ -113,7 +121,7 @@ interface DbChangeBatch {
  * - Mid-edit deferral: while a changed block of an entity page is being edited (see
  *   `editingState.ts`), its `touchEditedTimeIfNeeded` call is held in `deferredEditedPages`
  *   with the status from before the first keystroke. Once editing ends (`scheduleFlushDeferred`
- *   from `focusout` / route change, a bounded re-check, or the next batch) the page is stamped
+ *   from `focusout` / route change, a periodic re-check, or the next batch) the page is stamped
  *   once, comparing that initial status with the settled one, so typing `status:: In Progress`
  *   records exactly one transition and an edit-and-revert records none.
  */
@@ -230,8 +238,8 @@ export class DbChangeProcessor {
 
   /**
    * Re-check the deferred edited pages after `delayMs` (called on editor `focusout` and route
-   * changes) and stamp those no longer being edited. Pages still being edited are re-checked a
-   * bounded number of times in case Logseq leaves edit mode without a bubbling `focusout`.
+   * changes) and stamp those no longer being edited. Pages still being edited keep being
+   * re-checked (fast, then slow) in case Logseq leaves edit mode without a `focusout`.
    */
   public scheduleFlushDeferred(delayMs = 220): void {
     if (this.destroyed || this.deferredEditedPages.size === 0) return
@@ -457,7 +465,7 @@ export class DbChangeProcessor {
   /**
    * Stamp each deferred page (except `skip`, lower-case names already handled by the caller)
    * that is no longer being edited, after re-reading it so the comparison uses the settled
-   * status. Pages still being edited stay deferred and get a bounded re-check.
+   * status. Pages still being edited stay deferred and get another re-check.
    */
   private async settleDeferredPages(skip: Set<string>, runStage: StageRunner): Promise<boolean> {
     for (const [lower, entry] of Array.from(this.deferredEditedPages)) {
@@ -493,8 +501,9 @@ export class DbChangeProcessor {
 
   /**
    * Arm a re-check of the deferred pages unless one is already armed. A fresh deferral resets
-   * the budget; otherwise each re-check spends one, so an idle focused textarea is not polled
-   * forever (the pages then wait for `focusout`, a route change, or the next batch).
+   * the fast budget; otherwise each re-check spends one, and once it is spent the pages are
+   * re-checked at the slow `DEFER_IDLE_RECHECK_MS` until editing ends (or `focusout`, a route
+   * change, or the next batch settles them sooner).
    */
   private armDeferredRecheck(delayMs: number, resetBudget: boolean): void {
     if (this.destroyed) return
@@ -506,7 +515,7 @@ export class DbChangeProcessor {
     } else if (this.deferredTimer) {
       return
     } else if (this.deferredRechecksLeft <= 0) {
-      return
+      delayMs = DEFER_IDLE_RECHECK_MS
     } else {
       this.deferredRechecksLeft -= 1
     }
