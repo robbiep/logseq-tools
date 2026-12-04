@@ -157,7 +157,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         ...createDefaultFilterState(DEFAULT_SETTINGS),
         groupBy: 'status',
       },
-      projectSearch: '',
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: null,
@@ -326,8 +325,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(titles).toEqual(expect.arrayContaining(['Build top segmented bar', 'Todo active task']))
     expect(titles).not.toContain('Idea in backlog')
 
-    // A legacy page-name entry shows as checked and is replaced by the ticket ID on toggle.
-    state.filter.projects = ['projects/(p-1) linear redesign']
+    // A lowercase ticket-ID entry shows as checked and is removed on toggle.
+    state.filter.projects = ['p-1']
     renderTasksHub(container, ctx, state)
     ;(container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
     const pop2 = document.querySelector('[data-latm-mount="hub-popover"]')!
@@ -591,7 +590,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           id: 'view-backlog',
           name: 'Backlog Focus',
           preset: 'all',
+          viewMode: 'list' as const,
           showSubtasks: false,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'priority',
@@ -644,7 +646,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           id: 'view-high',
           name: 'High Priority',
           preset: 'active',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'status',
@@ -794,14 +799,20 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           id: 'view-one',
           name: 'Sprint One',
           preset: 'active',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
         {
           id: 'view-two',
           name: 'Sprint Two',
           preset: 'backlog',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
       ],
@@ -868,7 +879,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       id: `v-${idx + 1}`,
       name: idx === 9 ? 'View 10 With A Very Long Descriptive Title' : `View ${idx + 1}`,
       preset: 'active' as const,
+      viewMode: 'list' as const,
       showSubtasks: true,
+      showClosedSubtasks: false,
+      manualOrder: [],
       filter: createDefaultFilterState(DEFAULT_SETTINGS),
     }))
     ctx.store.updateGraphState({
@@ -992,7 +1006,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         id: `sv-${idx + 1}`,
         name,
         preset: 'active' as const,
+        viewMode: 'list' as const,
         showSubtasks: true,
+        showClosedSubtasks: false,
+        manualOrder: [],
         filter: createDefaultFilterState(DEFAULT_SETTINGS),
       })),
     })
@@ -1052,14 +1069,20 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
           id: 'view-plain',
           name: 'Clean View',
           preset: 'active',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'status' },
         },
         {
           id: 'view-sorted',
           name: 'Sorted View',
           preset: 'active',
+          viewMode: 'list' as const,
           showSubtasks: true,
+          showClosedSubtasks: false,
+          manualOrder: [],
           filter: {
             ...createDefaultFilterState(DEFAULT_SETTINGS),
             groupBy: 'status',

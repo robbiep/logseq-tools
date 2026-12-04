@@ -697,7 +697,7 @@ describe('project filters by immutable ticket ID', () => {
     expect(resolveProjectFilterKey('Random Page')).toBe('random page')
   })
 
-  it('filterTasks matches by P-N across a project rename, unassigned, and legacy names', () => {
+  it('filterTasks matches by P-N across a project rename and unassigned, ignoring page names', () => {
     // Project P-3 was renamed Old -> New; one task still references the old page name.
     const p3 = makeProject(3, 'New')
     const p4 = makeProject(4, 'Other')
@@ -716,18 +716,18 @@ describe('project filters by immutable ticket ID', () => {
 
     expect(ids(['P-3'])).toEqual(['T-1', 'T-2'])
     expect(ids(['p-3'])).toEqual(['T-1', 'T-2'])
-    expect(ids(['projects/(p-3) old'])).toEqual(['T-1', 'T-2'])
+    expect(ids(['projects/(p-3) old'])).toEqual([])
     expect(ids(['__unassigned__'])).toEqual(['T-4'])
     expect(ids(['P-4', '__unassigned__'])).toEqual(['T-3', 'T-4'])
   })
 
-  it('filterProjects matches by P-N after a rename and by legacy page names', () => {
+  it('filterProjects matches by P-N only, not by page names', () => {
     const projects = [makeProject(3, 'New'), makeProject(4, 'Other')]
     const ids = (filter: string[]) =>
       filterProjects(projects, withProjects(filter), settings).map((p) => p.ticketId)
     expect(ids(['P-3'])).toEqual(['P-3'])
-    expect(ids(['projects/(p-3) old'])).toEqual(['P-3'])
-    expect(ids(['projects/(p-4) other'])).toEqual(['P-4'])
+    expect(ids(['p-4'])).toEqual(['P-4'])
+    expect(ids(['projects/(p-3) old'])).toEqual([])
   })
 })
 
@@ -1063,13 +1063,12 @@ describe('S4.2 saved view counts without sorting', () => {
     { search: 'p-2' },
     { projects: ['P-1'] },
     { projects: ['__unassigned__'] },
-    { projects: [P1.lowerName, 'P-9'] },
+    { projects: [P1.ticketId, 'P-9'] },
     { dueStates: ['overdue'] },
     { dueStates: ['today', 'none'] },
     { dueStates: ['upcoming'], projects: ['P-2'] },
     { statuses: ['todo', 'Complete'] },
     { statusGroups: ['closed'] },
-    { categories: ['started'] },
     { priorities: ['None'] },
     { labels: ['ideas', 'DOCS'] },
   ]

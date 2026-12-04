@@ -341,7 +341,6 @@ async function main(): Promise<void> {
       pageIndex.invalidate()
       observer.scheduleScan(40)
       void pageViews.refreshLegacyCount()
-      void mutations.backfillStatusChangedTimestamps()
     },
   })
 

@@ -49,10 +49,10 @@ describe('per-page status history model', () => {
     expect(parsePageStatusHistoryComment(comment)?.[0].at).toBe('[[Nov 27th]] 09:00')
   })
 
-  it('tolerates the legacy "id" field and rejects malformed comments and entries', () => {
+  it('parses valid comments and rejects malformed comments and entries', () => {
     expect(
       parsePageStatusHistoryComment(
-        '<!-- latm-status-history: {"v":1,"id":"T-12","entries":[{"at":"t","from":null,"to":"Todo"}]} -->'
+        '<!-- latm-status-history: {"v":1,"entries":[{"at":"t","from":null,"to":"Todo"}]} -->'
       )
     ).toEqual([{ at: 't', from: null, to: 'Todo' }])
     expect(parsePageStatusHistoryComment('<!-- latm-status-history: {bad json} -->')).toBeNull()

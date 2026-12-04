@@ -235,7 +235,10 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
               id: 'v-done',
               name: 'Completed Work',
               preset: 'closed',
+              viewMode: 'list' as const,
               showSubtasks: true,
+              showClosedSubtasks: false,
+              manualOrder: [],
               filter: {
                 ...createDefaultFilterState(DEFAULT_SETTINGS),
                 statuses: ['Complete', 'Canceled'],

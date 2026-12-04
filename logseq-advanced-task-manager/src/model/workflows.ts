@@ -474,22 +474,6 @@ export function getLabelColor(label: string, customMap: Record<string, string>):
   return LABEL_COLOR_PALETTE[hash % LABEL_COLOR_PALETTE.length]
 }
 
-function parseJsonMaybe<T>(val: unknown): T | null {
-  if (typeof val === 'string') {
-    const trimmed = val.trim()
-    if (!trimmed) return null
-    try {
-      return JSON.parse(trimmed) as T
-    } catch {
-      return null
-    }
-  }
-  if (val && typeof val === 'object') {
-    return val as T
-  }
-  return null
-}
-
 export function inferDefaultGroupId(category: StatusCategory): StatusGroupId {
   if (category === 'completed' || category === 'canceled') return 'closed'
   if (category === 'backlog') return 'backlog'
@@ -504,7 +488,7 @@ export function normalizeStatusGroupId(
     const clean = rawGroup.trim().toLowerCase()
     if (clean === 'backlog') return 'backlog'
     if (clean === 'active') return 'active'
-    if (clean === 'closed' || clean === 'complete' || clean === 'completed') return 'closed'
+    if (clean === 'closed') return 'closed'
   }
   return inferDefaultGroupId(category)
 }
@@ -620,15 +604,14 @@ function sanitizeStatusList(
   allowedCategories: readonly string[],
   fallback: StatusDefinition[]
 ): StatusDefinition[] {
-  const parsed = parseJsonMaybe<unknown[]>(raw)
-  if (!Array.isArray(parsed)) {
+  if (!Array.isArray(raw)) {
     return orderStatusesByGroup(fallback.map((s) => ({ ...s })))
   }
 
   const valid: StatusDefinition[] = []
   const seen = new Set<string>()
   let hasDefault = false
-  for (const item of parsed) {
+  for (const item of raw) {
     if (!item || typeof item !== 'object') continue
     const rec = item as Record<string, unknown>
     const name = typeof rec.name === 'string' ? rec.name.trim() : ''
@@ -669,10 +652,9 @@ function sanitizeStatusList(
 }
 
 export function sanitizeLabelColors(raw: unknown): Record<string, string> {
-  const parsed = parseJsonMaybe<Record<string, unknown>>(raw)
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(parsed)) {
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof v === 'string' && v.trim()) {
       out[k] = v.trim()
     }
@@ -916,7 +898,6 @@ export function normalizeStatusGroupTab(
 ): StatusGroupTab {
   if (tabId === ALL_STATUS_GROUP_TAB) return ALL_STATUS_GROUP_TAB
   if (tabId === 'active' || tabId === 'backlog' || tabId === 'closed') return tabId
-  if (tabId === 'complete' || tabId === 'completed') return 'closed'
   return 'active'
 }
 

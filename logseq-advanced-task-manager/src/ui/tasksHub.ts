@@ -6,7 +6,6 @@ import {
   computeStatusGroupTabCounts,
   countProjectsForStatusGroupTab,
   countTasksForStatusGroupTab,
-  createDefaultProjectFilterState,
   filterAndSortProjectsByStatusGroupTab,
   filterProjects,
   filterTasksForHierarchicalTab,
@@ -48,7 +47,6 @@ import {
   hasDuplicateSavedViewName,
   isProjectSavedViewModified,
   isSavedViewModified,
-  normalizeProjectFilterEntry,
   normalizeProjectViewMode,
   normalizeTaskViewMode,
   renameProjectSavedView,
@@ -112,14 +110,13 @@ export interface TasksHubState {
   viewsScrollLeft?: number
   projectPreset: StatusGroupTab
   projectViewMode: ProjectViewMode
-  projectFilter?: ProjectFilterState
+  projectFilter: ProjectFilterState
   showCompletedProjects: boolean
   showSubtasks: boolean
   /** Show subtasks in the Closed status group (persisted; default false). */
   showClosedSubtasks?: boolean
   filter: FilterState
   manualOrder?: string[]
-  projectSearch: string
   legacySearch: string
   legacyMarkerFilter: string | null
   legacyItems: LegacyTodoItem[] | null
@@ -195,8 +192,7 @@ function toggleInArray<T>(arr: T[], value: T): T[] {
 function countActiveFilters(filter: FilterState): number {
   return (
     filter.statuses.length +
-    (filter.statusGroups?.length ?? 0) +
-    filter.categories.length +
+    filter.statusGroups.length +
     filter.priorities.length +
     filter.labels.length +
     filter.projects.length +
@@ -208,7 +204,6 @@ function clearTaskFilters(filter: FilterState): void {
   filter.search = ''
   filter.statuses = []
   filter.statusGroups = []
-  filter.categories = []
   filter.priorities = []
   filter.labels = []
   filter.projects = []
@@ -253,7 +248,7 @@ function buildHubViewStateSnapshot(
       : state.activePane === 'tasks'
         ? 'tasks'
         : fallbackPane
-  const projectFilter = state.projectFilter ?? createDefaultProjectFilterState()
+  const projectFilter = state.projectFilter
   const activeViewId = state.activeViewId ?? null
   const activeProjectViewId = state.activeProjectViewId ?? null
 
@@ -1278,20 +1273,15 @@ function renderTasksPane(
       chipsStrip.appendChild(chip)
     }
 
-    ;(state.filter.statusGroups ?? []).forEach((gid) => {
+    ;state.filter.statusGroups.forEach((gid) => {
       const grp = settings.taskStatusGroups.find((g) => g.id === gid)
       addChip(`Group: ${grp ? grp.name : gid}`, () => {
-        state.filter.statusGroups = (state.filter.statusGroups ?? []).filter((x) => x !== gid)
+        state.filter.statusGroups = state.filter.statusGroups.filter((x) => x !== gid)
       })
     })
     state.filter.statuses.forEach((st) =>
       addChip(`Status: ${st}`, () => {
         state.filter.statuses = state.filter.statuses.filter((x) => x !== st)
-      })
-    )
-    state.filter.categories.forEach((cat) =>
-      addChip(`Category: ${cat}`, () => {
-        state.filter.categories = state.filter.categories.filter((x) => x !== cat)
       })
     )
     state.filter.priorities.forEach((pr) =>
@@ -1305,14 +1295,13 @@ function renderTasksPane(
       })
     )
     state.filter.projects.forEach((pj) => {
-      // Entries are immutable `P-N` ticket IDs (legacy page names are normalized
-      // too), so the chip shows the project's current title after a rename.
-      const key = pj === '__unassigned__' ? null : normalizeProjectFilterEntry(pj)
-      const proj = key
-        ? (store
-            .getEntitiesByTicketId(key)
-            .find((e): e is ProjectRecord => e.entityType === 'project') ?? store.getProject(pj))
-        : null
+      // Entries are immutable `P-N` ticket IDs, so the chip shows the project's
+      // current title after a rename.
+      const proj =
+        pj === '__unassigned__'
+          ? null
+          : (store.getEntitiesByTicketId(pj).find((e): e is ProjectRecord => e.entityType === 'project') ??
+            null)
       const label =
         pj === '__unassigned__' ? 'No Project' : proj ? `${proj.ticketId} ${proj.title}` : pj
       addChip(`Project: ${label}`, () => {
@@ -1352,7 +1341,6 @@ function renderTasksPane(
         e.stopPropagation()
         state.filter.statuses = []
         state.filter.statusGroups = []
-        state.filter.categories = []
         state.filter.priorities = []
         state.filter.labels = []
         state.filter.projects = []
@@ -1699,11 +1687,8 @@ function openTasksFilterPopover(
       lbl.className = 'latm-hub-pop-check-row'
       const chk = doc.createElement('input')
       chk.type = 'checkbox'
-      // Store the immutable ticket ID (not the renameable page name); any legacy
-      // page-name entry for the same project is matched and replaced.
-      const isThisProject = (entry: string) =>
-        normalizeProjectFilterEntry(entry) === proj.ticketId ||
-        entry.toLowerCase() === proj.lowerName
+      // Store the immutable ticket ID (not the renameable page name).
+      const isThisProject = (entry: string) => entry.toUpperCase() === proj.ticketId
       chk.checked = state.filter.projects.some(isThisProject)
       chk.addEventListener('change', () => {
         const rest = state.filter.projects.filter((entry) => !isThisProject(entry))
@@ -1775,14 +1760,14 @@ function openTasksFilterPopover(
     const sgWrap = doc.createElement('div')
     sgWrap.className = 'latm-hub-pop-pills'
     for (const grp of SETTINGS_STATUS_GROUP_ORDER) {
-      const active = (state.filter.statusGroups ?? []).includes(grp.id)
+      const active = state.filter.statusGroups.includes(grp.id)
       const btn = doc.createElement('button')
       btn.type = 'button'
       btn.setAttribute('data-latm-filter-group', grp.id)
       btn.className = `latm-pop-pill forbid-edit ${active ? 'latm-pop-pill-active' : ''}`
       btn.textContent = grp.name
       btn.addEventListener('click', () => {
-        state.filter.statusGroups = toggleInArray(state.filter.statusGroups ?? [], grp.id)
+        state.filter.statusGroups = toggleInArray(state.filter.statusGroups, grp.id)
         onChanged()
         renderPopoverBody(pop, close)
       })
@@ -2089,14 +2074,6 @@ function renderProjectsPane(
     state.activeProjectViewId = null
   }
 
-  if (!state.projectFilter) {
-    state.projectFilter = {
-      ...createDefaultProjectFilterState(),
-      search: state.projectSearch ?? '',
-    }
-  } else if (!activeProjectView && state.projectSearch !== state.projectFilter.search) {
-    state.projectFilter.search = state.projectSearch ?? ''
-  }
   const projectFilter = state.projectFilter
   const projCounts = computeStatusGroupTabCounts('project', allProjects, settings)
 
@@ -2143,7 +2120,6 @@ function renderProjectsPane(
         clearProjectFilters(projectFilter)
         projectFilter.sortBy = 'default'
         projectFilter.sortDir = 'asc'
-        state.projectSearch = ''
         state.projectPreset = tab.key
         clearProjectSelectionState()
         closeActiveHubPopover()
@@ -2199,7 +2175,6 @@ function renderProjectsPane(
       state.projectPreset = applied.preset
       state.projectViewMode = applied.viewMode
       state.projectFilter = applied.filter
-      state.projectSearch = applied.filter.search
       state.searchExpanded = applied.filter.search.length > 0
       clearProjectSelectionState()
       closeActiveHubPopover()
@@ -2241,7 +2216,6 @@ function renderProjectsPane(
       state.projectPreset = applied.preset
       state.projectViewMode = applied.viewMode
       state.projectFilter = applied.filter
-      state.projectSearch = applied.filter.search
       state.searchExpanded = applied.filter.search.length > 0
       clearProjectSelectionState()
       persistHubViewState(ctx, state)
@@ -2311,7 +2285,6 @@ function renderProjectsPane(
       state.searchExpanded = exp
     },
     onInput: (val) => {
-      state.projectSearch = val
       projectFilter.search = val
       renderProjectsBody()
     },
@@ -2542,7 +2515,6 @@ function renderProjectsPane(
           state.projectPreset = restored.preset
           state.projectViewMode = restored.viewMode
           state.projectFilter = restored.filter
-          state.projectSearch = restored.filter.search
           state.searchExpanded = restored.filter.search.length > 0
           searchCtrl.setValue(restored.filter.search)
           persistHubViewState(ctx, state)

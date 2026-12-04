@@ -215,7 +215,10 @@ describe('test factories', () => {
       id: 'v1',
       name: 'Mine',
       preset: 'all' as const,
+      viewMode: 'list' as const,
       showSubtasks: true,
+      showClosedSubtasks: false,
+      manualOrder: [],
       filter: createDefaultFilterState(DEFAULT_SETTINGS),
     }
     const store = createMockStore({
@@ -334,7 +337,6 @@ describe('direct store/mutation calls (former mock-tolerance guards)', () => {
       showCompletedProjects: false,
       showSubtasks: true,
       filter: createDefaultFilterState(DEFAULT_SETTINGS),
-      projectSearch: '',
       legacySearch: '',
       legacyMarkerFilter: null,
       legacyItems: null,

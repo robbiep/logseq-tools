@@ -34,11 +34,10 @@ describe('dates', () => {
     expect(d?.getDate()).toBe(3)
   })
 
-  it('calculates overdue/today/upcoming respecting completed and canceled categories', () => {
-    expect(isDateOverdue('[[Nov 25th, 2026]]', 'unstarted', ref)).toBe(true)
-    expect(isDateOverdue('[[Nov 25th, 2026]]', 'completed', ref)).toBe(false)
-    expect(isDateOverdue('[[Nov 25th, 2026]]', 'canceled', ref)).toBe(false)
-    expect(isDateOverdue('[[Nov 26th, 2026]]', 'unstarted', ref)).toBe(false)
+  it('calculates overdue/today/upcoming, never overdue when closed', () => {
+    expect(isDateOverdue('[[Nov 25th, 2026]]', false, ref)).toBe(true)
+    expect(isDateOverdue('[[Nov 25th, 2026]]', true, ref)).toBe(false)
+    expect(isDateOverdue('[[Nov 26th, 2026]]', false, ref)).toBe(false)
     expect(isDateToday('[[Nov 26th, 2026]]', ref)).toBe(true)
     expect(isDateUpcoming('[[Nov 28th, 2026]]', ref)).toBe(true)
   })

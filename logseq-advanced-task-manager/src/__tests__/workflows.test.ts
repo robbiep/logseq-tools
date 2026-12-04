@@ -73,15 +73,15 @@ describe('workflows', () => {
   it('parses settings, orders statuses Backlog -> Active -> Closed preserving internal order, and infers groups/icons', () => {
     const parsed = parseSettings({
       taskStatusGroups: [{ id: 'custom', name: 'Custom', isClosed: false }],
-      taskStatuses: JSON.stringify([
+      taskStatuses: [
         { name: 'Queued', category: 'unstarted', color: '#111111' },
         { name: 'In Review', category: 'started', icon: 'eye', color: '#222222' },
-        { name: 'Shipped', category: 'completed', group: 'complete', icon: 'rocket', color: '#444444' },
+        { name: 'Shipped', category: 'completed', group: 'closed', icon: 'rocket', color: '#444444' },
         { name: 'Icebox', category: 'backlog', color: '#333333' },
         { name: 'Someday', category: 'backlog', color: '#666666' },
         // Duplicate (case-insensitive) should be ignored on sanitize
         { name: 'queued', category: 'started', color: '#555555' },
-      ]),
+      ],
       hideRawPropertiesOnEntityPages: false,
       defaultHubGroupBy: 'statusGroup',
       showCompletedByDefault: true,
@@ -185,7 +185,7 @@ describe('workflows', () => {
 
     const parsed = parseSettings({
       defaultHubGroupBy: 'status',
-      savedViews: JSON.stringify([
+      savedViews: [
         {
           id: 'view-a',
           name: 'Urgent',
@@ -194,7 +194,7 @@ describe('workflows', () => {
           filter: { priorities: ['Urgent'], groupBy: 'priority' },
         },
         { name: '   ' },
-      ]),
+      ],
     })
 
     expect(parsed.savedViews).toHaveLength(1)
@@ -210,16 +210,16 @@ describe('workflows', () => {
 
   it('supports explicit isDefault flag on statuses, deduplicates multiple defaults, and prefers default in category lookup', () => {
     const parsed = parseSettings({
-      taskStatuses: JSON.stringify([
+      taskStatuses: [
         { name: 'Backlog', category: 'backlog', group: 'backlog', color: '#64748b', isDefault: false },
         { name: 'TODO', category: 'unstarted', group: 'active', color: '#94a3b8' },
         { name: 'Triage', category: 'unstarted', group: 'active', color: '#3b82f6', isDefault: true },
         { name: 'Extra', category: 'started', group: 'active', color: '#22c55e', isDefault: true },
-      ]),
-      projectStatuses: JSON.stringify([
+      ],
+      projectStatuses: [
         { name: 'Planned', category: 'planned', group: 'active', color: '#94a3b8', isDefault: true },
         { name: 'Active', category: 'active', group: 'active', color: '#3b82f6' },
-      ]),
+      ],
     })
 
     // Only the first explicit isDefault: true is retained; false is omitted

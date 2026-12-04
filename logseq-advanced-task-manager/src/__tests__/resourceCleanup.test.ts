@@ -40,7 +40,6 @@ function createHubState(
     showCompletedProjects: false,
     showSubtasks: true,
     filter: createDefaultFilterState(DEFAULT_SETTINGS),
-    projectSearch: '',
     legacySearch: '',
     legacyMarkerFilter: null,
     legacyItems: [],

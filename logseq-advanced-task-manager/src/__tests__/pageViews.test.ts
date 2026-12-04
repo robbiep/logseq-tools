@@ -1098,7 +1098,6 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
                 search: '',
                 statuses: [],
                 statusGroups: [],
-                categories: [],
                 priorities: [],
                 labels: [],
                 projects: [],

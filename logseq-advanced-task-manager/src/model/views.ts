@@ -16,11 +16,9 @@ import {
   type StatusGroupId,
   type StatusGroupTab,
   type TaskSortBy,
-  type TaskStatusCategory,
   type TaskViewMode,
   type ViewSortConfig,
 } from './types'
-import { parseEntityPageName, stripWikiLink } from './naming'
 
 const VALID_GROUP_BY = new Set<HubGroupBy>(['project', 'status', 'statusGroup', 'priority', 'none'])
 const VALID_PROJECT_GROUP_BY = new Set<ProjectGroupBy>(['status', 'statusGroup', 'priority', 'none'])
@@ -43,14 +41,6 @@ const VALID_SORT_BY = new Set<TaskSortBy>([
   'name',
 ])
 const VALID_STATUS_GROUPS = new Set<StatusGroupId>(['backlog', 'active', 'closed'])
-const VALID_TASK_CATEGORIES = new Set<TaskStatusCategory>([
-  'backlog',
-  'unstarted',
-  'started',
-  'blocked',
-  'completed',
-  'canceled',
-])
 const VALID_PRIORITIES = new Set<Priority | 'None'>(['Urgent', 'High', 'Medium', 'Low', 'None'])
 const VALID_DUE_FILTERS = new Set<DueFilter>(['overdue', 'today', 'upcoming', 'none'])
 
@@ -63,7 +53,6 @@ export const DEFAULT_VIEW_SORT: ViewSortConfig = {
 export function normalizeTaskSortBy(raw: unknown): TaskSortBy {
   if (typeof raw !== 'string') return 'custom'
   const clean = raw.trim().toLowerCase()
-  if (clean === 'none') return 'id'
   if (clean === 'statuschanged') return 'statusChanged'
   if (VALID_SORT_BY.has(clean as TaskSortBy)) {
     return clean as TaskSortBy
@@ -84,7 +73,7 @@ export function sanitizeManualOrder(raw: unknown): string[] {
   const seen = new Set<string>()
   for (const item of raw) {
     if (typeof item !== 'string') continue
-    const clean = item.replace(/[\[\]]/g, '').trim().toUpperCase()
+    const clean = item.trim().toUpperCase()
     if (!clean || seen.has(clean)) continue
     seen.add(clean)
     out.push(clean)
@@ -124,7 +113,6 @@ function normalizeViewPreset(tabId: unknown): StatusGroupTab {
   const clean = tabId.trim().toLowerCase()
   if (clean === ALL_STATUS_GROUP_TAB) return ALL_STATUS_GROUP_TAB
   if (clean === 'active' || clean === 'backlog' || clean === 'closed') return clean
-  if (clean === 'complete' || clean === 'completed') return 'closed'
   return 'active'
 }
 
@@ -159,45 +147,31 @@ const PROJECT_TICKET_ID_RE = /^P-(\d+)$/i
 /**
  * Normalize one Task-filter `projects` entry to its immutable key.
  *
- * Filters reference projects by ticket ID (`'P-3'`) so saved views and the
- * persisted Hub filter keep matching after a project is renamed. Legacy entries
- * stored the mutable lowercased page name (`'projects/(p-3) q4 launch'`, possibly
- * wrapped in `[[...]]`); those are migrated to the ticket ID parsed from the
- * name. `'__unassigned__'` is preserved. Anything else is kept as a trimmed
- * lowercase string so unexpected values never throw. Returns `null` for empty input.
+ * Filters reference projects only by ticket ID (`'P-3'`, case-insensitive,
+ * returned uppercased) so saved views and the persisted Hub filter keep matching
+ * after a project is renamed, plus the `'__unassigned__'` sentinel. Returns `null`
+ * for anything else (including empty input), so callers drop it.
  */
 export function normalizeProjectFilterEntry(raw: string): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
   if (!trimmed) return null
-  const lower = trimmed.toLowerCase()
-  if (lower === UNASSIGNED_PROJECT_FILTER) return UNASSIGNED_PROJECT_FILTER
+  if (trimmed.toLowerCase() === UNASSIGNED_PROJECT_FILTER) return UNASSIGNED_PROJECT_FILTER
   const idMatch = trimmed.match(PROJECT_TICKET_ID_RE)
   if (idMatch) {
     const n = Number.parseInt(idMatch[1], 10)
     if (Number.isFinite(n) && n > 0) return `P-${n}`
   }
-  const parsed = parseEntityPageName(stripWikiLink(trimmed))
-  if (parsed?.entityType === 'project') return parsed.ticketId
-  return lower
+  return null
 }
 
 /**
- * Removes every entry of a task `filter.projects` list that refers to a (deleted) project:
- * its ticket ID in any case, a legacy page name that normalizes to it, or its exact
- * lowercased page name. Returns the same array instance when nothing matched.
+ * Removes every entry of a task `filter.projects` list that refers to a (deleted) project,
+ * matching its ticket ID case-insensitively. Returns the same array instance when nothing matched.
  */
-export function removeProjectFromFilterList(
-  projects: string[],
-  project: { ticketId: string; lowerName: string }
-): string[] {
-  const ticketUpper = project.ticketId.trim().toUpperCase()
-  const lowerName = project.lowerName.trim().toLowerCase()
-  const next = projects.filter(
-    (entry) =>
-      entry.trim().toLowerCase() !== lowerName &&
-      (normalizeProjectFilterEntry(entry) ?? '').toUpperCase() !== ticketUpper
-  )
+export function removeProjectFromFilterList(projects: string[], ticketId: string): string[] {
+  const ticketUpper = ticketId.trim().toUpperCase()
+  const next = projects.filter((entry) => entry.trim().toUpperCase() !== ticketUpper)
   return next.length === projects.length ? projects : next
 }
 
@@ -223,9 +197,6 @@ function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterSt
   const statusGroups = sanitizeStringList(src.statusGroups).filter((g): g is StatusGroupId =>
     VALID_STATUS_GROUPS.has(g as StatusGroupId)
   )
-  const categories = sanitizeStringList(src.categories).filter((c): c is TaskStatusCategory =>
-    VALID_TASK_CATEGORIES.has(c as TaskStatusCategory)
-  )
   const priorities = sanitizeStringList(src.priorities).filter((p): p is Priority | 'None' =>
     VALID_PRIORITIES.has(p as Priority | 'None')
   )
@@ -241,7 +212,6 @@ function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterSt
     showCompleted: src.showCompleted === true,
     statuses: sanitizeStringList(src.statuses),
     statusGroups,
-    categories,
     priorities,
     labels: sanitizeStringList(src.labels),
     projects: sanitizeProjectFilterList(src.projects),
@@ -257,11 +227,10 @@ export function cloneFilterState(filter: FilterState): FilterState {
     sortDir: normalizeSortDirection(filter.sortDir),
     showCompleted: filter.showCompleted,
     statuses: [...filter.statuses],
-    statusGroups: [...(filter.statusGroups ?? [])],
-    categories: [...filter.categories],
+    statusGroups: [...filter.statusGroups],
     priorities: [...filter.priorities],
     labels: [...filter.labels],
-    projects: sanitizeProjectFilterList(filter.projects),
+    projects: [...filter.projects],
     dueStates: [...filter.dueStates],
   }
 }
@@ -372,41 +341,22 @@ export function isSavedViewModified(
   }
   if (view.filter.showCompleted !== current.filter.showCompleted) return true
   if (!sameStringSet(view.filter.statuses, current.filter.statuses, true)) return true
-  if (!sameStringSet(view.filter.statusGroups ?? [], current.filter.statusGroups ?? [], true)) return true
-  if (!sameStringSet(view.filter.categories, current.filter.categories, false)) return true
+  if (!sameStringSet(view.filter.statusGroups, current.filter.statusGroups, true)) return true
   if (!sameStringSet(view.filter.priorities, current.filter.priorities, false)) return true
   if (!sameStringSet(view.filter.labels, current.filter.labels, true)) return true
-  if (
-    !sameStringSet(
-      sanitizeProjectFilterList(view.filter.projects),
-      sanitizeProjectFilterList(current.filter.projects),
-      true
-    )
-  ) {
-    return true
-  }
+  if (!sameStringSet(view.filter.projects, current.filter.projects, true)) return true
   if (!sameStringSet(view.filter.dueStates, current.filter.dueStates, false)) return true
   return false
 }
 
 export function sanitizeSavedViews(raw: unknown, defaultGroupBy: HubGroupBy): SavedView[] {
-  let parsed: unknown = raw
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (!trimmed) return []
-    try {
-      parsed = JSON.parse(trimmed)
-    } catch {
-      return []
-    }
-  }
-  if (!Array.isArray(parsed)) return []
+  if (!Array.isArray(raw)) return []
 
   const out: SavedView[] = []
   const seenNames = new Set<string>()
   const seenIds = new Set<string>()
 
-  for (const item of parsed) {
+  for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const rec = item as Record<string, unknown>
     const name = typeof rec.name === 'string' ? rec.name.trim() : ''
@@ -739,7 +689,6 @@ export function computeSavedViewsOverflowLayout(
 
 const PROJECT_SORT_BY_MAP: Record<string, ProjectSortBy> = {
   default: 'default',
-  none: 'default',
   id: 'id',
   status: 'status',
   priority: 'priority',
@@ -878,23 +827,13 @@ export function isProjectSavedViewModified(
 }
 
 export function sanitizeProjectSavedViews(raw: unknown): ProjectSavedView[] {
-  let parsed: unknown = raw
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    if (!trimmed) return []
-    try {
-      parsed = JSON.parse(trimmed)
-    } catch {
-      return []
-    }
-  }
-  if (!Array.isArray(parsed)) return []
+  if (!Array.isArray(raw)) return []
 
   const out: ProjectSavedView[] = []
   const seenNames = new Set<string>()
   const seenIds = new Set<string>()
 
-  for (const item of parsed) {
+  for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const rec = item as Record<string, unknown>
     const name = typeof rec.name === 'string' ? rec.name.trim() : ''
