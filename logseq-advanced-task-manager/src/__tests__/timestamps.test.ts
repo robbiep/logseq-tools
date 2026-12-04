@@ -520,6 +520,31 @@ describe('Created and Edited timestamps', () => {
       expect(pages.has('tasks')).toBe(false)
     })
 
+    it('notifies entity listeners once per status change; history goes to its own topic (S6.1)', async () => {
+      const { task } = await mutations.createTask({ title: 'Notify Once' })
+      const onEntities = vi.fn()
+      const onHistory = vi.fn()
+      store.subscribe(onEntities)
+      store.subscribeStatusHistory(onHistory)
+      const version = store.version
+      const historyVersion = store.statusHistoryVersion
+
+      vi.setSystemTime(new Date(2026, 10, 27, 10, 0))
+      await mutations.updateTaskFields(task.originalName, { status: 'In Progress' }, { syncTodos: false })
+
+      // One Hub re-render (store.subscribe), not two; history refreshes only entity pages.
+      expect(onEntities).toHaveBeenCalledTimes(1)
+      expect(store.version).toBe(version + 1)
+      expect(onHistory).toHaveBeenCalledTimes(1)
+      expect(store.statusHistoryVersion).toBe(historyVersion + 1)
+      expect(store.statusHistory.get(task.ticketId).at(-1)).toMatchObject({ to: 'In Progress' })
+
+      // Non-status edits never touch the history topic.
+      await mutations.updateTaskFields(task.originalName, { priority: 'High' })
+      expect(onEntities).toHaveBeenCalledTimes(2)
+      expect(onHistory).toHaveBeenCalledTimes(1)
+    })
+
     it('does not stamp status-changed during Settings status migrations', async () => {
       const { task } = await mutations.createTask({ title: 'Migrated' })
       vi.setSystemTime(new Date(2026, 10, 27, 12, 0))

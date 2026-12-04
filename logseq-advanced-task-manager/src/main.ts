@@ -350,6 +350,11 @@ async function main(): Promise<void> {
     searchResults.refreshAll()
     pageViews.refreshMounted()
   })
+  // Status history is shown only on Task/Project entity pages: its loads/writes refresh just
+  // those sections, never Hubs, inline pills, search results or the page index.
+  const unsubscribeStatusHistory = store.subscribeStatusHistory(() => {
+    pageViews.refreshStatusHistory()
+  })
 
   // Context menu, Slash commands, Command palette
   const insertLinkIntoBlock = async (blockUuid: string | undefined, pageName: string) => {
@@ -556,6 +561,7 @@ async function main(): Promise<void> {
     offGraphIndexed?.()
     offSettings?.()
     unsubscribeStore()
+    unsubscribeStatusHistory()
     observer.destroy()
     inlinePills.destroy()
     searchResults.destroy()
