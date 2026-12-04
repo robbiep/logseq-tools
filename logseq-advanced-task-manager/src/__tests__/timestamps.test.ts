@@ -449,6 +449,44 @@ describe('Created and Edited timestamps', () => {
       expect(store.getTask(task.originalName)?.createdAt).toBe('2026-11-27 09:00')
     })
 
+    it('never wipes Block 1 when a DB change arrives while Logseq reads it as blank or missing (app reload)', async () => {
+      const { task } = await mutations.createTask({ title: 'Reload Task', priority: 'High' })
+      const blocks = pageBlocks.get(task.lowerName)!
+      const block1 = blocks[0].content
+      const page = pages.get(task.lowerName)! as { properties?: Record<string, unknown> }
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 30))
+
+      // Logseq OG re-parsing the file after Cmd+R: Block 1 briefly reads as blank.
+      blocks[0].content = ''
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(false)
+      expect(blocks[0].content).toBe('')
+      // ...or the page tree briefly reads as empty: nothing may be prepended either.
+      pageBlocks.set(task.lowerName, [])
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(false)
+      expect(pageBlocks.get(task.lowerName)).toEqual([])
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:00')
+
+      // A user edit during that window refuses to write while the page still has properties.
+      page.properties = { status: task.status, priority: 'High' }
+      await expect(
+        mutations.updateTaskFields(task.originalName, { priority: 'Low' })
+      ).rejects.toThrow(/could not be read/)
+      expect(pageBlocks.get(task.lowerName)).toEqual([])
+      pageBlocks.set(task.lowerName, blocks)
+      await expect(
+        mutations.updateTaskFields(task.originalName, { priority: 'Low' })
+      ).rejects.toThrow(/could not be read/)
+      expect(blocks[0].content).toBe('')
+
+      // Once the re-parse lands (and the refused edits' self-write suppression has expired),
+      // stamping patches Block 1 and keeps every property.
+      blocks[0].content = block1
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 35))
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(true)
+      expect(blocks[0].content).toBe(block1.replace('edited:: 2026-11-27 09:00', 'edited:: 2026-11-27 09:35'))
+      expect(blocks[0].content).toContain('priority:: High')
+    })
+
     it('a body (Block 2+) edit stamps edited:: on Tasks and Projects but never status-changed::', async () => {
       const { task } = await mutations.createTask({ title: 'Body Task' })
       const { project } = await mutations.createProject({ title: 'Body Project' })

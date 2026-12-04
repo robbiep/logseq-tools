@@ -1665,29 +1665,58 @@ export class EntityMutations {
     entity: EntityRecord,
     updates: Record<string, string | null | undefined>,
     epoch: number
-  ): Promise<PatchedBlock1> {
+  ): Promise<PatchedBlock1>
+  private async patchPageBlock1WithTree(
+    entity: EntityRecord,
+    updates: Record<string, string | null | undefined>,
+    epoch: number,
+    opts: { onlyExistingPropertiesBlock: true }
+  ): Promise<PatchedBlock1 | null>
+  /**
+   * With `onlyExistingPropertiesBlock`, writes nothing and resolves `null` unless Block 1 is
+   * already a properties block (background `edited::` stamps never create or replace Block 1).
+   */
+  private async patchPageBlock1WithTree(
+    entity: EntityRecord,
+    updates: Record<string, string | null | undefined>,
+    epoch: number,
+    opts: { onlyExistingPropertiesBlock?: boolean } = {}
+  ): Promise<PatchedBlock1 | null> {
     this.assertGraph(epoch)
     const pageUuid = await this.resolveEntityPageUuid(entity, epoch)
     const blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
     this.assertGraph(epoch)
 
-    if (!blocks || blocks.length === 0) {
+    const first = blocks?.[0]
+    const firstContent = first?.content ?? ''
+    if (opts.onlyExistingPropertiesBlock && !isPropertiesBlock(firstContent)) return null
+
+    if (!first || !firstContent.trim()) {
+      // An empty tree is also what an unknown uuid returns (e.g. the page was deleted, or
+      // Logseq already switched graphs), and while Logseq OG re-parses a page file (e.g. after
+      // an app reload, Cmd+R) its tree can briefly read as empty or with a blank Block 1 even
+      // though the page still has its properties. Writing then would replace Block 1 with
+      // only `updates`, wiping every other property: confirm the page exists and has no
+      // page-level properties first.
+      const page = await logseq.Editor.getPage(pageUuid)
+      this.assertGraph(epoch)
+      if (!page) {
+        throw new Error(`Page "${entity.originalName}" no longer exists.`)
+      }
+      if (hasPageProperties(page.properties)) {
+        throw new Error(
+          `Block 1 of "${entity.originalName}" could not be read; its properties were left unchanged. Try again in a moment.`
+        )
+      }
+    }
+
+    if (!first) {
       const next = patchPropertiesContent('', updates)
       if (next) {
-        // An empty tree is also what an unknown uuid returns (e.g. the page was deleted, or
-        // Logseq already switched graphs): confirm the page exists before prepending.
-        const page = await logseq.Editor.getPage(pageUuid)
-        this.assertGraph(epoch)
-        if (!page) {
-          throw new Error(`Page "${entity.originalName}" no longer exists.`)
-        }
         await logseq.Editor.prependBlockInPage(pageUuid, next)
       }
       return { block1Content: next, pageUuid, blocks: blocks ?? [] }
     }
-
-    const first = blocks[0]
-    const firstContent = first.content ?? ''
 
     if (!firstContent.trim() || isPropertiesBlock(firstContent)) {
       const next = patchPropertiesContent(firstContent, updates)
@@ -1752,15 +1781,21 @@ export class EntityMutations {
       this.todoSync.suppress(`page:${existing.lowerName}`)
     }
     const epoch = this.store.graphEpoch
-    let patched: PatchedBlock1
+    let patched: PatchedBlock1 | null
     try {
-      patched = await this.patchPageBlock1WithTree(existing, updates, epoch)
+      // Only ever patch a Block 1 that already holds properties: a DB change can arrive while
+      // Block 1 reads as blank or missing (Logseq re-parsing the file after an app reload),
+      // and stamping then would replace every property with a lone `edited::`.
+      patched = await this.patchPageBlock1WithTree(existing, updates, epoch, {
+        onlyExistingPropertiesBlock: true,
+      })
       this.assertGraph(epoch)
     } catch (err) {
       // Background housekeeping: a graph switch just drops the stamp.
       if (isGraphChangedError(err)) return false
       throw err
     }
+    if (!patched) return false
     const nextBlock1 = patched.block1Content
     this.store.upsertLocalEntity({
       ...existing,
@@ -1821,4 +1856,16 @@ function modifyLabels(labels: string[], add?: string, removeLower?: string): str
     next = next.filter((l) => l.toLowerCase() !== removeLower)
   }
   return next
+}
+
+/**
+ * Whether a Logseq page entity still reports page-level properties (`page.properties`, which
+ * Logseq OG derives from the parsed Block 1). Used to tell a transiently unreadable Block 1
+ * from a page that really has none.
+ */
+function hasPageProperties(properties: unknown): boolean {
+  if (!properties || typeof properties !== 'object') return false
+  return Object.values(properties as Record<string, unknown>).some((value) =>
+    Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== ''
+  )
 }
