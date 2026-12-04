@@ -42,6 +42,7 @@ export default defineConfig(({ mode }) => {
       outDir: isQa ? resolveQaOutDir() : 'dist',
       emptyOutDir: true,
       sourcemap: false,
+      minify: !isQa,
       rollupOptions: {
         output: {
           entryFileNames: 'assets/[name]-[hash].js',
