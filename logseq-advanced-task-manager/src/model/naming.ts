@@ -124,6 +124,36 @@ export function formatEntityPageName(
   return cleanTitle ? `${ns}/(${ticketId}) ${cleanTitle}` : `${ns}/(${ticketId})`
 }
 
+/**
+ * True when `raw` contains a `[[` that is never closed by a matching `]]`
+ * (e.g. `Call [[Alice` or `[[Outer [[Inner]]`). `sanitizeTitleForPageName`
+ * would silently strip such brackets, so title-edit UIs check this first and
+ * refuse to rename instead of committing a mangled title.
+ */
+export function hasUnclosedWikiLink(raw: string): boolean {
+  if (!raw) return false
+  let depth = 0
+  let i = 0
+  while (i < raw.length - 1) {
+    if (raw[i] === '[' && raw[i + 1] === '[') {
+      depth++
+      i += 2
+    } else if (raw[i] === ']' && raw[i + 1] === ']') {
+      if (depth > 0) depth--
+      i += 2
+    } else {
+      i++
+    }
+  }
+  return depth > 0
+}
+
+/** Toast shown when a blurred inline title edit is discarded for an unclosed `[[`. */
+export const UNCLOSED_WIKILINK_CANCEL_MESSAGE = 'Rename cancelled: unclosed "[[" page link.'
+/** Warning shown when Enter/Save is pressed with an unclosed `[[` (edit stays open). */
+export const UNCLOSED_WIKILINK_WARNING_MESSAGE =
+  'Unclosed "[[" page link: add "]]" or press Escape to cancel.'
+
 export function sanitizeTitleForPageName(raw: string): { sanitized: string; changed: boolean } {
   const normalizedInput = (raw ?? '').trim()
   if (!normalizedInput) {

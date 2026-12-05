@@ -1,4 +1,10 @@
-import { formatRenameNotification, sanitizeTitleForPageName } from '../model/naming'
+import {
+  formatRenameNotification,
+  hasUnclosedWikiLink,
+  sanitizeTitleForPageName,
+  UNCLOSED_WIKILINK_CANCEL_MESSAGE,
+  UNCLOSED_WIKILINK_WARNING_MESSAGE,
+} from '../model/naming'
 import type { EntityType } from '../model/types'
 import type { UiContext } from './context'
 import { asHostElement } from './dom'
@@ -106,8 +112,21 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
     }
 
     let finished = false
-    const commit = async () => {
+    const commit = async (source: 'enter' | 'blur') => {
       if (finished) return
+      if (hasUnclosedWikiLink(input.value)) {
+        if (source === 'enter') {
+          // Explicit commit: keep the edit open so the user can close the link.
+          ctx.showToast(UNCLOSED_WIKILINK_WARNING_MESSAGE, 'warning')
+          return
+        }
+        // Blur: never strip the `[[` and rename silently; discard the edit instead.
+        finished = true
+        titleAc?.destroy()
+        ctx.showToast(UNCLOSED_WIKILINK_CANCEL_MESSAGE, 'warning')
+        renderDisplay()
+        return
+      }
       finished = true
       titleAc?.destroy()
 
@@ -148,14 +167,14 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
       if (titleAc?.handleKeyDown(e)) return
       if (e.key === 'Enter') {
         e.preventDefault()
-        void commit()
+        void commit('enter')
       } else if (e.key === 'Escape') {
         e.preventDefault()
         cancel()
       }
     })
     input.addEventListener('blur', () => {
-      void commit()
+      void commit('blur')
     })
 
     area.appendChild(input)

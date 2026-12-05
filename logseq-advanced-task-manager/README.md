@@ -8,7 +8,7 @@ A standalone **Logseq OG** plugin delivering a Linear/Notion-caliber **Tasks & P
   - Tasks live on `Tasks/(T-<N>) <Title>` pages.
   - Projects live on `Projects/(P-<N>) <Title>` pages.
   - Identically named tasks receive unique sequential IDs (`T-1`, `T-2`, ...) and work cleanly with native `[[` search and backlinks.
-  - Task and Project names support `[[Page]]` links—typing `[[` in New Task, New Project, Promote, quick-add, or rename inputs opens an interactive page picker dialog, and linked pages render as clickable links in headers, lists, and inline pills.
+  - Task and Project names support `[[Page]]` links—typing `[[` in New Task, New Project, Promote, quick-add, or rename inputs opens an interactive page picker dialog, and linked pages render as clickable links in headers, lists, and inline pills. A rename with an unclosed `[[` is never saved with the brackets stripped: pressing `Enter`/**Save** warns and keeps the edit open, and clicking away from an inline title cancels the rename with a warning.
 - **Interactive Inline Pills Graph-Wide:**
   - Any `[[Tasks/(T-N) ...]]` or `[[Projects/(P-N) ...]]` link renders inline (main view, journals, Linked References, and Right Sidebar) as `<status indicator> [T-42] Title`.
   - Click the status indicator to change status in place; click the title to open (`Shift+Click` opens in the Right Sidebar).
@@ -127,6 +127,7 @@ Machine-local behavior preferences remain in Logseq's Plugin Settings (and the *
 - [ ] Set the graph's date format to `dd-MM-yyyy`, reload, and pick 5 March as a Due date from a header, a Hub row, the bulk bar, and the New Task dialog → each page shows `due:: [[05-03-2026]]` and the UI shows `Mar 5`; sorting by `Due` is chronological. Repeat with `dd.MM.yyyy` and `yyyy_MM_dd`.
 - [ ] Promote a block whose children have grandchildren (3+ levels) with **Move child blocks** on → every nested level appears on the Task page and the journal line becomes the Task pill with no children left under it.
 - [ ] Reference a child block of a promoted block elsewhere (`((block-ref))`), then promote with **Move child blocks** on → the reference still resolves to the block, now on the Task page. Likewise, resolving a ticket conflict with **Rename … (merge notes)** keeps `((block-refs))` to the duplicate's notes working.
+- [ ] Inline-edit a Task title (Hub row or Task header), type `[[some words`, then click away → the rename is cancelled with an "unclosed `[[`" warning and the original title remains; pressing `Enter` instead warns and keeps the input open.
 - [ ] Rename a Task to the title of an existing page that has content (or type a link to `Tasks/(T-N) <Other title>` where that page has notes) → the existing page is never deleted; a rename collision error or a ticket-conflict dialog appears instead.
 - [ ] Submit several quick-add tasks back-to-back in `[[Tasks Hub]]` → each gets its own sequential `T-N` with no duplicate-ID conflict banner.
 - [ ] Reload plugin → zero duplicate DOM mounts or console errors.
