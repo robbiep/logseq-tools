@@ -31,16 +31,26 @@ export function openIconPicker(
   pop.setAttribute('aria-label', 'Choose status icon and color')
   stopEvents(pop, ['mousedown', 'mouseup', 'click'])
 
-  // Search header
+  // Search header: a padded row holding one bordered field box (search icon +
+  // borderless input). The popover is appended to the host document, so the
+  // input uses its own `.latm-icon-picker-search-input` reset (not
+  // `.latm-popover-search`) to override Logseq's global text-input styles;
+  // the focus ring is drawn on the field box via `:focus-within`.
   const searchWrap = doc.createElement('div')
   searchWrap.className = 'latm-icon-picker-search-wrap'
-  searchWrap.appendChild(createUiIcon(doc, 'search', 12))
+  const searchField = doc.createElement('label')
+  searchField.className = 'latm-icon-picker-search'
+  searchField.appendChild(createUiIcon(doc, 'search', 12))
   const searchInput = doc.createElement('input')
   searchInput.type = 'text'
-  searchInput.className = 'latm-popover-search forbid-edit'
+  searchInput.className = 'latm-icon-picker-search-input forbid-edit'
   searchInput.placeholder = 'Search icons...'
+  searchInput.setAttribute('aria-label', 'Search icons')
+  searchInput.autocomplete = 'off'
+  searchInput.spellcheck = false
   stopEvents(searchInput, ['keydown', 'keyup', 'input'])
-  searchWrap.appendChild(searchInput)
+  searchField.appendChild(searchInput)
+  searchWrap.appendChild(searchField)
   pop.appendChild(searchWrap)
 
   // Color swatches bar
