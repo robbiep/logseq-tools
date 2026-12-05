@@ -3649,18 +3649,60 @@ body.latm-dragging-active,
 }
 
 .latm-icon-picker-search-wrap {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+/* Bordered field box (icon + input on one row); the focus ring lives here. */
+.latm-icon-picker-search {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+  height: 30px;
+  padding: 0 8px;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
+  background: var(--ls-secondary-background-color, #f8fafc);
   color: var(--ls-secondary-text-color, #64748b);
+  cursor: text;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.latm-icon-picker-search-wrap .latm-popover-search {
-  border: none;
-  background: transparent;
-  padding: 2px 0;
+.latm-icon-picker-search:focus-within {
+  border-color: var(--ls-link-text-color, #3b82f6);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 22%, transparent);
+}
+
+.latm-icon-picker-search svg {
+  flex-shrink: 0;
+}
+
+/* Bare input: !important beats Logseq's global input[type="text"] /
+   form-plugin styles (border, padding, height, focus box-shadow), since the
+   popover is appended to the host document. Same reset as .latm-search-input. */
+.latm-icon-picker-search-input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 20px;
+  min-height: 0;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  background: transparent !important;
+  color: var(--ls-primary-text-color, #1e293b);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.latm-icon-picker-search-input::placeholder {
+  color: var(--ls-secondary-text-color, #64748b);
+  opacity: 0.8;
 }
 
 .latm-icon-picker-colors {

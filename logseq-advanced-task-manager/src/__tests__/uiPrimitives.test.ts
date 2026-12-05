@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asHostElement, isHostElement } from '../ui/dom'
 import { closeActiveIconPicker, openIconPicker } from '../ui/iconPicker'
 import { closeActiveModal, openConfirmDeleteModal } from '../ui/modals'
+import { STYLES } from '../styles'
 import {
   closeAllPopovers,
   closePopover,
@@ -415,5 +416,64 @@ describe('SelectionController', () => {
     destroySelectionController(owner)
     destroySelectionController(owner)
     expect(secondDestroy).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('icon picker search field (B3.3)', () => {
+  const openPicker = () => {
+    openIconPicker(document, ANCHOR, { currentIcon: 'circle', currentColor: '#3b82f6', onChange: vi.fn() })
+    return document.querySelector('[data-latm-mount="icon-picker"]') as HTMLElement
+  }
+
+  it('renders the search icon and input on one field row, without the shared popover-search class', () => {
+    const pop = openPicker()
+    const field = pop.querySelector('.latm-icon-picker-search-wrap > .latm-icon-picker-search') as HTMLElement
+    expect(field).toBeTruthy()
+    expect(field.children).toHaveLength(2)
+    expect(field.children[0].tagName.toLowerCase()).toBe('svg')
+    const input = field.children[1] as HTMLInputElement
+    expect(input.classList.contains('latm-icon-picker-search-input')).toBe(true)
+    // `.latm-popover-search` brings its own border/padding/background and would
+    // fight the field box's styles.
+    expect(input.classList.contains('latm-popover-search')).toBe(false)
+    expect(input.getAttribute('aria-label')).toBe('Search icons')
+  })
+
+  it('filters the grid while typing, shows the empty state, and restores all icons when cleared', () => {
+    const pop = openPicker()
+    const input = pop.querySelector('.latm-icon-picker-search-input') as HTMLInputElement
+    const cellCount = () => pop.querySelectorAll('[data-latm-icon-opt]').length
+    const total = cellCount()
+    expect(total).toBeGreaterThan(1)
+
+    input.value = 'flame'
+    input.dispatchEvent(new Event('input'))
+    expect(cellCount()).toBeGreaterThan(0)
+    expect(cellCount()).toBeLessThan(total)
+    expect(pop.querySelector('[data-latm-icon-opt="flame"]')).toBeTruthy()
+
+    input.value = 'zzz-no-such-icon'
+    input.dispatchEvent(new Event('input'))
+    expect(cellCount()).toBe(0)
+    expect(pop.querySelector('.latm-icon-picker-empty')?.textContent).toBe('No matching icons')
+    // The search field stays mounted in the no-match state.
+    expect(pop.querySelector('.latm-icon-picker-search-input')).toBe(input)
+
+    input.value = ''
+    input.dispatchEvent(new Event('input'))
+    expect(cellCount()).toBe(total)
+    expect(pop.querySelector('.latm-icon-picker-empty')).toBeNull()
+  })
+
+  it('styles keep the icon from shrinking and override Logseq global input styles', () => {
+    expect(STYLES).toMatch(/\.latm-icon-picker-search svg \{[^}]*flex-shrink: 0;/)
+    expect(STYLES).toMatch(/\.latm-icon-picker-search:focus-within \{[^}]*border-color:/)
+    const inputRule = STYLES.match(/\.latm-icon-picker-search-input \{([^}]*)\}/)?.[1] ?? ''
+    expect(inputRule).toMatch(/flex: 1;/)
+    expect(inputRule).toMatch(/min-width: 0;/)
+    expect(inputRule).toMatch(/border: none !important;/)
+    expect(inputRule).toMatch(/box-shadow: none !important;/)
+    expect(inputRule).toMatch(/background: transparent !important;/)
+    expect(inputRule).toMatch(/padding: 0 !important;/)
   })
 })
