@@ -376,7 +376,7 @@ When the user navigates to any Task page in the main viewport:
      - Inline **`Add subtask...`** quick-add input (creates a new Task with `parent-task::` set to this task and `project::` inherited from this task).
 - **Body below header:** Standard Logseq outliner blocks (user writes arbitrary notes, checklists, tables, images), then the **Status Change History** section, then Logseq's native Linked References.
 - **Status Change History section:** A read-only, collapsible section (collapsed by default, styled like Linked References with Logseq's rotating fold arrow) mounted directly above Linked References (falling back to after the page blocks until Logseq renders references). Lists the entity's status transitions newest-first as `from → to` (or `Created as <status>`) with timestamps (Section 4.4). Shown on both Task and Project pages.
-- **Right sidebar:** Task/Project pages opened in the right sidebar do not get the custom header; the plugin only hides their Hierarchy section and (per `hideRawPropertiesOnEntityPages`) raw Block 1 properties.
+- **Right sidebar:** Task/Project pages opened in the right sidebar get the same custom header and Status Change History as the main view, in a compact layout for narrow widths (the sidebar item's own title bar stays). The plugin also hides their Hierarchy section and (per `hideRawPropertiesOnEntityPages`) raw Block 1 properties. Each sidebar item keeps its own UI state (collapsed sections, filters, selection); edits go through the store, so the main view, the Hub and other sidebar items update live.
 
 ---
 

@@ -53,6 +53,50 @@ interface MountedView {
   historyRenderedVersion?: number
 }
 
+/**
+ * Supplies the UI state a Task/Project detail view renders with. The main view keys it by page
+ * name (kept while navigating, dropped on graph switch); each Right Sidebar item owns its own,
+ * so selection, collapsed sections and filters there never leak into the main view.
+ */
+interface EntityViewUiState {
+  task(lowerName: string): TaskViewState
+  project(lowerName: string): ProjectViewState
+  history(lowerName: string): StatusHistoryViewState
+}
+
+/** A Task/Project detail view (header + Status Change History) mounted in one Right Sidebar item. */
+interface MountedSidebarEntity extends MountedView {
+  kind: 'task' | 'project'
+  ui: EntityViewUiState
+}
+
+function createTaskViewState(): TaskViewState {
+  return {
+    subtasksCollapsed: false,
+    expandedSubtasks: new Set(),
+    selectedTasks: new Set(),
+    selectionAnchor: { current: null },
+  }
+}
+
+function createProjectViewState(showCompleted: boolean): ProjectViewState {
+  return {
+    search: '',
+    groupBy: 'status',
+    sortBy: 'custom',
+    sortDir: 'asc',
+    showCompleted,
+    collapsedGroups: new Set(),
+    expandedSubtasks: new Set(),
+    selectedTasks: new Set(),
+    selectionAnchor: { current: null },
+  }
+}
+
+function createStatusHistoryViewState(): StatusHistoryViewState {
+  return { collapsed: true }
+}
+
 interface MountedSidebarHub {
   itemEl: HTMLElement
   contentEl: HTMLElement
@@ -91,6 +135,13 @@ export class PageViewsManager {
   private ctx: UiContext
   private mountedMain: MountedView | null = null
   private mountedSidebarHubs = new Map<HTMLElement, MountedSidebarHub>()
+  /** Task/Project detail views in Right Sidebar items, keyed by `.sidebar-item` element. */
+  private mountedSidebarEntities = new Map<HTMLElement, MountedSidebarEntity>()
+  private readonly mainEntityUi: EntityViewUiState = {
+    task: (lowerName) => this.getTaskUiState(lowerName),
+    project: (lowerName) => this.getProjectUiState(lowerName),
+    history: (lowerName) => this.getStatusHistoryUiState(lowerName),
+  }
   private pendingSidebarHubPane: HubPane | null = null
   private hubReadOnlyCleanup: (() => void) | null = null
   private taskSubtaskState = new Map<string, TaskViewState>()
@@ -231,6 +282,9 @@ export class PageViewsManager {
     this.pendingSidebarHubPane = null
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)
+    }
+    for (const itemEl of Array.from(this.mountedSidebarEntities.keys())) {
+      this.unmountSidebarEntity(itemEl)
     }
     this.taskSubtaskState.clear()
     this.projectViewState.clear()
@@ -520,11 +574,7 @@ export class PageViewsManager {
         return
       }
 
-      if (entity.entityType === 'task') {
-        this.mountTaskView(mainPageEl, entity)
-      } else {
-        this.mountProjectView(mainPageEl, entity)
-      }
+      this.mountMainEntityView(mainPageEl, entity)
     } finally {
       this.syncing = false
       if (this.resyncRequested) {
@@ -535,7 +585,9 @@ export class PageViewsManager {
   }
 
   public refreshMounted(): void {
-    this.syncRightSidebarPages()
+    // Re-render sidebar Task/Project headers even without a store change: a per-page
+    // "Show raw properties" toggle also lands here.
+    this.syncRightSidebarPages({ forceEntityRender: true })
     for (const entry of this.mountedSidebarHubs.values()) {
       if (!entry.mountEl.isConnected) continue
       this.refreshHub(entry, entry.state, true)
@@ -560,23 +612,7 @@ export class PageViewsManager {
     }
 
     this.applyPageClasses(this.mountedMain.containerEl, entity)
-    this.mountedMain.renderedVersion = this.ctx.store.version
-    if (entity.entityType === 'task') {
-      renderTaskHeader(
-        this.mountedMain.mountEl,
-        this.ctx,
-        entity,
-        this.getTaskUiState(entity.lowerName)
-      )
-    } else {
-      renderProjectHeader(
-        this.mountedMain.mountEl,
-        this.ctx,
-        entity,
-        this.getProjectUiState(entity.lowerName)
-      )
-    }
-    this.syncStatusHistory(this.mountedMain.containerEl, entity)
+    this.renderEntityView(this.mountedMain, entity, this.mainEntityUi, true)
   }
 
   public destroy(): void {
@@ -584,6 +620,9 @@ export class PageViewsManager {
     this.unmountMain()
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)
+    }
+    for (const itemEl of Array.from(this.mountedSidebarEntities.keys())) {
+      this.unmountSidebarEntity(itemEl)
     }
     this.ctx.doc
       .querySelectorAll(
@@ -678,98 +717,90 @@ export class PageViewsManager {
     void this.refreshLegacyCount()
   }
 
-  private mountTaskView(pageEl: HTMLElement, task: TaskRecord): void {
-    const blocksInner = pageEl.querySelector('.page-blocks-inner') as HTMLElement | null
-    const insertParent = blocksInner?.parentElement ?? pageEl
-
-    if (
-      this.mountedMain?.kind === 'task' &&
-      this.mountedMain.pageLower === task.lowerName &&
-      this.mountedMain.mountEl.isConnected &&
-      this.mountedMain.containerEl === pageEl
-    ) {
-      this.applyPageClasses(pageEl, task)
-      if (this.mountedMain.renderedVersion !== this.ctx.store.version) {
-        this.mountedMain.renderedVersion = this.ctx.store.version
-        renderTaskHeader(
-          this.mountedMain.mountEl,
-          this.ctx,
-          task,
-          this.getTaskUiState(task.lowerName)
-        )
-      }
-      this.syncStatusHistory(pageEl, task)
+  /** Mounts (or brings up to date) the main view's Task/Project detail view. */
+  private mountMainEntityView(pageEl: HTMLElement, entity: TaskRecord | ProjectRecord): void {
+    if (this.isEntityViewCurrent(this.mountedMain, pageEl, entity)) {
+      this.applyPageClasses(pageEl, entity)
+      this.renderEntityView(this.mountedMain, entity, this.mainEntityUi, false)
       return
     }
 
     this.unmountMain()
-
-    const mountEl = this.createMountElement('task-header')
-
-    if (blocksInner) {
-      insertParent.insertBefore(mountEl, blocksInner)
-    } else {
-      insertParent.prepend(mountEl)
-    }
-
-    this.mountedMain = {
-      kind: 'task',
-      pageLower: task.lowerName,
-      containerEl: pageEl,
-      mountEl,
-      renderedVersion: this.ctx.store.version,
-    }
-
-    this.applyPageClasses(pageEl, task)
-    renderTaskHeader(mountEl, this.ctx, task, this.getTaskUiState(task.lowerName))
-    this.syncStatusHistory(pageEl, task)
+    const mounted = this.createEntityView(pageEl, entity, { compact: false })
+    this.mountedMain = mounted
+    this.applyPageClasses(pageEl, entity)
+    this.renderEntityView(mounted, entity, this.mainEntityUi, true)
   }
 
-  private mountProjectView(pageEl: HTMLElement, project: ProjectRecord): void {
+  /**
+   * Whether `mounted` is still the connected detail view of `entity` inside `pageEl`, so it can
+   * be updated in place instead of remounted.
+   */
+  private isEntityViewCurrent(
+    mounted: MountedView | null | undefined,
+    pageEl: HTMLElement,
+    entity: TaskRecord | ProjectRecord
+  ): mounted is MountedView {
+    return Boolean(
+      mounted &&
+        mounted.kind === entity.entityType &&
+        mounted.pageLower === entity.lowerName &&
+        mounted.mountEl.isConnected &&
+        mounted.containerEl === pageEl
+    )
+  }
+
+  /**
+   * Inserts an empty Task/Project header mount directly above `.page-blocks-inner` in `pageEl`
+   * (or at its top when the blocks aren't rendered). Shared by the main view and Right Sidebar
+   * items; render it with `renderEntityView(..., true)`. `compact` adds `latm-entity-compact`
+   * (narrow-width layout rules in `styles.ts`).
+   */
+  private createEntityView(
+    pageEl: HTMLElement,
+    entity: TaskRecord | ProjectRecord,
+    opts: { compact: boolean }
+  ): MountedView {
+    const mountEl = this.createMountElement(
+      entity.entityType === 'task' ? 'task-header' : 'project-header'
+    )
+    if (opts.compact) mountEl.classList.add('latm-entity-compact')
     const blocksInner = pageEl.querySelector('.page-blocks-inner') as HTMLElement | null
     const insertParent = blocksInner?.parentElement ?? pageEl
-
-    if (
-      this.mountedMain?.kind === 'project' &&
-      this.mountedMain.pageLower === project.lowerName &&
-      this.mountedMain.mountEl.isConnected &&
-      this.mountedMain.containerEl === pageEl
-    ) {
-      this.applyPageClasses(pageEl, project)
-      if (this.mountedMain.renderedVersion !== this.ctx.store.version) {
-        this.mountedMain.renderedVersion = this.ctx.store.version
-        renderProjectHeader(
-          this.mountedMain.mountEl,
-          this.ctx,
-          project,
-          this.getProjectUiState(project.lowerName)
-        )
-      }
-      this.syncStatusHistory(pageEl, project)
-      return
-    }
-
-    this.unmountMain()
-
-    const mountEl = this.createMountElement('project-header')
-
     if (blocksInner) {
       insertParent.insertBefore(mountEl, blocksInner)
     } else {
       insertParent.prepend(mountEl)
     }
-
-    this.mountedMain = {
-      kind: 'project',
-      pageLower: project.lowerName,
+    return {
+      kind: entity.entityType,
+      pageLower: entity.lowerName,
       containerEl: pageEl,
       mountEl,
       renderedVersion: this.ctx.store.version,
     }
+  }
 
-    this.applyPageClasses(pageEl, project)
-    renderProjectHeader(mountEl, this.ctx, project, this.getProjectUiState(project.lowerName))
-    this.syncStatusHistory(pageEl, project)
+  /**
+   * Renders a mounted detail view's header (when `force`, or when `store.version` moved since
+   * its last render, so unchanged scans cause zero DOM churn) and keeps its Status Change
+   * History section placed and current.
+   */
+  private renderEntityView(
+    mounted: MountedView,
+    entity: TaskRecord | ProjectRecord,
+    ui: EntityViewUiState,
+    force: boolean
+  ): void {
+    if (force || mounted.renderedVersion !== this.ctx.store.version) {
+      mounted.renderedVersion = this.ctx.store.version
+      if (entity.entityType === 'task') {
+        renderTaskHeader(mounted.mountEl, this.ctx, entity, ui.task(entity.lowerName))
+      } else {
+        renderProjectHeader(mounted.mountEl, this.ctx, entity, ui.project(entity.lowerName))
+      }
+    }
+    this.syncStatusHistory(mounted, entity, ui)
   }
 
   /**
@@ -777,9 +808,13 @@ export class PageViewsManager {
    * Linked References. Only moves/re-renders when placement or `store.version` changed (the
    * history comes from the entity's Block 1, so it changes with the record).
    */
-  private syncStatusHistory(pageEl: HTMLElement, entity: EntityRecord): void {
-    const mounted = this.mountedMain
-    if (!mounted || mounted.kind === 'hub') return
+  private syncStatusHistory(
+    mounted: MountedView,
+    entity: EntityRecord,
+    ui: EntityViewUiState
+  ): void {
+    if (mounted.kind === 'hub') return
+    const pageEl = mounted.containerEl
     let el = mounted.historyEl
     if (!el) {
       el = this.createMountElement('status-history')
@@ -805,7 +840,7 @@ export class PageViewsManager {
 
     if (mounted.historyRenderedVersion !== this.ctx.store.version) {
       mounted.historyRenderedVersion = this.ctx.store.version
-      renderStatusHistorySection(el, this.ctx, entity, this.getStatusHistoryUiState(entity.lowerName))
+      renderStatusHistorySection(el, this.ctx, entity, ui.history(entity.lowerName))
     }
   }
 
@@ -823,7 +858,7 @@ export class PageViewsManager {
   private getStatusHistoryUiState(lowerName: string): StatusHistoryViewState {
     let state = this.statusHistoryViewState.get(lowerName)
     if (!state) {
-      state = { collapsed: true }
+      state = createStatusHistoryViewState()
       this.statusHistoryViewState.set(lowerName, state)
     }
     return state
@@ -1025,10 +1060,22 @@ export class PageViewsManager {
     return { rawName, isPageItem: !hasItemTypeClass || itemEl.classList.contains('item-type-page') }
   }
 
-  public syncRightSidebarPages(): void {
+  /**
+   * Syncs every Right Sidebar item: hides hierarchy / raw properties on Task, Project and Hub
+   * pages, mounts the compact Tasks Hub on `[[Tasks Hub]]` and the compact Task/Project detail
+   * view (header + Status Change History, B2.5) on entity pages, and unmounts views whose item
+   * was closed or now shows another page. `forceEntityRender` re-renders entity headers even
+   * when `store.version` is unchanged.
+   */
+  public syncRightSidebarPages(opts?: { forceEntityRender?: boolean }): void {
     for (const [itemEl] of this.mountedSidebarHubs) {
       if (!itemEl.isConnected) {
         this.unmountSidebarHub(itemEl)
+      }
+    }
+    for (const [itemEl] of this.mountedSidebarEntities) {
+      if (!itemEl.isConnected) {
+        this.unmountSidebarEntity(itemEl)
       }
     }
 
@@ -1077,16 +1124,83 @@ export class PageViewsManager {
       } else if (this.mountedSidebarHubs.has(itemEl)) {
         this.unmountSidebarHub(itemEl)
       }
+
+      if (entity) {
+        this.mountSidebarEntity(itemEl, entity, opts?.forceEntityRender === true)
+      } else {
+        if (isEntity && !this.ctx.store.hasHydratedGraph) {
+          this.ctx.ensureHydrated?.('entity-page-mount')
+        }
+        if (this.mountedSidebarEntities.has(itemEl)) this.unmountSidebarEntity(itemEl)
+      }
     })
+  }
+
+  /** The collapsible content region of a Right Sidebar item (below its header), if rendered. */
+  private findSidebarContentRegion(itemEl: HTMLElement): HTMLElement | null {
+    const blocksInner = itemEl.querySelector('.page-blocks-inner') as HTMLElement | null
+    return (itemEl.querySelector('[id^="sidebar-panel-content-"], .sidebar-item-content, .page') ??
+      blocksInner?.parentElement ??
+      null) as HTMLElement | null
+  }
+
+  /**
+   * Mounts the compact Task/Project detail view into a Right Sidebar item with the same
+   * renderers as the main view (`createEntityView` / `renderEntityView`), so edits there and in
+   * the main view or Hub stay in step through the store. Each item keeps its own UI state.
+   */
+  private mountSidebarEntity(
+    itemEl: HTMLElement,
+    entity: TaskRecord | ProjectRecord,
+    force: boolean
+  ): void {
+    const contentRegion = this.findSidebarContentRegion(itemEl)
+    if (!contentRegion) return
+
+    const existing = this.mountedSidebarEntities.get(itemEl)
+    if (this.isEntityViewCurrent(existing, contentRegion, entity)) {
+      this.renderEntityView(existing, entity, existing.ui, force)
+      return
+    }
+    if (existing) this.unmountSidebarEntity(itemEl)
+
+    const entry: MountedSidebarEntity = {
+      ...this.createEntityView(contentRegion, entity, { compact: true }),
+      kind: entity.entityType,
+      ui: this.createSidebarEntityUiState(),
+    }
+    this.mountedSidebarEntities.set(itemEl, entry)
+    // The entity header shows the title; the item's own header (outside the region) stays.
+    contentRegion.classList.add('latm-hidden-native-title')
+    this.renderEntityView(entry, entity, entry.ui, true)
+  }
+
+  private unmountSidebarEntity(itemEl: HTMLElement): void {
+    const entry = this.mountedSidebarEntities.get(itemEl)
+    if (!entry) return
+    this.clearMountResources(entry.mountEl)
+    entry.mountEl.remove()
+    entry.historyEl?.remove()
+    entry.containerEl.classList.remove('latm-hidden-native-title')
+    this.mountedSidebarEntities.delete(itemEl)
+  }
+
+  /** Fresh UI state owned by one sidebar detail view (created lazily per kind). */
+  private createSidebarEntityUiState(): EntityViewUiState {
+    let task: TaskViewState | undefined
+    let project: ProjectViewState | undefined
+    let history: StatusHistoryViewState | undefined
+    return {
+      task: () => (task ??= createTaskViewState()),
+      project: () =>
+        (project ??= createProjectViewState(this.ctx.store.settings.showCompletedByDefault)),
+      history: () => (history ??= createStatusHistoryViewState()),
+    }
   }
 
   private mountSidebarHub(itemEl: HTMLElement): void {
     const blocksInner = itemEl.querySelector('.page-blocks-inner') as HTMLElement | null
-    const contentRegion = (itemEl.querySelector(
-      '[id^="sidebar-panel-content-"], .sidebar-item-content, .page'
-    ) ??
-      blocksInner?.parentElement ??
-      null) as HTMLElement | null
+    const contentRegion = this.findSidebarContentRegion(itemEl)
     if (!contentRegion) return
 
     const insertParent = blocksInner?.parentElement ?? contentRegion
@@ -1196,6 +1310,24 @@ export class PageViewsManager {
       e.stopImmediatePropagation()
     }
 
+    // Whether the user's last click was in another editable context (e.g. a Task/Project header
+    // in the Right Sidebar). Keys aimed at <body> then belong to that context, not the Hub: a
+    // sidebar header re-renders after an edit, so focus falls back to <body> and its Cmd+Z /
+    // Cmd+Shift+Z must still reach Logseq's undo/redo. Clicks in plugin popovers and modals
+    // (rendered on <body>) keep the context of whatever opened them.
+    let lastPointerInExternalContext = false
+    const onDocPointerDown = (e: Event) => {
+      const el = asHostElement(e.target)
+      if (!el) return
+      if (rootEl.contains(el)) {
+        lastPointerInExternalContext = false
+      } else if (el.closest(EXTERNAL_EDITABLE_CONTEXT_SELECTOR)) {
+        lastPointerInExternalContext = true
+      } else if (!isInsidePluginUi(el)) {
+        lastPointerInExternalContext = false
+      }
+    }
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (!isActive()) return
       if (isInsidePluginUi(e.target)) return
@@ -1213,6 +1345,7 @@ export class PageViewsManager {
         const targetInRoot = Boolean(el && rootEl.contains(el))
         const targetIsBodyOrRoot = !el || el === doc.body || el === doc.documentElement
         if (!targetInRoot && !targetIsBodyOrRoot) return
+        if (targetIsBodyOrRoot && lastPointerInExternalContext) return
       } else if (!el || !rootEl.contains(el)) {
         return
       }
@@ -1244,8 +1377,10 @@ export class PageViewsManager {
       rootEl.addEventListener(evt, onEditEvent, true)
     }
     keyTarget.addEventListener('keydown', onKeyDown as EventListener, true)
+    if (opts.listenKeydownOnDoc) doc.addEventListener('mousedown', onDocPointerDown, true)
 
     return () => {
+      if (opts.listenKeydownOnDoc) doc.removeEventListener('mousedown', onDocPointerDown, true)
       for (const evt of mouseEvents) {
         rootEl.removeEventListener(evt, onMouseEvent, true)
       }
@@ -1304,19 +1439,27 @@ export class PageViewsManager {
     }
   }
 
+  /**
+   * Releases everything a Hub / Task / Project mount registered outside its DOM (autocomplete
+   * controllers, selection controllers and their document listeners) before it is removed.
+   */
+  private clearMountResources(mountEl: HTMLElement): void {
+    clearTasksHubResources(mountEl)
+    clearGroupedListResources(mountEl)
+    clearProjectSelectionResources(mountEl)
+    clearTaskHeaderControllers(mountEl)
+    clearProjectHeaderControllers(mountEl)
+    mountEl
+      .querySelectorAll('[data-latm-grouped-list="true"], .latm-hub-body, .latm-subtasks-card > div')
+      .forEach((el) => clearGroupedListResources(el as HTMLElement))
+  }
+
   private unmountMain(): void {
     closeActiveHubPopover()
     closeActiveProjectSortPopover()
     this.detachHubReadOnlyGuards()
     if (this.mountedMain?.mountEl) {
-      clearTasksHubResources(this.mountedMain.mountEl)
-      clearGroupedListResources(this.mountedMain.mountEl)
-      clearProjectSelectionResources(this.mountedMain.mountEl)
-      clearTaskHeaderControllers(this.mountedMain.mountEl)
-      clearProjectHeaderControllers(this.mountedMain.mountEl)
-      this.mountedMain.mountEl
-        .querySelectorAll('[data-latm-grouped-list="true"], .latm-hub-body, .latm-subtasks-card > div')
-        .forEach((el) => clearGroupedListResources(el as HTMLElement))
+      this.clearMountResources(this.mountedMain.mountEl)
     }
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
@@ -1351,12 +1494,7 @@ export class PageViewsManager {
   private getTaskUiState(lowerName: string): TaskViewState {
     let state = this.taskSubtaskState.get(lowerName)
     if (!state) {
-      state = {
-        subtasksCollapsed: false,
-        expandedSubtasks: new Set(),
-        selectedTasks: new Set(),
-        selectionAnchor: { current: null },
-      }
+      state = createTaskViewState()
       this.taskSubtaskState.set(lowerName, state)
     }
     return state
@@ -1365,17 +1503,7 @@ export class PageViewsManager {
   private getProjectUiState(lowerName: string): ProjectViewState {
     let state = this.projectViewState.get(lowerName)
     if (!state) {
-      state = {
-        search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: this.ctx.store.settings.showCompletedByDefault,
-        collapsedGroups: new Set(),
-        expandedSubtasks: new Set(),
-        selectedTasks: new Set(),
-        selectionAnchor: { current: null },
-      }
+      state = createProjectViewState(this.ctx.store.settings.showCompletedByDefault)
       this.projectViewState.set(lowerName, state)
     }
     return state

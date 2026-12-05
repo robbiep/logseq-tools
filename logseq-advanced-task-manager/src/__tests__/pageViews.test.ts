@@ -1577,3 +1577,294 @@ describe('PageViewsManager (B2.4: first task on an empty Project page)', () => {
     expectRenderedInProgress(task.ticketId)
   })
 })
+
+describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', () => {
+  let currentPage: { originalName?: string; name?: string } | null
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let store: TaskManagerStore
+  let task: TaskRecord
+  let project: ProjectRecord
+
+  /** A Logseq OG Right Sidebar page item: header link + collapsible region with the page. */
+  function buildSidebarPageItem(pageName: string, panelId = 'sidebar-panel-content-0'): HTMLElement {
+    const item = document.createElement('div')
+    item.className = 'flex sidebar-item content color-level rounded-md shadow-lg item-type-page'
+    item.innerHTML = `
+      <div class="flex flex-col w-full relative">
+        <div class="flex flex-row justify-between pr-2 sidebar-item-header">
+          <a class="page-ref" data-ref="${pageName}">${pageName}</a>
+          <button type="button" class="sidebar-close-btn">×</button>
+        </div>
+        <div role="region" id="${panelId}" class="initial">
+          <div class="page relative">
+            <div class="relative">
+              <div class="ls-page-title"><span class="title">${pageName}</span></div>
+              <div class="page-blocks-inner">
+                <div class="ls-block pre-block"><div class="block-properties page-properties">status:: Todo</div></div>
+                <div class="ls-block"><div class="block-content">Note</div></div>
+              </div>
+            </div>
+            <div class="references page-linked mt-6">
+              <div class="foldable-title"><h2>Linked References</h2></div>
+            </div>
+          </div>
+        </div>
+      </div>`
+    return item
+  }
+
+  const sidebarList = () => document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+
+  beforeEach(() => {
+    task = makeTask()
+    project = makeProject()
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: { getCurrentPage: vi.fn(async () => currentPage), exitEditingMode: vi.fn() },
+    }
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="page">
+          <div class="relative">
+            <div class="ls-page-title"><span class="title">Daily Notes</span></div>
+            <div class="page-blocks-inner"></div>
+          </div>
+          <div class="references page-linked"><div class="foldable-title"><h2>Linked References</h2></div></div>
+        </div>
+      </div>
+      <div id="right-sidebar">
+        <div class="sidebar-item-list">
+          <div class="sidebar-item item-type-page" data-test-item="regular">
+            <div class="sidebar-item-header"><a class="page-ref" data-ref="Notes/Regular">Notes/Regular</a></div>
+            <div role="region" id="sidebar-panel-content-9">
+              <div class="page relative"><div class="page-blocks-inner"></div></div>
+            </div>
+          </div>
+        </div>
+      </div>`
+    store = createMockStore({
+      tasks: [task],
+      projects: [project],
+      settings: { hideRawPropertiesOnEntityPages: true },
+      version: 1,
+      statusHistory: {
+        'T-42': [
+          { at: 'Nov 20th, 2026 09:00', from: null, to: 'Todo' },
+          { at: 'Nov 21st, 2026 10:00', from: 'Todo', to: 'In Progress' },
+        ],
+      },
+    })
+    ctx = createMockUiContext({ store })
+    manager = new PageViewsManager(ctx)
+    // Same wiring as main.ts.
+    store.subscribe(() => manager.refreshMounted())
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('mounts the compact Task header above the blocks and Status Change History above Linked References', async () => {
+    const item = buildSidebarPageItem(task.originalName)
+    sidebarList().prepend(item)
+
+    await manager.sync()
+
+    const region = item.querySelector('#sidebar-panel-content-0') as HTMLElement
+    const header = region.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    expect(header).not.toBeNull()
+    expect(header.classList.contains('latm-entity-compact')).toBe(true)
+    expect(header.nextElementSibling?.classList.contains('page-blocks-inner')).toBe(true)
+    expect(header.querySelector('.latm-entity-header')?.textContent).toContain('Call dad')
+
+    const history = region.querySelector('[data-latm-mount="status-history"]') as HTMLElement
+    expect(history).not.toBeNull()
+    expect(history.nextElementSibling?.classList.contains('references')).toBe(true)
+    expect(history.querySelector('.latm-status-history-count')?.textContent).toBe('2')
+
+    // Native title inside the region is hidden; the sidebar item header is left alone.
+    expect(region.classList.contains('latm-hidden-native-title')).toBe(true)
+    expect(item.querySelector('.sidebar-item-header')?.classList.contains('latm-hidden-native-title')).toBe(false)
+    expect(item.classList.contains('latm-hide-page-props')).toBe(true)
+
+    // The main view (a regular page) and regular sidebar items get no entity views.
+    expect(document.querySelectorAll('[data-latm-mount="task-header"]').length).toBe(1)
+    const regular = document.querySelector('[data-test-item="regular"]') as HTMLElement
+    expect(regular.querySelector('[data-latm-mount]')).toBeNull()
+  })
+
+  it('mounts the compact Project header in a sidebar Project item', async () => {
+    const item = buildSidebarPageItem(project.originalName)
+    sidebarList().prepend(item)
+
+    manager.syncRightSidebarPages()
+
+    const header = item.querySelector('[data-latm-mount="project-header"]') as HTMLElement
+    expect(header).not.toBeNull()
+    expect(header.classList.contains('latm-entity-compact')).toBe(true)
+    expect(header.textContent).toContain('Q4 Launch')
+    expect(item.querySelector('[data-latm-mount="status-history"]')).not.toBeNull()
+  })
+
+  it('updates main and sidebar views of the same Task live, with zero DOM churn when unchanged', async () => {
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    const mainPage = document.querySelector('#main-content-container .page') as HTMLElement
+    mainPage.querySelector('.ls-page-title .title')!.textContent = task.originalName
+    const item = buildSidebarPageItem(task.originalName)
+    sidebarList().prepend(item)
+
+    await manager.sync()
+    const mainHeader = mainPage.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    const sideHeader = item.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    expect(mainHeader).not.toBeNull()
+    expect(sideHeader).not.toBeNull()
+    expect(mainHeader.classList.contains('latm-entity-compact')).toBe(false)
+
+    // Unchanged scans keep every rendered node.
+    const sideCard = sideHeader.firstElementChild
+    const sideHistory = item.querySelector('[data-latm-mount="status-history"]')!.firstElementChild
+    await manager.sync()
+    manager.syncRightSidebarPages()
+    expect(sideHeader.isConnected).toBe(true)
+    expect(sideHeader.firstElementChild).toBe(sideCard)
+    expect(item.querySelector('[data-latm-mount="status-history"]')!.firstElementChild).toBe(sideHistory)
+
+    // A store edit (e.g. made in the main view or the Hub) reaches the sidebar view, and back.
+    store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, title: 'Call mom' })
+    expect(sideHeader.textContent).toContain('Call mom')
+    expect(mainHeader.textContent).toContain('Call mom')
+  })
+
+  it('keeps sidebar UI state separate from the main view of the same Task', async () => {
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    const mainPage = document.querySelector('#main-content-container .page') as HTMLElement
+    const item = buildSidebarPageItem(task.originalName)
+    sidebarList().prepend(item)
+    await manager.sync()
+
+    ;(item.querySelector('.latm-status-history-header') as HTMLElement).click()
+    expect(item.querySelector('.latm-status-history-header')?.getAttribute('aria-expanded')).toBe('true')
+    expect(
+      mainPage.querySelector('.latm-status-history-header')?.getAttribute('aria-expanded')
+    ).toBe('false')
+  })
+
+  it('switches the view when a sidebar item shows another entity and unmounts it for regular pages', async () => {
+    const item = buildSidebarPageItem(task.originalName)
+    sidebarList().prepend(item)
+    manager.syncRightSidebarPages()
+    expect(item.querySelector('[data-latm-mount="task-header"]')).not.toBeNull()
+
+    const link = item.querySelector('.sidebar-item-header a.page-ref') as HTMLElement
+    link.setAttribute('data-ref', project.originalName)
+    manager.syncRightSidebarPages()
+    expect(item.querySelector('[data-latm-mount="task-header"]')).toBeNull()
+    expect(item.querySelector('[data-latm-mount="project-header"]')).not.toBeNull()
+    expect(item.querySelectorAll('[data-latm-mount="status-history"]').length).toBe(1)
+
+    link.setAttribute('data-ref', 'Notes/Regular')
+    manager.syncRightSidebarPages()
+    expect(item.querySelector('[data-latm-mount]')).toBeNull()
+    expect(item.querySelector('.latm-hidden-native-title')).toBeNull()
+  })
+
+  it('cleans up when the sidebar item is closed, on graph switch, and on destroy', async () => {
+    const item = buildSidebarPageItem(task.originalName)
+    sidebarList().prepend(item)
+    manager.syncRightSidebarPages()
+    const header = item.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    expect(header).not.toBeNull()
+
+    // Closing the item: Logseq removes it; the next sync drops the detached mount.
+    item.remove()
+    manager.syncRightSidebarPages()
+    const another = buildSidebarPageItem(task.originalName, 'sidebar-panel-content-1')
+    sidebarList().prepend(another)
+    manager.syncRightSidebarPages()
+    expect(document.querySelectorAll('[data-latm-mount="task-header"]').length).toBe(1)
+
+    manager.resetForGraphChange()
+    expect(another.querySelector('[data-latm-mount]')).toBeNull()
+
+    manager.syncRightSidebarPages()
+    expect(another.querySelector('[data-latm-mount="task-header"]')).not.toBeNull()
+    manager.destroy()
+    expect(document.querySelector('[data-latm-mount]')).toBeNull()
+    expect(document.querySelector('.latm-hidden-native-title')).toBeNull()
+  })
+})
+
+describe('PageViewsManager (main-view Hub guard vs. sidebar entity edits, B2.5)', () => {
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let task: TaskRecord
+
+  beforeEach(() => {
+    task = makeTask()
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: {
+        getCurrentPage: vi.fn(async () => ({ originalName: 'Tasks Hub', name: 'tasks hub' })),
+        exitEditingMode: vi.fn(),
+      },
+    }
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="page">
+          <div class="relative">
+            <div class="ls-page-title"><span class="title">Tasks Hub</span></div>
+            <div class="page-blocks-inner"></div>
+          </div>
+        </div>
+      </div>
+      <div id="right-sidebar">
+        <div class="sidebar-item item-type-page">
+          <div class="sidebar-item-header"><a class="page-ref" data-ref="${task.originalName}">${task.originalName}</a></div>
+          <div role="region" id="sidebar-panel-content-0">
+            <div class="page relative"><div class="relative"><div class="page-blocks-inner"></div></div></div>
+          </div>
+        </div>
+      </div>`
+    ctx = createMockUiContext({ store: createMockStore({ tasks: [task], version: 1 }) })
+    manager = new PageViewsManager(ctx)
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  const pressOnBody = (key: string) => {
+    const evt = new KeyboardEvent('keydown', { key, metaKey: true, bubbles: true, cancelable: true })
+    document.body.dispatchEvent(evt)
+    return evt
+  }
+  const mousedown = (el: Element) =>
+    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+
+  it('lets Cmd+Z / Cmd+Shift+Z through after an edit in a sidebar Task header, but still guards the Hub', async () => {
+    await manager.sync()
+    const hub = document.querySelector('#main-content-container [data-latm-mount="tasks-hub"]')
+    const sideHeader = document.querySelector('#right-sidebar [data-latm-mount="task-header"]')
+    expect(hub).not.toBeNull()
+    expect(sideHeader).not.toBeNull()
+
+    // Pick a value in a sidebar header popover (rendered on <body>); the header re-renders, so
+    // focus falls back to <body> before the user presses Cmd+Z.
+    mousedown(sideHeader!.querySelector('button')!)
+    const popover = document.createElement('div')
+    popover.className = 'latm-popover'
+    document.body.appendChild(popover)
+    mousedown(popover)
+    popover.remove()
+    expect(pressOnBody('z').defaultPrevented).toBe(false)
+    expect(pressOnBody('Z').defaultPrevented).toBe(false)
+
+    // After interacting with the Hub again, <body>-targeted native edit shortcuts stay blocked.
+    mousedown(hub!.querySelector('button')!)
+    expect(pressOnBody('z').defaultPrevented).toBe(true)
+  })
+})

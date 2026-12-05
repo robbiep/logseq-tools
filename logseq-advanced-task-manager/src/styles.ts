@@ -4207,7 +4207,9 @@ body.latm-dragging-active,
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
 }
 
-/* ---------- Compact Tasks Hub (Right Sidebar) ---------- */
+/* ---------- Compact Tasks Hub (Right Sidebar) ----------
+   Row rules written as :is(.latm-hub-compact, .latm-entity-compact) are shared with the
+   sidebar Task/Project detail view (subtask / project task lists). */
 #right-sidebar .sidebar-item.latm-hub-page [id^="sidebar-panel-content-"] {
   padding: 4px !important;
 }
@@ -4273,50 +4275,50 @@ body.latm-dragging-active,
   font-size: 11.5px;
 }
 
-.latm-hub-compact .latm-quick-add-row {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-quick-add-row {
   padding: 4px 10px;
 }
 
-.latm-hub-compact .latm-task-row {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-task-row {
   padding: 5px 10px;
   gap: 4px 8px;
   font-size: 13px;
   flex-wrap: wrap;
 }
 
-.latm-hub-compact .latm-task-row-left {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left {
   gap: 5px;
   min-width: 150px;
 }
 
-.latm-hub-compact .latm-task-row-title,
-.latm-hub-compact .latm-row-title-input {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-title,
+:is(.latm-hub-compact, .latm-entity-compact) .latm-row-title-input {
   font-size: 13px;
 }
 
-.latm-hub-compact .latm-task-row-ticket {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-ticket {
   font-size: 10.5px;
   padding: 0 4px;
   min-width: 28px;
 }
 
-.latm-hub-compact .latm-task-row-right {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-right {
   gap: 4px;
   margin-left: auto;
   flex-wrap: wrap;
 }
 
-.latm-hub-compact .latm-row-proj-pill {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-row-proj-pill {
   max-width: 110px;
   font-size: 10.5px;
 }
 
-.latm-hub-compact .latm-row-label-chip {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-row-label-chip {
   font-size: 10.5px;
   padding: 0 5px;
 }
 
-.latm-hub-compact .latm-row-date-btn {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-row-date-btn {
   font-size: 10.5px;
   padding: 1px 4px;
 }
@@ -4328,7 +4330,49 @@ body.latm-dragging-active,
   font-size: 13px;
 }
 
-.latm-hub-compact .latm-bulk-bar-host {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-bulk-bar-host {
   padding: 0 8px;
+}
+
+/* ---------- Compact Task/Project detail view (Right Sidebar, B2.5) ---------- */
+#right-sidebar .latm-entity-compact {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.latm-entity-compact .latm-entity-header {
+  margin: 0 0 10px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.latm-entity-compact .latm-identity-row {
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.latm-entity-compact .latm-entity-title,
+.latm-entity-compact .latm-entity-title-input {
+  font-size: 18px;
+}
+
+.latm-entity-compact .latm-title-row {
+  margin-bottom: 8px;
+}
+
+.latm-entity-compact .latm-meta-bar {
+  gap: 5px;
+}
+
+.latm-entity-compact .latm-meta-pill {
+  padding: 3px 7px;
+  font-size: 11.5px;
+  max-width: 100%;
+}
+
+.latm-entity-compact .latm-timestamps-row {
+  gap: 4px 10px;
 }
 `
