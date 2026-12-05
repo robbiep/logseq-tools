@@ -1,4 +1,8 @@
-import { sanitizeTitleForPageName } from '../model/naming'
+import {
+  hasUnclosedWikiLink,
+  sanitizeTitleForPageName,
+  UNCLOSED_WIKILINK_WARNING_MESSAGE,
+} from '../model/naming'
 import type { PageSearchResult } from '../model/pageIndex'
 import type { EntityType } from '../model/types'
 import { PageAutocompleteController } from './pageAutocomplete'
@@ -99,6 +103,13 @@ export function openRenamePopover(
     const { sanitized } = sanitizeTitleForPageName(input.value)
     if (!sanitized) {
       errorEl.textContent = 'Title cannot be empty.'
+      errorEl.hidden = false
+      input.focus()
+      return
+    }
+    if (hasUnclosedWikiLink(input.value)) {
+      // Don't let sanitization silently strip the `[[`; keep the popover open.
+      errorEl.textContent = UNCLOSED_WIKILINK_WARNING_MESSAGE
       errorEl.hidden = false
       input.focus()
       return

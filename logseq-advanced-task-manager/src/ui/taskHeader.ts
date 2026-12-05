@@ -4,7 +4,14 @@ import {
   isDateOverdue,
 } from '../model/dates'
 import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
-import { formatRenameNotification, sanitizeTitleForPageName, toWikiLink } from '../model/naming'
+import {
+  formatRenameNotification,
+  hasUnclosedWikiLink,
+  sanitizeTitleForPageName,
+  UNCLOSED_WIKILINK_CANCEL_MESSAGE,
+  UNCLOSED_WIKILINK_WARNING_MESSAGE,
+  toWikiLink,
+} from '../model/naming'
 import { sortTasks } from '../model/query'
 import type { TaskRecord } from '../model/types'
 import {
@@ -213,8 +220,21 @@ export function renderTaskHeader(
     if (titleAc) activeControllers.push(titleAc)
 
     let finished = false
-    const commit = async () => {
+    const commit = async (source: 'enter' | 'blur') => {
       if (finished) return
+      if (hasUnclosedWikiLink(input.value)) {
+        if (source === 'enter') {
+          // Explicit commit: keep the edit open so the user can close the link.
+          ctx.showToast(UNCLOSED_WIKILINK_WARNING_MESSAGE, 'warning')
+          return
+        }
+        // Blur: never strip the `[[` and rename silently; discard the edit instead.
+        finished = true
+        titleAc?.destroy()
+        ctx.showToast(UNCLOSED_WIKILINK_CANCEL_MESSAGE, 'warning')
+        renderTitleDisplay()
+        return
+      }
       finished = true
       titleAc?.destroy()
       const { sanitized } = sanitizeTitleForPageName(input.value)
@@ -244,7 +264,7 @@ export function renderTaskHeader(
       if (titleAc?.handleKeyDown(e)) return
       if (e.key === 'Enter') {
         e.preventDefault()
-        void commit()
+        void commit('enter')
       } else if (e.key === 'Escape') {
         e.preventDefault()
         finished = true
@@ -253,7 +273,7 @@ export function renderTaskHeader(
       }
     })
     input.addEventListener('blur', () => {
-      void commit()
+      void commit('blur')
     })
 
     titleRow.appendChild(input)
