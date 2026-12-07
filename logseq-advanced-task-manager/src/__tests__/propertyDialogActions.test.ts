@@ -1,3 +1,4 @@
+import type { CustomPropertyDef } from '../model/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeActiveDatePicker } from '../ui/datePicker'
 import { closeActivePicker, openPriorityPicker } from '../ui/pickers'
@@ -177,5 +178,105 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
       property: 'priority',
       value: 'High',
     })
+  })
+})
+
+describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => {
+  const DEFS: CustomPropertyDef[] = [
+    { key: 'phase', label: 'Phase', type: 'select', appliesTo: 'both', options: [{ value: 'Alpha' }, { value: 'Beta' }] },
+    { key: 'areas', label: 'Areas', type: 'multi-select', appliesTo: 'task', options: [{ value: 'UI' }, { value: 'API' }] },
+    { key: 'budget', label: 'Budget', type: 'number', appliesTo: 'task' },
+    { key: 'client', label: 'Client', type: 'page-link', appliesTo: 'task' },
+    { key: 'kickoff', label: 'Kickoff', type: 'date', appliesTo: 'task' },
+  ]
+
+  afterEach(() => {
+    closeActivePicker()
+    closeActiveDatePicker()
+    document.body.innerHTML = ''
+  })
+
+  function mount(customProperties: Record<string, string>) {
+    const task = createTaskRecord({ numericId: 1, title: 'Ship', customProperties })
+    const store = createMockStore({ tasks: [task], dateFormat: 'MMM do, yyyy' })
+    store.updateGraphState({ customProperties: DEFS }, { persist: false })
+    const openHubTempView = vi.fn()
+    const ctx = createMockUiContext({ store, openHubTempView })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+    const open = (key: string) =>
+      container.querySelector<HTMLElement>(`[data-latm-cprop-pill="${key}"]`)!.click()
+    return { ctx, openHubTempView, open }
+  }
+  const action = (kind: 'filter' | 'open', root: ParentNode = document) =>
+    root.querySelector<HTMLElement>(`[data-latm-prop-action="${kind}"]`)
+
+  it('select: current-value row filters by the value and opens its page', () => {
+    const { ctx, openHubTempView, open } = mount({ phase: 'Beta' })
+    open('phase')
+    const current = document.querySelector<HTMLElement>('[data-latm-prop-current]')!
+    expect(current.textContent).toBe('Beta')
+    expect(current.querySelector('.latm-popover-item-check')).toBeNull()
+    expect(
+      document.querySelector('[data-latm-cprop-option="Beta"] .latm-popover-item-check')
+    ).not.toBeNull()
+    action('filter', current)!.click()
+    expect(openHubTempView).toHaveBeenCalledWith({
+      pane: 'tasks',
+      property: 'custom',
+      key: 'phase',
+      propertyLabel: 'Phase',
+      value: 'Beta',
+    })
+    open('phase')
+    action('open')!.click()
+    expect(ctx.openPage).toHaveBeenLastCalledWith('Beta', false)
+  })
+
+  it('multi-select: buttons on selected options only', () => {
+    const { openHubTempView, open } = mount({ areas: 'UI' })
+    open('areas')
+    const rows = document.querySelectorAll<HTMLElement>('.latm-popover-item-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('UI')
+    action('filter', rows[0])!.click()
+    expect(openHubTempView).toHaveBeenCalledWith(
+      expect.objectContaining({ property: 'custom', key: 'areas', value: 'UI' })
+    )
+  })
+
+  it('number: filter in the title row, no page arrow', () => {
+    const { openHubTempView, open } = mount({ budget: '42' })
+    open('budget')
+    expect(document.querySelector('[data-latm-prop-current]')).toBeNull()
+    expect(action('open')).toBeNull()
+    action('filter')!.click()
+    expect(openHubTempView).toHaveBeenCalledWith(
+      expect.objectContaining({ property: 'custom', key: 'budget', value: '42' })
+    )
+  })
+
+  it('Node: current page row opens the page', () => {
+    const { ctx, open } = mount({ client: '[[Acme]]' })
+    open('client')
+    expect(document.querySelector('[data-latm-prop-current]')!.textContent).toBe('Acme')
+    action('open')!.click()
+    expect(ctx.openPage).toHaveBeenLastCalledWith('Acme', false)
+  })
+
+  it('date: the date picker arrow opens the journal page, no filter', () => {
+    const { ctx, open } = mount({ kickoff: '[[Dec 4th, 2025]]' })
+    open('kickoff')
+    expect(action('filter')).toBeNull()
+    action('open', document.querySelector('.latm-dp-preview-row')!)!.click()
+    expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
+  })
+
+  it('empty values show the plain title header', () => {
+    const { open } = mount({})
+    open('phase')
+    expect(document.querySelector('.latm-prop-actions')).toBeNull()
+    expect(document.querySelector('.latm-popover-header')!.textContent).toBe('Phase')
   })
 })

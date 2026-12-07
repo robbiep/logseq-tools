@@ -56,6 +56,7 @@ describe('InlinePillsManager (jsdom)', () => {
           rawBlock1Content: null,
           hasPropertiesBlock: false,
           statusHistory: [],
+          customProperties: {},
         },
       ],
     ])
@@ -78,6 +79,7 @@ describe('InlinePillsManager (jsdom)', () => {
           rawBlock1Content: null,
           hasPropertiesBlock: false,
           statusHistory: [],
+          customProperties: {},
         },
       ],
     ])

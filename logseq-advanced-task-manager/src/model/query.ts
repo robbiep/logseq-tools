@@ -6,6 +6,14 @@ import {
   parseTimestamp,
   startOfLocalDay,
 } from './dates'
+import {
+  compareCustomPropertySortKeys,
+  createCustomPropertyFilterPredicate,
+  customPropertySortKey,
+  findCustomPropertyDef,
+  isCustomPropertySortBy,
+  parseCustomPropertySortBy,
+} from './customProperties'
 import { compareOrderKeys, generateNKeysBetween } from './fractionalIndex'
 import { type FilteredTaskTree, withAnchorGroupingFields } from './hierarchy'
 import {
@@ -26,7 +34,7 @@ import {
   type TaskRecord,
   type TaskSortBy,
 } from './types'
-import { parseEntityPageName } from './naming'
+import { NATURAL_COLLATOR, parseEntityPageName } from './naming'
 import {
   normalizeProjectSortBy,
   normalizeSortDirection,
@@ -166,6 +174,13 @@ function createTaskFilterPredicate(
   const labelSet = new Set(filters.labels.map((l) => l.toLowerCase()))
   const projectSet = buildProjectFilterSet(filters.projects)
   const dueSet = new Set(filters.dueStates)
+  const matchesCustom = createCustomPropertyFilterPredicate(
+    filters.customFilters,
+    settings.customProperties,
+    'task',
+    today,
+    dateFormat
+  )
 
   return (task) => {
     const statusDef = resolveStatusDefinition('task', task.status, settings)
@@ -193,6 +208,9 @@ function createTaskFilterPredicate(
       if (!projectSet.has(projKey)) return false
     }
     if (dueSet.size > 0 && !matchesDueFilterStates(task.due, closed, dueSet, today, dateFormat)) {
+      return false
+    }
+    if (matchesCustom && !matchesCustom(task)) {
       return false
     }
     if (filters.search && !matchesTaskSearch(task, filters.search, projectsByLower)) {
@@ -365,15 +383,30 @@ function compareByPriority(
   return a.numericId - b.numericId
 }
 
-/** Equivalent to `a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })`. */
-const TITLE_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+/**
+ * Sort by a custom property (`prop:<key>`, F1.2): values by type (`customPropertySortKey`),
+ * empty values last in both directions, ties by `numericId`.
+ */
+function sortByCustomPropertyKey<T extends { numericId: number; customProperties: Record<string, string> }>(
+  items: readonly T[],
+  def: Parameters<typeof customPropertySortKey>[0],
+  dir: number,
+  today: Date,
+  dateFormat: string | undefined
+): T[] {
+  return sortByPrecomputedKey(
+    items,
+    (item) => customPropertySortKey(def, item.customProperties[def.key], today, dateFormat),
+    (a, ak, b, bk) => compareCustomPropertySortKeys(ak, bk, dir) || a.numericId - b.numericId
+  )
+}
 
 function compareByTitle(
   a: { title: string; numericId: number },
   b: { title: string; numericId: number },
   dir: number
 ): number {
-  const cmp = dir * TITLE_COLLATOR.compare(a.title, b.title)
+  const cmp = dir * NATURAL_COLLATOR.compare(a.title, b.title)
   if (cmp !== 0) return cmp
   return a.numericId - b.numericId
 }
@@ -390,6 +423,15 @@ export function sortTasks(
   const dir = sortDir === 'desc' ? -1 : 1
   const today = opts.today ?? new Date()
   const { dateFormat } = opts
+
+  if (isCustomPropertySortBy(sortBy)) {
+    const propKey = parseCustomPropertySortBy(sortBy) ?? ''
+    // A key without a (task) definition, e.g. deleted in Settings, falls back to manual order.
+    const def = findCustomPropertyDef(settings.customProperties, propKey, 'task')
+    return def
+      ? sortByCustomPropertyKey(tasks, def, dir, today, dateFormat)
+      : sortTasks(tasks, settings, { ...opts, sortBy: 'custom', sortDir: 'asc' })
+  }
 
   switch (sortBy) {
     case 'custom': {
@@ -980,6 +1022,15 @@ export function sortProjects(
   const today = opts.today ?? new Date()
   const { dateFormat } = opts
 
+  if (isCustomPropertySortBy(sortBy)) {
+    const propKey = parseCustomPropertySortBy(sortBy) ?? ''
+    // A key without a (project) definition falls back to the default order.
+    const def = findCustomPropertyDef(settings.customProperties, propKey, 'project')
+    return def
+      ? sortByCustomPropertyKey(projects, def, dir, today, dateFormat)
+      : sortProjects(projects, settings, { ...opts, sortBy: 'default', sortDir: 'asc' })
+  }
+
   switch (sortBy) {
     case 'default':
       return [...projects].sort((a, b) => a.numericId - b.numericId)
@@ -1030,6 +1081,13 @@ function createProjectTabFilterPredicate(
   const labelSet = new Set(filters.labels.map((l) => l.toLowerCase()))
   const dueSet = new Set(filters.targetDueStates)
   const q = filters.search.trim()
+  const matchesCustom = createCustomPropertyFilterPredicate(
+    filters.customFilters,
+    settings.customProperties,
+    'project',
+    today,
+    dateFormat
+  )
 
   return (project) => {
     if (!matchesStatusGroupTab('project', project.status, tabId, settings)) {
@@ -1053,6 +1111,9 @@ function createProjectTabFilterPredicate(
       if (!hasLabel) return false
     }
     if (dueSet.size > 0 && !matchesDueFilterStates(project.targetDate, closed, dueSet, today, dateFormat)) {
+      return false
+    }
+    if (matchesCustom && !matchesCustom(project)) {
       return false
     }
     if (q && !matchesProjectSearch(project, q)) {

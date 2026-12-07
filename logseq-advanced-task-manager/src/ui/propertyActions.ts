@@ -1,5 +1,6 @@
 import type { UiContext } from './context'
 import { createUiIcon } from './icons'
+import type { CustomPropertyDef } from '../model/types'
 import type { HubTempViewRequest } from './tasksHub'
 
 /**
@@ -120,8 +121,10 @@ export function createHeaderPropertyActions(
   pane: 'tasks' | 'projects'
 ) {
   const entities = pane === 'tasks' ? 'tasks' : 'projects'
-  const filter = (req: Omit<HubTempViewRequest, 'pane'>) =>
-    ctx.openHubTempView ? () => ctx.openHubTempView!({ pane, ...req }) : undefined
+  const filter = (req: DistributiveOmit<HubTempViewRequest, 'pane'>) =>
+    ctx.openHubTempView
+      ? () => ctx.openHubTempView!({ pane, ...req } as HubTempViewRequest)
+      : undefined
   const open = (pageName: string) => (shiftKey: boolean) => ctx.openPage(pageName, shiftKey)
   const openTitle = (name: string) => `Open ${name} page (Shift+Click for right sidebar)`
   const valueActions = (
@@ -158,5 +161,48 @@ export function createHeaderPropertyActions(
         openTitle: 'Open project page (Shift+Click for right sidebar)',
       }
     },
+    /**
+     * One value of a custom property (F1.2): the filter (a `customFilters` value token) for
+     * text, number, select, multi-select and Node values; the arrow for values that are pages
+     * (select / multi-select options, Node pages). Dates use the date picker's own arrow
+     * (`onOpenDatePage`) and checkboxes have no dialog, so both get null.
+     */
+    custom: (def: CustomPropertyDef, value: string | null): PropertyDialogActions | null => {
+      if (!value || def.type === 'date' || def.type === 'checkbox') return null
+      const isPage =
+        def.type === 'select' || def.type === 'multi-select' || def.type === 'page-link'
+      return {
+        onFilter: filter({ property: 'custom', key: def.key, propertyLabel: def.label, value }),
+        filterTitle: `Show all ${entities} with ${def.label} ${value}`,
+        onOpen: isPage ? open(value) : undefined,
+        openTitle: isPage ? openTitle(value) : undefined,
+      }
+    },
   }
+}
+
+/** `Omit` applied to each member of a union (keeps `HubTempViewRequest`'s discrimination). */
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+
+/**
+ * Appends a multi-select dialog row to `list`: `btn` alone, or (when `actions` has any) `btn`
+ * and its filter/open buttons in one row. Used for selected values only (labels, custom
+ * multi-select options).
+ */
+export function appendRowWithActions(
+  doc: Document,
+  list: HTMLElement,
+  btn: HTMLElement,
+  actions: PropertyDialogActions | null | undefined,
+  close: () => void
+): void {
+  const rowActions = createPropertyActionButtons(doc, actions, close)
+  if (!rowActions) {
+    list.appendChild(btn)
+    return
+  }
+  const row = doc.createElement('div')
+  row.className = 'latm-popover-item-row'
+  row.append(btn, rowActions)
+  list.appendChild(row)
 }

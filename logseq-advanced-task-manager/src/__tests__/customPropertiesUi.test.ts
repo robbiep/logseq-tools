@@ -1,0 +1,525 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
+import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
+import { DEFAULT_SETTINGS } from '../model/workflows'
+import type { UiContext } from '../ui/context'
+import { closeActivePicker } from '../ui/pickers'
+import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
+import { closeActivePageAutocomplete } from '../ui/pageAutocomplete'
+import { renderProjectHeader } from '../ui/projectHeader'
+import { renderTaskHeader } from '../ui/taskHeader'
+import { closeActiveHubPopover, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
+import {
+  createMockStore,
+  createMockUiContext,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
+
+const DEFS: CustomPropertyDef[] = [
+  {
+    key: 'phase',
+    label: 'Phase',
+    type: 'select',
+    appliesTo: 'both',
+    options: [{ value: 'Alpha' }, { value: 'Beta' }],
+  },
+  { key: 'budget', label: 'Budget', type: 'number', appliesTo: 'task' },
+  { key: 'billable', label: 'Billable', type: 'checkbox', appliesTo: 'task' },
+  { key: 'sponsor', label: 'Sponsor', type: 'text', appliesTo: 'project' },
+  { key: 'client', label: 'Client', type: 'page-link', appliesTo: 'project' },
+]
+
+function makeTask(id: number, title: string, customProperties: Record<string, string>): TaskRecord {
+  return createTaskRecord({
+    numericId: id,
+    title,
+    status: 'Todo',
+    customProperties,
+  })
+}
+
+function makeState(): TasksHubState {
+  return {
+    activePane: 'tasks',
+    preset: 'all',
+    activeViewId: null,
+    activeProjectViewId: null,
+    searchExpanded: false,
+    viewsScrollLeft: 0,
+    projectPreset: 'active',
+    projectViewMode: 'table',
+    projectFilter: createDefaultProjectFilterState(),
+    showCompletedProjects: false,
+    showSubtasks: true,
+    filter: createDefaultFilterState(DEFAULT_SETTINGS),
+    legacySearch: '',
+    legacyMarkerFilter: null,
+    legacyItems: null,
+    legacyLoading: false,
+    collapsedGroups: new Set(),
+    expandedSubtasks: new Set(),
+    legacyCount: 0,
+  }
+}
+
+describe('custom properties UI', () => {
+  let container: HTMLElement
+  let ctx: UiContext
+  let tasks: TaskRecord[]
+  let project: ProjectRecord
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    tasks = [
+      makeTask(1, 'Alpha task', { phase: 'Alpha', budget: '10' }),
+      makeTask(2, 'Beta task', { phase: 'Beta', budget: '200', billable: 'true' }),
+      makeTask(3, 'Unset task', {}),
+    ]
+    project = createProjectRecord({
+      numericId: 1,
+      title: 'Launch',
+      status: 'Active',
+      customProperties: { sponsor: 'Ada' },
+    })
+    const store = createMockStore({
+      tasks,
+      projects: [project],
+      settings: { customProperties: DEFS },
+    })
+    ctx = createMockUiContext({ store })
+  })
+
+  afterEach(() => {
+    closeActiveHubPopover()
+    closeActivePicker()
+    closeActivePageAutocomplete()
+    closeActiveSettingsDrawer()
+    document.body.innerHTML = ''
+  })
+
+  const rowTitles = () =>
+    Array.from(container.querySelectorAll('.latm-task-row-title')).map((el) => el.textContent)
+
+  describe('Hub filter and sort', () => {
+    it('filters tasks by a custom property and shows a removable chip', () => {
+      const state = makeState()
+      renderTasksHub(container, ctx, state)
+      ;(container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="hub-popover"]')!
+      // Only task-applicable definitions get a section.
+      const sections = Array.from(pop.querySelectorAll('[data-latm-cprop-filter]')).map((el) =>
+        el.getAttribute('data-latm-cprop-filter')
+      )
+      expect(sections).toEqual(['phase', 'budget', 'billable'])
+
+      ;(
+        pop.querySelector(
+          '[data-latm-cprop-filter="phase"] [data-latm-cprop-filter-token="Beta"]'
+        ) as HTMLButtonElement
+      ).click()
+      expect(state.filter.customFilters).toEqual({ phase: ['Beta'] })
+      closeActiveHubPopover()
+
+      renderTasksHub(container, ctx, state)
+      expect(rowTitles()).toEqual(['Beta task'])
+      const chip = Array.from(container.querySelectorAll('.latm-filter-chip')).find((el) =>
+        el.textContent?.includes('Phase')
+      ) as HTMLElement
+      expect(chip).toBeTruthy()
+      ;(chip.querySelector('.latm-filter-chip-remove') as HTMLButtonElement).click()
+      expect(state.filter.customFilters).toBeUndefined()
+    })
+
+    it('offers custom property sorts in the Display popover', () => {
+      const state = makeState()
+      renderTasksHub(container, ctx, state)
+      ;(container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="hub-popover"]')!
+      expect(pop.querySelector('[data-latm-sort-opt="prop:sponsor"]')).toBeNull()
+      ;(pop.querySelector('[data-latm-sort-opt="prop:budget"]') as HTMLButtonElement).click()
+      expect(state.filter.sortBy).toBe('prop:budget')
+      closeActiveHubPopover()
+
+      state.filter.groupBy = 'none'
+      renderTasksHub(container, ctx, state)
+      // Empty values sort last regardless of direction.
+      expect(rowTitles().slice(-1)).toEqual(['Unset task'])
+      expect(rowTitles().indexOf('Alpha task')).toBeLessThan(rowTitles().indexOf('Beta task'))
+    })
+
+    it('filters projects by a project-applicable property', () => {
+      const state = makeState()
+      state.activePane = 'projects'
+      renderTasksHub(container, ctx, state)
+      ;(container.querySelector('[data-latm-open-filter="true"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="hub-popover"]')!
+      const sections = Array.from(pop.querySelectorAll('[data-latm-cprop-filter]')).map((el) =>
+        el.getAttribute('data-latm-cprop-filter')
+      )
+      expect(sections).toEqual(['phase', 'sponsor', 'client'])
+      ;(
+        pop.querySelector(
+          '[data-latm-cprop-filter="sponsor"] [data-latm-cprop-filter-token="__empty__"]'
+        ) as HTMLButtonElement
+      ).click()
+      expect(state.projectFilter.customFilters).toEqual({ sponsor: ['__empty__'] })
+    })
+  })
+
+  describe('entity header editors', () => {
+    it('renders pills for task-applicable definitions and writes through updateCustomProperty', () => {
+      const task = tasks[0]
+      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+      const pills = Array.from(container.querySelectorAll('[data-latm-cprop-pill]')).map((el) =>
+        el.getAttribute('data-latm-cprop-pill')
+      )
+      expect(pills).toEqual(['phase', 'budget', 'billable'])
+      expect(container.querySelector('[data-latm-cprop-pill="phase"]')!.textContent).toContain(
+        'Phase: Alpha'
+      )
+
+      // Checkbox: the name and an (unchecked) box, no "Yes"/"No"; toggles immediately.
+      const billable = container.querySelector('[data-latm-cprop-pill="billable"]') as HTMLButtonElement
+      expect(billable.textContent).toBe('Billable:')
+      expect(billable.lastElementChild!.classList.contains('latm-cprop-checkbox')).toBe(true)
+      expect(billable.getAttribute('aria-checked')).toBe('false')
+      expect(billable.querySelector('.latm-cprop-checkbox-checked')).toBeNull()
+      billable.click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(task, 'billable', true)
+
+      // Select opens an options popover.
+      ;(container.querySelector('[data-latm-cprop-pill="phase"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      ;(pop.querySelector('[data-latm-cprop-option="Beta"]') as HTMLButtonElement).click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(task, 'phase', 'Beta')
+    })
+
+    it('shows a checked box for a checked checkbox property', () => {
+      renderTaskHeader(container, ctx, tasks[1], { subtasksCollapsed: false, expandedSubtasks: new Set() })
+      const billable = container.querySelector('[data-latm-cprop-pill="billable"]') as HTMLButtonElement
+      expect(billable.textContent).toBe('Billable:')
+      expect(billable.lastElementChild!.classList.contains('latm-cprop-checkbox')).toBe(true)
+      expect(billable.getAttribute('aria-checked')).toBe('true')
+      expect(billable.querySelector('.latm-cprop-checkbox-checked svg')).toBeTruthy()
+    })
+
+    it('validates number input before saving', () => {
+      const task = tasks[0]
+      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+      ;(container.querySelector('[data-latm-cprop-pill="budget"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      const input = pop.querySelector('[data-latm-cprop-input="budget"]') as HTMLInputElement
+      expect(input.value).toBe('10')
+      const saveBtn = Array.from(pop.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Save'
+      ) as HTMLButtonElement
+      input.value = 'lots'
+      saveBtn.click()
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+      expect(pop.querySelector('.latm-rename-error')!.textContent).toBe('Enter a number.')
+      input.value = '42'
+      saveBtn.click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(task, 'budget', '42')
+    })
+  })
+
+  describe('Node (page-link) editor', () => {
+    it('suggests pages from bare text and saves the chosen page without typing [[', async () => {
+      const searchPages = vi.fn(async (q: string, _opts?: unknown) => [
+        { name: 'Acme Corp' },
+        { name: q, isNew: true },
+      ])
+      ctx = createMockUiContext({ store: ctx.store, searchPages })
+      renderProjectHeader(container, ctx, project, {
+        search: '',
+        groupBy: 'status',
+        sortBy: 'custom',
+        sortDir: 'asc',
+        showCompleted: false,
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+      })
+      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
+      expect(input.value).toBe('')
+      input.value = 'Acm'
+      input.setSelectionRange(3, 3)
+      input.dispatchEvent(new Event('input'))
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-latm-mount="page-autocomplete"]')).toBeTruthy()
+      })
+      expect(searchPages).toHaveBeenCalledWith('Acm', { nodeFilter: undefined })
+      const dd = document.querySelector('[data-latm-mount="page-autocomplete"]')!
+      expect(dd.textContent).toContain('Create page: Acm')
+      // No Save/Clear row: picking a page with Enter saves it at once and closes the popover.
+      expect(pop.querySelector('.latm-popover-actions')).toBeNull()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledTimes(1)
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', 'Acme Corp')
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
+    })
+  })
+
+  describe('Node recent suggestions', () => {
+    it('suggests the 5 most recently updated pages before typing, without preselecting one', async () => {
+      const searchPages = vi.fn(async (q: string, _opts?: unknown) =>
+        q ? [{ name: q, isNew: true }] : [{ name: 'Recent A' }, { name: 'Recent B' }]
+      )
+      ctx = createMockUiContext({ store: ctx.store, searchPages })
+      renderProjectHeader(container, ctx, { ...project, customProperties: {} }, {
+        search: '',
+        groupBy: 'status',
+        sortBy: 'custom',
+        sortDir: 'asc',
+        showCompleted: false,
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+      })
+      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-latm-mount="page-autocomplete"]')).toBeTruthy()
+      })
+      expect(searchPages).toHaveBeenCalledWith('', { nodeFilter: undefined, limit: 5 })
+      const dd = document.querySelector('[data-latm-mount="page-autocomplete"]')!
+      // One dialog: the results are embedded below the search field, not a floating layer.
+      const nodePop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      expect(nodePop.contains(dd)).toBe(true)
+      expect(dd.classList.contains('latm-page-ac-inline')).toBe(true)
+      expect(nodePop.querySelector('.latm-popover-search-wrap [data-latm-cprop-input="client"]')).toBeTruthy()
+      expect(dd.querySelector('.latm-page-ac-header')!.textContent).toBe('Recently updated')
+      expect(Array.from(dd.querySelectorAll('.latm-page-ac-item')).map((el) => el.textContent)).toEqual([
+        'Recent A',
+        'Recent B',
+      ])
+      expect(dd.querySelector('.latm-page-ac-selected')).toBeNull()
+
+      // Arrow down picks the first one; Enter saves it.
+      const input = document.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(
+        expect.objectContaining({ numericId: 1 }),
+        'client',
+        'Recent A'
+      )
+    })
+  })
+
+  describe('filtered Node editor', () => {
+    it('checks the page against the filter before saving and shows the mismatch', async () => {
+      const filtered = DEFS.map((d) =>
+        d.key === 'client' ? { ...d, nodeFilter: { kind: 'tag' as const, operator: 'is' as const, values: ['Person'] } } : d
+      )
+      ctx.store.updateGraphState({ customProperties: filtered }, { persist: false })
+      const prepare = ctx.mutations.prepareNodePage as unknown as ReturnType<typeof vi.fn>
+      prepare.mockResolvedValueOnce('Node [[SomePage]] does not match tag #Person')
+      renderProjectHeader(container, ctx, project, {
+        search: '',
+        groupBy: 'status',
+        sortBy: 'custom',
+        sortDir: 'asc',
+        showCompleted: false,
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+      })
+      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
+      input.value = 'SomePage'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await vi.waitFor(() => {
+        expect(pop.querySelector('.latm-rename-error')!.textContent).toBe('Node [[SomePage]] does not match tag #Person')
+      })
+      expect(prepare).toHaveBeenCalledWith('SomePage', { kind: 'tag', operator: 'is', values: ['Person'] })
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeTruthy()
+
+      input.value = 'Person 1'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await vi.waitFor(() => {
+        expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', 'Person 1')
+      })
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
+    })
+  })
+
+  describe('multiple-page Node editor', () => {
+    it('adds pages as chips, writes each change and stays open', async () => {
+      const defs = DEFS.map((d) => (d.key === 'client' ? { ...d, multiple: true as const } : d))
+      ctx.store.updateGraphState({ customProperties: defs }, { persist: false })
+      const multiProject = { ...project, customProperties: { ...project.customProperties, client: '[[Acme]]' } }
+      renderProjectHeader(container, ctx, multiProject, {
+        search: '',
+        groupBy: 'status',
+        sortBy: 'custom',
+        sortDir: 'asc',
+        showCompleted: false,
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+      })
+      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      const chips = () => Array.from(pop.querySelectorAll('[data-latm-cprop-page]')).map((el) => el.getAttribute('data-latm-cprop-page'))
+      expect(chips()).toEqual(['Acme'])
+      const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
+      expect(input.value).toBe('')
+      input.value = 'Globex'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(multiProject, 'client', ['Acme', 'Globex'])
+      expect(chips()).toEqual(['Acme', 'Globex'])
+      expect(input.value).toBe('')
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeTruthy()
+
+      ;(pop.querySelector('[data-latm-cprop-page="Acme"] .latm-cprop-option-remove') as HTMLButtonElement).click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(multiProject, 'client', ['Globex'])
+      expect(chips()).toEqual(['Globex'])
+    })
+  })
+
+  describe('Settings tab', () => {
+    const openTab = () => {
+      openSettingsDrawer(ctx)
+      const drawer = document.querySelector('[data-latm-mount="settings-drawer"]')!
+      ;(drawer.querySelector('[data-latm-settings-tab="properties"]') as HTMLButtonElement).click()
+      return document.querySelector('[data-latm-mount="settings-drawer"]')!
+    }
+
+    it('adds a property with a derived key and saves it into graph state', () => {
+      const drawer = openTab()
+      expect(drawer.querySelectorAll('.latm-cprop-card').length).toBe(DEFS.length)
+      ;(drawer.querySelector('[data-latm-add-custom-property]') as HTMLButtonElement).click()
+      const cards = drawer.querySelectorAll('.latm-cprop-card')
+      const card = cards[cards.length - 1]
+      const label = card.querySelector('[data-latm-cprop-label]') as HTMLInputElement
+      label.value = 'Cost Center'
+      label.dispatchEvent(new Event('input'))
+      const key = card.querySelector('[data-latm-cprop-key]') as HTMLElement
+      // Read-only: shown, not editable.
+      expect(key.tagName).toBe('CODE')
+      expect(key.textContent).toBe('cost-center::')
+      ;(drawer.querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement).click()
+      const saved = ctx.store.settings.customProperties.map((d) => d.key)
+      expect(saved).toEqual(['phase', 'budget', 'billable', 'sponsor', 'client', 'cost-center'])
+      expect(ctx.store.getGraphState().customProperties.at(-1)).toMatchObject({
+        key: 'cost-center',
+        label: 'Cost Center',
+        type: 'text',
+      })
+    })
+
+    it('renaming a property shows the key change and renames it on Task/Project pages on save', async () => {
+      const drawer = openTab()
+      const card = drawer.querySelector('[data-latm-cprop-index="3"]')!
+      const label = card.querySelector('[data-latm-cprop-label]') as HTMLInputElement
+      expect(card.querySelector('[data-latm-cprop-key]')!.textContent).toBe('sponsor::')
+      label.value = 'Backer'
+      label.dispatchEvent(new Event('input'))
+      expect(card.querySelector('[data-latm-cprop-key]')!.textContent).toBe('sponsor:: → backer::')
+      ;(drawer.querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement).click()
+      expect(ctx.store.settings.customProperties[3]).toMatchObject({ key: 'backer', label: 'Backer' })
+      await vi.waitFor(() => {
+        expect(ctx.mutations.renameCustomPropertyKeys).toHaveBeenCalledWith([
+          { from: 'sponsor', to: 'backer', appliesTo: 'project' },
+        ])
+      })
+    })
+
+    it('configures a Node page filter by tag or by page property', async () => {
+      ctx = createMockUiContext({
+        store: ctx.store,
+        listPagePropertyKeys: async () => ['company-type', 'tags'],
+      })
+      const drawer = openTab()
+      const saveBtn = drawer.querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement
+      const cardSel = '[data-latm-cprop-index="4"]'
+      const kind = () => drawer.querySelector(`${cardSel} [data-latm-cprop-node-kind]`) as HTMLSelectElement
+      kind().value = 'tag'
+      kind().dispatchEvent(new Event('change'))
+      // A tag is required before saving.
+      expect(saveBtn.disabled).toBe(true)
+      const valueInput = () =>
+        drawer.querySelector(`${cardSel} [data-latm-cprop-node-value-input]`) as HTMLInputElement | null
+      valueInput()!.value = '#Client'
+      valueInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+      // "is" takes a single tag.
+      expect(valueInput()).toBeNull()
+      expect(drawer.querySelector(`${cardSel} [data-latm-cprop-node-value]`)!.textContent).toContain('#Client')
+      expect(saveBtn.disabled).toBe(false)
+
+      kind().value = 'property'
+      kind().dispatchEvent(new Event('change'))
+      const prop = drawer.querySelector(`${cardSel} [data-latm-cprop-node-property]`) as HTMLInputElement
+      await vi.waitFor(() => {
+        const opts = Array.from(drawer.querySelectorAll(`${cardSel} datalist option`)).map((o) => (o as HTMLOptionElement).value)
+        expect(opts).toEqual(['company-type', 'tags'])
+      })
+      prop.value = 'company-type'
+      prop.dispatchEvent(new Event('input'))
+      const op = drawer.querySelector(`${cardSel} [data-latm-cprop-node-operator]`) as HTMLSelectElement
+      op.value = 'one-of'
+      op.dispatchEvent(new Event('change'))
+      for (const v of ['Agency', 'Vendor']) {
+        valueInput()!.value = v
+        valueInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+      }
+      const multiBox = drawer.querySelector(`${cardSel} [data-latm-cprop-node-multiple]`) as HTMLInputElement
+      multiBox.checked = true
+      multiBox.dispatchEvent(new Event('change'))
+      saveBtn.click()
+      expect(ctx.store.settings.customProperties.find((d) => d.key === 'client')!.multiple).toBe(true)
+      expect(ctx.store.settings.customProperties.find((d) => d.key === 'client')!.nodeFilter).toEqual({
+        kind: 'property',
+        property: 'company-type',
+        operator: 'one-of',
+        values: ['Agency', 'Vendor'],
+      })
+    })
+
+    it('blocks saving a reserved or duplicate key', () => {
+      const drawer = openTab()
+      ;(drawer.querySelector('[data-latm-add-custom-property]') as HTMLButtonElement).click()
+      const saveBtn = drawer.querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement
+      const cards = drawer.querySelectorAll('.latm-cprop-card')
+      const card = cards[cards.length - 1]
+      const label = card.querySelector('[data-latm-cprop-label]') as HTMLInputElement
+      const error = () => card.querySelector('.latm-form-error')?.textContent ?? ''
+      label.value = 'Priority'
+      label.dispatchEvent(new Event('input'))
+      expect(saveBtn.disabled).toBe(true)
+      expect(error()).toBe('"Priority" is reserved by Logseq or this plugin (priority::). Choose another name.')
+      label.value = 'Budget'
+      label.dispatchEvent(new Event('input'))
+      expect(saveBtn.disabled).toBe(true)
+      expect(error()).toBe('Another property already uses the name "Budget" (budget::).')
+      label.value = '2026 Goal'
+      label.dispatchEvent(new Event('input'))
+      expect(saveBtn.disabled).toBe(true)
+      expect(error()).toMatch(/^"2026 Goal" can't be used as a property name: names must start with a letter/)
+      label.value = 'Region'
+      label.dispatchEvent(new Event('input'))
+      expect(saveBtn.disabled).toBe(false)
+    })
+
+    it('deleting a definition removes it from settings only', () => {
+      const drawer = openTab()
+      const del = drawer.querySelector(
+        '[data-latm-cprop-index="3"] [aria-label="Delete property"]'
+      ) as HTMLButtonElement
+      del.click()
+      ;(drawer.querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement).click()
+      expect(ctx.store.settings.customProperties.map((d) => d.key)).toEqual([
+        'phase',
+        'budget',
+        'billable',
+        'client',
+      ])
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+      // The record's raw value stays untouched.
+      expect(ctx.store.getAllProjects().find((p) => p.numericId === 1)?.customProperties).toEqual({ sponsor: 'Ada' })
+    })
+  })
+})

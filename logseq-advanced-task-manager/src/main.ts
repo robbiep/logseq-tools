@@ -159,7 +159,8 @@ async function main(): Promise<void> {
     store,
     mutations,
     todoSync,
-    searchPages: (query) => pageIndex.search(query),
+    searchPages: (query, opts) => pageIndex.search(query, opts),
+    listPagePropertyKeys: () => pageIndex.listPropertyKeys(),
     openPage,
     openTasksHub: (pane = 'tasks', shiftKey = false) => {
       if (shiftKey) {
@@ -241,6 +242,9 @@ async function main(): Promise<void> {
     openSettingsDrawer: () => openSettingsDrawer(ctx),
     rewriteLiveHubStatusFilters: (taskChanges, projectChanges) => {
       pageViews.rewriteHubStatusFilters(taskChanges, projectChanges)
+    },
+    rewriteLiveHubCustomPropertyKeys: (taskRenames, projectRenames) => {
+      pageViews.rewriteHubCustomPropertyKeys(taskRenames, projectRenames)
     },
     saveGraphState: (patch, opts) => store.updateGraphState(patch, opts),
     openTicketConflictModal: (conflict: LiveTicketConflict) => {

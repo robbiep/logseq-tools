@@ -1,4 +1,5 @@
 import type { DeletedEntityRef } from '../model/graphState'
+import { renameCustomPropertyKeysInFilter } from '../model/customProperties'
 import { parseEntityPageName } from '../model/naming'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
@@ -343,8 +344,7 @@ export class PageViewsManager {
     taskChanges: StatusFilterChanges,
     projectChanges: StatusFilterChanges
   ): void {
-    const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
-    for (const state of [this.hubState, ...sidebarStates]) {
+    for (const state of this.liveFilterHolders()) {
       state.filter.statuses = rewriteStatusFilterList(
         state.filter.statuses,
         taskChanges.renamedMap,
@@ -359,6 +359,26 @@ export class PageViewsManager {
   }
 
   /**
+   * Every live filter pair the rewrites above must reach: the main and sidebar Hub states, plus
+   * the pre-temp-view snapshot of an open temporary view (F1.6), which closing it restores.
+   */
+  private liveFilterHolders(): Array<Pick<TasksHubState, 'filter' | 'projectFilter'>> {
+    const states = [this.hubState, ...Array.from(this.mountedSidebarHubs.values(), (e) => e.state)]
+    return states.flatMap((state) => (state.tempView ? [state, state.tempView.restore] : [state]))
+  }
+
+  /** Custom property key renames (Settings) applied to every mounted Hub's live filters/sorts. */
+  public rewriteHubCustomPropertyKeys(
+    taskRenames: ReadonlyMap<string, string>,
+    projectRenames: ReadonlyMap<string, string>
+  ): void {
+    for (const state of this.liveFilterHolders()) {
+      state.filter = renameCustomPropertyKeysInFilter(state.filter, taskRenames)
+      state.projectFilter = renameCustomPropertyKeysInFilter(state.projectFilter, projectRenames)
+    }
+  }
+
+  /**
    * Drops a deleted entity from the live state of every mounted Hub (main + sidebar), which
    * is never re-read from `hubViewState`: a deleted project leaves the task project filter
    * (a deleted task's custom rank lived on its own page, so there is nothing to prune). Without
@@ -368,8 +388,7 @@ export class PageViewsManager {
    */
   public pruneDeletedEntityFromHubs(deleted: DeletedEntityRef): void {
     if (deleted.entityType !== 'project') return
-    const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
-    for (const state of [this.hubState, ...sidebarStates]) {
+    for (const state of this.liveFilterHolders()) {
       state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted.ticketId)
     }
   }

@@ -2,7 +2,7 @@ import type { EntityMutations } from '../data/mutations'
 import type { LiveTicketConflict } from '../data/reconcile'
 import type { TaskManagerStore } from '../data/store'
 import type { TodoSyncManager } from '../data/todoSync'
-import type { PageSearchResult } from '../model/pageIndex'
+import type { PageSearchOptions, PageSearchResult } from '../model/pageIndex'
 import type {
   GraphState,
   HubPane,
@@ -17,7 +17,10 @@ export interface UiContext {
   store: TaskManagerStore
   mutations: EntityMutations
   todoSync: TodoSyncManager
-  searchPages?: (query: string) => Promise<PageSearchResult[]>
+  /** Page suggestions; `opts.nodeFilter` limits them to the pages a Node property allows. */
+  searchPages?: (query: string, opts?: PageSearchOptions) => Promise<PageSearchResult[]>
+  /** Every page property key in the graph (Settings: Node filter property picker). */
+  listPagePropertyKeys?: () => Promise<string[]>
   openPage: (pageName: string, shiftKey?: boolean) => void
   openTasksHub?: (pane?: HubPane, shiftKey?: boolean) => void
   /**
@@ -49,6 +52,11 @@ export interface UiContext {
   rewriteLiveHubStatusFilters?: (
     taskChanges: StatusFilterChanges,
     projectChanges: StatusFilterChanges
+  ) => void
+  /** Applies custom property key renames to the filters/sorts mounted Hubs are showing. */
+  rewriteLiveHubCustomPropertyKeys?: (
+    taskRenames: ReadonlyMap<string, string>,
+    projectRenames: ReadonlyMap<string, string>
   ) => void
   saveGraphState?: (
     patch: Partial<GraphState>,

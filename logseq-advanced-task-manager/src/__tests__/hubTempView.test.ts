@@ -126,4 +126,19 @@ describe('Hub temporary view (F1.6)', () => {
     expect(state.filter.labels).toEqual([])
     expect(state.tempView?.label).toBe('Project: P-1 Alpha')
   })
+
+  it('filters by a custom property value token and labels the tab with its name', () => {
+    const state = makeState()
+    applyHubTempView(state, {
+      pane: 'projects',
+      property: 'custom',
+      key: 'phase',
+      propertyLabel: 'Phase',
+      value: 'Beta',
+    })
+    expect(state.projectFilter.customFilters).toEqual({ phase: ['Beta'] })
+    expect(state.tempView?.label).toBe('Phase: Beta')
+    expect(dismissHubTempView(state)).toBe(true)
+    expect(state.projectFilter.customFilters).toBeUndefined()
+  })
 })
