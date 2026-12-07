@@ -67,24 +67,48 @@ export function createPropertyActionButtons(
 }
 
 /**
- * A dialog header row: `actions.title` (else `title`) on the left, the action buttons on the right. Returns null when
- * there is no action, so callers can skip it.
+ * A dialog's action header: `actions.title` (else `title`), then the action buttons. Returns
+ * null when there is no action, so callers can skip it.
+ *
+ * - Without `current` (dates): one header row, title left, buttons right.
+ * - With `current` (single-select dialogs: status, priority, project): the title row, then a
+ *   "current value" row (`current` nodes, no checkmark) carrying the buttons, above the dialog's
+ *   divider; the option list below still marks the selected option with its check.
  */
 export function createPropertyActionBar(
   doc: Document,
   title: string,
   actions: PropertyDialogActions | null | undefined,
-  close: () => void
+  close: () => void,
+  current?: Node[]
 ): HTMLElement | null {
   const buttons = createPropertyActionButtons(doc, actions, close)
   if (!buttons) return null
-  const bar = doc.createElement('div')
-  bar.className = 'latm-popover-header latm-prop-actions-bar'
   const lbl = doc.createElement('span')
   lbl.className = 'latm-prop-actions-title'
   lbl.textContent = actions?.title ?? title
-  bar.append(lbl, buttons)
-  return bar
+
+  if (!current) {
+    const bar = doc.createElement('div')
+    bar.className = 'latm-popover-header latm-prop-actions-bar'
+    bar.append(lbl, buttons)
+    return bar
+  }
+
+  const head = doc.createElement('div')
+  head.className = 'latm-prop-select-head'
+  const titleRow = doc.createElement('div')
+  titleRow.className = 'latm-popover-header latm-prop-select-title'
+  titleRow.appendChild(lbl)
+  const row = doc.createElement('div')
+  row.className = 'latm-prop-current-row'
+  row.setAttribute('data-latm-prop-current', '')
+  const value = doc.createElement('span')
+  value.className = 'latm-prop-current-value'
+  value.append(...current)
+  row.append(value, buttons)
+  head.append(titleRow, row)
+  return head
 }
 
 /**

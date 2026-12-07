@@ -436,20 +436,40 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   min-width: 0;
 }
 
-.latm-popover-item-row > .latm-prop-actions {
-  opacity: 0;
-  transition: opacity 0.12s ease;
+.latm-prop-select-head {
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
-.latm-popover-item-row:hover > .latm-prop-actions,
-.latm-popover-item-row:focus-within > .latm-prop-actions {
-  opacity: 1;
+.latm-prop-select-head > .latm-prop-select-title {
+  border-bottom: none;
+  padding-bottom: 2px;
 }
 
-@media (hover: none) {
-  .latm-popover-item-row > .latm-prop-actions {
-    opacity: 1;
-  }
+.latm-prop-current-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 6px 12px;
+}
+
+.latm-prop-current-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 13px;
+  color: var(--ls-primary-text-color, #0f172a);
+}
+
+/* F1.6: header labels button holding the colored label chips. */
+.latm-meta-pill-labels {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.latm-meta-pill-labels .latm-label-chip {
+  cursor: inherit;
 }
 
 .latm-popover-search-wrap {

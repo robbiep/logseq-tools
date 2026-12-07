@@ -43,7 +43,16 @@ export function openStatusPopover(
 
   stopEvents(pop, ['mousedown', 'mouseup', 'click'])
 
-  const actionBar = createPropertyActionBar(doc, 'Status', opts.actions, () => close())
+  const currentDef = opts.statuses.find(
+    (st) => st.name.toLowerCase() === opts.currentStatus.toLowerCase()
+  )
+  const currentLabel = doc.createElement('span')
+  currentLabel.className = 'latm-popover-item-label'
+  currentLabel.textContent = currentDef?.name ?? opts.currentStatus
+  const actionBar = createPropertyActionBar(doc, 'Status', opts.actions, () => close(), [
+    ...(currentDef ? [createStatusIcon(doc, currentDef.icon, currentDef.color, 14)] : []),
+    currentLabel,
+  ])
   if (actionBar) pop.appendChild(actionBar)
 
   const list = doc.createElement('div')

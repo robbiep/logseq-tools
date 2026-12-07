@@ -382,7 +382,7 @@ export function renderProjectHeader(
   })
   metaBar.appendChild(targetPill)
 
-  /** Labels dialog (chip or tag button); each label row has filter/open buttons (F1.6). */
+  /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
   const openEntityLabelsPicker = (anchor: HTMLElement) => {
     openLabelsPicker(doc, toAnchorRect(anchor), {
       selectedLabels: project.labels,
@@ -395,38 +395,29 @@ export function renderProjectHeader(
     })
   }
 
-  const labelsWrap = doc.createElement('div')
-  labelsWrap.className = 'latm-labels-wrap'
-  for (const label of project.labels) {
+  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
+  const labelChips: Node[] = project.labels.map((label) => {
     const color = getLabelColor(label, settings.labelColors)
-    const chip = doc.createElement('button')
-    chip.type = 'button'
-    chip.className = 'latm-label-chip forbid-edit'
+    const chip = doc.createElement('span')
+    chip.className = 'latm-label-chip'
     chip.style.backgroundColor = `${color}20`
     chip.style.color = color
     chip.textContent = label
-    chip.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openEntityLabelsPicker(chip)
-    })
-    labelsWrap.appendChild(chip)
-  }
-
-  const addLabelBtn = doc.createElement('button')
-  addLabelBtn.type = 'button'
-  addLabelBtn.className = 'latm-meta-pill latm-meta-pill-muted forbid-edit'
-  addLabelBtn.appendChild(createUiIcon(doc, 'tag', 12))
-  const lblTxt = doc.createElement('span')
-  lblTxt.textContent = project.labels.length > 0 ? '+' : 'Labels'
-  addLabelBtn.appendChild(lblTxt)
-  addLabelBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openEntityLabelsPicker(addLabelBtn)
+    return chip
   })
-  labelsWrap.appendChild(addLabelBtn)
-  metaBar.appendChild(labelsWrap)
+  const emptyLabelsTxt = doc.createElement('span')
+  emptyLabelsTxt.textContent = '+'
+  const labelsPill = createMetaPill(doc, {
+    modifierClass: project.labels.length > 0 ? 'latm-meta-pill-labels' : 'latm-meta-pill-muted',
+    content: [
+      createUiIcon(doc, 'tag', 12),
+      ...(project.labels.length > 0 ? labelChips : [emptyLabelsTxt]),
+    ],
+    onEdit: openEntityLabelsPicker,
+  })
+  labelsPill.title = 'Labels'
+  labelsPill.setAttribute('aria-label', project.labels.length > 0 ? `Labels: ${project.labels.join(', ')}` : 'Add labels')
+  metaBar.appendChild(labelsPill)
 
   card.appendChild(metaBar)
 

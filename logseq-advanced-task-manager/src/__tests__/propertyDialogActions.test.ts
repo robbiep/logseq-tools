@@ -58,7 +58,15 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
   it('status dialog: filter opens the temp view, arrow opens the status page', () => {
     const { ctx, container, openHubTempView } = mountTask({ status: 'In Progress' })
     pill(container, 'In Progress').click()
-    expect(document.querySelector('[data-status-name]')).not.toBeNull()
+    // Current value row: under the title, holds the buttons, no checkmark.
+    const current = document.querySelector<HTMLElement>('[data-latm-prop-current]')!
+    expect(current.textContent).toBe('In Progress')
+    expect(action('filter', current)).not.toBeNull()
+    expect(action('open', current)).not.toBeNull()
+    expect(current.querySelector('.latm-popover-item-check')).toBeNull()
+    // The option list below still marks the selected option.
+    const selected = document.querySelector<HTMLElement>('[data-status-name="In Progress"]')!
+    expect(selected.querySelector('.latm-popover-item-check')).not.toBeNull()
     action('filter')!.click()
     expect(openHubTempView).toHaveBeenCalledWith({
       pane: 'tasks',
@@ -77,6 +85,7 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
       project: createProjectRecord({ numericId: 2, title: 'Alpha' }).originalName,
     })
     pill(container, 'Alpha').click()
+    expect(document.querySelector('[data-latm-prop-current]')!.textContent).toBe('P-2 Alpha')
     action('filter')!.click()
     expect(openHubTempView).toHaveBeenCalledWith({
       pane: 'tasks',
@@ -97,10 +106,17 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
   })
 
-  it('labels dialog has filter/open buttons on each label row', () => {
+  it('labels dialog has filter/open buttons on selected labels only', () => {
     const { ctx, container, openHubTempView } = mountTask({ labels: ['QA'] })
+    ;(ctx.store.allLabels as Set<string>).add('Security')
     container.querySelector<HTMLElement>('.latm-label-chip')!.click()
-    const row = document.querySelector<HTMLElement>('.latm-popover-item-row')!
+    const rows = document.querySelectorAll<HTMLElement>('.latm-popover-item-row')
+    expect(rows).toHaveLength(1)
+    const row = rows[0]
+    const security = Array.from(document.querySelectorAll<HTMLElement>('.latm-popover-item')).find(
+      (el) => el.textContent?.includes('Security')
+    )!
+    expect(security.closest('.latm-popover-item-row')).toBeNull()
     expect(row.textContent).toContain('QA')
     action('filter', row)!.click()
     expect(openHubTempView).toHaveBeenCalledWith({ pane: 'tasks', property: 'label', value: 'QA' })
@@ -108,6 +124,22 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     container.querySelector<HTMLElement>('.latm-label-chip')!.click()
     action('open', document.querySelector('.latm-popover-item-row')!)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('QA', false)
+  })
+
+  it('labels button: `+` when empty, colored chips inside when set', () => {
+    const empty = mountTask({}).container
+    const emptyBtn = pill(empty, '+')
+    expect(emptyBtn.querySelector('.latm-label-chip')).toBeNull()
+    document.body.innerHTML = ''
+    const { container } = mountTask({ labels: ['QA', 'Security'] })
+    const btn = container.querySelector<HTMLElement>('.latm-meta-pill-labels')!
+    expect(btn.tagName).toBe('BUTTON')
+    expect(btn.textContent).toBe('QASecurity')
+    const chips = btn.querySelectorAll<HTMLElement>('.latm-label-chip')
+    expect(chips).toHaveLength(2)
+    expect(chips[0].style.color).not.toBe('')
+    btn.click()
+    expect(document.querySelector('[aria-label="Select labels"]')).not.toBeNull()
   })
 
   it('unset values open a dialog without action buttons', () => {

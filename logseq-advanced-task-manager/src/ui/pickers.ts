@@ -103,7 +103,13 @@ export function openPriorityPicker(
     'Select priority'
   )
 
-  const actionBar = createPropertyActionBar(doc, 'Priority', actions, () => close())
+  const currentPrioLabel = doc.createElement('span')
+  currentPrioLabel.className = 'latm-popover-item-label'
+  currentPrioLabel.textContent = currentPriority ?? 'No Priority'
+  const actionBar = createPropertyActionBar(doc, 'Priority', actions, () => close(), [
+    createPriorityIcon(doc, currentPriority, 13),
+    currentPrioLabel,
+  ])
   if (actionBar) {
     pop.appendChild(actionBar)
   } else {
@@ -195,7 +201,23 @@ export function openProjectPicker(
     anchor,
     'Select project'
   )
-  const actionBar = createPropertyActionBar(doc, 'Project', opts.actions, () => close())
+  const currentProj = opts.currentProject
+    ? opts.projects.find((p) => p.lowerName === opts.currentProject!.toLowerCase()) ?? null
+    : null
+  const currentProjLabel = doc.createElement('span')
+  currentProjLabel.className = 'latm-popover-item-label'
+  currentProjLabel.textContent = currentProj
+    ? `${currentProj.ticketId} ${currentProj.title}`
+    : opts.currentProject ?? 'No Project'
+  const currentProjStatus = currentProj
+    ? resolveStatusDefinition('project', currentProj.status, opts.settings)
+    : null
+  const actionBar = createPropertyActionBar(doc, 'Project', opts.actions, () => close(), [
+    ...(currentProjStatus
+      ? [createStatusIcon(doc, currentProjStatus.icon, currentProjStatus.color, 13)]
+      : []),
+    currentProjLabel,
+  ])
   if (actionBar) pop.appendChild(actionBar)
 
   const searchWrap = doc.createElement('div')
@@ -373,7 +395,7 @@ export function openLabelsPicker(
     labelColors: Record<string, string>
     onChange: (nextLabels: string[]) => void
     live?: LiveLabelsSource
-    /** Per-label filter/open buttons shown on each row (F1.6); null hides them for a label. */
+    /** Filter/open buttons on each selected label's row (F1.6); null hides them for a label. */
     labelActions?: (label: string) => PropertyDialogActions | null
   }
 ): () => void {
@@ -452,7 +474,10 @@ export function openLabelsPicker(
         commit()
         render()
       })
-      const rowActions = createPropertyActionButtons(doc, opts.labelActions?.(labelName), close)
+      // Filter/open only for selected labels (F1.6), always visible.
+      const rowActions = isSelected
+        ? createPropertyActionButtons(doc, opts.labelActions?.(labelName), close)
+        : null
       if (rowActions) {
         const row = doc.createElement('div')
         row.className = 'latm-popover-item-row'
