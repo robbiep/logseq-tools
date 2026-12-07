@@ -2,6 +2,7 @@ import {
   formatShortDateDisplay,
   formatShortTimestampDisplay,
   isDateOverdue,
+  journalPageNameForDate,
 } from '../model/dates'
 import { DEFAULT_VIEW_SORT, projectViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
 import { getProjectProgress } from '../model/hierarchy'
@@ -31,6 +32,7 @@ import {
   renderGroupedList,
 } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
@@ -318,32 +320,33 @@ export function renderProjectHeader(
   })
   metaBar.appendChild(prioPill)
 
-  const startPill = doc.createElement('button')
-  startPill.type = 'button'
-  startPill.className = `latm-meta-pill ${project.startDate ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  startPill.appendChild(createUiIcon(doc, 'calendar', 13))
   const startLbl = doc.createElement('span')
   startLbl.textContent = project.startDate
     ? `Start: ${formatShortDateDisplay(project.startDate, undefined, store.dateFormat)}`
     : 'Start Date'
-  startPill.appendChild(startLbl)
-  startPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openDatePicker(doc, toAnchorRect(startPill), {
-      currentRaw: project.startDate,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(
-          ctx,
-          mutations.updateProjectFields(project.originalName, { startDate: formatted })
-        )
-      },
-      onClear: () => {
-        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { startDate: null }))
-      },
-    })
+  const startPage = journalPageNameForDate(project.startDate, store.dateFormat)
+  const startPill = createMetaPill(doc, {
+    modifierClass: project.startDate ? '' : 'latm-meta-pill-muted',
+    content: [createUiIcon(doc, 'calendar', 13), startLbl],
+    editLabel: 'Change start date',
+    navigateTitle: 'Open journal page (Shift+Click for right sidebar)',
+    onNavigate: startPage ? (shiftKey) => ctx.openPage(startPage, shiftKey) : undefined,
+    onEdit: (anchor) => {
+      openDatePicker(doc, toAnchorRect(anchor), {
+        currentRaw: project.startDate,
+        dateFormat: store.dateFormat,
+        startOfWeek: store.startOfWeek,
+        onSelect: (formatted) => {
+          reportFailure(
+            ctx,
+            mutations.updateProjectFields(project.originalName, { startDate: formatted })
+          )
+        },
+        onClear: () => {
+          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { startDate: null }))
+        },
+      })
+    },
   })
   metaBar.appendChild(startPill)
 
@@ -353,35 +356,33 @@ export function renderProjectHeader(
     undefined,
     store.dateFormat
   )
-  const targetPill = doc.createElement('button')
-  targetPill.type = 'button'
-  targetPill.className = `latm-meta-pill ${targetOverdue ? 'latm-meta-pill-overdue' : project.targetDate ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  targetPill.appendChild(createUiIcon(doc, 'calendar', 13))
   const targetLbl = doc.createElement('span')
   targetLbl.textContent = project.targetDate
     ? `Target: ${formatShortDateDisplay(project.targetDate, undefined, store.dateFormat)}`
     : 'Target Date'
-  targetPill.appendChild(targetLbl)
-  targetPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openDatePicker(doc, toAnchorRect(targetPill), {
-      currentRaw: project.targetDate,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(
-          ctx,
-          mutations.updateProjectFields(project.originalName, { targetDate: formatted })
-        )
-      },
-      onClear: () => {
-        reportFailure(
-          ctx,
-          mutations.updateProjectFields(project.originalName, { targetDate: null })
-        )
-      },
-    })
+  const targetPage = journalPageNameForDate(project.targetDate, store.dateFormat)
+  const targetPill = createMetaPill(doc, {
+    modifierClass: targetOverdue ? 'latm-meta-pill-overdue' : project.targetDate ? '' : 'latm-meta-pill-muted',
+    content: [createUiIcon(doc, 'calendar', 13), targetLbl],
+    editLabel: 'Change target date',
+    navigateTitle: 'Open journal page (Shift+Click for right sidebar)',
+    onNavigate: targetPage ? (shiftKey) => ctx.openPage(targetPage, shiftKey) : undefined,
+    onEdit: (anchor) => {
+      openDatePicker(doc, toAnchorRect(anchor), {
+        currentRaw: project.targetDate,
+        dateFormat: store.dateFormat,
+        startOfWeek: store.startOfWeek,
+        onSelect: (formatted) => {
+          reportFailure(
+            ctx,
+            mutations.updateProjectFields(project.originalName, { targetDate: formatted })
+          )
+        },
+        onClear: () => {
+          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { targetDate: null }))
+        },
+      })
+    },
   })
   metaBar.appendChild(targetPill)
 
@@ -395,17 +396,11 @@ export function renderProjectHeader(
     chip.style.backgroundColor = `${color}20`
     chip.style.color = color
     chip.textContent = label
+    chip.title = `Open ${label} (Shift+Click for right sidebar)`
     chip.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openLabelsPicker(doc, toAnchorRect(chip), {
-        selectedLabels: project.labels,
-        live: liveEntityLabels(store, 'project', project.originalName),
-        availableLabels: Array.from(store.allLabels),
-        labelColors: settings.labelColors,
-        onChange: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
-      })
+      ctx.openPage(label, e.shiftKey)
     })
     labelsWrap.appendChild(chip)
   }

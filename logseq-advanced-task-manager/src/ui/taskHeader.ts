@@ -2,6 +2,7 @@ import {
   formatShortDateDisplay,
   formatShortTimestampDisplay,
   isDateOverdue,
+  journalPageNameForDate,
 } from '../model/dates'
 import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
 import {
@@ -29,6 +30,7 @@ import {
   renderGroupedList,
 } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
   createProjectInline,
@@ -313,34 +315,37 @@ export function renderTaskHeader(
 
   // Project
   const currentProj = task.project ? store.getProject(task.project) : null
-  const projPill = doc.createElement('button')
-  projPill.type = 'button'
-  projPill.className = `latm-meta-pill ${currentProj ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  projPill.appendChild(createUiIcon(doc, 'project', 13))
+  const projIcon = createUiIcon(doc, 'project', 13)
   const projLbl = doc.createElement('span')
   projLbl.textContent = currentProj ? `${currentProj.ticketId} ${currentProj.title}` : 'No Project'
-  projPill.appendChild(projLbl)
-  projPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openProjectPicker(doc, toAnchorRect(projPill), {
-      projects: store.getAllProjects(),
-      currentProject: task.project,
-      settings,
-      onSelect: (projName) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { project: projName }))
-      },
-      onCreateNewProject: (title) => {
-        reportFailure(
-          ctx,
-          createProjectInline(ctx, title).then(async (created) => {
-            if (created) {
-              await mutations.updateTaskFields(task.originalName, { project: created.originalName })
-            }
-          })
-        )
-      },
-    })
+  const projPill = createMetaPill(doc, {
+    modifierClass: currentProj ? '' : 'latm-meta-pill-muted',
+    content: [projIcon, projLbl],
+    editLabel: 'Change project',
+    navigateTitle: 'Open project (Shift+Click for right sidebar)',
+    onNavigate: task.project
+      ? (shiftKey) => ctx.openPage(currentProj ? currentProj.originalName : task.project!, shiftKey)
+      : undefined,
+    onEdit: (anchor) => {
+      openProjectPicker(doc, toAnchorRect(anchor), {
+        projects: store.getAllProjects(),
+        currentProject: task.project,
+        settings,
+        onSelect: (projName) => {
+          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { project: projName }))
+        },
+        onCreateNewProject: (title) => {
+          reportFailure(
+            ctx,
+            createProjectInline(ctx, title).then(async (created) => {
+              if (created) {
+                await mutations.updateTaskFields(task.originalName, { project: created.originalName })
+              }
+            })
+          )
+        },
+      })
+    },
   })
   metaBar.appendChild(projPill)
 
@@ -363,29 +368,34 @@ export function renderTaskHeader(
   metaBar.appendChild(prioPill)
 
   // Scheduled
-  const schedPill = doc.createElement('button')
-  schedPill.type = 'button'
-  schedPill.className = `latm-meta-pill ${task.scheduled ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  schedPill.appendChild(createUiIcon(doc, 'calendar', 13))
+  /** Navigates to the journal page of a stored date, in the graph's date format (F1.6). */
+  const dateNavigator = (raw: string | null) => {
+    const page = journalPageNameForDate(raw, store.dateFormat)
+    return page ? (shiftKey: boolean) => ctx.openPage(page, shiftKey) : undefined
+  }
   const schedLbl = doc.createElement('span')
   schedLbl.textContent = task.scheduled
     ? `Scheduled: ${formatShortDateDisplay(task.scheduled, undefined, store.dateFormat)}`
     : 'Scheduled'
-  schedPill.appendChild(schedLbl)
-  schedPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openDatePicker(doc, toAnchorRect(schedPill), {
-      currentRaw: task.scheduled,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { scheduled: formatted }))
-      },
-      onClear: () => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { scheduled: null }))
-      },
-    })
+  const schedPill = createMetaPill(doc, {
+    modifierClass: task.scheduled ? '' : 'latm-meta-pill-muted',
+    content: [createUiIcon(doc, 'calendar', 13), schedLbl],
+    editLabel: 'Change scheduled date',
+    navigateTitle: 'Open journal page (Shift+Click for right sidebar)',
+    onNavigate: dateNavigator(task.scheduled),
+    onEdit: (anchor) => {
+      openDatePicker(doc, toAnchorRect(anchor), {
+        currentRaw: task.scheduled,
+        dateFormat: store.dateFormat,
+        startOfWeek: store.startOfWeek,
+        onSelect: (formatted) => {
+          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { scheduled: formatted }))
+        },
+        onClear: () => {
+          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { scheduled: null }))
+        },
+      })
+    },
   })
   metaBar.appendChild(schedPill)
 
@@ -396,27 +406,29 @@ export function renderTaskHeader(
     undefined,
     store.dateFormat
   )
-  const duePill = doc.createElement('button')
-  duePill.type = 'button'
-  duePill.className = `latm-meta-pill ${dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  duePill.appendChild(createUiIcon(doc, 'calendar', 13))
   const dueLbl = doc.createElement('span')
-  dueLbl.textContent = task.due ? `Due: ${formatShortDateDisplay(task.due, undefined, store.dateFormat)}` : 'Due Date'
-  duePill.appendChild(dueLbl)
-  duePill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openDatePicker(doc, toAnchorRect(duePill), {
-      currentRaw: task.due,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: formatted }))
-      },
-      onClear: () => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: null }))
-      },
-    })
+  dueLbl.textContent = task.due
+    ? `Due: ${formatShortDateDisplay(task.due, undefined, store.dateFormat)}`
+    : 'Due Date'
+  const duePill = createMetaPill(doc, {
+    modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted',
+    content: [createUiIcon(doc, 'calendar', 13), dueLbl],
+    editLabel: 'Change due date',
+    navigateTitle: 'Open journal page (Shift+Click for right sidebar)',
+    onNavigate: dateNavigator(task.due),
+    onEdit: (anchor) => {
+      openDatePicker(doc, toAnchorRect(anchor), {
+        currentRaw: task.due,
+        dateFormat: store.dateFormat,
+        startOfWeek: store.startOfWeek,
+        onSelect: (formatted) => {
+          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: formatted }))
+        },
+        onClear: () => {
+          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: null }))
+        },
+      })
+    },
   })
   metaBar.appendChild(duePill)
 
@@ -431,17 +443,11 @@ export function renderTaskHeader(
     chip.style.backgroundColor = `${color}20`
     chip.style.color = color
     chip.textContent = label
+    chip.title = `Open ${label} (Shift+Click for right sidebar)`
     chip.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openLabelsPicker(doc, toAnchorRect(chip), {
-        selectedLabels: task.labels,
-        live: liveEntityLabels(store, 'task', task.originalName),
-        availableLabels: Array.from(store.allLabels),
-        labelColors: settings.labelColors,
-        onChange: (next) =>
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: next })),
-      })
+      ctx.openPage(label, e.shiftKey)
     })
     labelsWrap.appendChild(chip)
   }
