@@ -223,6 +223,20 @@ export function stripWikiLink(raw: string | null | undefined): string {
   return s
 }
 
+/**
+ * Natural, case- and accent-insensitive collation for names, titles and free-form values
+ * (equivalent to `a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' })`).
+ */
+export const NATURAL_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
+
+/**
+ * A property key as Logseq's plugin API reports it (camelCase, e.g. `startDate`) in the
+ * kebab-case form Markdown uses (`start-date`).
+ */
+export function camelToKebabKey(key: string): string {
+  return key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()
+}
+
 export function toWikiLink(pageName: string): string {
   const clean = stripWikiLink(pageName)
   return clean ? `[[${clean}]]` : ''

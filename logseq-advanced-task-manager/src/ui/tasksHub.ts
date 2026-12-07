@@ -1,3 +1,11 @@
+import {
+  countActiveCustomPropertyFilters,
+  formatCustomFilterTokenLabel,
+  getActiveCustomPropertyFilters,
+  getCustomPropertyDefsFor,
+  getCustomPropertyFilterChoices,
+  setCustomPropertyFilterTokens,
+} from '../model/customProperties'
 import { createQaBuildBadge, QA_BUILD_INFO } from '../buildInfo'
 import { formatShortDateDisplay, isDateOverdue } from '../model/dates'
 import { DEFAULT_VIEW_SORT, presetViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
@@ -13,7 +21,10 @@ import {
 } from '../model/query'
 import {
   ALL_STATUS_GROUP_TAB,
+  type CustomPropertyDef,
+  type CustomPropertyFilters,
   type DueFilter,
+  type EntityType,
   type FilterState,
   type HubGroupBy,
   type HubPane,
@@ -104,6 +115,8 @@ import {
   handleTaskListReorder,
   persistGraphStatePatch,
   PROJECT_SORT_OPTIONS,
+  TASK_SORT_OPTIONS,
+  withCustomPropertySortOptions,
   renderSortOptionsSection,
 } from './sortUi'
 import { openStatusPopover } from './statusPopover'
@@ -217,8 +230,89 @@ function toggleInArray<T>(arr: T[], value: T): T[] {
   return arr.includes(value) ? arr.filter((x) => x !== value) : [...arr, value]
 }
 
-function countActiveFilters(filter: FilterState): number {
+/** A task or project filter state; custom property filters live on its `customFilters`. */
+type CustomFilterHolder = { customFilters?: CustomPropertyFilters }
+
+/**
+ * Appends one filter section per custom property that applies to `entityType` (F1.2), each a
+ * row of toggle pills (`getCustomPropertyFilterChoices`), tagged `data-latm-cprop-filter`.
+ */
+function appendCustomPropertyFilterSections(
+  doc: Document,
+  body: HTMLElement,
+  opts: {
+    defs: readonly CustomPropertyDef[]
+    entityType: EntityType
+    entities: Iterable<{ customProperties: Record<string, string> }>
+    filter: CustomFilterHolder
+    onToggled: () => void
+  }
+): void {
+  const entities = Array.from(opts.entities)
+  for (const def of getCustomPropertyDefsFor(opts.defs, opts.entityType)) {
+    const sec = doc.createElement('div')
+    sec.className = 'latm-hub-pop-section'
+    sec.setAttribute('data-latm-cprop-filter', def.key)
+    const title = doc.createElement('div')
+    title.className = 'latm-hub-pop-label'
+    title.textContent = def.label
+    sec.appendChild(title)
+    const wrap = doc.createElement('div')
+    wrap.className = 'latm-hub-pop-pills'
+    const tokens = opts.filter.customFilters?.[def.key] ?? []
+    for (const choice of getCustomPropertyFilterChoices(def, entities)) {
+      const active = tokens.some((t) => t.toLowerCase() === choice.token.toLowerCase())
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = `latm-pop-pill forbid-edit ${active ? 'latm-pop-pill-active' : ''}`
+      btn.setAttribute('data-latm-cprop-filter-token', choice.token)
+      if (choice.color) {
+        const dot = doc.createElement('span')
+        dot.className = 'latm-dot'
+        dot.style.backgroundColor = choice.color
+        btn.appendChild(dot)
+      }
+      const txt = doc.createElement('span')
+      txt.textContent = choice.label
+      btn.appendChild(txt)
+      btn.addEventListener('click', () => {
+        const next = active
+          ? tokens.filter((t) => t.toLowerCase() !== choice.token.toLowerCase())
+          : [...tokens, choice.token]
+        opts.filter.customFilters = setCustomPropertyFilterTokens(opts.filter.customFilters, def.key, next)
+        opts.onToggled()
+      })
+      wrap.appendChild(btn)
+    }
+    sec.appendChild(wrap)
+    body.appendChild(sec)
+  }
+}
+
+/** One removable chip per active custom property filter token (F1.2). */
+function forEachCustomFilterChip(
+  filter: CustomFilterHolder,
+  defs: readonly CustomPropertyDef[],
+  entityType: EntityType,
+  addChip: (label: string, onRemove: () => void) => void
+): void {
+  for (const { def, tokens } of getActiveCustomPropertyFilters(filter.customFilters, defs, entityType)) {
+    for (const token of tokens) {
+      addChip(`${def.label}: ${formatCustomFilterTokenLabel(def, token)}`, () => {
+        const current = filter.customFilters?.[def.key] ?? []
+        filter.customFilters = setCustomPropertyFilterTokens(
+          filter.customFilters,
+          def.key,
+          current.filter((t) => t !== token)
+        )
+      })
+    }
+  }
+}
+
+function countActiveFilters(filter: FilterState, defs: readonly CustomPropertyDef[]): number {
   return (
+    countActiveCustomPropertyFilters(filter.customFilters, defs, 'task') +
     filter.statuses.length +
     filter.statusGroups.length +
     filter.priorities.length +
@@ -228,14 +322,21 @@ function countActiveFilters(filter: FilterState): number {
   )
 }
 
+/** Clears every task filter, search included. */
 function clearTaskFilters(filter: FilterState): void {
   filter.search = ''
+  clearTaskFieldFilters(filter)
+}
+
+/** Clears the task filter fields ("Clear all" in the filter popover / chip row); keeps search. */
+function clearTaskFieldFilters(filter: FilterState): void {
   filter.statuses = []
   filter.statusGroups = []
   filter.priorities = []
   filter.labels = []
   filter.projects = []
   filter.dueStates = []
+  delete filter.customFilters
 }
 
 function persistSavedViews(ctx: UiContext, nextViews: SavedView[]): void {
@@ -246,8 +347,9 @@ function persistProjectSavedViews(ctx: UiContext, nextViews: ProjectSavedView[])
   persistGraphStatePatch(ctx, { projectSavedViews: nextViews })
 }
 
-function countActiveProjectFilters(filter: ProjectFilterState): number {
+function countActiveProjectFilters(filter: ProjectFilterState, defs: readonly CustomPropertyDef[]): number {
   return (
+    countActiveCustomPropertyFilters(filter.customFilters, defs, 'project') +
     filter.statuses.length +
     filter.statusGroups.length +
     filter.priorities.length +
@@ -256,13 +358,20 @@ function countActiveProjectFilters(filter: ProjectFilterState): number {
   )
 }
 
+/** Clears every project filter, search included. */
 function clearProjectFilters(filter: ProjectFilterState): void {
   filter.search = ''
+  clearProjectFieldFilters(filter)
+}
+
+/** Clears the project filter fields ("Clear all" in the filter popover / chip row); keeps search. */
+function clearProjectFieldFilters(filter: ProjectFilterState): void {
   filter.statuses = []
   filter.statusGroups = []
   filter.priorities = []
   filter.labels = []
   filter.targetDueStates = []
+  delete filter.customFilters
 }
 
 function buildHubViewStateSnapshot(
@@ -337,7 +446,7 @@ function describeCurrentProjectViewSummary(
   const viewMode = normalizeProjectViewMode(state.projectViewMode)
   const layoutLabel = viewMode === 'grid' ? 'Card Grid' : viewMode === 'table' ? 'Table' : 'List'
   const parts = [`Tab: ${scopeLabel}`, `Layout: ${layoutLabel}`]
-  const activeCount = countActiveProjectFilters(filter)
+  const activeCount = countActiveProjectFilters(filter, settings.customProperties)
   if (activeCount > 0) {
     parts.push(`${activeCount} filter${activeCount === 1 ? '' : 's'}`)
   }
@@ -345,7 +454,7 @@ function describeCurrentProjectViewSummary(
     parts.push(`Group: ${PROJECT_GROUP_LABELS[filter.groupBy] ?? filter.groupBy}`)
   }
   if (filter.sortBy !== 'default') {
-    parts.push(`Sort: ${formatSortChipLabel(filter.sortBy, filter.sortDir)}`)
+    parts.push(`Sort: ${formatSortChipLabel(filter.sortBy, filter.sortDir, settings.customProperties)}`)
   }
   if (filter.search.trim()) {
     parts.push(`Search: "${filter.search.trim()}"`)
@@ -405,12 +514,12 @@ function describeCurrentViewSummary(state: TasksHubState, settings: UiContext['s
     `Layout: ${layoutLabel}`,
     `Group: ${groupLabels[state.filter.groupBy] ?? state.filter.groupBy}`,
   ]
-  const activeCount = countActiveFilters(state.filter)
+  const activeCount = countActiveFilters(state.filter, settings.customProperties)
   if (activeCount > 0) {
     parts.push(`${activeCount} filter${activeCount === 1 ? '' : 's'}`)
   }
   if (state.filter.sortBy !== 'custom') {
-    parts.push(`Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir)}`)
+    parts.push(`Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir, settings.customProperties)}`)
   }
   if (state.filter.search.trim()) {
     parts.push(`Search: "${state.filter.search.trim()}"`)
@@ -1241,7 +1350,7 @@ function renderTasksPane(
   shell.appendChild(listBody)
 
   const updateFilterButtonLabel = () => {
-    const n = countActiveFilters(state.filter)
+    const n = countActiveFilters(state.filter, store.settings.customProperties)
     filterBadge.textContent = n > 0 ? String(n) : ''
     filterBadge.style.display = n > 0 ? 'inline-flex' : 'none'
     filterBtn.title = n > 0 ? `Filter tasks (${n} active)` : 'Filter tasks'
@@ -1253,7 +1362,7 @@ function renderTasksPane(
     displaySortDot.style.display = hasSort ? 'inline-block' : 'none'
     displayBtn.classList.toggle('latm-hub-icon-action-active', hasSort)
     const label = hasSort
-      ? `Display options (Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir)})`
+      ? `Display options (Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir, store.settings.customProperties)})`
       : 'Display options'
     displayBtn.title = label
     displayBtn.setAttribute('aria-label', label)
@@ -1427,8 +1536,9 @@ function renderTasksPane(
         state.filter.dueStates = state.filter.dueStates.filter((x) => x !== du)
       })
     )
+    forEachCustomFilterChip(state.filter, store.settings.customProperties, 'task', addChip)
     if (state.filter.sortBy !== 'custom') {
-      addChip(`Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir)}`, () => {
+      addChip(`Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir, store.settings.customProperties)}`, () => {
         state.filter.sortBy = 'custom'
         state.filter.sortDir = 'asc'
         if (!activeView) {
@@ -1452,12 +1562,7 @@ function renderTasksPane(
       clearBtn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        state.filter.statuses = []
-        state.filter.statusGroups = []
-        state.filter.priorities = []
-        state.filter.labels = []
-        state.filter.projects = []
-        state.filter.dueStates = []
+        clearTaskFieldFilters(state.filter)
         if (state.filter.sortBy !== 'custom') {
           state.filter.sortBy = 'custom'
           state.filter.sortDir = 'asc'
@@ -1480,7 +1585,7 @@ function renderTasksPane(
     viewsBar.getActiveTabEl()?.classList.toggle('latm-view-tab-dirty', isDirty)
 
     const hasUnsavedFiltersOrSearch =
-      countActiveFilters(state.filter) > 0 ||
+      countActiveFilters(state.filter, store.settings.customProperties) > 0 ||
       state.filter.search.trim().length > 0 ||
       state.filter.sortBy !== 'custom'
 
@@ -1677,12 +1782,7 @@ function openTasksFilterPopover(
     clearAll.className = 'latm-link-btn forbid-edit'
     clearAll.textContent = 'Clear all'
     clearAll.addEventListener('click', () => {
-      state.filter.statuses = []
-      state.filter.statusGroups = []
-      state.filter.priorities = []
-      state.filter.labels = []
-      state.filter.projects = []
-      state.filter.dueStates = []
+      clearTaskFieldFilters(state.filter)
       onChanged()
       close()
     })
@@ -1892,6 +1992,18 @@ function openTasksFilterPopover(
       body.appendChild(lblSec)
     }
 
+    // 6. Custom property sections (F1.2)
+    appendCustomPropertyFilterSections(doc, body, {
+      defs: settings.customProperties,
+      entityType: 'task',
+      entities: store.getAllTasks(),
+      filter: state.filter,
+      onToggled: () => {
+        onChanged()
+        renderPopoverBody(pop, close)
+      },
+    })
+
     pop.appendChild(body)
     restoreScroll()
   }
@@ -2000,6 +2112,7 @@ function openTasksDisplayPopover(
       renderSortOptionsSection(doc, {
         sortBy: state.filter.sortBy,
         sortDir: state.filter.sortDir,
+        options: withCustomPropertySortOptions(TASK_SORT_OPTIONS, ctx.store.settings.customProperties, 'task'),
         onSelectSortBy: (nextSortBy) => {
           const nextDir = nextSortBy === 'custom' ? 'asc' : state.filter.sortDir
           commitSortChange(nextSortBy, nextDir)
@@ -2350,7 +2463,7 @@ function renderProjectsPane(
   })
 
   const updateProjectFilterButtonLabel = () => {
-    const n = countActiveProjectFilters(projectFilter)
+    const n = countActiveProjectFilters(projectFilter, store.settings.customProperties)
     filterBadge.textContent = n > 0 ? String(n) : ''
     filterBadge.style.display = n > 0 ? 'inline-flex' : 'none'
     filterBtn.title = n > 0 ? `Filter projects (${n} active)` : 'Filter projects'
@@ -2362,7 +2475,7 @@ function renderProjectsPane(
     displaySortDot.style.display = hasSort ? 'inline-block' : 'none'
     displayBtn.classList.toggle('latm-hub-icon-action-active', hasSort)
     const label = hasSort
-      ? `Display options (Sort: ${formatSortChipLabel(projectFilter.sortBy, projectFilter.sortDir)})`
+      ? `Display options (Sort: ${formatSortChipLabel(projectFilter.sortBy, projectFilter.sortDir, store.settings.customProperties)})`
       : 'Display options'
     displayBtn.title = label
     displayBtn.setAttribute('aria-label', label)
@@ -2424,8 +2537,9 @@ function renderProjectsPane(
         projectFilter.targetDueStates = projectFilter.targetDueStates.filter((x) => x !== du)
       })
     )
+    forEachCustomFilterChip(projectFilter, store.settings.customProperties, 'project', addChip)
     if (projectFilter.sortBy !== 'default') {
-      addChip(`Sort: ${formatSortChipLabel(projectFilter.sortBy, projectFilter.sortDir)}`, () => {
+      addChip(`Sort: ${formatSortChipLabel(projectFilter.sortBy, projectFilter.sortDir, store.settings.customProperties)}`, () => {
         projectFilter.sortBy = 'default'
         projectFilter.sortDir = 'asc'
       })
@@ -2443,11 +2557,7 @@ function renderProjectsPane(
       clearBtn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        projectFilter.statuses = []
-        projectFilter.statusGroups = []
-        projectFilter.priorities = []
-        projectFilter.labels = []
-        projectFilter.targetDueStates = []
+        clearProjectFieldFilters(projectFilter)
         projectFilter.sortBy = 'default'
         projectFilter.sortDir = 'asc'
         persistHubViewState(ctx, state)
@@ -2460,7 +2570,7 @@ function renderProjectsPane(
     viewsBar.getActiveTabEl()?.classList.toggle('latm-view-tab-dirty', isDirty)
 
     const hasUnsavedFiltersOrSearch =
-      countActiveProjectFilters(projectFilter) > 0 ||
+      countActiveProjectFilters(projectFilter, store.settings.customProperties) > 0 ||
       projectFilter.search.trim().length > 0 ||
       projectFilter.sortBy !== 'default'
 
@@ -2586,7 +2696,7 @@ function renderProjectsPane(
       empty.textContent =
         store.isInitialLoading && allProjects.length === 0
           ? 'Loading projects…'
-          : projectFilter.search.trim() || countActiveProjectFilters(projectFilter) > 0
+          : projectFilter.search.trim() || countActiveProjectFilters(projectFilter, store.settings.customProperties) > 0
             ? 'No projects match the current filter.'
             : 'No projects in this status group yet.'
       body.appendChild(empty)
@@ -2813,7 +2923,7 @@ function renderProjectsPane(
         renderSortOptionsSection<ProjectSortBy>(doc, {
           sortBy: projectFilter.sortBy,
           sortDir: projectFilter.sortDir,
-          options: PROJECT_SORT_OPTIONS,
+          options: withCustomPropertySortOptions(PROJECT_SORT_OPTIONS, store.settings.customProperties, 'project'),
           defaultValue: 'default',
           onSelectSortBy: (nextSortBy) => {
             projectFilter.sortBy = nextSortBy
@@ -2880,11 +2990,7 @@ function openProjectsFilterPopover(
     clearAll.className = 'latm-link-btn forbid-edit'
     clearAll.textContent = 'Clear all'
     clearAll.addEventListener('click', () => {
-      filter.statuses = []
-      filter.statusGroups = []
-      filter.priorities = []
-      filter.labels = []
-      filter.targetDueStates = []
+      clearProjectFieldFilters(filter)
       onChanged()
       close()
     })
@@ -3045,6 +3151,18 @@ function openProjectsFilterPopover(
       lblSec.appendChild(lblWrap)
       body.appendChild(lblSec)
     }
+
+    // 6. Custom property sections (F1.2)
+    appendCustomPropertyFilterSections(doc, body, {
+      defs: settings.customProperties,
+      entityType: 'project',
+      entities: store.getAllProjects(),
+      filter,
+      onToggled: () => {
+        onChanged()
+        renderPopoverBody(pop, close)
+      },
+    })
 
     pop.appendChild(body)
     restoreScroll()

@@ -14,14 +14,30 @@ export function closeActivePicker(): void {
   closePopover(POPOVER_KEYS.picker)
 }
 
-function createBasePopover(
+export interface BasePopoverOptions {
+  /** `data-latm-mount` value (default `picker-popover`). */
+  mount?: string
+  /** Optional `.latm-popover-header` title shown at the top. */
+  header?: string
+  /** Mousedowns inside elements matching this selector do not close the popover (e.g. a page autocomplete dropdown it opened). */
+  keepOpenOnSelector?: string
+}
+
+/**
+ * Shared picker popover shell: closes any other open picker, stops click propagation, closes on
+ * outside mousedown / `Esc` once `attachGlobalListeners` runs, and registers under `POPOVER_KEYS.picker`.
+ * It is positioned immediately; call `reposition()` after filling it if its size changed.
+ */
+export function createBasePopover(
   doc: Document,
   anchor: AnchorRect,
   ariaLabel: string,
-  extraClass = ''
+  extraClass = '',
+  options: BasePopoverOptions = {}
 ): {
   pop: HTMLDivElement
   close: () => void
+  reposition: () => void
   attachGlobalListeners: (onEscape?: () => void) => void
   /** Registers `fn` to run once when the popover closes (any way: outside click, Esc, replaced). */
   onClose: (fn: () => void) => void
@@ -30,10 +46,16 @@ function createBasePopover(
 
   const pop = doc.createElement('div')
   pop.className = `latm-popover ${extraClass} forbid-edit`.trim()
-  pop.setAttribute('data-latm-mount', 'picker-popover')
+  pop.setAttribute('data-latm-mount', options.mount ?? 'picker-popover')
   pop.setAttribute('role', 'dialog')
   pop.setAttribute('aria-label', ariaLabel)
   stopEvents(pop, ['mousedown', 'mouseup', 'click'])
+  if (options.header) {
+    const header = doc.createElement('div')
+    header.className = 'latm-popover-header'
+    header.textContent = options.header
+    pop.appendChild(header)
+  }
 
   let closed = false
   let cleanupListeners: (() => void) | null = null
@@ -55,6 +77,8 @@ function createBasePopover(
 
   const attachGlobalListeners = (onEscape?: () => void) => {
     const onOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (options.keepOpenOnSelector && target?.closest?.(options.keepOpenOnSelector)) return
       if (!pop.contains(e.target as Node)) close()
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -82,11 +106,45 @@ function createBasePopover(
   pop.style.left = '0px'
   pop.style.top = '0px'
   doc.body.appendChild(pop)
-  positionAnchoredElement(doc, pop, anchor)
+  const reposition = () => {
+    if (!closed) positionAnchoredElement(doc, pop, anchor)
+  }
+  reposition()
   pop.style.visibility = 'visible'
   unregisterPopover = registerActivePopover(POPOVER_KEYS.picker, close)
 
-  return { pop, close, attachGlobalListeners, onClose }
+  return { pop, close, reposition, attachGlobalListeners, onClose }
+}
+
+/**
+ * A picker list row with a color dot, its label and, when `selected`, a check mark (labels
+ * picker, custom select / multi-select editors). The caller adds the click handler.
+ */
+export function createDotPickerItem(
+  doc: Document,
+  opts: { label: string; selected: boolean; dotColor: string; dotClass: string }
+): HTMLButtonElement {
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-popover-item forbid-edit'
+  if (opts.selected) btn.classList.add('latm-popover-item-selected')
+
+  const dot = doc.createElement('span')
+  dot.className = opts.dotClass
+  dot.style.backgroundColor = opts.dotColor
+
+  const txt = doc.createElement('span')
+  txt.className = 'latm-popover-item-label'
+  txt.textContent = opts.label
+  btn.append(dot, txt)
+
+  if (opts.selected) {
+    const ck = doc.createElement('span')
+    ck.className = 'latm-popover-item-check'
+    ck.appendChild(createUiIcon(doc, 'check', 13))
+    btn.appendChild(ck)
+  }
+  return btn
 }
 
 export function openPriorityPicker(
@@ -406,27 +464,12 @@ export function openLabelsPicker(
     const matching = sorted.filter((l) => !qLower || l.toLowerCase().includes(qLower))
 
     for (const labelName of matching) {
-      const isSelected = selected.has(labelName)
-      const btn = doc.createElement('button')
-      btn.type = 'button'
-      btn.className = 'latm-popover-item forbid-edit'
-      if (isSelected) btn.classList.add('latm-popover-item-selected')
-
-      const dot = doc.createElement('span')
-      dot.className = 'latm-label-dot'
-      dot.style.backgroundColor = getLabelColor(labelName, opts.labelColors)
-
-      const txt = doc.createElement('span')
-      txt.className = 'latm-popover-item-label'
-      txt.textContent = labelName
-      btn.append(dot, txt)
-
-      if (isSelected) {
-        const ck = doc.createElement('span')
-        ck.className = 'latm-popover-item-check'
-        ck.appendChild(createUiIcon(doc, 'check', 13))
-        btn.appendChild(ck)
-      }
+      const btn = createDotPickerItem(doc, {
+        label: labelName,
+        selected: selected.has(labelName),
+        dotColor: getLabelColor(labelName, opts.labelColors),
+        dotClass: 'latm-label-dot',
+      })
 
       btn.addEventListener('click', (e) => {
         e.preventDefault()

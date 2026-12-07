@@ -93,6 +93,13 @@ export type TaskSortBy =
   | 'edited'
   | 'statusChanged'
   | 'name'
+  | CustomPropertySortBy
+
+/**
+ * Sort by a user-defined custom property (F1.2): `prop:<key>`, `<key>` being a
+ * `CustomPropertyDef.key`. See `model/customProperties.ts`.
+ */
+export type CustomPropertySortBy = `prop:${string}`
 
 export type SortDirection = 'asc' | 'desc'
 
@@ -122,6 +129,7 @@ export type ProjectSortBy =
   | 'edited'
   | 'statusChanged'
   | 'name'
+  | CustomPropertySortBy
 
 export type DueFilter = 'overdue' | 'today' | 'upcoming' | 'none'
 
@@ -137,7 +145,72 @@ export interface ProjectFilterState {
   priorities: Array<Priority | 'None'>
   labels: string[]
   targetDueStates: DueFilter[]
+  /** Custom property filters (F1.2); omitted when none. See `CustomPropertyFilters`. */
+  customFilters?: CustomPropertyFilters
 }
+
+// =============================================================================
+// Custom properties (F1.2, `model/customProperties.ts`)
+// =============================================================================
+
+export type CustomPropertyType =
+  | 'text'
+  | 'number'
+  | 'select'
+  | 'multi-select'
+  | 'date'
+  | 'checkbox'
+  | 'page-link'
+
+export type CustomPropertyAppliesTo = EntityType | 'both'
+
+export interface CustomPropertyOption {
+  /** Exactly what is written to Markdown (case-insensitively unique, no commas). */
+  value: string
+  /** `#rgb` / `#rrggbb` swatch; omitted = derived from the value like a label color. */
+  color?: string
+}
+
+/**
+ * A user-defined Task/Project property, stored in `latm-state` (`customProperties`). Its
+ * values live natively in each entity's Block 1 as `<key>:: <value>` lines.
+ */
+export interface CustomPropertyDef {
+  /** Normalized Markdown property key, derived from the name (renames migrate pages). */
+  key: string
+  /** Display name. */
+  label: string
+  type: CustomPropertyType
+  appliesTo: CustomPropertyAppliesTo
+  /** Choices of `select` / `multi-select` properties (absent for other types). */
+  options?: CustomPropertyOption[]
+  /** `page-link` (Node) only: limits the pages its editor suggests (absent = any page). */
+  nodeFilter?: CustomPropertyNodeFilter
+  /** `page-link` (Node) only: holds several pages (`key:: [[A]], [[B]]`) instead of one. */
+  multiple?: true
+}
+
+/**
+ * Which pages a Node property suggests: pages tagged with (`kind: 'tag'`, page `tags::`) or
+ * whose page property `property` has (`kind: 'property'`) the value (`is`, exactly one value)
+ * or any of the values (`one-of`). Tags are stored without `#`; tags/values need not exist yet.
+ */
+export interface CustomPropertyNodeFilter {
+  kind: 'tag' | 'property'
+  /** Page property key (kebab-case) when `kind` is `property`. */
+  property?: string
+  operator: 'is' | 'one-of'
+  values: string[]
+}
+
+/** A custom property value as read from Markdown (`readCustomPropertyValue`). */
+export type CustomPropertyValue = string | number | boolean | string[] | null
+
+/**
+ * Custom property filters, keyed by property key: each list holds filter tokens OR-ed
+ * together (values, or `__empty__` / `__any__` / type-specific tokens); keys are AND-ed.
+ */
+export type CustomPropertyFilters = Record<string, string[]>
 
 export interface ProjectSavedView {
   id: string
@@ -187,6 +260,8 @@ export interface GraphState {
   savedViews: SavedView[]
   projectSavedViews: ProjectSavedView[]
   viewSorts: Record<string, ViewSortConfig>
+  /** Custom property definitions (F1.2), in display order. */
+  customProperties: CustomPropertyDef[]
   hubViewState?: HubViewState
   /**
    * Durable monotonic floor for the next `T-N` / `P-N` number (Decision B2): allocation
@@ -210,6 +285,8 @@ export interface PluginSettings {
   savedViews: SavedView[]
   projectSavedViews: ProjectSavedView[]
   viewSorts: Record<string, ViewSortConfig>
+  /** Graph-synced custom property definitions from `GraphState` (see there). */
+  customProperties: CustomPropertyDef[]
   hubViewState?: HubViewState
   /** Graph-synced ID counters from `GraphState` (see there). */
   nextTaskId?: number
@@ -256,6 +333,13 @@ export interface TaskRecord {
    * Like `rawBlock1Content` / `hasPropertiesBlock`, set together via `block1RecordFields`.
    */
   statusHistory: StatusTransition[]
+  /**
+   * Raw Block 1 values of every non-reserved property (F1.2), keyed by lower-case key
+   * (`parseCustomPropertyRawValues`). Kept independent of the current definitions, which are
+   * applied when read (`readCustomPropertyValue`), so a definition change needs no re-read.
+   * Set together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  customProperties: Record<string, string>
 }
 
 export interface ProjectRecord {
@@ -281,6 +365,13 @@ export interface ProjectRecord {
    * Like `rawBlock1Content` / `hasPropertiesBlock`, set together via `block1RecordFields`.
    */
   statusHistory: StatusTransition[]
+  /**
+   * Raw Block 1 values of every non-reserved property (F1.2), keyed by lower-case key
+   * (`parseCustomPropertyRawValues`). Kept independent of the current definitions, which are
+   * applied when read (`readCustomPropertyValue`), so a definition change needs no re-read.
+   * Set together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  customProperties: Record<string, string>
 }
 
 export type EntityRecord = TaskRecord | ProjectRecord
@@ -297,6 +388,8 @@ export interface FilterState {
   labels: string[]
   projects: Array<string | '__unassigned__'>
   dueStates: DueFilter[]
+  /** Custom property filters (F1.2); omitted when none. See `CustomPropertyFilters`. */
+  customFilters?: CustomPropertyFilters
 }
 
 export interface TaskGroup {

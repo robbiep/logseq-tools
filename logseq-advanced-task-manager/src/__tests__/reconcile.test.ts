@@ -47,6 +47,7 @@ function makeTask(
     rawBlock1Content: null,
     hasPropertiesBlock: false,
     statusHistory: [],
+    customProperties: {},
     ...overrides,
   }
 }

@@ -1,3 +1,4 @@
+import { sanitizeCustomPropertyDefs } from './customProperties'
 import {
   ALL_STATUS_GROUP_TAB,
   type EntityType,
@@ -437,6 +438,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   enableLinkedTodoSync: true,
   savedViews: [],
   projectSavedViews: [],
+  customProperties: [],
   viewSorts: {},
 }
 
@@ -724,6 +726,7 @@ export function parseSettings(raw: Record<string, unknown> | undefined | null): 
     savedViews: sanitizeSavedViews(src.savedViews, defaultHubGroupBy),
     projectSavedViews: sanitizeProjectSavedViews(src.projectSavedViews),
     viewSorts: sanitizeViewSortsMap(src.viewSorts),
+    customProperties: sanitizeCustomPropertyDefs(src.customProperties),
     ...(sanitizeHubViewState(src.hubViewState, defaultHubGroupBy)
       ? { hubViewState: sanitizeHubViewState(src.hubViewState, defaultHubGroupBy) }
       : {}),
@@ -754,6 +757,7 @@ export function buildMergedSettings(
     savedViews: graphState.savedViews,
     projectSavedViews: graphState.projectSavedViews,
     viewSorts: graphState.viewSorts,
+    customProperties: graphState.customProperties,
     hubViewState: graphState.hubViewState,
     nextTaskId: graphState.nextTaskId,
     nextProjectId: graphState.nextProjectId,

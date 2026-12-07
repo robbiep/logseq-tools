@@ -30,6 +30,7 @@ import {
   flushPendingKeyboardGrabFocus,
   renderGroupedList,
 } from './groupedList'
+import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
@@ -46,6 +47,8 @@ import {
   handleTaskListReorder,
   persistGraphStatePatch,
   renderSortOptionsSection,
+  TASK_SORT_OPTIONS,
+  withCustomPropertySortOptions,
 } from './sortUi'
 import { openStatusPopover } from './statusPopover'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
@@ -434,6 +437,10 @@ export function renderProjectHeader(
 
   card.appendChild(metaBar)
 
+  // Custom properties (F1.2): one editable pill per definition that applies to projects.
+  const customBar = renderCustomPropertiesBar(ctx, project)
+  if (customBar) card.appendChild(customBar)
+
   if (project.createdAt || project.editedAt || project.statusChangedAt) {
     const tsRow = doc.createElement('div')
     tsRow.className = 'latm-timestamps-row'
@@ -513,7 +520,7 @@ export function renderProjectHeader(
     lbl.textContent =
       viewState.sortBy === 'custom'
         ? 'Sort'
-        : `Sort: ${formatSortChipLabel(viewState.sortBy, viewState.sortDir)}`
+        : `Sort: ${formatSortChipLabel(viewState.sortBy, viewState.sortDir, store.settings.customProperties)}`
     sortBtn.appendChild(lbl)
     sortBtn.classList.toggle('latm-toggle-pill-active', viewState.sortBy !== 'custom')
   }
@@ -677,6 +684,7 @@ export function renderProjectHeader(
         renderSortOptionsSection(doc, {
           sortBy: viewState.sortBy,
           sortDir: viewState.sortDir,
+          options: withCustomPropertySortOptions(TASK_SORT_OPTIONS, store.settings.customProperties, 'task'),
           onSelectSortBy: (nextSortBy) => {
             const nextDir = nextSortBy === 'custom' ? 'asc' : viewState.sortDir
             persistProjectSort(nextSortBy, nextDir)

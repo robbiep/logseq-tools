@@ -6,8 +6,10 @@ import type {
   StatusGroupId,
   StatusIconId,
 } from '../model/types'
+import { customPropertyKeyRenameMaps } from '../model/customProperties'
 import {
   rewriteHubViewStateForStatusChanges,
+  rewriteViewStateForCustomPropertyKeyRenames,
   rewriteProjectSavedViewsForStatusChanges,
   rewriteSavedViewsForStatusChanges,
 } from '../model/views'
@@ -32,6 +34,14 @@ import { isGraphChangedError } from '../data/graphChanged'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { closeActiveIconPicker, openIconPicker } from './iconPicker'
+import {
+  customPropertyDraftsToDefs,
+  getCustomPropertyKeyRenames,
+  renderCustomPropertiesSettings,
+  toCustomPropertyDrafts,
+  validateCustomPropertyDrafts,
+  type CustomPropertyDraft,
+} from './customPropertiesSettings'
 import { createStatusIcon, createUiIcon } from './icons'
 import { closeActiveModal, openDeleteStatusModal } from './modals'
 import { stopEvents, toAnchorRect } from './popoverPosition'
@@ -92,6 +102,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: HubGroupBy
     showCompletedByDefault: boolean
     enableLinkedTodoSync: boolean
+    customProperties: CustomPropertyDraft[]
   } = {
     taskStatuses: toDraftList(initialTaskStatuses),
     projectStatuses: toDraftList(initialProjectStatuses),
@@ -99,9 +110,12 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: store.settings.defaultHubGroupBy,
     showCompletedByDefault: store.settings.showCompletedByDefault,
     enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
+    customProperties: toCustomPropertyDrafts(store.settings.customProperties),
   }
+  const initialCustomPropertiesJson = JSON.stringify(store.settings.customProperties)
 
-  let activeTab: EntityType = 'task'
+  /** Workflow tabs edit one entity type's statuses; `properties` is the Custom Properties tab. */
+  let activeTab: EntityType | 'properties' = 'task'
   let pendingAdd: PendingAddState | null = null
   let dragSourceIndex: number | null = null
 
@@ -260,12 +274,19 @@ export function openSettingsDrawer(ctx: UiContext): void {
       refs.errEl.style.display = msg ? 'block' : 'none'
     }
 
-    const allValid = taskVal.valid && projVal.valid
+    const propsValid = validateCustomPropertyDrafts(draft.customProperties).valid
+    const allValid = taskVal.valid && projVal.valid && propsValid
     if (saveBtnRef) {
       saveBtnRef.disabled = !allValid
     }
     if (globalErrRef) {
-      if (!allValid) {
+      if (taskVal.valid && projVal.valid && !propsValid) {
+        globalErrRef.textContent =
+          activeTab === 'properties'
+            ? 'Fix the custom properties marked above before saving.'
+            : 'Fix the invalid custom properties (Custom Properties tab) before saving.'
+        globalErrRef.style.display = 'block'
+      } else if (!allValid) {
         const otherTabInvalid = activeTab === 'task' ? !projVal.valid : !taskVal.valid
         globalErrRef.textContent = otherTabInvalid
           ? `Fix duplicate or empty status names in ${activeTab === 'task' ? 'Project' : 'Task'} Workflow before saving.`
@@ -753,6 +774,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     for (const [tabKey, label] of [
       ['task', 'Task Workflow'],
       ['project', 'Project Workflow'],
+      ['properties', 'Custom Properties'],
     ] as const) {
       const btn = doc.createElement('button')
       btn.type = 'button'
@@ -770,7 +792,13 @@ export function openSettingsDrawer(ctx: UiContext): void {
     }
     body.appendChild(tabBar)
 
-    if (activeTab === 'task') {
+    if (activeTab === 'properties') {
+      body.appendChild(
+        renderCustomPropertiesSettings(doc, draft.customProperties, () => updateValidationUi(), {
+          listPagePropertyKeys: ctx.listPagePropertyKeys,
+        })
+      )
+    } else if (activeTab === 'task') {
       body.appendChild(renderGroupBoard('task', draft.taskStatuses, deletedTaskTargets))
     } else {
       body.appendChild(renderGroupBoard('project', draft.projectStatuses, deletedProjectTargets))
@@ -890,7 +918,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     saveBtn.addEventListener('click', () => {
       const taskVal = validateStatusList(draft.taskStatuses)
       const projVal = validateStatusList(draft.projectStatuses)
-      if (!taskVal.valid || !projVal.valid) {
+      if (!taskVal.valid || !projVal.valid || !validateCustomPropertyDrafts(draft.customProperties).valid) {
         updateValidationUi()
         return
       }
@@ -936,6 +964,22 @@ export function openSettingsDrawer(ctx: UiContext): void {
         projectPlan
       )
 
+      // Custom property key renames (a renamed property's derived key changed).
+      const keyRenames = getCustomPropertyKeyRenames(draft.customProperties)
+      const { task: taskKeyRenames, project: projectKeyRenames } = customPropertyKeyRenameMaps(keyRenames)
+      const keyViewRewrite = rewriteViewStateForCustomPropertyKeyRenames(
+        {
+          savedViews: savedViewRewrite.changed ? savedViewRewrite.views : store.settings.savedViews,
+          projectSavedViews: projectViewRewrite.changed
+            ? projectViewRewrite.views
+            : store.settings.projectSavedViews,
+          viewSorts: store.settings.viewSorts,
+          hubViewState: hubViewRewrite.changed ? hubViewRewrite.hubViewState : store.settings.hubViewState,
+        },
+        taskKeyRenames,
+        projectKeyRenames
+      )
+
       const graphPatch: Partial<GraphState> = {
         taskStatuses: cleanedTasks.length > 0 ? cleanedTasks : DEFAULT_SETTINGS.taskStatuses,
         projectStatuses:
@@ -943,6 +987,12 @@ export function openSettingsDrawer(ctx: UiContext): void {
         ...(savedViewRewrite.changed ? { savedViews: savedViewRewrite.views } : {}),
         ...(projectViewRewrite.changed ? { projectSavedViews: projectViewRewrite.views } : {}),
         ...(hubViewRewrite.changed ? { hubViewState: hubViewRewrite.hubViewState } : {}),
+        ...keyViewRewrite,
+      }
+      // Only when edited, so an untouched list never overrides another machine's changes.
+      const nextCustomProperties = customPropertyDraftsToDefs(draft.customProperties)
+      if (JSON.stringify(nextCustomProperties) !== initialCustomPropertiesJson) {
+        graphPatch.customProperties = nextCustomProperties
       }
       const localSettings = {
         hideRawPropertiesOnEntityPages: draft.hideRawPropertiesOnEntityPages,
@@ -957,6 +1007,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
       store.updateSettings({ ...store.settings, ...localSettings })
       // Before saving: the save re-renders mounted Hubs from their own filter state.
       ctx.rewriteLiveHubStatusFilters?.(taskPlan, projectPlan)
+      if (keyRenames.length > 0) ctx.rewriteLiveHubCustomPropertyKeys?.(taskKeyRenames, projectKeyRenames)
       if (ctx.saveGraphState) {
         ctx.saveGraphState(graphPatch)
       } else {
@@ -972,8 +1023,13 @@ export function openSettingsDrawer(ctx: UiContext): void {
         new Set(projectPlan.statusMap.keys())
       )
 
-      if (affectedTasksCount === 0 && affectedProjectsCount === 0) {
-        ctx.showToast('Workflow settings saved.', 'success')
+      const hasKeyRenameTargets = [
+        ...store.getAllTasks().map((t) => [t, taskKeyRenames] as const),
+        ...store.getAllProjects().map((p) => [p, projectKeyRenames] as const),
+      ].some(([e, m]) => Object.keys(e.customProperties).some((k) => m.has(k)))
+
+      if (affectedTasksCount === 0 && affectedProjectsCount === 0 && !hasKeyRenameTargets) {
+        ctx.showToast('Settings saved.', 'success')
         close()
         return
       }
@@ -1004,16 +1060,31 @@ export function openSettingsDrawer(ctx: UiContext): void {
           allFailed.push(...res.failedPages)
         }
 
+        let renamedCount = 0
+        const conflictPages: string[] = []
+        if (hasKeyRenameTargets) {
+          const res = await ctx.mutations.renameCustomPropertyKeys(keyRenames)
+          renamedCount = res.updatedCount
+          allFailed.push(...res.failedPages)
+          conflictPages.push(...res.conflictPages)
+        }
+
+        if (conflictPages.length > 0) {
+          ctx.showToast(
+            `Settings saved. ${conflictPages.length} page(s) already had the new property key, so their old line was kept: ${conflictPages.slice(0, 3).join(', ')}${conflictPages.length > 3 ? ', …' : ''}`,
+            'warning'
+          )
+        }
         if (allFailed.length > 0) {
           ctx.showToast(
-            `Workflow settings saved. Updated ${totalUpdated} item(s), ${allFailed.length} failed.`,
+            `Settings saved. Updated ${totalUpdated + renamedCount} item(s), ${allFailed.length} failed.`,
             'warning'
           )
         } else {
-          ctx.showToast(
-            `Workflow settings saved. Updated ${totalUpdated} task/project status(es).`,
-            'success'
-          )
+          const parts: string[] = []
+          if (totalUpdated > 0) parts.push(`Updated ${totalUpdated} task/project status(es).`)
+          if (renamedCount > 0) parts.push(`Renamed custom properties on ${renamedCount} page(s).`)
+          ctx.showToast(`Settings saved. ${parts.join(' ')}`.trim(), 'success')
         }
         close()
       }
@@ -1024,7 +1095,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
           if (isGraphChangedError(err)) close()
           throw err
         }),
-        'Status migration failed'
+        'Settings migration failed'
       )
     })
 

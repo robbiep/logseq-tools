@@ -28,6 +28,7 @@ import {
   flushPendingKeyboardGrabFocus,
   renderGroupedList,
 } from './groupedList'
+import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -469,6 +470,10 @@ export function renderTaskHeader(
   metaBar.appendChild(labelsWrap)
 
   card.appendChild(metaBar)
+
+  // Custom properties (F1.2): one editable pill per definition that applies to tasks.
+  const customBar = renderCustomPropertiesBar(ctx, task)
+  if (customBar) card.appendChild(customBar)
 
   if (task.createdAt || task.editedAt || task.statusChangedAt) {
     const tsRow = doc.createElement('div')
