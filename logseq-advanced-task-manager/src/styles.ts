@@ -4417,4 +4417,155 @@ body.latm-dragging-active,
 .latm-entity-compact .latm-timestamps-row {
   gap: 4px 10px;
 }
+
+/* Custom properties (F1.2): header pills, editor popovers, Settings tab */
+.latm-cprop-bar {
+  margin-top: 8px;
+}
+
+.latm-cprop-popover {
+  min-width: 240px;
+  max-width: 320px;
+}
+
+.latm-cprop-hint {
+  margin-bottom: 12px;
+}
+
+.latm-cprop-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.latm-cprop-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.latm-cprop-row .latm-cprop-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.latm-cprop-row select {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.latm-cprop-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.latm-cprop-key-fixed {
+  font-size: 12px;
+}
+
+/* Node editor: one picker popover (like the project picker) with inline page results. */
+.latm-cprop-popover.latm-cprop-node-popover {
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  padding: 0;
+}
+
+.latm-cprop-node-chips {
+  padding: 8px 8px 0;
+}
+
+.latm-cprop-node-popover .latm-rename-error {
+  margin-top: 6px;
+}
+
+.latm-page-ac.latm-page-ac-inline {
+  position: static;
+  z-index: auto;
+  width: auto;
+  max-width: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  font-size: inherit;
+}
+
+.latm-page-ac-inline .latm-page-ac-header {
+  background: transparent;
+  border-bottom: none;
+  padding: 8px 12px 2px;
+}
+
+.latm-cprop-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--ls-secondary-text-color, #888);
+  border-radius: 3px;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+.latm-cprop-checkbox-checked {
+  background: var(--ls-link-text-color, #2563eb);
+  border-color: var(--ls-link-text-color, #2563eb);
+  color: #fff;
+}
+
+.latm-cprop-node-multiple {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.latm-cprop-node-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.latm-cprop-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.latm-cprop-option-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 4px 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+  font-size: 12px;
+}
+
+.latm-cprop-option-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.latm-cprop-option-remove {
+  border: none;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.latm-cprop-options .latm-cprop-option-input {
+  flex: 1 1 140px;
+  min-width: 120px;
+}
 `

@@ -12,6 +12,7 @@ import { parseEntityPageName } from '../model/naming'
 import { parseBlock1Meta } from '../model/latmBlock1'
 import {
   isPropertiesBlock,
+  parseCustomPropertyRawValues,
   parseProjectProperties,
   parseTaskProperties,
 } from '../model/properties'
@@ -1140,6 +1141,7 @@ export class TaskManagerStore {
       block1Content !== null ? isPropertiesBlock(block1Content) : hasFallbackProps
     // Block 1's `latm` comment holds the manual rank (tasks) and the status history.
     const meta = parseBlock1Meta(block1Content)
+    const customProperties = parseCustomPropertyRawValues(block1Content, fallbackProps)
 
     if (parsed.entityType === 'task') {
       const fields = parseTaskProperties(block1Content, fallbackProps)
@@ -1165,6 +1167,7 @@ export class TaskManagerStore {
         rawBlock1Content: block1Content,
         hasPropertiesBlock,
         statusHistory: meta.history,
+        customProperties,
       }
     }
 
@@ -1188,6 +1191,7 @@ export class TaskManagerStore {
       rawBlock1Content: block1Content,
       hasPropertiesBlock,
       statusHistory: meta.history,
+      customProperties,
     }
   }
 

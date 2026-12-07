@@ -48,6 +48,7 @@ describe('openCreateTaskModal interactive property pickers', () => {
         rawBlock1Content: null,
         hasPropertiesBlock: true,
         statusHistory: [],
+        customProperties: {},
       },
       titleChanged: false,
     }))
@@ -68,6 +69,7 @@ describe('openCreateTaskModal interactive property pickers', () => {
         rawBlock1Content: null,
         hasPropertiesBlock: true,
         statusHistory: [],
+        customProperties: {},
       }
       store.upsertLocalEntity(created)
       return { project: created, titleChanged: false }

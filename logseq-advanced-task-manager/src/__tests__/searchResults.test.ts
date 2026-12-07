@@ -31,6 +31,7 @@ describe('SearchResultsManager (jsdom)', () => {
           rawBlock1Content: null,
           hasPropertiesBlock: false,
           statusHistory: [],
+          customProperties: {},
         },
       ],
       [
@@ -53,6 +54,7 @@ describe('SearchResultsManager (jsdom)', () => {
           rawBlock1Content: null,
           hasPropertiesBlock: false,
           statusHistory: [],
+          customProperties: {},
         },
       ],
     ])
@@ -75,6 +77,7 @@ describe('SearchResultsManager (jsdom)', () => {
           rawBlock1Content: null,
           hasPropertiesBlock: false,
           statusHistory: [],
+          customProperties: {},
         },
       ],
     ])

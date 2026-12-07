@@ -1,5 +1,6 @@
+import { pickCustomPropertyRawValues } from './customProperties'
 import { isLatmBlock1Line, parseBlock1Meta, serializeBlock1MetaComment, type Block1Meta } from './latmBlock1'
-import { stripWikiLink, toWikiLink } from './naming'
+import { camelToKebabKey, stripWikiLink, toWikiLink } from './naming'
 import type { EntityRecord, Priority } from './types'
 
 const PROP_LINE_RE = /^([A-Za-z0-9_-]+)::\s*(.*)$/
@@ -99,16 +100,14 @@ function parsePageLinkValue(raw: unknown): string | null {
   return cleaned || null
 }
 
-function normalizePropertyObject(
+/** Logseq page properties (camelCase keys, as the plugin API reports them) with kebab-case keys. */
+export function normalizePropertyObject(
   rawObj: Record<string, unknown> | undefined | null
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (!rawObj || typeof rawObj !== 'object') return out
   for (const [k, v] of Object.entries(rawObj)) {
-    const kebab = k
-      .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-      .toLowerCase()
-    out[kebab] = v
+    out[camelToKebabKey(k)] = v
   }
   return out
 }
@@ -150,6 +149,29 @@ export function parseTaskProperties(
     editedAt: parsePageLinkValue(getVal('edited')),
     statusChangedAt: parsePageLinkValue(getVal('status-changed')),
   }
+}
+
+/**
+ * Raw values of every non-reserved Block 1 property (custom properties, F1.2), keyed by
+ * lower-case key. Read from `block1Content` when it is a properties block; when Block 1 was
+ * not read (`null`), from Logseq's page properties (`fallbackProps`, camelCase keys
+ * normalized to kebab-case, list values joined with `, `).
+ */
+export function parseCustomPropertyRawValues(
+  block1Content: string | null | undefined,
+  fallbackProps?: Record<string, unknown> | null
+): Record<string, string> {
+  if (typeof block1Content === 'string') {
+    return isPropertiesBlock(block1Content)
+      ? pickCustomPropertyRawValues(parseRawProperties(block1Content))
+      : {}
+  }
+  const raw: Record<string, string> = {}
+  for (const [key, value] of Object.entries(normalizePropertyObject(fallbackProps))) {
+    if (value === null || value === undefined) continue
+    raw[key] = Array.isArray(value) ? value.map((v) => String(v)).join(', ') : String(value)
+  }
+  return pickCustomPropertyRawValues(raw)
 }
 
 export interface ParsedProjectFields {
@@ -198,11 +220,17 @@ export function parseProjectProperties(
  * property lines a hand edit left below it move above it. `meta` replaces the stored metadata
  * (`null` drops the comment); when omitted, the existing comment line is kept verbatim. Extra
  * `latm` comment lines are dropped (the first one wins, as in `parseBlock1Meta`).
+ *
+ * `renameKeys` (`old -> new`, lower-case) renames property lines in place, keeping their value
+ * and position (custom property key renames). A rename whose target key is already on the page
+ * (and not itself renamed away) is skipped, so no value is ever overwritten; `updates` apply to
+ * the keys as they are after renaming.
  */
 export function patchPropertiesContent(
   existingContent: string | null | undefined,
   updates: Record<string, string | null | undefined>,
-  meta?: Readonly<Block1Meta> | null
+  meta?: Readonly<Block1Meta> | null,
+  renameKeys?: ReadonlyMap<string, string>
 ): string {
   const normalizedUpdates = new Map<string, string | null>()
   for (const [k, v] of Object.entries(updates)) {
@@ -213,6 +241,19 @@ export function patchPropertiesContent(
   }
 
   const lines = (existingContent ?? '').split(/\r?\n/)
+  const renames = new Map<string, string>()
+  if (renameKeys && renameKeys.size > 0) {
+    const present = new Set<string>()
+    for (const line of lines) {
+      const m = line.trim().match(PROP_LINE_RE)
+      if (m) present.add(m[1].trim().toLowerCase())
+    }
+    for (const [from, to] of renameKeys) {
+      if (!present.has(from) || from === to) continue
+      if (present.has(to) && !renameKeys.has(to)) continue
+      renames.set(from, to)
+    }
+  }
   const outLines: string[] = []
   const handledKeys = new Set<string>()
   let existingComment: string | null = null
@@ -229,8 +270,13 @@ export function patchPropertiesContent(
       outLines.push(rawLine)
       continue
     }
-    const rawKey = match[1].trim()
+    const renamedTo = renames.get(match[1].trim().toLowerCase())
+    const rawKey = renamedTo ?? match[1].trim()
     const keyLower = rawKey.toLowerCase()
+    if (renamedTo && !normalizedUpdates.has(keyLower)) {
+      outLines.push(`${rawKey}:: ${match[2].trim()}`)
+      continue
+    }
     if (normalizedUpdates.has(keyLower)) {
       handledKeys.add(keyLower)
       const nextVal = normalizedUpdates.get(keyLower)
@@ -297,15 +343,16 @@ export function replacePropertyLinkTarget(
 
 /**
  * The entity-record fields derived from Block 1's content. Spread into a record whenever its
- * Block 1 is (re)written or re-read, so the content, its properties-block flag and the status
- * history from its `latm` comment never disagree.
+ * Block 1 is (re)written or re-read, so the content, its properties-block flag, the status
+ * history from its `latm` comment and the custom property values never disagree.
  */
 export function block1RecordFields(
   content: string
-): Pick<EntityRecord, 'rawBlock1Content' | 'hasPropertiesBlock' | 'statusHistory'> {
+): Pick<EntityRecord, 'rawBlock1Content' | 'hasPropertiesBlock' | 'statusHistory' | 'customProperties'> {
   return {
     rawBlock1Content: content,
     hasPropertiesBlock: isPropertiesBlock(content),
     statusHistory: parseBlock1Meta(content).history,
+    customProperties: parseCustomPropertyRawValues(content),
   }
 }

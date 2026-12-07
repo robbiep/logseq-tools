@@ -1,0 +1,721 @@
+/**
+ * F1.2: custom properties for Tasks & Projects (schema in `latm-state`, values as native
+ * Block 1 `key:: value` lines, filtering and sorting in the Hub).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EntityMutations } from '../data/mutations'
+import { PageIndex } from '../data/pageIndex'
+import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
+import {
+  countActiveCustomPropertyFilters,
+  CUSTOM_FILTER_ANY,
+  CUSTOM_FILTER_EMPTY,
+  describeNodeFilterMismatch,
+  formatCustomPropertyDisplay,
+  getCustomPropertyFilterChoices,
+  isReservedPropertyKey,
+  matchesCustomPropertyFilter,
+  matchesNodeFilter,
+  nodeFilterPagePropertyLine,
+  normalizeCustomPropertyKey,
+  parseCustomPropertySortBy,
+  readCustomPropertyValue,
+  renameCustomPropertyFilterKeys,
+  sameCustomPropertyFilters,
+  sanitizeCustomPropertyDefs,
+  sanitizeCustomPropertyFilters,
+  sanitizeCustomPropertyNodeFilter,
+  serializeCustomPropertyValue,
+  splitPageLinkValue,
+  validateCustomPropertyKey,
+} from '../model/customProperties'
+import {
+  createEmptyGraphState,
+  mergeGraphStateForWrite,
+  parseGraphStateComment,
+  sanitizeGraphState,
+  serializeGraphStateComment,
+} from '../model/graphState'
+import {
+  block1RecordFields,
+  isPropertiesBlock,
+  parseCustomPropertyRawValues,
+  patchPropertiesContent,
+} from '../model/properties'
+import { filterAndSortProjectsByStatusGroupTab, filterTasks, sortProjects, sortTasks } from '../model/query'
+import type { CustomPropertyDef, GraphState, PluginSettings, SavedView } from '../model/types'
+import {
+  createSavedViewFromState,
+  isSavedViewModified,
+  normalizeProjectSortBy,
+  normalizeTaskSortBy,
+  rewriteViewStateForCustomPropertyKeyRenames,
+  sanitizeHubViewState,
+  sanitizeSavedViews,
+} from '../model/views'
+import { buildMergedSettings, DEFAULT_SETTINGS } from '../model/workflows'
+import { createProjectRecord, createTaskRecord } from './helpers/factories'
+import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
+
+const DEFS: CustomPropertyDef[] = [
+  { key: 'budget', label: 'Budget', type: 'number', appliesTo: 'both' },
+  {
+    key: 'size',
+    label: 'Size',
+    type: 'select',
+    appliesTo: 'task',
+    options: [{ value: 'Small' }, { value: 'Medium' }, { value: 'Large', color: '#ef4444' }],
+  },
+  { key: 'areas', label: 'Areas', type: 'multi-select', appliesTo: 'both', options: [{ value: 'UI' }, { value: 'Backend' }] },
+  { key: 'review', label: 'Review', type: 'date', appliesTo: 'both' },
+  { key: 'billable', label: 'Billable', type: 'checkbox', appliesTo: 'both' },
+  { key: 'owner', label: 'Owner', type: 'page-link', appliesTo: 'project' },
+  { key: 'client', label: 'Client', type: 'text', appliesTo: 'both' },
+]
+
+const SETTINGS: PluginSettings = { ...DEFAULT_SETTINGS, customProperties: DEFS }
+const TODAY = new Date(2026, 11, 4, 12, 0)
+const DF = 'yyyy-MM-dd'
+const def = (key: string) => DEFS.find((d) => d.key === key)!
+
+describe('custom property keys & definitions', () => {
+  it('normalizes keys and rejects reserved, malformed and duplicate ones', () => {
+    expect(normalizeCustomPropertyKey('  Story Points ')).toBe('story-points')
+    expect(normalizeCustomPropertyKey('my_prop')).toBe('my-prop')
+    expect(normalizeCustomPropertyKey('1st')).toBeNull()
+    expect(normalizeCustomPropertyKey('a.b')).toBeNull()
+    for (const key of ['status', 'due', 'labels', 'parent-task', 'created', 'task-id', 'title', 'id', 'tags', 'alias']) {
+      expect(isReservedPropertyKey(key)).toBe(true)
+      expect(validateCustomPropertyKey(key, []).error).toMatch(/reserved/)
+    }
+    expect(validateCustomPropertyKey('Budget', [{ key: 'budget' }]).error).toMatch(/already defined/)
+    expect(validateCustomPropertyKey('Story Points', [])).toEqual({ key: 'story-points', error: null })
+    expect(validateCustomPropertyKey('', []).error).toBeTruthy()
+  })
+
+  it('sanitizes untrusted definitions', () => {
+    const out = sanitizeCustomPropertyDefs([
+      { key: 'budget', label: ' Budget ', type: 'number', appliesTo: 'task', options: [{ value: 'x' }] },
+      { key: 'budget', label: 'Duplicate', type: 'text' },
+      { key: 'status', label: 'Reserved', type: 'text' },
+      { key: 'Not Normalized', label: 'Bad key', type: 'text' },
+      { key: 'size', label: '', type: 'select', options: ['S', { value: 's' }, { value: 'M, L' }, { value: 'XL', color: 'red' }, { value: 'XS', color: '#0f0' }] },
+      { key: 'future', label: 'Future', type: 'rating', appliesTo: 'everything' },
+      'garbage',
+    ])
+    expect(out).toEqual([
+      { key: 'budget', label: 'Budget', type: 'number', appliesTo: 'task' },
+      {
+        key: 'size',
+        label: 'size',
+        type: 'select',
+        appliesTo: 'both',
+        options: [{ value: 'S' }, { value: 'M L' }, { value: 'XL' }, { value: 'XS', color: '#0f0' }],
+      },
+      { key: 'future', label: 'Future', type: 'text', appliesTo: 'both' },
+    ])
+  })
+})
+
+describe('custom property values', () => {
+  it('reads raw Markdown values by type', () => {
+    expect(readCustomPropertyValue(def('budget'), '1200.5')).toBe(1200.5)
+    expect(readCustomPropertyValue(def('budget'), 'lots')).toBeNull()
+    expect(readCustomPropertyValue(def('size'), '[[Large]]')).toBe('Large')
+    expect(readCustomPropertyValue(def('areas'), 'UI, [[Backend]], ui, #Ops')).toEqual(['UI', 'Backend', 'Ops'])
+    expect(readCustomPropertyValue(def('review'), '[[2026-12-24]]')).toBe('2026-12-24')
+    expect(readCustomPropertyValue(def('billable'), 'yes')).toBe(true)
+    expect(readCustomPropertyValue(def('billable'), 'false')).toBe(false)
+    expect(readCustomPropertyValue(def('billable'), 'maybe')).toBeNull()
+    expect(readCustomPropertyValue(def('owner'), '[[Jane Doe]]')).toBe('Jane Doe')
+    expect(readCustomPropertyValue(def('client'), '  Acme ')).toBe('Acme')
+    expect(readCustomPropertyValue(def('client'), '')).toBeNull()
+  })
+
+  it('serializes values as native Block 1 Markdown', () => {
+    const opts = { dateFormat: DF, today: TODAY }
+    expect(serializeCustomPropertyValue(def('budget'), 42, opts)).toBe('42')
+    expect(serializeCustomPropertyValue(def('budget'), ' 7.5 ', opts)).toBe('7.5')
+    expect(serializeCustomPropertyValue(def('budget'), 'abc', opts)).toBeNull()
+    expect(serializeCustomPropertyValue(def('size'), 'large', opts)).toBe('Large')
+    expect(serializeCustomPropertyValue(def('areas'), ['backend', 'UI', 'ui'], opts)).toBe('Backend, UI')
+    expect(serializeCustomPropertyValue(def('areas'), [], opts)).toBeNull()
+    expect(serializeCustomPropertyValue(def('review'), 'tomorrow', opts)).toBe('[[2026-12-05]]')
+    expect(serializeCustomPropertyValue(def('review'), '[[2026-12-24]]', opts)).toBe('[[2026-12-24]]')
+    expect(serializeCustomPropertyValue(def('review'), 'whenever', opts)).toBeNull()
+    expect(serializeCustomPropertyValue(def('billable'), true, opts)).toBe('true')
+    expect(serializeCustomPropertyValue(def('billable'), false, opts)).toBe('false')
+    expect(serializeCustomPropertyValue(def('owner'), 'Jane Doe', opts)).toBe('[[Jane Doe]]')
+    expect(serializeCustomPropertyValue(def('client'), 'Acme\nCorp', opts)).toBe('Acme Corp')
+    expect(serializeCustomPropertyValue(def('client'), null, opts)).toBeNull()
+  })
+
+  it('formats values for display', () => {
+    const opts = { dateFormat: DF, today: TODAY }
+    expect(formatCustomPropertyDisplay(def('billable'), 'true', opts)).toBe('Yes')
+    expect(formatCustomPropertyDisplay(def('review'), '[[2026-12-05]]', opts)).toBe('Tomorrow')
+    expect(formatCustomPropertyDisplay(def('areas'), 'UI, Backend', opts)).toBe('UI, Backend')
+    expect(formatCustomPropertyDisplay(def('budget'), 'lots', opts)).toBe('lots')
+    expect(formatCustomPropertyDisplay(def('client'), undefined, opts)).toBe('')
+  })
+})
+
+describe('Block 1 round trip', () => {
+  const block1 = [
+    'status:: Todo',
+    'my-note:: keep me',
+    'budget:: 10',
+    'tags:: x',
+    'edited:: 2026-12-01 10:00',
+    '<!-- latm: {"v":1,"order":"a0"} -->',
+  ].join('\n')
+
+  it('parses every non-reserved property as a raw custom value', () => {
+    expect(parseCustomPropertyRawValues(block1)).toEqual({ 'my-note': 'keep me', budget: '10' })
+    expect(parseCustomPropertyRawValues('Some prose')).toEqual({})
+    expect(parseCustomPropertyRawValues(null, { budget: 5, areasList: ['UI', 'Backend'], status: 'Todo' })).toEqual({
+      budget: '5',
+      'areas-list': 'UI, Backend',
+    })
+    expect(block1RecordFields(block1).customProperties).toEqual({ 'my-note': 'keep me', budget: '10' })
+  })
+
+  it('writes, updates and removes custom lines without disturbing other properties', () => {
+    const added = patchPropertiesContent(block1, { client: 'Acme', budget: '25' })
+    expect(added.split('\n')).toEqual([
+      'status:: Todo',
+      'my-note:: keep me',
+      'budget:: 25',
+      'tags:: x',
+      'edited:: 2026-12-01 10:00',
+      'client:: Acme',
+      '<!-- latm: {"v":1,"order":"a0"} -->',
+    ])
+    const removed = patchPropertiesContent(added, { budget: null })
+    expect(removed).not.toMatch(/budget::/)
+    expect(removed).toMatch(/my-note:: keep me/)
+    expect(isPropertiesBlock(removed)).toBe(true)
+    expect(parseCustomPropertyRawValues(removed)).toEqual({ 'my-note': 'keep me', client: 'Acme' })
+  })
+})
+
+describe('latm-state schema', () => {
+  it('serializes definitions only when there are some, and parses them back', () => {
+    const empty = serializeGraphStateComment(createEmptyGraphState())
+    expect(empty).not.toMatch(/customProperties/)
+    const withDefs = serializeGraphStateComment({ ...createEmptyGraphState(), customProperties: DEFS })
+    const parsed = parseGraphStateComment(withDefs)
+    expect(sanitizeGraphState(parsed.parsed).customProperties).toEqual(DEFS)
+    // Older graphs without the field load with none.
+    expect(sanitizeGraphState({ taskStatuses: [] }).customProperties).toEqual([])
+    expect(buildMergedSettings({}, { customProperties: DEFS } as Partial<GraphState>).customProperties).toEqual(DEFS)
+  })
+
+  it('3-way merges definitions per key', () => {
+    const state = (defs: CustomPropertyDef[]): GraphState => ({ ...createEmptyGraphState(), customProperties: defs })
+    const [budget, size, areas] = DEFS
+    const base = state([budget, size])
+    // Local renamed Budget and deleted Size; disk (another machine) added Areas.
+    const local = state([{ ...budget, label: 'Cost' }])
+    const disk = state([budget, size, areas])
+    expect(mergeGraphStateForWrite(base, disk, local).customProperties).toEqual([{ ...budget, label: 'Cost' }, areas])
+    // Disk changed a definition local left alone: disk's version wins.
+    const disk2 = state([budget, { ...size, label: 'T-shirt' }])
+    expect(mergeGraphStateForWrite(base, disk2, state([budget, size])).customProperties).toEqual([
+      budget,
+      { ...size, label: 'T-shirt' },
+    ])
+    // Unknown base: union, local first.
+    expect(mergeGraphStateForWrite(null, state([areas]), state([budget])).customProperties).toEqual([budget, areas])
+  })
+})
+
+describe('filtering', () => {
+  const tasks = [
+    createTaskRecord({ numericId: 1, customProperties: { budget: '100', size: 'Large', billable: 'true', review: '[[2026-12-01]]' } }),
+    createTaskRecord({ numericId: 2, customProperties: { budget: '5', size: 'small', areas: 'UI, Backend' } }),
+    createTaskRecord({ numericId: 3, customProperties: { client: 'Acme', review: '[[2026-12-24]]' } }),
+    createTaskRecord({ numericId: 4, customProperties: {} }),
+  ]
+  const ids = (list: Array<{ ticketId: string }>) => list.map((t) => t.ticketId)
+  const filter = (customFilters: Record<string, string[]>) =>
+    ids(
+      filterTasks(
+        tasks,
+        { ...DEFAULT_SETTINGS_FILTER, customFilters },
+        SETTINGS,
+        undefined,
+        TODAY,
+        DF
+      )
+    )
+
+  it('matches select, multi-select, number, checkbox, date and empty tokens', () => {
+    expect(filter({ size: ['Large', 'Small'] })).toEqual(['T-1', 'T-2'])
+    expect(filter({ areas: ['backend'] })).toEqual(['T-2'])
+    expect(filter({ budget: ['5'] })).toEqual(['T-2'])
+    expect(filter({ billable: ['true'] })).toEqual(['T-1'])
+    expect(filter({ billable: ['false'] })).toEqual(['T-2', 'T-3', 'T-4'])
+    expect(filter({ review: ['past'] })).toEqual(['T-1'])
+    expect(filter({ review: ['upcoming'] })).toEqual(['T-3'])
+    expect(filter({ client: [CUSTOM_FILTER_EMPTY] })).toEqual(['T-1', 'T-2', 'T-4'])
+    expect(filter({ client: [CUSTOM_FILTER_ANY] })).toEqual(['T-3'])
+    // AND across keys.
+    expect(filter({ size: ['Large', 'Small'], budget: ['100'] })).toEqual(['T-1'])
+  })
+
+  it('ignores filters on undefined keys or keys that do not apply to the entity type', () => {
+    expect(filter({ ghost: ['x'] })).toEqual(['T-1', 'T-2', 'T-3', 'T-4'])
+    expect(filter({ owner: ['Jane'] })).toEqual(['T-1', 'T-2', 'T-3', 'T-4'])
+    expect(countActiveCustomPropertyFilters({ ghost: ['x'], size: ['Large', 'Small'] }, DEFS, 'task')).toBe(2)
+  })
+
+  it('filters projects by their own applicable properties', () => {
+    const projects = [
+      createProjectRecord({ numericId: 1, customProperties: { owner: '[[Jane Doe]]' } }),
+      createProjectRecord({ numericId: 2, customProperties: { owner: '[[Bob]]', size: 'Large' } }),
+    ]
+    const run = (customFilters: Record<string, string[]>) =>
+      ids(
+        filterAndSortProjectsByStatusGroupTab(
+          projects,
+          'all',
+          { ...DEFAULT_PROJECT_FILTER, customFilters },
+          SETTINGS,
+          TODAY,
+          DF
+        )
+      )
+    expect(run({ owner: ['jane doe'] })).toEqual(['P-1'])
+    // `size` applies to tasks only.
+    expect(run({ size: ['Large'] })).toEqual(['P-1', 'P-2'])
+  })
+
+  it('offers choices per type', () => {
+    const tokens = (key: string) => getCustomPropertyFilterChoices(def(key), tasks).map((c) => c.token)
+    expect(tokens('size')).toEqual(['Small', 'Medium', 'Large', CUSTOM_FILTER_EMPTY])
+    expect(tokens('budget')).toEqual(['5', '100', CUSTOM_FILTER_ANY, CUSTOM_FILTER_EMPTY])
+    expect(tokens('billable')).toEqual(['true', 'false'])
+    expect(tokens('review')).toEqual(['past', 'today', 'upcoming', CUSTOM_FILTER_ANY, CUSTOM_FILTER_EMPTY])
+    const extra = getCustomPropertyFilterChoices(def('size'), [{ customProperties: { size: 'Huge' } }])
+    expect(extra.map((c) => c.token)).toContain('Huge')
+    expect(matchesCustomPropertyFilter(def('review'), '[[2026-12-04]]', ['today'], TODAY, DF)).toBe(true)
+  })
+})
+
+describe('sorting', () => {
+  const tasks = [
+    createTaskRecord({ numericId: 1, customProperties: { budget: '100', size: 'Large' } }),
+    createTaskRecord({ numericId: 2, customProperties: {} }),
+    createTaskRecord({ numericId: 3, customProperties: { budget: '5', size: 'Small' } }),
+    createTaskRecord({ numericId: 4, customProperties: { budget: '20', size: 'Odd' } }),
+  ]
+  const order = (sortBy: string, sortDir: 'asc' | 'desc') =>
+    sortTasks(tasks, SETTINGS, { sortBy: normalizeTaskSortBy(sortBy), sortDir, today: TODAY, dateFormat: DF }).map(
+      (t) => t.ticketId
+    )
+
+  it('sorts by value with empty values last in both directions', () => {
+    expect(order('prop:budget', 'asc')).toEqual(['T-3', 'T-4', 'T-1', 'T-2'])
+    expect(order('prop:budget', 'desc')).toEqual(['T-1', 'T-4', 'T-3', 'T-2'])
+    // Select: option order, unknown values after the options.
+    expect(order('prop:size', 'asc')).toEqual(['T-3', 'T-1', 'T-4', 'T-2'])
+  })
+
+  it('falls back to manual / default order for undefined or non-applicable keys', () => {
+    expect(order('prop:ghost', 'desc')).toEqual(['T-1', 'T-2', 'T-3', 'T-4'])
+    const projects = [
+      createProjectRecord({ numericId: 2, customProperties: { size: 'Small' } }),
+      createProjectRecord({ numericId: 1, customProperties: { size: 'Large' } }),
+    ]
+    expect(sortProjects(projects, SETTINGS, { sortBy: 'prop:size', sortDir: 'asc' }).map((p) => p.ticketId)).toEqual([
+      'P-1',
+      'P-2',
+    ])
+  })
+
+  it('normalizes prop sorts in task and project sort fields', () => {
+    expect(normalizeTaskSortBy('PROP:Budget')).toBe('prop:budget')
+    expect(normalizeTaskSortBy('prop:status')).toBe('custom')
+    expect(normalizeProjectSortBy('prop:owner')).toBe('prop:owner')
+    expect(parseCustomPropertySortBy('prop:')).toBeNull()
+  })
+})
+
+describe('saved views & Hub view state', () => {
+  it('sanitizes custom filters and omits them when empty', () => {
+    expect(sanitizeCustomPropertyFilters({ size: [' Large ', 'large', ''], status: ['x'], 'Bad Key': ['y'], areas: [] })).toEqual({
+      size: ['Large'],
+    })
+    expect(sanitizeCustomPropertyFilters({})).toBeUndefined()
+    const [view] = sanitizeSavedViews(
+      [{ id: 'v1', name: 'Big', filter: { customFilters: { size: ['Large'] }, sortBy: 'prop:budget' } }],
+      'project'
+    )
+    expect(view.filter.customFilters).toEqual({ size: ['Large'] })
+    expect(view.filter.sortBy).toBe('prop:budget')
+    const [plain] = sanitizeSavedViews([{ id: 'v2', name: 'Plain', filter: {} }], 'project')
+    expect('customFilters' in plain.filter).toBe(false)
+    const hub = sanitizeHubViewState({ projects: { filter: { customFilters: { owner: ['Jane'] } } } }, 'project')
+    expect(hub?.projects.filter.customFilters).toEqual({ owner: ['Jane'] })
+  })
+
+  it('marks a saved view modified when its custom filters change', () => {
+    const view: SavedView = createSavedViewFromState(
+      'Big',
+      { preset: 'active', filter: { ...DEFAULT_SETTINGS_FILTER, customFilters: { size: ['Large'] } }, showSubtasks: true },
+      []
+    )
+    const snapshot = (customFilters?: Record<string, string[]>) => ({
+      preset: 'active' as const,
+      viewMode: 'list' as const,
+      filter: { ...DEFAULT_SETTINGS_FILTER, ...(customFilters ? { customFilters } : {}) },
+      showSubtasks: true,
+    })
+    expect(isSavedViewModified(view, snapshot({ size: ['large'] }), SETTINGS)).toBe(false)
+    expect(isSavedViewModified(view, snapshot({ size: ['Large', 'Small'] }), SETTINGS)).toBe(true)
+    expect(isSavedViewModified(view, snapshot(), SETTINGS)).toBe(true)
+    expect(sameCustomPropertyFilters(undefined, { size: [] })).toBe(true)
+  })
+})
+
+describe('EntityMutations.updateCustomProperty', () => {
+  const TASK = 'Tasks/(T-1) Alpha'
+  let fake: FakeLogseq
+  let restore: () => void
+  let store: TaskManagerStore
+  let mutations: EntityMutations
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 4, 9, 0))
+    fake = createFakeLogseq({ pages: [{ name: 'Some note', blocks: ['hello'] }] })
+    restore = installFakeLogseq(fake)
+    store = new TaskManagerStore()
+    await store.hydrate()
+    store.dateFormat = DF
+    store.updateGraphState({ customProperties: DEFS }, { persist: false })
+    mutations = new EntityMutations(store, new TodoSyncManager(store))
+    await mutations.createTask({ title: 'Alpha' })
+    await new Promise((r) => setTimeout(r, 10))
+    fake.Editor.updateBlock.mockClear()
+  })
+
+  afterEach(() => {
+    restore()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('writes the value, stamps edited:: in the same single Block 1 write, and updates the record', async () => {
+    vi.setSystemTime(new Date(2026, 11, 4, 10, 30))
+    const task = store.getTask(TASK)!
+    await mutations.updateCustomProperty(task, 'budget', 250)
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
+    const block1 = fake.inspect.contents(TASK)[0]
+    expect(block1).toMatch(/^budget:: 250$/m)
+    expect(block1).toMatch(/^edited:: 2026-12-04 10:30$/m)
+    expect(block1.split('\n').at(-1)).toMatch(/^<!-- latm: /)
+    expect(store.getTask(TASK)!.customProperties).toEqual({ budget: '250' })
+
+    await mutations.updateCustomProperty(store.getTask(TASK)!, 'review', 'tomorrow')
+    expect(fake.inspect.contents(TASK)[0]).toMatch(/^review:: \[\[2026-12-05\]\]$/m)
+  })
+
+  it('skips unchanged values, removes the line on null, and rejects unknown keys', async () => {
+    await mutations.updateCustomProperty(store.getTask(TASK)!, 'client', 'Acme')
+    fake.Editor.updateBlock.mockClear()
+    await mutations.updateCustomProperty(store.getTask(TASK)!, 'client', ' Acme ')
+    expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+
+    await mutations.updateCustomProperty(store.getTask(TASK)!, 'client', null)
+    expect(fake.inspect.contents(TASK)[0]).not.toMatch(/client::/)
+    expect(store.getTask(TASK)!.customProperties).toEqual({})
+
+    await expect(mutations.updateCustomProperty(store.getTask(TASK)!, 'owner', 'Jane')).rejects.toThrow(
+      /not a custom property of this task/
+    )
+    await expect(mutations.updateCustomProperty(store.getTask(TASK)!, 'ghost', 'x')).rejects.toThrow()
+  })
+
+  it('keeps Markdown lines when a definition is deleted', async () => {
+    await mutations.updateCustomProperty(store.getTask(TASK)!, 'budget', 7)
+    store.updateGraphState({ customProperties: DEFS.filter((d) => d.key !== 'budget') }, { persist: false })
+    expect(fake.inspect.contents(TASK)[0]).toMatch(/^budget:: 7$/m)
+    expect(store.getTask(TASK)!.customProperties.budget).toBe('7')
+  })
+})
+
+const DEFAULT_SETTINGS_FILTER = {
+  search: '',
+  groupBy: 'none' as const,
+  sortBy: 'custom' as const,
+  sortDir: 'asc' as const,
+  showCompleted: true,
+  statuses: [],
+  statusGroups: [],
+  priorities: [],
+  labels: [],
+  projects: [],
+  dueStates: [],
+}
+
+const DEFAULT_PROJECT_FILTER = {
+  search: '',
+  groupBy: 'none' as const,
+  sortBy: 'default' as const,
+  sortDir: 'asc' as const,
+  statuses: [],
+  statusGroups: [],
+  priorities: [],
+  labels: [],
+  targetDueStates: [],
+}
+
+describe('custom property key renames', () => {
+  it('renames lines in place, keeps values and the latm comment last, and never overwrites a present key', () => {
+    const content = 'status:: Todo\nperson:: [[person]]\nedited:: x\n<!-- latm: {"v":1} -->'
+    const renamed = patchPropertiesContent(content, {}, undefined, new Map([['person', 'assignee']]))
+    expect(renamed).toBe('status:: Todo\nassignee:: [[person]]\nedited:: x\n<!-- latm: {"v":1} -->')
+
+    const both = 'person:: Ada\nassignee:: Grace'
+    expect(patchPropertiesContent(both, {}, undefined, new Map([['person', 'assignee']]))).toBe(both)
+    // Swaps are applied simultaneously.
+    expect(patchPropertiesContent(both, {}, undefined, new Map([['person', 'assignee'], ['assignee', 'person']]))).toBe(
+      'assignee:: Ada\nperson:: Grace'
+    )
+  })
+
+  it('rewrites custom filters and prop sorts of saved views, viewSorts and the Hub view', () => {
+    const renames = new Map([['client', 'customer']])
+    expect(renameCustomPropertyFilterKeys({ client: ['Acme'], size: ['Small'] }, renames)).toEqual({
+      customer: ['Acme'],
+      size: ['Small'],
+    })
+    const view: SavedView = {
+      id: 'v1',
+      name: 'Acme',
+      filter: { ...DEFAULT_SETTINGS_FILTER, sortBy: 'prop:client', customFilters: { client: ['Acme'] } },
+    } as unknown as SavedView
+    const out = rewriteViewStateForCustomPropertyKeyRenames(
+      { savedViews: [view], projectSavedViews: [], viewSorts: { 'preset:all': { sortBy: 'prop:client', sortDir: 'asc' } } },
+      renames,
+      new Map()
+    )
+    expect(out.savedViews![0].filter).toMatchObject({ sortBy: 'prop:customer', customFilters: { customer: ['Acme'] } })
+    expect(out.viewSorts!['preset:all'].sortBy).toBe('prop:customer')
+    expect(out.projectSavedViews).toBeUndefined()
+    expect(out.hubViewState).toBeUndefined()
+  })
+})
+
+describe('EntityMutations.renameCustomPropertyKeys', () => {
+  let fake: FakeLogseq
+  let restore: () => void
+  let store: TaskManagerStore
+  let mutations: EntityMutations
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 4, 9, 0))
+    fake = createFakeLogseq({ pages: [{ name: 'Meeting notes', blocks: ['client:: Acme', 'hello'] }] })
+    restore = installFakeLogseq(fake)
+    store = new TaskManagerStore()
+    await store.hydrate()
+    store.dateFormat = DF
+    store.updateGraphState({ customProperties: DEFS }, { persist: false })
+    mutations = new EntityMutations(store, new TodoSyncManager(store))
+    await mutations.createTask({ title: 'Alpha' })
+    await mutations.createProject({ title: 'Launch' })
+    await new Promise((r) => setTimeout(r, 10))
+    await mutations.updateCustomProperty(store.getTask('Tasks/(T-1) Alpha')!, 'client', 'Acme')
+    await mutations.updateCustomProperty(store.getProject('Projects/(P-1) Launch')!, 'client', 'Acme')
+    fake.Editor.updateBlock.mockClear()
+  })
+
+  afterEach(() => {
+    restore()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('renames the key on Task and Project pages only, one write each, without stamping edited::', async () => {
+    const taskBefore = fake.inspect.contents('Tasks/(T-1) Alpha')[0]
+    vi.setSystemTime(new Date(2026, 11, 4, 11, 0))
+    const res = await mutations.renameCustomPropertyKeys([{ from: 'client', to: 'customer', appliesTo: 'both' }])
+    expect(res).toEqual({ updatedCount: 2, failedPages: [], conflictPages: [] })
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(2)
+    const taskAfter = fake.inspect.contents('Tasks/(T-1) Alpha')[0]
+    expect(taskAfter).toBe(taskBefore.replace(/^client::/m, 'customer::'))
+    expect(fake.inspect.contents('Projects/(P-1) Launch')[0]).toMatch(/^customer:: Acme$/m)
+    expect(store.getTask('Tasks/(T-1) Alpha')!.customProperties).toEqual({ customer: 'Acme' })
+    // Other pages with the same property are untouched.
+    expect(fake.inspect.contents('Meeting notes')[0]).toBe('client:: Acme')
+  })
+
+  it('limits a rename to the entity types its definition applies to', async () => {
+    const res = await mutations.renameCustomPropertyKeys([{ from: 'client', to: 'customer', appliesTo: 'project' }])
+    expect(res.updatedCount).toBe(1)
+    expect(fake.inspect.contents('Tasks/(T-1) Alpha')[0]).toMatch(/^client:: Acme$/m)
+    expect(fake.inspect.contents('Projects/(P-1) Launch')[0]).toMatch(/^customer:: Acme$/m)
+  })
+})
+
+describe('Node property page filters', () => {
+  it('sanitizes filters: strips # and [[ ]], keeps one value for "is", needs a key for property filters', () => {
+    expect(sanitizeCustomPropertyNodeFilter({ kind: 'tag', operator: 'is', values: ['#Client', 'Other'] })).toEqual({
+      kind: 'tag',
+      operator: 'is',
+      values: ['Client'],
+    })
+    expect(
+      sanitizeCustomPropertyNodeFilter({ kind: 'tag', operator: 'one-of', values: ['#[[Big Co]]', 'client', 'Client'] })
+    ).toEqual({ kind: 'tag', operator: 'one-of', values: ['Big Co', 'client'] })
+    expect(sanitizeCustomPropertyNodeFilter({ kind: 'property', operator: 'is', values: ['x'] })).toBeUndefined()
+    expect(sanitizeCustomPropertyNodeFilter({ kind: 'property', property: 'pageType', operator: 'is', values: ['[[Org]]'] })).toEqual({
+      kind: 'property',
+      property: 'page-type',
+      operator: 'is',
+      values: ['Org'],
+    })
+    expect(sanitizeCustomPropertyNodeFilter({ kind: 'tag', operator: 'is', values: [] })).toBeUndefined()
+    // Kept only on Node definitions.
+    const defs = sanitizeCustomPropertyDefs([
+      { key: 'owner', label: 'Owner', type: 'page-link', nodeFilter: { kind: 'tag', operator: 'is', values: ['Person'] } },
+      { key: 'note', label: 'Note', type: 'text', nodeFilter: { kind: 'tag', operator: 'is', values: ['Person'] } },
+    ])
+    expect(defs[0].nodeFilter).toEqual({ kind: 'tag', operator: 'is', values: ['Person'] })
+    expect(defs[1].nodeFilter).toBeUndefined()
+  })
+
+  it('matches page tags and properties (is / one of), case-insensitively', () => {
+    const tagged = { tags: ['client', 'vip'], type: '[[Org]]' }
+    expect(matchesNodeFilter({ kind: 'tag', operator: 'is', values: ['Client'] }, tagged)).toBe(true)
+    expect(matchesNodeFilter({ kind: 'tag', operator: 'one-of', values: ['Person', 'VIP'] }, tagged)).toBe(true)
+    expect(matchesNodeFilter({ kind: 'tag', operator: 'is', values: ['Person'] }, tagged)).toBe(false)
+    expect(matchesNodeFilter({ kind: 'property', property: 'type', operator: 'is', values: ['org'] }, tagged)).toBe(true)
+    expect(matchesNodeFilter({ kind: 'property', property: 'type', operator: 'is', values: ['Person'] }, { type: 'Org, Person' })).toBe(true)
+    expect(matchesNodeFilter({ kind: 'property', property: 'kind', operator: 'is', values: ['org'] }, tagged)).toBe(false)
+    expect(matchesNodeFilter(undefined, undefined)).toBe(true)
+  })
+
+  it('limits page search to matching pages', async () => {
+    const index = new PageIndex(async () => [
+      { originalName: 'Acme', properties: { tags: ['client'] } },
+      { originalName: 'Acorn', properties: { pageType: 'vendor' } },
+      { originalName: 'Ada', properties: {} },
+    ])
+    const tagFilter = { kind: 'tag' as const, operator: 'is' as const, values: ['Client'] }
+    expect((await index.search('ac', { nodeFilter: tagFilter })).map((r) => r.name)).toEqual(['Acme', 'ac'])
+    expect(await index.search('Ada', { nodeFilter: tagFilter })).toEqual([{ name: 'Ada', isNew: true }])
+    const propFilter = { kind: 'property' as const, property: 'page-type', operator: 'one-of' as const, values: ['vendor'] }
+    expect((await index.search('a', { nodeFilter: propFilter })).map((r) => r.name)).toEqual(['Acorn', 'a'])
+    expect(await index.listPropertyKeys()).toEqual(['page-type', 'tags'])
+  })
+
+  it('lists the most recently updated matching pages for an empty query (Logseq updatedAt)', async () => {
+    const pages = Array.from({ length: 8 }, (_, i) => ({
+      originalName: `Person ${i}`,
+      updatedAt: 1000 + i,
+      properties: { tags: i === 7 ? ['other'] : ['person'] },
+    }))
+    const index = new PageIndex(async () => pages)
+    const filter = { kind: 'tag' as const, operator: 'is' as const, values: ['Person'] }
+    const recent = await index.search('', { nodeFilter: filter, limit: 5 })
+    expect(recent.map((r) => r.name)).toEqual(['Person 6', 'Person 5', 'Person 4', 'Person 3', 'Person 2'])
+    expect(recent.some((r) => r.isNew)).toBe(false)
+  })
+})
+
+describe('Node pages created or checked against the filter', () => {
+  const tag = { kind: 'tag' as const, operator: 'is' as const, values: ['Person'] }
+  const quarter = { kind: 'property' as const, property: 'quarter', operator: 'is' as const, values: ['2026-Q4'] }
+
+  it('formats the new-page property and the mismatch message', () => {
+    expect(nodeFilterPagePropertyLine(tag)).toEqual({ key: 'tags', value: '#Person' })
+    expect(nodeFilterPagePropertyLine({ ...tag, values: ['Big Co'] })).toEqual({ key: 'tags', value: '#[[Big Co]]' })
+    expect(nodeFilterPagePropertyLine(quarter)).toEqual({ key: 'quarter', value: '[[2026-Q4]]' })
+    expect(describeNodeFilterMismatch('SomePage', tag)).toBe('Node [[SomePage]] does not match tag #Person')
+    expect(describeNodeFilterMismatch('SomePage', { ...tag, operator: 'one-of', values: ['Person', 'Team'] })).toBe(
+      'Node [[SomePage]] does not match any of tags #Person, #Team'
+    )
+    expect(describeNodeFilterMismatch('SomePage', quarter)).toBe('Node [[SomePage]] does not match property quarter:: 2026-Q4')
+  })
+
+  describe('EntityMutations.prepareNodePage', () => {
+    let fake: FakeLogseq
+    let restore: () => void
+    let mutations: EntityMutations
+
+    beforeEach(async () => {
+      fake = createFakeLogseq({
+        pages: [
+          { name: 'Ada', blocks: ['tags:: Person'], properties: { tags: ['person'] } },
+          { name: 'SomePage', blocks: ['hello'] },
+        ],
+      })
+      restore = installFakeLogseq(fake)
+      const store = new TaskManagerStore()
+      await store.hydrate()
+      mutations = new EntityMutations(store, new TodoSyncManager(store))
+    })
+    afterEach(() => restore())
+
+    it('creates a missing page with the matching tag or property', async () => {
+      expect(await mutations.prepareNodePage('Person 1', tag)).toBeNull()
+      expect(fake.inspect.contents('Person 1')[0]).toBe('tags:: #Person')
+      expect(await mutations.prepareNodePage('Q4 Review', quarter)).toBeNull()
+      expect(fake.inspect.contents('Q4 Review')[0]).toBe('quarter:: [[2026-Q4]]')
+    })
+
+    it('accepts a matching existing page and refuses one that lacks the tag, writing nothing', async () => {
+      expect(await mutations.prepareNodePage('ada', tag)).toBeNull()
+      fake.Editor.createPage.mockClear()
+      expect(await mutations.prepareNodePage('SomePage', tag)).toBe('Node [[SomePage]] does not match tag #Person')
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+      expect(fake.inspect.contents('SomePage')).toEqual(['hello'])
+      // Without a filter nothing is checked or created.
+      expect(await mutations.prepareNodePage('Anything', undefined)).toBeNull()
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('multiple-page Node properties', () => {
+  const single: CustomPropertyDef = { key: 'owner', label: 'Owner', type: 'page-link', appliesTo: 'both' }
+  const multi: CustomPropertyDef = { ...single, key: 'owners', multiple: true }
+
+  it('splits page lists (commas inside links kept) and reads single vs multiple', () => {
+    expect(splitPageLinkValue('[[Smith, John]], [[Ann]], #[[Big Co]], Bob, [[ann]]')).toEqual([
+      'Smith, John',
+      'Ann',
+      'Big Co',
+      'Bob',
+    ])
+    expect(readCustomPropertyValue(multi, '[[Jane]], [[Ann]]')).toEqual(['Jane', 'Ann'])
+    expect(readCustomPropertyValue(single, '[[Jane]], [[Ann]]')).toBe('Jane')
+    expect(readCustomPropertyValue(single, '#Jane')).toBe('Jane')
+    expect(formatCustomPropertyDisplay(multi, '[[Jane]], [[Ann]]')).toBe('Jane, Ann')
+  })
+
+  it('writes a list of links for multiple Nodes and the first page for single ones', () => {
+    expect(serializeCustomPropertyValue(multi, ['Jane', '[[Ann]]', 'jane'])).toBe('[[Jane]], [[Ann]]')
+    expect(serializeCustomPropertyValue(single, ['Jane', 'Ann'])).toBe('[[Jane]]')
+    expect(serializeCustomPropertyValue(multi, [])).toBeNull()
+    expect(sanitizeCustomPropertyDefs([{ ...multi }, { ...single, key: 'x', type: 'text', multiple: true }])).toEqual([
+      multi,
+      { key: 'x', label: 'Owner', type: 'text', appliesTo: 'both' },
+    ])
+  })
+
+  it('filters by any page and sorts by the list', () => {
+    expect(matchesCustomPropertyFilter(multi, '[[Jane]], [[Ann]]', ['ann'])).toBe(true)
+    expect(matchesCustomPropertyFilter(multi, '[[Jane]]', ['Ann'])).toBe(false)
+    const choices = getCustomPropertyFilterChoices(multi, [
+      { customProperties: { owners: '[[Jane]], [[Ann]]' } },
+      { customProperties: { owners: '[[Bob]]' } },
+    ]).map((c) => c.token)
+    expect(choices).toEqual(['Ann', 'Bob', 'Jane', CUSTOM_FILTER_ANY, CUSTOM_FILTER_EMPTY])
+  })
+})

@@ -13,6 +13,25 @@ export interface PageAutocompleteOptions {
   anchorEl?: HTMLElement
   searchPages: (query: string) => Promise<PageSearchResult[]>
   onApplied?: (nextValue: string) => void
+  /**
+   * `'wikilink'` (default): suggest only inside an unclosed `[[...` and insert `[[Page]]`.
+   * `'whole-value'`: the whole input is the page query (no `[[` needed) and choosing a
+   * result replaces it with the bare page name; used by single-page fields (custom `Node` properties).
+   */
+  mode?: 'wikilink' | 'whole-value'
+  /**
+   * `'whole-value'` only: also suggest while the input is empty (`searchPages('')`, e.g. the
+   * most recently updated pages) under a "Recently updated" header. Nothing is preselected
+   * then, so `Enter` stays with the input until an arrow key picks a suggestion.
+   */
+  suggestWhenEmpty?: boolean
+  /**
+   * Render the results inside this element (e.g. below the search field of a picker popover,
+   * like the project picker) instead of as a floating dropdown: same items, keyboard handling
+   * and "Create page:" entry, but not positioned, not registered as its own popover and not
+   * closed by outside clicks (the host popover owns that).
+   */
+  inlineContainer?: HTMLElement
 }
 
 const IGNORED_KEYUP_KEYS = new Set(['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab'])
@@ -32,6 +51,9 @@ export class PageAutocompleteController {
   private anchorEl: HTMLElement
   private searchPages: (query: string) => Promise<PageSearchResult[]>
   private onApplied?: (nextValue: string) => void
+  private mode: 'wikilink' | 'whole-value'
+  private suggestWhenEmpty: boolean
+  private inlineContainer: HTMLElement | null
 
   private dropdownEl: HTMLDivElement | null = null
   private results: PageSearchResult[] = []
@@ -54,6 +76,9 @@ export class PageAutocompleteController {
     this.anchorEl = opts.anchorEl ?? opts.input
     this.searchPages = opts.searchPages
     this.onApplied = opts.onApplied
+    this.mode = opts.mode ?? 'wikilink'
+    this.suggestWhenEmpty = this.mode === 'whole-value' && opts.suggestWhenEmpty === true
+    this.inlineContainer = opts.inlineContainer ?? null
 
     this.onInputBound = () => {
       void this.refresh()
@@ -68,7 +93,7 @@ export class PageAutocompleteController {
     }
     this.onOutsideMouseDownBound = (e: MouseEvent) => {
       const target = e.target as Node | null
-      if (!target) return
+      if (!target || this.inlineContainer) return
       if (this.dropdownEl?.contains(target) || target === this.input) return
       this.close()
     }
@@ -97,12 +122,17 @@ export class PageAutocompleteController {
     if (e.key === 'ArrowUp') {
       e.preventDefault()
       e.stopPropagation()
-      this.selectedIndex = (this.selectedIndex - 1 + this.results.length) % this.results.length
+      this.selectedIndex =
+        this.selectedIndex < 0
+          ? this.results.length - 1
+          : (this.selectedIndex - 1 + this.results.length) % this.results.length
       this.updateSelectedDom()
       return true
     }
 
     if (e.key === 'Enter' || e.key === 'Tab') {
+      // Empty-input suggestions with nothing picked: leave the key to the input.
+      if (this.selectedIndex < 0) return false
       e.preventDefault()
       e.stopPropagation()
       this.applySelected()
@@ -122,7 +152,7 @@ export class PageAutocompleteController {
   public async refresh(): Promise<void> {
     if (this.destroyed) return
     const cursorPos = this.input.selectionStart ?? this.input.value.length
-    const trigger = detectPageLinkTrigger(this.input.value, cursorPos)
+    const trigger = this.detectTrigger(cursorPos)
     if (!trigger) {
       this.close()
       return
@@ -141,14 +171,14 @@ export class PageAutocompleteController {
     if (this.destroyed || seq !== this.requestSeq) return
 
     const latestCursor = this.input.selectionStart ?? this.input.value.length
-    const latestTrigger = detectPageLinkTrigger(this.input.value, latestCursor)
+    const latestTrigger = this.detectTrigger(latestCursor)
     if (!latestTrigger) {
       this.close()
       return
     }
     this.activeTrigger = latestTrigger
     this.results = matches
-    this.selectedIndex = 0
+    this.selectedIndex = latestTrigger.query ? 0 : -1
 
     if (matches.length === 0) {
       this.close()
@@ -158,13 +188,25 @@ export class PageAutocompleteController {
     this.renderDropdown(latestTrigger)
   }
 
+  /** The query span at the caret: an unclosed `[[...`, or the whole (non-blank) value. */
+  private detectTrigger(cursorPos: number): PageLinkTrigger | null {
+    if (this.mode === 'wikilink') return detectPageLinkTrigger(this.input.value, cursorPos)
+    const value = this.input.value
+    if (value.trim()) return { start: 0, end: value.length, query: value.trim() }
+    return this.suggestWhenEmpty ? { start: 0, end: value.length, query: '' } : null
+  }
+
   private renderDropdown(trigger: PageLinkTrigger): void {
     // One dropdown at a time: registering closes another controller's open dropdown.
-    this.unregisterPopover = registerActivePopover(POPOVER_KEYS.pageAutocomplete, this.closeBound)
+    if (!this.inlineContainer && !this.unregisterPopover) {
+      this.unregisterPopover = registerActivePopover(POPOVER_KEYS.pageAutocomplete, this.closeBound)
+    }
 
     if (!this.dropdownEl) {
       this.dropdownEl = this.doc.createElement('div')
-      this.dropdownEl.className = 'latm-page-ac forbid-edit'
+      this.dropdownEl.className = this.inlineContainer
+        ? 'latm-page-ac latm-page-ac-inline forbid-edit'
+        : 'latm-page-ac forbid-edit'
       this.dropdownEl.setAttribute('data-latm-mount', 'page-autocomplete')
       this.dropdownEl.setAttribute('role', 'listbox')
       this.dropdownEl.setAttribute('aria-label', 'Link to Page')
@@ -176,14 +218,15 @@ export class PageAutocompleteController {
       this.dropdownEl.addEventListener('click', (e) => {
         e.stopPropagation()
       })
-      this.doc.body.appendChild(this.dropdownEl)
+      const host = this.inlineContainer ?? this.doc.body
+      host.appendChild(this.dropdownEl)
     }
 
     this.dropdownEl.textContent = ''
 
     const header = this.doc.createElement('div')
     header.className = 'latm-page-ac-header'
-    header.textContent = 'Link to Page'
+    header.textContent = trigger.query ? 'Link to Page' : 'Recently updated'
     this.dropdownEl.appendChild(header)
 
     const list = this.doc.createElement('div')
@@ -258,7 +301,7 @@ export class PageAutocompleteController {
     })
 
     this.dropdownEl.appendChild(list)
-    this.positionDropdown()
+    if (!this.inlineContainer) this.positionDropdown()
   }
 
   private appendHighlightedText(parent: HTMLElement, text: string, query: string): void {
@@ -314,11 +357,13 @@ export class PageAutocompleteController {
 
   private applySelected(): void {
     if (!this.activeTrigger || this.results.length === 0) return
+    if (this.selectedIndex < 0) return
     const chosen = this.results[this.selectedIndex] || this.results[0]
     if (!chosen) return
 
     const { start, end } = this.activeTrigger
-    const insertion = formatPageLinkInsertion(chosen.name)
+    const insertion =
+      this.mode === 'whole-value' ? chosen.name.trim() : formatPageLinkInsertion(chosen.name)
     const before = this.input.value.slice(0, start)
     const after = this.input.value.slice(end)
     const nextValue = `${before}${insertion}${after}`

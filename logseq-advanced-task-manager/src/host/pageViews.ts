@@ -1,4 +1,5 @@
 import type { DeletedEntityRef } from '../model/graphState'
+import { renameCustomPropertyKeysInFilter } from '../model/customProperties'
 import { parseEntityPageName } from '../model/naming'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
@@ -348,6 +349,18 @@ export class PageViewsManager {
         projectChanges.renamedMap,
         projectChanges.deletedLower
       ).updated
+    }
+  }
+
+  /** Custom property key renames (Settings) applied to every mounted Hub's live filters/sorts. */
+  public rewriteHubCustomPropertyKeys(
+    taskRenames: ReadonlyMap<string, string>,
+    projectRenames: ReadonlyMap<string, string>
+  ): void {
+    const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
+    for (const state of [this.hubState, ...sidebarStates]) {
+      state.filter = renameCustomPropertyKeysInFilter(state.filter, taskRenames)
+      state.projectFilter = renameCustomPropertyKeysInFilter(state.projectFilter, projectRenames)
     }
   }
 

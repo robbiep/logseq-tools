@@ -1,7 +1,10 @@
+import { matchesNodeFilter } from '../model/customProperties'
 import {
+  collectPagePropertyKeys,
   normalizePageEntities,
   rankPageMatches,
   type PageCandidate,
+  type PageSearchOptions,
   type PageSearchResult,
   type RawPageEntity,
 } from '../model/pageIndex'
@@ -45,8 +48,20 @@ export class PageIndex {
     return this.inflight
   }
 
-  public async search(query: string, limit = 12): Promise<PageSearchResult[]> {
+  /** Ranked page suggestions; `opts.nodeFilter` limits them to pages a Node property allows. */
+  public async search(query: string, opts: PageSearchOptions = {}, limit = 12): Promise<PageSearchResult[]> {
     const candidates = await this.getCandidates()
-    return rankPageMatches(candidates, query, limit)
+    const filter = opts.nodeFilter
+    return rankPageMatches(
+      candidates,
+      query,
+      opts.limit ?? limit,
+      filter ? (c) => matchesNodeFilter(filter, c.properties) : undefined
+    )
+  }
+
+  /** Every page property key in the graph (Node filter property picker). */
+  public async listPropertyKeys(): Promise<string[]> {
+    return collectPagePropertyKeys(await this.getCandidates())
   }
 }
