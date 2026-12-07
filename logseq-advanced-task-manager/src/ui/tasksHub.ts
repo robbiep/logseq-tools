@@ -190,7 +190,12 @@ const TEMP_VIEW_PROPERTY_NAMES: Record<Exclude<HubTempViewRequest['property'], '
  * "All" status-group tab filtered to that one value, shown as an extra closable tab. While it is
  * open the Hub's view state is not written to `latm-hub-view`; closing it (its ×, or leaving the
  * Hub) restores `restore`, while picking a status-group tab or a saved view, or saving it as a
- * view, simply drops it.
+ * view, on the temp view's own pane simply drops it (the same actions on the other pane restore
+ * the temp view's pane first, see `leaveHubTempViewForPane`).
+ *
+ * Invariant: only `pane`'s fields ever hold temp-view state; the other pane always matches
+ * `restore` (`applyHubTempView` restores the old pane when a temp view replaces one on the other
+ * pane).
  */
 export interface HubTempView {
   pane: 'tasks' | 'projects'
@@ -211,7 +216,10 @@ export interface HubTempView {
 /** Opens (or replaces) the temporary view `req` on `state`. Does not render. */
 export function applyHubTempView(state: TasksHubState, req: HubTempViewRequest): void {
   // Replacing an open temp view keeps restoring to the state from before the first one.
-  const restore = state.tempView?.restore ?? {
+  const prev = state.tempView
+  // A temp view on the other pane is restored first, so only one pane ever holds temp state.
+  if (prev && prev.pane !== req.pane) restoreHubTempViewPane(state, prev)
+  const restore = prev?.restore ?? {
     activePane: state.activePane,
     preset: state.preset,
     activeViewId: state.activeViewId ?? null,
@@ -251,6 +259,40 @@ export function applyHubTempView(state: TasksHubState, req: HubTempViewRequest):
     if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
   }
   state.tempView = { pane: req.pane, label, restore }
+}
+
+/** Restores only `temp.pane`'s fields (status-group tab, saved view, filter) from before `temp`. */
+function restoreHubTempViewPane(state: TasksHubState, temp: HubTempView): void {
+  const r = temp.restore
+  if (temp.pane === 'tasks') {
+    state.preset = r.preset
+    state.activeViewId = r.activeViewId
+    state.filter = cloneFilterState(r.filter)
+    state.selectedTasks?.clear()
+    if (state.selectionAnchor) state.selectionAnchor.current = null
+  } else {
+    state.projectPreset = r.projectPreset
+    state.activeProjectViewId = r.activeProjectViewId
+    state.projectFilter = cloneProjectFilterState(r.projectFilter)
+    state.selectedProjects?.clear()
+    if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
+  }
+}
+
+/**
+ * Drops the open temporary view before `pane` picks a status-group tab or a saved view, or saves or
+ * duplicates one. Returns `true` only when the temp view is on `pane` (the caller is leaving it, like
+ * leaving a saved view, and resets `pane`'s filters). A temp view on the other pane is abandoned
+ * instead: that pane is restored to its state from before the temp view (so its temp filter is
+ * neither kept nor persisted to `latm-hub-view`) and `false` is returned. Does not render.
+ */
+export function leaveHubTempViewForPane(state: TasksHubState, pane: 'tasks' | 'projects'): boolean {
+  const temp = state.tempView
+  if (!temp) return false
+  state.tempView = null
+  if (temp.pane === pane) return true
+  restoreHubTempViewPane(state, temp)
+  return false
 }
 
 /** Closes the temporary view and restores the Hub state from before it. Does not render. */
@@ -1250,9 +1292,8 @@ function renderTasksPane(
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      // Leaving a temporary view (F1.6) drops it like leaving a saved view.
-      const leavingTemp = Boolean(state.tempView)
-      state.tempView = null
+      // Leaving a temporary view (F1.6) on this pane drops it like leaving a saved view.
+      const leavingTemp = leaveHubTempViewForPane(state, 'tasks')
       if (activeView || leavingTemp) {
         state.activeViewId = null
         state.searchExpanded = false
@@ -1308,7 +1349,7 @@ function renderTasksPane(
     hasDuplicateName: (candidate, excludeId) =>
       hasDuplicateSavedViewName(ctx.store.settings.savedViews ?? [], candidate, excludeId),
     onSelectView: (view) => {
-      state.tempView = null
+      leaveHubTempViewForPane(state, 'tasks')
       const applied = applySavedViewToState(view, settings)
       state.activeViewId = view.id
       state.preset = applied.preset
@@ -1325,7 +1366,7 @@ function renderTasksPane(
     },
     onCreateView: (trimmedName) => {
       const latest = ctx.store.settings.savedViews ?? []
-      state.tempView = null
+      leaveHubTempViewForPane(state, 'tasks')
       const created = createSavedViewFromState(trimmedName, toTaskViewSnapshot(state), latest)
       const nextViews = upsertSavedView(latest, created)
       persistSavedViews(ctx, nextViews)
@@ -1343,7 +1384,7 @@ function renderTasksPane(
     },
     onDuplicateView: (view) => {
       const latest = ctx.store.settings.savedViews ?? []
-      state.tempView = null
+      leaveHubTempViewForPane(state, 'tasks')
       const { views: nextViews, duplicated } = duplicateSavedView(latest, view.id)
       if (!duplicated) return null
       persistSavedViews(ctx, nextViews)
@@ -2415,8 +2456,7 @@ function renderProjectsPane(
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      const leavingTemp = Boolean(state.tempView)
-      state.tempView = null
+      const leavingTemp = leaveHubTempViewForPane(state, 'projects')
       if (activeProjectView || leavingTemp) {
         state.activeProjectViewId = null
         state.searchExpanded = false
@@ -2473,7 +2513,7 @@ function renderProjectsPane(
         excludeId
       ),
     onSelectView: (view) => {
-      state.tempView = null
+      leaveHubTempViewForPane(state, 'projects')
       const applied = applyProjectSavedViewToState(view)
       state.activeProjectViewId = view.id
       state.projectPreset = applied.preset
@@ -2487,7 +2527,7 @@ function renderProjectsPane(
     },
     onCreateView: (trimmedName) => {
       const latest = ctx.store.settings.projectSavedViews ?? []
-      state.tempView = null
+      leaveHubTempViewForPane(state, 'projects')
       const created = createProjectSavedViewFromState(
         trimmedName,
         {
@@ -2513,7 +2553,7 @@ function renderProjectsPane(
     },
     onDuplicateView: (view) => {
       const latest = ctx.store.settings.projectSavedViews ?? []
-      state.tempView = null
+      leaveHubTempViewForPane(state, 'projects')
       const { views: nextViews, duplicated } = duplicateProjectSavedView(latest, view.id)
       if (!duplicated) return null
       persistProjectSavedViews(ctx, nextViews)
