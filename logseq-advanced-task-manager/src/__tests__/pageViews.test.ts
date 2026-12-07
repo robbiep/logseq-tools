@@ -506,6 +506,31 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     sidebarShortcut.destroy()
   })
 
+  it('opens a pending temporary view when the Hub mounts, unless its navigation was cancelled (F1.6)', () => {
+    const title = document.querySelector('.ls-page-title .title') as HTMLElement
+    title.textContent = 'Tasks Hub'
+    const req = { pane: 'tasks' as const, property: 'status' as const, value: 'Todo' }
+
+    // Failed navigation: the request is cancelled, so a later Hub open shows the normal view.
+    manager.openHubTempView(req)
+    manager.cancelPendingTempView(req)
+    window.location.hash = '#/page/Tasks%20Hub'
+    expect(manager.syncHubRoute()).toBe(true)
+    expect(document.querySelector('[data-latm-temp-view]')).toBeNull()
+
+    // Leave the Hub, then a successful open applies the request on mount.
+    window.location.hash = '#/page/notes'
+    manager.syncHubRoute()
+    manager.destroy()
+    manager = new PageViewsManager(ctx)
+    manager.openHubTempView(req)
+    // Cancelling a different (older) request leaves the pending one alone.
+    manager.cancelPendingTempView({ ...req })
+    window.location.hash = '#/page/Tasks%20Hub'
+    expect(manager.syncHubRoute()).toBe(true)
+    expect(document.querySelector('[data-latm-temp-view]')?.textContent).toContain('Status: Todo')
+  })
+
   it('keeps the native page pre-hidden but waits to mount while Logseq still shows the previous page', () => {
     window.location.hash = '#/page/tasks%20hub'
     const title = document.querySelector('.ls-page-title .title') as HTMLElement

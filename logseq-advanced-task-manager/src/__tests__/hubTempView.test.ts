@@ -8,6 +8,7 @@ import {
   applyHubTempView,
   closeActiveHubPopover,
   dismissHubTempView,
+  releaseHubTempViewForPane,
   renderTasksHub,
   type TasksHubState,
 } from '../ui/tasksHub'
@@ -140,5 +141,63 @@ describe('Hub temporary view (F1.6)', () => {
     expect(state.tempView?.label).toBe('Phase: Beta')
     expect(dismissHubTempView(state)).toBe(true)
     expect(state.projectFilter.customFilters).toBeUndefined()
+  })
+
+  it('a Projects tab click with a Tasks temp view open restores only the Tasks fields and keeps project filters', () => {
+    const state = makeState()
+    state.projectFilter.labels = ['keep-p']
+    state.projectFilter.sortBy = 'priority'
+    const persist = vi.spyOn(ctx.store, 'updateGraphState')
+    applyHubTempView(state, { pane: 'tasks', property: 'status', value: 'In Progress' })
+    renderTasksHub(container, ctx, state)
+
+    state.activePane = 'projects'
+    renderTasksHub(container, ctx, state)
+    container.querySelector<HTMLElement>('[data-latm-project-preset="backlog"]')!.click()
+
+    expect(state.tempView).toBeNull()
+    expect(state.activePane).toBe('projects')
+    expect(state.projectPreset).toBe('backlog')
+    // The projects pane had no temp view: its filters and sort are untouched.
+    expect(state.projectFilter.labels).toEqual(['keep-p'])
+    expect(state.projectFilter.sortBy).toBe('priority')
+    // The tasks pane is back to its pre-temp view, and that is what gets persisted.
+    expect(state.preset).toBe('active')
+    expect(state.filter.statuses).toEqual([])
+    expect(state.filter.labels).toEqual(['keep'])
+    const written = persist.mock.calls.map((c) => c[0].hubViewState).filter(Boolean)
+    expect(written.length).toBeGreaterThan(0)
+    for (const hv of written) {
+      expect(hv!.tasks.filter.statuses).toEqual([])
+      expect(hv!.tasks.preset).toBe('active')
+    }
+  })
+
+  it('releaseHubTempViewForPane: same pane leaves it, other pane restores that pane only', () => {
+    const same = makeState()
+    applyHubTempView(same, { pane: 'tasks', property: 'label', value: 'QA' })
+    expect(releaseHubTempViewForPane(same, 'tasks')).toBe(true)
+    expect(same.filter.labels).toEqual(['QA'])
+
+    const other = makeState()
+    other.projectFilter.labels = ['p']
+    applyHubTempView(other, { pane: 'tasks', property: 'label', value: 'QA' })
+    other.projectFilter.priorities = ['High']
+    expect(releaseHubTempViewForPane(other, 'projects')).toBe(false)
+    expect(other.tempView).toBeNull()
+    expect(other.filter.labels).toEqual(['keep'])
+    expect(other.preset).toBe('active')
+    // Changes the user made in the projects pane meanwhile survive.
+    expect(other.projectFilter.priorities).toEqual(['High'])
+    expect(releaseHubTempViewForPane(other, 'tasks')).toBe(false)
+  })
+
+  it('replacing a temp view of the other pane puts that pane back first', () => {
+    const state = makeState()
+    applyHubTempView(state, { pane: 'tasks', property: 'status', value: 'Todo' })
+    applyHubTempView(state, { pane: 'projects', property: 'priority', value: 'Low' })
+    expect(state.filter.statuses).toEqual([])
+    expect(state.preset).toBe('active')
+    expect(state.projectFilter.priorities).toEqual(['Low'])
   })
 })

@@ -177,11 +177,15 @@ async function main(): Promise<void> {
     },
     openHubTempView: (req) => {
       pageViews.openHubTempView(req)
-      reportFailure(
-        { showToast },
-        mutations.ensureTasksHubPage().then(() => openPage(TASKS_HUB_PAGE_NAME, false)),
-        'Could not open Tasks Hub'
-      )
+      const opening = mutations
+        .ensureTasksHubPage()
+        .then(() => openPage(TASKS_HUB_PAGE_NAME, false))
+        .catch((err: unknown) => {
+          // Never leave the request pending: the next, unrelated Hub open would show it.
+          pageViews.cancelPendingTempView(req)
+          throw err
+        })
+      reportFailure({ showToast }, opening, 'Could not open Tasks Hub')
     },
     showToast,
     copyToClipboard,

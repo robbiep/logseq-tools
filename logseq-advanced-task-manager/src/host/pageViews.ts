@@ -426,6 +426,14 @@ export class PageViewsManager {
     this.pendingTempView = req
   }
 
+  /**
+   * Drops `req` if it is still the pending temporary view (the navigation to the Hub failed),
+   * so a later, unrelated Hub open does not show it. A newer request is left alone.
+   */
+  public cancelPendingTempView(req: HubTempViewRequest): void {
+    if (this.pendingTempView === req) this.pendingTempView = null
+  }
+
   /** Applies a pending temporary view to the main Hub state; call after hydration. */
   private consumePendingTempView(): void {
     if (!this.pendingTempView) return
