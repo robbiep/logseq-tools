@@ -94,20 +94,16 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
   })
 
-  it('date dialog arrow follows the typed date and hides when it does not parse', () => {
-    const { ctx, container } = mountTask({ due: '[[2025-12-04]]' })
+  it('date dialog arrow hides once the user types a new date', () => {
+    const { container } = mountTask({ due: '[[2025-12-04]]' })
     pill(container, 'Due:').click()
+    const group = () => action('open')!.closest<HTMLElement>('.latm-prop-actions')!
+    expect(group().hidden).toBe(false)
     const input = document.querySelector<HTMLInputElement>('.latm-dp-input')!
     input.value = 'Jan 2, 2026'
     input.dispatchEvent(new Event('input'))
-    action('open')!.click()
-    expect(ctx.openPage).toHaveBeenLastCalledWith('Jan 2nd, 2026', false)
-
-    pill(container, 'Due:').click()
-    const input2 = document.querySelector<HTMLInputElement>('.latm-dp-input')!
-    input2.value = 'gibberish'
-    input2.dispatchEvent(new Event('input'))
-    expect(action('open')!.closest<HTMLElement>('.latm-prop-actions')!.hidden).toBe(true)
+    expect(document.querySelector('.latm-dp-preview')!.textContent).toBe('[[Jan 2nd, 2026]]')
+    expect(group().hidden).toBe(true)
   })
 
   it('labels dialog has filter/open buttons on selected labels only', () => {

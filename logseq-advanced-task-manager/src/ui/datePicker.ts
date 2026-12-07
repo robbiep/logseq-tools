@@ -22,7 +22,8 @@ export interface DatePickerOptions {
   onClose?: () => void
   /**
    * When given, the preview row under the input gets a right-arrow button that opens the
-   * previewed date's journal page (graph format; `shiftKey` → Right Sidebar) (F1.6).
+   * stored date's journal page (graph format; `shiftKey` → Right Sidebar) (F1.6). It is shown
+   * only until the user types in the input.
    */
   onOpenDatePage?: (pageName: string, shiftKey: boolean) => void
 }
@@ -71,8 +72,12 @@ export function openDatePicker(
   const preview = doc.createElement('div')
   preview.className = 'latm-dp-preview'
   previewRow.appendChild(preview)
-  /** Arrow to the previewed date's journal page; only while the input parses to a date. */
+  /**
+   * Arrow to the stored date's journal page: shown only while the input still holds the stored
+   * value untouched (and it parses); hidden for good once the user types a new date.
+   */
   let previewPage: string | null = null
+  let inputEdited = false
   const onOpenDatePage = opts.onOpenDatePage
   const openBtn = onOpenDatePage
     ? createPropertyActionButtons(
@@ -142,7 +147,8 @@ export function openDatePicker(
   }
 
   const updatePreview = (parsed: Date | null, rawText: string) => {
-    previewPage = rawText.trim() && parsed ? formatLogseqDate(parsed, opts.dateFormat) : null
+    previewPage =
+      !inputEdited && rawText.trim() && parsed ? formatLogseqDate(parsed, opts.dateFormat) : null
     if (openBtn) openBtn.hidden = !previewPage
     if (!rawText.trim()) {
       preview.textContent = `Format: ${formatLogseqDate(today, opts.dateFormat)}`
@@ -202,6 +208,7 @@ export function openDatePicker(
   })
 
   input.addEventListener('input', () => {
+    inputEdited = true
     const parsed = parsePlaintextDate(input.value, today, opts.dateFormat)
     updatePreview(parsed, input.value)
     if (parsed) {
