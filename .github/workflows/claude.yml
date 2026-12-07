@@ -35,6 +35,16 @@ jobs:
         with:
           fetch-depth: 1
 
+      # "@claude ... with sonnet5.5 at low" picks the model and effort;
+      # defaults are Opus 5.5 at high. See .github/scripts/claude-options.sh.
+      - name: Choose model and effort
+        id: options
+        env:
+          # Passed through env, never inlined into the script, so comment
+          # text can't inject shell commands.
+          BODY: ${{ github.event.comment.body || github.event.review.body || format('{0} {1}', github.event.issue.title, github.event.issue.body) }}
+        run: .github/scripts/claude-options.sh | tee -a "$GITHUB_OUTPUT"
+
       - name: Run Claude Code
         uses: anthropics/claude-code-action@v1
         with:
@@ -42,5 +52,5 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude_args: |
-            --model claude-opus-5-5
-            --effort high
+            --model ${{ steps.options.outputs.model }}
+            --effort ${{ steps.options.outputs.effort }}
