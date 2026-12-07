@@ -546,17 +546,3 @@ export function formatShortTimestampDisplay(
   }
   return `${MONTHS_SHORT[parsed.getMonth()]} ${parsed.getDate()}, ${parsed.getFullYear()} ${timePart}`
 }
-
-/**
- * Journal page name for a stored date/timestamp value, in the graph's `preferredDateFormat`
- * (`dateFormat`). Drops any time part and re-formats, so `Dec 4th, 2025 10:33` and a value
- * written in another format both resolve to the graph's journal page (e.g. `Dec 4th, 2025`).
- * Returns null when the value is not a recognizable date.
- */
-export function journalPageNameForDate(
-  raw: string | null | undefined,
-  dateFormat?: string
-): string | null {
-  const date = parseTimestamp(raw, new Date(), dateFormat)
-  return date ? formatLogseqDate(date, dateFormat) : null
-}

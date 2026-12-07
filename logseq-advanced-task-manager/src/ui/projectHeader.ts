@@ -332,7 +332,7 @@ export function renderProjectHeader(
     onEdit: (anchor) => {
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: project.startDate,
-        actions: propActions.date(project.startDate),
+        onOpenDatePage: ctx.openPage,
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {
@@ -365,7 +365,7 @@ export function renderProjectHeader(
     onEdit: (anchor) => {
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: project.targetDate,
-        actions: propActions.date(project.targetDate),
+        onOpenDatePage: ctx.openPage,
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {

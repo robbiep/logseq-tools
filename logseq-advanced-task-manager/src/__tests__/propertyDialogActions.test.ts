@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { journalPageNameForDate } from '../model/dates'
 import { closeActiveDatePicker } from '../ui/datePicker'
 import { closeActivePicker, openPriorityPicker } from '../ui/pickers'
 import { renderProjectHeader } from '../ui/projectHeader'
@@ -11,20 +10,6 @@ import {
   createProjectRecord,
   createTaskRecord,
 } from './helpers/factories'
-
-describe('journalPageNameForDate', () => {
-  it('drops the time part', () => {
-    expect(journalPageNameForDate('Dec 4th, 2025 10:33', 'MMM do, yyyy')).toBe('Dec 4th, 2025')
-  })
-  it('re-formats a stored date into the graph format', () => {
-    expect(journalPageNameForDate('[[2025-12-04]]', 'MMM do, yyyy')).toBe('Dec 4th, 2025')
-    expect(journalPageNameForDate('[[Dec 4th, 2025]]', 'yyyy/MM/dd')).toBe('2025/12/04')
-  })
-  it('returns null for empty or unparseable values', () => {
-    expect(journalPageNameForDate(null, 'MMM do, yyyy')).toBeNull()
-    expect(journalPageNameForDate('not a date', 'MMM do, yyyy')).toBeNull()
-  })
-})
 
 describe('header property dialogs: filter + open buttons (F1.6)', () => {
   beforeEach(() => {
@@ -98,12 +83,31 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     expect(ctx.openPage).toHaveBeenLastCalledWith(project.originalName, false)
   })
 
-  it('date dialog only opens the journal page in the graph format', () => {
+  it('date dialog: preview row shows the journal link with an arrow to its page', () => {
+    const { ctx, container } = mountTask({ due: '[[Dec 4th, 2025]]' })
+    pill(container, 'Due:').click()
+    expect(document.querySelector('.latm-prop-actions-bar')).toBeNull()
+    const row = document.querySelector<HTMLElement>('.latm-dp-preview-row')!
+    expect(row.querySelector('.latm-dp-preview')!.textContent).toBe('[[Dec 4th, 2025]]')
+    expect(action('filter')).toBeNull()
+    action('open', row)!.click()
+    expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
+  })
+
+  it('date dialog arrow follows the typed date and hides when it does not parse', () => {
     const { ctx, container } = mountTask({ due: '[[2025-12-04]]' })
     pill(container, 'Due:').click()
-    expect(action('filter')).toBeNull()
+    const input = document.querySelector<HTMLInputElement>('.latm-dp-input')!
+    input.value = 'Jan 2, 2026'
+    input.dispatchEvent(new Event('input'))
     action('open')!.click()
-    expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
+    expect(ctx.openPage).toHaveBeenLastCalledWith('Jan 2nd, 2026', false)
+
+    pill(container, 'Due:').click()
+    const input2 = document.querySelector<HTMLInputElement>('.latm-dp-input')!
+    input2.value = 'gibberish'
+    input2.dispatchEvent(new Event('input'))
+    expect(action('open')!.closest<HTMLElement>('.latm-prop-actions')!.hidden).toBe(true)
   })
 
   it('labels dialog has filter/open buttons on selected labels only', () => {
@@ -144,7 +148,10 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
 
   it('unset values open a dialog without action buttons', () => {
     const { container } = mountTask({})
-    for (const text of ['No Project', 'Priority', 'Due Date']) {
+    pill(container, 'Due Date').click()
+    expect(action('open')!.closest<HTMLElement>('.latm-prop-actions')!.hidden).toBe(true)
+    closeActiveDatePicker()
+    for (const text of ['No Project', 'Priority']) {
       pill(container, text).click()
       expect(action('filter')).toBeNull()
       expect(action('open')).toBeNull()

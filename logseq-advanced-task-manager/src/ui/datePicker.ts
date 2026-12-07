@@ -8,7 +8,7 @@ import {
   parsePlaintextDate,
 } from '../model/dates'
 import { createUiIcon } from './icons'
-import { createPropertyActionBar, type PropertyDialogActions } from './propertyActions'
+import { createPropertyActionButtons } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
@@ -20,8 +20,11 @@ export interface DatePickerOptions {
   onSelect: (formattedLink: string) => void
   onClear: () => void
   onClose?: () => void
-  /** Open (journal page) / filter buttons for the current date (F1.6). */
-  actions?: PropertyDialogActions | null
+  /**
+   * When given, the preview row under the input gets a right-arrow button that opens the
+   * previewed date's journal page (graph format; `shiftKey` → Right Sidebar) (F1.6).
+   */
+  onOpenDatePage?: (pageName: string, shiftKey: boolean) => void
 }
 
 export function hasActiveDatePicker(): boolean {
@@ -54,9 +57,6 @@ export function openDatePicker(
 
   stopEvents(pop, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup', 'input'])
 
-  const actionBar = createPropertyActionBar(doc, 'Date', opts.actions, () => close())
-  if (actionBar) pop.appendChild(actionBar)
-
   const inputWrap = doc.createElement('div')
   inputWrap.className = 'latm-dp-input-wrap'
 
@@ -66,9 +66,28 @@ export function openDatePicker(
   input.placeholder = 'today, tomorrow, +3d, Dec 1...'
   input.value = (opts.currentRaw ?? '').trim().replace(/^\[\[(.+)\]\]$/, '$1')
 
+  const previewRow = doc.createElement('div')
+  previewRow.className = 'latm-dp-preview-row'
   const preview = doc.createElement('div')
   preview.className = 'latm-dp-preview'
-  inputWrap.append(input, preview)
+  previewRow.appendChild(preview)
+  /** Arrow to the previewed date's journal page; only while the input parses to a date. */
+  let previewPage: string | null = null
+  const onOpenDatePage = opts.onOpenDatePage
+  const openBtn = onOpenDatePage
+    ? createPropertyActionButtons(
+        doc,
+        {
+          onOpen: (shiftKey) => {
+            if (previewPage) onOpenDatePage(previewPage, shiftKey)
+          },
+          openTitle: 'Open journal page (Shift+Click for right sidebar)',
+        },
+        () => close()
+      )
+    : null
+  if (openBtn) previewRow.appendChild(openBtn)
+  inputWrap.append(input, previewRow)
   pop.appendChild(inputWrap)
 
   const headerEl = doc.createElement('div')
@@ -123,12 +142,14 @@ export function openDatePicker(
   }
 
   const updatePreview = (parsed: Date | null, rawText: string) => {
+    previewPage = rawText.trim() && parsed ? formatLogseqDate(parsed, opts.dateFormat) : null
+    if (openBtn) openBtn.hidden = !previewPage
     if (!rawText.trim()) {
       preview.textContent = `Format: ${formatLogseqDate(today, opts.dateFormat)}`
       return
     }
     if (parsed) {
-      preview.textContent = `-> ${formatJournalDateLink(parsed, opts.dateFormat)}`
+      preview.textContent = formatJournalDateLink(parsed, opts.dateFormat)
     } else {
       preview.textContent = 'Enter a date like tomorrow, +3d, or Dec 1'
     }

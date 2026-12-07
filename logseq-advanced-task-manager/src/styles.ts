@@ -588,8 +588,21 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   border-color: var(--ls-link-text-color, #3b82f6);
 }
 
-.latm-dp-preview {
+.latm-dp-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 5px;
+  min-height: 22px;
+}
+
+.latm-dp-preview-row .latm-prop-actions[hidden] {
+  display: none;
+}
+
+.latm-dp-preview {
+  min-width: 0;
   font-size: 11.5px;
   color: var(--ls-secondary-text-color, #64748b);
 }

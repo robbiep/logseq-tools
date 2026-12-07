@@ -1,4 +1,3 @@
-import { journalPageNameForDate } from '../model/dates'
 import type { UiContext } from './context'
 import { createUiIcon } from './icons'
 import type { HubTempViewRequest } from './tasksHub'
@@ -158,11 +157,6 @@ export function createHeaderPropertyActions(
         onOpen: open(proj ? proj.originalName : projectRef),
         openTitle: 'Open project page (Shift+Click for right sidebar)',
       }
-    },
-    /** A date: opens its journal page in the graph's date format; no Hub filter (no date filter). */
-    date: (raw: string | null): PropertyDialogActions | null => {
-      const page = journalPageNameForDate(raw, ctx.store.dateFormat)
-      return page ? { onOpen: open(page), openTitle: openTitle(page) } : null
     },
   }
 }

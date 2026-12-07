@@ -376,7 +376,7 @@ export function renderTaskHeader(
     onEdit: (anchor) => {
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: task.scheduled,
-        actions: propActions.date(task.scheduled),
+        onOpenDatePage: ctx.openPage,
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {
@@ -407,7 +407,7 @@ export function renderTaskHeader(
     onEdit: (anchor) => {
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: task.due,
-        actions: propActions.date(task.due),
+        onOpenDatePage: ctx.openPage,
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {
