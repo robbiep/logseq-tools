@@ -73,7 +73,7 @@ describe('header meta pills (F1.6)', () => {
     expect(document.body.querySelector('[class*="latm-date"], [class*="latm-popover"]')).not.toBeNull()
   })
 
-  it('keeps status, priority and unset values as plain edit buttons', () => {
+  it('keeps unset values (and Status/Priority without a Hub) as plain edit buttons', () => {
     const { container } = mountTask({})
     for (const text of ['No Project', 'Priority', 'Scheduled', 'Due Date']) {
       const pill = pillWith(container, text)

@@ -1297,6 +1297,34 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   font-weight: 600;
 }
 
+/* F1.6: unsaved temporary view tab (Status/Priority pill click), italic with a close button. */
+.latm-temp-view-tab {
+  font-style: italic;
+  cursor: default;
+}
+
+.latm-temp-view-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+}
+
+.latm-temp-view-close:hover,
+.latm-temp-view-close:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-primary-text-color, #0f172a);
+  outline: none;
+}
+
 .latm-preset-tab-active::after {
   content: '';
   position: absolute;

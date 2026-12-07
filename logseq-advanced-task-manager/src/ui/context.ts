@@ -20,6 +20,11 @@ export interface UiContext {
   searchPages?: (query: string) => Promise<PageSearchResult[]>
   openPage: (pageName: string, shiftKey?: boolean) => void
   openTasksHub?: (pane?: HubPane, shiftKey?: boolean) => void
+  /**
+   * Opens the main Tasks Hub on an unsaved temporary view filtered to one Status/Priority value
+   * (F1.6: clicking a Status/Priority pill on a Task/Project page).
+   */
+  openHubTempView?: (req: import('./tasksHub').HubTempViewRequest) => void
   showToast: (msg: string, status?: 'success' | 'info' | 'warning' | 'error') => void
   copyToClipboard: (text: string) => Promise<void>
   isRawPropsShownForPage: (pageLower: string) => boolean

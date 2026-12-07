@@ -33,6 +33,9 @@ import {
   patchTasksHub,
   persistHubViewState,
   renderTasksHub,
+  applyHubTempView,
+  dismissHubTempView,
+  type HubTempViewRequest,
   type TasksHubState,
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
@@ -143,6 +146,8 @@ export class PageViewsManager {
     history: (lowerName) => this.getStatusHistoryUiState(lowerName),
   }
   private pendingSidebarHubPane: HubPane | null = null
+  /** Temporary view (F1.6) to open when the main Hub mounts next. */
+  private pendingTempView: HubTempViewRequest | null = null
   private hubReadOnlyCleanup: (() => void) | null = null
   private taskSubtaskState = new Map<string, TaskViewState>()
   private projectViewState = new Map<string, ProjectViewState>()
@@ -194,6 +199,7 @@ export class PageViewsManager {
   }
 
   private applyPersistedHubViewState(persisted: HubViewState): void {
+    this.hubState.tempView = null
     const settings = this.ctx.store.settings
     const savedViews = settings.savedViews ?? []
     const projectSavedViews = settings.projectSavedViews ?? []
@@ -280,6 +286,7 @@ export class PageViewsManager {
     this.unmountMain()
     this.hasHydratedHubViewState = false
     this.pendingSidebarHubPane = null
+    this.pendingTempView = null
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)
     }
@@ -384,6 +391,29 @@ export class PageViewsManager {
     }
   }
 
+  /**
+   * Opens an unsaved temporary Hub view (F1.6) filtered to one Status/Priority value: applied
+   * now when the main Hub is mounted, else when it mounts next (the caller navigates there).
+   */
+  public openHubTempView(req: HubTempViewRequest): void {
+    closeActiveHubPopover()
+    if (this.mountedMain?.kind === 'hub' && this.mountedMain.mountEl.isConnected) {
+      this.hydrateHubViewStateIfNeeded()
+      applyHubTempView(this.hubState, req)
+      this.mountedMain.renderedVersion = this.ctx.store.version
+      renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
+      return
+    }
+    this.pendingTempView = req
+  }
+
+  /** Applies a pending temporary view to the main Hub state; call after hydration. */
+  private consumePendingTempView(): void {
+    if (!this.pendingTempView) return
+    applyHubTempView(this.hubState, this.pendingTempView)
+    this.pendingTempView = null
+  }
+
   public setHubPane(pane: HubPane): void {
     const changed = this.hubState.activePane !== pane || Boolean(this.hubState.searchExpanded)
     if (!changed) return
@@ -472,7 +502,11 @@ export class PageViewsManager {
     if (root && root.classList.contains(TASKS_HUB_ROUTE_CLASS) !== isHubRoute) {
       root.classList.toggle(TASKS_HUB_ROUTE_CLASS, isHubRoute)
     }
-    if (!isHubRoute) return false
+    if (!isHubRoute) {
+      // Leaving the Hub closes its temporary view (F1.6), unless one is on its way in.
+      if (!this.pendingTempView) dismissHubTempView(this.hubState)
+      return false
+    }
 
     const pageEl = this.findMainPageContainer()
     // No page yet, or Logseq still shows the previous route's page: the next mutation retries.
@@ -683,6 +717,12 @@ export class PageViewsManager {
     ) {
       this.applyHubPageClasses(pageEl)
       this.attachHubReadOnlyGuards()
+      if (this.pendingTempView) {
+        this.hydrateHubViewStateIfNeeded()
+        this.consumePendingTempView()
+        this.refreshHub(this.mountedMain, this.hubState, false, false)
+        return
+      }
       if (this.mountedMain.renderedVersion !== this.ctx.store.version) {
         const hydratedNow = this.hydrateHubViewStateIfNeeded()
         this.refreshHub(this.mountedMain, this.hubState, false, !hydratedNow)
@@ -692,6 +732,7 @@ export class PageViewsManager {
 
     this.unmountMain()
     this.hydrateHubViewStateIfNeeded()
+    this.consumePendingTempView()
 
     const mountEl = this.createMountElement('tasks-hub')
 

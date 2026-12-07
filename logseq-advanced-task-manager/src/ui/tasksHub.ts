@@ -17,6 +17,7 @@ import {
   type FilterState,
   type HubGroupBy,
   type HubPane,
+  type Priority,
   type HubViewState,
   type LegacyTodoItem,
   type ProjectFilterState,
@@ -139,6 +140,124 @@ export interface TasksHubState {
   ephemeralViewState?: boolean
   /** Renders the compact variant (used inside Logseq's right sidebar). */
   compact?: boolean
+  /** Unsaved temporary view opened from a Status/Priority pill (F1.6); never persisted. */
+  tempView?: HubTempView | null
+}
+
+/** Which property value a temporary Hub view filters on (F1.6). */
+export interface HubTempViewRequest {
+  pane: 'tasks' | 'projects'
+  property: 'status' | 'priority'
+  value: string
+}
+
+/**
+ * An unsaved Hub view opened by clicking a Status or Priority pill on a Task/Project page: the
+ * "All" status-group tab filtered to that one value, shown as an extra closable tab. While it is
+ * open the Hub's view state is not written to `latm-hub-view`; closing it (its ×, or leaving the
+ * Hub) restores `restore`, while picking a status-group tab or a saved view, or saving it as a
+ * view, simply drops it.
+ */
+export interface HubTempView {
+  pane: 'tasks' | 'projects'
+  label: string
+  restore: Pick<
+    TasksHubState,
+    | 'activePane'
+    | 'preset'
+    | 'activeViewId'
+    | 'filter'
+    | 'projectPreset'
+    | 'activeProjectViewId'
+    | 'projectFilter'
+    | 'searchExpanded'
+  >
+}
+
+/** Opens (or replaces) the temporary view `req` on `state`. Does not render. */
+export function applyHubTempView(state: TasksHubState, req: HubTempViewRequest): void {
+  // Replacing an open temp view keeps restoring to the state from before the first one.
+  const restore = state.tempView?.restore ?? {
+    activePane: state.activePane,
+    preset: state.preset,
+    activeViewId: state.activeViewId ?? null,
+    filter: cloneFilterState(state.filter),
+    projectPreset: state.projectPreset,
+    activeProjectViewId: state.activeProjectViewId ?? null,
+    projectFilter: cloneProjectFilterState(state.projectFilter),
+    searchExpanded: state.searchExpanded,
+  }
+  const label = `${req.property === 'status' ? 'Status' : 'Priority'}: ${req.value}`
+  state.activePane = req.pane
+  state.searchExpanded = false
+  if (req.pane === 'tasks') {
+    state.activeViewId = null
+    state.preset = ALL_STATUS_GROUP_TAB
+    state.filter = cloneFilterState(state.filter)
+    clearTaskFilters(state.filter)
+    if (req.property === 'status') state.filter.statuses = [req.value]
+    else state.filter.priorities = [req.value as Priority]
+    state.selectedTasks?.clear()
+    if (state.selectionAnchor) state.selectionAnchor.current = null
+  } else {
+    state.activeProjectViewId = null
+    state.projectPreset = ALL_STATUS_GROUP_TAB
+    state.projectFilter = cloneProjectFilterState(state.projectFilter)
+    clearProjectFilters(state.projectFilter)
+    if (req.property === 'status') state.projectFilter.statuses = [req.value]
+    else state.projectFilter.priorities = [req.value as Priority]
+    state.selectedProjects?.clear()
+    if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
+  }
+  state.tempView = { pane: req.pane, label, restore }
+}
+
+/** Closes the temporary view and restores the Hub state from before it. Does not render. */
+export function dismissHubTempView(state: TasksHubState): boolean {
+  const temp = state.tempView
+  if (!temp) return false
+  state.tempView = null
+  Object.assign(state, temp.restore)
+  state.selectedTasks?.clear()
+  if (state.selectionAnchor) state.selectionAnchor.current = null
+  state.selectedProjects?.clear()
+  if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
+  return true
+}
+
+/** The closable, never-persisted tab of an open temporary view. */
+function createTempViewTab(
+  doc: Document,
+  temp: HubTempView,
+  count: number,
+  onDismiss: () => void
+): HTMLElement {
+  const tab = doc.createElement('span')
+  tab.className = 'latm-preset-tab latm-preset-tab-active latm-temp-view-tab forbid-edit'
+  tab.setAttribute('data-latm-temp-view', temp.label)
+  tab.title = 'Temporary view (not saved). Save it with "+ Save View".'
+  const lbl = doc.createElement('span')
+  lbl.textContent = temp.label
+  const cnt = doc.createElement('span')
+  cnt.className = 'latm-preset-count latm-tabular-nums'
+  cnt.textContent = String(count)
+  const close = doc.createElement('button')
+  close.type = 'button'
+  close.className = 'latm-temp-view-close forbid-edit'
+  close.title = 'Close temporary view'
+  close.setAttribute('aria-label', 'Close temporary view')
+  close.appendChild(createUiIcon(doc, 'close', 11))
+  close.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  close.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    onDismiss()
+  })
+  tab.append(lbl, cnt, close)
+  return tab
 }
 
 /**
@@ -306,7 +425,8 @@ function buildHubViewStateSnapshot(
 }
 
 export function persistHubViewState(ctx: UiContext, state: TasksHubState): void {
-  if (state.ephemeralViewState) return
+  // A temporary view (F1.6) is never written; the Hub state from before it stays on disk.
+  if (state.ephemeralViewState || state.tempView) return
   persistGraphStatePatch(
     ctx,
     { hubViewState: buildHubViewStateSnapshot(state, ctx.store.settings) },
@@ -952,6 +1072,7 @@ function renderTasksPane(
     })
   }
   const tabCounts = computeStatusGroupTabCounts('task', allTasks, settings)
+  const tasksTemp = state.tempView?.pane === 'tasks' ? state.tempView : null
 
   const subbar = doc.createElement('div')
   subbar.className = 'latm-hub-subbar latm-hub-subbar-tasks'
@@ -973,7 +1094,7 @@ function renderTasksPane(
     },
   ]
   for (const p of presets) {
-    const isPresetActive = !activeView && state.preset === p.key
+    const isPresetActive = !activeView && !tasksTemp && state.preset === p.key
     const btn = doc.createElement('button')
     btn.type = 'button'
     btn.setAttribute('data-latm-preset', p.key)
@@ -992,7 +1113,10 @@ function renderTasksPane(
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      if (activeView) {
+      // Leaving a temporary view (F1.6) drops it like leaving a saved view.
+      const leavingTemp = Boolean(state.tempView)
+      state.tempView = null
+      if (activeView || leavingTemp) {
         state.activeViewId = null
         state.searchExpanded = false
         clearTaskFilters(state.filter)
@@ -1047,6 +1171,7 @@ function renderTasksPane(
     hasDuplicateName: (candidate, excludeId) =>
       hasDuplicateSavedViewName(ctx.store.settings.savedViews ?? [], candidate, excludeId),
     onSelectView: (view) => {
+      state.tempView = null
       const applied = applySavedViewToState(view, settings)
       state.activeViewId = view.id
       state.preset = applied.preset
@@ -1063,6 +1188,7 @@ function renderTasksPane(
     },
     onCreateView: (trimmedName) => {
       const latest = ctx.store.settings.savedViews ?? []
+      state.tempView = null
       const created = createSavedViewFromState(trimmedName, toTaskViewSnapshot(state), latest)
       const nextViews = upsertSavedView(latest, created)
       persistSavedViews(ctx, nextViews)
@@ -1080,6 +1206,7 @@ function renderTasksPane(
     },
     onDuplicateView: (view) => {
       const latest = ctx.store.settings.savedViews ?? []
+      state.tempView = null
       const { views: nextViews, duplicated } = duplicateSavedView(latest, view.id)
       if (!duplicated) return null
       persistSavedViews(ctx, nextViews)
@@ -1140,6 +1267,24 @@ function renderTasksPane(
   viewToggle.append(taskListBtn, taskTableBtn)
   controls.append(viewToggle)
 
+  if (tasksTemp) {
+    const tempCount = countTasksForStatusGroupTab(
+      allTasks,
+      ALL_STATUS_GROUP_TAB,
+      state.filter,
+      settings,
+      store.projectsByLower,
+      undefined,
+      store.dateFormat
+    )
+    presetBar.appendChild(
+      createTempViewTab(doc, tasksTemp, tempCount, () => {
+        dismissHubTempView(state)
+        closeActiveHubPopover()
+        renderTasksHub(hubContainer, ctx, state, opts)
+      })
+    )
+  }
   subbar.append(presetBar, divider, viewsBar.el, controls)
   shell.appendChild(subbar)
 
@@ -2090,6 +2235,7 @@ function renderProjectsPane(
 
   const projectFilter = state.projectFilter
   const projCounts = computeStatusGroupTabCounts('project', allProjects, settings)
+  const projectsTemp = state.tempView?.pane === 'projects' ? state.tempView : null
 
   const subbar = doc.createElement('div')
   subbar.className = 'latm-hub-subbar latm-hub-subbar-tasks'
@@ -2110,7 +2256,7 @@ function renderProjectsPane(
     },
   ]
   for (const tab of projectTabs) {
-    const isPresetActive = !activeProjectView && state.projectPreset === tab.key
+    const isPresetActive = !activeProjectView && !projectsTemp && state.projectPreset === tab.key
     const btn = doc.createElement('button')
     btn.type = 'button'
     btn.setAttribute('data-latm-project-preset', tab.key)
@@ -2128,7 +2274,9 @@ function renderProjectsPane(
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      if (activeProjectView) {
+      const leavingTemp = Boolean(state.tempView)
+      state.tempView = null
+      if (activeProjectView || leavingTemp) {
         state.activeProjectViewId = null
         state.searchExpanded = false
         clearProjectFilters(projectFilter)
@@ -2184,6 +2332,7 @@ function renderProjectsPane(
         excludeId
       ),
     onSelectView: (view) => {
+      state.tempView = null
       const applied = applyProjectSavedViewToState(view)
       state.activeProjectViewId = view.id
       state.projectPreset = applied.preset
@@ -2197,6 +2346,7 @@ function renderProjectsPane(
     },
     onCreateView: (trimmedName) => {
       const latest = ctx.store.settings.projectSavedViews ?? []
+      state.tempView = null
       const created = createProjectSavedViewFromState(
         trimmedName,
         {
@@ -2222,6 +2372,7 @@ function renderProjectsPane(
     },
     onDuplicateView: (view) => {
       const latest = ctx.store.settings.projectSavedViews ?? []
+      state.tempView = null
       const { views: nextViews, duplicated } = duplicateProjectSavedView(latest, view.id)
       if (!duplicated) return null
       persistProjectSavedViews(ctx, nextViews)
@@ -2287,6 +2438,24 @@ function renderProjectsPane(
   viewToggle.append(listBtn, tableBtn, gridBtn)
 
   controls.append(viewToggle)
+  if (projectsTemp) {
+    const tempCount = countProjectsForStatusGroupTab(
+      allProjects,
+      ALL_STATUS_GROUP_TAB,
+      projectFilter,
+      settings,
+      undefined,
+      store.dateFormat
+    )
+    presetBar.appendChild(
+      createTempViewTab(doc, projectsTemp, tempCount, () => {
+        dismissHubTempView(state)
+        clearProjectSelectionState()
+        closeActiveHubPopover()
+        renderTasksHub(hubContainer, ctx, state, opts)
+      })
+    )
+  }
   subbar.append(presetBar, divider, viewsBar.el, controls)
   shell.appendChild(subbar)
 

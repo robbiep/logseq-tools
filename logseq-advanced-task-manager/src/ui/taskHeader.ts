@@ -291,25 +291,30 @@ export function renderTaskHeader(
   metaBar.className = 'latm-meta-bar'
 
   // Status
-  const statusPill = doc.createElement('button')
-  statusPill.type = 'button'
-  statusPill.className = 'latm-meta-pill forbid-edit'
-  statusPill.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
+  /** Opens the Hub's temporary view filtered to this property value (F1.6). */
+  const hubTempNavigator = (property: 'status' | 'priority', value: string | null) =>
+    value && ctx.openHubTempView
+      ? () => ctx.openHubTempView!({ pane: 'tasks', property, value })
+      : undefined
+
   const stLbl = doc.createElement('span')
   stLbl.textContent = statusDef.name
-  statusPill.appendChild(stLbl)
-  statusPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openStatusPopover(doc, toAnchorRect(statusPill), {
-      entityType: 'task',
-      statuses: settings.taskStatuses,
-      statusGroups: settings.taskStatusGroups,
-      currentStatus: task.status,
-      onSelect: (nextStatus) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { status: nextStatus }))
-      },
-    })
+  const statusPill = createMetaPill(doc, {
+    content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
+    editLabel: 'Change status',
+    navigateTitle: `Show all tasks with status ${statusDef.name}`,
+    onNavigate: hubTempNavigator('status', statusDef.name),
+    onEdit: (anchor) => {
+      openStatusPopover(doc, toAnchorRect(anchor), {
+        entityType: 'task',
+        statuses: settings.taskStatuses,
+        statusGroups: settings.taskStatusGroups,
+        currentStatus: task.status,
+        onSelect: (nextStatus) => {
+          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { status: nextStatus }))
+        },
+      })
+    },
   })
   metaBar.appendChild(statusPill)
 
@@ -350,20 +355,20 @@ export function renderTaskHeader(
   metaBar.appendChild(projPill)
 
   // Priority
-  const prioPill = doc.createElement('button')
-  prioPill.type = 'button'
-  prioPill.className = `latm-meta-pill ${task.priority ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  prioPill.appendChild(createPriorityIcon(doc, task.priority, 13))
   const prioLbl = doc.createElement('span')
   prioLbl.textContent = task.priority ?? 'Priority'
   if (task.priority) prioLbl.style.color = PRIORITY_COLORS[task.priority]
-  prioPill.appendChild(prioLbl)
-  prioPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openPriorityPicker(doc, toAnchorRect(prioPill), task.priority, (prio) => {
-      reportFailure(ctx, mutations.updateTaskFields(task.originalName, { priority: prio }))
-    })
+  const prioPill = createMetaPill(doc, {
+    modifierClass: task.priority ? '' : 'latm-meta-pill-muted',
+    content: [createPriorityIcon(doc, task.priority, 13), prioLbl],
+    editLabel: 'Change priority',
+    navigateTitle: `Show all tasks with priority ${task.priority ?? ''}`,
+    onNavigate: hubTempNavigator('priority', task.priority),
+    onEdit: (anchor) => {
+      openPriorityPicker(doc, toAnchorRect(anchor), task.priority, (prio) => {
+        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { priority: prio }))
+      })
+    },
   })
   metaBar.appendChild(prioPill)
 

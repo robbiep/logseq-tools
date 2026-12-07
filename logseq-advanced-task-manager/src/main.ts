@@ -174,6 +174,14 @@ async function main(): Promise<void> {
         'Could not open Tasks Hub'
       )
     },
+    openHubTempView: (req) => {
+      pageViews.openHubTempView(req)
+      reportFailure(
+        { showToast },
+        mutations.ensureTasksHubPage().then(() => openPage(TASKS_HUB_PAGE_NAME, false)),
+        'Could not open Tasks Hub'
+      )
+    },
     showToast,
     copyToClipboard,
     isRawPropsShownForPage: (pageLower: string) => rawPropsOverrides.has(pageLower),
