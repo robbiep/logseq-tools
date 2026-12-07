@@ -4,7 +4,6 @@ import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { closeActivePicker } from '../ui/pickers'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
-import { renderTaskHeader } from '../ui/taskHeader'
 import {
   applyHubTempView,
   closeActiveHubPopover,
@@ -117,33 +116,14 @@ describe('Hub temporary view (F1.6)', () => {
     expect(dismissHubTempView(state)).toBe(false)
   })
 
-  it('header Status/Priority pills open the temp view; the pencil edits', () => {
-    const openHubTempView = vi.fn()
-    const task = createTaskRecord({ numericId: 9, status: 'In Progress', priority: 'High' })
-    const store = createMockStore({ tasks: [task] })
-    const headerCtx = createMockUiContext({ store, openHubTempView })
-    renderTaskHeader(container, headerCtx, task, {
-      subtasksCollapsed: true,
-      expandedSubtasks: new Set(),
-    })
-    const pills = Array.from(container.querySelectorAll<HTMLElement>('.latm-meta-pill-nav'))
-    const status = pills.find((p) => p.textContent?.includes('In Progress'))!
-    const prio = pills.find((p) => p.textContent?.includes('High'))!
-
-    status.querySelector<HTMLElement>('.latm-meta-pill-link')!.click()
-    expect(openHubTempView).toHaveBeenLastCalledWith({
-      pane: 'tasks',
-      property: 'status',
-      value: 'In Progress',
-    })
-    prio.querySelector<HTMLElement>('.latm-meta-pill-link')!.click()
-    expect(openHubTempView).toHaveBeenLastCalledWith({
-      pane: 'tasks',
-      property: 'priority',
-      value: 'High',
-    })
-    status.querySelector<HTMLElement>('.latm-meta-pill-edit-btn')!.click()
-    expect(openHubTempView).toHaveBeenCalledTimes(2)
-    expect(document.querySelector('[data-status-name]')).not.toBeNull()
+  it('filters tasks by label and by project ticket ID', () => {
+    const state = makeState()
+    applyHubTempView(state, { pane: 'tasks', property: 'label', value: 'QA' })
+    expect(state.filter.labels).toEqual(['QA'])
+    expect(state.tempView?.label).toBe('Label: QA')
+    applyHubTempView(state, { pane: 'tasks', property: 'project', value: 'P-1', display: 'P-1 Alpha' })
+    expect(state.filter.projects).toEqual(['P-1'])
+    expect(state.filter.labels).toEqual([])
+    expect(state.tempView?.label).toBe('Project: P-1 Alpha')
   })
 })

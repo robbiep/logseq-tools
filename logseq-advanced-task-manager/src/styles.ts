@@ -386,6 +386,72 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
+/* F1.6: property dialog filter / open-page buttons (header bar and labels rows). */
+.latm-prop-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.latm-prop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.latm-prop-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+  text-transform: none;
+}
+
+.latm-prop-action-btn:hover,
+.latm-prop-action-btn:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-link-text-color, #3b82f6);
+  outline: none;
+}
+
+.latm-popover-item-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.latm-popover-item-row > .latm-popover-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.latm-popover-item-row > .latm-prop-actions {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.latm-popover-item-row:hover > .latm-prop-actions,
+.latm-popover-item-row:focus-within > .latm-prop-actions {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .latm-popover-item-row > .latm-prop-actions {
+    opacity: 1;
+  }
+}
+
 .latm-popover-search-wrap {
   padding: 8px;
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
@@ -774,74 +840,6 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   border-color: rgba(239, 68, 68, 0.5);
   color: #ef4444;
   background: rgba(239, 68, 68, 0.08);
-}
-
-/* F1.6: navigating meta pill with a hover-revealed corner edit (pencil) button. */
-.latm-meta-pill-nav {
-  position: relative;
-  padding: 0;
-}
-
-.latm-meta-pill-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  margin: 0;
-  border: none;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.latm-meta-pill-link:focus-visible,
-.latm-meta-pill-edit-btn:focus-visible {
-  outline: 2px solid var(--ls-link-text-color, #3b82f6);
-  outline-offset: -2px;
-}
-
-.latm-meta-pill-edit-btn {
-  position: absolute;
-  top: 50%;
-  right: 3px;
-  transform: translateY(-50%);
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  margin: 0;
-  border: none;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--ls-tertiary-background-color, #f1f5f9) 92%, transparent);
-  color: var(--ls-secondary-text-color, #64748b);
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease, color 0.12s ease;
-}
-
-.latm-meta-pill-nav:hover .latm-meta-pill-edit-btn,
-.latm-meta-pill-nav:focus-within .latm-meta-pill-edit-btn {
-  opacity: 0.92;
-  pointer-events: auto;
-}
-
-@media (hover: none) {
-  .latm-meta-pill-edit-btn {
-    opacity: 0.92;
-    pointer-events: auto;
-  }
-}
-
-.latm-meta-pill-edit-btn:hover,
-.latm-meta-pill-edit-btn:focus-visible {
-  opacity: 1 !important;
-  color: var(--ls-link-text-color, #3b82f6);
 }
 
 .latm-labels-wrap {

@@ -21,8 +21,8 @@ export interface UiContext {
   openPage: (pageName: string, shiftKey?: boolean) => void
   openTasksHub?: (pane?: HubPane, shiftKey?: boolean) => void
   /**
-   * Opens the main Tasks Hub on an unsaved temporary view filtered to one Status/Priority value
-   * (F1.6: clicking a Status/Priority pill on a Task/Project page).
+   * Opens the main Tasks Hub on an unsaved temporary view filtered to one property value
+   * (F1.6: the filter button of a Task/Project page property dialog).
    */
   openHubTempView?: (req: import('./tasksHub').HubTempViewRequest) => void
   showToast: (msg: string, status?: 'success' | 'info' | 'warning' | 'error') => void

@@ -2,7 +2,6 @@ import {
   formatShortDateDisplay,
   formatShortTimestampDisplay,
   isDateOverdue,
-  journalPageNameForDate,
 } from '../model/dates'
 import { DEFAULT_VIEW_SORT, projectViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
 import { getProjectProgress } from '../model/hierarchy'
@@ -33,6 +32,7 @@ import {
 } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createMetaPill } from './metaPill'
+import { createHeaderPropertyActions } from './propertyActions'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
@@ -281,25 +281,19 @@ export function renderProjectHeader(
   const metaBar = doc.createElement('div')
   metaBar.className = 'latm-meta-bar'
 
-  /** Opens the Hub's temporary view filtered to this property value (F1.6). */
-  const hubTempNavigator = (property: 'status' | 'priority', value: string | null) =>
-    value && ctx.openHubTempView
-      ? () => ctx.openHubTempView!({ pane: 'projects', property, value })
-      : undefined
+  const propActions = createHeaderPropertyActions(ctx, 'projects')
 
   const stLbl = doc.createElement('span')
   stLbl.textContent = statusDef.name
   const statusPill = createMetaPill(doc, {
     content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
-    editLabel: 'Change status',
-    navigateTitle: `Show all projects with status ${statusDef.name}`,
-    onNavigate: hubTempNavigator('status', statusDef.name),
     onEdit: (anchor) => {
       openStatusPopover(doc, toAnchorRect(anchor), {
         entityType: 'project',
         statuses: settings.projectStatuses,
         statusGroups: settings.projectStatusGroups,
         currentStatus: project.status,
+        actions: propActions.status(statusDef.name),
         onSelect: (next) => {
           reportFailure(ctx, mutations.updateProjectFields(project.originalName, { status: next }))
         },
@@ -314,13 +308,16 @@ export function renderProjectHeader(
   const prioPill = createMetaPill(doc, {
     modifierClass: project.priority ? '' : 'latm-meta-pill-muted',
     content: [createPriorityIcon(doc, project.priority, 13), prioLbl],
-    editLabel: 'Change priority',
-    navigateTitle: `Show all projects with priority ${project.priority ?? ''}`,
-    onNavigate: hubTempNavigator('priority', project.priority),
     onEdit: (anchor) => {
-      openPriorityPicker(doc, toAnchorRect(anchor), project.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { priority: prio }))
-      })
+      openPriorityPicker(
+        doc,
+        toAnchorRect(anchor),
+        project.priority,
+        (prio) => {
+          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { priority: prio }))
+        },
+        propActions.priority(project.priority)
+      )
     },
   })
   metaBar.appendChild(prioPill)
@@ -329,16 +326,13 @@ export function renderProjectHeader(
   startLbl.textContent = project.startDate
     ? `Start: ${formatShortDateDisplay(project.startDate, undefined, store.dateFormat)}`
     : 'Start Date'
-  const startPage = journalPageNameForDate(project.startDate, store.dateFormat)
   const startPill = createMetaPill(doc, {
     modifierClass: project.startDate ? '' : 'latm-meta-pill-muted',
     content: [createUiIcon(doc, 'calendar', 13), startLbl],
-    editLabel: 'Change start date',
-    navigateTitle: 'Open journal page (Shift+Click for right sidebar)',
-    onNavigate: startPage ? (shiftKey) => ctx.openPage(startPage, shiftKey) : undefined,
     onEdit: (anchor) => {
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: project.startDate,
+        actions: propActions.date(project.startDate),
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {
@@ -365,16 +359,13 @@ export function renderProjectHeader(
   targetLbl.textContent = project.targetDate
     ? `Target: ${formatShortDateDisplay(project.targetDate, undefined, store.dateFormat)}`
     : 'Target Date'
-  const targetPage = journalPageNameForDate(project.targetDate, store.dateFormat)
   const targetPill = createMetaPill(doc, {
     modifierClass: targetOverdue ? 'latm-meta-pill-overdue' : project.targetDate ? '' : 'latm-meta-pill-muted',
     content: [createUiIcon(doc, 'calendar', 13), targetLbl],
-    editLabel: 'Change target date',
-    navigateTitle: 'Open journal page (Shift+Click for right sidebar)',
-    onNavigate: targetPage ? (shiftKey) => ctx.openPage(targetPage, shiftKey) : undefined,
     onEdit: (anchor) => {
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: project.targetDate,
+        actions: propActions.date(project.targetDate),
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {
@@ -391,6 +382,19 @@ export function renderProjectHeader(
   })
   metaBar.appendChild(targetPill)
 
+  /** Labels dialog (chip or tag button); each label row has filter/open buttons (F1.6). */
+  const openEntityLabelsPicker = (anchor: HTMLElement) => {
+    openLabelsPicker(doc, toAnchorRect(anchor), {
+      selectedLabels: project.labels,
+      live: liveEntityLabels(store, 'project', project.originalName),
+      availableLabels: Array.from(store.allLabels),
+      labelColors: settings.labelColors,
+      labelActions: propActions.label,
+      onChange: (next) =>
+        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
+    })
+  }
+
   const labelsWrap = doc.createElement('div')
   labelsWrap.className = 'latm-labels-wrap'
   for (const label of project.labels) {
@@ -401,11 +405,10 @@ export function renderProjectHeader(
     chip.style.backgroundColor = `${color}20`
     chip.style.color = color
     chip.textContent = label
-    chip.title = `Open ${label} (Shift+Click for right sidebar)`
     chip.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      ctx.openPage(label, e.shiftKey)
+      openEntityLabelsPicker(chip)
     })
     labelsWrap.appendChild(chip)
   }
@@ -420,14 +423,7 @@ export function renderProjectHeader(
   addLabelBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    openLabelsPicker(doc, toAnchorRect(addLabelBtn), {
-      selectedLabels: project.labels,
-      live: liveEntityLabels(store, 'project', project.originalName),
-      availableLabels: Array.from(store.allLabels),
-      labelColors: settings.labelColors,
-      onChange: (next) =>
-        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
-    })
+    openEntityLabelsPicker(addLabelBtn)
   })
   labelsWrap.appendChild(addLabelBtn)
   metaBar.appendChild(labelsWrap)

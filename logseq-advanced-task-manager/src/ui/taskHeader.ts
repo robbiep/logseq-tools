@@ -2,7 +2,6 @@ import {
   formatShortDateDisplay,
   formatShortTimestampDisplay,
   isDateOverdue,
-  journalPageNameForDate,
 } from '../model/dates'
 import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
 import {
@@ -31,6 +30,7 @@ import {
 } from './groupedList'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createMetaPill } from './metaPill'
+import { createHeaderPropertyActions } from './propertyActions'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
   createProjectInline,
@@ -291,25 +291,19 @@ export function renderTaskHeader(
   metaBar.className = 'latm-meta-bar'
 
   // Status
-  /** Opens the Hub's temporary view filtered to this property value (F1.6). */
-  const hubTempNavigator = (property: 'status' | 'priority', value: string | null) =>
-    value && ctx.openHubTempView
-      ? () => ctx.openHubTempView!({ pane: 'tasks', property, value })
-      : undefined
+  const propActions = createHeaderPropertyActions(ctx, 'tasks')
 
   const stLbl = doc.createElement('span')
   stLbl.textContent = statusDef.name
   const statusPill = createMetaPill(doc, {
     content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
-    editLabel: 'Change status',
-    navigateTitle: `Show all tasks with status ${statusDef.name}`,
-    onNavigate: hubTempNavigator('status', statusDef.name),
     onEdit: (anchor) => {
       openStatusPopover(doc, toAnchorRect(anchor), {
         entityType: 'task',
         statuses: settings.taskStatuses,
         statusGroups: settings.taskStatusGroups,
         currentStatus: task.status,
+        actions: propActions.status(statusDef.name),
         onSelect: (nextStatus) => {
           reportFailure(ctx, mutations.updateTaskFields(task.originalName, { status: nextStatus }))
         },
@@ -326,16 +320,12 @@ export function renderTaskHeader(
   const projPill = createMetaPill(doc, {
     modifierClass: currentProj ? '' : 'latm-meta-pill-muted',
     content: [projIcon, projLbl],
-    editLabel: 'Change project',
-    navigateTitle: 'Open project (Shift+Click for right sidebar)',
-    onNavigate: task.project
-      ? (shiftKey) => ctx.openPage(currentProj ? currentProj.originalName : task.project!, shiftKey)
-      : undefined,
     onEdit: (anchor) => {
       openProjectPicker(doc, toAnchorRect(anchor), {
         projects: store.getAllProjects(),
         currentProject: task.project,
         settings,
+        actions: propActions.project(task.project),
         onSelect: (projName) => {
           reportFailure(ctx, mutations.updateTaskFields(task.originalName, { project: projName }))
         },
@@ -361,23 +351,21 @@ export function renderTaskHeader(
   const prioPill = createMetaPill(doc, {
     modifierClass: task.priority ? '' : 'latm-meta-pill-muted',
     content: [createPriorityIcon(doc, task.priority, 13), prioLbl],
-    editLabel: 'Change priority',
-    navigateTitle: `Show all tasks with priority ${task.priority ?? ''}`,
-    onNavigate: hubTempNavigator('priority', task.priority),
     onEdit: (anchor) => {
-      openPriorityPicker(doc, toAnchorRect(anchor), task.priority, (prio) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { priority: prio }))
-      })
+      openPriorityPicker(
+        doc,
+        toAnchorRect(anchor),
+        task.priority,
+        (prio) => {
+          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { priority: prio }))
+        },
+        propActions.priority(task.priority)
+      )
     },
   })
   metaBar.appendChild(prioPill)
 
   // Scheduled
-  /** Navigates to the journal page of a stored date, in the graph's date format (F1.6). */
-  const dateNavigator = (raw: string | null) => {
-    const page = journalPageNameForDate(raw, store.dateFormat)
-    return page ? (shiftKey: boolean) => ctx.openPage(page, shiftKey) : undefined
-  }
   const schedLbl = doc.createElement('span')
   schedLbl.textContent = task.scheduled
     ? `Scheduled: ${formatShortDateDisplay(task.scheduled, undefined, store.dateFormat)}`
@@ -385,12 +373,10 @@ export function renderTaskHeader(
   const schedPill = createMetaPill(doc, {
     modifierClass: task.scheduled ? '' : 'latm-meta-pill-muted',
     content: [createUiIcon(doc, 'calendar', 13), schedLbl],
-    editLabel: 'Change scheduled date',
-    navigateTitle: 'Open journal page (Shift+Click for right sidebar)',
-    onNavigate: dateNavigator(task.scheduled),
     onEdit: (anchor) => {
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: task.scheduled,
+        actions: propActions.date(task.scheduled),
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {
@@ -418,12 +404,10 @@ export function renderTaskHeader(
   const duePill = createMetaPill(doc, {
     modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted',
     content: [createUiIcon(doc, 'calendar', 13), dueLbl],
-    editLabel: 'Change due date',
-    navigateTitle: 'Open journal page (Shift+Click for right sidebar)',
-    onNavigate: dateNavigator(task.due),
     onEdit: (anchor) => {
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: task.due,
+        actions: propActions.date(task.due),
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {
@@ -438,6 +422,19 @@ export function renderTaskHeader(
   metaBar.appendChild(duePill)
 
   // Labels
+  /** Labels dialog (chip or tag button); each label row has filter/open buttons (F1.6). */
+  const openEntityLabelsPicker = (anchor: HTMLElement) => {
+    openLabelsPicker(doc, toAnchorRect(anchor), {
+      selectedLabels: task.labels,
+      live: liveEntityLabels(store, 'task', task.originalName),
+      availableLabels: Array.from(store.allLabels),
+      labelColors: settings.labelColors,
+      labelActions: propActions.label,
+      onChange: (next) =>
+        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: next })),
+    })
+  }
+
   const labelsWrap = doc.createElement('div')
   labelsWrap.className = 'latm-labels-wrap'
   for (const label of task.labels) {
@@ -448,11 +445,10 @@ export function renderTaskHeader(
     chip.style.backgroundColor = `${color}20`
     chip.style.color = color
     chip.textContent = label
-    chip.title = `Open ${label} (Shift+Click for right sidebar)`
     chip.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      ctx.openPage(label, e.shiftKey)
+      openEntityLabelsPicker(chip)
     })
     labelsWrap.appendChild(chip)
   }
@@ -467,14 +463,7 @@ export function renderTaskHeader(
   addLabelBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    openLabelsPicker(doc, toAnchorRect(addLabelBtn), {
-      selectedLabels: task.labels,
-      live: liveEntityLabels(store, 'task', task.originalName),
-      availableLabels: Array.from(store.allLabels),
-      labelColors: settings.labelColors,
-      onChange: (next) =>
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: next })),
-    })
+    openEntityLabelsPicker(addLabelBtn)
   })
   labelsWrap.appendChild(addLabelBtn)
   metaBar.appendChild(labelsWrap)

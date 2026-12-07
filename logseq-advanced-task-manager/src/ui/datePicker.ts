@@ -8,6 +8,7 @@ import {
   parsePlaintextDate,
 } from '../model/dates'
 import { createUiIcon } from './icons'
+import { createPropertyActionBar, type PropertyDialogActions } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
@@ -19,6 +20,8 @@ export interface DatePickerOptions {
   onSelect: (formattedLink: string) => void
   onClear: () => void
   onClose?: () => void
+  /** Open (journal page) / filter buttons for the current date (F1.6). */
+  actions?: PropertyDialogActions | null
 }
 
 export function hasActiveDatePicker(): boolean {
@@ -50,6 +53,9 @@ export function openDatePicker(
   pop.setAttribute('aria-label', 'Date picker')
 
   stopEvents(pop, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup', 'input'])
+
+  const actionBar = createPropertyActionBar(doc, 'Date', opts.actions, () => close())
+  if (actionBar) pop.appendChild(actionBar)
 
   const inputWrap = doc.createElement('div')
   inputWrap.className = 'latm-dp-input-wrap'

@@ -147,12 +147,22 @@ export interface TasksHubState {
 /** Which property value a temporary Hub view filters on (F1.6). */
 export interface HubTempViewRequest {
   pane: 'tasks' | 'projects'
-  property: 'status' | 'priority'
+  /** `project` filters tasks only (`value` is the project's ticket ID, e.g. `P-3`). */
+  property: 'status' | 'priority' | 'label' | 'project'
   value: string
+  /** Tab label value (defaults to `value`), e.g. the project's `P-3 Title`. */
+  display?: string
+}
+
+const TEMP_VIEW_PROPERTY_NAMES: Record<HubTempViewRequest['property'], string> = {
+  status: 'Status',
+  priority: 'Priority',
+  label: 'Label',
+  project: 'Project',
 }
 
 /**
- * An unsaved Hub view opened by clicking a Status or Priority pill on a Task/Project page: the
+ * An unsaved Hub view opened from the filter button of a Task/Project page property dialog: the
  * "All" status-group tab filtered to that one value, shown as an extra closable tab. While it is
  * open the Hub's view state is not written to `latm-hub-view`; closing it (its ×, or leaving the
  * Hub) restores `restore`, while picking a status-group tab or a saved view, or saving it as a
@@ -187,7 +197,7 @@ export function applyHubTempView(state: TasksHubState, req: HubTempViewRequest):
     projectFilter: cloneProjectFilterState(state.projectFilter),
     searchExpanded: state.searchExpanded,
   }
-  const label = `${req.property === 'status' ? 'Status' : 'Priority'}: ${req.value}`
+  const label = `${TEMP_VIEW_PROPERTY_NAMES[req.property]}: ${req.display ?? req.value}`
   state.activePane = req.pane
   state.searchExpanded = false
   if (req.pane === 'tasks') {
@@ -196,7 +206,9 @@ export function applyHubTempView(state: TasksHubState, req: HubTempViewRequest):
     state.filter = cloneFilterState(state.filter)
     clearTaskFilters(state.filter)
     if (req.property === 'status') state.filter.statuses = [req.value]
-    else state.filter.priorities = [req.value as Priority]
+    else if (req.property === 'priority') state.filter.priorities = [req.value as Priority]
+    else if (req.property === 'label') state.filter.labels = [req.value]
+    else state.filter.projects = [req.value]
     state.selectedTasks?.clear()
     if (state.selectionAnchor) state.selectionAnchor.current = null
   } else {
@@ -205,7 +217,8 @@ export function applyHubTempView(state: TasksHubState, req: HubTempViewRequest):
     state.projectFilter = cloneProjectFilterState(state.projectFilter)
     clearProjectFilters(state.projectFilter)
     if (req.property === 'status') state.projectFilter.statuses = [req.value]
-    else state.projectFilter.priorities = [req.value as Priority]
+    else if (req.property === 'priority') state.projectFilter.priorities = [req.value as Priority]
+    else if (req.property === 'label') state.projectFilter.labels = [req.value]
     state.selectedProjects?.clear()
     if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
   }

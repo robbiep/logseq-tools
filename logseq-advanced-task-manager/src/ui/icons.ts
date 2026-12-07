@@ -398,6 +398,7 @@ export type UiIconName =
   | 'sort'
   | 'arrowUp'
   | 'arrowDown'
+  | 'arrowRight'
   | 'hash'
   | 'text'
   | 'clock'
@@ -586,6 +587,9 @@ export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVG
       break
     case 'arrowDown':
       addPath(doc, svg, 'M8 3V13M8 13L4 9M8 13L12 9', common)
+      break
+    case 'arrowRight':
+      addPath(doc, svg, 'M3 8H13M13 8L9 4M13 8L9 12', common)
       break
     case 'hash':
       addPath(doc, svg, 'M6 2.5L4.8 13.5M11.2 2.5L10 13.5M2.8 6H13.2M2.4 10H12.8', {
