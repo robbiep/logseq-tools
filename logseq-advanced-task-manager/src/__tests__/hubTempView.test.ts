@@ -9,6 +9,7 @@ import {
   applyHubTempView,
   closeActiveHubPopover,
   dismissHubTempView,
+  dismissHubTempViewIfUnfiltered,
   releaseHubTempViewForPane,
   renderTasksHub,
   type HubTempViewRequest,
@@ -201,6 +202,161 @@ describe('Hub temporary view (F1.6)', () => {
     expect(state.filter.statuses).toEqual([])
     expect(state.preset).toBe('active')
     expect(state.projectFilter.priorities).toEqual(['Low'])
+  })
+})
+
+describe('removing a temp view\'s filters', () => {
+  let ctx: UiContext
+  let container: HTMLElement
+
+  const chipRemove = (text: string) =>
+    Array.from(container.querySelectorAll<HTMLElement>('.latm-filter-chip'))
+      .find((c) => c.textContent?.includes(text))!
+      .querySelector<HTMLElement>('.latm-filter-chip-remove')!
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    const store = createMockStore({
+      tasks: [
+        createTaskRecord({ numericId: 1, status: 'In Progress', priority: 'High' }),
+        createTaskRecord({ numericId: 2, status: 'Todo', priority: 'High' }),
+      ],
+      projects: [createProjectRecord({ numericId: 1, priority: 'High' })],
+    })
+    ctx = createMockUiContext({ store })
+  })
+
+  afterEach(() => closeActiveHubPopover())
+
+  it('removing the only filter chip dismisses the temp view like its ×', () => {
+    const state = makeState()
+    const persist = vi.spyOn(ctx.store, 'updateGraphState')
+    applyHubTempView(state, { pane: 'tasks', property: 'status', value: 'In Progress' })
+    renderTasksHub(container, ctx, state)
+
+    chipRemove('Status: In Progress').click()
+    expect(state.tempView).toBeNull()
+    expect(container.querySelector('[data-latm-temp-view]')).toBeNull()
+    expect(state.preset).toBe('active')
+    expect(state.filter.labels).toEqual(['keep'])
+    expect(persist).not.toHaveBeenCalled()
+  })
+
+  it('keeps the temp view while another filter remains, dismisses after the last', () => {
+    const state = makeState()
+    applyHubTempView(state, { pane: 'tasks', property: 'status', value: 'In Progress' })
+    state.filter.priorities = ['High']
+    renderTasksHub(container, ctx, state)
+
+    chipRemove('Status: In Progress').click()
+    expect(state.tempView).not.toBeNull()
+    expect(container.querySelector('[data-latm-temp-view]')).not.toBeNull()
+    expect(state.filter.statuses).toEqual([])
+    expect(state.filter.priorities).toEqual(['High'])
+
+    chipRemove('Priority: High').click()
+    expect(state.tempView).toBeNull()
+    expect(state.filter.labels).toEqual(['keep'])
+    expect(state.filter.priorities).toEqual([])
+  })
+
+  it('the chip row Clear dismisses it; search text keeps it', () => {
+    const cleared = makeState()
+    applyHubTempView(cleared, { pane: 'tasks', property: 'label', value: 'QA' })
+    cleared.filter.priorities = ['High']
+    renderTasksHub(container, ctx, cleared)
+    container.querySelector<HTMLElement>('.latm-clear-filters-btn')!.click()
+    expect(cleared.tempView).toBeNull()
+    expect(cleared.filter.labels).toEqual(['keep'])
+
+    const searching = makeState()
+    applyHubTempView(searching, { pane: 'tasks', property: 'label', value: 'QA' })
+    searching.filter.search = 'ship'
+    expect(dismissHubTempViewIfUnfiltered(searching, 'tasks', [])).toBe(false)
+    searching.filter.labels = []
+    expect(dismissHubTempViewIfUnfiltered(searching, 'tasks', [])).toBe(false)
+    searching.filter.search = ''
+    expect(dismissHubTempViewIfUnfiltered(searching, 'tasks', [])).toBe(true)
+    expect(searching.filter.labels).toEqual(['keep'])
+  })
+
+  it('only acts on the temp view\'s own pane', () => {
+    const state = makeState()
+    applyHubTempView(state, { pane: 'projects', property: 'priority', value: 'High' })
+    expect(dismissHubTempViewIfUnfiltered(state, 'tasks', [])).toBe(false)
+    expect(state.tempView).not.toBeNull()
+  })
+
+  const openFilterPopover = () =>
+    container.querySelector<HTMLElement>('[data-latm-open-filter="true"]')!.click()
+  const filterPopover = () => document.querySelector<HTMLElement>('.latm-hub-filter-popover')
+  const popPill = (text: string) =>
+    Array.from(filterPopover()!.querySelectorAll<HTMLElement>('.latm-pop-pill')).find(
+      (b) => b.textContent === text
+    )!
+
+  it('Filter popover: unchecking a filter keeps the temp view while another remains', () => {
+    const state = makeState()
+    applyHubTempView(state, { pane: 'tasks', property: 'priority', value: 'High' })
+    state.filter.labels = ['QA']
+    renderTasksHub(container, ctx, state)
+    openFilterPopover()
+    popPill('High').click()
+    expect(state.tempView).not.toBeNull()
+    expect(filterPopover()).not.toBeNull()
+    expect(state.filter.priorities).toEqual([])
+    expect(state.filter.labels).toEqual(['QA'])
+  })
+
+  it('Filter popover: unchecking the last filter dismisses the temp view and closes the popover', () => {
+    const state = makeState()
+    const persist = vi.spyOn(ctx.store, 'updateGraphState')
+    applyHubTempView(state, { pane: 'tasks', property: 'priority', value: 'High' })
+    renderTasksHub(container, ctx, state)
+    openFilterPopover()
+    popPill('High').click()
+    expect(state.tempView).toBeNull()
+    expect(filterPopover()).toBeNull()
+    expect(container.querySelector('[data-latm-temp-view]')).toBeNull()
+    expect(state.filter.labels).toEqual(['keep'])
+    expect(persist).not.toHaveBeenCalled()
+  })
+
+  it('Filter popover: Clear all dismisses the temp view (both panes)', () => {
+    const tasks = makeState()
+    applyHubTempView(tasks, { pane: 'tasks', property: 'priority', value: 'High' })
+    tasks.filter.labels = ['QA']
+    renderTasksHub(container, ctx, tasks)
+    openFilterPopover()
+    Array.from(filterPopover()!.querySelectorAll<HTMLElement>('.latm-link-btn'))
+      .find((b) => b.textContent === 'Clear all')!
+      .click()
+    expect(tasks.tempView).toBeNull()
+    expect(filterPopover()).toBeNull()
+    expect(tasks.filter.labels).toEqual(['keep'])
+
+    const projects = makeState()
+    projects.projectFilter.labels = ['p']
+    applyHubTempView(projects, { pane: 'projects', property: 'priority', value: 'High' })
+    renderTasksHub(container, ctx, projects)
+    openFilterPopover()
+    popPill('High').click()
+    expect(projects.tempView).toBeNull()
+    expect(filterPopover()).toBeNull()
+    expect(projects.projectFilter.labels).toEqual(['p'])
+  })
+
+  it('projects pane: removing the only chip dismisses the temp view', () => {
+    const state = makeState()
+    state.projectFilter.labels = ['p']
+    applyHubTempView(state, { pane: 'projects', property: 'priority', value: 'High' })
+    renderTasksHub(container, ctx, state)
+    chipRemove('Priority: High').click()
+    expect(state.tempView).toBeNull()
+    expect(state.activePane).toBe('tasks')
+    expect(state.projectFilter.labels).toEqual(['p'])
   })
 })
 
