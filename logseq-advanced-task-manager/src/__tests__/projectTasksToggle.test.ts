@@ -29,7 +29,7 @@ describe('project page task list toggle (U-2-1)', () => {
     toggle().click()
     expect(state.tasksCollapsed).toBe(true)
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
-    expect(toggle().textContent).toBe('View Tasks')
+    expect(toggle().textContent).toBe('Show Tasks')
     expect(container.querySelector('.latm-toolbar')).toBeNull()
     expect(container.querySelector('[data-latm-grouped-list="true"]')).toBeNull()
 

@@ -407,7 +407,7 @@ export function renderProjectHeader(
     createUiIcon(doc, viewState.tasksCollapsed ? 'chevronRight' : 'chevronDown', 13)
   )
   const tasksTitle = doc.createElement('span')
-  tasksTitle.textContent = viewState.tasksCollapsed ? 'View Tasks' : 'Hide Tasks'
+  tasksTitle.textContent = viewState.tasksCollapsed ? 'Show Tasks' : 'Hide Tasks'
   tasksHeader.appendChild(tasksTitle)
   tasksHeader.addEventListener('mousedown', (e) => {
     e.preventDefault()
