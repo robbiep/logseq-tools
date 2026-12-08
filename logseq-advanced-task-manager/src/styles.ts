@@ -562,6 +562,110 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   flex-shrink: 0;
 }
 
+/* ---------- Labels picker Selected section (U-17) ---------- */
+/* Between the search input and the full list; min-height is latched inline during removals. */
+.latm-labels-selected {
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-labels-selected-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.latm-labels-selected-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-labels-clear-btn {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  margin: -2px -4px -2px 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+  cursor: pointer;
+}
+
+.latm-labels-clear-btn:hover,
+.latm-labels-clear-btn:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-link-text-color, #3b82f6);
+  outline: none;
+}
+
+.latm-labels-selected-body {
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 0 4px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.latm-labels-selected-row {
+  min-height: 30px;
+}
+
+.latm-labels-selected-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 5px 10px;
+  font-size: 14px;
+  color: var(--ls-primary-text-color, #1e293b);
+}
+
+.latm-label-picker-row > .latm-labels-selected-main {
+  padding-left: 4px;
+}
+
+.latm-labels-selected-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-labels-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+}
+
+.latm-labels-remove-btn:hover,
+.latm-labels-remove-btn:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-primary-text-color, #1e293b);
+  outline: none;
+}
+
 /* ---------- Date Picker Popover ---------- */
 .latm-date-popover {
   width: 264px;
