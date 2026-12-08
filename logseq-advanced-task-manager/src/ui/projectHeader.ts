@@ -79,6 +79,8 @@ export interface ProjectViewState {
   sortBy: TaskSortBy
   sortDir: SortDirection
   showCompleted: boolean
+  /** Session-only (per page, not persisted): hides the toolbar and list, leaving the "Tasks" header (U-2-1). */
+  tasksCollapsed?: boolean
   collapsedGroups: Set<string>
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
@@ -395,8 +397,32 @@ export function renderProjectHeader(
   const tasksSection = doc.createElement('div')
   tasksSection.className = 'latm-subtasks-card'
 
+  // Dropdown toggle: collapsing hides search/group/sort/show-completed/add and the list itself.
+  const tasksHeader = doc.createElement('div')
+  tasksHeader.className = 'latm-subtasks-header forbid-edit'
+  tasksHeader.setAttribute('role', 'button')
+  tasksHeader.setAttribute('aria-expanded', String(!viewState.tasksCollapsed))
+  tasksHeader.setAttribute('data-latm-project-tasks-toggle', 'true')
+  tasksHeader.appendChild(
+    createUiIcon(doc, viewState.tasksCollapsed ? 'chevronRight' : 'chevronDown', 13)
+  )
+  const tasksTitle = doc.createElement('span')
+  tasksTitle.textContent = viewState.tasksCollapsed ? 'View Tasks' : 'Hide Tasks'
+  tasksHeader.appendChild(tasksTitle)
+  tasksHeader.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  tasksHeader.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    viewState.tasksCollapsed = !viewState.tasksCollapsed
+    renderProjectHeader(container, ctx, project, viewState)
+  })
+  tasksSection.appendChild(tasksHeader)
+
   const toolbar = doc.createElement('div')
-  toolbar.className = 'latm-toolbar'
+  toolbar.className = 'latm-toolbar latm-project-tasks-toolbar'
 
   const searchBox = doc.createElement('div')
   searchBox.className = 'latm-search-box'
@@ -657,7 +683,12 @@ export function renderProjectHeader(
     renderList()
   })
 
-  renderList()
+  if (viewState.tasksCollapsed) {
+    toolbar.remove()
+    listWrap.remove()
+  } else {
+    renderList()
+  }
   card.appendChild(tasksSection)
   container.appendChild(card)
   flushPendingKeyboardGrabFocus(container)
