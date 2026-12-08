@@ -452,6 +452,9 @@ function compareLabels(a: string, b: string): number {
   return a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b)
 }
 
+/** Selected-section rows shown before it scrolls. */
+const SELECTED_VISIBLE_ROWS = 4
+
 /** The labels picker row whose inline color palette is open: one row of one section at most. */
 type LabelColorEditing = { section: 'selected' | 'all'; labelLower: string } | null
 
@@ -467,7 +470,8 @@ type LabelColorEditing = { section: 'selected' | 'all'; labelLower: string } | n
  *    selects the existing label matching the query ignoring case, else creates and selects it.
  * 2. Selected section (`[data-latm-labels-selected]`, only while labels are selected): a
  *    `Labels · N selected` header with `Clear` (deselects all, one `onChange`), then the selected
- *    labels A–Z, NOT filtered by the search. Each `.latm-labels-selected-row` has the color dot
+ *    labels A–Z, NOT filtered by the search, showing `SELECTED_VISIBLE_ROWS` (4) rows before it
+ *    scrolls. Each `.latm-labels-selected-row` has the color dot
  *    button (with `onLabelColorChange`), the label (clicking it removes the label), the F1.6
  *    filter/open buttons (`labelActions`) and a remove `×` (`[data-latm-label-remove]`). Its body
  *    caps its height and scrolls.
@@ -623,6 +627,24 @@ export function openLabelsPicker(
     return { row, palette }
   }
 
+  /**
+   * Caps the Selected body at exactly `SELECTED_VISIBLE_ROWS` rows, measured from a real row
+   * once per popover (row height follows the host font), so it scrolls from the fifth row on.
+   * The CSS `max-height` is the fallback until a row has laid out.
+   */
+  let selectedCapMeasured = false
+  const fitSelectedCap = () => {
+    const row = selectedBody.querySelector<HTMLElement>('.latm-labels-selected-row')
+    const rowHeight = row?.getBoundingClientRect().height ?? 0
+    if (rowHeight <= 0) return
+    const style = (doc.defaultView ?? window).getComputedStyle(selectedBody)
+    const gap = parseFloat(style.rowGap) || 0
+    const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+    const n = SELECTED_VISIBLE_ROWS
+    selectedBody.style.maxHeight = `${n * rowHeight + (n - 1) * gap + padding}px`
+    selectedCapMeasured = true
+  }
+
   const renderSelected = () => {
     const labels = Array.from(selected).sort(compareLabels)
     if (labels.length === 0) {
@@ -662,6 +684,7 @@ export function openLabelsPicker(
       if (palette) nodes.push(palette)
     }
     selectedBody.replaceChildren(...nodes)
+    if (!selectedCapMeasured) fitSelectedCap()
     selectedBody.scrollTop = scrollTop
     selectedShadows.update()
   }

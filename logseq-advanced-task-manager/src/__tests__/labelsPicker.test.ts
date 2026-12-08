@@ -186,6 +186,20 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
     expect(list().hasAttribute('data-latm-scroll-up')).toBe(false)
   })
 
+  it('caps the Selected section at 4 measured rows', () => {
+    // jsdom has no layout (and no picker CSS here, so no gap or padding): fake a 32.5px row.
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ height: 32.5 } as DOMRect)
+    try {
+      open(['A', 'B', 'C', 'D', 'E'], [])
+      const body = section()!.querySelector<HTMLElement>('.latm-labels-selected-body')!
+      expect(body.style.maxHeight).toBe('130px')
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
   it('omits the Selected section and Clear when nothing is selected', () => {
     open([], ['Bug', 'UI'])
     expect(section()).toBeNull()

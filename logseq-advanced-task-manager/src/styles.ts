@@ -608,7 +608,9 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 }
 
 .latm-labels-selected-body {
-  max-height: 120px;
+  /* 4 rows (32.5px) + 3 gaps + bottom padding; openLabelsPicker re-measures with the real row. */
+  box-sizing: border-box;
+  max-height: 140px;
   overflow-y: auto;
   padding: 0 4px 4px;
   display: flex;
