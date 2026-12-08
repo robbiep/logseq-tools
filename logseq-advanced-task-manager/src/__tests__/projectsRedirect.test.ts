@@ -17,16 +17,21 @@ describe('redirectNamespacePagesToTasksHub', () => {
   }
 
   it.each([
-    { originalName: 'Projects', name: 'projects' },
-    { name: 'projects' },
-    { originalName: 'Tasks', name: 'tasks' },
-    { name: 'tasks' },
-    { originalName: ' TASKS ' },
-  ])('replaces the namespace page route with [[Tasks Hub]] (%o)', async (page) => {
+    [{ originalName: 'Projects', name: 'projects' }, 'projects'],
+    [{ name: 'projects' }, 'projects'],
+    [{ originalName: 'Tasks', name: 'tasks' }, 'tasks'],
+    [{ name: 'tasks' }, 'tasks'],
+    [{ originalName: ' TASKS ' }, 'tasks'],
+  ] as const)('replaces %o with [[Tasks Hub]] on the %s pane', async (page, pane) => {
     const { replaceState, pushState } = stubCurrentPage(page)
     const ensureTasksHubPage = vi.fn(async () => {})
+    const onPane = vi.fn(() => {
+      // The pane is chosen before the route changes, so the Hub mounts on it.
+      expect(replaceState).not.toHaveBeenCalled()
+    })
 
-    expect(await redirectNamespacePagesToTasksHub(ensureTasksHubPage)).toBe(true)
+    expect(await redirectNamespacePagesToTasksHub(ensureTasksHubPage, onPane)).toBe(pane)
+    expect(onPane).toHaveBeenCalledExactlyOnceWith(pane)
     expect(ensureTasksHubPage).toHaveBeenCalledOnce()
     expect(replaceState).toHaveBeenCalledWith('page', { name: 'Tasks Hub' })
     // replaceState, never pushState, so Back doesn't bounce into the redirect again.
@@ -44,8 +49,10 @@ describe('redirectNamespacePagesToTasksHub', () => {
   ])('leaves other routes alone (%o)', async (page) => {
     const { replaceState } = stubCurrentPage(page)
     const ensureTasksHubPage = vi.fn(async () => {})
+    const onPane = vi.fn()
 
-    expect(await redirectNamespacePagesToTasksHub(ensureTasksHubPage)).toBe(false)
+    expect(await redirectNamespacePagesToTasksHub(ensureTasksHubPage, onPane)).toBeNull()
+    expect(onPane).not.toHaveBeenCalled()
     expect(ensureTasksHubPage).not.toHaveBeenCalled()
     expect(replaceState).not.toHaveBeenCalled()
   })

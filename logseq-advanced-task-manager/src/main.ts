@@ -132,7 +132,11 @@ async function main(): Promise<void> {
     reportFailure({ showToast }, openTasksHubPage(shiftKey), 'Could not open Tasks')
 
   const redirectNamespacePage = () =>
-    redirectNamespacePagesToTasksHub(() => mutations.ensureTasksHubPage())
+    redirectNamespacePagesToTasksHub(
+      () => mutations.ensureTasksHubPage(),
+      // [[Tasks]] / [[Projects]] open their own Hub pane; [[Tasks Hub]] keeps the last one.
+      (pane) => pageViews.setHubPane(pane)
+    )
 
   const showToast = (
     msg: string,
