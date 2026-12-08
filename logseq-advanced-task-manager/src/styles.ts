@@ -431,7 +431,8 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   padding-right: 4px;
 }
 
-.latm-popover-item-row > .latm-popover-item {
+.latm-popover-item-row > .latm-popover-item,
+.latm-popover-item-row > .latm-label-picker-row {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -3818,10 +3819,12 @@ body.latm-dragging-active,
 }
 
 /* ---------- Label colors (F1.3): labels picker rows + Settings section ---------- */
+/* Color dot button + label toggle; fills its row like a bare item so long labels truncate. */
 .latm-label-picker-row {
   display: flex;
   align-items: center;
   gap: 2px;
+  min-width: 0;
 }
 
 .latm-label-picker-row .latm-popover-item {
