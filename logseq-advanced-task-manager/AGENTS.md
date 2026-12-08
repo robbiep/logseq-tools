@@ -2,6 +2,33 @@
 
 Standalone **Logseq OG** plugin providing a Linear/Notion-style **Tasks & Projects** workflow backed 100% by native Logseq Markdown pages and Block 1 page properties. Full product & UX specification lives in `REQUIREMENTS.md`.
 
+## Task and Session Naming
+
+When a task includes a `TASK_ID`, that identifier MUST be preserved in all generated session and worktree names. Task ID can be called Story, or Ticket. Format is usually "<TextID>-<NumericID>", for example "PROJ-42" or "F-1.2.1".
+
+Naming conventions:
+
+- **Conversation title:** `<TASK_ID> - <short task description>`
+- **Worktree / Git branch:** `<TASK_ID>-<short-kebab-case-description>`
+
+Rules:
+- Never omit, abbreviate, or reinterpret the TASK_ID.
+- Always put the TASK_ID at the beginning of the name.
+- Do not use a semantic summary as a replacement for the identifier.
+- Preserve the exact identifier, including periods and other punctuation, in conversation titles.
+- For branch/worktree names, preserve the identifier using Git-compatible characters. Replace periods with hyphens if necessary.
+- If the TASK_ID is missing, use the existing naming convention.
+
+Examples:
+
+Input:
+TASK_ID: S1.2
+Change the date datatype to datetime
+
+Expected:
+- Conversation: `S1.2 - Change date datatype to datetime`
+- Worktree/branch: `S1-2-change-date-datatype-to-datetime`
+
 ## Tech Stack & Commands
 
 - **Target platform:** Logseq OG (`@logseq/libs` `^0.0.17`, Markdown file graphs). **Never** use Logseq DB-only APIs (e.g., `logseq.Experiments.registerBlockRenderer`).
