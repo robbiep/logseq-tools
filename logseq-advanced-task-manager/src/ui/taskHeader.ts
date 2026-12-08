@@ -30,9 +30,9 @@ import {
 } from './entityPropertyDialogs'
 import {
   clearGroupedListResources,
-  flushPendingKeyboardGrabFocus,
   renderGroupedList,
 } from './groupedList'
+import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createMetaPill } from './metaPill'

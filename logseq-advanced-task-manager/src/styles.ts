@@ -2240,10 +2240,12 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   z-index: 9998;
 }
 
-.latm-task-row-dragging,
-.latm-task-row-dragging:hover,
-.latm-task-row-dragging.latm-task-row-selected,
-.latm-task-row-dragging.latm-task-row-selected:hover {
+/* Generic drag classes (F1.7, \`ui/dragReorder.ts\`), shared by task rows and project items. */
+.latm-drag-ghost,
+.latm-drag-ghost:hover,
+.latm-drag-ghost.latm-task-row-selected,
+.latm-drag-ghost.latm-task-row-selected:hover,
+.latm-drag-ghost.latm-proj-item-selected {
   position: fixed;
   z-index: 30;
   pointer-events: none;
@@ -2254,17 +2256,17 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   opacity: 0.96;
 }
 
-.latm-task-row-dragging-source {
+.latm-drag-source {
   opacity: 0.3;
   pointer-events: none;
 }
 
-.latm-task-row-dragging-secondary {
+.latm-drag-source-secondary {
   opacity: 0.45;
   pointer-events: none;
 }
 
-.latm-task-row-drop-inside {
+.latm-drop-inside {
   box-shadow: inset 0 0 0 3px var(--ls-link-text-color, #3b82f6);
   background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 10%, transparent) !important;
   border-radius: 5px;
@@ -2298,7 +2300,7 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   opacity: 0.62 !important;
 }
 
-.latm-task-row-kbd-grabbed {
+.latm-drag-kbd-grabbed {
   position: relative;
   z-index: 10;
   background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 10%, var(--ls-primary-background-color, #ffffff));
@@ -2319,6 +2321,7 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 html.latm-dragging-active,
 body.latm-dragging-active,
 .latm-dragging-active .latm-task-row,
+.latm-dragging-active .latm-drag-source,
 .latm-dragging-active .latm-drag-handle {
   cursor: grabbing !important;
   -webkit-user-select: none !important;
@@ -2458,10 +2461,6 @@ body.latm-dragging-active,
 .latm-proj-card:hover .latm-proj-drag-handle,
 .latm-proj-drag-handle:focus-visible {
   opacity: 0.85;
-}
-
-.latm-proj-item-dragging {
-  opacity: 0.4;
 }
 
 /* Card grid drop line: vertical, between two cards. */
