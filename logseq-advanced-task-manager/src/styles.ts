@@ -4665,8 +4665,9 @@ body.latm-dragging-active,
 }
 
 /* Custom properties (F1.2): header pills, editor popovers, Settings tab */
+/* Nested in the header meta bar: its pills join the parent flex row and wrap with it (U-16). */
 .latm-cprop-bar {
-  margin-top: 8px;
+  display: contents;
 }
 
 .latm-cprop-popover {

@@ -392,11 +392,12 @@ export function renderTaskHeader(
   labelsPill.setAttribute('aria-label', task.labels.length > 0 ? `Labels: ${task.labels.join(', ')}` : 'Add labels')
   metaBar.appendChild(labelsPill)
 
-  card.appendChild(metaBar)
-
-  // Custom properties (F1.2): one editable pill per definition that applies to tasks.
+  // Custom properties (F1.2): one editable pill per definition that applies to tasks. The
+  // bar nests inside the meta bar (`display: contents`), so custom pills flow and wrap
+  // inline with the standard ones instead of starting a new line (U-16).
   const customBar = renderCustomPropertiesBar(ctx, task)
-  if (customBar) card.appendChild(customBar)
+  if (customBar) metaBar.appendChild(customBar)
+  card.appendChild(metaBar)
 
   if (task.createdAt || task.editedAt || task.statusChangedAt) {
     const tsRow = doc.createElement('div')
