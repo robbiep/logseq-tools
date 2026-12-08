@@ -26,6 +26,13 @@ export function pageNameFromRouteHash(hash: string | null | undefined): string |
 }
 
 /**
+ * Class set on the host `<html>` while the main-view route is `[[Tasks Hub]]`. CSS uses it to
+ * hide Logseq's native page (title, empty block, references) from the first frame, before the
+ * Hub mounts, so the native page never flashes.
+ */
+export const TASKS_HUB_ROUTE_CLASS = 'latm-tasks-hub-route'
+
+/**
  * Class set on the host `<html>` while the main-view route is a Task or Project page whose
  * detail view is not mounted yet. CSS hides Logseq's native page (title such as
  * `Projects/(P-1) ...`, Block 1 properties, blocks, references) from the first frame of the
