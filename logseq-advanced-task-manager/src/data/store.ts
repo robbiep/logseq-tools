@@ -1188,6 +1188,7 @@ export class TaskManagerStore {
       createdAt: fields.createdAt,
       editedAt: fields.editedAt,
       statusChangedAt: fields.statusChangedAt,
+      order: meta.order,
       rawBlock1Content: block1Content,
       hasPropertiesBlock,
       statusHistory: meta.history,

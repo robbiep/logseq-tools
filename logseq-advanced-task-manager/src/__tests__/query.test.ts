@@ -62,6 +62,7 @@ function makeProject(id: number, title: string, status = 'Active'): ProjectRecor
     startDate: null,
     targetDate: null,
     labels: [],
+    order: null,
     rawBlock1Content: null,
     hasPropertiesBlock: false,
     statusHistory: [],
@@ -880,8 +881,18 @@ function legacySortProjects(
     legacyCompareParsedDates(a, b, dir, today, dateFormat) || x.numericId - y.numericId
   return [...projects].sort((a, b) => {
     switch (sortBy) {
-      case 'default':
+      case 'default': {
+        const aRank = a.order
+        const bRank = b.order
+        if (aRank !== null && bRank !== null) {
+          if (aRank !== bRank) return aRank < bRank ? -dir : dir
+        } else if (aRank !== null) {
+          return -1
+        } else if (bRank !== null) {
+          return 1
+        }
         return a.numericId - b.numericId
+      }
       case 'id':
         return dir * (a.numericId - b.numericId)
       case 'status':
@@ -968,6 +979,7 @@ function makeSortFixtures(seed: number, dateFormat: string | undefined) {
   // ~40% ranked, drawn from a small key pool so equal keys exercise the fallback.
   const keyPool = generateNKeysBetween(null, null, 12)
   for (const t of tasks) t.order = rand() < 0.4 ? pick(keyPool) : null
+  for (const p of projects) p.order = rand() < 0.4 ? pick(keyPool) : null
   return { tasks, projects }
 }
 
@@ -1214,5 +1226,33 @@ describe('S6.8 planCustomOrderMove (lazy fractional ranks)', () => {
   it('returns nothing when nothing moves', () => {
     const pool = [r(1, 'a0')]
     expect(planCustomOrderMove({ siblings: pool, moved: [], targetTicketId: 'T-1', position: 'before', sortDir: 'asc', allTasks: pool })).toEqual([])
+  })
+})
+
+describe('F1.4 Projects manual order', () => {
+  const withOrder = (id: number, order: string | null): ProjectRecord => ({ ...makeProject(id, `Project ${id}`), order })
+
+  it('sorts by Block 1 rank by default, unranked last by ticket number, like Tasks custom order', () => {
+    const projects = [withOrder(4, null), withOrder(1, null), withOrder(3, 'a1'), withOrder(2, 'a0'), withOrder(5, 'a1')]
+    expect(sortProjects(projects, DEFAULT_SETTINGS).map((p) => p.ticketId)).toEqual(['P-2', 'P-3', 'P-5', 'P-1', 'P-4'])
+  })
+})
+
+describe('planCustomOrderMove no-op drops', () => {
+  const pool = ['a0', 'a1', 'a2'].map((order, i) => ({ ticketId: `P-${i + 1}`, order }))
+  const plan = (moved: number[], targetTicketId: string | null, position: 'before' | 'after') =>
+    planCustomOrderMove({ siblings: pool, moved: moved.map((i) => pool[i]), targetTicketId, position, sortDir: 'asc', allTasks: pool })
+
+  it('writes nothing when the displayed order would not change', () => {
+    expect(plan([1], 'P-1', 'after')).toEqual([])
+    expect(plan([1], 'P-3', 'before')).toEqual([])
+    expect(plan([1], 'P-2', 'before')).toEqual([])
+    expect(plan([2], null, 'after')).toEqual([])
+    expect(plan([0, 1], 'P-3', 'before')).toEqual([])
+  })
+
+  it('still plans real moves', () => {
+    expect(plan([1], 'P-3', 'after').map((p) => p.ticketId)).toEqual(['P-2'])
+    expect(plan([0], null, 'after').map((p) => p.ticketId)).toEqual(['P-1'])
   })
 })

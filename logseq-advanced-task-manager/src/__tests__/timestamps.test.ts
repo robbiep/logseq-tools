@@ -74,6 +74,7 @@ function makeProject(
     labels: [],
     createdAt: null,
     editedAt: null,
+    order: null,
     rawBlock1Content: 'status:: Active',
     hasPropertiesBlock: true,
     statusHistory: [],
@@ -548,6 +549,28 @@ describe('Created and Edited timestamps', () => {
       expect(cleared.editedAt).toBe('2026-11-27 09:00')
       expect(cleared.statusHistory).toHaveLength(1)
     })
+    it('F1.4: stores a project rank in Block 1\'s latm comment with one write, no timestamp stamps', async () => {
+      const { project } = await mutations.createProject({ title: 'Sort Project' })
+      expect(project.order).toBeNull()
+      const block1Before = store.getProject(project.originalName)!.rawBlock1Content!
+      vi.setSystemTime(new Date(2026, 10, 27, 14, 0))
+      const updatesBefore = updateBlockCalls()
+
+      await mutations.updateProjectOrders([{ ticketId: project.ticketId, order: 'a0V' }])
+      const ranked = store.getProject(project.originalName)!
+      expect(ranked.order).toBe('a0V')
+      expect(ranked.editedAt).toBe('2026-11-27 09:00')
+      expect(ranked.statusChangedAt).toBe('2026-11-27 09:00')
+      expect(updateBlockCalls() - updatesBefore).toBe(1)
+      const block1 = pageBlocks.get(project.lowerName)![0].content
+      expect(block1).toBe(ranked.rawBlock1Content)
+      expect(parseBlock1Meta(block1)).toMatchObject({ order: 'a0V' })
+      expect(await mutations.touchEditedTimeIfNeeded(project.originalName)).toBe(false)
+
+      await mutations.updateProjectOrders([{ ticketId: project.ticketId, order: null }])
+      expect(store.getProject(project.originalName)!.rawBlock1Content).toBe(block1Before)
+    })
+
     it('stamps status-changed on create and only on real status changes', async () => {
       const { task } = await mutations.createTask({ title: 'Status Task' })
       expect(task.statusChangedAt).toBe('2026-11-27 09:00')

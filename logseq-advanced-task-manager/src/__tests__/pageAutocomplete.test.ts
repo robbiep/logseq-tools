@@ -171,6 +171,7 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
         startDate: input.startDate ?? null,
         targetDate: input.targetDate ?? null,
         labels: input.labels ?? [],
+        order: null,
         rawBlock1Content: null,
         hasPropertiesBlock: true,
         statusHistory: [],

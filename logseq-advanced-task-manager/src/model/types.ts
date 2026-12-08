@@ -118,6 +118,7 @@ export type TaskViewMode = 'list' | 'table'
 
 export type ProjectViewMode = 'list' | 'table' | 'grid'
 
+/** Projects pane sort; `default` (labelled Manual) is manual order, like `TaskSortBy` `custom` (F1.4). */
 export type ProjectSortBy =
   | 'default'
   | 'id'
@@ -358,6 +359,8 @@ export interface ProjectRecord {
   createdAt?: string | null
   editedAt?: string | null
   statusChangedAt?: string | null
+  /** Global manual-sort rank (F1.4), as `TaskRecord.order`. */
+  order: string | null
   rawBlock1Content: string | null
   hasPropertiesBlock: boolean
   /**

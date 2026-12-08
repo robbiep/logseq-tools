@@ -66,6 +66,7 @@ describe('openCreateTaskModal interactive property pickers', () => {
         startDate: input.startDate ?? null,
         targetDate: input.targetDate ?? null,
         labels: input.labels ?? [],
+        order: null,
         rawBlock1Content: null,
         hasPropertiesBlock: true,
         statusHistory: [],

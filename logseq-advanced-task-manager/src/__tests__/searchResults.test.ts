@@ -74,6 +74,7 @@ describe('SearchResultsManager (jsdom)', () => {
           startDate: null,
           targetDate: null,
           labels: [],
+          order: null,
           rawBlock1Content: null,
           hasPropertiesBlock: false,
           statusHistory: [],

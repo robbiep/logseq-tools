@@ -53,6 +53,7 @@ export function buildFallbackEntityRecord(fallback: EntityPillFallback, statusNa
     status: statusName,
     priority: null,
     labels: [],
+    order: null,
     rawBlock1Content: null,
     hasPropertiesBlock: false,
     statusHistory: [],

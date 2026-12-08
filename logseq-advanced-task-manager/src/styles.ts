@@ -2448,6 +2448,35 @@ body.latm-dragging-active,
   color: var(--ls-link-text-color, #3b82f6);
 }
 
+/* F1.4: Projects pane manual-order handles (table, list, card grid). */
+.latm-proj-drag-handle {
+  opacity: 0;
+}
+
+.latm-proj-row:hover .latm-proj-drag-handle,
+.latm-proj-list-row:hover .latm-proj-drag-handle,
+.latm-proj-card:hover .latm-proj-drag-handle,
+.latm-proj-drag-handle:focus-visible {
+  opacity: 0.85;
+}
+
+.latm-proj-item-dragging {
+  opacity: 0.4;
+}
+
+/* Card grid drop line: vertical, between two cards. */
+.latm-drop-indicator.latm-drop-indicator-vertical {
+  width: 4px;
+  height: 0;
+  margin-top: 0;
+  margin-left: -2px;
+}
+
+.latm-drop-indicator.latm-drop-indicator-vertical::before {
+  left: -3px;
+  top: -8px;
+}
+
 .latm-hover-reveal {
   opacity: 0;
   transition: opacity 0.12s ease;

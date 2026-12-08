@@ -110,12 +110,14 @@ import {
   stopEvents,
   toAnchorRect,
 } from './popoverPosition'
+import { bindProjectReorder, createProjectDragHandle, type ProjectReorderRequest } from './projectReorder'
 import { appendRichTitle } from './richTitle'
 import { applyRowHeights, captureRowLayout, restoreScrollAnchor } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import { createSavedViewsBar, type SavedViewsBarHandle } from './savedViewsBar'
 import {
   formatSortChipLabel,
+  handleProjectListReorder,
   handleTaskListReorder,
   persistGraphStatePatch,
   PROJECT_SORT_OPTIONS,
@@ -2761,6 +2763,24 @@ function renderProjectsPane(
     return true
   }
 
+  /** F1.4 drop: see `handleProjectListReorder`. */
+  const onProjectReorder = (req: ProjectReorderRequest) => {
+    void handleProjectListReorder({
+      ctx,
+      sortBy: projectFilter.sortBy,
+      sortDir: projectFilter.sortDir,
+      req,
+      selectedProjects: state.selectedProjects ?? new Set<string>(),
+      selectionAnchor: state.projectSelectionAnchor ?? { current: null },
+      onApplyCustomSort: () => {
+        projectFilter.sortBy = 'default'
+        projectFilter.sortDir = 'asc'
+        persistHubViewState(ctx, state)
+        if (body.isConnected) renderProjectsBody()
+      },
+    })
+  }
+
   const renderProjectsBody = () => {
     updateProjectFilterButtonLabel()
     updateProjectDisplayButtonLabel()
@@ -2996,6 +3016,19 @@ function renderProjectsPane(
       } else {
         renderProjectsList(target, items, projectProgress, ctx, selection)
       }
+      // F1.4: drag handles reorder within this container (one group when grouped).
+      const cleanups = projectTableCleanups.get(target) ?? []
+      projectTableCleanups.set(target, cleanups)
+      cleanups.push(
+        bindProjectReorder({
+          doc,
+          container: target,
+          projects: items,
+          layout: state.projectViewMode === 'grid' ? 'grid' : 'rows',
+          selected: state.selectedProjects ?? new Set<string>(),
+          onReorder: onProjectReorder,
+        })
+      )
     }
 
     if (projectFilter.groupBy === 'none') {
@@ -3524,6 +3557,7 @@ function renderProjectsTable(
 
     const row = doc.createElement('div')
     row.className = 'latm-proj-row forbid-edit'
+    row.setAttribute('data-latm-project-ticket', proj.ticketId)
 
     // Col 1: P-N + Status icon + Title
     const nameCol = doc.createElement('div')
@@ -3558,6 +3592,7 @@ function renderProjectsTable(
       onRegisterCleanup: (fn) => activeCleanups.push(fn),
     })
 
+    nameCol.appendChild(createProjectDragHandle(doc, proj))
     if (selection) nameCol.appendChild(selection.registerItem(proj, row))
     nameCol.append(ticket, statusIconBtn, titleArea)
 
@@ -3774,6 +3809,7 @@ function renderProjectsList(
     progPill.className = 'latm-progress-pill latm-tabular-nums'
     progPill.textContent = `${prog.completed}/${prog.total}`
 
+    left.appendChild(createProjectDragHandle(doc, proj))
     if (selection) left.appendChild(selection.registerItem(proj, row))
     left.append(prioBtn, ticket, statusBtn, titleArea, progPill)
 
@@ -3886,6 +3922,7 @@ function renderProjectsGrid(
 
     const card = doc.createElement('div')
     card.className = 'latm-proj-card forbid-edit'
+    card.setAttribute('data-latm-project-ticket', proj.ticketId)
 
     const cardBody = doc.createElement('div')
     cardBody.className = 'latm-proj-card-body'
@@ -3915,6 +3952,7 @@ function renderProjectsGrid(
     ticket.className = 'latm-task-row-ticket'
     ticket.textContent = proj.ticketId
 
+    idWrap.appendChild(createProjectDragHandle(doc, proj))
     if (selection) idWrap.appendChild(selection.registerItem(proj, card))
     idWrap.append(ticket, stBtn)
 

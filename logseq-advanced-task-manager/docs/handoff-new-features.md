@@ -19,9 +19,10 @@
 | --- | --- | --- | --- |
 | **Wave 1** | `F1.1` | Configurable ISO 8601 Timestamps & Journal-Linked Audit Dates | Foundational for accurate timestamp sorting (used by `E1.5` project recency sort) |
 | **Wave 1** | `F1.3` | Label Color Customization (Menu & Settings) | Low risk; `labelColors` already exists in `latm-state` |
-| **Wave 2** | `F1.4` | Custom (Manual) Sorting in Projects View | Extends existing `viewSorts` + `sortUi.ts` pattern |
+| **Wave 2** | `F1.4` | Custom (Manual) Sorting in Projects View | Reuses the Tasks Block 1 manual-order mechanism + `sortUi.ts` reorder handling |
 | **Wave 2** | `F1.5` | Default View & Session View Persistence Setting | Coordinates with `E1.1` (both touch `latm-hub-view` and Hub initialization) |
 | **Wave 3** | `F1.2` | Custom Properties Support for Tasks & Projects | Largest feature; requires brief upfront schema/UX alignment before coding |
+| **Wave 3** | `F1.7` | Unified Drag-and-Drop Reorder Engine (Tasks & Projects) | After `F1.4`; behavior-neutral refactor of `groupedList.ts` drag + `projectReorder.ts` |
 
 ---
 
@@ -118,16 +119,22 @@
 - **Branch / Session:** `F1-4-custom-sorting-projects-view` / `F1.4 - Add custom manual sorting to Projects view`
 - **Goal:**
   Bring the same manual/custom sort ordering supported on Tasks views to the Projects view in Tasks Hub (and Project saved views).
+- **Design Note (revised during implementation):** The original plan stored per-view `manualOrder` arrays of `P-N` IDs in `latm-state`. That conflicts with the B2.6 contract in `AGENTS.md` (manual order lives in each entity's Block 1 `<!-- latm: {"order":...} -->` comment and is never persisted in `latm-state`), so Projects reuse the Tasks mechanism instead: one global fractional-index rank per project page, shared by every Projects tab and saved view.
 - **Key Codebase Touchpoints:**
-  - `src/model/types.ts`, `src/model/query.ts` (extend `ProjectSortField` to include `'manual'`, add manual-order materialization & reordering helpers for projects mirroring `sortTasks` / `materializeManualOrder`).
-  - `src/model/views.ts`, `src/model/graphState.ts` (`viewSorts` keyed by project tab/view key storing immutable `P-N` ticket IDs; verify `buildDeleteCleanupGraphStatePatch` strips deleted project `P-N` IDs from every `manualOrder`).
-  - `src/ui/sortUi.ts` (shared sort dropdown options + drag-and-drop / reorder handlers for Projects).
-  - `src/ui/tasksHub.ts` (Projects pane sort control, drag handles / reorder UX when `sort.field === 'manual'`, persisting `viewSorts` and `projectSavedViews` manual order).
+  - `src/model/types.ts`: `ProjectRecord.order`; `ProjectSortBy` `'default'` (the "no sort" state, labelled **Manual**) now means manual order. The persisted value is unchanged, so no migration.
+  - `src/model/query.ts`: `sortProjects` `'default'` uses `sortByManualOrder` (shared with `sortTasks` `custom`: rank by code point, unranked last by ticket number); `planCustomOrderMove` plans project drops too and returns no writes for a drop that keeps the displayed order.
+  - `src/data/store.ts`, `src/data/mutations.ts`: hydration reads project `order` from Block 1; `EntityMutations.updateProjectOrders` shares `updateEntityOrders` with `updateTaskOrders` (optimistic, one Block 1 `updateBlock` per moved project, no `edited::` stamp, reverted on failure).
+  - `src/ui/dragReorder.ts`: drag primitives shared with the Tasks list (`createDragHandle`, `mountDropIndicator`, `setDraggingActive`).
+  - `src/ui/projectReorder.ts`: pointer drag for the Projects pane table, list and card grid, bound per layout container (pane body or one group body, so drops stay within their group).
+  - `src/ui/sortUi.ts`: `handleProjectListReorder` (shares the remove-sort prompt with `handleTaskListReorder`).
+  - `src/ui/tasksHub.ts`: grip handles on project rows/cards and drop wiring.
 - **Acceptance Criteria:**
-  - Users can select **Manual** sort on the Projects pane (preset tabs and Project saved views) and drag-reorder projects.
-  - Order persists in `latm-state` (`viewSorts` / `projectSavedViews`) using immutable `P-N` ticket IDs (never page names or wiki-links), surviving project renames and graph reloads.
-  - Deleting a project prunes its `P-N` ID from all stored project `manualOrder` arrays.
-  - Pure model tests in `src/__tests__/query.test.ts` and `src/__tests__/views.test.ts` + Hub UI tests; `npm run check` passes.
+  - Users can use **Manual** order (no sort) on the Projects pane (preset tabs and Project saved views) and drag-reorder projects in list, table and card grid; dragging a selected project moves every selected project in its group.
+  - Reordering a field-sorted pane prompts to remove the sort, then switches to Manual.
+  - Order persists in each project's Block 1 `latm` comment (never `latm-state`, never page names or wiki-links), surviving project renames and graph reloads; each moved project is one `Cmd+Z`.
+  - Deleting a project needs no cleanup (its rank is deleted with its page); `[[Tasks]]` is never written by a reorder.
+  - Tests in `src/__tests__/query.test.ts`, `timestamps.test.ts` and `projectManualOrder.test.ts`; `npm run check` passes.
+- **Follow-up:** `F1.7` unifies the Tasks and Projects drag engines.
 
 ---
 
@@ -156,3 +163,46 @@
   - Toggling the startup behavior setting reliably switches between restoring the last session's view and loading the Default view on fresh load / graph switch.
   - Deleting the saved view marked as default cleanly resets to the built-in default without errors.
   - Unit tests in `src/__tests__/views.test.ts` and `src/__tests__/pageViews.test.ts`; `npm run check` passes.
+
+---
+
+### `F1.7` — Unified Drag-and-Drop Reorder Engine (Tasks & Projects)
+
+- **Branch / Session:** `F1-7-unified-drag-reorder-engine` / `F1.7 - Unify drag-and-drop reorder engine for Tasks and Projects`
+- **Goal:**
+  One reusable drag-to-reorder engine for every reorderable list, so drag behavior (threshold, ghost, drop line, auto-scroll, Escape/cancel, keyboard grab-move-drop, announcements, refocus) is implemented and changed in one place. Today the Tasks list engine lives as closures inside `renderGroupedList` (`src/ui/groupedList.ts`, ~900 lines) and F1.4 added a separate, smaller pointer engine for the Projects pane (`src/ui/projectReorder.ts`), sharing only `src/ui/dragReorder.ts` primitives (`createDragHandle`, `mountDropIndicator`, `setDraggingActive`).
+- **Design: engine + per-list adapter:**
+  - `src/ui/dragReorder.ts` exports `bindDragReorder(container, adapter, opts)` returning a cleanup. The engine owns pointer sessions (threshold, pointer capture, `pointercancel` / `lostpointercapture`, Escape, single active drag, rAF-coalesced moves), O(1) hit-testing (`elementFromPoint` with cached per-drag item lookup and rect fallback), ghost overlay (incl. `+N more`), the drop indicator (horizontal line, vertical line for grids, "inside" highlight), edge auto-scroll, keyboard grab-move-drop with aria-live announcements and post-render refocus (generalize `keyboardGrabStateByDoc` / `flushPendingKeyboardGrabFocus`), delegated handle `mousedown`/`click`/`pointerdown` handling, and document-level cleanup.
+  - Lists supply a `DragAdapter<TDrop>`:
+    - `items(): Array<{ key; el }>`: draggable items in display order (read once per drag; `refreshItems()` for in-place row patches).
+    - `movedKeys(key)`: multi-select expansion (selected keys in display order).
+    - `resolveDrop(x, y, hit)`: drop semantics or `null` (Tasks: before/after/inside, parent change, cross-group, cycle prevention via `collectForbiddenDropTargets`; Projects: before/after by vertical or, in grids, horizontal midpoint, same container only).
+    - `indicatorFor(drop)`: line or inside-highlight geometry.
+    - `keyboardStep(current, dir)`: next drop for an arrow key (Tasks: Left/Right nest/promote; Projects: Up/Down/Left/Right move one slot).
+    - `commit(drop, movedKeys)`: Tasks → `handleTaskListReorder`; Projects → `handleProjectListReorder`.
+    - `describe(key)` (optional): announcement label.
+  - Generic CSS classes replace task-only drag classes: `latm-drag-source`, `latm-drag-source-secondary`, `latm-drag-ghost`, `latm-drag-kbd-grabbed` (keep visuals identical).
+- **Key Codebase Touchpoints:**
+  - `src/ui/dragReorder.ts`: new engine (~450–550 lines).
+  - `src/ui/groupedList.ts`: replace the inline drag engine (`startPointerDrag`, drop markers, hit maps, keyboard grab, delegated drag listeners) with a task adapter (~250 lines); keep `patchGroupedList` working mid-drag (call `refreshItems()` or end the drag).
+  - `src/ui/projectReorder.ts`: delete; replace with a ~60-line project adapter (e.g. in `tasksHub.ts` or `projectReorder.ts` kept as the adapter only). Projects gain ghost, auto-scroll and keyboard reordering.
+  - `src/ui/sortUi.ts`: optionally fold the shared drop tail of `handleTaskListReorder` / `handleProjectListReorder` (remove-sort prompt already shared via `promptRemoveSortForReorder`; `planCustomOrderMove` → `updateTaskOrders` / `updateProjectOrders`) into one `reorderByManualRank` helper.
+  - `src/styles.ts`: generic drag classes; drop the `latm-proj-item-dragging` / `latm-proj-drag-handle` special cases where the generic ones cover them.
+  - `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`: verify subtask and project-task lists (which render via `renderGroupedList`) still reorder.
+- **Constraints:**
+  - Behavior-neutral for Tasks: no change to drop semantics, ranks written, undo granularity (one Block 1 write per moved entity), cross-group/parent mutations, or the remove-sort prompt.
+  - Preserve the S6.4 hot-path guarantees: one fixed drop line on `doc.body` moved by `transform`, rAF coalescing, per-drag cached lookups, no per-move `querySelectorAll`.
+  - Host-DOM rules from `AGENTS.md`: cross-realm `isHostElement` / `asHostElement`, stop `mousedown`/`click` propagation on handles, full cleanup on re-render and `logseq.beforeunload`.
+  - No new dependencies.
+- **Acceptance Criteria:**
+  - Tasks list, Project Header task list, Task Header subtasks and Projects pane (list, table, card grid) all reorder through `bindDragReorder`; `groupedList.ts` and the Projects pane contain no pointer-session, indicator, ghost, auto-scroll or keyboard-grab code of their own.
+  - Projects pane gains ghost, edge auto-scroll and keyboard grab-move-drop (Space/Enter, arrows, Escape) matching Tasks.
+  - Changing a shared behavior (e.g. `DRAG_THRESHOLD_PX`, auto-scroll speed, Escape handling) requires editing only `dragReorder.ts`.
+  - All existing drag tests in `src/__tests__/tasksHub.test.ts`, `rowPatching.test.ts` and `projectManualOrder.test.ts` pass unchanged (only selector/class renames allowed); new unit tests cover the engine against a fake adapter (threshold, cancel, Escape, keyboard step, refocus, cleanup on re-render).
+  - `npm run perf` reorder benchmark (5k / 50k tasks) shows no regression versus `main`.
+  - `npm run check` passes; `AGENTS.md` module layout updated (`dragReorder.ts` engine + adapters).
+- **Suggested Sequencing:**
+  1. Introduce the engine and port the Projects pane to it (small, proves the adapter API).
+  2. Port the Tasks list behind the task adapter, running the existing drag tests and `npm run perf` at each step.
+  3. Delete the dead inline engine code and task-only drag CSS; update `AGENTS.md`.
+

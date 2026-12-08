@@ -411,6 +411,33 @@ function compareByTitle(
   return a.numericId - b.numericId
 }
 
+/**
+ * Purely manual order (Tasks `custom`, Projects `custom`): the global rank from each entity's
+ * Block 1 `latm` comment (code-point order, flipped by `dir`; unranked after ranked in both
+ * directions). Unranked items and equal ranks fall back to ticket number (creation order)
+ * only, never status / priority / dates, so manual mode never looks sorted by a field the
+ * user didn't pick.
+ */
+function sortByManualOrder<T extends { order: string | null; numericId: number }>(
+  items: T[],
+  dir: number
+): T[] {
+  return sortByPrecomputedKey(
+    items,
+    (t) => t.order,
+    (a, ak, b, bk) => {
+      if (ak !== null && bk !== null) {
+        if (ak !== bk) return dir * compareOrderKeys(ak, bk)
+      } else if (ak !== null) {
+        return -1
+      } else if (bk !== null) {
+        return 1
+      }
+      return a.numericId - b.numericId
+    }
+  )
+}
+
 export function sortTasks(
   tasks: TaskRecord[],
   settings: PluginSettings,
@@ -434,26 +461,8 @@ export function sortTasks(
   }
 
   switch (sortBy) {
-    case 'custom': {
-      // Purely manual: the global rank from each task's Block 1 `latm` comment (code-point order,
-      // flipped by `dir`; unranked after ranked in both directions). Unranked tasks and equal
-      // ranks fall back to ticket number (creation order) only, never status / priority / due,
-      // so manual mode never looks sorted by a field the user didn't pick.
-      return sortByPrecomputedKey(
-        tasks,
-        (t) => t.order,
-        (a, ak, b, bk) => {
-          if (ak !== null && bk !== null) {
-            if (ak !== bk) return dir * compareOrderKeys(ak, bk)
-          } else if (ak !== null) {
-            return -1
-          } else if (bk !== null) {
-            return 1
-          }
-          return a.numericId - b.numericId
-        }
-      )
-    }
+    case 'custom':
+      return sortByManualOrder(tasks, dir)
 
     case 'id':
       return [...tasks].sort((a, b) => dir * (a.numericId - b.numericId))
@@ -484,7 +493,10 @@ export function sortTasks(
   }
 }
 
-/** A task's identity and current global rank, as `planCustomOrderMove` sees it. */
+/**
+ * A task's (or project's, F1.4) identity and current global rank, as `planCustomOrderMove`
+ * sees it. One plan only ever mixes entities of one type: ranks are per entity type.
+ */
 export interface OrderedTaskRef {
   ticketId: string
   order: string | null
@@ -503,8 +515,9 @@ export interface CustomOrderMoveOptions {
   position: 'before' | 'after'
   sortDir: SortDirection
   /**
-   * Every task in the graph (visible or not). Used to keep new keys clear of hidden
-   * tasks' keys and to place newly seeded tasks after every ranked task. `O(N)` scan.
+   * Every task in the graph (visible or not), or every project when planning a project drop.
+   * Used to keep new keys clear of hidden items' keys and to place newly seeded items after
+   * every ranked one. `O(N)` scan.
    */
   allTasks: Iterable<OrderedTaskRef>
 }
@@ -523,7 +536,8 @@ export interface CustomOrderMoveOptions {
  * - Hidden tasks (filtered out of this view) never get new keys, and new keys are placed
  *   before the nearest hidden key, so no new key ever equals an existing one.
  * `sortDir === 'desc'` displays keys descending, so its bounds and key order are mirrored.
- * Returns only tasks whose key changes, in display order.
+ * Returns only tasks whose key changes, in display order; nothing for a drop that keeps the
+ * displayed order (back onto its own slot, or onto a moved item itself).
  */
 export function planCustomOrderMove(opts: CustomOrderMoveOptions): OrderedTaskRef[] {
   const dir = opts.sortDir === 'desc' ? -1 : 1
@@ -536,9 +550,13 @@ export function planCustomOrderMove(opts: CustomOrderMoveOptions): OrderedTaskRe
   let idx = rest.length
   if (opts.targetTicketId) {
     const targetUpper = opts.targetTicketId.toUpperCase()
+    // Dropped onto one of the moved items itself: nothing moves.
+    if (movedIds.has(targetUpper)) return []
     const found = rest.findIndex((t) => t.ticketId.toUpperCase() === targetUpper)
     if (found !== -1) idx = opts.position === 'before' ? found : found + 1
   }
+
+  if (isSameDisplayOrder(opts.siblings, rest, opts.moved, idx)) return []
 
   const prev = idx > 0 ? rest[idx - 1] : null
   const next = idx < rest.length ? rest[idx] : null
@@ -590,6 +608,21 @@ export function planCustomOrderMove(opts: CustomOrderMoveOptions): OrderedTaskRe
     if (t.order !== keys[i]) out.push({ ticketId: t.ticketId, order: keys[i] })
   })
   return out
+}
+
+/** Whether `rest` with `moved` inserted at `idx` is exactly `siblings` (no allocation). */
+function isSameDisplayOrder(
+  siblings: readonly OrderedTaskRef[],
+  rest: readonly OrderedTaskRef[],
+  moved: readonly OrderedTaskRef[],
+  idx: number
+): boolean {
+  if (rest.length + moved.length !== siblings.length) return false
+  for (let k = 0; k < siblings.length; k++) {
+    const sim = k < idx ? rest[k] : k < idx + moved.length ? moved[k - idx] : rest[k - moved.length]
+    if (sim.ticketId.toUpperCase() !== siblings[k].ticketId.toUpperCase()) return false
+  }
+  return true
 }
 
 export interface GroupTasksOptions {
@@ -1033,7 +1066,8 @@ export function sortProjects(
 
   switch (sortBy) {
     case 'default':
-      return [...projects].sort((a, b) => a.numericId - b.numericId)
+      // Manual order (F1.4); plain ticket order until a project is ranked.
+      return sortByManualOrder(projects, dir)
 
     case 'id':
       return [...projects].sort((a, b) => dir * (a.numericId - b.numericId))
