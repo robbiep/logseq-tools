@@ -5,6 +5,7 @@ import { openDatePicker } from './datePicker'
 import { createUiIcon } from './icons'
 import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
+import { labelColorSaver } from './labelColorPalette'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import {
   bindSelectionController,
@@ -201,6 +202,7 @@ export function createProjectSelectionController(opts: {
         selectedLabels: commonLabels,
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
+        onLabelColorChange: labelColorSaver(ctx),
         onChange: (nextLabels) => {
           const nextLowerMap = new Map<string, string>()
           for (const l of nextLabels) nextLowerMap.set(l.toLowerCase(), l)

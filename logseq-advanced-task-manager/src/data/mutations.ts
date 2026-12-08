@@ -919,7 +919,8 @@ export class EntityMutations {
     if (!hasFieldChange) return
 
     // Label colors are derived from the label name (`getLabelColor`) until the user picks one
-    // in Settings: a label change never writes `latm-state`, so it stays one Block 1 write.
+    // (labels picker color control): a label change never writes `latm-state`,
+    // so it stays one Block 1 write.
     const shouldTouchEdited = opts.touchEdited !== false
     const nextEditedAt = shouldTouchEdited ? this.formatNowTimestamp() : existing.editedAt ?? null
     if (shouldTouchEdited && nextEditedAt) {
@@ -1085,7 +1086,8 @@ export class EntityMutations {
     if (!hasFieldChange) return
 
     // Label colors are derived from the label name (`getLabelColor`) until the user picks one
-    // in Settings: a label change never writes `latm-state`, so it stays one Block 1 write.
+    // (labels picker color control): a label change never writes `latm-state`,
+    // so it stays one Block 1 write.
     const shouldTouchEdited = opts.touchEdited !== false
     const nextEditedAt = shouldTouchEdited ? this.formatNowTimestamp() : existing.editedAt ?? null
     if (shouldTouchEdited && nextEditedAt) {

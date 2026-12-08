@@ -1,6 +1,13 @@
 import { sanitizeTitleForPageName } from '../model/naming'
 import type { PluginSettings, Priority, ProjectRecord } from '../model/types'
-import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition } from '../model/workflows'
+import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition,
+  setLabelColorOverride,
+} from '../model/workflows'
+import {
+  createLabelColorPalette,
+  type LabelColorChangeHandler,
+  wrapWithColorButton,
+} from './labelColorPalette'
 import type { UiContext } from './context'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
@@ -459,6 +466,8 @@ export function openLabelsPicker(
     live?: LiveLabelsSource
     /** Filter/open buttons on each selected label's row (F1.6); null hides them for a label. */
     labelActions?: (label: string) => PropertyDialogActions | null
+    /** Sets (`color`) or resets (`null`) a label's color; enables the per-row color control (F1.3). */
+    onLabelColorChange?: LabelColorChangeHandler
   }
 ): () => void {
   const { pop, close, attachGlobalListeners, onClose } = createBasePopover(
@@ -469,6 +478,11 @@ export function openLabelsPicker(
 
   const selected = new Set<string>(opts.selectedLabels)
   const known = new Set<string>([...opts.availableLabels, ...opts.selectedLabels])
+  /** Colors as the picker shows them, updated on each color edit made here. */
+  let labelColors = opts.labelColors
+  /** Label whose inline color palette is expanded (lower-cased), if any. */
+  let colorEditingLower: string | null = null
+  const onLabelColorChange = opts.onLabelColorChange
 
   const searchWrap = doc.createElement('div')
   searchWrap.className = 'latm-popover-search-wrap'
@@ -507,7 +521,7 @@ export function openLabelsPicker(
       const btn = createDotPickerItem(doc, {
         label: labelName,
         selected: isSelected,
-        dotColor: getLabelColor(labelName, opts.labelColors),
+        dotColor: getLabelColor(labelName, labelColors),
         dotClass: 'latm-label-dot',
       })
 
@@ -522,8 +536,35 @@ export function openLabelsPicker(
         commit()
         render()
       })
+      // F1.3: the dot becomes its own color button before the toggle.
+      const lower = labelName.toLowerCase()
+      const editing = onLabelColorChange !== undefined && colorEditingLower === lower
+      const rowEl: HTMLElement = onLabelColorChange
+        ? wrapWithColorButton(doc, btn, {
+            name: labelName,
+            dotSelector: '.latm-label-dot',
+            expanded: editing,
+            onToggle: () => {
+              colorEditingLower = editing ? null : lower
+              render()
+            },
+          })
+        : btn
       // Filter/open only for selected labels (F1.6), always visible.
-      appendRowWithActions(doc, list, btn, isSelected ? opts.labelActions?.(labelName) : null, close)
+      appendRowWithActions(doc, list, rowEl, isSelected ? opts.labelActions?.(labelName) : null, close)
+      if (editing && onLabelColorChange) {
+        list.appendChild(
+          createLabelColorPalette(doc, {
+            label: labelName,
+            labelColors,
+            onChange: (label, color) => {
+              labelColors = setLabelColorOverride(labelColors, label, color)
+              onLabelColorChange(label, color)
+              render()
+            },
+          })
+        )
+      }
     }
 
     const exactExists = sorted.some((l) => l.toLowerCase() === qLower)

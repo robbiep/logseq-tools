@@ -465,9 +465,54 @@ export const LABEL_COLOR_PALETTE: readonly string[] = [
   '#6366f1',
 ]
 
+/**
+ * Lower-cased label -> `labelColors` key index, cached per map object. Graph-state maps are
+ * replaced, never mutated in place (`sanitizeLabelColors`, `setLabelColorOverride`), so the
+ * identity of the map is a sound cache key.
+ */
+const labelColorKeyIndex = new WeakMap<Record<string, string>, Map<string, string>>()
+
+/**
+ * The `labelColors` key that overrides `label`, or `null`. Labels are case-insensitive (they are
+ * Logseq page names): an exact-case key wins, then any key equal ignoring case, so an override
+ * saved as `Urgent` also colors `urgent`. Own, non-empty string values only.
+ */
+export function findLabelColorKey(
+  label: string,
+  customMap: Record<string, string>
+): string | null {
+  const has = (k: string) =>
+    Object.prototype.hasOwnProperty.call(customMap, k) &&
+    typeof customMap[k] === 'string' &&
+    customMap[k] !== ''
+  if (has(label)) return label
+  let index = labelColorKeyIndex.get(customMap)
+  if (!index) {
+    index = new Map()
+    for (const k of Object.keys(customMap)) {
+      const lower = k.toLowerCase()
+      // Keep the first key per spelling; an exact lower-case key wins over other spellings.
+      if (has(k) && (!index.has(lower) || k === lower)) index.set(lower, k)
+    }
+    labelColorKeyIndex.set(customMap, index)
+  }
+  return index.get(label.toLowerCase()) ?? null
+}
+
+/** Whether `label` has a user-picked color in `customMap` (see `findLabelColorKey`). */
+export function hasLabelColorOverride(label: string, customMap: Record<string, string>): boolean {
+  return findLabelColorKey(label, customMap) !== null
+}
+
+/** A label's color: its `labelColors` override, else `getDefaultLabelColor`. */
 export function getLabelColor(label: string, customMap: Record<string, string>): string {
-  const direct = customMap[label] ?? customMap[label.toLowerCase()]
-  if (direct) return direct
+  const key = findLabelColorKey(label, customMap)
+  if (key !== null) return customMap[key]
+  return getDefaultLabelColor(label)
+}
+
+/** Deterministic color derived from the label name (case-insensitive); used when not overridden. */
+export function getDefaultLabelColor(label: string): string {
   let hash = 0
   const lower = label.toLowerCase()
   for (let i = 0; i < lower.length; i++) {
@@ -651,6 +696,51 @@ function sanitizeStatusList(
   return valid.length > 0
     ? orderStatusesByGroup(valid)
     : orderStatusesByGroup(fallback.map((s) => ({ ...s })))
+}
+
+/**
+ * Normalizes a user-entered color to lower-case `#rrggbb` (`#rgb` is expanded, the `#` is
+ * optional). Returns `null` for anything else, so only plain hex colors are written to
+ * `labelColors` from the UI.
+ */
+export function normalizeHexColor(raw: string): string | null {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(raw.trim())
+  if (!m) return null
+  const hex = m[1].toLowerCase()
+  return hex.length === 3
+    ? `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`
+    : `#${hex}`
+}
+
+/**
+ * Returns a new `labelColors` map with `label`'s override set to `color` (normalized by
+ * `normalizeHexColor`), or removed when `color` is `null` so the label falls back to
+ * `getDefaultLabelColor`. Every key equal to the label ignoring case is dropped first, so a
+ * label never keeps two competing overrides; the new key uses the label's spelling as given.
+ * Returns `map` itself when nothing changes (blank label, invalid color, same value).
+ */
+export function setLabelColorOverride(
+  map: Record<string, string>,
+  label: string,
+  color: string | null
+): Record<string, string> {
+  const name = label.trim()
+  if (!name) return map
+  const normalized = color === null ? null : normalizeHexColor(color)
+  if (color !== null && normalized === null) return map
+  const lower = name.toLowerCase()
+  const next: Record<string, string> = {}
+  for (const [k, v] of Object.entries(map)) {
+    if (k.toLowerCase() !== lower) next[k] = v
+  }
+  if (normalized !== null) next[name] = normalized
+  return sameStringRecord(map, next) ? map : next
+}
+
+function sameStringRecord(a: Record<string, string>, b: Record<string, string>): boolean {
+  const ak = Object.keys(a)
+  if (ak.length !== Object.keys(b).length) return false
+  return ak.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k])
 }
 
 export function sanitizeLabelColors(raw: unknown): Record<string, string> {

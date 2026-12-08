@@ -1,3 +1,4 @@
+import { labelColorSaver } from './labelColorPalette'
 import {
   formatShortDateDisplay,
   formatShortTimestampDisplay,
@@ -1678,6 +1679,7 @@ export function renderGroupedList(
           selectedLabels: commonLabels,
           availableLabels: Array.from(store.allLabels),
           labelColors: settings.labelColors,
+          onLabelColorChange: labelColorSaver(ctx),
           onChange: (nextLabels) => {
             const nextLowerMap = new Map<string, string>()
             for (const l of nextLabels) {
