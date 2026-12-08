@@ -20,9 +20,14 @@ import {
   PRIORITY_COLORS,
   resolveStatusDefinition,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import {
+  openEntityDateDialog,
+  openEntityLabelsDialog,
+  openEntityPriorityDialog,
+  openEntityStatusDialog,
+  openTaskProjectDialog,
+} from './entityPropertyDialogs'
 import {
   clearGroupedListResources,
   flushPendingKeyboardGrabFocus,
@@ -31,19 +36,10 @@ import {
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createMetaPill } from './metaPill'
-import { createHeaderPropertyActions } from './propertyActions'
 import { PageAutocompleteController } from './pageAutocomplete'
-import {
-  createProjectInline,
-  openLabelsPicker,
-  openPriorityPicker,
-  openProjectPicker,
-  liveEntityLabels,
-} from './pickers'
-import { stopEvents, toAnchorRect } from './popoverPosition'
+import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
-import { openStatusPopover } from './statusPopover'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 
 export interface TaskViewState {
@@ -291,25 +287,12 @@ export function renderTaskHeader(
   const metaBar = doc.createElement('div')
   metaBar.className = 'latm-meta-bar'
 
-  // Status
-  const propActions = createHeaderPropertyActions(ctx, 'tasks')
-
+  // Status (property dialogs are shared with the Tasks Hub rows: `entityPropertyDialogs.ts`)
   const stLbl = doc.createElement('span')
   stLbl.textContent = statusDef.name
   const statusPill = createMetaPill(doc, {
     content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
-    onEdit: (anchor) => {
-      openStatusPopover(doc, toAnchorRect(anchor), {
-        entityType: 'task',
-        statuses: settings.taskStatuses,
-        statusGroups: settings.taskStatusGroups,
-        currentStatus: task.status,
-        actions: propActions.status(statusDef.name),
-        onSelect: (nextStatus) => {
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { status: nextStatus }))
-        },
-      })
-    },
+    onEdit: (anchor) => openEntityStatusDialog(ctx, task, anchor),
   })
   metaBar.appendChild(statusPill)
 
@@ -321,27 +304,7 @@ export function renderTaskHeader(
   const projPill = createMetaPill(doc, {
     modifierClass: currentProj ? '' : 'latm-meta-pill-muted',
     content: [projIcon, projLbl],
-    onEdit: (anchor) => {
-      openProjectPicker(doc, toAnchorRect(anchor), {
-        projects: store.getAllProjects(),
-        currentProject: task.project,
-        settings,
-        actions: propActions.project(task.project),
-        onSelect: (projName) => {
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { project: projName }))
-        },
-        onCreateNewProject: (title) => {
-          reportFailure(
-            ctx,
-            createProjectInline(ctx, title).then(async (created) => {
-              if (created) {
-                await mutations.updateTaskFields(task.originalName, { project: created.originalName })
-              }
-            })
-          )
-        },
-      })
-    },
+    onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
   })
   metaBar.appendChild(projPill)
 
@@ -352,17 +315,7 @@ export function renderTaskHeader(
   const prioPill = createMetaPill(doc, {
     modifierClass: task.priority ? '' : 'latm-meta-pill-muted',
     content: [createPriorityIcon(doc, task.priority, 13), prioLbl],
-    onEdit: (anchor) => {
-      openPriorityPicker(
-        doc,
-        toAnchorRect(anchor),
-        task.priority,
-        (prio) => {
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { priority: prio }))
-        },
-        propActions.priority(task.priority)
-      )
-    },
+    onEdit: (anchor) => openEntityPriorityDialog(ctx, task, anchor),
   })
   metaBar.appendChild(prioPill)
 
@@ -374,20 +327,7 @@ export function renderTaskHeader(
   const schedPill = createMetaPill(doc, {
     modifierClass: task.scheduled ? '' : 'latm-meta-pill-muted',
     content: [createUiIcon(doc, 'calendar', 13), schedLbl],
-    onEdit: (anchor) => {
-      openDatePicker(doc, toAnchorRect(anchor), {
-        currentRaw: task.scheduled,
-        onOpenDatePage: ctx.openPage,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { scheduled: formatted }))
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { scheduled: null }))
-        },
-      })
-    },
+    onEdit: (anchor) => openEntityDateDialog(ctx, task, 'scheduled', anchor),
   })
   metaBar.appendChild(schedPill)
 
@@ -405,36 +345,13 @@ export function renderTaskHeader(
   const duePill = createMetaPill(doc, {
     modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted',
     content: [createUiIcon(doc, 'calendar', 13), dueLbl],
-    onEdit: (anchor) => {
-      openDatePicker(doc, toAnchorRect(anchor), {
-        currentRaw: task.due,
-        onOpenDatePage: ctx.openPage,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: formatted }))
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: null }))
-        },
-      })
-    },
+    onEdit: (anchor) => openEntityDateDialog(ctx, task, 'due', anchor),
   })
   metaBar.appendChild(duePill)
 
   // Labels
   /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
-  const openEntityLabelsPicker = (anchor: HTMLElement) => {
-    openLabelsPicker(doc, toAnchorRect(anchor), {
-      selectedLabels: task.labels,
-      live: liveEntityLabels(store, 'task', task.originalName),
-      availableLabels: Array.from(store.allLabels),
-      labelColors: settings.labelColors,
-      labelActions: propActions.label,
-      onChange: (next) =>
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: next })),
-    })
-  }
+  const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, task, anchor)
 
   // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
   const labelChips: Node[] = task.labels.map((label) => {

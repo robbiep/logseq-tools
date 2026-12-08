@@ -78,10 +78,14 @@ import {
   resolveStatusDefinition,
   SETTINGS_STATUS_GROUP_ORDER,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import {
+  openEntityDateDialog,
+  openEntityLabelsDialog,
+  openEntityPriorityDialog,
+  openEntityStatusDialog,
+} from './entityPropertyDialogs'
 import { asHostElement } from './dom'
 import {
   clearGroupedListResources,
@@ -98,7 +102,6 @@ import {
   type ProjectSelectionController,
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
-import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   type AnchorRect,
@@ -120,7 +123,6 @@ import {
   withCustomPropertySortOptions,
   renderSortOptionsSection,
 } from './sortUi'
-import { openStatusPopover } from './statusPopover'
 
 export interface TasksHubState {
   activePane: HubPane
@@ -3427,7 +3429,7 @@ function renderProjectsTable(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
   const prevCleanups = projectTableCleanups.get(container)
   if (prevCleanups) {
@@ -3490,14 +3492,7 @@ function renderProjectsTable(
     statusIconBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusIconBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusIconBtn)
     })
 
     const ticket = createTicketColumn(doc, proj.ticketId)
@@ -3538,14 +3533,7 @@ function renderProjectsTable(
     statusPill.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusPill), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusPill)
     })
     statusCol.appendChild(statusPill)
 
@@ -3567,9 +3555,7 @@ function renderProjectsTable(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
     prioCol.appendChild(prioBtn)
 
@@ -3601,20 +3587,7 @@ function renderProjectsTable(
     targetBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openDatePicker(doc, toAnchorRect(targetBtn), {
-        currentRaw: proj.targetDate,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(
-            ctx,
-            mutations.updateProjectFields(proj.originalName, { targetDate: formatted })
-          )
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { targetDate: null }))
-        },
-      })
+      openEntityDateDialog(ctx, proj, 'targetDate', targetBtn)
     })
     targetCol.appendChild(targetBtn)
 
@@ -3652,14 +3625,7 @@ function renderProjectsTable(
     lblTrigger.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openLabelsPicker(doc, toAnchorRect(lblTrigger), {
-        selectedLabels: proj.labels,
-        live: liveEntityLabels(store, 'project', proj.originalName),
-        availableLabels: Array.from(store.allLabels),
-        labelColors: settings.labelColors,
-        onChange: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { labels: next })),
-      })
+      openEntityLabelsDialog(ctx, proj, lblTrigger)
     })
     labelsCol.appendChild(lblTrigger)
 
@@ -3678,7 +3644,7 @@ function renderProjectsList(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
   const prevCleanups = projectTableCleanups.get(container)
   if (prevCleanups) {
@@ -3723,9 +3689,7 @@ function renderProjectsList(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
 
     const statusBtn = doc.createElement('button')
@@ -3740,14 +3704,7 @@ function renderProjectsList(
     statusBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusBtn)
     })
 
     const ticket = createTicketColumn(doc, proj.ticketId)
@@ -3793,17 +3750,7 @@ function renderProjectsList(
         chip.addEventListener('click', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          openLabelsPicker(doc, toAnchorRect(chip), {
-            selectedLabels: proj.labels,
-            live: liveEntityLabels(store, 'project', proj.originalName),
-            availableLabels: Array.from(store.allLabels),
-            labelColors: settings.labelColors,
-            onChange: (next) =>
-              reportFailure(
-                ctx,
-                mutations.updateProjectFields(proj.originalName, { labels: next })
-              ),
-          })
+          openEntityLabelsDialog(ctx, proj, chip)
         })
         right.appendChild(chip)
       }
@@ -3836,20 +3783,7 @@ function renderProjectsList(
     targetBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openDatePicker(doc, toAnchorRect(targetBtn), {
-        currentRaw: proj.targetDate,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(
-            ctx,
-            mutations.updateProjectFields(proj.originalName, { targetDate: formatted })
-          )
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { targetDate: null }))
-        },
-      })
+      openEntityDateDialog(ctx, proj, 'targetDate', targetBtn)
     })
     right.appendChild(targetBtn)
 
@@ -3885,7 +3819,7 @@ function renderProjectsGrid(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
 
   const grid = doc.createElement('div')
@@ -3925,14 +3859,7 @@ function renderProjectsGrid(
     stBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(stBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, stBtn)
     })
 
     const ticket = doc.createElement('span')
@@ -3957,9 +3884,7 @@ function renderProjectsGrid(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
 
     const stBadge = doc.createElement('span')
@@ -4002,14 +3927,7 @@ function renderProjectsGrid(
       chip.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        openLabelsPicker(doc, toAnchorRect(chip), {
-          selectedLabels: proj.labels,
-          live: liveEntityLabels(store, 'project', proj.originalName),
-          availableLabels: Array.from(store.allLabels),
-          labelColors: settings.labelColors,
-          onChange: (next) =>
-            reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { labels: next })),
-        })
+        openEntityLabelsDialog(ctx, proj, chip)
       })
       labelsRow.appendChild(chip)
     }

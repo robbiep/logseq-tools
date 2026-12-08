@@ -1413,7 +1413,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projRow.querySelector('.latm-proj-title')?.textContent).toBe('Ship API v3 Platform')
   })
 
-  it('navigates to assigned project on click and opens project picker from the edit icon while keeping unassigned + Project picker', () => {
+  it('clicking the assigned project pill opens the project dialog (like the Task page) while keeping unassigned + Project picker', () => {
     renderTasksHub(container, ctx, state)
 
     // Task T-1 has project P-1 ("Linear Redesign")
@@ -1422,30 +1422,26 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ) as HTMLElement
     expect(assignedRow).toBeTruthy()
 
-    const projLink = assignedRow.querySelector('.latm-row-proj-link') as HTMLButtonElement
-    const projEditBtn = assignedRow.querySelector('.latm-row-proj-edit-btn') as HTMLButtonElement
-    expect(projLink).toBeTruthy()
-    expect(projLink.textContent).toBe('Linear Redesign')
-    expect(projEditBtn).toBeTruthy()
+    const projBtn = assignedRow.querySelector('.latm-row-proj-link') as HTMLButtonElement
+    expect(projBtn).toBeTruthy()
+    expect(projBtn.textContent).toBe('Linear Redesign')
+    // No hover edit icon: the whole pill is the dialog trigger.
+    expect(assignedRow.querySelector('.latm-row-proj-edit-btn')).toBeNull()
 
-    // Clicking the assigned project navigates to the project page (and Shift+Click opens in right sidebar)
-    projLink.click()
-    expect(openPageSpy).toHaveBeenCalledTimes(1)
-    expect(openPageSpy).toHaveBeenLastCalledWith('Projects/(P-1) Linear Redesign', false)
-    expect(document.querySelector('[data-latm-mount="picker-popover"]')).toBeNull()
-
-    projLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
-    expect(openPageSpy).toHaveBeenCalledTimes(2)
-    expect(openPageSpy).toHaveBeenLastCalledWith('Projects/(P-1) Linear Redesign', true)
-
-    // Clicking the surfaced edit icon opens the choose project picker dialog without navigating
-    projEditBtn.click()
-    expect(openPageSpy).toHaveBeenCalledTimes(2)
+    // Clicking (Shift too) opens the project dialog without navigating.
+    projBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+    expect(openPageSpy).not.toHaveBeenCalled()
     const picker = document.querySelector('[data-latm-mount="picker-popover"]') as HTMLElement
     expect(picker).toBeTruthy()
     expect(picker.getAttribute('aria-label')).toBe('Select project')
 
-    const proj3Option = Array.from(picker.querySelectorAll('.latm-popover-item')).find((el) =>
+    // The dialog's → opens the project page.
+    ;(picker.querySelector('[data-latm-prop-action="open"]') as HTMLElement).click()
+    expect(openPageSpy).toHaveBeenLastCalledWith('Projects/(P-1) Linear Redesign', false)
+
+    projBtn.click()
+    const reopened = document.querySelector('[data-latm-mount="picker-popover"]') as HTMLElement
+    const proj3Option = Array.from(reopened.querySelectorAll('.latm-popover-item')).find((el) =>
       el.textContent?.includes('Upcoming Initiative')
     ) as HTMLButtonElement
     expect(proj3Option).toBeTruthy()
@@ -1464,12 +1460,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(assignBtn.textContent).toBe('+ Project')
     assignBtn.click()
     expect(document.querySelector('[data-latm-mount="picker-popover"]')).toBeTruthy()
-
-    // Hovering only the project pill (not the whole task row) reveals the edit icon as a fade-in overlay
-    expect(STYLES).toContain('.latm-row-proj-pill:hover .latm-row-proj-edit-btn')
-    expect(STYLES).not.toContain('.latm-task-row:hover .latm-row-proj-edit-btn')
-    expect(STYLES).not.toContain('width 0.12s ease')
-    expect(STYLES).toMatch(/\.latm-row-proj-edit-btn\s*\{[^}]*position:\s*absolute/s)
+    expect(STYLES).not.toContain('latm-row-proj-edit-btn')
   })
 
   it('toggles (inflates and deflates) Filter and Display popovers when clicking their buttons repeatedly', async () => {

@@ -296,10 +296,15 @@ describe('Tasks Hub delegated row events and in-place patching (S6.7)', () => {
     expect(down.defaultPrevented).toBe(true)
     expect(outside).not.toHaveBeenCalled()
 
-    // The project link opens the project page (Shift = sidebar).
-    const projLink = row('T-2')!.querySelector('[data-latm-row-action="project-open"]') as HTMLElement
-    projLink.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
-    expect(ctx.openPage).toHaveBeenCalledWith(p1.originalName, true)
+    // The project pill opens the project dialog (its → opens the page), never navigates.
+    const projPill = row('T-2')!.querySelector('[data-latm-row-action="project-pick"]') as HTMLElement
+    projPill.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
+    expect(ctx.openPage).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-latm-prop-current]')!.textContent).toBe(
+      `${p1.ticketId} ${p1.title}`
+    )
+    ;(document.querySelector('[data-latm-prop-action="open"]') as HTMLElement).click()
+    expect(ctx.openPage).toHaveBeenCalledWith(p1.originalName, false)
     expect(outside).not.toHaveBeenCalled()
 
     // The subtask toggle re-renders the list collapsed.

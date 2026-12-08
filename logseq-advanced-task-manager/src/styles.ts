@@ -2646,11 +2646,6 @@ body.latm-dragging-active,
 }
 
 .latm-row-proj-pill {
-  --latm-proj-pill-surface: color-mix(
-    in srgb,
-    var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12)) 65%,
-    var(--ls-primary-background-color, #ffffff)
-  );
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -2687,57 +2682,9 @@ body.latm-dragging-active,
   transition: color 0.12s ease;
 }
 
-.latm-row-proj-link:hover {
-  color: var(--ls-link-text-color, #3b82f6);
-}
-
-.latm-row-proj-link:focus-visible,
-.latm-row-proj-edit-btn:focus-visible {
+.latm-row-proj-link:focus-visible {
   outline: 2px solid var(--ls-link-text-color, #3b82f6);
   outline-offset: -2px;
-}
-
-.latm-row-proj-edit-btn {
-  position: absolute;
-  top: 50%;
-  right: 2px;
-  transform: translateY(-50%);
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  margin: 0;
-  border: none;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--latm-proj-pill-surface) 85%, transparent);
-  color: var(--ls-secondary-text-color, #64748b);
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
-}
-
-.latm-row-proj-pill:hover .latm-row-proj-edit-btn,
-.latm-row-proj-pill:focus-within .latm-row-proj-edit-btn {
-  opacity: 0.92;
-  pointer-events: auto;
-}
-
-@media (hover: none) {
-  .latm-row-proj-edit-btn {
-    opacity: 0.92;
-    pointer-events: auto;
-  }
-}
-
-.latm-row-proj-edit-btn:hover,
-.latm-row-proj-edit-btn:focus-visible {
-  opacity: 1 !important;
-  background: color-mix(in srgb, var(--latm-proj-pill-surface) 94%, transparent);
-  color: var(--ls-link-text-color, #3b82f6);
 }
 
 .latm-row-date-btn {
@@ -4129,8 +4076,7 @@ body.latm-dragging-active,
 }
 
 .latm-selection-row-click .latm-task-row:hover .latm-hover-reveal,
-.latm-selection-row-click .latm-task-row:hover .latm-row-open-btn,
-.latm-selection-row-click .latm-row-proj-pill:hover .latm-row-proj-edit-btn {
+.latm-selection-row-click .latm-task-row:hover .latm-row-open-btn {
   opacity: 0;
   pointer-events: none;
 }
