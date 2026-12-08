@@ -109,9 +109,16 @@ export function renderTaskHeader(
     const proj = store.getProject(task.project)
     const projCrumb = doc.createElement('button')
     projCrumb.type = 'button'
-    projCrumb.className = 'latm-breadcrumb-btn forbid-edit'
+    projCrumb.className = 'latm-breadcrumb-btn latm-breadcrumb-entity forbid-edit'
     projCrumb.appendChild(createUiIcon(doc, 'project', 12))
+    if (proj) {
+      const pPill = doc.createElement('span')
+      pPill.className = 'latm-ticket-pill'
+      pPill.textContent = proj.ticketId
+      projCrumb.appendChild(pPill)
+    }
     const pTxt = doc.createElement('span')
+    pTxt.className = 'latm-breadcrumb-label'
     pTxt.textContent = proj ? proj.title : task.project
     projCrumb.appendChild(pTxt)
     projCrumb.addEventListener('click', (e) => {
@@ -129,10 +136,17 @@ export function renderTaskHeader(
     const parent = store.getTask(task.parentTask)
     const parentCrumb = doc.createElement('button')
     parentCrumb.type = 'button'
-    parentCrumb.className = 'latm-breadcrumb-btn forbid-edit'
+    parentCrumb.className = 'latm-breadcrumb-btn latm-breadcrumb-entity forbid-edit'
     parentCrumb.appendChild(createUiIcon(doc, 'subtask', 12))
+    if (parent) {
+      const ptPill = doc.createElement('span')
+      ptPill.className = 'latm-ticket-pill'
+      ptPill.textContent = parent.ticketId
+      parentCrumb.appendChild(ptPill)
+    }
     const ptTxt = doc.createElement('span')
-    ptTxt.textContent = parent ? `${parent.ticketId} ${parent.title}` : task.parentTask
+    ptTxt.className = 'latm-breadcrumb-label'
+    ptTxt.textContent = parent ? parent.title : task.parentTask
     parentCrumb.appendChild(ptTxt)
     parentCrumb.addEventListener('click', (e) => {
       e.preventDefault()

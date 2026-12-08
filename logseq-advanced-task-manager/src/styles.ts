@@ -730,10 +730,10 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 .latm-breadcrumb-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   padding: 3px 6px;
-  min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0;
+  white-space: nowrap;
   border-radius: 6px;
   border: none;
   background: transparent;
@@ -744,7 +744,14 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 }
 
 /* Project crumb title truncates to the same length as the current entity title. */
-.latm-breadcrumb-btn > span {
+/* Entity crumbs (project / parent task) shrink and truncate; root crumbs never do. */
+.latm-breadcrumb-entity {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.latm-breadcrumb-label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -766,6 +773,8 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  /* Same horizontal padding as .latm-breadcrumb-btn so every crumb sits evenly beside "/". */
+  padding: 3px 6px;
   min-width: 0;
   color: var(--ls-primary-text-color, inherit);
   font-weight: 500;

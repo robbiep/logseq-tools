@@ -592,6 +592,9 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     const row = header.querySelector('.latm-identity-row') as HTMLElement
     const crumbs = Array.from(row.querySelectorAll('.latm-breadcrumb-btn')).map((b) => b.textContent)
     expect(crumbs[0]).toBe('Tasks')
+    const projCrumb = row.querySelector('.latm-breadcrumb-entity') as HTMLElement
+    expect(projCrumb.querySelector('.latm-ticket-pill')?.textContent).toBe(project.ticketId)
+    expect(projCrumb.querySelector('.latm-breadcrumb-label')?.textContent).toBe(project.title)
     const pill = row.querySelector('.latm-breadcrumb-current .latm-ticket-pill') as HTMLElement
     expect(pill.tagName).toBe('SPAN')
     expect(pill.textContent).toBe(task.ticketId)
