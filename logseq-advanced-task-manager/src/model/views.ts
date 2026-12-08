@@ -1,5 +1,16 @@
 import {
+  cloneCustomPropertyFilters,
+  customPropertySortBy,
+  parseCustomPropertySortBy,
+  renameCustomPropertyKeysInFilter,
+  renameCustomPropertySortBy,
+  sameCustomPropertyFilters,
+  type CustomPropertyKeyRenames,
+  sanitizeCustomPropertyFilters,
+} from './customProperties'
+import {
   ALL_STATUS_GROUP_TAB,
+  type CustomPropertyFilters,
   type DueFilter,
   type FilterState,
   type HubGroupBy,
@@ -49,8 +60,11 @@ export const DEFAULT_VIEW_SORT: ViewSortConfig = {
   sortDir: 'asc',
 }
 
+/** `prop:<key>` keeps its (normalized) key; whether `<key>` is defined is checked when sorting. */
 export function normalizeTaskSortBy(raw: unknown): TaskSortBy {
   if (typeof raw !== 'string') return 'custom'
+  const propKey = parseCustomPropertySortBy(raw)
+  if (propKey) return customPropertySortBy(propKey)
   const clean = raw.trim().toLowerCase()
   if (clean === 'statuschanged') return 'statusChanged'
   if (VALID_SORT_BY.has(clean as TaskSortBy)) {
@@ -180,6 +194,11 @@ export function sanitizeProjectFilterList(raw: unknown): string[] {
   return out
 }
 
+/** `{ customFilters }` when any filter is set, else `{}` (the field is omitted while empty). */
+function customFiltersField(filters: CustomPropertyFilters | undefined): { customFilters?: CustomPropertyFilters } {
+  return filters ? { customFilters: filters } : {}
+}
+
 function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterState {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   const statusGroups = sanitizeStringList(src.statusGroups).filter((g): g is StatusGroupId =>
@@ -204,6 +223,7 @@ function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterSt
     labels: sanitizeStringList(src.labels),
     projects: sanitizeProjectFilterList(src.projects),
     dueStates,
+    ...customFiltersField(sanitizeCustomPropertyFilters(src.customFilters)),
   }
 }
 
@@ -220,6 +240,7 @@ export function cloneFilterState(filter: FilterState): FilterState {
     labels: [...filter.labels],
     projects: [...filter.projects],
     dueStates: [...filter.dueStates],
+    ...customFiltersField(cloneCustomPropertyFilters(filter.customFilters)),
   }
 }
 
@@ -331,6 +352,7 @@ export function isSavedViewModified(
   if (!sameStringSet(view.filter.labels, current.filter.labels, true)) return true
   if (!sameStringSet(view.filter.projects, current.filter.projects, true)) return true
   if (!sameStringSet(view.filter.dueStates, current.filter.dueStates, false)) return true
+  if (!sameCustomPropertyFilters(view.filter.customFilters, current.filter.customFilters)) return true
   return false
 }
 
@@ -684,6 +706,8 @@ const PROJECT_SORT_BY_MAP: Record<string, ProjectSortBy> = {
 
 export function normalizeProjectSortBy(raw: unknown): ProjectSortBy {
   if (typeof raw !== 'string') return 'default'
+  const propKey = parseCustomPropertySortBy(raw)
+  if (propKey) return customPropertySortBy(propKey)
   return PROJECT_SORT_BY_MAP[raw.trim().toLowerCase()] ?? 'default'
 }
 
@@ -715,6 +739,7 @@ function sanitizeProjectFilterState(raw: unknown): ProjectFilterState {
     priorities,
     labels: sanitizeStringList(src.labels),
     targetDueStates,
+    ...customFiltersField(sanitizeCustomPropertyFilters(src.customFilters)),
   }
 }
 
@@ -729,6 +754,7 @@ export function cloneProjectFilterState(filter: ProjectFilterState): ProjectFilt
     priorities: [...filter.priorities],
     labels: [...filter.labels],
     targetDueStates: [...filter.targetDueStates],
+    ...customFiltersField(cloneCustomPropertyFilters(filter.customFilters)),
   }
 }
 
@@ -805,6 +831,7 @@ export function isProjectSavedViewModified(
   if (!sameStringSet(view.filter.priorities, current.filter.priorities, false)) return true
   if (!sameStringSet(view.filter.labels, current.filter.labels, true)) return true
   if (!sameStringSet(view.filter.targetDueStates, current.filter.targetDueStates, false)) return true
+  if (!sameCustomPropertyFilters(view.filter.customFilters, current.filter.customFilters)) return true
   return false
 }
 
@@ -1030,4 +1057,68 @@ export function rewriteHubViewStateForStatusChanges(
     return { changed: false, hubViewState }
   }
   return { changed: true, hubViewState: { ...hubViewState, tasks, projects } }
+}
+
+/**
+ * Custom property key renames (Settings) applied to the saved filter/sort state that names
+ * keys: `customFilters` and `prop:<key>` sorts of saved views, the persisted Hub view, and
+ * `viewSorts` (all Task sorts). `taskRenames` / `projectRenames` hold the renames whose
+ * definition applies to that entity type. Returns only the fields that changed.
+ */
+export function rewriteViewStateForCustomPropertyKeyRenames(
+  state: {
+    savedViews: readonly SavedView[]
+    projectSavedViews: readonly ProjectSavedView[]
+    viewSorts: Readonly<Record<string, ViewSortConfig>>
+    hubViewState?: HubViewState
+  },
+  taskRenames: CustomPropertyKeyRenames,
+  projectRenames: CustomPropertyKeyRenames
+): {
+  savedViews?: SavedView[]
+  projectSavedViews?: ProjectSavedView[]
+  viewSorts?: Record<string, ViewSortConfig>
+  hubViewState?: HubViewState
+} {
+  const out: ReturnType<typeof rewriteViewStateForCustomPropertyKeyRenames> = {}
+  const mapViews = <V extends { filter: FilterState | ProjectFilterState }>(
+    views: readonly V[],
+    renames: CustomPropertyKeyRenames
+  ): V[] | undefined => {
+    let changed = false
+    const next = views.map((v) => {
+      const filter = renameCustomPropertyKeysInFilter(v.filter, renames)
+      if (filter === v.filter) return v
+      changed = true
+      return { ...v, filter }
+    })
+    return changed ? next : undefined
+  }
+  const savedViews = mapViews(state.savedViews, taskRenames)
+  if (savedViews) out.savedViews = savedViews
+  const projectSavedViews = mapViews(state.projectSavedViews, projectRenames)
+  if (projectSavedViews) out.projectSavedViews = projectSavedViews
+
+  let sortsChanged = false
+  const viewSorts: Record<string, ViewSortConfig> = {}
+  for (const [k, cfg] of Object.entries(state.viewSorts)) {
+    const sortBy = renameCustomPropertySortBy(cfg.sortBy, taskRenames)
+    if (sortBy !== cfg.sortBy) sortsChanged = true
+    viewSorts[k] = sortBy === cfg.sortBy ? cfg : { ...cfg, sortBy }
+  }
+  if (sortsChanged) out.viewSorts = viewSorts
+
+  const hub = state.hubViewState
+  if (hub) {
+    const tf = renameCustomPropertyKeysInFilter(hub.tasks.filter, taskRenames)
+    const pf = renameCustomPropertyKeysInFilter(hub.projects.filter, projectRenames)
+    if (tf !== hub.tasks.filter || pf !== hub.projects.filter) {
+      out.hubViewState = {
+        ...hub,
+        tasks: { ...hub.tasks, filter: tf },
+        projects: { ...hub.projects, filter: pf },
+      }
+    }
+  }
+  return out
 }

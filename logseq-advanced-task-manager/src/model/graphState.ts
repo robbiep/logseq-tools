@@ -1,4 +1,5 @@
 import { stringifyForHtmlComment } from './commentJson'
+import { cloneCustomPropertyDef, cloneCustomPropertyFilters } from './customProperties'
 import type { EntityType, GraphState, HubViewState, PluginSettings, StatusGroupTab } from './types'
 import {
   cloneHubViewState,
@@ -59,6 +60,7 @@ export function createEmptyGraphState(): GraphState {
     savedViews: [],
     projectSavedViews: [],
     viewSorts: {},
+    customProperties: [],
   }
 }
 
@@ -77,6 +79,7 @@ export function extractGraphStateFromSettings(settings: PluginSettings): GraphSt
         labels: [...v.filter.labels],
         projects: [...v.filter.projects],
         dueStates: [...v.filter.dueStates],
+        ...(v.filter.customFilters ? { customFilters: cloneCustomPropertyFilters(v.filter.customFilters) } : {}),
       },
     })),
     projectSavedViews: settings.projectSavedViews.map((v) => ({
@@ -88,9 +91,11 @@ export function extractGraphStateFromSettings(settings: PluginSettings): GraphSt
         priorities: [...v.filter.priorities],
         labels: [...v.filter.labels],
         targetDueStates: [...v.filter.targetDueStates],
+        ...(v.filter.customFilters ? { customFilters: cloneCustomPropertyFilters(v.filter.customFilters) } : {}),
       },
     })),
     viewSorts: sanitizeViewSortsMap(settings.viewSorts),
+    customProperties: settings.customProperties.map(cloneCustomPropertyDef),
     ...(settings.hubViewState ? { hubViewState: cloneHubViewState(settings.hubViewState) } : {}),
     ...counterFields(
       sanitizeNextEntityId(settings.nextTaskId),
@@ -108,6 +113,7 @@ export function sanitizeGraphState(raw: unknown, defaultHubGroupBy: PluginSettin
     savedViews: src.savedViews,
     projectSavedViews: src.projectSavedViews,
     viewSorts: src.viewSorts,
+    customProperties: src.customProperties,
     hubViewState: src.hubViewState,
     nextTaskId: src.nextTaskId,
     nextProjectId: src.nextProjectId,
@@ -146,6 +152,8 @@ export function serializeGraphStateComment(state: GraphState): string {
     savedViews: clean.savedViews,
     projectSavedViews: clean.projectSavedViews,
     viewSorts: sanitizeViewSortsMap(clean.viewSorts),
+    // Omitted while empty, so graphs that never define one keep their comment unchanged.
+    ...(clean.customProperties.length > 0 ? { customProperties: clean.customProperties } : {}),
     // `hubViewState` is never written here: it lives in its own debounced
     // `<!-- latm-hub-view: ... -->` block (see `model/hubViewState.ts`).
     ...counterFields(clean.nextTaskId, clean.nextProjectId),
@@ -345,6 +353,17 @@ export function mergeGraphStates(
     }
   }
 
+  // Custom property definitions: union by key, the first copy of a key wins.
+  const customProperties = [...first.customProperties]
+  const seenPropertyKeys = new Set(customProperties.map((d) => d.key))
+  for (const state of rest) {
+    for (const def of state.customProperties) {
+      if (seenPropertyKeys.has(def.key)) continue
+      seenPropertyKeys.add(def.key)
+      customProperties.push(def)
+    }
+  }
+
   const labelColors: Record<string, string> = {}
   for (const state of sanitized) {
     for (const [k, v] of Object.entries(state.labelColors)) {
@@ -391,6 +410,7 @@ export function mergeGraphStates(
       savedViews,
       projectSavedViews,
       viewSorts,
+      customProperties,
       // Counters only ever move forward: take the max across every copy.
       ...counterFields(
         maxNextEntityId(...sanitized.map((s) => s.nextTaskId)),
@@ -449,16 +469,17 @@ function mergeRecordForWrite<V>(
  * - a view added locally is appended; a view deleted on disk stays deleted unless
  *   local edited it (an edit beats a remote delete, as for record maps).
  */
-function mergeViewListForWrite<V extends { id: string; name: string }>(
+function mergeViewListForWrite<V>(
   base: ReadonlyArray<V>,
   disk: ReadonlyArray<V>,
-  local: ReadonlyArray<V>
+  local: ReadonlyArray<V>,
+  idOf: (v: V) => string = (v) => (v as { id: string }).id,
+  nameKey: (v: V) => string = (v) => (v as { name: string }).name.trim().toLowerCase()
 ): V[] {
-  const nameKey = (v: V) => v.name.trim().toLowerCase()
-  const baseById = new Map(base.map((v) => [v.id, v]))
-  const localById = new Map(local.map((v) => [v.id, v]))
+  const baseById = new Map(base.map((v) => [idOf(v), v]))
+  const localById = new Map(local.map((v) => [idOf(v), v]))
   const isLocalChange = (v: V): boolean => {
-    const prev = baseById.get(v.id)
+    const prev = baseById.get(idOf(v))
     return !prev || !sameJson(prev, v)
   }
   const localChangedNames = new Set(local.filter(isLocalChange).map(nameKey))
@@ -466,8 +487,8 @@ function mergeViewListForWrite<V extends { id: string; name: string }>(
   const out: V[] = []
   const placed = new Set<string>()
   for (const diskView of disk) {
-    const baseView = baseById.get(diskView.id)
-    const localView = localById.get(diskView.id)
+    const baseView = baseById.get(idOf(diskView))
+    const localView = localById.get(idOf(diskView))
     if (baseView) {
       if (!localView) continue // intentionally deleted locally
       out.push(sameJson(localView, baseView) ? diskView : localView)
@@ -477,12 +498,12 @@ function mergeViewListForWrite<V extends { id: string; name: string }>(
       if (localChangedNames.has(nameKey(diskView))) continue
       out.push(diskView) // added externally
     }
-    placed.add(diskView.id)
+    placed.add(idOf(diskView))
   }
   for (const localView of local) {
-    if (placed.has(localView.id) || !isLocalChange(localView)) continue
+    if (placed.has(idOf(localView)) || !isLocalChange(localView)) continue
     out.push(localView)
-    placed.add(localView.id)
+    placed.add(idOf(localView))
   }
   return out
 }
@@ -544,6 +565,14 @@ export function mergeGraphStateForWrite(
       cleanBase.projectSavedViews,
       cleanDisk.projectSavedViews,
       cleanLocal.projectSavedViews
+    ),
+    // Per key, like saved views per id: local deletions stick, external additions survive.
+    customProperties: mergeViewListForWrite(
+      cleanBase.customProperties,
+      cleanDisk.customProperties,
+      cleanLocal.customProperties,
+      (d) => d.key,
+      (d) => d.key
     ),
     ...counters,
   }

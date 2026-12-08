@@ -6,8 +6,10 @@ import type {
   StatusGroupId,
   StatusIconId,
 } from '../model/types'
+import { customPropertyKeyRenameMaps } from '../model/customProperties'
 import {
   rewriteHubViewStateForStatusChanges,
+  rewriteViewStateForCustomPropertyKeyRenames,
   rewriteProjectSavedViewsForStatusChanges,
   rewriteSavedViewsForStatusChanges,
 } from '../model/views'
@@ -18,17 +20,12 @@ import {
   defaultColorForGroup,
   defaultIconForGroup,
   type DeletedStatusTarget,
-  diffLabelColorOverrides,
   type DraftStatusSnapshot,
   getDefaultStatusNameFromList,
   getFunnelingOriginNamesForDraft,
-  getLabelColor,
   hasDuplicateStatusName,
-  hasLabelColorOverride,
-  listColorableLabels,
   orderStatusesByGroup,
   setDefaultStatus,
-  setLabelColorOverride,
   SETTINGS_STATUS_GROUP_ORDER,
   syncCategoryForGroup,
   validateStatusList,
@@ -37,8 +34,15 @@ import { isGraphChangedError } from '../data/graphChanged'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { closeActiveIconPicker, openIconPicker } from './iconPicker'
+import {
+  customPropertyDraftsToDefs,
+  getCustomPropertyKeyRenames,
+  renderCustomPropertiesSettings,
+  toCustomPropertyDrafts,
+  validateCustomPropertyDrafts,
+  type CustomPropertyDraft,
+} from './customPropertiesSettings'
 import { createStatusIcon, createUiIcon } from './icons'
-import { createLabelColorPalette } from './labelColorPalette'
 import { closeActiveModal, openDeleteStatusModal } from './modals'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 
@@ -88,9 +92,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
     store.settings.projectStatuses.map((s) => ({ ...s }))
   )
 
-  // Label color overrides as of opening; Save applies only the draft's changes against these.
-  const initialLabelColors = store.settings.labelColors
-
   const deletedTaskTargets = new Map<string, DeletedStatusTarget>()
   const deletedProjectTargets = new Map<string, DeletedStatusTarget>()
 
@@ -101,8 +102,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: HubGroupBy
     showCompletedByDefault: boolean
     enableLinkedTodoSync: boolean
-    /** Draft `labelColors` (F1.3); replaced, never mutated, by `setLabelColorOverride`. */
-    labelColors: Record<string, string>
+    customProperties: CustomPropertyDraft[]
   } = {
     taskStatuses: toDraftList(initialTaskStatuses),
     projectStatuses: toDraftList(initialProjectStatuses),
@@ -110,12 +110,12 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: store.settings.defaultHubGroupBy,
     showCompletedByDefault: store.settings.showCompletedByDefault,
     enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
-    labelColors: initialLabelColors,
+    customProperties: toCustomPropertyDrafts(store.settings.customProperties),
   }
-  /** Label (lower-cased) whose color palette is expanded in the Label Colors section. */
-  let expandedLabelLower: string | null = null
+  const initialCustomPropertiesJson = JSON.stringify(store.settings.customProperties)
 
-  let activeTab: EntityType = 'task'
+  /** Workflow tabs edit one entity type's statuses; `properties` is the Custom Properties tab. */
+  let activeTab: EntityType | 'properties' = 'task'
   let pendingAdd: PendingAddState | null = null
   let dragSourceIndex: number | null = null
 
@@ -274,12 +274,19 @@ export function openSettingsDrawer(ctx: UiContext): void {
       refs.errEl.style.display = msg ? 'block' : 'none'
     }
 
-    const allValid = taskVal.valid && projVal.valid
+    const propsValid = validateCustomPropertyDrafts(draft.customProperties).valid
+    const allValid = taskVal.valid && projVal.valid && propsValid
     if (saveBtnRef) {
       saveBtnRef.disabled = !allValid
     }
     if (globalErrRef) {
-      if (!allValid) {
+      if (taskVal.valid && projVal.valid && !propsValid) {
+        globalErrRef.textContent =
+          activeTab === 'properties'
+            ? 'Fix the custom properties marked above before saving.'
+            : 'Fix the invalid custom properties (Custom Properties tab) before saving.'
+        globalErrRef.style.display = 'block'
+      } else if (!allValid) {
         const otherTabInvalid = activeTab === 'task' ? !projVal.valid : !taskVal.valid
         globalErrRef.textContent = otherTabInvalid
           ? `Fix duplicate or empty status names in ${activeTab === 'task' ? 'Project' : 'Task'} Workflow before saving.`
@@ -757,77 +764,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
     return wrap
   }
 
-  /**
-   * Label Colors section (F1.3): every known label (`store.allLabels` plus configured
-   * `labelColors`) with its current color, a "Custom" badge when overridden, and an inline
-   * palette (swatches, custom color, Reset to the derived default). Edits go to
-   * `draft.labelColors` and are saved with the rest of the drawer. Re-renders only itself so
-   * expanding a row doesn't rebuild (and scroll) the whole drawer body.
-   */
-  const renderLabelColorsSection = (section: HTMLDivElement) => {
-    section.textContent = ''
-    const heading = doc.createElement('div')
-    heading.className = 'latm-form-label'
-    heading.textContent = 'Label Colors'
-    const hint = doc.createElement('div')
-    hint.className = 'latm-settings-hint'
-    hint.textContent =
-      'Click a label to pick a color. Reset returns it to its automatic color. Saved to the [[Tasks]] page.'
-    section.append(heading, hint)
-
-    const labels = listColorableLabels(store.allLabels, draft.labelColors)
-    if (labels.length === 0) {
-      const empty = doc.createElement('div')
-      empty.className = 'latm-settings-hint latm-label-colors-empty'
-      empty.textContent = 'No labels yet. Add labels to tasks or projects to color them here.'
-      section.appendChild(empty)
-      return
-    }
-
-    const list = doc.createElement('div')
-    list.className = 'latm-label-colors-list'
-    for (const label of labels) {
-      const lower = label.toLowerCase()
-      const expanded = expandedLabelLower === lower
-      const row = doc.createElement('button')
-      row.type = 'button'
-      row.className = 'latm-label-colors-row forbid-edit'
-      row.setAttribute('data-latm-label-color-row', label)
-      row.setAttribute('aria-expanded', String(expanded))
-      const dot = doc.createElement('span')
-      dot.className = 'latm-label-dot'
-      dot.style.backgroundColor = getLabelColor(label, draft.labelColors)
-      const name = doc.createElement('span')
-      name.className = 'latm-label-colors-name'
-      name.textContent = label
-      row.append(dot, name)
-      if (hasLabelColorOverride(label, draft.labelColors)) {
-        const badge = doc.createElement('span')
-        badge.className = 'latm-label-colors-badge'
-        badge.textContent = 'Custom'
-        row.appendChild(badge)
-      }
-      row.addEventListener('click', () => {
-        expandedLabelLower = expanded ? null : lower
-        renderLabelColorsSection(section)
-      })
-      list.appendChild(row)
-      if (expanded) {
-        list.appendChild(
-          createLabelColorPalette(doc, {
-            label,
-            labelColors: draft.labelColors,
-            onChange: (l, color) => {
-              draft.labelColors = setLabelColorOverride(draft.labelColors, l, color)
-              renderLabelColorsSection(section)
-            },
-          })
-        )
-      }
-    }
-    section.appendChild(list)
-  }
-
   const renderBody = () => {
     body.textContent = ''
     rowInputMap.clear()
@@ -838,6 +774,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     for (const [tabKey, label] of [
       ['task', 'Task Workflow'],
       ['project', 'Project Workflow'],
+      ['properties', 'Custom Properties'],
     ] as const) {
       const btn = doc.createElement('button')
       btn.type = 'button'
@@ -855,7 +792,13 @@ export function openSettingsDrawer(ctx: UiContext): void {
     }
     body.appendChild(tabBar)
 
-    if (activeTab === 'task') {
+    if (activeTab === 'properties') {
+      body.appendChild(
+        renderCustomPropertiesSettings(doc, draft.customProperties, () => updateValidationUi(), {
+          listPagePropertyKeys: ctx.listPagePropertyKeys,
+        })
+      )
+    } else if (activeTab === 'task') {
       body.appendChild(renderGroupBoard('task', draft.taskStatuses, deletedTaskTargets))
     } else {
       body.appendChild(renderGroupBoard('project', draft.projectStatuses, deletedProjectTargets))
@@ -930,12 +873,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
     prefs.appendChild(groupField)
     body.appendChild(prefs)
 
-    const labelColorsSection = doc.createElement('div')
-    labelColorsSection.className = 'latm-label-colors-section'
-    labelColorsSection.setAttribute('data-latm-settings-section', 'label-colors')
-    renderLabelColorsSection(labelColorsSection)
-    body.appendChild(labelColorsSection)
-
     const globalErr = doc.createElement('div')
     globalErr.className = 'latm-form-error'
     globalErr.style.display = 'none'
@@ -968,8 +905,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
       draft.defaultHubGroupBy = DEFAULT_SETTINGS.defaultHubGroupBy
       draft.showCompletedByDefault = DEFAULT_SETTINGS.showCompletedByDefault
       draft.enableLinkedTodoSync = DEFAULT_SETTINGS.enableLinkedTodoSync
-      draft.labelColors = {}
-      expandedLabelLower = null
       renderBody()
     })
 
@@ -983,7 +918,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     saveBtn.addEventListener('click', () => {
       const taskVal = validateStatusList(draft.taskStatuses)
       const projVal = validateStatusList(draft.projectStatuses)
-      if (!taskVal.valid || !projVal.valid) {
+      if (!taskVal.valid || !projVal.valid || !validateCustomPropertyDrafts(draft.customProperties).valid) {
         updateValidationUi()
         return
       }
@@ -1029,15 +964,21 @@ export function openSettingsDrawer(ctx: UiContext): void {
         projectPlan
       )
 
-      // Apply only this drawer's label color edits onto the current map, so overrides set
-      // meanwhile (labels picker, another machine) survive.
-      let nextLabelColors = store.settings.labelColors
-      for (const { label, color } of diffLabelColorOverrides(
-        initialLabelColors,
-        draft.labelColors
-      )) {
-        nextLabelColors = setLabelColorOverride(nextLabelColors, label, color)
-      }
+      // Custom property key renames (a renamed property's derived key changed).
+      const keyRenames = getCustomPropertyKeyRenames(draft.customProperties)
+      const { task: taskKeyRenames, project: projectKeyRenames } = customPropertyKeyRenameMaps(keyRenames)
+      const keyViewRewrite = rewriteViewStateForCustomPropertyKeyRenames(
+        {
+          savedViews: savedViewRewrite.changed ? savedViewRewrite.views : store.settings.savedViews,
+          projectSavedViews: projectViewRewrite.changed
+            ? projectViewRewrite.views
+            : store.settings.projectSavedViews,
+          viewSorts: store.settings.viewSorts,
+          hubViewState: hubViewRewrite.changed ? hubViewRewrite.hubViewState : store.settings.hubViewState,
+        },
+        taskKeyRenames,
+        projectKeyRenames
+      )
 
       const graphPatch: Partial<GraphState> = {
         taskStatuses: cleanedTasks.length > 0 ? cleanedTasks : DEFAULT_SETTINGS.taskStatuses,
@@ -1046,7 +987,12 @@ export function openSettingsDrawer(ctx: UiContext): void {
         ...(savedViewRewrite.changed ? { savedViews: savedViewRewrite.views } : {}),
         ...(projectViewRewrite.changed ? { projectSavedViews: projectViewRewrite.views } : {}),
         ...(hubViewRewrite.changed ? { hubViewState: hubViewRewrite.hubViewState } : {}),
-        ...(nextLabelColors !== store.settings.labelColors ? { labelColors: nextLabelColors } : {}),
+        ...keyViewRewrite,
+      }
+      // Only when edited, so an untouched list never overrides another machine's changes.
+      const nextCustomProperties = customPropertyDraftsToDefs(draft.customProperties)
+      if (JSON.stringify(nextCustomProperties) !== initialCustomPropertiesJson) {
+        graphPatch.customProperties = nextCustomProperties
       }
       const localSettings = {
         hideRawPropertiesOnEntityPages: draft.hideRawPropertiesOnEntityPages,
@@ -1061,6 +1007,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
       store.updateSettings({ ...store.settings, ...localSettings })
       // Before saving: the save re-renders mounted Hubs from their own filter state.
       ctx.rewriteLiveHubStatusFilters?.(taskPlan, projectPlan)
+      if (keyRenames.length > 0) ctx.rewriteLiveHubCustomPropertyKeys?.(taskKeyRenames, projectKeyRenames)
       if (ctx.saveGraphState) {
         ctx.saveGraphState(graphPatch)
       } else {
@@ -1076,8 +1023,13 @@ export function openSettingsDrawer(ctx: UiContext): void {
         new Set(projectPlan.statusMap.keys())
       )
 
-      if (affectedTasksCount === 0 && affectedProjectsCount === 0) {
-        ctx.showToast('Workflow settings saved.', 'success')
+      const hasKeyRenameTargets = [
+        ...store.getAllTasks().map((t) => [t, taskKeyRenames] as const),
+        ...store.getAllProjects().map((p) => [p, projectKeyRenames] as const),
+      ].some(([e, m]) => Object.keys(e.customProperties).some((k) => m.has(k)))
+
+      if (affectedTasksCount === 0 && affectedProjectsCount === 0 && !hasKeyRenameTargets) {
+        ctx.showToast('Settings saved.', 'success')
         close()
         return
       }
@@ -1108,16 +1060,31 @@ export function openSettingsDrawer(ctx: UiContext): void {
           allFailed.push(...res.failedPages)
         }
 
+        let renamedCount = 0
+        const conflictPages: string[] = []
+        if (hasKeyRenameTargets) {
+          const res = await ctx.mutations.renameCustomPropertyKeys(keyRenames)
+          renamedCount = res.updatedCount
+          allFailed.push(...res.failedPages)
+          conflictPages.push(...res.conflictPages)
+        }
+
+        if (conflictPages.length > 0) {
+          ctx.showToast(
+            `Settings saved. ${conflictPages.length} page(s) already had the new property key, so their old line was kept: ${conflictPages.slice(0, 3).join(', ')}${conflictPages.length > 3 ? ', …' : ''}`,
+            'warning'
+          )
+        }
         if (allFailed.length > 0) {
           ctx.showToast(
-            `Workflow settings saved. Updated ${totalUpdated} item(s), ${allFailed.length} failed.`,
+            `Settings saved. Updated ${totalUpdated + renamedCount} item(s), ${allFailed.length} failed.`,
             'warning'
           )
         } else {
-          ctx.showToast(
-            `Workflow settings saved. Updated ${totalUpdated} task/project status(es).`,
-            'success'
-          )
+          const parts: string[] = []
+          if (totalUpdated > 0) parts.push(`Updated ${totalUpdated} task/project status(es).`)
+          if (renamedCount > 0) parts.push(`Renamed custom properties on ${renamedCount} page(s).`)
+          ctx.showToast(`Settings saved. ${parts.join(' ')}`.trim(), 'success')
         }
         close()
       }
@@ -1128,7 +1095,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
           if (isGraphChangedError(err)) close()
           throw err
         }),
-        'Status migration failed'
+        'Settings migration failed'
       )
     })
 

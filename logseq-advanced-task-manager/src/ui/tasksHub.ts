@@ -1,3 +1,11 @@
+import {
+  countActiveCustomPropertyFilters,
+  formatCustomFilterTokenLabel,
+  getActiveCustomPropertyFilters,
+  getCustomPropertyDefsFor,
+  getCustomPropertyFilterChoices,
+  setCustomPropertyFilterTokens,
+} from '../model/customProperties'
 import { createQaBuildBadge, QA_BUILD_INFO } from '../buildInfo'
 import { formatShortDateDisplay, isDateOverdue } from '../model/dates'
 import { DEFAULT_VIEW_SORT, presetViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
@@ -13,10 +21,14 @@ import {
 } from '../model/query'
 import {
   ALL_STATUS_GROUP_TAB,
+  type CustomPropertyDef,
+  type CustomPropertyFilters,
   type DueFilter,
+  type EntityType,
   type FilterState,
   type HubGroupBy,
   type HubPane,
+  type Priority,
   type HubViewState,
   type LegacyTodoItem,
   type ProjectFilterState,
@@ -66,10 +78,14 @@ import {
   resolveStatusDefinition,
   SETTINGS_STATUS_GROUP_ORDER,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import {
+  openEntityDateDialog,
+  openEntityLabelsDialog,
+  openEntityPriorityDialog,
+  openEntityStatusDialog,
+} from './entityPropertyDialogs'
 import { asHostElement } from './dom'
 import {
   clearGroupedListResources,
@@ -86,8 +102,6 @@ import {
   type ProjectSelectionController,
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
-import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
-import { labelColorSaver } from './labelColorPalette'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   type AnchorRect,
@@ -105,9 +119,10 @@ import {
   handleTaskListReorder,
   persistGraphStatePatch,
   PROJECT_SORT_OPTIONS,
+  TASK_SORT_OPTIONS,
+  withCustomPropertySortOptions,
   renderSortOptionsSection,
 } from './sortUi'
-import { openStatusPopover } from './statusPopover'
 
 export interface TasksHubState {
   activePane: HubPane
@@ -140,6 +155,212 @@ export interface TasksHubState {
   ephemeralViewState?: boolean
   /** Renders the compact variant (used inside Logseq's right sidebar). */
   compact?: boolean
+  /** Unsaved temporary view opened from a Status/Priority pill (F1.6); never persisted. */
+  tempView?: HubTempView | null
+}
+
+/** Which property value a temporary Hub view filters on (F1.6). */
+export type HubTempViewRequest =
+  | {
+      pane: 'tasks' | 'projects'
+      /** `project` filters tasks only (`value` is the project's ticket ID, e.g. `P-3`). */
+      property: 'status' | 'priority' | 'label' | 'project'
+      value: string
+      /** Tab label value (defaults to `value`), e.g. the project's `P-3 Title`. */
+      display?: string
+    }
+  | {
+      pane: 'tasks' | 'projects'
+      /** A custom property (F1.2): `customFilters[key] = [value]` (a value token). */
+      property: 'custom'
+      key: string
+      /** The definition's label, shown in the tab (`<label>: <value>`). */
+      propertyLabel: string
+      value: string
+      display?: string
+    }
+
+const TEMP_VIEW_PROPERTY_NAMES: Record<Exclude<HubTempViewRequest['property'], 'custom'>, string> = {
+  status: 'Status',
+  priority: 'Priority',
+  label: 'Label',
+  project: 'Project',
+}
+
+/**
+ * An unsaved Hub view opened from the filter button of a Task/Project page property dialog: the
+ * "All" status-group tab filtered to that one value, shown as an extra closable tab. While it is
+ * open the Hub's view state is not written to `latm-hub-view`; closing it (its ×, or leaving the
+ * Hub) restores `restore`, while picking a status-group tab or a saved view, or saving it as a
+ * view, simply drops it.
+ */
+export interface HubTempView {
+  pane: 'tasks' | 'projects'
+  label: string
+  restore: Pick<
+    TasksHubState,
+    | 'activePane'
+    | 'preset'
+    | 'activeViewId'
+    | 'filter'
+    | 'projectPreset'
+    | 'activeProjectViewId'
+    | 'projectFilter'
+    | 'searchExpanded'
+  >
+}
+
+/** Opens (or replaces) the temporary view `req` on `state`. Does not render. */
+export function applyHubTempView(state: TasksHubState, req: HubTempViewRequest): void {
+  // Replacing an open temp view of the OTHER pane first puts that pane's fields back, so only
+  // one pane ever holds temp filters (the one `tempView.pane` names).
+  if (state.tempView && state.tempView.pane !== req.pane) restoreTempPaneFields(state, state.tempView)
+  // Replacing an open temp view keeps restoring to the state from before the first one.
+  const restore = state.tempView?.restore ?? {
+    activePane: state.activePane,
+    preset: state.preset,
+    activeViewId: state.activeViewId ?? null,
+    filter: cloneFilterState(state.filter),
+    projectPreset: state.projectPreset,
+    activeProjectViewId: state.activeProjectViewId ?? null,
+    projectFilter: cloneProjectFilterState(state.projectFilter),
+    searchExpanded: state.searchExpanded,
+  }
+  const propertyName =
+    req.property === 'custom' ? req.propertyLabel : TEMP_VIEW_PROPERTY_NAMES[req.property]
+  const label = `${propertyName}: ${req.display ?? req.value}`
+  state.activePane = req.pane
+  state.searchExpanded = false
+  if (req.pane === 'tasks') {
+    state.activeViewId = null
+    state.preset = ALL_STATUS_GROUP_TAB
+    state.filter = cloneFilterState(state.filter)
+    clearTaskFilters(state.filter)
+    if (req.property === 'status') state.filter.statuses = [req.value]
+    else if (req.property === 'priority') state.filter.priorities = [req.value as Priority]
+    else if (req.property === 'label') state.filter.labels = [req.value]
+    else if (req.property === 'project') state.filter.projects = [req.value]
+    else if (req.property === 'custom') state.filter.customFilters = { [req.key]: [req.value] }
+    state.selectedTasks?.clear()
+    if (state.selectionAnchor) state.selectionAnchor.current = null
+  } else {
+    state.activeProjectViewId = null
+    state.projectPreset = ALL_STATUS_GROUP_TAB
+    state.projectFilter = cloneProjectFilterState(state.projectFilter)
+    clearProjectFilters(state.projectFilter)
+    if (req.property === 'status') state.projectFilter.statuses = [req.value]
+    else if (req.property === 'priority') state.projectFilter.priorities = [req.value as Priority]
+    else if (req.property === 'label') state.projectFilter.labels = [req.value]
+    else if (req.property === 'custom') state.projectFilter.customFilters = { [req.key]: [req.value] }
+    state.selectedProjects?.clear()
+    if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
+  }
+  state.tempView = { pane: req.pane, label, restore }
+}
+
+/** Closes the temporary view and restores the Hub state from before it. Does not render. */
+export function dismissHubTempView(state: TasksHubState): boolean {
+  const temp = state.tempView
+  if (!temp) return false
+  state.tempView = null
+  Object.assign(state, temp.restore)
+  state.selectedTasks?.clear()
+  if (state.selectionAnchor) state.selectionAnchor.current = null
+  state.selectedProjects?.clear()
+  if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
+  return true
+}
+
+/** Puts back the pre-temp-view status-group tab, saved view and filters of `temp.pane` only. */
+function restoreTempPaneFields(state: TasksHubState, temp: HubTempView): void {
+  const { restore } = temp
+  if (temp.pane === 'tasks') {
+    state.preset = restore.preset
+    state.activeViewId = restore.activeViewId
+    state.filter = restore.filter
+    state.selectedTasks?.clear()
+    if (state.selectionAnchor) state.selectionAnchor.current = null
+  } else {
+    state.projectPreset = restore.projectPreset
+    state.activeProjectViewId = restore.activeProjectViewId
+    state.projectFilter = restore.projectFilter
+    state.selectedProjects?.clear()
+    if (state.projectSelectionAnchor) state.projectSelectionAnchor.current = null
+  }
+}
+
+/**
+ * Called by a `pane` action that changes its view (a status-group tab, or selecting, saving or
+ * duplicating a saved view) before it persists. A temp view of `pane` itself is left: it is
+ * dropped (that action replaces it) and `true` is returned. A temp view of the OTHER pane is
+ * closed by restoring that pane's own fields first (the current pane, search and this action
+ * are kept), so its temp filters are never persisted as that pane's normal view; returns
+ * `false`. Returns `false` when no temp view is open.
+ */
+export function releaseHubTempViewForPane(state: TasksHubState, pane: 'tasks' | 'projects'): boolean {
+  const temp = state.tempView
+  if (!temp) return false
+  state.tempView = null
+  if (temp.pane === pane) return true
+  restoreTempPaneFields(state, temp)
+  return false
+}
+
+/**
+ * Closes `pane`'s temporary view (like its ×, restoring the pre-temp state) once the user has
+ * removed every filter from it: no field filter (status, group, priority, label, project,
+ * due/target, custom property) and no search text. The sort chip is not a filter. Called after
+ * a filter chip's ×, the chip row's **Clear**, and every Filter popover change (unchecking an
+ * option, **Clear all**); while another filter remains, the temp view stays. Returns whether it was dismissed. Does not render.
+ */
+export function dismissHubTempViewIfUnfiltered(
+  state: TasksHubState,
+  pane: 'tasks' | 'projects',
+  defs: readonly CustomPropertyDef[]
+): boolean {
+  if (state.tempView?.pane !== pane) return false
+  const remaining =
+    pane === 'tasks'
+      ? countActiveFilters(state.filter, defs) + (state.filter.search.trim() ? 1 : 0)
+      : countActiveProjectFilters(state.projectFilter, defs) +
+        (state.projectFilter.search.trim() ? 1 : 0)
+  if (remaining > 0) return false
+  return dismissHubTempView(state)
+}
+
+/** The closable, never-persisted tab of an open temporary view. */
+function createTempViewTab(
+  doc: Document,
+  temp: HubTempView,
+  count: number,
+  onDismiss: () => void
+): HTMLElement {
+  const tab = doc.createElement('span')
+  tab.className = 'latm-preset-tab latm-preset-tab-active latm-temp-view-tab forbid-edit'
+  tab.setAttribute('data-latm-temp-view', temp.label)
+  tab.title = 'Temporary view (not saved). Save it with "+ Save View".'
+  const lbl = doc.createElement('span')
+  lbl.textContent = temp.label
+  const cnt = doc.createElement('span')
+  cnt.className = 'latm-preset-count latm-tabular-nums'
+  cnt.textContent = String(count)
+  const close = doc.createElement('button')
+  close.type = 'button'
+  close.className = 'latm-temp-view-close forbid-edit'
+  close.title = 'Close temporary view'
+  close.setAttribute('aria-label', 'Close temporary view')
+  close.appendChild(createUiIcon(doc, 'close', 11))
+  close.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  close.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    onDismiss()
+  })
+  tab.append(lbl, cnt, close)
+  return tab
 }
 
 /**
@@ -218,8 +439,89 @@ function toggleInArray<T>(arr: T[], value: T): T[] {
   return arr.includes(value) ? arr.filter((x) => x !== value) : [...arr, value]
 }
 
-function countActiveFilters(filter: FilterState): number {
+/** A task or project filter state; custom property filters live on its `customFilters`. */
+type CustomFilterHolder = { customFilters?: CustomPropertyFilters }
+
+/**
+ * Appends one filter section per custom property that applies to `entityType` (F1.2), each a
+ * row of toggle pills (`getCustomPropertyFilterChoices`), tagged `data-latm-cprop-filter`.
+ */
+function appendCustomPropertyFilterSections(
+  doc: Document,
+  body: HTMLElement,
+  opts: {
+    defs: readonly CustomPropertyDef[]
+    entityType: EntityType
+    entities: Iterable<{ customProperties: Record<string, string> }>
+    filter: CustomFilterHolder
+    onToggled: () => void
+  }
+): void {
+  const entities = Array.from(opts.entities)
+  for (const def of getCustomPropertyDefsFor(opts.defs, opts.entityType)) {
+    const sec = doc.createElement('div')
+    sec.className = 'latm-hub-pop-section'
+    sec.setAttribute('data-latm-cprop-filter', def.key)
+    const title = doc.createElement('div')
+    title.className = 'latm-hub-pop-label'
+    title.textContent = def.label
+    sec.appendChild(title)
+    const wrap = doc.createElement('div')
+    wrap.className = 'latm-hub-pop-pills'
+    const tokens = opts.filter.customFilters?.[def.key] ?? []
+    for (const choice of getCustomPropertyFilterChoices(def, entities)) {
+      const active = tokens.some((t) => t.toLowerCase() === choice.token.toLowerCase())
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = `latm-pop-pill forbid-edit ${active ? 'latm-pop-pill-active' : ''}`
+      btn.setAttribute('data-latm-cprop-filter-token', choice.token)
+      if (choice.color) {
+        const dot = doc.createElement('span')
+        dot.className = 'latm-dot'
+        dot.style.backgroundColor = choice.color
+        btn.appendChild(dot)
+      }
+      const txt = doc.createElement('span')
+      txt.textContent = choice.label
+      btn.appendChild(txt)
+      btn.addEventListener('click', () => {
+        const next = active
+          ? tokens.filter((t) => t.toLowerCase() !== choice.token.toLowerCase())
+          : [...tokens, choice.token]
+        opts.filter.customFilters = setCustomPropertyFilterTokens(opts.filter.customFilters, def.key, next)
+        opts.onToggled()
+      })
+      wrap.appendChild(btn)
+    }
+    sec.appendChild(wrap)
+    body.appendChild(sec)
+  }
+}
+
+/** One removable chip per active custom property filter token (F1.2). */
+function forEachCustomFilterChip(
+  filter: CustomFilterHolder,
+  defs: readonly CustomPropertyDef[],
+  entityType: EntityType,
+  addChip: (label: string, onRemove: () => void) => void
+): void {
+  for (const { def, tokens } of getActiveCustomPropertyFilters(filter.customFilters, defs, entityType)) {
+    for (const token of tokens) {
+      addChip(`${def.label}: ${formatCustomFilterTokenLabel(def, token)}`, () => {
+        const current = filter.customFilters?.[def.key] ?? []
+        filter.customFilters = setCustomPropertyFilterTokens(
+          filter.customFilters,
+          def.key,
+          current.filter((t) => t !== token)
+        )
+      })
+    }
+  }
+}
+
+function countActiveFilters(filter: FilterState, defs: readonly CustomPropertyDef[]): number {
   return (
+    countActiveCustomPropertyFilters(filter.customFilters, defs, 'task') +
     filter.statuses.length +
     filter.statusGroups.length +
     filter.priorities.length +
@@ -229,14 +531,21 @@ function countActiveFilters(filter: FilterState): number {
   )
 }
 
+/** Clears every task filter, search included. */
 function clearTaskFilters(filter: FilterState): void {
   filter.search = ''
+  clearTaskFieldFilters(filter)
+}
+
+/** Clears the task filter fields ("Clear all" in the filter popover / chip row); keeps search. */
+function clearTaskFieldFilters(filter: FilterState): void {
   filter.statuses = []
   filter.statusGroups = []
   filter.priorities = []
   filter.labels = []
   filter.projects = []
   filter.dueStates = []
+  delete filter.customFilters
 }
 
 function persistSavedViews(ctx: UiContext, nextViews: SavedView[]): void {
@@ -247,8 +556,9 @@ function persistProjectSavedViews(ctx: UiContext, nextViews: ProjectSavedView[])
   persistGraphStatePatch(ctx, { projectSavedViews: nextViews })
 }
 
-function countActiveProjectFilters(filter: ProjectFilterState): number {
+function countActiveProjectFilters(filter: ProjectFilterState, defs: readonly CustomPropertyDef[]): number {
   return (
+    countActiveCustomPropertyFilters(filter.customFilters, defs, 'project') +
     filter.statuses.length +
     filter.statusGroups.length +
     filter.priorities.length +
@@ -257,13 +567,20 @@ function countActiveProjectFilters(filter: ProjectFilterState): number {
   )
 }
 
+/** Clears every project filter, search included. */
 function clearProjectFilters(filter: ProjectFilterState): void {
   filter.search = ''
+  clearProjectFieldFilters(filter)
+}
+
+/** Clears the project filter fields ("Clear all" in the filter popover / chip row); keeps search. */
+function clearProjectFieldFilters(filter: ProjectFilterState): void {
   filter.statuses = []
   filter.statusGroups = []
   filter.priorities = []
   filter.labels = []
   filter.targetDueStates = []
+  delete filter.customFilters
 }
 
 function buildHubViewStateSnapshot(
@@ -307,7 +624,8 @@ function buildHubViewStateSnapshot(
 }
 
 export function persistHubViewState(ctx: UiContext, state: TasksHubState): void {
-  if (state.ephemeralViewState) return
+  // A temporary view (F1.6) is never written; the Hub state from before it stays on disk.
+  if (state.ephemeralViewState || state.tempView) return
   persistGraphStatePatch(
     ctx,
     { hubViewState: buildHubViewStateSnapshot(state, ctx.store.settings) },
@@ -338,7 +656,7 @@ function describeCurrentProjectViewSummary(
   const viewMode = normalizeProjectViewMode(state.projectViewMode)
   const layoutLabel = viewMode === 'grid' ? 'Card Grid' : viewMode === 'table' ? 'Table' : 'List'
   const parts = [`Tab: ${scopeLabel}`, `Layout: ${layoutLabel}`]
-  const activeCount = countActiveProjectFilters(filter)
+  const activeCount = countActiveProjectFilters(filter, settings.customProperties)
   if (activeCount > 0) {
     parts.push(`${activeCount} filter${activeCount === 1 ? '' : 's'}`)
   }
@@ -346,7 +664,7 @@ function describeCurrentProjectViewSummary(
     parts.push(`Group: ${PROJECT_GROUP_LABELS[filter.groupBy] ?? filter.groupBy}`)
   }
   if (filter.sortBy !== 'default') {
-    parts.push(`Sort: ${formatSortChipLabel(filter.sortBy, filter.sortDir)}`)
+    parts.push(`Sort: ${formatSortChipLabel(filter.sortBy, filter.sortDir, settings.customProperties)}`)
   }
   if (filter.search.trim()) {
     parts.push(`Search: "${filter.search.trim()}"`)
@@ -406,12 +724,12 @@ function describeCurrentViewSummary(state: TasksHubState, settings: UiContext['s
     `Layout: ${layoutLabel}`,
     `Group: ${groupLabels[state.filter.groupBy] ?? state.filter.groupBy}`,
   ]
-  const activeCount = countActiveFilters(state.filter)
+  const activeCount = countActiveFilters(state.filter, settings.customProperties)
   if (activeCount > 0) {
     parts.push(`${activeCount} filter${activeCount === 1 ? '' : 's'}`)
   }
   if (state.filter.sortBy !== 'custom') {
-    parts.push(`Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir)}`)
+    parts.push(`Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir, settings.customProperties)}`)
   }
   if (state.filter.search.trim()) {
     parts.push(`Search: "${state.filter.search.trim()}"`)
@@ -953,6 +1271,7 @@ function renderTasksPane(
     })
   }
   const tabCounts = computeStatusGroupTabCounts('task', allTasks, settings)
+  const tasksTemp = state.tempView?.pane === 'tasks' ? state.tempView : null
 
   const subbar = doc.createElement('div')
   subbar.className = 'latm-hub-subbar latm-hub-subbar-tasks'
@@ -974,7 +1293,7 @@ function renderTasksPane(
     },
   ]
   for (const p of presets) {
-    const isPresetActive = !activeView && state.preset === p.key
+    const isPresetActive = !activeView && !tasksTemp && state.preset === p.key
     const btn = doc.createElement('button')
     btn.type = 'button'
     btn.setAttribute('data-latm-preset', p.key)
@@ -993,7 +1312,9 @@ function renderTasksPane(
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      if (activeView) {
+      // Leaving a temporary view (F1.6) drops it like leaving a saved view.
+      const leavingTemp = releaseHubTempViewForPane(state, 'tasks')
+      if (activeView || leavingTemp) {
         state.activeViewId = null
         state.searchExpanded = false
         clearTaskFilters(state.filter)
@@ -1048,6 +1369,7 @@ function renderTasksPane(
     hasDuplicateName: (candidate, excludeId) =>
       hasDuplicateSavedViewName(ctx.store.settings.savedViews ?? [], candidate, excludeId),
     onSelectView: (view) => {
+      releaseHubTempViewForPane(state, 'tasks')
       const applied = applySavedViewToState(view, settings)
       state.activeViewId = view.id
       state.preset = applied.preset
@@ -1064,6 +1386,7 @@ function renderTasksPane(
     },
     onCreateView: (trimmedName) => {
       const latest = ctx.store.settings.savedViews ?? []
+      releaseHubTempViewForPane(state, 'tasks')
       const created = createSavedViewFromState(trimmedName, toTaskViewSnapshot(state), latest)
       const nextViews = upsertSavedView(latest, created)
       persistSavedViews(ctx, nextViews)
@@ -1081,6 +1404,7 @@ function renderTasksPane(
     },
     onDuplicateView: (view) => {
       const latest = ctx.store.settings.savedViews ?? []
+      releaseHubTempViewForPane(state, 'tasks')
       const { views: nextViews, duplicated } = duplicateSavedView(latest, view.id)
       if (!duplicated) return null
       persistSavedViews(ctx, nextViews)
@@ -1141,6 +1465,24 @@ function renderTasksPane(
   viewToggle.append(taskListBtn, taskTableBtn)
   controls.append(viewToggle)
 
+  if (tasksTemp) {
+    const tempCount = countTasksForStatusGroupTab(
+      allTasks,
+      ALL_STATUS_GROUP_TAB,
+      state.filter,
+      settings,
+      store.projectsByLower,
+      undefined,
+      store.dateFormat
+    )
+    presetBar.appendChild(
+      createTempViewTab(doc, tasksTemp, tempCount, () => {
+        dismissHubTempView(state)
+        closeActiveHubPopover()
+        renderTasksHub(hubContainer, ctx, state, opts)
+      })
+    )
+  }
   subbar.append(presetBar, divider, viewsBar.el, controls)
   shell.appendChild(subbar)
 
@@ -1242,7 +1584,7 @@ function renderTasksPane(
   shell.appendChild(listBody)
 
   const updateFilterButtonLabel = () => {
-    const n = countActiveFilters(state.filter)
+    const n = countActiveFilters(state.filter, store.settings.customProperties)
     filterBadge.textContent = n > 0 ? String(n) : ''
     filterBadge.style.display = n > 0 ? 'inline-flex' : 'none'
     filterBtn.title = n > 0 ? `Filter tasks (${n} active)` : 'Filter tasks'
@@ -1254,7 +1596,7 @@ function renderTasksPane(
     displaySortDot.style.display = hasSort ? 'inline-block' : 'none'
     displayBtn.classList.toggle('latm-hub-icon-action-active', hasSort)
     const label = hasSort
-      ? `Display options (Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir)})`
+      ? `Display options (Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir, store.settings.customProperties)})`
       : 'Display options'
     displayBtn.title = label
     displayBtn.setAttribute('aria-label', label)
@@ -1353,6 +1695,14 @@ function renderTasksPane(
     }
   }
 
+  /** Removing the temp view's last filter closes it like its × (re-renders the Hub). */
+  const dismissTasksTempViewIfUnfiltered = (): boolean => {
+    if (!dismissHubTempViewIfUnfiltered(state, 'tasks', store.settings.customProperties)) return false
+    closeActiveHubPopover()
+    renderTasksHub(hubContainer, ctx, state, opts)
+    return true
+  }
+
   const renderTaskListBody = () => {
     const activeTaskViewMode = normalizeTaskViewMode(state.taskViewMode)
     state.taskViewMode = activeTaskViewMode
@@ -1381,6 +1731,7 @@ function renderTasksPane(
         e.preventDefault()
         e.stopPropagation()
         onRemove()
+        if (dismissTasksTempViewIfUnfiltered()) return
         persistHubViewState(ctx, state)
         if (listBody.isConnected) renderTaskListBody()
       })
@@ -1428,8 +1779,9 @@ function renderTasksPane(
         state.filter.dueStates = state.filter.dueStates.filter((x) => x !== du)
       })
     )
+    forEachCustomFilterChip(state.filter, store.settings.customProperties, 'task', addChip)
     if (state.filter.sortBy !== 'custom') {
-      addChip(`Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir)}`, () => {
+      addChip(`Sort: ${formatSortChipLabel(state.filter.sortBy, state.filter.sortDir, store.settings.customProperties)}`, () => {
         state.filter.sortBy = 'custom'
         state.filter.sortDir = 'asc'
         if (!activeView) {
@@ -1453,12 +1805,7 @@ function renderTasksPane(
       clearBtn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        state.filter.statuses = []
-        state.filter.statusGroups = []
-        state.filter.priorities = []
-        state.filter.labels = []
-        state.filter.projects = []
-        state.filter.dueStates = []
+        clearTaskFieldFilters(state.filter)
         if (state.filter.sortBy !== 'custom') {
           state.filter.sortBy = 'custom'
           state.filter.sortDir = 'asc'
@@ -1469,6 +1816,7 @@ function renderTasksPane(
             })
           }
         }
+        if (dismissTasksTempViewIfUnfiltered()) return
         persistHubViewState(ctx, state)
         if (listBody.isConnected) renderTaskListBody()
       })
@@ -1481,7 +1829,7 @@ function renderTasksPane(
     viewsBar.getActiveTabEl()?.classList.toggle('latm-view-tab-dirty', isDirty)
 
     const hasUnsavedFiltersOrSearch =
-      countActiveFilters(state.filter) > 0 ||
+      countActiveFilters(state.filter, store.settings.customProperties) > 0 ||
       state.filter.search.trim().length > 0 ||
       state.filter.sortBy !== 'custom'
 
@@ -1615,6 +1963,8 @@ function renderTasksPane(
     e.preventDefault()
     e.stopPropagation()
     openTasksFilterPopover(doc, filterBtn, ctx, state, () => {
+      // Unchecking the temp view's last filter (or Clear all) closes it and this popover.
+      if (dismissTasksTempViewIfUnfiltered()) return
       persistHubViewState(ctx, state)
       if (listBody.isConnected) renderTaskListBody()
     })
@@ -1678,12 +2028,7 @@ function openTasksFilterPopover(
     clearAll.className = 'latm-link-btn forbid-edit'
     clearAll.textContent = 'Clear all'
     clearAll.addEventListener('click', () => {
-      state.filter.statuses = []
-      state.filter.statusGroups = []
-      state.filter.priorities = []
-      state.filter.labels = []
-      state.filter.projects = []
-      state.filter.dueStates = []
+      clearTaskFieldFilters(state.filter)
       onChanged()
       close()
     })
@@ -1893,6 +2238,18 @@ function openTasksFilterPopover(
       body.appendChild(lblSec)
     }
 
+    // 6. Custom property sections (F1.2)
+    appendCustomPropertyFilterSections(doc, body, {
+      defs: settings.customProperties,
+      entityType: 'task',
+      entities: store.getAllTasks(),
+      filter: state.filter,
+      onToggled: () => {
+        onChanged()
+        renderPopoverBody(pop, close)
+      },
+    })
+
     pop.appendChild(body)
     restoreScroll()
   }
@@ -2001,6 +2358,7 @@ function openTasksDisplayPopover(
       renderSortOptionsSection(doc, {
         sortBy: state.filter.sortBy,
         sortDir: state.filter.sortDir,
+        options: withCustomPropertySortOptions(TASK_SORT_OPTIONS, ctx.store.settings.customProperties, 'task'),
         onSelectSortBy: (nextSortBy) => {
           const nextDir = nextSortBy === 'custom' ? 'asc' : state.filter.sortDir
           commitSortChange(nextSortBy, nextDir)
@@ -2091,6 +2449,7 @@ function renderProjectsPane(
 
   const projectFilter = state.projectFilter
   const projCounts = computeStatusGroupTabCounts('project', allProjects, settings)
+  const projectsTemp = state.tempView?.pane === 'projects' ? state.tempView : null
 
   const subbar = doc.createElement('div')
   subbar.className = 'latm-hub-subbar latm-hub-subbar-tasks'
@@ -2111,7 +2470,7 @@ function renderProjectsPane(
     },
   ]
   for (const tab of projectTabs) {
-    const isPresetActive = !activeProjectView && state.projectPreset === tab.key
+    const isPresetActive = !activeProjectView && !projectsTemp && state.projectPreset === tab.key
     const btn = doc.createElement('button')
     btn.type = 'button'
     btn.setAttribute('data-latm-project-preset', tab.key)
@@ -2129,7 +2488,8 @@ function renderProjectsPane(
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      if (activeProjectView) {
+      const leavingTemp = releaseHubTempViewForPane(state, 'projects')
+      if (activeProjectView || leavingTemp) {
         state.activeProjectViewId = null
         state.searchExpanded = false
         clearProjectFilters(projectFilter)
@@ -2185,6 +2545,7 @@ function renderProjectsPane(
         excludeId
       ),
     onSelectView: (view) => {
+      releaseHubTempViewForPane(state, 'projects')
       const applied = applyProjectSavedViewToState(view)
       state.activeProjectViewId = view.id
       state.projectPreset = applied.preset
@@ -2198,6 +2559,7 @@ function renderProjectsPane(
     },
     onCreateView: (trimmedName) => {
       const latest = ctx.store.settings.projectSavedViews ?? []
+      releaseHubTempViewForPane(state, 'projects')
       const created = createProjectSavedViewFromState(
         trimmedName,
         {
@@ -2223,6 +2585,7 @@ function renderProjectsPane(
     },
     onDuplicateView: (view) => {
       const latest = ctx.store.settings.projectSavedViews ?? []
+      releaseHubTempViewForPane(state, 'projects')
       const { views: nextViews, duplicated } = duplicateProjectSavedView(latest, view.id)
       if (!duplicated) return null
       persistProjectSavedViews(ctx, nextViews)
@@ -2288,6 +2651,24 @@ function renderProjectsPane(
   viewToggle.append(listBtn, tableBtn, gridBtn)
 
   controls.append(viewToggle)
+  if (projectsTemp) {
+    const tempCount = countProjectsForStatusGroupTab(
+      allProjects,
+      ALL_STATUS_GROUP_TAB,
+      projectFilter,
+      settings,
+      undefined,
+      store.dateFormat
+    )
+    presetBar.appendChild(
+      createTempViewTab(doc, projectsTemp, tempCount, () => {
+        dismissHubTempView(state)
+        clearProjectSelectionState()
+        closeActiveHubPopover()
+        renderTasksHub(hubContainer, ctx, state, opts)
+      })
+    )
+  }
   subbar.append(presetBar, divider, viewsBar.el, controls)
   shell.appendChild(subbar)
 
@@ -2351,7 +2732,7 @@ function renderProjectsPane(
   })
 
   const updateProjectFilterButtonLabel = () => {
-    const n = countActiveProjectFilters(projectFilter)
+    const n = countActiveProjectFilters(projectFilter, store.settings.customProperties)
     filterBadge.textContent = n > 0 ? String(n) : ''
     filterBadge.style.display = n > 0 ? 'inline-flex' : 'none'
     filterBtn.title = n > 0 ? `Filter projects (${n} active)` : 'Filter projects'
@@ -2363,10 +2744,21 @@ function renderProjectsPane(
     displaySortDot.style.display = hasSort ? 'inline-block' : 'none'
     displayBtn.classList.toggle('latm-hub-icon-action-active', hasSort)
     const label = hasSort
-      ? `Display options (Sort: ${formatSortChipLabel(projectFilter.sortBy, projectFilter.sortDir)})`
+      ? `Display options (Sort: ${formatSortChipLabel(projectFilter.sortBy, projectFilter.sortDir, store.settings.customProperties)})`
       : 'Display options'
     displayBtn.title = label
     displayBtn.setAttribute('aria-label', label)
+  }
+
+  /** Removing the temp view's last filter closes it like its × (re-renders the Hub). */
+  const dismissProjectsTempViewIfUnfiltered = (): boolean => {
+    if (!dismissHubTempViewIfUnfiltered(state, 'projects', store.settings.customProperties)) {
+      return false
+    }
+    clearProjectSelectionState()
+    closeActiveHubPopover()
+    renderTasksHub(hubContainer, ctx, state, opts)
+    return true
   }
 
   const renderProjectsBody = () => {
@@ -2392,6 +2784,7 @@ function renderProjectsPane(
         e.preventDefault()
         e.stopPropagation()
         onRemove()
+        if (dismissProjectsTempViewIfUnfiltered()) return
         persistHubViewState(ctx, state)
         if (body.isConnected) renderProjectsBody()
       })
@@ -2425,8 +2818,9 @@ function renderProjectsPane(
         projectFilter.targetDueStates = projectFilter.targetDueStates.filter((x) => x !== du)
       })
     )
+    forEachCustomFilterChip(projectFilter, store.settings.customProperties, 'project', addChip)
     if (projectFilter.sortBy !== 'default') {
-      addChip(`Sort: ${formatSortChipLabel(projectFilter.sortBy, projectFilter.sortDir)}`, () => {
+      addChip(`Sort: ${formatSortChipLabel(projectFilter.sortBy, projectFilter.sortDir, store.settings.customProperties)}`, () => {
         projectFilter.sortBy = 'default'
         projectFilter.sortDir = 'asc'
       })
@@ -2444,13 +2838,10 @@ function renderProjectsPane(
       clearBtn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        projectFilter.statuses = []
-        projectFilter.statusGroups = []
-        projectFilter.priorities = []
-        projectFilter.labels = []
-        projectFilter.targetDueStates = []
+        clearProjectFieldFilters(projectFilter)
         projectFilter.sortBy = 'default'
         projectFilter.sortDir = 'asc'
+        if (dismissProjectsTempViewIfUnfiltered()) return
         persistHubViewState(ctx, state)
         if (body.isConnected) renderProjectsBody()
       })
@@ -2461,7 +2852,7 @@ function renderProjectsPane(
     viewsBar.getActiveTabEl()?.classList.toggle('latm-view-tab-dirty', isDirty)
 
     const hasUnsavedFiltersOrSearch =
-      countActiveProjectFilters(projectFilter) > 0 ||
+      countActiveProjectFilters(projectFilter, store.settings.customProperties) > 0 ||
       projectFilter.search.trim().length > 0 ||
       projectFilter.sortBy !== 'default'
 
@@ -2587,7 +2978,7 @@ function renderProjectsPane(
       empty.textContent =
         store.isInitialLoading && allProjects.length === 0
           ? 'Loading projects…'
-          : projectFilter.search.trim() || countActiveProjectFilters(projectFilter) > 0
+          : projectFilter.search.trim() || countActiveProjectFilters(projectFilter, store.settings.customProperties) > 0
             ? 'No projects match the current filter.'
             : 'No projects in this status group yet.'
       body.appendChild(empty)
@@ -2731,6 +3122,8 @@ function renderProjectsPane(
     e.preventDefault()
     e.stopPropagation()
     openProjectsFilterPopover(doc, filterBtn, ctx, projectFilter, () => {
+      // Unchecking the temp view's last filter (or Clear all) closes it and this popover.
+      if (dismissProjectsTempViewIfUnfiltered()) return
       persistHubViewState(ctx, state)
       if (body.isConnected) renderProjectsBody()
     })
@@ -2814,7 +3207,7 @@ function renderProjectsPane(
         renderSortOptionsSection<ProjectSortBy>(doc, {
           sortBy: projectFilter.sortBy,
           sortDir: projectFilter.sortDir,
-          options: PROJECT_SORT_OPTIONS,
+          options: withCustomPropertySortOptions(PROJECT_SORT_OPTIONS, store.settings.customProperties, 'project'),
           defaultValue: 'default',
           onSelectSortBy: (nextSortBy) => {
             projectFilter.sortBy = nextSortBy
@@ -2881,11 +3274,7 @@ function openProjectsFilterPopover(
     clearAll.className = 'latm-link-btn forbid-edit'
     clearAll.textContent = 'Clear all'
     clearAll.addEventListener('click', () => {
-      filter.statuses = []
-      filter.statusGroups = []
-      filter.priorities = []
-      filter.labels = []
-      filter.targetDueStates = []
+      clearProjectFieldFilters(filter)
       onChanged()
       close()
     })
@@ -3047,6 +3436,18 @@ function openProjectsFilterPopover(
       body.appendChild(lblSec)
     }
 
+    // 6. Custom property sections (F1.2)
+    appendCustomPropertyFilterSections(doc, body, {
+      defs: settings.customProperties,
+      entityType: 'project',
+      entities: store.getAllProjects(),
+      filter,
+      onToggled: () => {
+        onChanged()
+        renderPopoverBody(pop, close)
+      },
+    })
+
     pop.appendChild(body)
     restoreScroll()
   }
@@ -3077,7 +3478,7 @@ function renderProjectsTable(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
   const prevCleanups = projectTableCleanups.get(container)
   if (prevCleanups) {
@@ -3140,14 +3541,7 @@ function renderProjectsTable(
     statusIconBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusIconBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusIconBtn)
     })
 
     const ticket = createTicketColumn(doc, proj.ticketId)
@@ -3188,14 +3582,7 @@ function renderProjectsTable(
     statusPill.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusPill), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusPill)
     })
     statusCol.appendChild(statusPill)
 
@@ -3217,9 +3604,7 @@ function renderProjectsTable(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
     prioCol.appendChild(prioBtn)
 
@@ -3251,20 +3636,7 @@ function renderProjectsTable(
     targetBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openDatePicker(doc, toAnchorRect(targetBtn), {
-        currentRaw: proj.targetDate,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(
-            ctx,
-            mutations.updateProjectFields(proj.originalName, { targetDate: formatted })
-          )
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { targetDate: null }))
-        },
-      })
+      openEntityDateDialog(ctx, proj, 'targetDate', targetBtn)
     })
     targetCol.appendChild(targetBtn)
 
@@ -3302,15 +3674,7 @@ function renderProjectsTable(
     lblTrigger.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openLabelsPicker(doc, toAnchorRect(lblTrigger), {
-        selectedLabels: proj.labels,
-        live: liveEntityLabels(store, 'project', proj.originalName),
-        availableLabels: Array.from(store.allLabels),
-        labelColors: settings.labelColors,
-        onLabelColorChange: labelColorSaver(ctx),
-        onChange: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { labels: next })),
-      })
+      openEntityLabelsDialog(ctx, proj, lblTrigger)
     })
     labelsCol.appendChild(lblTrigger)
 
@@ -3329,7 +3693,7 @@ function renderProjectsList(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
   const prevCleanups = projectTableCleanups.get(container)
   if (prevCleanups) {
@@ -3374,9 +3738,7 @@ function renderProjectsList(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
 
     const statusBtn = doc.createElement('button')
@@ -3391,14 +3753,7 @@ function renderProjectsList(
     statusBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusBtn)
     })
 
     const ticket = createTicketColumn(doc, proj.ticketId)
@@ -3444,18 +3799,7 @@ function renderProjectsList(
         chip.addEventListener('click', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          openLabelsPicker(doc, toAnchorRect(chip), {
-            selectedLabels: proj.labels,
-            live: liveEntityLabels(store, 'project', proj.originalName),
-            availableLabels: Array.from(store.allLabels),
-            labelColors: settings.labelColors,
-            onLabelColorChange: labelColorSaver(ctx),
-            onChange: (next) =>
-              reportFailure(
-                ctx,
-                mutations.updateProjectFields(proj.originalName, { labels: next })
-              ),
-          })
+          openEntityLabelsDialog(ctx, proj, chip)
         })
         right.appendChild(chip)
       }
@@ -3488,20 +3832,7 @@ function renderProjectsList(
     targetBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openDatePicker(doc, toAnchorRect(targetBtn), {
-        currentRaw: proj.targetDate,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(
-            ctx,
-            mutations.updateProjectFields(proj.originalName, { targetDate: formatted })
-          )
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { targetDate: null }))
-        },
-      })
+      openEntityDateDialog(ctx, proj, 'targetDate', targetBtn)
     })
     right.appendChild(targetBtn)
 
@@ -3537,7 +3868,7 @@ function renderProjectsGrid(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
 
   const grid = doc.createElement('div')
@@ -3577,14 +3908,7 @@ function renderProjectsGrid(
     stBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(stBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, stBtn)
     })
 
     const ticket = doc.createElement('span')
@@ -3609,9 +3933,7 @@ function renderProjectsGrid(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
 
     const stBadge = doc.createElement('span')
@@ -3654,15 +3976,7 @@ function renderProjectsGrid(
       chip.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        openLabelsPicker(doc, toAnchorRect(chip), {
-          selectedLabels: proj.labels,
-          live: liveEntityLabels(store, 'project', proj.originalName),
-          availableLabels: Array.from(store.allLabels),
-          labelColors: settings.labelColors,
-          onLabelColorChange: labelColorSaver(ctx),
-          onChange: (next) =>
-            reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { labels: next })),
-        })
+        openEntityLabelsDialog(ctx, proj, chip)
       })
       labelsRow.appendChild(chip)
     }

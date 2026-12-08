@@ -154,6 +154,7 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
         rawBlock1Content: null,
         hasPropertiesBlock: true,
         statusHistory: [],
+        customProperties: {},
       },
       titleChanged: false,
     }))
@@ -173,6 +174,7 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
         rawBlock1Content: null,
         hasPropertiesBlock: true,
         statusHistory: [],
+        customProperties: {},
       },
       titleChanged: false,
     }))

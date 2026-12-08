@@ -1,4 +1,5 @@
 import type { DeletedEntityRef } from '../model/graphState'
+import { renameCustomPropertyKeysInFilter } from '../model/customProperties'
 import { parseEntityPageName } from '../model/naming'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
@@ -33,6 +34,9 @@ import {
   patchTasksHub,
   persistHubViewState,
   renderTasksHub,
+  applyHubTempView,
+  dismissHubTempView,
+  type HubTempViewRequest,
   type TasksHubState,
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
@@ -143,6 +147,8 @@ export class PageViewsManager {
     history: (lowerName) => this.getStatusHistoryUiState(lowerName),
   }
   private pendingSidebarHubPane: HubPane | null = null
+  /** Temporary view (F1.6) to open when the main Hub mounts next. */
+  private pendingTempView: HubTempViewRequest | null = null
   private hubReadOnlyCleanup: (() => void) | null = null
   private taskSubtaskState = new Map<string, TaskViewState>()
   private projectViewState = new Map<string, ProjectViewState>()
@@ -194,6 +200,7 @@ export class PageViewsManager {
   }
 
   private applyPersistedHubViewState(persisted: HubViewState): void {
+    this.hubState.tempView = null
     const settings = this.ctx.store.settings
     const savedViews = settings.savedViews ?? []
     const projectSavedViews = settings.projectSavedViews ?? []
@@ -280,6 +287,7 @@ export class PageViewsManager {
     this.unmountMain()
     this.hasHydratedHubViewState = false
     this.pendingSidebarHubPane = null
+    this.pendingTempView = null
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)
     }
@@ -336,8 +344,7 @@ export class PageViewsManager {
     taskChanges: StatusFilterChanges,
     projectChanges: StatusFilterChanges
   ): void {
-    const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
-    for (const state of [this.hubState, ...sidebarStates]) {
+    for (const state of this.liveFilterHolders()) {
       state.filter.statuses = rewriteStatusFilterList(
         state.filter.statuses,
         taskChanges.renamedMap,
@@ -352,6 +359,26 @@ export class PageViewsManager {
   }
 
   /**
+   * Every live filter pair the rewrites above must reach: the main and sidebar Hub states, plus
+   * the pre-temp-view snapshot of an open temporary view (F1.6), which closing it restores.
+   */
+  private liveFilterHolders(): Array<Pick<TasksHubState, 'filter' | 'projectFilter'>> {
+    const states = [this.hubState, ...Array.from(this.mountedSidebarHubs.values(), (e) => e.state)]
+    return states.flatMap((state) => (state.tempView ? [state, state.tempView.restore] : [state]))
+  }
+
+  /** Custom property key renames (Settings) applied to every mounted Hub's live filters/sorts. */
+  public rewriteHubCustomPropertyKeys(
+    taskRenames: ReadonlyMap<string, string>,
+    projectRenames: ReadonlyMap<string, string>
+  ): void {
+    for (const state of this.liveFilterHolders()) {
+      state.filter = renameCustomPropertyKeysInFilter(state.filter, taskRenames)
+      state.projectFilter = renameCustomPropertyKeysInFilter(state.projectFilter, projectRenames)
+    }
+  }
+
+  /**
    * Drops a deleted entity from the live state of every mounted Hub (main + sidebar), which
    * is never re-read from `hubViewState`: a deleted project leaves the task project filter
    * (a deleted task's custom rank lived on its own page, so there is nothing to prune). Without
@@ -361,8 +388,7 @@ export class PageViewsManager {
    */
   public pruneDeletedEntityFromHubs(deleted: DeletedEntityRef): void {
     if (deleted.entityType !== 'project') return
-    const sidebarStates = Array.from(this.mountedSidebarHubs.values(), (entry) => entry.state)
-    for (const state of [this.hubState, ...sidebarStates]) {
+    for (const state of this.liveFilterHolders()) {
       state.filter.projects = removeProjectFromFilterList(state.filter.projects, deleted.ticketId)
     }
   }
@@ -382,6 +408,37 @@ export class PageViewsManager {
     } else {
       this.pendingSidebarHubPane = null
     }
+  }
+
+  /**
+   * Opens an unsaved temporary Hub view (F1.6) filtered to one Status/Priority value: applied
+   * now when the main Hub is mounted, else when it mounts next (the caller navigates there).
+   */
+  public openHubTempView(req: HubTempViewRequest): void {
+    closeActiveHubPopover()
+    if (this.mountedMain?.kind === 'hub' && this.mountedMain.mountEl.isConnected) {
+      this.hydrateHubViewStateIfNeeded()
+      applyHubTempView(this.hubState, req)
+      this.mountedMain.renderedVersion = this.ctx.store.version
+      renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
+      return
+    }
+    this.pendingTempView = req
+  }
+
+  /**
+   * Drops `req` if it is still the pending temporary view (the navigation to the Hub failed),
+   * so a later, unrelated Hub open does not show it. A newer request is left alone.
+   */
+  public cancelPendingTempView(req: HubTempViewRequest): void {
+    if (this.pendingTempView === req) this.pendingTempView = null
+  }
+
+  /** Applies a pending temporary view to the main Hub state; call after hydration. */
+  private consumePendingTempView(): void {
+    if (!this.pendingTempView) return
+    applyHubTempView(this.hubState, this.pendingTempView)
+    this.pendingTempView = null
   }
 
   public setHubPane(pane: HubPane): void {
@@ -472,7 +529,11 @@ export class PageViewsManager {
     if (root && root.classList.contains(TASKS_HUB_ROUTE_CLASS) !== isHubRoute) {
       root.classList.toggle(TASKS_HUB_ROUTE_CLASS, isHubRoute)
     }
-    if (!isHubRoute) return false
+    if (!isHubRoute) {
+      // Leaving the Hub closes its temporary view (F1.6), unless one is on its way in.
+      if (!this.pendingTempView) dismissHubTempView(this.hubState)
+      return false
+    }
 
     const pageEl = this.findMainPageContainer()
     // No page yet, or Logseq still shows the previous route's page: the next mutation retries.
@@ -683,6 +744,12 @@ export class PageViewsManager {
     ) {
       this.applyHubPageClasses(pageEl)
       this.attachHubReadOnlyGuards()
+      if (this.pendingTempView) {
+        this.hydrateHubViewStateIfNeeded()
+        this.consumePendingTempView()
+        this.refreshHub(this.mountedMain, this.hubState, false, false)
+        return
+      }
       if (this.mountedMain.renderedVersion !== this.ctx.store.version) {
         const hydratedNow = this.hydrateHubViewStateIfNeeded()
         this.refreshHub(this.mountedMain, this.hubState, false, !hydratedNow)
@@ -692,6 +759,7 @@ export class PageViewsManager {
 
     this.unmountMain()
     this.hydrateHubViewStateIfNeeded()
+    this.consumePendingTempView()
 
     const mountEl = this.createMountElement('tasks-hub')
 

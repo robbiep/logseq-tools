@@ -60,6 +60,7 @@ describe('entity record status history (read from Block 1)', () => {
       rawBlock1Content: block1([A, B]),
       hasPropertiesBlock: true,
       statusHistory: [A, B],
+      customProperties: {},
     })
     // Undo reverts Block 1: re-deriving from the reverted content is all it takes.
     expect(block1RecordFields(block1([A])).statusHistory).toEqual([A])

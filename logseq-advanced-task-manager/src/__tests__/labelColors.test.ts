@@ -2,20 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TaskManagerStore } from '../data/store'
 import { parseGraphStateComment } from '../model/graphState'
 import {
-  diffLabelColorOverrides,
   findLabelColorKey,
   getDefaultLabelColor,
   getLabelColor,
   hasLabelColorOverride,
-  listColorableLabels,
   normalizeHexColor,
   setLabelColorOverride,
   STATUS_COLOR_PALETTE,
 } from '../model/workflows'
 import { labelColorSaver, saveLabelColor } from '../ui/labelColorPalette'
 import { closeActivePicker, hasActivePicker, openLabelsPicker } from '../ui/pickers'
-import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
-import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
+import { createMockStore, createMockUiContext } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
 const ANCHOR = { top: 0, left: 0, bottom: 10, right: 10, width: 10, height: 10 }
@@ -70,22 +67,6 @@ describe('label color model (F1.3)', () => {
     expect(setLabelColorOverride(map, 'ui', null)).toBe(map)
     expect(setLabelColorOverride(map, '  ', '#000000')).toBe(map)
     expect(setLabelColorOverride(map, 'ui', 'not-a-color')).toBe(map)
-  })
-
-  it('lists known labels plus overridden ones, de-duplicated ignoring case and sorted', () => {
-    expect(listColorableLabels(['ux', 'Bug', 'bug'], { BUG: '#000000', archived: '#111111' })).toEqual(
-      ['archived', 'Bug', 'ux']
-    )
-  })
-
-  it('diffs draft overrides against the initial map', () => {
-    const initial = { bug: '#111111', ux: '#222222', keep: '#333333' }
-    const draft = { BUG: '#111111', keep: '#444444', fresh: '#555555' }
-    expect(diffLabelColorOverrides(initial, draft)).toEqual([
-      { label: 'keep', color: '#444444' },
-      { label: 'fresh', color: '#555555' },
-      { label: 'ux', color: null },
-    ])
   })
 })
 
@@ -239,76 +220,3 @@ describe('saving label colors (F1.3)', () => {
   })
 })
 
-describe('Settings drawer Label Colors section (F1.3)', () => {
-  afterEach(() => {
-    closeActiveSettingsDrawer()
-    document.body.innerHTML = ''
-  })
-
-  const setup = (labelColors: Record<string, string> = {}) => {
-    const store = createMockStore({
-      settings: { labelColors },
-      tasks: [createTaskRecord({ labels: ['Bug', 'UX'] })],
-    })
-    const ctx = createMockUiContext({
-      store,
-      saveGraphState: (patch) => store.updateGraphState(patch, { persist: false }),
-    })
-    openSettingsDrawer(ctx)
-    const drawer = document.querySelector('[data-latm-mount="settings-drawer"]')!
-    const section = () => drawer.querySelector('[data-latm-settings-section="label-colors"]')!
-    const row = (label: string) =>
-      section().querySelector<HTMLButtonElement>(`[data-latm-label-color-row="${label}"]`)!
-    const save = () =>
-      drawer.querySelector<HTMLButtonElement>('[data-latm-save-settings="true"]')!.click()
-    return { store, drawer, section, row, save }
-  }
-
-  it('lists every known label and configured override', () => {
-    const { section } = setup({ archived: '#111111' })
-    const names = Array.from(section().querySelectorAll('[data-latm-label-color-row]')).map((el) =>
-      el.getAttribute('data-latm-label-color-row')
-    )
-    expect(names).toEqual(['archived', 'Bug', 'UX'])
-    expect(section().querySelectorAll('.latm-label-colors-badge')).toHaveLength(1)
-  })
-
-  it('edits a draft color and persists it on Save', () => {
-    const { store, section, row, save } = setup()
-    row('Bug').click()
-    const swatch = STATUS_COLOR_PALETTE[5]
-    section().querySelector<HTMLButtonElement>(`[data-swatch-color="${swatch}"]`)!.click()
-
-    // Draft only until Save; the row shows the picked color and a Custom badge.
-    expect(store.settings.labelColors).toEqual({})
-    expect(row('Bug').querySelector<HTMLElement>('.latm-label-dot')!.style.backgroundColor).toBe(
-      toCssColor(swatch)
-    )
-    expect(row('Bug').querySelector('.latm-label-colors-badge')).not.toBeNull()
-
-    save()
-    expect(store.settings.labelColors).toEqual({ Bug: swatch })
-  })
-
-  it('resets an override on Save and keeps overrides changed elsewhere meanwhile', () => {
-    const { store, section, row, save } = setup({ Bug: '#111111' })
-    row('Bug').click()
-    section().querySelector<HTMLButtonElement>('[data-latm-label-color-reset]')!.click()
-    expect(row('Bug').querySelector('.latm-label-colors-badge')).toBeNull()
-
-    // E.g. the labels picker colored UX while the drawer was open.
-    store.updateGraphState({ labelColors: { Bug: '#111111', UX: '#222222' } }, { persist: false })
-    save()
-    expect(store.settings.labelColors).toEqual({ UX: '#222222' })
-  })
-
-  it('Reset Defaults clears all label overrides in the draft', () => {
-    const { store, drawer, save } = setup({ Bug: '#111111', UX: '#222222' })
-    const resetDefaults = Array.from(drawer.querySelectorAll<HTMLButtonElement>('button')).find(
-      (b) => b.textContent === 'Reset Defaults'
-    )!
-    resetDefaults.click()
-    save()
-    expect(store.settings.labelColors).toEqual({})
-  })
-})

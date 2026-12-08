@@ -1,16 +1,18 @@
 import { sanitizeTitleForPageName } from '../model/naming'
 import type { PluginSettings, Priority, ProjectRecord } from '../model/types'
-import {
-  getLabelColor,
-  PRIORITY_ORDER,
-  resolveStatusDefinition,
+import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition,
   setLabelColorOverride,
 } from '../model/workflows'
+import { createLabelColorPalette, type LabelColorChangeHandler } from './labelColorPalette'
 import type { UiContext } from './context'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import {
+  appendRowWithActions,
+  createPropertyActionBar,
+  type PropertyDialogActions,
+} from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
-import { createLabelColorPalette, type LabelColorChangeHandler } from './labelColorPalette'
 
 export function hasActivePicker(): boolean {
   return isPopoverOpen(POPOVER_KEYS.picker)
@@ -20,14 +22,30 @@ export function closeActivePicker(): void {
   closePopover(POPOVER_KEYS.picker)
 }
 
-function createBasePopover(
+export interface BasePopoverOptions {
+  /** `data-latm-mount` value (default `picker-popover`). */
+  mount?: string
+  /** Optional `.latm-popover-header` title shown at the top. */
+  header?: string
+  /** Mousedowns inside elements matching this selector do not close the popover (e.g. a page autocomplete dropdown it opened). */
+  keepOpenOnSelector?: string
+}
+
+/**
+ * Shared picker popover shell: closes any other open picker, stops click propagation, closes on
+ * outside mousedown / `Esc` once `attachGlobalListeners` runs, and registers under `POPOVER_KEYS.picker`.
+ * It is positioned immediately; call `reposition()` after filling it if its size changed.
+ */
+export function createBasePopover(
   doc: Document,
   anchor: AnchorRect,
   ariaLabel: string,
-  extraClass = ''
+  extraClass = '',
+  options: BasePopoverOptions = {}
 ): {
   pop: HTMLDivElement
   close: () => void
+  reposition: () => void
   attachGlobalListeners: (onEscape?: () => void) => void
   /** Registers `fn` to run once when the popover closes (any way: outside click, Esc, replaced). */
   onClose: (fn: () => void) => void
@@ -36,10 +54,16 @@ function createBasePopover(
 
   const pop = doc.createElement('div')
   pop.className = `latm-popover ${extraClass} forbid-edit`.trim()
-  pop.setAttribute('data-latm-mount', 'picker-popover')
+  pop.setAttribute('data-latm-mount', options.mount ?? 'picker-popover')
   pop.setAttribute('role', 'dialog')
   pop.setAttribute('aria-label', ariaLabel)
   stopEvents(pop, ['mousedown', 'mouseup', 'click'])
+  if (options.header) {
+    const header = doc.createElement('div')
+    header.className = 'latm-popover-header'
+    header.textContent = options.header
+    pop.appendChild(header)
+  }
 
   let closed = false
   let cleanupListeners: (() => void) | null = null
@@ -61,6 +85,8 @@ function createBasePopover(
 
   const attachGlobalListeners = (onEscape?: () => void) => {
     const onOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (options.keepOpenOnSelector && target?.closest?.(options.keepOpenOnSelector)) return
       if (!pop.contains(e.target as Node)) close()
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -88,18 +114,53 @@ function createBasePopover(
   pop.style.left = '0px'
   pop.style.top = '0px'
   doc.body.appendChild(pop)
-  positionAnchoredElement(doc, pop, anchor)
+  const reposition = () => {
+    if (!closed) positionAnchoredElement(doc, pop, anchor)
+  }
+  reposition()
   pop.style.visibility = 'visible'
   unregisterPopover = registerActivePopover(POPOVER_KEYS.picker, close)
 
-  return { pop, close, attachGlobalListeners, onClose }
+  return { pop, close, reposition, attachGlobalListeners, onClose }
+}
+
+/**
+ * A picker list row with a color dot, its label and, when `selected`, a check mark (labels
+ * picker, custom select / multi-select editors). The caller adds the click handler.
+ */
+export function createDotPickerItem(
+  doc: Document,
+  opts: { label: string; selected: boolean; dotColor: string; dotClass: string }
+): HTMLButtonElement {
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-popover-item forbid-edit'
+  if (opts.selected) btn.classList.add('latm-popover-item-selected')
+
+  const dot = doc.createElement('span')
+  dot.className = opts.dotClass
+  dot.style.backgroundColor = opts.dotColor
+
+  const txt = doc.createElement('span')
+  txt.className = 'latm-popover-item-label'
+  txt.textContent = opts.label
+  btn.append(dot, txt)
+
+  if (opts.selected) {
+    const ck = doc.createElement('span')
+    ck.className = 'latm-popover-item-check'
+    ck.appendChild(createUiIcon(doc, 'check', 13))
+    btn.appendChild(ck)
+  }
+  return btn
 }
 
 export function openPriorityPicker(
   doc: Document,
   anchor: AnchorRect,
   currentPriority: Priority | null,
-  onSelect: (priority: Priority | null) => void
+  onSelect: (priority: Priority | null) => void,
+  actions?: PropertyDialogActions | null
 ): () => void {
   const { pop, close, attachGlobalListeners } = createBasePopover(
     doc,
@@ -107,10 +168,21 @@ export function openPriorityPicker(
     'Select priority'
   )
 
-  const header = doc.createElement('div')
-  header.className = 'latm-popover-header'
-  header.textContent = 'Priority'
-  pop.appendChild(header)
+  const currentPrioLabel = doc.createElement('span')
+  currentPrioLabel.className = 'latm-popover-item-label'
+  currentPrioLabel.textContent = currentPriority ?? 'No Priority'
+  const actionBar = createPropertyActionBar(doc, 'Priority', actions, () => close(), [
+    createPriorityIcon(doc, currentPriority, 13),
+    currentPrioLabel,
+  ])
+  if (actionBar) {
+    pop.appendChild(actionBar)
+  } else {
+    const header = doc.createElement('div')
+    header.className = 'latm-popover-header'
+    header.textContent = 'Priority'
+    pop.appendChild(header)
+  }
 
   const list = doc.createElement('div')
   list.className = 'latm-popover-list'
@@ -185,6 +257,8 @@ export function openProjectPicker(
     settings: PluginSettings
     onSelect: (projectPageName: string | null) => void
     onCreateNewProject?: (title: string) => void
+    /** Filter/open buttons for the current project (F1.6). */
+    actions?: PropertyDialogActions | null
   }
 ): () => void {
   const { pop, close, attachGlobalListeners } = createBasePopover(
@@ -192,6 +266,24 @@ export function openProjectPicker(
     anchor,
     'Select project'
   )
+  const currentProj = opts.currentProject
+    ? opts.projects.find((p) => p.lowerName === opts.currentProject!.toLowerCase()) ?? null
+    : null
+  const currentProjLabel = doc.createElement('span')
+  currentProjLabel.className = 'latm-popover-item-label'
+  currentProjLabel.textContent = currentProj
+    ? `${currentProj.ticketId} ${currentProj.title}`
+    : opts.currentProject ?? 'No Project'
+  const currentProjStatus = currentProj
+    ? resolveStatusDefinition('project', currentProj.status, opts.settings)
+    : null
+  const actionBar = createPropertyActionBar(doc, 'Project', opts.actions, () => close(), [
+    ...(currentProjStatus
+      ? [createStatusIcon(doc, currentProjStatus.icon, currentProjStatus.color, 13)]
+      : []),
+    currentProjLabel,
+  ])
+  if (actionBar) pop.appendChild(actionBar)
 
   const searchWrap = doc.createElement('div')
   searchWrap.className = 'latm-popover-search-wrap'
@@ -358,11 +450,6 @@ function labelSetKey(labels: readonly string[]): string {
  * value matching one of them is its own write landing (later commits stay checked); any other
  * new value is an outside change and replaces the selection. The picker closes once the entity
  * is gone.
- *
- * With `onLabelColorChange` (F1.3), each row gets a color dot button that expands an inline
- * `createLabelColorPalette` under the row (one at a time) without leaving the picker; the
- * picker recolors its own dots from a local copy of `labelColors` at once, while the handler
- * (normally `labelColorSaver(ctx)`) persists the override.
  */
 export function openLabelsPicker(
   doc: Document,
@@ -373,7 +460,9 @@ export function openLabelsPicker(
     labelColors: Record<string, string>
     onChange: (nextLabels: string[]) => void
     live?: LiveLabelsSource
-    /** Sets (`color`) or resets (`null`) a label's color; enables the per-row color control. */
+    /** Filter/open buttons on each selected label's row (F1.6); null hides them for a label. */
+    labelActions?: (label: string) => PropertyDialogActions | null
+    /** Sets (`color`) or resets (`null`) a label's color; enables the per-row color control (F1.3). */
     onLabelColorChange?: LabelColorChangeHandler
   }
 ): () => void {
@@ -425,27 +514,12 @@ export function openLabelsPicker(
 
     for (const labelName of matching) {
       const isSelected = selected.has(labelName)
-      const btn = doc.createElement('button')
-      btn.type = 'button'
-      btn.className = 'latm-popover-item forbid-edit'
-      if (isSelected) btn.classList.add('latm-popover-item-selected')
-
-      const dot = doc.createElement('span')
-      dot.className = 'latm-label-dot'
-      dot.style.backgroundColor = getLabelColor(labelName, labelColors)
-
-      const txt = doc.createElement('span')
-      txt.className = 'latm-popover-item-label'
-      txt.textContent = labelName
-      if (onLabelColorChange) btn.append(txt)
-      else btn.append(dot, txt)
-
-      if (isSelected) {
-        const ck = doc.createElement('span')
-        ck.className = 'latm-popover-item-check'
-        ck.appendChild(createUiIcon(doc, 'check', 13))
-        btn.appendChild(ck)
-      }
+      const btn = createDotPickerItem(doc, {
+        label: labelName,
+        selected: isSelected,
+        dotColor: getLabelColor(labelName, labelColors),
+        dotClass: 'latm-label-dot',
+      })
 
       btn.addEventListener('click', (e) => {
         e.preventDefault()
@@ -458,33 +532,33 @@ export function openLabelsPicker(
         commit()
         render()
       })
-      if (!onLabelColorChange) {
-        list.appendChild(btn)
-        continue
-      }
-
-      // Row: [color dot button][toggle button]; the dot can't live inside the toggle button.
+      // F1.3: move the dot into its own color button before the toggle (a button can't nest).
+      let rowEl: HTMLElement = btn
       const lower = labelName.toLowerCase()
-      const editing = colorEditingLower === lower
-      const row = doc.createElement('div')
-      row.className = 'latm-label-picker-row'
-      const colorBtn = doc.createElement('button')
-      colorBtn.type = 'button'
-      colorBtn.className = 'latm-label-color-btn forbid-edit'
-      colorBtn.setAttribute('data-latm-label-color-btn', labelName)
-      colorBtn.setAttribute('aria-label', `Change color of label ${labelName}`)
-      colorBtn.setAttribute('aria-expanded', String(editing))
-      colorBtn.title = 'Change color'
-      colorBtn.appendChild(dot)
-      colorBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        colorEditingLower = editing ? null : lower
-        render()
-      })
-      row.append(colorBtn, btn)
-      list.appendChild(row)
-      if (editing) {
+      const editing = onLabelColorChange !== undefined && colorEditingLower === lower
+      if (onLabelColorChange) {
+        const dot = btn.querySelector('.latm-label-dot')
+        const colorBtn = doc.createElement('button')
+        colorBtn.type = 'button'
+        colorBtn.className = 'latm-label-color-btn forbid-edit'
+        colorBtn.setAttribute('data-latm-label-color-btn', labelName)
+        colorBtn.setAttribute('aria-label', `Change color of label ${labelName}`)
+        colorBtn.setAttribute('aria-expanded', String(editing))
+        colorBtn.title = 'Change color'
+        if (dot) colorBtn.appendChild(dot)
+        colorBtn.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          colorEditingLower = editing ? null : lower
+          render()
+        })
+        rowEl = doc.createElement('div')
+        rowEl.className = 'latm-label-picker-row'
+        rowEl.append(colorBtn, btn)
+      }
+      // Filter/open only for selected labels (F1.6), always visible.
+      appendRowWithActions(doc, list, rowEl, isSelected ? opts.labelActions?.(labelName) : null, close)
+      if (editing && onLabelColorChange) {
         list.appendChild(
           createLabelColorPalette(doc, {
             label: labelName,

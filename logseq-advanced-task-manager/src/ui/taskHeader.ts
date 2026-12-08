@@ -20,28 +20,26 @@ import {
   PRIORITY_COLORS,
   resolveStatusDefinition,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import {
+  openEntityDateDialog,
+  openEntityLabelsDialog,
+  openEntityPriorityDialog,
+  openEntityStatusDialog,
+  openTaskProjectDialog,
+} from './entityPropertyDialogs'
 import {
   clearGroupedListResources,
   flushPendingKeyboardGrabFocus,
   renderGroupedList,
 } from './groupedList'
+import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
-import {
-  createProjectInline,
-  openLabelsPicker,
-  openPriorityPicker,
-  openProjectPicker,
-  liveEntityLabels,
-} from './pickers'
-import { labelColorSaver } from './labelColorPalette'
-import { stopEvents, toAnchorRect } from './popoverPosition'
+import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
-import { openStatusPopover } from './statusPopover'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 
 export interface TaskViewState {
@@ -289,104 +287,47 @@ export function renderTaskHeader(
   const metaBar = doc.createElement('div')
   metaBar.className = 'latm-meta-bar'
 
-  // Status
-  const statusPill = doc.createElement('button')
-  statusPill.type = 'button'
-  statusPill.className = 'latm-meta-pill forbid-edit'
-  statusPill.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
+  // Status (property dialogs are shared with the Tasks Hub rows: `entityPropertyDialogs.ts`)
   const stLbl = doc.createElement('span')
   stLbl.textContent = statusDef.name
-  statusPill.appendChild(stLbl)
-  statusPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openStatusPopover(doc, toAnchorRect(statusPill), {
-      entityType: 'task',
-      statuses: settings.taskStatuses,
-      statusGroups: settings.taskStatusGroups,
-      currentStatus: task.status,
-      onSelect: (nextStatus) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { status: nextStatus }))
-      },
-    })
+  const statusPill = createMetaPill(doc, {
+    content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
+    onEdit: (anchor) => openEntityStatusDialog(ctx, task, anchor),
   })
   metaBar.appendChild(statusPill)
 
   // Project
   const currentProj = task.project ? store.getProject(task.project) : null
-  const projPill = doc.createElement('button')
-  projPill.type = 'button'
-  projPill.className = `latm-meta-pill ${currentProj ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  projPill.appendChild(createUiIcon(doc, 'project', 13))
+  const projIcon = createUiIcon(doc, 'project', 13)
   const projLbl = doc.createElement('span')
   projLbl.textContent = currentProj ? `${currentProj.ticketId} ${currentProj.title}` : 'No Project'
-  projPill.appendChild(projLbl)
-  projPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openProjectPicker(doc, toAnchorRect(projPill), {
-      projects: store.getAllProjects(),
-      currentProject: task.project,
-      settings,
-      onSelect: (projName) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { project: projName }))
-      },
-      onCreateNewProject: (title) => {
-        reportFailure(
-          ctx,
-          createProjectInline(ctx, title).then(async (created) => {
-            if (created) {
-              await mutations.updateTaskFields(task.originalName, { project: created.originalName })
-            }
-          })
-        )
-      },
-    })
+  const projPill = createMetaPill(doc, {
+    modifierClass: currentProj ? '' : 'latm-meta-pill-muted',
+    content: [projIcon, projLbl],
+    onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
   })
   metaBar.appendChild(projPill)
 
   // Priority
-  const prioPill = doc.createElement('button')
-  prioPill.type = 'button'
-  prioPill.className = `latm-meta-pill ${task.priority ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  prioPill.appendChild(createPriorityIcon(doc, task.priority, 13))
   const prioLbl = doc.createElement('span')
   prioLbl.textContent = task.priority ?? 'Priority'
   if (task.priority) prioLbl.style.color = PRIORITY_COLORS[task.priority]
-  prioPill.appendChild(prioLbl)
-  prioPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openPriorityPicker(doc, toAnchorRect(prioPill), task.priority, (prio) => {
-      reportFailure(ctx, mutations.updateTaskFields(task.originalName, { priority: prio }))
-    })
+  const prioPill = createMetaPill(doc, {
+    modifierClass: task.priority ? '' : 'latm-meta-pill-muted',
+    content: [createPriorityIcon(doc, task.priority, 13), prioLbl],
+    onEdit: (anchor) => openEntityPriorityDialog(ctx, task, anchor),
   })
   metaBar.appendChild(prioPill)
 
   // Scheduled
-  const schedPill = doc.createElement('button')
-  schedPill.type = 'button'
-  schedPill.className = `latm-meta-pill ${task.scheduled ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  schedPill.appendChild(createUiIcon(doc, 'calendar', 13))
   const schedLbl = doc.createElement('span')
   schedLbl.textContent = task.scheduled
     ? `Scheduled: ${formatShortDateDisplay(task.scheduled, undefined, store.dateFormat)}`
     : 'Scheduled'
-  schedPill.appendChild(schedLbl)
-  schedPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openDatePicker(doc, toAnchorRect(schedPill), {
-      currentRaw: task.scheduled,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { scheduled: formatted }))
-      },
-      onClear: () => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { scheduled: null }))
-      },
-    })
+  const schedPill = createMetaPill(doc, {
+    modifierClass: task.scheduled ? '' : 'latm-meta-pill-muted',
+    content: [createUiIcon(doc, 'calendar', 13), schedLbl],
+    onEdit: (anchor) => openEntityDateDialog(ctx, task, 'scheduled', anchor),
   })
   metaBar.appendChild(schedPill)
 
@@ -397,81 +338,50 @@ export function renderTaskHeader(
     undefined,
     store.dateFormat
   )
-  const duePill = doc.createElement('button')
-  duePill.type = 'button'
-  duePill.className = `latm-meta-pill ${dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  duePill.appendChild(createUiIcon(doc, 'calendar', 13))
   const dueLbl = doc.createElement('span')
-  dueLbl.textContent = task.due ? `Due: ${formatShortDateDisplay(task.due, undefined, store.dateFormat)}` : 'Due Date'
-  duePill.appendChild(dueLbl)
-  duePill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openDatePicker(doc, toAnchorRect(duePill), {
-      currentRaw: task.due,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: formatted }))
-      },
-      onClear: () => {
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { due: null }))
-      },
-    })
+  dueLbl.textContent = task.due
+    ? `Due: ${formatShortDateDisplay(task.due, undefined, store.dateFormat)}`
+    : 'Due Date'
+  const duePill = createMetaPill(doc, {
+    modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted',
+    content: [createUiIcon(doc, 'calendar', 13), dueLbl],
+    onEdit: (anchor) => openEntityDateDialog(ctx, task, 'due', anchor),
   })
   metaBar.appendChild(duePill)
 
   // Labels
-  const labelsWrap = doc.createElement('div')
-  labelsWrap.className = 'latm-labels-wrap'
-  for (const label of task.labels) {
+  /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
+  const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, task, anchor)
+
+  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
+  const labelChips: Node[] = task.labels.map((label) => {
     const color = getLabelColor(label, settings.labelColors)
-    const chip = doc.createElement('button')
-    chip.type = 'button'
-    chip.className = 'latm-label-chip forbid-edit'
+    const chip = doc.createElement('span')
+    chip.className = 'latm-label-chip'
     chip.style.backgroundColor = `${color}20`
     chip.style.color = color
     chip.textContent = label
-    chip.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openLabelsPicker(doc, toAnchorRect(chip), {
-        selectedLabels: task.labels,
-        live: liveEntityLabels(store, 'task', task.originalName),
-        availableLabels: Array.from(store.allLabels),
-        labelColors: settings.labelColors,
-        onLabelColorChange: labelColorSaver(ctx),
-        onChange: (next) =>
-          reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: next })),
-      })
-    })
-    labelsWrap.appendChild(chip)
-  }
-
-  const addLabelBtn = doc.createElement('button')
-  addLabelBtn.type = 'button'
-  addLabelBtn.className = 'latm-meta-pill latm-meta-pill-muted forbid-edit'
-  addLabelBtn.appendChild(createUiIcon(doc, 'tag', 12))
-  const lblTxt = doc.createElement('span')
-  lblTxt.textContent = task.labels.length > 0 ? '+' : 'Labels'
-  addLabelBtn.appendChild(lblTxt)
-  addLabelBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openLabelsPicker(doc, toAnchorRect(addLabelBtn), {
-      selectedLabels: task.labels,
-      live: liveEntityLabels(store, 'task', task.originalName),
-      availableLabels: Array.from(store.allLabels),
-      labelColors: settings.labelColors,
-      onLabelColorChange: labelColorSaver(ctx),
-      onChange: (next) =>
-        reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: next })),
-    })
+    return chip
   })
-  labelsWrap.appendChild(addLabelBtn)
-  metaBar.appendChild(labelsWrap)
+  const emptyLabelsTxt = doc.createElement('span')
+  emptyLabelsTxt.textContent = '+'
+  const labelsPill = createMetaPill(doc, {
+    modifierClass: task.labels.length > 0 ? 'latm-meta-pill-labels' : 'latm-meta-pill-muted',
+    content: [
+      createUiIcon(doc, 'tag', 12),
+      ...(task.labels.length > 0 ? labelChips : [emptyLabelsTxt]),
+    ],
+    onEdit: openEntityLabelsPicker,
+  })
+  labelsPill.title = 'Labels'
+  labelsPill.setAttribute('aria-label', task.labels.length > 0 ? `Labels: ${task.labels.join(', ')}` : 'Add labels')
+  metaBar.appendChild(labelsPill)
 
   card.appendChild(metaBar)
+
+  // Custom properties (F1.2): one editable pill per definition that applies to tasks.
+  const customBar = renderCustomPropertiesBar(ctx, task)
+  if (customBar) card.appendChild(customBar)
 
   if (task.createdAt || task.editedAt || task.statusChangedAt) {
     const tsRow = doc.createElement('div')

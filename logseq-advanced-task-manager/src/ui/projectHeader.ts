@@ -21,19 +21,23 @@ import {
   PRIORITY_COLORS,
   resolveStatusDefinition,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import {
+  openEntityDateDialog,
+  openEntityLabelsDialog,
+  openEntityPriorityDialog,
+  openEntityStatusDialog,
+} from './entityPropertyDialogs'
 import { asHostElement } from './dom'
 import {
   clearGroupedListResources,
   flushPendingKeyboardGrabFocus,
   renderGroupedList,
 } from './groupedList'
+import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
-import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
-import { labelColorSaver } from './labelColorPalette'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   keepPopoverScroll,
@@ -47,8 +51,9 @@ import {
   handleTaskListReorder,
   persistGraphStatePatch,
   renderSortOptionsSection,
+  TASK_SORT_OPTIONS,
+  withCustomPropertySortOptions,
 } from './sortUi'
-import { openStatusPopover } from './statusPopover'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 
 const projectHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
@@ -280,71 +285,33 @@ export function renderProjectHeader(
   const metaBar = doc.createElement('div')
   metaBar.className = 'latm-meta-bar'
 
-  const statusPill = doc.createElement('button')
-  statusPill.type = 'button'
-  statusPill.className = 'latm-meta-pill forbid-edit'
-  statusPill.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
+  // Property dialogs are shared with the Tasks Hub rows (`entityPropertyDialogs.ts`).
   const stLbl = doc.createElement('span')
   stLbl.textContent = statusDef.name
-  statusPill.appendChild(stLbl)
-  statusPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openStatusPopover(doc, toAnchorRect(statusPill), {
-      entityType: 'project',
-      statuses: settings.projectStatuses,
-      statusGroups: settings.projectStatusGroups,
-      currentStatus: project.status,
-      onSelect: (next) => {
-        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { status: next }))
-      },
-    })
+  const statusPill = createMetaPill(doc, {
+    content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
+    onEdit: (anchor) => openEntityStatusDialog(ctx, project, anchor),
   })
   metaBar.appendChild(statusPill)
 
-  const prioPill = doc.createElement('button')
-  prioPill.type = 'button'
-  prioPill.className = `latm-meta-pill ${project.priority ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  prioPill.appendChild(createPriorityIcon(doc, project.priority, 13))
   const prioLbl = doc.createElement('span')
   prioLbl.textContent = project.priority ?? 'Priority'
   if (project.priority) prioLbl.style.color = PRIORITY_COLORS[project.priority]
-  prioPill.appendChild(prioLbl)
-  prioPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openPriorityPicker(doc, toAnchorRect(prioPill), project.priority, (prio) => {
-      reportFailure(ctx, mutations.updateProjectFields(project.originalName, { priority: prio }))
-    })
+  const prioPill = createMetaPill(doc, {
+    modifierClass: project.priority ? '' : 'latm-meta-pill-muted',
+    content: [createPriorityIcon(doc, project.priority, 13), prioLbl],
+    onEdit: (anchor) => openEntityPriorityDialog(ctx, project, anchor),
   })
   metaBar.appendChild(prioPill)
 
-  const startPill = doc.createElement('button')
-  startPill.type = 'button'
-  startPill.className = `latm-meta-pill ${project.startDate ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  startPill.appendChild(createUiIcon(doc, 'calendar', 13))
   const startLbl = doc.createElement('span')
   startLbl.textContent = project.startDate
     ? `Start: ${formatShortDateDisplay(project.startDate, undefined, store.dateFormat)}`
     : 'Start Date'
-  startPill.appendChild(startLbl)
-  startPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openDatePicker(doc, toAnchorRect(startPill), {
-      currentRaw: project.startDate,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(
-          ctx,
-          mutations.updateProjectFields(project.originalName, { startDate: formatted })
-        )
-      },
-      onClear: () => {
-        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { startDate: null }))
-      },
-    })
+  const startPill = createMetaPill(doc, {
+    modifierClass: project.startDate ? '' : 'latm-meta-pill-muted',
+    content: [createUiIcon(doc, 'calendar', 13), startLbl],
+    onEdit: (anchor) => openEntityDateDialog(ctx, project, 'startDate', anchor),
   })
   metaBar.appendChild(startPill)
 
@@ -354,88 +321,49 @@ export function renderProjectHeader(
     undefined,
     store.dateFormat
   )
-  const targetPill = doc.createElement('button')
-  targetPill.type = 'button'
-  targetPill.className = `latm-meta-pill ${targetOverdue ? 'latm-meta-pill-overdue' : project.targetDate ? '' : 'latm-meta-pill-muted'} forbid-edit`
-  targetPill.appendChild(createUiIcon(doc, 'calendar', 13))
   const targetLbl = doc.createElement('span')
   targetLbl.textContent = project.targetDate
     ? `Target: ${formatShortDateDisplay(project.targetDate, undefined, store.dateFormat)}`
     : 'Target Date'
-  targetPill.appendChild(targetLbl)
-  targetPill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openDatePicker(doc, toAnchorRect(targetPill), {
-      currentRaw: project.targetDate,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        reportFailure(
-          ctx,
-          mutations.updateProjectFields(project.originalName, { targetDate: formatted })
-        )
-      },
-      onClear: () => {
-        reportFailure(
-          ctx,
-          mutations.updateProjectFields(project.originalName, { targetDate: null })
-        )
-      },
-    })
+  const targetPill = createMetaPill(doc, {
+    modifierClass: targetOverdue ? 'latm-meta-pill-overdue' : project.targetDate ? '' : 'latm-meta-pill-muted',
+    content: [createUiIcon(doc, 'calendar', 13), targetLbl],
+    onEdit: (anchor) => openEntityDateDialog(ctx, project, 'targetDate', anchor),
   })
   metaBar.appendChild(targetPill)
 
-  const labelsWrap = doc.createElement('div')
-  labelsWrap.className = 'latm-labels-wrap'
-  for (const label of project.labels) {
+  /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
+  const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, project, anchor)
+
+  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
+  const labelChips: Node[] = project.labels.map((label) => {
     const color = getLabelColor(label, settings.labelColors)
-    const chip = doc.createElement('button')
-    chip.type = 'button'
-    chip.className = 'latm-label-chip forbid-edit'
+    const chip = doc.createElement('span')
+    chip.className = 'latm-label-chip'
     chip.style.backgroundColor = `${color}20`
     chip.style.color = color
     chip.textContent = label
-    chip.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openLabelsPicker(doc, toAnchorRect(chip), {
-        selectedLabels: project.labels,
-        live: liveEntityLabels(store, 'project', project.originalName),
-        availableLabels: Array.from(store.allLabels),
-        labelColors: settings.labelColors,
-        onLabelColorChange: labelColorSaver(ctx),
-        onChange: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
-      })
-    })
-    labelsWrap.appendChild(chip)
-  }
-
-  const addLabelBtn = doc.createElement('button')
-  addLabelBtn.type = 'button'
-  addLabelBtn.className = 'latm-meta-pill latm-meta-pill-muted forbid-edit'
-  addLabelBtn.appendChild(createUiIcon(doc, 'tag', 12))
-  const lblTxt = doc.createElement('span')
-  lblTxt.textContent = project.labels.length > 0 ? '+' : 'Labels'
-  addLabelBtn.appendChild(lblTxt)
-  addLabelBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openLabelsPicker(doc, toAnchorRect(addLabelBtn), {
-      selectedLabels: project.labels,
-      live: liveEntityLabels(store, 'project', project.originalName),
-      availableLabels: Array.from(store.allLabels),
-      labelColors: settings.labelColors,
-      onLabelColorChange: labelColorSaver(ctx),
-      onChange: (next) =>
-        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
-    })
+    return chip
   })
-  labelsWrap.appendChild(addLabelBtn)
-  metaBar.appendChild(labelsWrap)
+  const emptyLabelsTxt = doc.createElement('span')
+  emptyLabelsTxt.textContent = '+'
+  const labelsPill = createMetaPill(doc, {
+    modifierClass: project.labels.length > 0 ? 'latm-meta-pill-labels' : 'latm-meta-pill-muted',
+    content: [
+      createUiIcon(doc, 'tag', 12),
+      ...(project.labels.length > 0 ? labelChips : [emptyLabelsTxt]),
+    ],
+    onEdit: openEntityLabelsPicker,
+  })
+  labelsPill.title = 'Labels'
+  labelsPill.setAttribute('aria-label', project.labels.length > 0 ? `Labels: ${project.labels.join(', ')}` : 'Add labels')
+  metaBar.appendChild(labelsPill)
 
   card.appendChild(metaBar)
+
+  // Custom properties (F1.2): one editable pill per definition that applies to projects.
+  const customBar = renderCustomPropertiesBar(ctx, project)
+  if (customBar) card.appendChild(customBar)
 
   if (project.createdAt || project.editedAt || project.statusChangedAt) {
     const tsRow = doc.createElement('div')
@@ -516,7 +444,7 @@ export function renderProjectHeader(
     lbl.textContent =
       viewState.sortBy === 'custom'
         ? 'Sort'
-        : `Sort: ${formatSortChipLabel(viewState.sortBy, viewState.sortDir)}`
+        : `Sort: ${formatSortChipLabel(viewState.sortBy, viewState.sortDir, store.settings.customProperties)}`
     sortBtn.appendChild(lbl)
     sortBtn.classList.toggle('latm-toggle-pill-active', viewState.sortBy !== 'custom')
   }
@@ -680,6 +608,7 @@ export function renderProjectHeader(
         renderSortOptionsSection(doc, {
           sortBy: viewState.sortBy,
           sortDir: viewState.sortDir,
+          options: withCustomPropertySortOptions(TASK_SORT_OPTIONS, store.settings.customProperties, 'task'),
           onSelectSortBy: (nextSortBy) => {
             const nextDir = nextSortBy === 'custom' ? 'asc' : viewState.sortDir
             persistProjectSort(nextSortBy, nextDir)

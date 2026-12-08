@@ -1,3 +1,4 @@
+import { sanitizeCustomPropertyDefs } from './customProperties'
 import {
   ALL_STATUS_GROUP_TAB,
   type EntityType,
@@ -437,6 +438,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   enableLinkedTodoSync: true,
   savedViews: [],
   projectSavedViews: [],
+  customProperties: [],
   viewSorts: {},
 }
 
@@ -741,52 +743,6 @@ function sameStringRecord(a: Record<string, string>, b: Record<string, string>):
   return ak.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k])
 }
 
-/**
- * Labels for the Settings label-color list: `labels` (e.g. `store.allLabels`, which already
- * includes `labelColors` keys) plus every `labelColors` key, de-duplicated ignoring case (first
- * spelling wins) and sorted for display.
- */
-export function listColorableLabels(
-  labels: Iterable<string>,
-  labelColors: Record<string, string>
-): string[] {
-  const byLower = new Map<string, string>()
-  for (const l of [...labels, ...Object.keys(labelColors)]) {
-    const name = l.trim()
-    if (name && !byLower.has(name.toLowerCase())) byLower.set(name.toLowerCase(), name)
-  }
-  return Array.from(byLower.values()).sort((a, b) =>
-    a.localeCompare(b, undefined, { sensitivity: 'base' })
-  )
-}
-
-/**
- * The per-label edits that turn `initial` into `draft` (compared by `getLabelColor` override
- * presence and value, ignoring key case): `color` is the new override, or `null` to reset.
- * Settings applies them with `setLabelColorOverride` onto the *current* map at save time, so
- * overrides changed elsewhere while the drawer was open are kept.
- */
-export function diffLabelColorOverrides(
-  initial: Record<string, string>,
-  draft: Record<string, string>
-): Array<{ label: string; color: string | null }> {
-  const changes: Array<{ label: string; color: string | null }> = []
-  const seen = new Set<string>()
-  for (const label of [...Object.keys(draft), ...Object.keys(initial)]) {
-    const lower = label.toLowerCase()
-    if (seen.has(lower)) continue
-    seen.add(lower)
-    const before = findLabelColorKey(label, initial)
-    const after = findLabelColorKey(label, draft)
-    const beforeColor = before === null ? null : initial[before].toLowerCase()
-    const afterColor = after === null ? null : draft[after].toLowerCase()
-    if (beforeColor !== afterColor) {
-      changes.push({ label: after ?? before ?? label, color: after === null ? null : draft[after] })
-    }
-  }
-  return changes
-}
-
 export function sanitizeLabelColors(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   const out: Record<string, string> = {}
@@ -860,6 +816,7 @@ export function parseSettings(raw: Record<string, unknown> | undefined | null): 
     savedViews: sanitizeSavedViews(src.savedViews, defaultHubGroupBy),
     projectSavedViews: sanitizeProjectSavedViews(src.projectSavedViews),
     viewSorts: sanitizeViewSortsMap(src.viewSorts),
+    customProperties: sanitizeCustomPropertyDefs(src.customProperties),
     ...(sanitizeHubViewState(src.hubViewState, defaultHubGroupBy)
       ? { hubViewState: sanitizeHubViewState(src.hubViewState, defaultHubGroupBy) }
       : {}),
@@ -890,6 +847,7 @@ export function buildMergedSettings(
     savedViews: graphState.savedViews,
     projectSavedViews: graphState.projectSavedViews,
     viewSorts: graphState.viewSorts,
+    customProperties: graphState.customProperties,
     hubViewState: graphState.hubViewState,
     nextTaskId: graphState.nextTaskId,
     nextProjectId: graphState.nextProjectId,

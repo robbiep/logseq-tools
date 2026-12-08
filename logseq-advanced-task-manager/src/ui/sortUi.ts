@@ -1,6 +1,13 @@
+import {
+  customPropertySortBy,
+  getCustomPropertyDefsFor,
+  getCustomPropertySortLabel,
+} from '../model/customProperties'
 import { buildFilteredTaskTree } from '../model/hierarchy'
 import { groupFilteredTaskTree, planCustomOrderMove } from '../model/query'
 import type {
+  CustomPropertyDef,
+  EntityType,
   GraphState,
   HubGroupBy,
   ProjectRecord,
@@ -11,6 +18,7 @@ import type {
 } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
+import { CUSTOM_PROPERTY_TYPE_ICONS } from './customPropertyFields'
 import { applyTaskDropMutations, type ReorderTasksRequest } from './groupedList'
 import { createUiIcon, type UiIconName } from './icons'
 import { openRemoveSortConfirmModal } from './modals'
@@ -47,9 +55,31 @@ export const PROJECT_SORT_OPTIONS: ReadonlyArray<{
   { value: 'name', label: 'Name', icon: 'text' },
 ]
 
-export function getSortOptionLabel(sortBy: TaskSortBy | ProjectSortBy): string {
+/** `base` plus one `prop:<key>` option per custom property that applies to `entityType` (F1.2). */
+export function withCustomPropertySortOptions<TSort extends string>(
+  base: ReadonlyArray<{ value: TSort; label: string; icon: UiIconName }>,
+  defs: readonly CustomPropertyDef[] | undefined,
+  entityType: EntityType
+): Array<{ value: TSort | ReturnType<typeof customPropertySortBy>; label: string; icon: UiIconName }> {
+  return [
+    ...base,
+    ...getCustomPropertyDefsFor(defs, entityType).map((def) => ({
+      value: customPropertySortBy(def.key),
+      label: def.label,
+      icon: CUSTOM_PROPERTY_TYPE_ICONS[def.type],
+    })),
+  ]
+}
+
+/** Sort option label; `prop:<key>` sorts use the definition's label (`defs`), else the key. */
+export function getSortOptionLabel(
+  sortBy: TaskSortBy | ProjectSortBy,
+  defs?: readonly CustomPropertyDef[]
+): string {
   if (sortBy === 'custom') return 'Manual'
   if (sortBy === 'default') return 'Default'
+  const propLabel = getCustomPropertySortLabel(sortBy, defs)
+  if (propLabel !== null) return propLabel
   return (
     TASK_SORT_OPTIONS.find((o) => o.value === sortBy)?.label ??
     PROJECT_SORT_OPTIONS.find((o) => o.value === sortBy)?.label ??
@@ -59,9 +89,10 @@ export function getSortOptionLabel(sortBy: TaskSortBy | ProjectSortBy): string {
 
 export function formatSortChipLabel(
   sortBy: TaskSortBy | ProjectSortBy,
-  sortDir: SortDirection
+  sortDir: SortDirection,
+  defs?: readonly CustomPropertyDef[]
 ): string {
-  const label = getSortOptionLabel(sortBy)
+  const label = getSortOptionLabel(sortBy, defs)
   if (sortBy === 'custom' || sortBy === 'default') return label
   return `${label} ${sortDir === 'desc' ? '↓' : '↑'}`
 }
@@ -231,7 +262,7 @@ export function handleTaskListReorder(opts: {
   // Reorder attempt while non-custom sorted: prompt to remove sorting and select dragged task(s)
   if (opts.sortBy !== 'custom') {
     openRemoveSortConfirmModal(ctx, {
-      sortLabel: formatSortChipLabel(opts.sortBy, opts.sortDir),
+      sortLabel: formatSortChipLabel(opts.sortBy, opts.sortDir, ctx.store.settings.customProperties),
       onRemove: () => {
         for (const name of req.draggedTaskNames) {
           opts.selectedTasks.add(name.toLowerCase())

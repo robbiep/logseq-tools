@@ -1,3 +1,4 @@
+import { labelColorSaver } from './labelColorPalette'
 import {
   formatShortDateDisplay,
   formatShortTimestampDisplay,
@@ -37,6 +38,13 @@ import { reportFailure } from '../reportFailure'
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
+import {
+  openEntityDateDialog,
+  openEntityLabelsDialog,
+  openEntityPriorityDialog,
+  openEntityStatusDialog,
+  openTaskProjectDialog,
+} from './entityPropertyDialogs'
 import { asHostElement } from './dom'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
@@ -47,9 +55,7 @@ import {
   openLabelsPicker,
   openPriorityPicker,
   openProjectPicker,
-  liveEntityLabels,
 } from './pickers'
-import { labelColorSaver } from './labelColorPalette'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
 import {
@@ -2101,7 +2107,7 @@ export function renderGroupedList(
     }
     const task = latestTask(meta)
     if (!task) return
-    dispatchRowAction(ctx, action as Exclude<RowAction, 'subtask-toggle'>, task, controlEl, e.shiftKey)
+    dispatchRowAction(ctx, action as Exclude<RowAction, 'subtask-toggle'>, task, controlEl)
   }
 
   const onListPointerDown = (e: PointerEvent) => {
@@ -2223,18 +2229,7 @@ export function renderGroupedList(
         statusBtn.addEventListener('click', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          openStatusPopover(doc, toAnchorRect(statusBtn), {
-            entityType: 'project',
-            statuses: settings.projectStatuses,
-            statusGroups: settings.projectStatusGroups,
-            currentStatus: proj.status,
-            onSelect: (nextStatus) => {
-              reportFailure(
-                ctx,
-                mutations.updateProjectFields(proj.originalName, { status: nextStatus })
-              )
-            },
-          })
+          openEntityStatusDialog(ctx, proj, statusBtn)
         })
 
         const ticket = doc.createElement('span')
@@ -2768,7 +2763,6 @@ type RowAction =
   | 'priority'
   | 'date'
   | 'labels'
-  | 'project-open'
   | 'project-pick'
 
 /**
@@ -2780,74 +2774,26 @@ function dispatchRowAction(
   ctx: UiContext,
   action: Exclude<RowAction, 'subtask-toggle'>,
   task: TaskRecord,
-  actionEl: HTMLElement,
-  shiftKey: boolean
+  actionEl: HTMLElement
 ): void {
-  const { doc, store, mutations } = ctx
-  const settings = store.settings
-  const update = (patch: Parameters<typeof mutations.updateTaskFields>[1]) =>
-    reportFailure(ctx, mutations.updateTaskFields(task.originalName, patch))
-
+  // Same dialogs (and F1.6 filter/open buttons) as the Task page header.
   switch (action) {
     case 'status':
-      openStatusPopover(doc, toAnchorRect(actionEl), {
-        entityType: 'task',
-        statuses: settings.taskStatuses,
-        statusGroups: settings.taskStatusGroups,
-        currentStatus: task.status,
-        onSelect: (nextStatus) => update({ status: nextStatus }),
-      })
+      openEntityStatusDialog(ctx, task, actionEl)
       return
     case 'priority':
-      openPriorityPicker(doc, toAnchorRect(actionEl), task.priority, (prio) => update({ priority: prio }))
+      openEntityPriorityDialog(ctx, task, actionEl)
       return
     case 'date':
-      openDatePicker(doc, toAnchorRect(actionEl), {
-        currentRaw: task.due,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => update({ due: formatted }),
-        onClear: () => update({ due: null }),
-      })
+      openEntityDateDialog(ctx, task, 'due', actionEl)
       return
     case 'labels':
-      openLabelsPicker(doc, toAnchorRect(actionEl), {
-        selectedLabels: task.labels,
-        live: liveEntityLabels(store, 'task', task.originalName),
-        availableLabels: Array.from(store.allLabels),
-        labelColors: settings.labelColors,
-        onLabelColorChange: labelColorSaver(ctx),
-        onChange: (nextLabels) => update({ labels: nextLabels }),
-      })
+      openEntityLabelsDialog(ctx, task, actionEl)
       return
-    case 'project-open': {
-      const proj = task.project ? store.getProject(task.project) : null
-      if (proj) ctx.openPage(proj.originalName, shiftKey)
-      return
-    }
-    case 'project-pick': {
+    case 'project-pick':
       // The pill's edit button anchors on the whole pill, like the old per-row handler did.
-      const anchorEl = actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl
-      openProjectPicker(doc, toAnchorRect(anchorEl), {
-        projects: store.getAllProjects(),
-        currentProject: task.project,
-        settings,
-        onSelect: (projName) => update({ project: projName }),
-        onCreateNewProject: (title) => {
-          reportFailure(
-            ctx,
-            createProjectInline(ctx, title).then(async (created) => {
-              if (created) {
-                await mutations.updateTaskFields(task.originalName, {
-                  project: created.originalName,
-                })
-              }
-            })
-          )
-        },
-      })
+      openTaskProjectDialog(ctx, task, actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl)
       return
-    }
   }
 }
 
@@ -2857,7 +2803,6 @@ const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
   'priority',
   'date',
   'labels',
-  'project-open',
   'project-pick',
 ])
 
@@ -3081,30 +3026,25 @@ function renderTaskRowAndSubtasks(
       const projPill = doc.createElement('span')
       projPill.className = 'latm-row-proj-pill forbid-edit'
 
+      // Like the Task page's project pill (F1.6.1): clicking anywhere opens the project dialog,
+      // whose → opens the project page (no hover edit icon, no click-to-navigate).
       const pSt = resolveStatusDefinition('project', proj.status, settings)
-      const projLinkBtn = doc.createElement('button')
-      projLinkBtn.type = 'button'
-      projLinkBtn.className = 'latm-row-proj-link forbid-edit'
-      projLinkBtn.title = `${proj.ticketId} ${proj.title} (Shift+Click for right sidebar)`
+      const projBtn = doc.createElement('button')
+      projBtn.type = 'button'
+      projBtn.className = 'latm-row-proj-link forbid-edit'
+      projBtn.title = `Project: ${proj.ticketId} ${proj.title}`
+      projBtn.setAttribute('aria-label', `Project: ${proj.ticketId} ${proj.title}`)
       const dot = doc.createElement('span')
       dot.className = 'latm-dot'
       dot.style.backgroundColor = pSt.color
       const txt = doc.createElement('span')
       txt.className = 'latm-truncate'
       txt.textContent = formatTableBadgeLabel(proj.title)
-      projLinkBtn.append(dot, txt)
-      projLinkBtn.setAttribute('data-latm-row-action', 'project-open')
-
-      const editBtn = doc.createElement('button')
-      editBtn.type = 'button'
-      editBtn.className = 'latm-row-proj-edit-btn forbid-edit'
-      editBtn.setAttribute('aria-label', `Change project from ${proj.title}`)
-      editBtn.title = 'Change project'
-      editBtn.appendChild(createUiIcon(doc, 'pencil', 11))
+      projBtn.append(dot, txt)
       // Anchored on the whole pill (`.latm-row-proj-pill`), see `dispatchRowAction`.
-      editBtn.setAttribute('data-latm-row-action', 'project-pick')
+      projBtn.setAttribute('data-latm-row-action', 'project-pick')
 
-      projPill.append(projLinkBtn, editBtn)
+      projPill.appendChild(projBtn)
       return projPill
     }
 

@@ -1,4 +1,13 @@
 import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
+import {
+  customPropertyKeyRenameMaps,
+  describeNodeFilterMismatch,
+  findCustomPropertyDef,
+  matchesNodeFilter,
+  nodeFilterPagePropertyLine,
+  serializeCustomPropertyValue,
+  type CustomPropertyKeyRename,
+} from '../model/customProperties'
 import { buildDeleteCleanupGraphStatePatch, type DeletedEntityRef } from '../model/graphState'
 import { getDescendantTasks, wouldCreateCycle } from '../model/hierarchy'
 import {
@@ -13,11 +22,14 @@ import {
 import {
   block1RecordFields,
   isPropertiesBlock,
+  normalizePropertyObject,
   patchPropertiesContent,
   replacePropertyLinkTarget,
   serializeProperties,
 } from '../model/properties'
 import type {
+  CustomPropertyNodeFilter,
+  CustomPropertyValue,
   EntityRecord,
   EntityType,
   Priority,
@@ -129,6 +141,8 @@ type TaskFieldsPatch = Partial<{
   due: string | null
   parentTask: string | null
   labels: string[]
+  /** Custom property values by key (F1.2); `null` removes the line. See `CustomPropertiesPatch`. */
+  customProperties: CustomPropertiesPatch
 }>
 
 type ProjectFieldsPatch = Partial<{
@@ -137,7 +151,18 @@ type ProjectFieldsPatch = Partial<{
   startDate: string | null
   targetDate: string | null
   labels: string[]
+  /** Custom property values by key (F1.2); `null` removes the line. See `CustomPropertiesPatch`. */
+  customProperties: CustomPropertiesPatch
 }>
+
+/**
+ * Custom property values to write (F1.2), keyed by definition key. Each value is formatted
+ * for its definition's type (`serializeCustomPropertyValue`) and written as a native Block 1
+ * `<key>:: <value>` line in the same single `updateBlock` as `edited::`; `null` (or a value
+ * that formats to nothing) removes the line. A key without a definition for the entity type
+ * is rejected.
+ */
+export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
 
 /**
  * Graph-switch safety: every multi-step write captures `store.graphEpoch` when it starts and
@@ -885,11 +910,16 @@ export class EntityMutations {
         hasFieldChange = true
       }
     }
+    if (patch.customProperties !== undefined) {
+      if (this.collectCustomPropertyUpdates(existing, patch.customProperties, propUpdates)) {
+        hasFieldChange = true
+      }
+    }
 
     if (!hasFieldChange) return
 
     // Label colors are derived from the label name (`getLabelColor`) until the user picks one
-    // (labels picker color control or Settings): a label change never writes `latm-state`,
+    // (labels picker color control): a label change never writes `latm-state`,
     // so it stays one Block 1 write.
     const shouldTouchEdited = opts.touchEdited !== false
     const nextEditedAt = shouldTouchEdited ? this.formatNowTimestamp() : existing.editedAt ?? null
@@ -965,6 +995,40 @@ export class EntityMutations {
     }
   }
 
+  /**
+   * Sets one custom property (F1.2) on a Task or Project: one Block 1 write that also stamps
+   * `edited::` (see `CustomPropertiesPatch`). A no-op when the value is unchanged.
+   */
+  public async updateCustomProperty(
+    entity: Pick<EntityRecord, 'entityType' | 'originalName'>,
+    key: string,
+    value: CustomPropertyValue
+  ): Promise<void> {
+    const patch = { customProperties: { [key]: value } }
+    if (entity.entityType === 'task') await this.updateTaskFields(entity.originalName, patch)
+    else await this.updateProjectFields(entity.originalName, patch)
+  }
+
+  /**
+   * Adds the Block 1 lines of a custom property patch to `propUpdates`, returning whether any
+   * stored value changes. Throws for a key that has no definition for the entity's type.
+   */
+  private collectCustomPropertyUpdates(
+    existing: EntityRecord,
+    patch: CustomPropertiesPatch,
+    propUpdates: Record<string, string | null>
+  ): boolean {
+    let changed = false
+    for (const [key, value] of Object.entries(patch)) {
+      const def = findCustomPropertyDef(this.store.settings.customProperties, key, existing.entityType)
+      if (!def) throw new Error(`"${key}" is not a custom property of this ${existing.entityType}.`)
+      const raw = serializeCustomPropertyValue(def, value, { dateFormat: this.store.dateFormat })
+      propUpdates[def.key] = raw
+      if ((raw ?? '') !== (existing.customProperties[def.key] ?? '')) changed = true
+    }
+    return changed
+  }
+
   public async updateProjectFields(
     projectPageName: string,
     patch: ProjectFieldsPatch,
@@ -1013,11 +1077,16 @@ export class EntityMutations {
         hasFieldChange = true
       }
     }
+    if (patch.customProperties !== undefined) {
+      if (this.collectCustomPropertyUpdates(existing, patch.customProperties, propUpdates)) {
+        hasFieldChange = true
+      }
+    }
 
     if (!hasFieldChange) return
 
     // Label colors are derived from the label name (`getLabelColor`) until the user picks one
-    // (labels picker color control or Settings): a label change never writes `latm-state`,
+    // (labels picker color control): a label change never writes `latm-state`,
     // so it stays one Block 1 write.
     const shouldTouchEdited = opts.touchEdited !== false
     const nextEditedAt = shouldTouchEdited ? this.formatNowTimestamp() : existing.editedAt ?? null
@@ -1453,6 +1522,85 @@ export class EntityMutations {
     )
   }
 
+  /**
+   * Checks the page a Node property is about to link against the property's page filter:
+   * an existing page must match it (otherwise resolves the error message, e.g.
+   * `Node [[Ada]] does not match tag #Person`, and nothing is written); a missing page is
+   * created with the matching property as its Block 1 (`tags:: #Person`,
+   * `quarter:: [[2026-Q4]]`). Resolves `null` when the value can be saved.
+   */
+  public async prepareNodePage(
+    pageName: string,
+    filter: CustomPropertyNodeFilter | undefined
+  ): Promise<string | null> {
+    const name = pageName.trim()
+    if (!filter || !name) return null
+    const epoch = this.store.graphEpoch
+    const existing = await logseq.Editor.getPage(name)
+    this.assertGraph(epoch)
+    if (existing) {
+      const props = normalizePropertyObject(existing.properties as Record<string, unknown> | undefined)
+      return matchesNodeFilter(filter, props) ? null : describeNodeFilterMismatch(existing.originalName ?? name, filter)
+    }
+    const line = nodeFilterPagePropertyLine(filter)
+    const page = await logseq.Editor.createPage(name, {}, { redirect: false, createFirstBlock: true })
+    if (!page) throw new Error(`Failed to create page "${name}".`)
+    if (line) await this.writeInitialBlock1(page.uuid, `${line.key}:: ${line.value}`, epoch)
+    return null
+  }
+
+  /**
+   * Renames custom property keys (`old -> new`, from Settings) on Task and Project pages only:
+   * each affected page gets ONE Block 1 write that renames the `old::` line in place (value and
+   * position kept, `edited::` not stamped, like status migrations). Pages other than
+   * `Tasks/(T-N)` / `Projects/(P-N)` and the values themselves (e.g. a `[[person]]` page link)
+   * are never touched. `appliesTo` limits each rename to the entity types its definition covers.
+   * A page that already has the new key keeps both lines and is reported in `conflictPages`.
+   */
+  public async renameCustomPropertyKeys(
+    renames: readonly CustomPropertyKeyRename[]
+  ): Promise<{ updatedCount: number; failedPages: string[]; conflictPages: string[] }> {
+    const result = { updatedCount: 0, failedPages: [] as string[], conflictPages: [] as string[] }
+    if (renames.length === 0) return result
+    const epoch = this.store.graphEpoch
+    const byType = customPropertyKeyRenameMaps(renames)
+
+    // Snapshot targets first so swaps (a -> b, b -> a) never double-apply.
+    const targets: Array<{ entity: EntityRecord; map: Map<string, string> }> = []
+    for (const entity of [...this.store.getAllTasks(), ...this.store.getAllProjects()]) {
+      const map = byType[entity.entityType]
+      if (parseEntityPageName(entity.originalName)?.entityType !== entity.entityType) continue
+      if (Object.keys(entity.customProperties).some((k) => map.has(k))) targets.push({ entity, map })
+    }
+
+    for (const { entity, map } of targets) {
+      try {
+        this.suppressEditedTouch(entity.originalName)
+        if (entity.entityType === 'task') this.todoSync.suppress(`page:${entity.lowerName}`)
+        const nextBlock1 = await this.patchPageBlock1(entity, {}, epoch, { renameKeys: map })
+        this.assertGraph(epoch)
+        const fields = block1RecordFields(nextBlock1)
+        this.store.upsertLocalEntity({ ...entity, ...fields } as EntityRecord, false)
+        // An old key still present (and not re-created by a swap) was skipped: the page already
+        // had the new key.
+        const targetsOfRename = new Set(map.values())
+        if (Object.keys(fields.customProperties).some((k) => map.has(k) && !targetsOfRename.has(k))) {
+          result.conflictPages.push(entity.originalName)
+        }
+        if (nextBlock1 !== entity.rawBlock1Content) result.updatedCount++
+      } catch (err) {
+        if (isGraphChangedError(err)) throw err
+        console.error(
+          `[logseq-advanced-task-manager] failed to rename custom properties on "${entity.originalName}":`,
+          err
+        )
+        result.failedPages.push(entity.originalName)
+      }
+    }
+    if (result.updatedCount > 0) this.store.notify()
+    return result
+  }
+
   public async applyStatusMigrations(
     entityType: EntityType,
     statusMap: ReadonlyMap<string, string>,
@@ -1602,7 +1750,7 @@ export class EntityMutations {
     entity: EntityRecord,
     updates: Record<string, string | null | undefined>,
     epoch: number,
-    opts?: { meta?: Block1MetaUpdate }
+    opts?: { meta?: Block1MetaUpdate; renameKeys?: ReadonlyMap<string, string> }
   ): Promise<string>
   /**
    * With `onlyExistingPropertiesBlock`, writes nothing and resolves `null` unless Block 1 is
@@ -1618,7 +1766,11 @@ export class EntityMutations {
     entity: EntityRecord,
     updates: Record<string, string | null | undefined>,
     epoch: number,
-    opts: { onlyExistingPropertiesBlock?: boolean; meta?: Block1MetaUpdate } = {}
+    opts: {
+      onlyExistingPropertiesBlock?: boolean
+      meta?: Block1MetaUpdate
+      renameKeys?: ReadonlyMap<string, string>
+    } = {}
   ): Promise<string | null> {
     this.assertGraph(epoch)
     const pageUuid = await this.resolveEntityPageUuid(entity, epoch)
@@ -1660,7 +1812,13 @@ export class EntityMutations {
     }
 
     if (!firstContent.trim() || isPropertiesBlock(firstContent)) {
-      const next = patchPropertiesContent(firstContent, updates, nextMeta(firstContent))
+      const next = patchPropertiesContent(
+        firstContent,
+        updates,
+        nextMeta(firstContent),
+        opts.renameKeys
+      )
+      if (next === firstContent) return next
       await logseq.Editor.updateBlock(first.uuid, next)
       return next
     }

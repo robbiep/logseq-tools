@@ -62,6 +62,7 @@ export function createTaskRecord(overrides: Partial<TaskRecord> = {}): TaskRecor
     rawBlock1Content: null,
     hasPropertiesBlock: true,
     statusHistory: [],
+    customProperties: {},
     ...overrides,
   }
 }
@@ -86,6 +87,7 @@ export function createProjectRecord(overrides: Partial<ProjectRecord> = {}): Pro
     rawBlock1Content: null,
     hasPropertiesBlock: true,
     statusHistory: [],
+    customProperties: {},
     ...overrides,
   }
 }
@@ -130,6 +132,7 @@ const GRAPH_STATE_KEYS = [
   'projectSavedViews',
   'viewSorts',
   'hubViewState',
+  'customProperties',
 ] as const satisfies ReadonlyArray<keyof GraphState>
 
 export interface MockStoreSeed {
@@ -353,6 +356,9 @@ export function createMockMutations(
       updateTaskFields: noop,
       updateTaskOrders: noop,
       updateProjectFields: noop,
+      updateCustomProperty: noop,
+      prepareNodePage: async () => null,
+      renameCustomPropertyKeys: async () => ({ updatedCount: 0, failedPages: [], conflictPages: [] }),
       renameEntity: async (oldPageName, newRawTitle) => {
         const parsed = parseEntityPageName(oldPageName)
         if (!parsed) return { newPageName: oldPageName, titleChanged: false, renamed: false }

@@ -1,3 +1,6 @@
+import { normalizePropertyObject } from './properties'
+import type { CustomPropertyNodeFilter } from './types'
+
 export interface RawPageEntity {
   originalName?: string
   name?: string
@@ -12,6 +15,15 @@ export interface PageCandidate {
   aliases: string[]
   isJournal: boolean
   updatedAt: number
+  /** Page properties with kebab-case keys (Logseq reports camelCase), for Node filters. */
+  properties: Record<string, unknown>
+}
+
+export interface PageSearchOptions {
+  /** Node property page filter (`CustomPropertyNodeFilter`). */
+  nodeFilter?: CustomPropertyNodeFilter
+  /** Max results (default 12). An empty query lists pages by Logseq's own `updatedAt`. */
+  limit?: number
 }
 
 export interface PageSearchResult {
@@ -121,6 +133,13 @@ export function parseTitleSegments(title: string): TitleSegment[] {
   return segments
 }
 
+/** Every page property key used in the graph (kebab-case, sorted), e.g. for Settings pickers. */
+export function collectPagePropertyKeys(candidates: readonly PageCandidate[]): string[] {
+  const keys = new Set<string>()
+  for (const c of candidates) for (const k of Object.keys(c.properties)) keys.add(k)
+  return Array.from(keys).sort()
+}
+
 function extractAliases(properties?: Record<string, unknown>): string[] {
   if (!properties) return []
   const raw = properties.alias
@@ -160,6 +179,7 @@ export function normalizePageEntities(
       aliases: extractAliases(page.properties),
       isJournal: Boolean(page['journal?']),
       updatedAt: typeof page.updatedAt === 'number' ? page.updatedAt : 0,
+      properties: normalizePropertyObject(page.properties),
     })
   }
 
@@ -218,13 +238,17 @@ function scoreCandidate(
 
 /**
  * Rank page candidates against a query string and include a "New page" entry
- * when no exact match exists.
+ * when no exact match exists. With `include`, only matching candidates are suggested; a
+ * name that is an existing page `include` rejects still gets the "New page" entry, so choosing
+ * it can report why it can't be used (Node filters, `EntityMutations.prepareNodePage`).
  */
 export function rankPageMatches(
-  candidates: PageCandidate[],
+  allCandidates: PageCandidate[],
   query: string,
-  limit = 12
+  limit = 12,
+  include?: (candidate: PageCandidate) => boolean
 ): PageSearchResult[] {
+  const candidates = include ? allCandidates.filter(include) : allCandidates
   const trimmed = query.trim()
   const lowerQuery = trimmed.toLowerCase()
 

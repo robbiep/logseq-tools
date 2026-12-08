@@ -1,6 +1,7 @@
 import type { EntityType, StatusDefinition, StatusGroupDefinition } from '../model/types'
 import { orderStatusesByGroup } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
+import { createPropertyActionBar, type PropertyDialogActions } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
@@ -11,6 +12,8 @@ export interface StatusPopoverOptions {
   currentStatus: string
   onSelect: (statusName: string) => void
   onClose?: () => void
+  /** Filter/open buttons for the current status (F1.6). */
+  actions?: PropertyDialogActions | null
 }
 
 export function hasActiveStatusPopover(): boolean {
@@ -39,6 +42,18 @@ export function openStatusPopover(
   pop.tabIndex = -1
 
   stopEvents(pop, ['mousedown', 'mouseup', 'click'])
+
+  const currentDef = opts.statuses.find(
+    (st) => st.name.toLowerCase() === opts.currentStatus.toLowerCase()
+  )
+  const currentLabel = doc.createElement('span')
+  currentLabel.className = 'latm-popover-item-label'
+  currentLabel.textContent = currentDef?.name ?? opts.currentStatus
+  const actionBar = createPropertyActionBar(doc, 'Status', opts.actions, () => close(), [
+    ...(currentDef ? [createStatusIcon(doc, currentDef.icon, currentDef.color, 14)] : []),
+    currentLabel,
+  ])
+  if (actionBar) pop.appendChild(actionBar)
 
   const list = doc.createElement('div')
   list.className = 'latm-popover-list'

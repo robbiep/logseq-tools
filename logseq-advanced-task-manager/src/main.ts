@@ -159,7 +159,8 @@ async function main(): Promise<void> {
     store,
     mutations,
     todoSync,
-    searchPages: (query) => pageIndex.search(query),
+    searchPages: (query, opts) => pageIndex.search(query, opts),
+    listPagePropertyKeys: () => pageIndex.listPropertyKeys(),
     openPage,
     openTasksHub: (pane = 'tasks', shiftKey = false) => {
       if (shiftKey) {
@@ -173,6 +174,18 @@ async function main(): Promise<void> {
         mutations.ensureTasksHubPage().then(() => openPage(TASKS_HUB_PAGE_NAME, shiftKey)),
         'Could not open Tasks Hub'
       )
+    },
+    openHubTempView: (req) => {
+      pageViews.openHubTempView(req)
+      const opening = mutations
+        .ensureTasksHubPage()
+        .then(() => openPage(TASKS_HUB_PAGE_NAME, false))
+        .catch((err: unknown) => {
+          // Never leave the request pending: the next, unrelated Hub open would show it.
+          pageViews.cancelPendingTempView(req)
+          throw err
+        })
+      reportFailure({ showToast }, opening, 'Could not open Tasks Hub')
     },
     showToast,
     copyToClipboard,
@@ -233,6 +246,9 @@ async function main(): Promise<void> {
     openSettingsDrawer: () => openSettingsDrawer(ctx),
     rewriteLiveHubStatusFilters: (taskChanges, projectChanges) => {
       pageViews.rewriteHubStatusFilters(taskChanges, projectChanges)
+    },
+    rewriteLiveHubCustomPropertyKeys: (taskRenames, projectRenames) => {
+      pageViews.rewriteHubCustomPropertyKeys(taskRenames, projectRenames)
     },
     saveGraphState: (patch, opts) => store.updateGraphState(patch, opts),
     openTicketConflictModal: (conflict: LiveTicketConflict) => {

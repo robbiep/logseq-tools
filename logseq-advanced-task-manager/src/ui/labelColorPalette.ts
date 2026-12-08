@@ -14,9 +14,8 @@ import { stopEvents } from './popoverPosition'
 export type LabelColorChangeHandler = (label: string, color: string | null) => void
 
 /**
- * Inline color editor for one label (F1.3), shared by the labels picker and the Settings
- * drawer's Label Colors section: the `STATUS_COLOR_PALETTE` swatches, a native custom-color
- * input, and a Reset button that removes the override (disabled while there is none).
+ * Inline color editor for one label (F1.3) in the labels picker: the `STATUS_COLOR_PALETTE`
+ * swatches, a native custom-color input, and a Reset button that removes the override (disabled while there is none).
  *
  * It is a plain element, not a popover: the labels picker shows it inside its own popover so
  * picking a color never closes the label workflow (a second popover would be an "outside click"

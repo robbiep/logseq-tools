@@ -35,6 +35,7 @@ import {
   type FilterState,
   type ProjectFilterState,
   type ProjectRecord,
+  type CustomPropertySortBy,
   type ProjectSortBy,
   type StatusGroupTab,
   type TaskRecord,
@@ -64,6 +65,7 @@ function makeProject(id: number, title: string, status = 'Active'): ProjectRecor
     rawBlock1Content: null,
     hasPropertiesBlock: false,
     statusHistory: [],
+    customProperties: {},
   }
 }
 
@@ -87,6 +89,7 @@ function makeTask(id: number, title: string, overrides: Partial<TaskRecord> = {}
     rawBlock1Content: null,
     hasPropertiesBlock: false,
     statusHistory: [],
+    customProperties: {},
     ...overrides,
   }
 }
@@ -798,7 +801,7 @@ function legacyPriorityCompare(
 
 function legacySortTasks(
   tasks: TaskRecord[],
-  sortBy: TaskSortBy,
+  sortBy: Exclude<TaskSortBy, CustomPropertySortBy>,
   sortDir: 'asc' | 'desc',
   today: Date,
   dateFormat: string | undefined
@@ -861,7 +864,7 @@ function legacySortTasks(
 
 function legacySortProjects(
   projects: ProjectRecord[],
-  sortBy: ProjectSortBy,
+  sortBy: Exclude<ProjectSortBy, CustomPropertySortBy>,
   sortDir: 'asc' | 'desc',
   today: Date,
   dateFormat: string | undefined
@@ -968,8 +971,8 @@ function makeSortFixtures(seed: number, dateFormat: string | undefined) {
   return { tasks, projects }
 }
 
-const ALL_TASK_SORTS: TaskSortBy[] = ['custom', 'id', 'status', 'priority', 'due', 'scheduled', 'created', 'edited', 'statusChanged', 'name']
-const ALL_PROJECT_SORTS: ProjectSortBy[] = ['default', 'id', 'status', 'priority', 'targetDate', 'startDate', 'created', 'edited', 'statusChanged', 'name']
+const ALL_TASK_SORTS: Array<Exclude<TaskSortBy, CustomPropertySortBy>> = ['custom', 'id', 'status', 'priority', 'due', 'scheduled', 'created', 'edited', 'statusChanged', 'name']
+const ALL_PROJECT_SORTS: Array<Exclude<ProjectSortBy, CustomPropertySortBy>> = ['default', 'id', 'status', 'priority', 'targetDate', 'startDate', 'created', 'edited', 'statusChanged', 'name']
 
 describe('S4.2 precomputed sort keys preserve ordering', () => {
   for (const dateFormat of SORT_DATE_FORMATS) {
