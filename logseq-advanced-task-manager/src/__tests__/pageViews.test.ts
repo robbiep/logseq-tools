@@ -2130,6 +2130,33 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     expect(showDoneBtn().classList.contains('latm-toggle-pill-active')).toBe(true)
   })
 
+  it('keeps the page visible when Logseq redirects before the store has moved (DT-7 pre-hide)', async () => {
+    await manager.sync()
+    const header = mainHeader() as HTMLElement
+    const isPending = () => document.documentElement.classList.contains('latm-entity-route-pending')
+
+    // Logseq's renamePage redirects first; the store record still has the old name.
+    window.location.hash = `#/page/${encodeURIComponent(NEW)}`
+    setMainTitle(NEW)
+    manager.syncMainRoute()
+    expect(isPending()).toBe(false)
+    expect(mainHeader()).toBe(header)
+
+    // renameEntity then moves the store record: the same header follows it.
+    store.renameLocalEntity(OLD, NEW)
+    manager.syncMainRoute()
+    expect(isPending()).toBe(false)
+    expect(mainHeader()).toBe(header)
+    expect(header.querySelector('.latm-entity-title')?.textContent).toContain('Q4 Relaunch')
+
+    // A different ticket's route the store doesn't know is still pre-hidden.
+    window.location.hash = `#/page/${encodeURIComponent('Projects/(P-6) Other')}`
+    setMainTitle('Projects/(P-6) Other')
+    manager.syncMainRoute()
+    expect(isPending()).toBe(true)
+    window.location.hash = ''
+  })
+
   it('still unmounts when the entity is deleted rather than renamed', async () => {
     await manager.sync()
     expect(mainHeader()).not.toBeNull()
