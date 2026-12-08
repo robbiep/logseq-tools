@@ -386,6 +386,92 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
+/* F1.6: property dialog filter / open-page buttons (header bar and labels rows). */
+.latm-prop-actions-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.latm-prop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.latm-prop-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+  text-transform: none;
+}
+
+.latm-prop-action-btn:hover,
+.latm-prop-action-btn:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-link-text-color, #3b82f6);
+  outline: none;
+}
+
+.latm-popover-item-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.latm-popover-item-row > .latm-popover-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.latm-prop-select-head {
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-prop-select-head > .latm-prop-select-title {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.latm-prop-current-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 6px 12px;
+}
+
+.latm-prop-current-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 13px;
+  color: var(--ls-primary-text-color, #0f172a);
+}
+
+/* F1.6: header labels button holding the colored label chips. */
+.latm-meta-pill-labels {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.latm-meta-pill-labels .latm-label-chip {
+  cursor: inherit;
+}
+
 .latm-popover-search-wrap {
   padding: 8px;
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
@@ -502,8 +588,21 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   border-color: var(--ls-link-text-color, #3b82f6);
 }
 
-.latm-dp-preview {
+.latm-dp-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 5px;
+  min-height: 22px;
+}
+
+.latm-dp-preview-row .latm-prop-actions[hidden] {
+  display: none;
+}
+
+.latm-dp-preview {
+  min-width: 0;
   font-size: 11.5px;
   color: var(--ls-secondary-text-color, #64748b);
 }
@@ -1227,6 +1326,34 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 .latm-preset-tab-active {
   color: var(--ls-primary-text-color, inherit);
   font-weight: 600;
+}
+
+/* F1.6: unsaved temporary view tab (Status/Priority pill click), italic with a close button. */
+.latm-temp-view-tab {
+  font-style: italic;
+  cursor: default;
+}
+
+.latm-temp-view-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+}
+
+.latm-temp-view-close:hover,
+.latm-temp-view-close:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-primary-text-color, #0f172a);
+  outline: none;
 }
 
 .latm-preset-tab-active::after {

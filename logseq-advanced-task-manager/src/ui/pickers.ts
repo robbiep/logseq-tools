@@ -3,6 +3,11 @@ import type { PluginSettings, Priority, ProjectRecord } from '../model/types'
 import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition } from '../model/workflows'
 import type { UiContext } from './context'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import {
+  appendRowWithActions,
+  createPropertyActionBar,
+  type PropertyDialogActions,
+} from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
@@ -151,7 +156,8 @@ export function openPriorityPicker(
   doc: Document,
   anchor: AnchorRect,
   currentPriority: Priority | null,
-  onSelect: (priority: Priority | null) => void
+  onSelect: (priority: Priority | null) => void,
+  actions?: PropertyDialogActions | null
 ): () => void {
   const { pop, close, attachGlobalListeners } = createBasePopover(
     doc,
@@ -159,10 +165,21 @@ export function openPriorityPicker(
     'Select priority'
   )
 
-  const header = doc.createElement('div')
-  header.className = 'latm-popover-header'
-  header.textContent = 'Priority'
-  pop.appendChild(header)
+  const currentPrioLabel = doc.createElement('span')
+  currentPrioLabel.className = 'latm-popover-item-label'
+  currentPrioLabel.textContent = currentPriority ?? 'No Priority'
+  const actionBar = createPropertyActionBar(doc, 'Priority', actions, () => close(), [
+    createPriorityIcon(doc, currentPriority, 13),
+    currentPrioLabel,
+  ])
+  if (actionBar) {
+    pop.appendChild(actionBar)
+  } else {
+    const header = doc.createElement('div')
+    header.className = 'latm-popover-header'
+    header.textContent = 'Priority'
+    pop.appendChild(header)
+  }
 
   const list = doc.createElement('div')
   list.className = 'latm-popover-list'
@@ -237,6 +254,8 @@ export function openProjectPicker(
     settings: PluginSettings
     onSelect: (projectPageName: string | null) => void
     onCreateNewProject?: (title: string) => void
+    /** Filter/open buttons for the current project (F1.6). */
+    actions?: PropertyDialogActions | null
   }
 ): () => void {
   const { pop, close, attachGlobalListeners } = createBasePopover(
@@ -244,6 +263,24 @@ export function openProjectPicker(
     anchor,
     'Select project'
   )
+  const currentProj = opts.currentProject
+    ? opts.projects.find((p) => p.lowerName === opts.currentProject!.toLowerCase()) ?? null
+    : null
+  const currentProjLabel = doc.createElement('span')
+  currentProjLabel.className = 'latm-popover-item-label'
+  currentProjLabel.textContent = currentProj
+    ? `${currentProj.ticketId} ${currentProj.title}`
+    : opts.currentProject ?? 'No Project'
+  const currentProjStatus = currentProj
+    ? resolveStatusDefinition('project', currentProj.status, opts.settings)
+    : null
+  const actionBar = createPropertyActionBar(doc, 'Project', opts.actions, () => close(), [
+    ...(currentProjStatus
+      ? [createStatusIcon(doc, currentProjStatus.icon, currentProjStatus.color, 13)]
+      : []),
+    currentProjLabel,
+  ])
+  if (actionBar) pop.appendChild(actionBar)
 
   const searchWrap = doc.createElement('div')
   searchWrap.className = 'latm-popover-search-wrap'
@@ -420,6 +457,8 @@ export function openLabelsPicker(
     labelColors: Record<string, string>
     onChange: (nextLabels: string[]) => void
     live?: LiveLabelsSource
+    /** Filter/open buttons on each selected label's row (F1.6); null hides them for a label. */
+    labelActions?: (label: string) => PropertyDialogActions | null
   }
 ): () => void {
   const { pop, close, attachGlobalListeners, onClose } = createBasePopover(
@@ -464,9 +503,10 @@ export function openLabelsPicker(
     const matching = sorted.filter((l) => !qLower || l.toLowerCase().includes(qLower))
 
     for (const labelName of matching) {
+      const isSelected = selected.has(labelName)
       const btn = createDotPickerItem(doc, {
         label: labelName,
-        selected: selected.has(labelName),
+        selected: isSelected,
         dotColor: getLabelColor(labelName, opts.labelColors),
         dotClass: 'latm-label-dot',
       })
@@ -482,7 +522,8 @@ export function openLabelsPicker(
         commit()
         render()
       })
-      list.appendChild(btn)
+      // Filter/open only for selected labels (F1.6), always visible.
+      appendRowWithActions(doc, list, btn, isSelected ? opts.labelActions?.(labelName) : null, close)
     }
 
     const exactExists = sorted.some((l) => l.toLowerCase() === qLower)

@@ -14,6 +14,11 @@
  * - `date`: the shared date picker (`openDatePicker`);
  * - `checkbox`: the pill shows `<Label>: [ ]` (box checked or empty) and toggles on click.
  *
+ * On the headers each dialog also gets the F1.6 filter / open-page buttons for its value(s)
+ * (`createHeaderPropertyActions(...).custom`): single-value dialogs (select, Node) on a
+ * current-value row under the title, text/number in the title row, multi-select options and
+ * multiple-Node chips on each held value; dates get the date picker's journal-page arrow.
+ *
  * Every change is one `EntityMutations.updateCustomProperty` call (one Block 1 write that also
  * stamps `edited::`). Popovers register under `POPOVER_KEYS.picker`, so opening one closes any
  * other picker, and `closeAllPopovers` (modal `Esc`, unload) closes them.
@@ -35,6 +40,13 @@ import { createUiIcon, type UiIconName } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createRemovableChip } from './chips'
 import { createBasePopover, createDotPickerItem } from './pickers'
+import {
+  appendRowWithActions,
+  createHeaderPropertyActions,
+  createPropertyActionBar,
+  createPropertyActionButtons,
+  type PropertyDialogActions,
+} from './propertyActions'
 import { stopEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
 
 /** Icon of each custom property type (header pills; sort options reuse it). */
@@ -56,6 +68,8 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
   const { doc, store } = ctx
   const defs = getCustomPropertyDefsFor(store.settings.customProperties, entity.entityType)
   if (defs.length === 0) return null
+
+  const propActions = createHeaderPropertyActions(ctx, entity.entityType === 'task' ? 'tasks' : 'projects')
 
   const bar = doc.createElement('div')
   bar.className = 'latm-meta-bar latm-cprop-bar'
@@ -92,7 +106,7 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
     pill.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openCustomPropertyEditor(ctx, entity, def, pill)
+      openCustomPropertyEditor(ctx, entity, def, pill, (value) => propActions.custom(def, value))
     })
     bar.appendChild(pill)
   }
@@ -106,12 +120,20 @@ function save(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef, valu
   reportFailure(ctx, ctx.mutations.updateCustomProperty(entity, def.key, value))
 }
 
-/** Opens the editor of `def` for `entity`, anchored at `anchorEl`. */
+/** F1.6 filter/open buttons for one value of the edited property (null: none for it). */
+type ValueActions = (value: string) => PropertyDialogActions | null
+
+/**
+ * Opens the editor of `def` for `entity`, anchored at `anchorEl`. With `actionsFor`, the
+ * editor shows the F1.6 filter/open buttons for the current value(s) (and dates the journal-page
+ * arrow); without it, it renders as a plain editor.
+ */
 export function openCustomPropertyEditor(
   ctx: UiContext,
   entity: EntityRecord,
   def: CustomPropertyDef,
-  anchorEl: HTMLElement
+  anchorEl: HTMLElement,
+  actionsFor?: ValueActions
 ): void {
   const { doc, store } = ctx
   const raw = entity.customProperties[def.key] ?? null
@@ -127,35 +149,50 @@ export function openCustomPropertyEditor(
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => save(ctx, entity, def, formatted),
         onClear: () => save(ctx, entity, def, null),
+        onOpenDatePage: actionsFor ? ctx.openPage : undefined,
       })
       return
     case 'select':
     case 'multi-select':
-      openOptionsPopover(ctx, entity, def, anchor)
+      openOptionsPopover(ctx, entity, def, anchor, actionsFor)
       return
     case 'page-link':
-      openNodePopover(ctx, entity, def, anchor)
+      openNodePopover(ctx, entity, def, anchor, actionsFor)
       return
     default:
-      openValuePopover(ctx, entity, def, anchor)
+      openValuePopover(ctx, entity, def, anchor, actionsFor)
   }
 }
 
 /**
  * The shared picker shell (`createBasePopover`) with a title header; clicks in the page
  * autocomplete dropdown it may open don't close it. Re-positioned once the caller filled it.
+ * `head(close)` may return an F1.6 action header (`createPropertyActionBar`) to show instead of
+ * the plain title; it falls back to the title when it returns null.
  */
 function createCustomPopover(
   doc: Document,
   anchor: AnchorRect,
   title: string,
-  onClose?: () => void
+  onClose?: () => void,
+  head?: (close: () => void) => HTMLElement | null
 ): { pop: HTMLDivElement; close: () => void; reposition: () => void } {
   const base = createBasePopover(doc, anchor, title, 'latm-cprop-popover', {
     mount: 'custom-property-popover',
-    header: title,
+    header: head ? undefined : title,
     keepOpenOnSelector: '.latm-page-ac',
   })
+  if (head) {
+    const el = head(base.close)
+    if (el) {
+      base.pop.prepend(el)
+    } else {
+      const plain = doc.createElement('div')
+      plain.className = 'latm-popover-header'
+      plain.textContent = title
+      base.pop.prepend(plain)
+    }
+  }
   if (onClose) base.onClose(onClose)
   base.attachGlobalListeners()
   queueMicrotask(base.reposition)
@@ -209,10 +246,19 @@ function wireEditorInput(
   }, 0)
 }
 
-/** `text` / `number` input popover with Clear / Save. */
-function openValuePopover(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef, anchor: AnchorRect): void {
+/** `text` / `number` input popover with Clear / Save; the current value's filter button in the title row. */
+function openValuePopover(
+  ctx: UiContext,
+  entity: EntityRecord,
+  def: CustomPropertyDef,
+  anchor: AnchorRect,
+  actionsFor?: ValueActions
+): void {
   const { doc } = ctx
-  const { pop, close } = createCustomPopover(doc, anchor, def.label)
+  const currentRaw = entity.customProperties[def.key]?.trim() || null
+  const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) =>
+    createPropertyActionBar(doc, def.label, currentRaw ? actionsFor?.(currentRaw) : null, closePop)
+  )
 
   const body = doc.createElement('div')
   body.className = 'latm-rename-popover-body'
@@ -266,13 +312,33 @@ function openValuePopover(ctx: UiContext, entity: EntityRecord, def: CustomPrope
  * Choosing a page (click or Enter) saves it at once; Enter on an empty input clears a single
  * Node. A `multiple` Node lists its pages as removable chips above the search.
  */
-function openNodePopover(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef, anchor: AnchorRect): void {
+function openNodePopover(
+  ctx: UiContext,
+  entity: EntityRecord,
+  def: CustomPropertyDef,
+  anchor: AnchorRect,
+  actionsFor?: ValueActions
+): void {
   const { doc } = ctx
   const raw = entity.customProperties[def.key] ?? ''
-  let ac: PageAutocompleteController | null = null
-  const { pop, close, reposition } = createCustomPopover(doc, anchor, def.label, () => ac?.destroy())
-  pop.classList.add('latm-cprop-node-popover')
   const multi = def.multiple === true
+  let ac: PageAutocompleteController | null = null
+  // A single Node: its page on a current-value row under the title, with filter / open (F1.6).
+  const singlePage = multi ? null : String(readCustomPropertyValue(def, raw) ?? '') || null
+  const { pop, close, reposition } = createCustomPopover(
+    doc,
+    anchor,
+    def.label,
+    () => ac?.destroy(),
+    (closePop) =>
+      singlePage
+        ? createPropertyActionBar(doc, def.label, actionsFor?.(singlePage), closePop, [
+            createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS['page-link'], 13),
+            currentValueLabel(doc, singlePage),
+          ])
+        : null
+  )
+  pop.classList.add('latm-cprop-node-popover')
   let pages: string[] = multi ? ((readCustomPropertyValue(def, raw) as string[] | null) ?? []) : []
 
   const input = doc.createElement('input')
@@ -298,6 +364,8 @@ function openNodePopover(ctx: UiContext, entity: EntityRecord, def: CustomProper
           text: page,
           removeLabel: `Remove ${page}`,
           attr: ['data-latm-cprop-page', page],
+          // F1.6: each held page gets its filter / open buttons.
+          trailing: createPropertyActionButtons(doc, actionsFor?.(page), close),
           onRemove: () => {
             pages = pages.filter((p) => p !== page)
             save(ctx, entity, def, pages.length > 0 ? [...pages] : null)
@@ -412,12 +480,33 @@ function openNodePopover(ctx: UiContext, entity: EntityRecord, def: CustomProper
 }
 
 /** `select` (pick one, or clear) and `multi-select` (toggle, each change written) popover. */
-function openOptionsPopover(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef, anchor: AnchorRect): void {
+function openOptionsPopover(
+  ctx: UiContext,
+  entity: EntityRecord,
+  def: CustomPropertyDef,
+  anchor: AnchorRect,
+  actionsFor?: ValueActions
+): void {
   const { doc } = ctx
-  const { pop, close } = createCustomPopover(doc, anchor, def.label)
   const multi = def.type === 'multi-select'
   const current = readCustomPropertyValue(def, entity.customProperties[def.key])
   let selected: string[] = current === null ? [] : Array.isArray(current) ? current : [String(current)]
+  const optionColor = (value: string) =>
+    def.options?.find((o) => o.value.toLowerCase() === value.toLowerCase())?.color ??
+    getLabelColor(value, {})
+  // A select: its value on a current-value row under the title, with filter / open (F1.6);
+  // a multi-select puts them on each selected option's row instead.
+  const singleValue = !multi && selected.length > 0 ? selected[0] : null
+  const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) => {
+    if (!singleValue) return null
+    const dot = doc.createElement('span')
+    dot.className = 'latm-dot'
+    dot.style.backgroundColor = optionColor(singleValue)
+    return createPropertyActionBar(doc, def.label, actionsFor?.(singleValue), closePop, [
+      dot,
+      currentValueLabel(doc, singleValue),
+    ])
+  })
 
   const list = doc.createElement('div')
   list.className = 'latm-popover-list'
@@ -453,7 +542,7 @@ function openOptionsPopover(ctx: UiContext, entity: EntityRecord, def: CustomPro
         save(ctx, entity, def, selected.length > 0 ? selected : null)
         render()
       })
-      list.appendChild(btn)
+      appendRowWithActions(doc, list, btn, multi && isSel ? actionsFor?.(opt.value) : null, close)
     }
     if (selected.length > 0) {
       const clear = doc.createElement('button')
@@ -473,4 +562,12 @@ function openOptionsPopover(ctx: UiContext, entity: EntityRecord, def: CustomPro
     }
   }
   render()
+}
+
+/** The label of a current-value row (`createPropertyActionBar`'s `current`). */
+function currentValueLabel(doc: Document, text: string): HTMLSpanElement {
+  const label = doc.createElement('span')
+  label.className = 'latm-popover-item-label'
+  label.textContent = text
+  return label
 }

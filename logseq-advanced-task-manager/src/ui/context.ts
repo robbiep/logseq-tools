@@ -23,6 +23,11 @@ export interface UiContext {
   listPagePropertyKeys?: () => Promise<string[]>
   openPage: (pageName: string, shiftKey?: boolean) => void
   openTasksHub?: (pane?: HubPane, shiftKey?: boolean) => void
+  /**
+   * Opens the main Tasks Hub on an unsaved temporary view filtered to one property value
+   * (F1.6: the filter button of a Task/Project page property dialog).
+   */
+  openHubTempView?: (req: import('./tasksHub').HubTempViewRequest) => void
   showToast: (msg: string, status?: 'success' | 'info' | 'warning' | 'error') => void
   copyToClipboard: (text: string) => Promise<void>
   isRawPropsShownForPage: (pageLower: string) => boolean

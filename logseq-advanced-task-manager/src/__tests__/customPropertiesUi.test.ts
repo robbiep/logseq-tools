@@ -374,7 +374,7 @@ describe('custom properties UI', () => {
       expect(input.value).toBe('')
       expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeTruthy()
 
-      ;(pop.querySelector('[data-latm-cprop-page="Acme"] button') as HTMLButtonElement).click()
+      ;(pop.querySelector('[data-latm-cprop-page="Acme"] .latm-cprop-option-remove') as HTMLButtonElement).click()
       expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(multiProject, 'client', ['Globex'])
       expect(chips()).toEqual(['Globex'])
     })

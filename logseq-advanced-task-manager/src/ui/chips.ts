@@ -11,6 +11,8 @@ export interface RemovableChipOptions {
   onRemove: () => void
   /** Element shown before the text (e.g. an option's color dot). */
   leading?: HTMLElement
+  /** Element shown between the text and the × (e.g. F1.6 filter/open buttons). */
+  trailing?: HTMLElement | null
   /** `[name, value]` attribute set on the chip (test/host hook). */
   attr?: readonly [string, string]
 }
@@ -32,7 +34,9 @@ export function createRemovableChip(doc: Document, opts: RemovableChipOptions): 
     opts.onRemove()
   })
   if (opts.leading) chip.appendChild(opts.leading)
-  chip.append(txt, rm)
+  chip.appendChild(txt)
+  if (opts.trailing) chip.appendChild(opts.trailing)
+  chip.appendChild(rm)
   return chip
 }
 
