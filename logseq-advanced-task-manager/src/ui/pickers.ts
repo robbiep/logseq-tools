@@ -448,8 +448,9 @@ function labelSetKey(labels: readonly string[]): string {
 
 
 /** Case-insensitive A–Z order shared by both sections of the labels picker. */
+const labelCollator = new Intl.Collator(undefined, { sensitivity: 'base' })
 function compareLabels(a: string, b: string): number {
-  return a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b)
+  return labelCollator.compare(a, b) || a.localeCompare(b)
 }
 
 /** Label rows the labels picker shows at most, across both sections, before they scroll. */
@@ -460,13 +461,10 @@ export const LABELS_PICKER_MIN_UNSELECTED_ROWS = 4
 const LABELS_PICKER_FALLBACK_ROW_PX = 32.5
 
 /**
- * Splits the labels picker's `LABELS_PICKER_VISIBLE_ROWS` row budget between its sections, given
- * how many rows each holds: the unselected list keeps up to `LABELS_PICKER_MIN_UNSELECTED_ROWS`,
- * the Selected section takes what is left, and the list gets any rows the Selected section does
- * not fill. A section holding more rows than it is given scrolls.
- *
- * E.g. with 9 labels: 4 selected / 5 unselected → 4 + 4 (list scrolls); 5 / 4 → 4 (scrolls) + 4;
- * 6 / 3 → 5 (scrolls) + 3; 0 / 9 → 0 + 8 (scrolls). With 8 labels, 8 / 0 → 8 + 0.
+ * Splits the labels picker's `LABELS_PICKER_VISIBLE_ROWS` row budget between its sections: the
+ * unselected list keeps up to `LABELS_PICKER_MIN_UNSELECTED_ROWS`, the Selected section takes what
+ * is left, and the list gets any rows Selected does not fill. A section given fewer rows scrolls.
+ * E.g. 9 labels: 4 selected / 5 unselected → 4 + 4; 5 / 4 → 4 + 4; 6 / 3 → 5 + 3; 0 / 9 → 0 + 8.
  */
 export function allocateLabelsPickerRows(
   selectedRows: number,
@@ -478,34 +476,16 @@ export function allocateLabelsPickerRows(
   return { selected, unselected }
 }
 
-/** The labels picker row whose inline color palette is open: one row of one section at most. */
-type LabelColorEditing = { section: 'selected' | 'all'; labelLower: string } | null
-
 /**
  * Multi-select labels popover (U-17). Every toggle calls `onChange` with the full next list.
  *
- * Each label is either selected or not, and is listed in exactly one of two sections. Rows of
- * both sections are the same `createDotPickerItem` row (same font, padding and height), so
- * selecting or removing a label moves one identical row from one section to the other.
- *
- * Layout, top to bottom (the popover itself never scrolls):
- * 1. Search/create input (`.latm-popover-search-wrap`): filters the unselected list; `Enter`
- *    selects the existing label matching the query ignoring case, else creates and selects it.
- * 2. Selected section (`[data-latm-labels-selected]`, only while labels are selected): a
- *    `Labels · N selected` header with `Clear` (deselects all, one `onChange`), then the selected
- *    labels A–Z, NOT filtered by the search. Each `.latm-labels-selected-row` has the color dot
- *    button (with `onLabelColorChange`), the label (clicking it removes the label), the F1.6
- *    filter/open buttons (`labelActions`) and a remove `×` (`[data-latm-label-remove]`).
- * 3. Unselected list (`.latm-popover-list`): the matching labels that are not selected, A–Z;
- *    clicking one selects it. `Create "<query>"` is the last row.
- *
- * The two sections share one budget of `LABELS_PICKER_VISIBLE_ROWS` (8) rows, split by
- * `allocateLabelsPickerRows` on every render (toggles and typing): each section's `max-height`
- * fits exactly its share of rows (row height measured from a real row, since it follows the host
- * font) and it scrolls past that.
- *
- * Re-renders keep both containers' `scrollTop`, and the popover is positioned once, on open.
- * Both scroll areas show edge shadows while rows are hidden above / below (`bindScrollShadows`).
+ * Top to bottom: the search/create input (filters the list; `Enter` selects the label matching
+ * ignoring case, else creates it), the Selected section (`[data-latm-labels-selected]`, only while
+ * labels are selected: `Labels · N selected` + `Clear`, then the selected labels A–Z with F1.6
+ * actions and a remove `×`), then the unselected list A–Z ending in `Create "<query>"`. Each
+ * label is in exactly one section, as the same `createDotPickerItem` row, so a toggle moves one
+ * identical row. Both sections share `allocateLabelsPickerRows`' row budget, keep `scrollTop`
+ * across re-renders and show edge shadows (`bindScrollShadows`); the popover is positioned once.
  *
  * With `live`, the selection follows changes the picker did not make itself, e.g. a Logseq
  * `Cmd+Z` / `Cmd+Shift+Z` while the picker is open (B2.6): label writes are not optimistic,
@@ -540,8 +520,19 @@ export function openLabelsPicker(
   const known = new Set<string>([...opts.availableLabels, ...opts.selectedLabels])
   /** Colors as the picker shows them, updated on each color edit made here. */
   let labelColors = opts.labelColors
-  let colorEditing: LabelColorEditing = null
+  /** Lowercased label whose inline color palette is open; closed whenever the label moves. */
+  let colorEditing: string | null = null
   const onLabelColorChange = opts.onLabelColorChange
+
+  /** A non-focusing `<button>` (see the popover `mousedown` below) running `onClick`. */
+  const button = (className: string, attr: [string, string], onClick: () => void) => {
+    const btn = doc.createElement('button')
+    btn.type = 'button'
+    btn.className = `${className} forbid-edit`
+    btn.setAttribute(...attr)
+    btn.addEventListener('click', onClick)
+    return btn
+  }
 
   const searchWrap = doc.createElement('div')
   searchWrap.className = 'latm-popover-search-wrap'
@@ -558,13 +549,17 @@ export function openLabelsPicker(
   selectedSection.className = 'latm-labels-selected'
   selectedSection.setAttribute('data-latm-labels-selected', '')
   const selectedHeader = doc.createElement('div')
-  selectedHeader.className = 'latm-popover-header latm-labels-selected-header'
+  selectedHeader.className = 'latm-popover-header latm-popover-header-row latm-labels-selected-header'
   const selectedCount = doc.createElement('span')
   selectedCount.className = 'latm-labels-selected-count'
-  const clearBtn = doc.createElement('button')
-  clearBtn.type = 'button'
-  clearBtn.className = 'latm-labels-clear-btn forbid-edit'
-  clearBtn.setAttribute('data-latm-labels-clear', '')
+  const clearBtn = button('latm-labels-clear-btn', ['data-latm-labels-clear', ''], () => {
+    if (selected.size > 0) {
+      selected.clear()
+      colorEditing = null
+      commit()
+    }
+    render()
+  })
   clearBtn.textContent = 'Clear'
   clearBtn.title = 'Remove all labels'
   selectedHeader.append(selectedCount, clearBtn)
@@ -576,7 +571,6 @@ export function openLabelsPicker(
   list.className = 'latm-popover-list'
   pop.appendChild(list)
 
-  // Edge shadows while either scroll area has rows hidden above / below.
   const selectedShadows = bindScrollShadows(selectedBody)
   const listShadows = bindScrollShadows(list)
   onClose(() => {
@@ -584,11 +578,9 @@ export function openLabelsPicker(
     listShadows.destroy()
   })
 
-  // Row buttons never take focus, so the search input keeps focus and caret across toggles
-  // (a focused row button would be replaced by the re-render). Palette inputs still focus.
+  // Buttons never take focus, so the search input keeps focus and caret across re-renders.
   pop.addEventListener('mousedown', (e) => {
-    const target = e.target as Element | null
-    if (target?.closest?.('button') && !target.closest('input')) e.preventDefault()
+    if ((e.target as Element | null)?.closest?.('button')) e.preventDefault()
   })
 
   /** Store value last seen by the picker, and committed lists not yet seen in the store. */
@@ -601,20 +593,8 @@ export function openLabelsPicker(
     opts.onChange(next)
   }
 
-  const isColorEditing = (section: 'selected' | 'all', lower: string) =>
-    onLabelColorChange !== undefined &&
-    colorEditing?.section === section &&
-    colorEditing.labelLower === lower
-
-  /**
-   * One label row, identical in both sections: the dot picker item (clicking it toggles the
-   * label), wrapped with its color dot button (F1.3) when colors are editable, plus its inline
-   * palette when expanded.
-   */
-  const labelRow = (
-    section: 'selected' | 'all',
-    label: string
-  ): { row: HTMLElement; palette: HTMLElement | null } => {
+  /** One label row, identical in both sections (click toggles), plus its open color palette. */
+  const labelRow = (label: string): { row: HTMLElement; palette: HTMLElement | null } => {
     const item = createDotPickerItem(doc, {
       label,
       selected: false,
@@ -622,20 +602,16 @@ export function openLabelsPicker(
       dotClass: 'latm-label-dot',
     })
     item.title = label
-    item.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      toggle(label)
-    })
+    item.addEventListener('click', () => toggle(label))
     if (!onLabelColorChange) return { row: item, palette: null }
     const lower = label.toLowerCase()
-    const expanded = isColorEditing(section, lower)
+    const expanded = colorEditing === lower
     const row = wrapWithColorButton(doc, item, {
       name: label,
       dotSelector: '.latm-label-dot',
       expanded,
       onToggle: () => {
-        colorEditing = expanded ? null : { section, labelLower: lower }
+        colorEditing = expanded ? null : lower
         render()
       },
     })
@@ -653,27 +629,20 @@ export function openLabelsPicker(
     return { row, palette }
   }
 
-  /** Row height per section, measured once from a real row (0 until one has laid out). */
-  const rowHeights = { selected: 0, list: 0 }
-  const rowHeight = (section: keyof typeof rowHeights, row: Element | null): number => {
-    if (rowHeights[section] <= 0) rowHeights[section] = row?.getBoundingClientRect().height ?? 0
-    return rowHeights[section] > 0 ? rowHeights[section] : LABELS_PICKER_FALLBACK_ROW_PX
-  }
+  /** Row height, measured once from a real row (rows are identical in both sections). */
+  let rowPx = 0
   /** Sets `el`'s `max-height` to fit exactly `rows` rows plus its gaps and vertical padding. */
-  const fitRows = (el: HTMLElement, rows: number, height: number) => {
+  const fitRows = (el: HTMLElement, rows: number) => {
+    if (rowPx <= 0) rowPx = el.firstElementChild?.getBoundingClientRect().height ?? 0
     const style = (doc.defaultView ?? window).getComputedStyle(el)
     const gap = parseFloat(style.rowGap) || 0
     const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+    const height = rowPx > 0 ? rowPx : LABELS_PICKER_FALLBACK_ROW_PX
     el.style.maxHeight = `${rows * height + Math.max(rows - 1, 0) * gap + padding}px`
   }
 
-  /** Rows (not palettes) currently rendered in each section. */
-  let selectedRowCount = 0
-  let listRowCount = 0
-
   const renderSelected = () => {
     const labels = Array.from(selected).sort(compareLabels)
-    selectedRowCount = labels.length
     if (labels.length === 0) {
       selectedSection.remove()
       selectedBody.replaceChildren()
@@ -687,105 +656,83 @@ export function openLabelsPicker(
       const row = doc.createElement('div')
       row.className = 'latm-popover-item-row latm-labels-selected-row'
       row.setAttribute('data-latm-labels-selected-row', label)
-      const { row: lead, palette } = labelRow('selected', label)
+      const { row: lead, palette } = labelRow(label)
       row.appendChild(lead)
       const actions = createPropertyActionButtons(doc, opts.labelActions?.(label), close)
       if (actions) row.appendChild(actions)
-
-      const remove = doc.createElement('button')
-      remove.type = 'button'
-      remove.className = 'latm-labels-remove-btn forbid-edit'
-      remove.setAttribute('data-latm-label-remove', label)
+      const remove = button('latm-prop-action-btn latm-labels-remove-btn', ['data-latm-label-remove', label], () =>
+        toggle(label)
+      )
       remove.setAttribute('aria-label', `Remove ${label}`)
       remove.title = `Remove ${label}`
       remove.appendChild(createUiIcon(doc, 'close', 12))
-      remove.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        toggle(label)
-      })
       row.appendChild(remove)
-
       nodes.push(row)
       if (palette) nodes.push(palette)
     }
     selectedBody.replaceChildren(...nodes)
   }
 
-  const renderList = () => {
+  /** Known label equal to `query` ignoring case. */
+  const findKnown = (query: string) => {
+    const lower = query.toLowerCase()
+    return Array.from(known).find((l) => l.toLowerCase() === lower)
+  }
+
+  /** Renders the unselected list; returns its row count (palettes excluded). */
+  const renderList = (): number => {
     const q = input.value.trim()
     const qLower = q.toLowerCase()
-
-    const sorted = Array.from(known).sort(compareLabels)
-    const matching = sorted.filter(
-      (l) => !selected.has(l) && (!qLower || l.toLowerCase().includes(qLower))
-    )
+    const matching = Array.from(known)
+      .filter((l) => !selected.has(l) && (!qLower || l.toLowerCase().includes(qLower)))
+      .sort(compareLabels)
 
     const nodes: HTMLElement[] = []
     for (const labelName of matching) {
-      const { row, palette } = labelRow('all', labelName)
+      const { row, palette } = labelRow(labelName)
       nodes.push(row)
       if (palette) nodes.push(palette)
     }
 
-    const exactExists = sorted.some((l) => l.toLowerCase() === qLower)
-    const showCreate = q !== '' && !exactExists
-    listRowCount = matching.length + (showCreate ? 1 : 0)
+    const showCreate = q !== '' && !findKnown(q)
     if (showCreate) {
-      const createBtn = doc.createElement('button')
-      createBtn.type = 'button'
-      createBtn.className = 'latm-popover-item forbid-edit'
-      createBtn.setAttribute('data-latm-label-create', q)
-      createBtn.appendChild(createUiIcon(doc, 'plus', 13))
+      const createBtn = button('latm-popover-item', ['data-latm-label-create', q], () => addFromQuery(q))
       const txt = doc.createElement('span')
       txt.className = 'latm-popover-item-label'
       txt.textContent = `Create "${q}"`
-      createBtn.appendChild(txt)
-      createBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        addFromQuery(q)
-      })
+      createBtn.append(createUiIcon(doc, 'plus', 13), txt)
       nodes.push(createBtn)
     }
     list.replaceChildren(...nodes)
+    return matching.length + (showCreate ? 1 : 0)
   }
 
-  /**
-   * Rebuilds both sections, sizes them to their share of the row budget, then puts back their
-   * scroll offsets (one replace per section, no `textContent = ''` collapse) and edge shadows.
-   */
+  /** Rebuilds both sections, splits the row budget, and restores scroll offsets and shadows. */
   const render = () => {
     const selectedTop = selectedBody.scrollTop
     const listTop = list.scrollTop
     renderSelected()
-    renderList()
-    const rows = allocateLabelsPickerRows(selectedRowCount, listRowCount)
-    if (selectedRowCount > 0) {
-      const row = selectedBody.querySelector('.latm-labels-selected-row')
-      fitRows(selectedBody, rows.selected, rowHeight('selected', row))
-    }
-    fitRows(list, rows.unselected, rowHeight('list', list.firstElementChild))
+    const rows = allocateLabelsPickerRows(selected.size, renderList())
+    if (selected.size > 0) fitRows(selectedBody, rows.selected)
+    fitRows(list, rows.unselected)
     selectedBody.scrollTop = selectedTop
     list.scrollTop = listTop
     selectedShadows.update()
     listShadows.update()
   }
 
-  /** Moves `label` to the other section and commits. */
+  /** Moves `label` to the other section and commits; its palette never follows it. */
   const toggle = (label: string) => {
     if (selected.has(label)) selected.delete(label)
     else selected.add(label)
-    // A palette never follows its label into the other section.
-    if (colorEditing?.labelLower === label.toLowerCase()) colorEditing = null
+    if (colorEditing === label.toLowerCase()) colorEditing = null
     commit()
     render()
   }
 
   /** Selects the known label matching `query` ignoring case, else creates it; clears the input. */
   const addFromQuery = (query: string) => {
-    const qLower = query.toLowerCase()
-    const label = Array.from(known).find((l) => l.toLowerCase() === qLower) ?? query
+    const label = findKnown(query) ?? query
     input.value = ''
     if (!selected.has(label)) {
       known.add(label)
@@ -794,16 +741,6 @@ export function openLabelsPicker(
     }
     render()
   }
-
-  clearBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (selected.size > 0) {
-      selected.clear()
-      commit()
-    }
-    render()
-  })
 
   // Typing re-splits the row budget too: the list's row count changes.
   input.addEventListener('input', render)
@@ -845,6 +782,7 @@ export function openLabelsPicker(
         selected.add(label)
         known.add(label)
       }
+      colorEditing = null
       render()
     }
     onClose(live.subscribe(syncFromStore))

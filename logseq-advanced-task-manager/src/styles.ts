@@ -563,16 +563,11 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 }
 
 /* ---------- Labels picker Selected section (U-17) ---------- */
-/* Between the search input and the unselected list; its rows are ordinary picker rows. */
 .latm-labels-selected {
-  box-sizing: border-box;
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
 .latm-labels-selected-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 8px;
   border-bottom: none;
   padding-bottom: 2px;
@@ -607,14 +602,13 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   outline: none;
 }
 
-/* Labels picker list: max-height is set inline (padding included) by openLabelsPicker. */
+/* openLabelsPicker sets both scroll areas' max-height inline, padding included. */
+.latm-labels-selected-body,
 .latm-labels-popover .latm-popover-list {
   box-sizing: border-box;
 }
 
 .latm-labels-selected-body {
-  /* openLabelsPicker sets max-height to its share of the 8-row budget (padding included). */
-  box-sizing: border-box;
   overflow-y: auto;
   padding: 0 4px 4px;
   display: flex;
@@ -622,37 +616,20 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   gap: 2px;
 }
 
+/* A .latm-prop-action-btn that stays neutral on hover. */
 .latm-labels-remove-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  margin: 0;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--ls-secondary-text-color, #64748b);
-  cursor: pointer;
 }
 
 .latm-labels-remove-btn:hover,
 .latm-labels-remove-btn:focus-visible {
-  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
   color: var(--ls-primary-text-color, #1e293b);
-  outline: none;
 }
 
 /*
- * Scroll shadows (U-17, ui/scrollShadows.ts): inset edge shadows on the scroll container itself
- * while content is hidden above / below. Nothing is added to the container's flow, so rows never
- * shift and the shadow stays on the container's edges whatever its content or host styles.
- *
- * Both shadows are always declared, top then bottom, and only their colors change: the
- * transition interpolates shadow lists position by position, so a list that grew from one
- * (bottom) to two (top, bottom) entries would animate the bottom shadow toward the top.
+ * Scroll shadows (ui/scrollShadows.ts): inset shadows on the container itself, so rows never shift.
+ * Both are always declared and only their colors change: transitions pair shadow-list entries by
+ * position, so a list growing from one entry to two would animate the bottom shadow upward.
  */
 .latm-scroll-shadows {
   --latm-scroll-shadow-up: rgba(0, 0, 0, 0);
