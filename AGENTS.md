@@ -50,7 +50,7 @@ This repository is a multi-project monorepo containing independent sub-projects 
 
 ## 8. Task and Session Naming
 
-When a task includes a `TASK_ID`, that identifier MUST be preserved in all generated session and worktree names.
+When a task includes a `TASK_ID`, that identifier MUST be preserved in all generated session and worktree names. Task ID can be called Story, or Ticket. Format is usually "<TextID>-<NumericID>", for example "PROJ-42" or "F-1.2.1".
 
 Naming conventions:
 
