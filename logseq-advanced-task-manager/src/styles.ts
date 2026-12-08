@@ -719,8 +719,10 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 .latm-identity-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  /* Always one line: long project/entity titles truncate instead of wrapping (U-9). */
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 4px;
   margin-bottom: 10px;
   font-size: 12.5px;
 }
@@ -729,7 +731,9 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  padding: 3px 6px;
+  min-width: 0;
+  flex-shrink: 1;
   border-radius: 6px;
   border: none;
   background: transparent;
@@ -739,12 +743,21 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   cursor: pointer;
 }
 
+/* Project crumb title truncates to the same length as the current entity title. */
+.latm-breadcrumb-btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40ch;
+}
+
 .latm-breadcrumb-btn:hover {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
   color: var(--ls-primary-text-color, inherit);
 }
 
 .latm-breadcrumb-sep {
+  flex-shrink: 0;
   color: var(--ls-secondary-text-color, #94a3b8);
   opacity: 0.6;
 }
@@ -767,6 +780,7 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 
 /* Plain, non-interactive ticket ID pill in the detail-page breadcrumb (U-9). */
 .latm-ticket-pill {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
@@ -788,6 +802,11 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 /* Project header: progress bar sits beside the delete button, after the spacer. */
 .latm-identity-row .latm-progress-bar-wrap {
   margin-right: 4px;
+}
+
+.latm-identity-row .latm-progress-bar-wrap,
+.latm-identity-row .latm-icon-btn {
+  flex-shrink: 0;
 }
 
 .latm-icon-btn {
