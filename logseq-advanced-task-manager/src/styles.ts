@@ -719,8 +719,10 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 .latm-identity-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
+  /* Always one line: long project/entity titles truncate instead of wrapping (U-9). */
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: 4px;
   margin-bottom: 10px;
   font-size: 12.5px;
 }
@@ -728,8 +730,10 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 .latm-breadcrumb-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  gap: 6px;
+  padding: 3px 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
   border-radius: 6px;
   border: none;
   background: transparent;
@@ -739,38 +743,79 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   cursor: pointer;
 }
 
+/* Project crumb title truncates to the same length as the current entity title. */
+/* Entity crumbs (project / parent task) shrink and truncate; root crumbs never do. */
+.latm-breadcrumb-entity {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.latm-breadcrumb-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40ch;
+}
+
 .latm-breadcrumb-btn:hover {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
   color: var(--ls-primary-text-color, inherit);
 }
 
 .latm-breadcrumb-sep {
+  flex-shrink: 0;
   color: var(--ls-secondary-text-color, #94a3b8);
   opacity: 0.6;
 }
 
-.latm-ticket-chip {
+.latm-breadcrumb-current {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
+  gap: 6px;
+  /* Same horizontal padding as .latm-breadcrumb-btn so every crumb sits evenly beside "/". */
+  padding: 3px 6px;
+  min-width: 0;
+  color: var(--ls-primary-text-color, inherit);
+  font-weight: 500;
+}
+
+.latm-breadcrumb-current-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40ch;
+}
+
+/* Plain, non-interactive ticket ID pill in the detail-page breadcrumb (U-9). */
+.latm-ticket-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
   border-radius: 6px;
   border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
   background: var(--ls-primary-background-color, transparent);
   color: var(--ls-secondary-text-color, #64748b);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  cursor: pointer;
-}
-
-.latm-ticket-chip:hover {
-  border-color: var(--ls-link-text-color, #3b82f6);
-  color: var(--ls-primary-text-color, inherit);
+  cursor: default;
+  user-select: text;
 }
 
 .latm-identity-spacer {
   flex: 1;
+}
+
+/* Project header: progress bar sits beside the delete button, after the spacer. */
+.latm-identity-row .latm-progress-bar-wrap {
+  margin-right: 4px;
+}
+
+.latm-identity-row .latm-progress-bar-wrap,
+.latm-identity-row .latm-icon-btn {
+  flex-shrink: 0;
 }
 
 .latm-icon-btn {
