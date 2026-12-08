@@ -584,6 +584,23 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     tasksCrumb.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Tasks Hub', false)
   })
+  it('renders a Linear-style breadcrumb with a non-interactive ticket pill (U-9)', async () => {
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    await manager.sync()
+
+    const header = document.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    const row = header.querySelector('.latm-identity-row') as HTMLElement
+    const crumbs = Array.from(row.querySelectorAll('.latm-breadcrumb-btn')).map((b) => b.textContent)
+    expect(crumbs[0]).toBe('Tasks')
+    const pill = row.querySelector('.latm-breadcrumb-current .latm-ticket-pill') as HTMLElement
+    expect(pill.tagName).toBe('SPAN')
+    expect(pill.textContent).toBe(task.ticketId)
+    expect(row.querySelector('.latm-breadcrumb-current-title')?.textContent).toBe(task.title)
+    pill.click()
+    expect(ctx.copyToClipboard).not.toHaveBeenCalled()
+    // Title stays on its own line, below the breadcrumb.
+    expect(header.querySelector('.latm-title-row .latm-entity-title')).not.toBeNull()
+  })
 })
 
 describe('PageViewsManager (Page property hiding on Task & Project pages)', () => {

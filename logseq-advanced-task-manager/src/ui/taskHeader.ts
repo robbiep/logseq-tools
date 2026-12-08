@@ -10,7 +10,6 @@ import {
   sanitizeTitleForPageName,
   UNCLOSED_WIKILINK_CANCEL_MESSAGE,
   UNCLOSED_WIKILINK_WARNING_MESSAGE,
-  toWikiLink,
 } from '../model/naming'
 import { sortTasks } from '../model/query'
 import type { TaskRecord } from '../model/types'
@@ -113,7 +112,7 @@ export function renderTaskHeader(
     projCrumb.className = 'latm-breadcrumb-btn forbid-edit'
     projCrumb.appendChild(createUiIcon(doc, 'project', 12))
     const pTxt = doc.createElement('span')
-    pTxt.textContent = proj ? `${proj.ticketId} ${proj.title}` : task.project
+    pTxt.textContent = proj ? proj.title : task.project
     projCrumb.appendChild(pTxt)
     projCrumb.addEventListener('click', (e) => {
       e.preventDefault()
@@ -143,17 +142,19 @@ export function renderTaskHeader(
     identityRow.append(sep, parentCrumb)
   }
 
-  const ticketChip = doc.createElement('button')
-  ticketChip.type = 'button'
-  ticketChip.className = 'latm-ticket-chip forbid-edit'
-  ticketChip.title = 'Click to copy Markdown link'
-  ticketChip.textContent = task.ticketId
-  ticketChip.appendChild(createUiIcon(doc, 'copy', 11))
-  ticketChip.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    void ctx.copyToClipboard(toWikiLink(task.originalName))
-  })
+  // Current-entity crumb (U-9): plain, non-interactive ticket pill + title.
+  const currentSep = doc.createElement('span')
+  currentSep.className = 'latm-breadcrumb-sep'
+  currentSep.textContent = '/'
+  const currentCrumb = doc.createElement('span')
+  currentCrumb.className = 'latm-breadcrumb-current'
+  const ticketPill = doc.createElement('span')
+  ticketPill.className = 'latm-ticket-pill'
+  ticketPill.textContent = task.ticketId
+  const currentTitle = doc.createElement('span')
+  currentTitle.className = 'latm-breadcrumb-current-title'
+  currentTitle.textContent = task.title || '(Untitled Task)'
+  currentCrumb.append(ticketPill, currentTitle)
 
   const spacer = doc.createElement('div')
   spacer.className = 'latm-identity-spacer'
@@ -170,7 +171,7 @@ export function renderTaskHeader(
     ctx.openConfirmDeleteTask(task)
   })
 
-  identityRow.append(ticketChip, spacer, deleteBtn)
+  identityRow.append(currentSep, currentCrumb, spacer, deleteBtn)
   card.appendChild(identityRow)
 
   // 2. Editable Title Row

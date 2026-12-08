@@ -749,28 +749,45 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   opacity: 0.6;
 }
 
-.latm-ticket-chip {
+.latm-breadcrumb-current {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ls-primary-text-color, inherit);
+  font-weight: 500;
+}
+
+.latm-breadcrumb-current-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40ch;
+}
+
+/* Plain, non-interactive ticket ID pill in the detail-page breadcrumb (U-9). */
+.latm-ticket-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
   border-radius: 6px;
   border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
   background: var(--ls-primary-background-color, transparent);
   color: var(--ls-secondary-text-color, #64748b);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  cursor: pointer;
-}
-
-.latm-ticket-chip:hover {
-  border-color: var(--ls-link-text-color, #3b82f6);
-  color: var(--ls-primary-text-color, inherit);
+  cursor: default;
+  user-select: text;
 }
 
 .latm-identity-spacer {
   flex: 1;
+}
+
+/* Project header: progress bar sits beside the delete button, after the spacer. */
+.latm-identity-row .latm-progress-bar-wrap {
+  margin-right: 4px;
 }
 
 .latm-icon-btn {

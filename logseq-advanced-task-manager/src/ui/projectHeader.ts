@@ -9,7 +9,6 @@ import {
   formatRenameNotification,
   hasUnclosedWikiLink,
   sanitizeTitleForPageName,
-  toWikiLink,
   UNCLOSED_WIKILINK_CANCEL_MESSAGE,
   UNCLOSED_WIKILINK_WARNING_MESSAGE,
 } from '../model/naming'
@@ -127,17 +126,19 @@ export function renderProjectHeader(
     }
   })
 
-  const ticketChip = doc.createElement('button')
-  ticketChip.type = 'button'
-  ticketChip.className = 'latm-ticket-chip forbid-edit'
-  ticketChip.title = 'Click to copy Markdown link'
-  ticketChip.textContent = project.ticketId
-  ticketChip.appendChild(createUiIcon(doc, 'copy', 11))
-  ticketChip.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    void ctx.copyToClipboard(toWikiLink(project.originalName))
-  })
+  // Current-entity crumb (U-9): plain, non-interactive ticket pill + title.
+  const currentSep = doc.createElement('span')
+  currentSep.className = 'latm-breadcrumb-sep'
+  currentSep.textContent = '/'
+  const currentCrumb = doc.createElement('span')
+  currentCrumb.className = 'latm-breadcrumb-current'
+  const ticketPill = doc.createElement('span')
+  ticketPill.className = 'latm-ticket-pill'
+  ticketPill.textContent = project.ticketId
+  const currentTitle = doc.createElement('span')
+  currentTitle.className = 'latm-breadcrumb-current-title'
+  currentTitle.textContent = project.title || '(Untitled Project)'
+  currentCrumb.append(ticketPill, currentTitle)
 
   const progWrap = doc.createElement('div')
   progWrap.className = 'latm-progress-bar-wrap'
@@ -167,7 +168,7 @@ export function renderProjectHeader(
     ctx.openConfirmDeleteProject(project)
   })
 
-  identityRow.append(projCrumb, ticketChip, progWrap, spacer, deleteBtn)
+  identityRow.append(projCrumb, currentSep, currentCrumb, spacer, progWrap, deleteBtn)
   card.appendChild(identityRow)
 
   // 2. Editable Title Row
