@@ -70,7 +70,9 @@ Because `<Title>` lives in the Logseq page name (which maps to a Markdown filena
   - Format the new page name while preserving the existing ticket ID: e.g. `Tasks/(T-42) Call dad` → `Tasks/(T-42) Call mom`.
   - Rename via `logseq.Editor.renamePage(oldOriginalName, newOriginalName)` (wrapped so the current route is preserved), then bump `edited::` and show a `Renamed T-42 from "…" to "…"` toast.
   - **Reference integrity:** After every rename the plugin rewrites matching `project::` / `parent-task::` property links on affected Task pages, in case Logseq OG did not rewrite them itself.
-  - If the target page name already exists as an empty stub page (no content, no children), the stub is deleted before renaming.
+  - If the target page name already exists as an empty stub page (no content, no children, confirmed via `isPageConfirmedEmpty`), the stub is deleted before renaming; if it has content (or its emptiness cannot be confirmed), the rename is refused with an error and nothing is changed. Every rename entry point gets this check from `renameEntity` itself.
+  - The rename is verified before anything else is written: if `renamePage` silently did nothing (the new name does not resolve to the renamed page, or the old page still holds content), the rename fails without repairing links or changing the cache. Once verified, the cache moves to the new name before link repair and the `edited::` write, so a later failure never leaves both names listed.
+  - Renames of the same entity run one at a time (a second rename waits and applies on top of the first), and live ticket-conflict detection ignores that ticket while its rename is in progress.
 
 ---
 

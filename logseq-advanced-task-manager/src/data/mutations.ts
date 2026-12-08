@@ -48,6 +48,7 @@ import {
 import { getDefaultStatusName, resolveStatusDefinition } from '../model/workflows'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
+import { isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
 
@@ -122,6 +123,12 @@ export interface BulkProgressEvent {
 }
 
 export type BulkProgressListener = (event: BulkProgressEvent) => void
+
+/**
+ * Runs `fn` while live ticket reconciliation ignores `ticketId` (`TicketReconciler.withTicketSuppressed`).
+ * Registered with `EntityMutations.setTicketSuppressor`.
+ */
+export type TicketSuppressor = <T>(ticketId: string, fn: () => Promise<T>) => Promise<T>
 
 /** A main-view route captured before a page delete, for `withRoutePreserved`. */
 interface RouteSnapshot {
@@ -206,6 +213,10 @@ export class EntityMutations {
   }
   /** Tail of the promise chain that serializes ticket-ID allocation + page creation. */
   private creationLock: Promise<void> = Promise.resolve()
+  /** Per-ticket-ID (upper-case) tails of the promise chains that serialize `renameEntity`. */
+  private renameLocks = new Map<string, Promise<void>>()
+  /** Mutes the live `TicketReconciler` for a ticket while `renameEntity` runs (see `setTicketSuppressor`). */
+  private ticketSuppressor: TicketSuppressor | null = null
   /**
    * Page names handed out by `allocateUniquePageName` in the current graph epoch. Covers
    * allocations whose page isn't (yet) in the store, e.g. a create that failed after
@@ -231,6 +242,35 @@ export class EntityMutations {
    */
   public setEntityDeletedListener(listener: ((deleted: DeletedEntityRef) => void) | null): void {
     this.entityDeletedListener = listener
+  }
+
+  /**
+   * Registers how `renameEntity` mutes the live `TicketReconciler` for the ticket it renames:
+   * the rename's own `DB.onChanged` events (blocks linking the new name while the store still
+   * holds the old one) would otherwise read as an external rename or a duplicate-ticket conflict.
+   * Without one (tests, before wiring), renames run unsuppressed.
+   */
+  public setTicketSuppressor(suppressor: TicketSuppressor | null): void {
+    this.ticketSuppressor = suppressor
+  }
+
+  /**
+   * Runs `fn` after every earlier `withRenameLock` call for the same ticket has settled, so two
+   * renames of one entity never interleave their `renamePage` / link repair / Block 1 writes.
+   * A rejection is returned to the caller but never blocks later callers. Not reentrant.
+   */
+  private withRenameLock<T>(ticketId: string, fn: () => Promise<T>): Promise<T> {
+    const key = ticketId.trim().toUpperCase()
+    const run = (this.renameLocks.get(key) ?? Promise.resolve()).then(fn)
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    )
+    this.renameLocks.set(key, tail)
+    void tail.then(() => {
+      if (this.renameLocks.get(key) === tail) this.renameLocks.delete(key)
+    })
+    return run
   }
 
   /**
@@ -1174,13 +1214,28 @@ export class EntityMutations {
     this.store.upsertLocalEntity(updated)
   }
 
+  /**
+   * Renames a Task/Project page to `newRawTitle` (sanitized; the ticket ID is kept), then repairs
+   * child `project::` / `parent-task::` links and stamps `edited::`.
+   *
+   * - Serialized per ticket ID: an overlapping rename of the same entity waits for the earlier
+   *   one, then applies on top of it (it resolves the entity by ticket ID once the earlier rename
+   *   moved it off `oldPageName`), so the last rename wins.
+   * - The live `TicketReconciler` ignores the ticket for the whole rename (`setTicketSuppressor`).
+   * - A page already at the target name is deleted only when confirmed empty (an empty stub left
+   *   by typing the new link); otherwise the rename throws before anything is written.
+   * - `renamePage` is verified to have landed before any link repair or store change: a silent
+   *   no-op throws with nothing else changed.
+   * - The store moves to the new name right after that check, so a later link-repair or Block 1
+   *   failure never leaves the old name alive in the store next to the renamed page.
+   */
   public async renameEntity(
     oldPageName: string,
     newRawTitle: string
   ): Promise<{ newPageName: string; titleChanged: boolean; renamed: boolean }> {
     const epoch = this.store.graphEpoch
-    const existing = this.store.getEntityByPageName(oldPageName)
-    if (!existing) {
+    const initial = this.store.getEntityByPageName(oldPageName)
+    if (!initial) {
       throw new Error(`Entity "${oldPageName}" not found.`)
     }
 
@@ -1189,15 +1244,51 @@ export class EntityMutations {
       throw new Error('Title cannot be empty.')
     }
 
-    const newPageName = formatEntityPageName(existing.entityType, existing.numericId, sanitized)
-    if (newPageName === existing.originalName) {
-      return { newPageName, titleChanged: changed, renamed: false }
+    return this.withRenameLock(initial.ticketId, async () => {
+      this.assertGraph(epoch)
+      const existing = this.resolveEntityForRename(oldPageName, initial)
+      const newPageName = formatEntityPageName(existing.entityType, existing.numericId, sanitized)
+      if (newPageName === existing.originalName) {
+        return { newPageName, titleChanged: changed, renamed: false }
+      }
+      const suppress: TicketSuppressor = this.ticketSuppressor ?? ((_id, fn) => fn())
+      await suppress(existing.ticketId, () => this.applyRename(existing, newPageName, epoch))
+      return { newPageName, titleChanged: changed, renamed: true }
+    })
+  }
+
+  /**
+   * The entity a queued `renameEntity` call applies to: still at `oldPageName`, or else the one
+   * record of the same type and ticket ID (an earlier rename in the queue moved it).
+   */
+  private resolveEntityForRename(oldPageName: string, initial: EntityRecord): EntityRecord {
+    const current = this.store.getEntityByPageName(oldPageName)
+    if (current) return current
+    const sameTicket = this.store
+      .getEntitiesByTicketId(initial.ticketId)
+      .filter((e) => e.entityType === initial.entityType)
+    if (sameTicket.length === 1) return sameTicket[0]
+    throw new Error(`Entity "${oldPageName}" not found.`)
+  }
+
+  private async applyRename(
+    existing: EntityRecord,
+    newPageName: string,
+    epoch: number
+  ): Promise<void> {
+    const caseOnly = newPageName.toLowerCase() === existing.lowerName
+    if (!caseOnly) {
+      await this.clearRenameTarget(existing, newPageName, epoch)
     }
 
     this.suppressEditedTouch(existing.originalName)
     this.suppressEditedTouch(newPageName)
     await this.renamePagePreservingRoute(existing.originalName, newPageName, epoch)
     this.assertGraph(epoch)
+    await this.verifyRenameLanded(existing, newPageName, caseOnly, epoch)
+
+    // The page now lives at `newPageName`: move the store record before any later step can fail.
+    this.store.renameLocalEntity(existing.originalName, newPageName)
 
     // Verify & repair property references on child tasks (project:: or parent-task::)
     // in case Logseq OG did not automatically rewrite wiki-links inside page properties.
@@ -1221,7 +1312,6 @@ export class EntityMutations {
     )
     this.assertGraph(epoch)
 
-    this.store.renameLocalEntity(existing.originalName, newPageName)
     const renamedEntity = this.store.getEntityByPageName(newPageName)
     if (renamedEntity) {
       this.store.upsertLocalEntity({
@@ -1230,7 +1320,70 @@ export class EntityMutations {
         ...block1RecordFields(nextBlock1),
       })
     }
-    return { newPageName, titleChanged: changed, renamed: true }
+  }
+
+  /**
+   * Makes room for a rename onto `newPageName`: a page already there is deleted only when it is
+   * confirmed to be an empty stub (typically auto-created by typing the new link). A non-empty,
+   * unreadable or stale-looking page is kept and the rename throws, since Logseq OG's
+   * `renamePage` onto an existing page would merge the two.
+   */
+  private async clearRenameTarget(
+    existing: EntityRecord,
+    newPageName: string,
+    epoch: number
+  ): Promise<void> {
+    const target = await logseq.Editor.getPage(newPageName)
+    this.assertGraph(epoch)
+    if (!target) return
+    const targetName = target.originalName || target.name || newPageName
+    const isOwnPage = Boolean(existing.uuid && target.uuid?.toLowerCase() === existing.uuid.toLowerCase())
+    if (
+      isOwnPage ||
+      !(await isPageConfirmedEmpty(target.uuid, target.name || targetName))
+    ) {
+      throw new Error(`A page named "${targetName}" already exists. Choose a different title.`)
+    }
+    await this.withRoutePreserved(async () => {
+      // `deletePage` addresses the page by name, so it must not run once the graph changed.
+      this.assertGraph(epoch)
+      await logseq.Editor.deletePage(targetName)
+      this.routeGuard.deleted.add(targetName.toLowerCase())
+    })
+    this.assertGraphAfterWrite(epoch)
+    this.store.removeLocalEntity(targetName, false)
+  }
+
+  /**
+   * Throws unless `renamePage` landed: the page must resolve at `newPageName` (as the same page,
+   * when its uuid is known), and for a non-case-only rename `oldName` must be gone or a confirmed
+   * empty page. Logseq OG's `renamePage` can resolve without renaming anything.
+   */
+  private async verifyRenameLanded(
+    existing: EntityRecord,
+    newPageName: string,
+    caseOnly: boolean,
+    epoch: number
+  ): Promise<void> {
+    const failed = () =>
+      new Error(
+        `Renaming "${existing.originalName}" to "${newPageName}" did not take effect in Logseq; ` +
+          'nothing else was changed. Try again in a moment.'
+      )
+    const renamed = await logseq.Editor.getPage(newPageName)
+    this.assertGraph(epoch)
+    if (
+      !renamed ||
+      (existing.uuid && renamed.uuid && renamed.uuid.toLowerCase() !== existing.uuid.toLowerCase())
+    ) {
+      throw failed()
+    }
+    if (caseOnly) return
+    const old = await logseq.Editor.getPage(existing.originalName)
+    this.assertGraph(epoch)
+    if (old && !(await isPageConfirmedEmpty(old.uuid, old.name || existing.lowerName))) {
+      throw failed()
+    }
   }
 
   /**

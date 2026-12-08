@@ -3,7 +3,6 @@ import type { SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin'
 import { DbChangeProcessor, isHistoryTx } from './data/dbChangeProcessor'
 import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
-import { isPageConfirmedEmpty } from './data/pageEmptiness'
 import { PageIndex } from './data/pageIndex'
 import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
 import { TaskManagerStore } from './data/store'
@@ -16,7 +15,6 @@ import { redirectNamespacePagesToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
 import {
-  formatEntityPageName,
   formatRenameNotification,
   parseEntityPageName,
   sanitizeTitleForPageName,
@@ -275,6 +273,7 @@ async function main(): Promise<void> {
       observer.scheduleScan(40)
     },
   })
+  mutations.setTicketSuppressor((ticketId, fn) => reconciler.withTicketSuppressed(ticketId, fn))
 
   const updateEntityStatus = (entity: EntityRecord, nextStatus: string) => {
     reportFailure(
@@ -290,27 +289,8 @@ async function main(): Promise<void> {
       await store.refreshPages([entity.originalName])
     }
 
+    // `renameEntity` itself clears an empty stub at the target name (or reports a non-empty one).
     const { sanitized } = sanitizeTitleForPageName(nextTitle)
-    if (sanitized) {
-      const targetName = formatEntityPageName(entity.entityType, entity.numericId, sanitized)
-      if (targetName.toLowerCase() !== entity.lowerName) {
-        const existingTarget = await logseq.Editor.getPage(targetName)
-        // Delete a colliding page only when it is confirmed to be an empty stub; a transient
-        // `null`/stale `[]` tree keeps it, and `renameEntity` then reports the collision.
-        if (
-          existingTarget &&
-          (await isPageConfirmedEmpty(
-            existingTarget.uuid,
-            existingTarget.name || existingTarget.originalName || targetName
-          ))
-        ) {
-          await logseq.Editor.deletePage(
-            existingTarget.originalName || existingTarget.name || targetName
-          )
-        }
-      }
-    }
-
     const res = await mutations.renameEntity(entity.originalName, nextTitle)
     if (res.renamed && sanitized) {
       showToast(formatRenameNotification(entity.ticketId, entity.title, sanitized), 'success')
@@ -592,6 +572,7 @@ async function main(): Promise<void> {
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
     mutations.setEntityDeletedListener(null)
+    mutations.setTicketSuppressor(null)
     bulkProgress.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
