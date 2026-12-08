@@ -147,6 +147,11 @@ export class PageViewsManager {
     history: (lowerName) => this.getStatusHistoryUiState(lowerName),
   }
   private pendingSidebarHubPane: HubPane | null = null
+  /**
+   * Main Hub pane requested via `setHubPane` before the persisted Hub view state was hydrated
+   * (e.g. a startup `[[Projects]]` redirect): it wins over the persisted `activePane` then.
+   */
+  private pendingHubPane: HubPane | null = null
   /** Temporary view (F1.6) to open when the main Hub mounts next. */
   private pendingTempView: HubTempViewRequest | null = null
   private hubReadOnlyCleanup: (() => void) | null = null
@@ -246,6 +251,15 @@ export class PageViewsManager {
     if (persisted) {
       this.applyPersistedHubViewState(persisted)
     }
+    const pending = this.pendingHubPane
+    this.pendingHubPane = null
+    if (pending && pending !== this.hubState.activePane) {
+      this.hubState.activePane = pending
+      this.hubState.searchExpanded = false
+      if (pending === 'tasks' || pending === 'projects') {
+        persistHubViewState(this.ctx, this.hubState)
+      }
+    }
     return true
   }
 
@@ -287,6 +301,7 @@ export class PageViewsManager {
     this.unmountMain()
     this.hasHydratedHubViewState = false
     this.pendingSidebarHubPane = null
+    this.pendingHubPane = null
     this.pendingTempView = null
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)
@@ -442,6 +457,14 @@ export class PageViewsManager {
   }
 
   public setHubPane(pane: HubPane): void {
+    // Hydrate first so the persisted state can't later overwrite this choice; if the graph state
+    // isn't loaded yet, remember the pane for when hydration does run.
+    this.hydrateHubViewStateIfNeeded()
+    if (!this.hasHydratedHubViewState) {
+      this.pendingHubPane = pane
+      this.hubState.activePane = pane
+      return
+    }
     const changed = this.hubState.activePane !== pane || Boolean(this.hubState.searchExpanded)
     if (!changed) return
     closeActiveHubPopover()
