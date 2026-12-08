@@ -1979,6 +1979,9 @@ export class EntityMutations {
    * When `previousStatus` differs from the current status (the user hand-edited
    * `status::`), also stamp `status-changed::` and record the transition, in the same Block 1
    * write as the stamp (B2.6). Never called for undo/redo transactions (`DbChangeProcessor`).
+   * U-7: skipped when the page's meaningful content (`meaningfulContentSignature`, as last read
+   * by `store.refreshPages`) still matches what the current stamp accounts for, i.e. the edit
+   * only added or removed blank content; a page with no known baseline is stamped.
    */
   public async touchEditedTimeIfNeeded(
     pageName: string,
@@ -1992,7 +1995,14 @@ export class EntityMutations {
     const nowTs = this.formatNowTimestamp()
     const previousStatus = opts.previousStatus ?? null
     const stampStatus = previousStatus !== null && previousStatus !== existing.status
-    if (existing.editedAt === nowTs && !stampStatus) return false
+    // U-7: an edit that only added/removed blank content (an empty newline or block) keeps
+    // the existing `edited::` stamp. A status change always stamps.
+    if (!stampStatus && !this.store.hasMeaningfulContentChange(existing.lowerName)) return false
+    if (existing.editedAt === nowTs && !stampStatus) {
+      // Already stamped this minute: the stamp covers this content too.
+      this.store.acceptContentSignature(existing.lowerName)
+      return false
+    }
 
     const updates: Record<string, string | null> = { edited: nowTs }
     if (stampStatus) updates['status-changed'] = nowTs
@@ -2020,6 +2030,7 @@ export class EntityMutations {
       throw err
     }
     if (nextBlock1 === null) return false
+    this.store.acceptContentSignature(existing.lowerName)
     // Stamp onto the record as it is now: a UI edit (e.g. a status change) that landed while
     // the patch was awaited is newer than `existing` and must not be reverted. Its Block 1 is
     // then newer than `nextBlock1` too, so only the timestamps are taken from this stamp.

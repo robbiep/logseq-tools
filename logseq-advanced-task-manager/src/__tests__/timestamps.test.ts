@@ -516,6 +516,64 @@ describe('Created and Edited timestamps', () => {
       expect(pageBlocks.get(task.lowerName)!.slice(1)).toEqual(taskBody)
     })
 
+    it('U-7: blank body edits keep edited::; meaningful additions, changes and removals stamp it', async () => {
+      const { task } = await mutations.createTask({ title: 'Blank Edit Task' })
+      const blocks = pageBlocks.get(task.lowerName)!
+      // Outside the createTask own-write and unconfirmed-write windows.
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 10))
+      await store.primeContentBaseline(task.originalName)
+      const block1 = blocks[0].content
+
+      // DbChangeProcessor refreshes the page, then calls touchEditedTimeIfNeeded.
+      const settle = async () => {
+        await store.refreshPages([task.originalName])
+        return mutations.touchEditedTimeIfNeeded(task.originalName, { previousStatus: null })
+      }
+
+      // An empty newline / empty block: no stamp, Block 1 untouched.
+      blocks.push({ uuid: 'blank-1', content: '' })
+      expect(await settle()).toBe(false)
+      blocks.push({ uuid: 'blank-2', content: '   \n' })
+      expect(await settle()).toBe(false)
+      expect(blocks[0].content).toBe(block1)
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:00')
+
+      // Typing real content stamps.
+      blocks.find((b) => b.uuid === 'blank-1')!.content = 'Meeting notes'
+      expect(await settle()).toBe(true)
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:10')
+
+      // A later blank edit keeps that stamp.
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 20))
+      blocks.push({ uuid: 'blank-3', content: '' })
+      expect(await settle()).toBe(false)
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:10')
+
+      // Modifying and removing meaningful content stamp.
+      blocks.find((b) => b.uuid === 'blank-1')!.content = 'Meeting notes, revised'
+      expect(await settle()).toBe(true)
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:20')
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 30))
+      pageBlocks.set(task.lowerName, blocks.filter((b) => b.uuid !== 'blank-1'))
+      expect(await settle()).toBe(true)
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:30')
+    })
+
+    it('U-7: a page with no known content baseline is stamped (meaningful edits are never missed)', async () => {
+      const { task } = await mutations.createTask({ title: 'Unknown Baseline' })
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 10))
+      pageBlocks.get(task.lowerName)!.push({ uuid: 'blank-x', content: '' })
+      await store.refreshPages([task.originalName])
+      expect(store.hasMeaningfulContentChange(task.originalName)).toBe(true)
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(true)
+      // The stamp becomes the baseline: the next blank edit is skipped.
+      vi.setSystemTime(new Date(2026, 10, 27, 9, 20))
+      pageBlocks.get(task.lowerName)!.push({ uuid: 'blank-y', content: '' })
+      await store.refreshPages([task.originalName])
+      expect(await mutations.touchEditedTimeIfNeeded(task.originalName)).toBe(false)
+      expect(store.getTask(task.originalName)?.editedAt).toBe('2026-11-27 09:10')
+    })
+
     it('stores the rank in Block 1\'s latm comment with one write, never stamping edited:: or status-changed::', async () => {
       const { task } = await mutations.createTask({ title: 'Sort Immutable' })
       const block1Before = store.getTask(task.originalName)!.rawBlock1Content!

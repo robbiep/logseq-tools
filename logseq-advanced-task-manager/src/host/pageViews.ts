@@ -659,6 +659,8 @@ export class PageViewsManager {
       }
 
       this.mountMainEntityView(mainPageEl, entity)
+      // U-7: record the opened page's content, so blank edits to it don't stamp `edited::`.
+      void this.ctx.store.primeContentBaseline(rawName)
     } finally {
       this.syncing = false
       if (this.resyncRequested) {
@@ -1182,6 +1184,8 @@ export class PageViewsManager {
       const isEntity = isPageItem && Boolean(rawName && parseEntityPageName(rawName))
       const shouldHideHierarchy = isHub || isEntity
       const entity = isEntity ? this.ctx.store.getEntityByPageName(rawName) : null
+      // U-7: a sidebar page can be edited too; seed its content baseline (no-op once known).
+      if (entity) void this.ctx.store.primeContentBaseline(rawName)
       const shouldHidePageProps =
         isEntity &&
         this.ctx.store.settings.hideRawPropertiesOnEntityPages &&

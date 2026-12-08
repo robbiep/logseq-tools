@@ -10,6 +10,7 @@ import {
 } from '../model/graphState'
 import { parseEntityPageName } from '../model/naming'
 import { parseBlock1Meta } from '../model/latmBlock1'
+import { meaningfulContentSignature, type SignatureBlock } from '../model/contentSignature'
 import {
   isPropertiesBlock,
   parseCustomPropertyRawValues,
@@ -153,6 +154,21 @@ export class TaskManagerStore {
   /** How long a local write overrides disagreeing reads; see `unconfirmedWrites`. */
   public localWriteConfirmMs = 5000
   private recheckPageNames = new Map<string, string>()
+  /**
+   * U-7: meaningful-content signature (`meaningfulContentSignature`) of each entity page, by
+   * lower name, as last read by `refreshPages` / `primeContentBaseline`.
+   */
+  private contentSignatures = new Map<string, string>()
+  /**
+   * U-7: the signature each page's current `edited::` stamp accounts for: set when a page is
+   * first opened (`primeContentBaseline`), when `edited::` is stamped, and when content changes
+   * without a user edit (own writes, undo/redo; `acceptContentSignature`). A settled hand edit
+   * whose signature still equals it was blank-only and is not stamped. In memory only: a page
+   * without one is treated as meaningfully changed (stamped, as before U-7).
+   */
+  private stampedContentSignatures = new Map<string, string>()
+  /** Pages whose `primeContentBaseline` read is in flight (one read per page at a time). */
+  private primingContentBaselines = new Set<string>()
   private recheckTimer: ReturnType<typeof setTimeout> | null = null
   private recheckDueAt = 0
   /**
@@ -610,6 +626,8 @@ export class TaskManagerStore {
     this.entitiesByTicketIdAll.clear()
     this.unconfirmedWrites.clear()
     this.cancelUnconfirmedRechecks()
+    this.contentSignatures.clear()
+    this.stampedContentSignatures.clear()
     this.hasHydratedGraph = false
     this.lastHydratedGraphUrl = null
     this.lastHydratedGraphName = null
@@ -881,6 +899,7 @@ export class TaskManagerStore {
         // A stale read of a page just written locally: keep the local state; a re-read is
         // scheduled. See `unconfirmedWrites`.
         if (this.rejectsReadForUnconfirmedWrite(parsed.lowerName, record)) continue
+        this.contentSignatures.set(record.lowerName, meaningfulContentSignature(blocks))
         const prev = this.getEntityByPageName(record.lowerName)
         if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
           // Read result, not a local write: no revision stamp.
@@ -893,6 +912,55 @@ export class TaskManagerStore {
     // Upserts/removes above marked labels dirty only if some entity's labels changed, and
     // noted what changed (one task's refresh stays patchable).
     if (changed) this.deliver()
+  }
+
+  /**
+   * U-7: seed `pageName`'s content baseline from its page tree if it has none yet (an entity
+   * page was just opened, so nothing is being edited on it). Never replaces an existing
+   * baseline, which may predate a pending blank edit. Read failures are ignored.
+   */
+  public async primeContentBaseline(pageName: string): Promise<void> {
+    const lower = pageName.trim().toLowerCase()
+    if (!lower || this.stampedContentSignatures.has(lower) || !parseEntityPageName(pageName)) return
+    if (this.primingContentBaselines.has(lower)) return
+    this.primingContentBaselines.add(lower)
+    const epoch = this.epoch
+    try {
+      const page = await logseq.Editor.getPage(pageName)
+      if (!page) return
+      const blocks = (await logseq.Editor.getPageBlocksTree(page.uuid)) as SignatureBlock[] | null
+      // A null tree is Logseq still indexing: not a baseline.
+      if (!Array.isArray(blocks) || epoch !== this.epoch) return
+      if (this.stampedContentSignatures.has(lower)) return
+      const signature = meaningfulContentSignature(blocks)
+      this.contentSignatures.set(lower, signature)
+      this.stampedContentSignatures.set(lower, signature)
+    } catch {
+      // No baseline: the next edit of this page is stamped as before U-7.
+    } finally {
+      this.primingContentBaselines.delete(lower)
+    }
+  }
+
+  /**
+   * U-7: whether `pageName`'s content as last read differs from what its `edited::` stamp
+   * accounts for. `true` when either side is unknown, so meaningful edits are never missed.
+   */
+  public hasMeaningfulContentChange(pageName: string): boolean {
+    const lower = pageName.trim().toLowerCase()
+    const current = this.contentSignatures.get(lower)
+    const stamped = this.stampedContentSignatures.get(lower)
+    return current === undefined || stamped === undefined || current !== stamped
+  }
+
+  /**
+   * U-7: mark `pageName`'s content as last read as accounted for (after an `edited::` stamp,
+   * or a change that is not a user edit: own writes, undo/redo).
+   */
+  public acceptContentSignature(pageName: string): void {
+    const lower = pageName.trim().toLowerCase()
+    const current = this.contentSignatures.get(lower)
+    if (current !== undefined) this.stampedContentSignatures.set(lower, current)
   }
 
   public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
