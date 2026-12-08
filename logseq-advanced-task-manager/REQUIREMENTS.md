@@ -397,6 +397,7 @@ When the user navigates to any Project page:
      - **Project Status** picker, **Priority** picker, **Start Date** picker, **Target Date** picker (red if overdue), **Labels** multi-select editor, and read-only **Created** / **Edited** / **Status changed** timestamps.
   4. **Embedded Project Tasks View:**
      - Uses the same **Grouped List** component as `[[Tasks]]`, pre-filtered to tasks belonging to this Project.
+     - A header with a chevron, reading **Hide Tasks** when open and **Show Tasks** when closed, toggles the section open/closed (expanded by default); collapsing hides the toolbar controls and the list. The state is per page for the session (not persisted).
      - Controls: search box (`Filter project tasks...`), grouping select (`Status` default, `Status Group`, `Priority`, `None`), **Show Completed** toggle (initially `showCompletedByDefault`), a sort popover, and an **Add Task** button pre-assigned to this Project.
      - Supports drag-and-drop between groups and manual reordering (persisted under `viewSorts["project:<P-N>"]`), multi-select with a bulk-edit bar, and inline quick-add.
 - **Body below header:** Standard Logseq outliner blocks (project specs, meeting notes, links), then the Status Change History section, then native Linked References.

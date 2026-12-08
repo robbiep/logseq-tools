@@ -554,6 +554,130 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     )
   })
 
+  describe('no-flash Task/Project detail views (DT-7)', () => {
+    const entityHash = (name: string) => `#/page/${encodeURIComponent(name)}`
+    const setTitle = (text: string) => {
+      ;(document.querySelector('.ls-page-title .title') as HTMLElement).textContent = text
+    }
+    const isPending = () => document.documentElement.classList.contains('latm-entity-route-pending')
+
+    it('mounts the Task view from the MutationObserver microtask, before the getCurrentPage IPC', async () => {
+      // The IPC never resolves: only the hash-driven fast path can mount.
+      ;(globalThis as unknown as { logseq: { Editor: { getCurrentPage: unknown } } }).logseq.Editor.getCurrentPage =
+        vi.fn(() => new Promise(() => {}))
+      setTitle('Notes')
+      window.location.hash = '#/page/Notes'
+      const inlinePills = new InlinePillsManager(document, {
+        getEntity: () => null,
+        getProject: () => null,
+        getSettings: () => ctx.store.settings,
+        getDateFormat: () => ctx.store.dateFormat,
+        updateStatus: vi.fn(),
+        openPage: vi.fn(),
+      })
+      const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+      const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
+      observer.start()
+      await Promise.resolve()
+
+      window.location.hash = entityHash(task.originalName)
+      setTitle(task.originalName)
+      await Promise.resolve()
+
+      expect(document.querySelector('#main-content-container [data-latm-mount="task-header"]')).not.toBeNull()
+      expect(
+        (document.querySelector('#main-content-container .page') as HTMLElement).classList.contains(
+          'latm-hidden-native-title'
+        )
+      ).toBe(true)
+      // Mounted in the same microtask, so the pre-hide is already lifted for the view.
+      expect(isPending()).toBe(false)
+
+      observer.destroy()
+      inlinePills.destroy()
+      sidebarShortcut.destroy()
+    })
+
+    it('pre-hides the native page while Logseq still shows the previous page, then mounts the Project view', () => {
+      window.location.hash = entityHash(project.originalName)
+      setTitle('Notes')
+
+      manager.syncMainRoute()
+      expect(isPending()).toBe(true)
+      expect(document.querySelector('[data-latm-mount="project-header"]')).toBeNull()
+
+      setTitle(project.originalName)
+      manager.syncMainRoute()
+      expect(document.querySelector('[data-latm-mount="project-header"]')).not.toBeNull()
+      expect(isPending()).toBe(false)
+
+      // Leaving for a non-entity page never pre-hides it.
+      window.location.hash = '#/page/Notes'
+      setTitle('Notes')
+      manager.syncMainRoute()
+      expect(isPending()).toBe(false)
+    })
+
+    it('keeps an unknown record pre-hidden until sync() resolves it, then shows the native page', async () => {
+      const name = 'Tasks/(T-99) Not hydrated'
+      window.location.hash = entityHash(name)
+      setTitle(name)
+      manager.syncMainRoute()
+      expect(isPending()).toBe(true)
+
+      // sync() refreshes the page from Logseq; no record exists, so the native page is shown.
+      currentPage = { originalName: name, name: name.toLowerCase() }
+      await manager.sync()
+      expect(ctx.store.refreshPages).toHaveBeenCalledWith([name])
+      expect(document.querySelector('[data-latm-mount="task-header"]')).toBeNull()
+      expect(isPending()).toBe(false)
+      // Later mutations on the same route keep showing it.
+      manager.syncMainRoute()
+      expect(isPending()).toBe(false)
+
+      // A different entity route is pre-hidden again.
+      window.location.hash = entityHash(task.originalName)
+      setTitle('Tasks/(T-99) Not hydrated')
+      manager.syncMainRoute()
+      expect(isPending()).toBe(true)
+    })
+
+    it('lifts the pre-hide when sync() mounts a record the store had to load first', async () => {
+      window.location.hash = entityHash(task.originalName)
+      setTitle(task.originalName)
+      let loaded = false
+      vi.mocked(ctx.store.getEntityByPageName).mockImplementation((n) =>
+        loaded ? TaskManagerStore.prototype.getEntityByPageName.call(ctx.store, n) : null
+      )
+      vi.mocked(ctx.store.refreshPages).mockImplementation(async () => {
+        loaded = true
+      })
+
+      manager.syncMainRoute()
+      expect(isPending()).toBe(true)
+
+      currentPage = { originalName: task.originalName, name: task.lowerName }
+      await manager.sync()
+      expect(document.querySelector('[data-latm-mount="task-header"]')).not.toBeNull()
+      expect(isPending()).toBe(false)
+    })
+
+    it('removes the pending class on destroy', () => {
+      window.location.hash = entityHash(task.originalName)
+      setTitle('Notes')
+      manager.syncMainRoute()
+      expect(isPending()).toBe(true)
+      manager.destroy()
+      expect(isPending()).toBe(false)
+    })
+
+    it('pre-hides every native section except plugin mounts via the entity route class', () => {
+      expect(STYLES).toMatch(
+        /html\.latm-entity-route-pending #main-content-container :is\([^)]*\.ls-page-title[^)]*\.page-blocks-inner[^)]*\.references[^)]*\):not\(\[data-latm-mount\] \*\)/
+      )
+    })
+  })
+
   it('mounts the Hub only on [[Tasks Hub]], never on the [[Tasks]] namespace page', async () => {
     currentPage = { originalName: 'Tasks', name: 'tasks' }
     await manager.sync()
