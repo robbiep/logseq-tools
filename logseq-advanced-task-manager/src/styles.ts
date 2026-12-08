@@ -1,3 +1,11 @@
+/**
+ * Every native section of the main-view page (title, blocks, properties, references, hierarchy),
+ * excluding plugin mounts. Prefixed by a route class on the host `<html>` to pre-hide the native
+ * page before a plugin view mounts (`TASKS_HUB_ROUTE_CLASS`, `ENTITY_ROUTE_PENDING_CLASS`).
+ */
+const NATIVE_MAIN_PAGE_SECTIONS =
+  '#main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .dummy-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *)'
+
 export const STYLES = `
 /* ==========================================================================
    logseq-advanced-task-manager scoped styles (.latm-*)
@@ -64,9 +72,11 @@ export const STYLES = `
   display: none !important;
 }
 
-/* Pre-hide Logseq's native [[Tasks Hub]] page from the first frame of the route (html class set
-   synchronously from the URL hash), so it never flashes before the Hub mounts. */
-html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .dummy-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *) {
+/* Pre-hide Logseq's native page from the first frame of the route (html classes set
+   synchronously from the URL hash), so it never flashes before the plugin view mounts:
+   [[Tasks Hub]] for the whole route, Task/Project pages until their detail view is mounted. */
+html.latm-tasks-hub-route ${NATIVE_MAIN_PAGE_SECTIONS},
+html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   display: none !important;
 }
 

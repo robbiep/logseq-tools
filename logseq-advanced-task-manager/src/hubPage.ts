@@ -1,3 +1,5 @@
+import { pageNameFromRouteHash } from './routeHash'
+
 /**
  * The Tasks Hub UI is mounted on this dedicated leaf page, not on `[[Tasks]]`.
  *
@@ -25,13 +27,5 @@ export const TASKS_HUB_ROUTE_CLASS = 'latm-tasks-hub-route'
  * case-insensitive; a query string after the name is ignored.
  */
 export function isTasksHubRouteHash(hash: string | null | undefined): boolean {
-  const match = /^#\/page\/([^?#]*)/.exec(hash ?? '')
-  if (!match) return false
-  let name: string
-  try {
-    name = decodeURIComponent(match[1])
-  } catch {
-    return false
-  }
-  return name.trim().toLowerCase() === TASKS_HUB_PAGE_LOWER
+  return pageNameFromRouteHash(hash)?.toLowerCase() === TASKS_HUB_PAGE_LOWER
 }

@@ -41,7 +41,8 @@ import {
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
-import { isTasksHubRouteHash, TASKS_HUB_PAGE_LOWER, TASKS_HUB_ROUTE_CLASS } from '../hubPage'
+import { TASKS_HUB_PAGE_LOWER, TASKS_HUB_ROUTE_CLASS } from '../hubPage'
+import { ENTITY_ROUTE_PENDING_CLASS, pageNameFromRouteHash } from '../routeHash'
 
 type MountedKind = 'task' | 'project' | 'hub'
 
@@ -161,6 +162,12 @@ export class PageViewsManager {
   private hubState: TasksHubState
   private hasHydratedHubViewState = false
   private syncing = false
+  /**
+   * Lowercased Task/Project page name that `sync()` found no record for (or failed on): its
+   * native page is shown instead of being pre-hidden (`ENTITY_ROUTE_PENDING_CLASS`). Cleared once
+   * the route names another page.
+   */
+  private entityRouteFallbackLower: string | null = null
   private resyncRequested = false
 
   constructor(ctx: UiContext) {
@@ -299,6 +306,7 @@ export class PageViewsManager {
    */
   public resetForGraphChange(): void {
     this.unmountMain()
+    this.entityRouteFallbackLower = null
     this.hasHydratedHubViewState = false
     this.pendingSidebarHubPane = null
     this.pendingHubPane = null
@@ -535,11 +543,20 @@ export class PageViewsManager {
   }
 
   /**
-   * Synchronous `[[Tasks Hub]]` fast path, driven by the host URL hash instead of the
-   * `getCurrentPage()` IPC. Toggles `TASKS_HUB_ROUTE_CLASS` on the host `<html>` (CSS pre-hides
-   * the native page) and, on the Hub route, mounts the Hub into the main page container as soon
-   * as Logseq has rendered it. `HostDomObserver` calls this from its MutationObserver callback,
-   * a microtask that runs before the browser paints, so the native page is never shown.
+   * Synchronous no-flash fast path for the main view, driven by the host URL hash instead of
+   * the `getCurrentPage()` IPC: the Tasks Hub (`syncHubRoute`) and Task/Project detail views
+   * (`syncEntityRoute`). `HostDomObserver` calls this from its MutationObserver callback, a
+   * microtask that runs before the browser paints, and `main.ts` on every route change.
+   */
+  public syncMainRoute(): void {
+    this.syncHubRoute()
+    this.syncEntityRoute()
+  }
+
+  /**
+   * Synchronous `[[Tasks Hub]]` fast path. Toggles `TASKS_HUB_ROUTE_CLASS` on the host `<html>`
+   * (CSS pre-hides the native page) and, on the Hub route, mounts the Hub into the main page
+   * container as soon as Logseq has rendered it, so the native page is never shown.
    *
    * Returns `true` when the route is the Hub (whether or not it could mount yet). With
    * `force`, an already-mounted Hub is re-synced through `mountHub` (classes, guards, render on a
@@ -547,11 +564,8 @@ export class PageViewsManager {
    * mutation callbacks stay cheap.
    */
   public syncHubRoute(force = false): boolean {
-    const isHubRoute = isTasksHubRouteHash(this.readRouteHash())
-    const root = this.ctx.doc.documentElement
-    if (root && root.classList.contains(TASKS_HUB_ROUTE_CLASS) !== isHubRoute) {
-      root.classList.toggle(TASKS_HUB_ROUTE_CLASS, isHubRoute)
-    }
+    const isHubRoute = this.readRoutePageName()?.toLowerCase() === TASKS_HUB_PAGE_LOWER
+    this.setRootClass(TASKS_HUB_ROUTE_CLASS, isHubRoute)
     if (!isHubRoute) {
       // Leaving the Hub closes its temporary view (F1.6), unless one is on its way in.
       if (!this.pendingTempView) dismissHubTempView(this.hubState)
@@ -560,7 +574,7 @@ export class PageViewsManager {
 
     const pageEl = this.findMainPageContainer()
     // No page yet, or Logseq still shows the previous route's page: the next mutation retries.
-    if (!pageEl || this.isStaleForHubRoute(pageEl)) return true
+    if (!pageEl || this.isContainerStaleFor(pageEl, TASKS_HUB_PAGE_LOWER)) return true
     if (
       !force &&
       this.mountedMain?.kind === 'hub' &&
@@ -577,25 +591,81 @@ export class PageViewsManager {
     return true
   }
 
-  /** The host URL hash (Logseq OG uses `#/page/<name>` routes), or `''` if unreadable. */
-  private readRouteHash(): string {
-    try {
-      return this.ctx.doc.defaultView?.location?.hash ?? ''
-    } catch {
-      return ''
+  /**
+   * Synchronous Task/Project detail-view fast path (DT-7), the entity-page counterpart of
+   * `syncHubRoute`. On a `Tasks/(T-N) ...` / `Projects/(P-N) ...` route it mounts the detail view
+   * as soon as the main page container shows that page and the store already holds its record,
+   * and keeps `ENTITY_ROUTE_PENDING_CLASS` on the host `<html>` (CSS pre-hides the whole native
+   * page) until the view is mounted. A record the store doesn't hold yet is left to `sync()`
+   * (which refreshes the page from Logseq, then mounts or falls back to the native page).
+   * Mounted views are never re-rendered here, so frequent mutation callbacks stay cheap.
+   */
+  private syncEntityRoute(): void {
+    const routeName = this.readRoutePageName()
+    const lower = parseEntityPageName(routeName)?.lowerName ?? null
+    if (this.entityRouteFallbackLower !== null && this.entityRouteFallbackLower !== lower) {
+      this.entityRouteFallbackLower = null
+    }
+
+    let mounted = false
+    const pageEl = lower ? this.findMainPageContainer() : null
+    if (lower && pageEl && !this.isContainerStaleFor(pageEl, lower)) {
+      mounted = this.isMainEntityMounted(lower, pageEl)
+      if (!mounted) {
+        const entity = this.ctx.store.getEntityByPageName(lower)
+        if (entity) {
+          this.mountMainEntityView(pageEl, entity)
+          mounted = true
+        }
+      }
+    }
+    this.setRootClass(
+      ENTITY_ROUTE_PENDING_CLASS,
+      Boolean(lower) && !mounted && this.entityRouteFallbackLower !== lower
+    )
+  }
+
+  /** Whether the main view's connected detail view is the one of page `lower` inside `pageEl`. */
+  private isMainEntityMounted(lower: string, pageEl: HTMLElement): boolean {
+    const mounted = this.mountedMain
+    return Boolean(
+      mounted &&
+        mounted.kind !== 'hub' &&
+        mounted.pageLower === lower &&
+        mounted.mountEl.isConnected &&
+        mounted.containerEl === pageEl
+    )
+  }
+
+  /** Adds or removes a route class on the host `<html>`, touching it only on a change. */
+  private setRootClass(className: string, on: boolean): void {
+    const root = this.ctx.doc.documentElement
+    if (root && root.classList.contains(className) !== on) {
+      root.classList.toggle(className, on)
     }
   }
 
+  /** The page name in the host URL hash (Logseq OG `#/page/<name>` routes), or `null`. */
+  private readRoutePageName(): string | null {
+    let hash = ''
+    try {
+      hash = this.ctx.doc.defaultView?.location?.hash ?? ''
+    } catch {
+      return null
+    }
+    return pageNameFromRouteHash(hash)
+  }
+
   /**
-   * Whether `pageEl` still shows another page (the hash changes before Logseq re-renders).
-   * Judged by the native title's `data-ref`, else its text; a page without a title counts as
-   * current.
+   * Whether `pageEl` still shows a page other than `expectedLower` (the hash changes before
+   * Logseq re-renders). Judged by the native title's `data-ref`, else its text; a page without a
+   * title counts as current.
    */
-  private isStaleForHubRoute(pageEl: HTMLElement): boolean {
+  private isContainerStaleFor(pageEl: HTMLElement, expectedLower: string): boolean {
     const titleEl = pageEl.querySelector('.ls-page-title [data-ref], .ls-page-title .title')
     if (!titleEl) return false
     const name = (titleEl.getAttribute('data-ref') ?? titleEl.textContent ?? '').trim().toLowerCase()
-    return Boolean(name) && name !== TASKS_HUB_PAGE_LOWER
+    return Boolean(name) && name !== expectedLower
   }
 
   public async sync(): Promise<void> {
@@ -604,6 +674,7 @@ export class PageViewsManager {
       return
     }
     this.syncing = true
+    let unresolvedEntityLower: string | null = null
     try {
       this.syncRightSidebarPages()
 
@@ -642,6 +713,8 @@ export class PageViewsManager {
         this.unmountMain()
         return
       }
+      // Until the view mounts, a failure below shows this page natively rather than blank.
+      unresolvedEntityLower = parsed.lowerName
 
       if (!this.ctx.store.hasHydratedGraph) {
         this.ctx.ensureHydrated?.('entity-page-mount')
@@ -659,9 +732,13 @@ export class PageViewsManager {
       }
 
       this.mountMainEntityView(mainPageEl, entity)
+      unresolvedEntityLower = null
       // U-7: record the opened page's content, so blank edits to it don't stamp `edited::`.
       void this.ctx.store.primeContentBaseline(rawName)
     } finally {
+      if (unresolvedEntityLower !== null) this.entityRouteFallbackLower = unresolvedEntityLower
+      // Settle the entity-route pre-hide against what is mounted now.
+      this.syncEntityRoute()
       this.syncing = false
       if (this.resyncRequested) {
         this.resyncRequested = false
@@ -702,7 +779,7 @@ export class PageViewsManager {
   }
 
   public destroy(): void {
-    this.ctx.doc.documentElement?.classList.remove(TASKS_HUB_ROUTE_CLASS)
+    this.ctx.doc.documentElement?.classList.remove(TASKS_HUB_ROUTE_CLASS, ENTITY_ROUTE_PENDING_CLASS)
     this.unmountMain()
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)
