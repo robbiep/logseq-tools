@@ -2209,6 +2209,12 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     chk4.dispatchEvent(shiftClick)
     expect(container.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain('2 selected')
 
+    // Duplicate sits after the divider, immediately left of Delete (F1.8).
+    const taskActions = Array.from(
+      container.querySelectorAll('[data-latm-bulk-bar="true"] [data-latm-bulk-action], [data-latm-bulk-bar="true"] .latm-bulk-sep')
+    ).map((el) => el.getAttribute('data-latm-bulk-action') ?? 'sep')
+    expect(taskActions.slice(-3)).toEqual(['sep', 'duplicate', 'delete'])
+
     // Bulk priority update
     const bulkPrioBtn = container.querySelector(
       '[data-latm-bulk-action="priority"]'
@@ -2358,7 +2364,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       const actions = Array.from(bulkBar()!.querySelectorAll('[data-latm-bulk-action]')).map((el) =>
         el.getAttribute('data-latm-bulk-action')
       )
-      expect(actions).toEqual(['status', 'priority', 'start', 'target', 'labels', 'delete'])
+      expect(actions).toEqual(['status', 'priority', 'start', 'target', 'labels', 'duplicate', 'delete'])
 
       const projByTicket = new Map(
         ctx.store.getAllProjects().map((p) => [p.ticketId, p.originalName])
@@ -2433,6 +2439,12 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       ctx.store.getAllProjects().find((p) => p.ticketId === el.getAttribute('data-latm-project-ticket'))!
         .originalName
     )
+
+    // Duplicate sits after the divider, immediately left of Delete (F1.8).
+    const actions = Array.from(
+      container.querySelectorAll('[data-latm-bulk-bar="true"] [data-latm-bulk-action], [data-latm-bulk-bar="true"] .latm-bulk-sep')
+    ).map((el) => el.getAttribute('data-latm-bulk-action') ?? 'sep')
+    expect(actions.slice(-3)).toEqual(['sep', 'duplicate', 'delete'])
 
     // Bulk delete goes through the confirm modal.
     ; (container.querySelector('[data-latm-bulk-action="delete"]') as HTMLButtonElement).click()

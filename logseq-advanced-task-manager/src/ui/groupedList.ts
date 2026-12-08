@@ -696,6 +696,20 @@ export function renderGroupedList(
     addSep()
 
     bar.appendChild(
+      makeActionBtn('duplicate', 'Duplicate', 'copy', () => {
+        const count = selectedNames.length
+        const plural = count === 1 ? '' : 's'
+        reportFailure(
+          ctx,
+          mutations.bulkDuplicateTasks(selectedNames).then(() => {
+            selection.clear()
+            ctx.showToast(`Duplicated ${count} task${plural}`, 'info')
+          })
+        )
+      })
+    )
+
+    bar.appendChild(
       makeActionBtn(
         'delete',
         'Delete',
