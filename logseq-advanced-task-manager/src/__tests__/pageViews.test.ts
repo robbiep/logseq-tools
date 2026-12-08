@@ -1747,6 +1747,34 @@ describe('PageViewsManager (B2.4: first task on an empty Project page)', () => {
   })
 })
 
+/** A Logseq OG Right Sidebar page item: header link + collapsible region with the page. */
+function buildSidebarPageItem(pageName: string, panelId = 'sidebar-panel-content-0'): HTMLElement {
+  const item = document.createElement('div')
+  item.className = 'flex sidebar-item content color-level rounded-md shadow-lg item-type-page'
+  item.innerHTML = `
+    <div class="flex flex-col w-full relative">
+      <div class="flex flex-row justify-between pr-2 sidebar-item-header">
+        <a class="page-ref" data-ref="${pageName}">${pageName}</a>
+        <button type="button" class="sidebar-close-btn">×</button>
+      </div>
+      <div role="region" id="${panelId}" class="initial">
+        <div class="page relative">
+          <div class="relative">
+            <div class="ls-page-title"><span class="title">${pageName}</span></div>
+            <div class="page-blocks-inner">
+              <div class="ls-block pre-block"><div class="block-properties page-properties">status:: Todo</div></div>
+              <div class="ls-block"><div class="block-content">Note</div></div>
+            </div>
+          </div>
+          <div class="references page-linked mt-6">
+            <div class="foldable-title"><h2>Linked References</h2></div>
+          </div>
+        </div>
+      </div>
+    </div>`
+  return item
+}
+
 describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', () => {
   let currentPage: { originalName?: string; name?: string } | null
   let ctx: UiContext
@@ -1754,34 +1782,6 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
   let store: TaskManagerStore
   let task: TaskRecord
   let project: ProjectRecord
-
-  /** A Logseq OG Right Sidebar page item: header link + collapsible region with the page. */
-  function buildSidebarPageItem(pageName: string, panelId = 'sidebar-panel-content-0'): HTMLElement {
-    const item = document.createElement('div')
-    item.className = 'flex sidebar-item content color-level rounded-md shadow-lg item-type-page'
-    item.innerHTML = `
-      <div class="flex flex-col w-full relative">
-        <div class="flex flex-row justify-between pr-2 sidebar-item-header">
-          <a class="page-ref" data-ref="${pageName}">${pageName}</a>
-          <button type="button" class="sidebar-close-btn">×</button>
-        </div>
-        <div role="region" id="${panelId}" class="initial">
-          <div class="page relative">
-            <div class="relative">
-              <div class="ls-page-title"><span class="title">${pageName}</span></div>
-              <div class="page-blocks-inner">
-                <div class="ls-block pre-block"><div class="block-properties page-properties">status:: Todo</div></div>
-                <div class="ls-block"><div class="block-content">Note</div></div>
-              </div>
-            </div>
-            <div class="references page-linked mt-6">
-              <div class="foldable-title"><h2>Linked References</h2></div>
-            </div>
-          </div>
-        </div>
-      </div>`
-    return item
-  }
 
   const sidebarList = () => document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
 
@@ -2050,18 +2050,6 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     document.querySelector('#main-content-container .ls-page-title .title')!.textContent = name
   }
 
-  function buildSidebarItem(pageName: string): HTMLElement {
-    const item = document.createElement('div')
-    item.className = 'flex sidebar-item content item-type-page'
-    item.innerHTML = `
-      <div class="sidebar-item-header"><a class="page-ref" data-ref="${pageName}">${pageName}</a></div>
-      <div role="region" id="sidebar-panel-content-0">
-        <div class="page relative"><div class="page-blocks-inner"></div></div>
-      </div>`
-    document.querySelector('#right-sidebar')!.appendChild(item)
-    return item
-  }
-
   const mainHeader = () =>
     document.querySelector('#main-content-container [data-latm-mount="project-header"]')
 
@@ -2157,26 +2145,29 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     window.location.hash = ''
   })
 
-  it('still unmounts when the entity is deleted rather than renamed', async () => {
+  it.each([
+    ['the entity is deleted', () => store.removeLocalEntity(OLD)],
+    [
+      'a different page reuses the ticket ID',
+      () => {
+        store.removeLocalEntity(OLD, false)
+        store.upsertLocalEntity(
+          createProjectRecord({ numericId: 5, title: 'Other', uuid: 'page-other' })
+        )
+      },
+    ],
+  ])('unmounts the main header when %s', async (_label, change) => {
     await manager.sync()
     expect(mainHeader()).not.toBeNull()
-    store.removeLocalEntity(OLD)
-    expect(mainHeader()).toBeNull()
-  })
-
-  it('does not follow a different page that reuses the ticket ID', async () => {
-    await manager.sync()
-    store.removeLocalEntity(OLD, false)
-    store.upsertLocalEntity(
-      createProjectRecord({ numericId: 5, title: 'Other', uuid: 'page-other' })
-    )
+    change()
     expect(mainHeader()).toBeNull()
   })
 
   it('keeps a Right Sidebar Project header mounted across a rename', async () => {
     currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
     setMainTitle('Daily Notes')
-    const item = buildSidebarItem(OLD)
+    const item = buildSidebarPageItem(OLD)
+    document.querySelector('#right-sidebar')!.appendChild(item)
     manager.syncRightSidebarPages()
     const header = item.querySelector('[data-latm-mount="project-header"]') as HTMLElement
     expect(header).not.toBeNull()

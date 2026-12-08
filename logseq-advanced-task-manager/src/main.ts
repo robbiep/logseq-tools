@@ -273,7 +273,6 @@ async function main(): Promise<void> {
       observer.scheduleScan(40)
     },
   })
-  mutations.setTicketSuppressor((ticketId, fn) => reconciler.withTicketSuppressed(ticketId, fn))
 
   const updateEntityStatus = (entity: EntityRecord, nextStatus: string) => {
     reportFailure(
@@ -572,7 +571,6 @@ async function main(): Promise<void> {
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
     mutations.setEntityDeletedListener(null)
-    mutations.setTicketSuppressor(null)
     bulkProgress.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')

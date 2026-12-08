@@ -49,8 +49,6 @@ export class TicketReconciler {
 
   private suppressedBlocks = new Map<string, number>()
   private reconcilingTickets = new Set<string>()
-  /** Ticket IDs (upper-case) muted by `withTicketSuppressed`, with their nesting count. */
-  private suppressedTickets = new Map<string, number>()
   private deferredBlockUuids = new Set<string>()
   private deferredTimer: ReturnType<typeof setTimeout> | null = null
   private destroyed = false
@@ -79,29 +77,6 @@ export class TicketReconciler {
       return false
     }
     return true
-  }
-
-  /**
-   * Runs `fn` while links to `ticketId` are ignored by live reconciliation. `renameEntity` wraps
-   * itself in this (via `EntityMutations.setTicketSuppressor`): between `renamePage` and the store
-   * catching up, blocks already link the new name while the store still holds the old one, which
-   * would otherwise read as an external rename or a duplicate-ticket conflict. Nestable; unlike
-   * `reconcilingTickets` it never short-circuits the `resolveBy*` actions.
-   */
-  public async withTicketSuppressed<T>(ticketId: string, fn: () => Promise<T>): Promise<T> {
-    const key = ticketId.trim().toUpperCase()
-    this.suppressedTickets.set(key, (this.suppressedTickets.get(key) ?? 0) + 1)
-    try {
-      return await fn()
-    } finally {
-      const count = (this.suppressedTickets.get(key) ?? 1) - 1
-      if (count > 0) this.suppressedTickets.set(key, count)
-      else this.suppressedTickets.delete(key)
-    }
-  }
-
-  public isTicketSuppressed(ticketId: string): boolean {
-    return this.suppressedTickets.has(ticketId.trim().toUpperCase())
   }
 
   public async handleChangedBlocks(
@@ -167,7 +142,6 @@ export class TicketReconciler {
     this.deferredBlockUuids.clear()
     this.suppressedBlocks.clear()
     this.reconcilingTickets.clear()
-    this.suppressedTickets.clear()
   }
 
   public async resolveByRenamingCanonical(
@@ -338,7 +312,8 @@ export class TicketReconciler {
     if (allLinksInBlock.length === 0) return
 
     for (const link of allLinksInBlock) {
-      if (this.reconcilingTickets.has(link.ticketId) || this.isTicketSuppressed(link.ticketId)) {
+      // `isRenaming`: a rename's own mid-flight events would read as a conflict.
+      if (this.reconcilingTickets.has(link.ticketId) || this.mutations.isRenaming(link.ticketId)) {
         continue
       }
 

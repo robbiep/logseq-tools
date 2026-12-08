@@ -12,3 +12,8 @@ export function normalizeUuid(raw: unknown): string {
   }
   return ''
 }
+
+/** Whether two page/block uuids are both known and equal (case-insensitive). */
+export function sameUuid(a: string | null | undefined, b: string | null | undefined): boolean {
+  return Boolean(a && b && a.toLowerCase() === b.toLowerCase())
+}
