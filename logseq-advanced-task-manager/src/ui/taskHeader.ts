@@ -34,7 +34,7 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
-import { createMetaPill } from './metaPill'
+import { createHeaderLabelChips, createMetaPill, truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
@@ -315,12 +315,13 @@ export function renderTaskHeader(
   const currentProj = task.project ? store.getProject(task.project) : null
   const projIcon = createUiIcon(doc, 'project', 13)
   const projLbl = doc.createElement('span')
-  projLbl.textContent = currentProj ? `${currentProj.ticketId} ${currentProj.title}` : 'No Project'
+  projLbl.textContent = currentProj ? `${currentProj.ticketId} ${truncateHeaderText(currentProj.title)}` : 'No Project'
   const projPill = createMetaPill(doc, {
     modifierClass: currentProj ? '' : 'latm-meta-pill-muted',
     content: [projIcon, projLbl],
     onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
   })
+  if (currentProj) projPill.title = `${currentProj.ticketId} ${currentProj.title}`
   metaBar.appendChild(projPill)
 
   // Priority
@@ -369,15 +370,9 @@ export function renderTaskHeader(
   const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, task, anchor)
 
   // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
-  const labelChips: Node[] = task.labels.map((label) => {
-    const color = getLabelColor(label, settings.labelColors)
-    const chip = doc.createElement('span')
-    chip.className = 'latm-label-chip'
-    chip.style.backgroundColor = `${color}20`
-    chip.style.color = color
-    chip.textContent = label
-    return chip
-  })
+  const labelChips: Node[] = createHeaderLabelChips(doc, task.labels, (label) =>
+    getLabelColor(label, settings.labelColors)
+  )
   const emptyLabelsTxt = doc.createElement('span')
   emptyLabelsTxt.textContent = '+'
   const labelsPill = createMetaPill(doc, {
@@ -392,11 +387,12 @@ export function renderTaskHeader(
   labelsPill.setAttribute('aria-label', task.labels.length > 0 ? `Labels: ${task.labels.join(', ')}` : 'Add labels')
   metaBar.appendChild(labelsPill)
 
-  card.appendChild(metaBar)
-
-  // Custom properties (F1.2): one editable pill per definition that applies to tasks.
+  // Custom properties (F1.2): one editable pill per definition that applies to tasks. The
+  // bar nests inside the meta bar (`display: contents`), so custom pills flow and wrap
+  // inline with the standard ones instead of starting a new line (U-16).
   const customBar = renderCustomPropertiesBar(ctx, task)
-  if (customBar) card.appendChild(customBar)
+  if (customBar) metaBar.appendChild(customBar)
+  card.appendChild(metaBar)
 
   if (task.createdAt || task.editedAt || task.statusChangedAt) {
     const tsRow = doc.createElement('div')

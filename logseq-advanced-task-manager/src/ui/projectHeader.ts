@@ -35,7 +35,7 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
-import { createMetaPill } from './metaPill'
+import { createHeaderLabelChips, createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
@@ -337,15 +337,9 @@ export function renderProjectHeader(
   const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, project, anchor)
 
   // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
-  const labelChips: Node[] = project.labels.map((label) => {
-    const color = getLabelColor(label, settings.labelColors)
-    const chip = doc.createElement('span')
-    chip.className = 'latm-label-chip'
-    chip.style.backgroundColor = `${color}20`
-    chip.style.color = color
-    chip.textContent = label
-    return chip
-  })
+  const labelChips: Node[] = createHeaderLabelChips(doc, project.labels, (label) =>
+    getLabelColor(label, settings.labelColors)
+  )
   const emptyLabelsTxt = doc.createElement('span')
   emptyLabelsTxt.textContent = '+'
   const labelsPill = createMetaPill(doc, {
@@ -360,11 +354,12 @@ export function renderProjectHeader(
   labelsPill.setAttribute('aria-label', project.labels.length > 0 ? `Labels: ${project.labels.join(', ')}` : 'Add labels')
   metaBar.appendChild(labelsPill)
 
-  card.appendChild(metaBar)
-
-  // Custom properties (F1.2): one editable pill per definition that applies to projects.
+  // Custom properties (F1.2): one editable pill per definition that applies to projects. The
+  // bar nests inside the meta bar (`display: contents`), so custom pills flow and wrap
+  // inline with the standard ones instead of starting a new line (U-16).
   const customBar = renderCustomPropertiesBar(ctx, project)
-  if (customBar) card.appendChild(customBar)
+  if (customBar) metaBar.appendChild(customBar)
+  card.appendChild(metaBar)
 
   if (project.createdAt || project.editedAt || project.statusChangedAt) {
     const tsRow = doc.createElement('div')
