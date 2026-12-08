@@ -940,6 +940,12 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   cursor: pointer;
 }
 
+/* Header labels pill overflow: "N more" after the first three chips. */
+.latm-label-chip-more {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.15));
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
 .latm-timestamps-row {
   display: flex;
   flex-wrap: wrap;
