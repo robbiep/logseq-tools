@@ -73,6 +73,8 @@ npm run check
 
 `npm run perf` (not part of `check`) runs the headless drag-reorder benchmark at 5k and 50k tasks.
 
+Every Vite and Vitest script (`dev`, `build*`, `test`, `perf`) prints the checked-out git branch when it starts.
+
 GitHub Actions runs the same check on pull requests and pushes to `main` that touch this plugin.
 
 ### Load Unpacked in Logseq OG

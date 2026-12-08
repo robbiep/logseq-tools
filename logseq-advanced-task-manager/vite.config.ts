@@ -7,11 +7,21 @@ function git(args: string): string {
   return execSync(`git ${args}`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 }
 
+function currentBranch(): string {
+  try {
+    return git('branch --show-current') || '(detached)'
+  } catch {
+    return '(unknown)' // not a git checkout
+  }
+}
+
+// Printed on config load, so every Vite/Vitest script shows which branch it ran.
+console.log(`[latm] branch: ${currentBranch()}`)
+
 /** Branch/commit stamp shown in the Tasks Hub for `npm run build:qa`. */
 function readQaBuildInfo(): QaBuildInfo {
-  const branch = git('rev-parse --abbrev-ref HEAD')
   return {
-    branch: branch === 'HEAD' ? '(detached)' : branch,
+    branch: currentBranch(),
     commit: git('rev-parse --short HEAD'),
     dirty: git('status --porcelain -- .') !== '',
     worktree: path.basename(git('rev-parse --show-toplevel')),

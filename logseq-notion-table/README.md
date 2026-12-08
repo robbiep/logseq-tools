@@ -69,3 +69,5 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+The Vite and Vitest scripts (`dev`, `build`, `test`) print the checked-out git branch when they start.
