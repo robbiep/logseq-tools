@@ -33,6 +33,7 @@ import {
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
+import { labelColorSaver } from './labelColorPalette'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   keepPopoverScroll,
@@ -403,6 +404,7 @@ export function renderProjectHeader(
         live: liveEntityLabels(store, 'project', project.originalName),
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
+        onLabelColorChange: labelColorSaver(ctx),
         onChange: (next) =>
           reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
       })
@@ -425,6 +427,7 @@ export function renderProjectHeader(
       live: liveEntityLabels(store, 'project', project.originalName),
       availableLabels: Array.from(store.allLabels),
       labelColors: settings.labelColors,
+      onLabelColorChange: labelColorSaver(ctx),
       onChange: (next) =>
         reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
     })

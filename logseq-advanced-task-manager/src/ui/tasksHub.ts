@@ -87,6 +87,7 @@ import {
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
 import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
+import { labelColorSaver } from './labelColorPalette'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   type AnchorRect,
@@ -3306,6 +3307,7 @@ function renderProjectsTable(
         live: liveEntityLabels(store, 'project', proj.originalName),
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
+        onLabelColorChange: labelColorSaver(ctx),
         onChange: (next) =>
           reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { labels: next })),
       })
@@ -3447,6 +3449,7 @@ function renderProjectsList(
             live: liveEntityLabels(store, 'project', proj.originalName),
             availableLabels: Array.from(store.allLabels),
             labelColors: settings.labelColors,
+            onLabelColorChange: labelColorSaver(ctx),
             onChange: (next) =>
               reportFailure(
                 ctx,
@@ -3656,6 +3659,7 @@ function renderProjectsGrid(
           live: liveEntityLabels(store, 'project', proj.originalName),
           availableLabels: Array.from(store.allLabels),
           labelColors: settings.labelColors,
+          onLabelColorChange: labelColorSaver(ctx),
           onChange: (next) =>
             reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { labels: next })),
         })

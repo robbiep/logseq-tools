@@ -190,7 +190,7 @@ describe('createFakeLogseq', () => {
     expect(block1).toContain('status:: ')
     expect(block1).toContain('labels:: ux')
     expect(block1.split('\n').at(-1)).toMatch(/^<!-- latm: /)
-    // Colors are derived from the label name until picked in Settings: nothing is persisted.
+    // Colors are derived from the label name until picked by the user: nothing is persisted.
     for (const [patch] of vi.mocked(store.updateGraphState).mock.calls) {
       expect(patch).not.toHaveProperty('labelColors')
     }

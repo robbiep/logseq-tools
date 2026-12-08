@@ -49,6 +49,7 @@ import {
   openProjectPicker,
   liveEntityLabels,
 } from './pickers'
+import { labelColorSaver } from './labelColorPalette'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
 import {
@@ -1672,6 +1673,7 @@ export function renderGroupedList(
           selectedLabels: commonLabels,
           availableLabels: Array.from(store.allLabels),
           labelColors: settings.labelColors,
+          onLabelColorChange: labelColorSaver(ctx),
           onChange: (nextLabels) => {
             const nextLowerMap = new Map<string, string>()
             for (const l of nextLabels) {
@@ -2814,6 +2816,7 @@ function dispatchRowAction(
         live: liveEntityLabels(store, 'task', task.originalName),
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
+        onLabelColorChange: labelColorSaver(ctx),
         onChange: (nextLabels) => update({ labels: nextLabels }),
       })
       return

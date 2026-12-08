@@ -18,12 +18,17 @@ import {
   defaultColorForGroup,
   defaultIconForGroup,
   type DeletedStatusTarget,
+  diffLabelColorOverrides,
   type DraftStatusSnapshot,
   getDefaultStatusNameFromList,
   getFunnelingOriginNamesForDraft,
+  getLabelColor,
   hasDuplicateStatusName,
+  hasLabelColorOverride,
+  listColorableLabels,
   orderStatusesByGroup,
   setDefaultStatus,
+  setLabelColorOverride,
   SETTINGS_STATUS_GROUP_ORDER,
   syncCategoryForGroup,
   validateStatusList,
@@ -33,6 +38,7 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { closeActiveIconPicker, openIconPicker } from './iconPicker'
 import { createStatusIcon, createUiIcon } from './icons'
+import { createLabelColorPalette } from './labelColorPalette'
 import { closeActiveModal, openDeleteStatusModal } from './modals'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 
@@ -82,6 +88,9 @@ export function openSettingsDrawer(ctx: UiContext): void {
     store.settings.projectStatuses.map((s) => ({ ...s }))
   )
 
+  // Label color overrides as of opening; Save applies only the draft's changes against these.
+  const initialLabelColors = store.settings.labelColors
+
   const deletedTaskTargets = new Map<string, DeletedStatusTarget>()
   const deletedProjectTargets = new Map<string, DeletedStatusTarget>()
 
@@ -92,6 +101,8 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: HubGroupBy
     showCompletedByDefault: boolean
     enableLinkedTodoSync: boolean
+    /** Draft `labelColors` (F1.3); replaced, never mutated, by `setLabelColorOverride`. */
+    labelColors: Record<string, string>
   } = {
     taskStatuses: toDraftList(initialTaskStatuses),
     projectStatuses: toDraftList(initialProjectStatuses),
@@ -99,7 +110,10 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: store.settings.defaultHubGroupBy,
     showCompletedByDefault: store.settings.showCompletedByDefault,
     enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
+    labelColors: initialLabelColors,
   }
+  /** Label (lower-cased) whose color palette is expanded in the Label Colors section. */
+  let expandedLabelLower: string | null = null
 
   let activeTab: EntityType = 'task'
   let pendingAdd: PendingAddState | null = null
@@ -743,6 +757,77 @@ export function openSettingsDrawer(ctx: UiContext): void {
     return wrap
   }
 
+  /**
+   * Label Colors section (F1.3): every known label (`store.allLabels` plus configured
+   * `labelColors`) with its current color, a "Custom" badge when overridden, and an inline
+   * palette (swatches, custom color, Reset to the derived default). Edits go to
+   * `draft.labelColors` and are saved with the rest of the drawer. Re-renders only itself so
+   * expanding a row doesn't rebuild (and scroll) the whole drawer body.
+   */
+  const renderLabelColorsSection = (section: HTMLDivElement) => {
+    section.textContent = ''
+    const heading = doc.createElement('div')
+    heading.className = 'latm-form-label'
+    heading.textContent = 'Label Colors'
+    const hint = doc.createElement('div')
+    hint.className = 'latm-settings-hint'
+    hint.textContent =
+      'Click a label to pick a color. Reset returns it to its automatic color. Saved to the [[Tasks]] page.'
+    section.append(heading, hint)
+
+    const labels = listColorableLabels(store.allLabels, draft.labelColors)
+    if (labels.length === 0) {
+      const empty = doc.createElement('div')
+      empty.className = 'latm-settings-hint latm-label-colors-empty'
+      empty.textContent = 'No labels yet. Add labels to tasks or projects to color them here.'
+      section.appendChild(empty)
+      return
+    }
+
+    const list = doc.createElement('div')
+    list.className = 'latm-label-colors-list'
+    for (const label of labels) {
+      const lower = label.toLowerCase()
+      const expanded = expandedLabelLower === lower
+      const row = doc.createElement('button')
+      row.type = 'button'
+      row.className = 'latm-label-colors-row forbid-edit'
+      row.setAttribute('data-latm-label-color-row', label)
+      row.setAttribute('aria-expanded', String(expanded))
+      const dot = doc.createElement('span')
+      dot.className = 'latm-label-dot'
+      dot.style.backgroundColor = getLabelColor(label, draft.labelColors)
+      const name = doc.createElement('span')
+      name.className = 'latm-label-colors-name'
+      name.textContent = label
+      row.append(dot, name)
+      if (hasLabelColorOverride(label, draft.labelColors)) {
+        const badge = doc.createElement('span')
+        badge.className = 'latm-label-colors-badge'
+        badge.textContent = 'Custom'
+        row.appendChild(badge)
+      }
+      row.addEventListener('click', () => {
+        expandedLabelLower = expanded ? null : lower
+        renderLabelColorsSection(section)
+      })
+      list.appendChild(row)
+      if (expanded) {
+        list.appendChild(
+          createLabelColorPalette(doc, {
+            label,
+            labelColors: draft.labelColors,
+            onChange: (l, color) => {
+              draft.labelColors = setLabelColorOverride(draft.labelColors, l, color)
+              renderLabelColorsSection(section)
+            },
+          })
+        )
+      }
+    }
+    section.appendChild(list)
+  }
+
   const renderBody = () => {
     body.textContent = ''
     rowInputMap.clear()
@@ -845,6 +930,12 @@ export function openSettingsDrawer(ctx: UiContext): void {
     prefs.appendChild(groupField)
     body.appendChild(prefs)
 
+    const labelColorsSection = doc.createElement('div')
+    labelColorsSection.className = 'latm-label-colors-section'
+    labelColorsSection.setAttribute('data-latm-settings-section', 'label-colors')
+    renderLabelColorsSection(labelColorsSection)
+    body.appendChild(labelColorsSection)
+
     const globalErr = doc.createElement('div')
     globalErr.className = 'latm-form-error'
     globalErr.style.display = 'none'
@@ -877,6 +968,8 @@ export function openSettingsDrawer(ctx: UiContext): void {
       draft.defaultHubGroupBy = DEFAULT_SETTINGS.defaultHubGroupBy
       draft.showCompletedByDefault = DEFAULT_SETTINGS.showCompletedByDefault
       draft.enableLinkedTodoSync = DEFAULT_SETTINGS.enableLinkedTodoSync
+      draft.labelColors = {}
+      expandedLabelLower = null
       renderBody()
     })
 
@@ -936,6 +1029,16 @@ export function openSettingsDrawer(ctx: UiContext): void {
         projectPlan
       )
 
+      // Apply only this drawer's label color edits onto the current map, so overrides set
+      // meanwhile (labels picker, another machine) survive.
+      let nextLabelColors = store.settings.labelColors
+      for (const { label, color } of diffLabelColorOverrides(
+        initialLabelColors,
+        draft.labelColors
+      )) {
+        nextLabelColors = setLabelColorOverride(nextLabelColors, label, color)
+      }
+
       const graphPatch: Partial<GraphState> = {
         taskStatuses: cleanedTasks.length > 0 ? cleanedTasks : DEFAULT_SETTINGS.taskStatuses,
         projectStatuses:
@@ -943,6 +1046,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
         ...(savedViewRewrite.changed ? { savedViews: savedViewRewrite.views } : {}),
         ...(projectViewRewrite.changed ? { projectSavedViews: projectViewRewrite.views } : {}),
         ...(hubViewRewrite.changed ? { hubViewState: hubViewRewrite.hubViewState } : {}),
+        ...(nextLabelColors !== store.settings.labelColors ? { labelColors: nextLabelColors } : {}),
       }
       const localSettings = {
         hideRawPropertiesOnEntityPages: draft.hideRawPropertiesOnEntityPages,

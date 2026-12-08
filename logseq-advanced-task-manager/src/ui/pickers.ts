@@ -1,10 +1,16 @@
 import { sanitizeTitleForPageName } from '../model/naming'
 import type { PluginSettings, Priority, ProjectRecord } from '../model/types'
-import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition } from '../model/workflows'
+import {
+  getLabelColor,
+  PRIORITY_ORDER,
+  resolveStatusDefinition,
+  setLabelColorOverride,
+} from '../model/workflows'
 import type { UiContext } from './context'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import { createLabelColorPalette, type LabelColorChangeHandler } from './labelColorPalette'
 
 export function hasActivePicker(): boolean {
   return isPopoverOpen(POPOVER_KEYS.picker)
@@ -352,6 +358,11 @@ function labelSetKey(labels: readonly string[]): string {
  * value matching one of them is its own write landing (later commits stay checked); any other
  * new value is an outside change and replaces the selection. The picker closes once the entity
  * is gone.
+ *
+ * With `onLabelColorChange` (F1.3), each row gets a color dot button that expands an inline
+ * `createLabelColorPalette` under the row (one at a time) without leaving the picker; the
+ * picker recolors its own dots from a local copy of `labelColors` at once, while the handler
+ * (normally `labelColorSaver(ctx)`) persists the override.
  */
 export function openLabelsPicker(
   doc: Document,
@@ -362,6 +373,8 @@ export function openLabelsPicker(
     labelColors: Record<string, string>
     onChange: (nextLabels: string[]) => void
     live?: LiveLabelsSource
+    /** Sets (`color`) or resets (`null`) a label's color; enables the per-row color control. */
+    onLabelColorChange?: LabelColorChangeHandler
   }
 ): () => void {
   const { pop, close, attachGlobalListeners, onClose } = createBasePopover(
@@ -372,6 +385,11 @@ export function openLabelsPicker(
 
   const selected = new Set<string>(opts.selectedLabels)
   const known = new Set<string>([...opts.availableLabels, ...opts.selectedLabels])
+  /** Colors as the picker shows them, updated on each color edit made here. */
+  let labelColors = opts.labelColors
+  /** Label whose inline color palette is expanded (lower-cased), if any. */
+  let colorEditingLower: string | null = null
+  const onLabelColorChange = opts.onLabelColorChange
 
   const searchWrap = doc.createElement('div')
   searchWrap.className = 'latm-popover-search-wrap'
@@ -414,12 +432,13 @@ export function openLabelsPicker(
 
       const dot = doc.createElement('span')
       dot.className = 'latm-label-dot'
-      dot.style.backgroundColor = getLabelColor(labelName, opts.labelColors)
+      dot.style.backgroundColor = getLabelColor(labelName, labelColors)
 
       const txt = doc.createElement('span')
       txt.className = 'latm-popover-item-label'
       txt.textContent = labelName
-      btn.append(dot, txt)
+      if (onLabelColorChange) btn.append(txt)
+      else btn.append(dot, txt)
 
       if (isSelected) {
         const ck = doc.createElement('span')
@@ -439,7 +458,45 @@ export function openLabelsPicker(
         commit()
         render()
       })
-      list.appendChild(btn)
+      if (!onLabelColorChange) {
+        list.appendChild(btn)
+        continue
+      }
+
+      // Row: [color dot button][toggle button]; the dot can't live inside the toggle button.
+      const lower = labelName.toLowerCase()
+      const editing = colorEditingLower === lower
+      const row = doc.createElement('div')
+      row.className = 'latm-label-picker-row'
+      const colorBtn = doc.createElement('button')
+      colorBtn.type = 'button'
+      colorBtn.className = 'latm-label-color-btn forbid-edit'
+      colorBtn.setAttribute('data-latm-label-color-btn', labelName)
+      colorBtn.setAttribute('aria-label', `Change color of label ${labelName}`)
+      colorBtn.setAttribute('aria-expanded', String(editing))
+      colorBtn.title = 'Change color'
+      colorBtn.appendChild(dot)
+      colorBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        colorEditingLower = editing ? null : lower
+        render()
+      })
+      row.append(colorBtn, btn)
+      list.appendChild(row)
+      if (editing) {
+        list.appendChild(
+          createLabelColorPalette(doc, {
+            label: labelName,
+            labelColors,
+            onChange: (label, color) => {
+              labelColors = setLabelColorOverride(labelColors, label, color)
+              onLabelColorChange(label, color)
+              render()
+            },
+          })
+        )
+      }
     }
 
     const exactExists = sorted.some((l) => l.toLowerCase() === qLower)

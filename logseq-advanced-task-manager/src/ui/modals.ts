@@ -32,6 +32,7 @@ import {
   openPriorityPicker,
   openProjectPicker,
 } from './pickers'
+import { labelColorSaver } from './labelColorPalette'
 import { closeAllPopovers, hasAnyActivePopover } from './popoverManager'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { openStatusPopover } from './statusPopover'
@@ -458,6 +459,7 @@ export function openCreateTaskModal(
       selectedLabels: [...selectedLabels],
       availableLabels: Array.from(store.allLabels ?? []),
       labelColors: store.settings.labelColors,
+      onLabelColorChange: labelColorSaver(ctx),
       onChange: (next) => {
         selectedLabels = next
         renderLabelsField()

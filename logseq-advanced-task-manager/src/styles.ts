@@ -3743,6 +3743,125 @@ body.latm-dragging-active,
   margin-left: auto;
 }
 
+/* ---------- Label colors (F1.3): labels picker rows + Settings section ---------- */
+.latm-label-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.latm-label-picker-row .latm-popover-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.latm-label-color-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin-left: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.latm-label-color-btn:hover,
+.latm-label-color-btn[aria-expanded='true'] {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+}
+
+.latm-label-color-btn .latm-label-dot {
+  width: 11px;
+  height: 11px;
+}
+
+.latm-label-color-palette {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 2px 6px 6px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--ls-secondary-background-color, rgba(148, 163, 184, 0.08));
+}
+
+.latm-label-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.latm-label-color-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 3px 8px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.latm-label-color-reset:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.latm-label-colors-section {
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22));
+  padding-top: 14px;
+  margin-top: 8px;
+}
+
+.latm-label-colors-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+}
+
+.latm-label-colors-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.latm-label-colors-row:hover,
+.latm-label-colors-row[aria-expanded='true'] {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+}
+
+.latm-label-colors-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-label-colors-badge {
+  font-size: 11px;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
 .latm-icon-picker-body {
   padding: 6px 8px 10px;
   max-height: 260px;

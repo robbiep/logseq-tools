@@ -37,6 +37,7 @@ import {
   openProjectPicker,
   liveEntityLabels,
 } from './pickers'
+import { labelColorSaver } from './labelColorPalette'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
@@ -439,6 +440,7 @@ export function renderTaskHeader(
         live: liveEntityLabels(store, 'task', task.originalName),
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
+        onLabelColorChange: labelColorSaver(ctx),
         onChange: (next) =>
           reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: next })),
       })
@@ -461,6 +463,7 @@ export function renderTaskHeader(
       live: liveEntityLabels(store, 'task', task.originalName),
       availableLabels: Array.from(store.allLabels),
       labelColors: settings.labelColors,
+      onLabelColorChange: labelColorSaver(ctx),
       onChange: (next) =>
         reportFailure(ctx, mutations.updateTaskFields(task.originalName, { labels: next })),
     })
