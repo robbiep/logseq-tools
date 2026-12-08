@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TaskManagerStore } from '../data/store'
+import { setCustomPropertyOptionColor } from '../model/customProperties'
 import { parseGraphStateComment } from '../model/graphState'
+import type { CustomPropertyDef } from '../model/types'
 import {
   findLabelColorKey,
   getDefaultLabelColor,
@@ -67,6 +69,28 @@ describe('label color model (F1.3)', () => {
     expect(setLabelColorOverride(map, 'ui', null)).toBe(map)
     expect(setLabelColorOverride(map, '  ', '#000000')).toBe(map)
     expect(setLabelColorOverride(map, 'ui', 'not-a-color')).toBe(map)
+  })
+})
+
+describe('select option colors (F1.3)', () => {
+  const defs: CustomPropertyDef[] = [
+    { key: 'phase', label: 'Phase', type: 'select', appliesTo: 'both', options: [{ value: 'Alpha' }] },
+    { key: 'note', label: 'Note', type: 'text', appliesTo: 'both' },
+  ]
+
+  it('sets an option color by value ignoring case, without mutating', () => {
+    const next = setCustomPropertyOptionColor(defs, 'phase', 'alpha', '#ABC')
+    expect(next[0].options).toEqual([{ value: 'Alpha', color: '#aabbcc' }])
+    expect(defs[0].options).toEqual([{ value: 'Alpha' }])
+    expect(next[1]).toBe(defs[1])
+  })
+
+  it('returns the same list for unknown properties/options, invalid or unchanged colors', () => {
+    expect(setCustomPropertyOptionColor(defs, 'phase', 'Gamma', '#000000')).toBe(defs)
+    expect(setCustomPropertyOptionColor(defs, 'nope', 'Alpha', '#000000')).toBe(defs)
+    expect(setCustomPropertyOptionColor(defs, 'phase', 'Alpha', 'red')).toBe(defs)
+    const once = setCustomPropertyOptionColor(defs, 'phase', 'Alpha', '#000000')
+    expect(setCustomPropertyOptionColor(once, 'phase', 'Alpha', '#000')).toBe(once)
   })
 })
 

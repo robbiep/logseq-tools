@@ -3,7 +3,11 @@ import type { PluginSettings, Priority, ProjectRecord } from '../model/types'
 import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition,
   setLabelColorOverride,
 } from '../model/workflows'
-import { createLabelColorPalette, type LabelColorChangeHandler } from './labelColorPalette'
+import {
+  createLabelColorPalette,
+  type LabelColorChangeHandler,
+  wrapWithColorButton,
+} from './labelColorPalette'
 import type { UiContext } from './context'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
@@ -532,30 +536,20 @@ export function openLabelsPicker(
         commit()
         render()
       })
-      // F1.3: move the dot into its own color button before the toggle (a button can't nest).
-      let rowEl: HTMLElement = btn
+      // F1.3: the dot becomes its own color button before the toggle.
       const lower = labelName.toLowerCase()
       const editing = onLabelColorChange !== undefined && colorEditingLower === lower
-      if (onLabelColorChange) {
-        const dot = btn.querySelector('.latm-label-dot')
-        const colorBtn = doc.createElement('button')
-        colorBtn.type = 'button'
-        colorBtn.className = 'latm-label-color-btn forbid-edit'
-        colorBtn.setAttribute('data-latm-label-color-btn', labelName)
-        colorBtn.setAttribute('aria-label', `Change color of label ${labelName}`)
-        colorBtn.setAttribute('aria-expanded', String(editing))
-        colorBtn.title = 'Change color'
-        if (dot) colorBtn.appendChild(dot)
-        colorBtn.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          colorEditingLower = editing ? null : lower
-          render()
-        })
-        rowEl = doc.createElement('div')
-        rowEl.className = 'latm-label-picker-row'
-        rowEl.append(colorBtn, btn)
-      }
+      const rowEl: HTMLElement = onLabelColorChange
+        ? wrapWithColorButton(doc, btn, {
+            name: labelName,
+            dotSelector: '.latm-label-dot',
+            expanded: editing,
+            onToggle: () => {
+              colorEditingLower = editing ? null : lower
+              render()
+            },
+          })
+        : btn
       // Filter/open only for selected labels (F1.6), always visible.
       appendRowWithActions(doc, list, rowEl, isSelected ? opts.labelActions?.(labelName) : null, close)
       if (editing && onLabelColorChange) {

@@ -197,6 +197,27 @@ describe('custom properties UI', () => {
       expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(task, 'phase', 'Beta')
     })
 
+    it('recolors a select option from its dialog without closing it or changing the value (F1.3)', () => {
+      const task = tasks[0]
+      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+      ;(container.querySelector('[data-latm-cprop-pill="phase"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      ;(pop.querySelector('[data-latm-label-color-btn="Beta"]') as HTMLButtonElement).click()
+      const palette = pop.querySelector('[data-latm-label-color-palette="Beta"]')!
+      ;(palette.querySelector('[data-swatch-color="#22c55e"]') as HTMLButtonElement).click()
+
+      expect(ctx.store.settings.customProperties.find((d) => d.key === 'phase')!.options).toEqual([
+        { value: 'Alpha' },
+        { value: 'Beta', color: '#22c55e' },
+      ])
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBe(pop)
+      expect(
+        pop.querySelector('[data-latm-label-color-palette="Beta"] [data-swatch-color="#22c55e"]')!
+          .classList.contains('latm-color-swatch-active')
+      ).toBe(true)
+    })
+
     it('shows a checked box for a checked checkbox property', () => {
       renderTaskHeader(container, ctx, tasks[1], { subtasksCollapsed: false, expandedSubtasks: new Set() })
       const billable = container.querySelector('[data-latm-cprop-pill="billable"]') as HTMLButtonElement

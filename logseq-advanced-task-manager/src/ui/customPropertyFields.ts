@@ -29,9 +29,10 @@ import {
   getCustomPropertyDefsFor,
   readCustomPropertyValue,
   serializeCustomPropertyValue,
+  setCustomPropertyOptionColor,
 } from '../model/customProperties'
 import { stripWikiLink } from '../model/naming'
-import type { CustomPropertyDef, CustomPropertyValue, EntityRecord } from '../model/types'
+import type { CustomPropertyDef, CustomPropertyValue, EntityRecord, GraphState } from '../model/types'
 import { getLabelColor } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
@@ -39,6 +40,7 @@ import { openDatePicker } from './datePicker'
 import { createUiIcon, type UiIconName } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createRemovableChip } from './chips'
+import { createColorPalette, wrapWithColorButton } from './labelColorPalette'
 import { createBasePopover, createDotPickerItem } from './pickers'
 import {
   appendRowWithActions,
@@ -518,6 +520,11 @@ function openOptionsPopover(
     if (!options.some((o) => o.value.toLowerCase() === v.toLowerCase())) options.push({ value: v, color: undefined })
   }
 
+  /** Configured option whose inline color palette is expanded (lower-cased), if any (F1.3). */
+  let colorEditingLower: string | null = null
+  const isOption = (value: string) =>
+    (def.options ?? []).some((o) => o.value.toLowerCase() === value.toLowerCase())
+
   const render = () => {
     list.textContent = ''
     for (const opt of options) {
@@ -542,7 +549,37 @@ function openOptionsPopover(
         save(ctx, entity, def, selected.length > 0 ? selected : null)
         render()
       })
-      appendRowWithActions(doc, list, btn, multi && isSel ? actionsFor?.(opt.value) : null, close)
+      // Configured options get the shared color control (F1.3); hand-typed values don't, as
+      // their color isn't stored anywhere.
+      const lower = opt.value.toLowerCase()
+      const colorable = isOption(opt.value)
+      const editing = colorable && colorEditingLower === lower
+      const rowEl: HTMLElement = colorable
+        ? wrapWithColorButton(doc, btn, {
+            name: opt.value,
+            dotSelector: '.latm-dot',
+            expanded: editing,
+            onToggle: () => {
+              colorEditingLower = editing ? null : lower
+              render()
+            },
+          })
+        : btn
+      appendRowWithActions(doc, list, rowEl, multi && isSel ? actionsFor?.(opt.value) : null, close)
+      if (editing) {
+        list.appendChild(
+          createColorPalette(doc, {
+            name: opt.value,
+            current: opt.color ?? getLabelColor(opt.value, {}),
+            custom: opt.color !== undefined,
+            onPick: (hex) => {
+              opt.color = hex
+              saveOptionColor(ctx, def.key, opt.value, hex)
+              render()
+            },
+          })
+        )
+      }
     }
     if (selected.length > 0) {
       const clear = doc.createElement('button')
@@ -562,6 +599,19 @@ function openOptionsPopover(
     }
   }
   render()
+}
+
+/**
+ * Writes one select option's color into its property definition (`[[Tasks]]` `latm-state`
+ * `customProperties`), notifying the store so every chip re-renders. Unchanged writes nothing.
+ */
+function saveOptionColor(ctx: UiContext, key: string, value: string, color: string): void {
+  const current = ctx.store.settings.customProperties
+  const next = setCustomPropertyOptionColor(current, key, value, color)
+  if (next === current) return
+  const patch: Partial<GraphState> = { customProperties: [...next] }
+  if (ctx.saveGraphState) ctx.saveGraphState(patch)
+  else ctx.store.updateGraphState(patch)
 }
 
 /** The label of a current-value row (`createPropertyActionBar`'s `current`). */

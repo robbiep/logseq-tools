@@ -3852,7 +3852,8 @@ body.latm-dragging-active,
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
 }
 
-.latm-label-color-btn .latm-label-dot {
+.latm-label-color-btn .latm-label-dot,
+.latm-label-color-btn .latm-dot {
   width: 11px;
   height: 11px;
 }

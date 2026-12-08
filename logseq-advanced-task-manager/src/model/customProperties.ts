@@ -149,6 +149,30 @@ function sanitizeOptionValue(raw: unknown): string | null {
   return value || null
 }
 
+/**
+ * Returns `defs` with the color of option `value` (case-insensitive) of the select /
+ * multi-select property `key` set to `color` (normalized `#rrggbb`), as new objects. Returns
+ * `defs` itself when nothing changes: unknown property or option (values typed by hand are not
+ * options, so they keep their derived color), invalid color, or same color.
+ */
+export function setCustomPropertyOptionColor(
+  defs: readonly CustomPropertyDef[],
+  key: string,
+  value: string,
+  color: string
+): readonly CustomPropertyDef[] {
+  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1].toLowerCase()
+  if (!hex) return defs
+  const normalized = hex.length === 3 ? `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}` : `#${hex}`
+  const lower = value.toLowerCase()
+  const di = defs.findIndex((d) => d.key === key)
+  const def = defs[di]
+  const oi = def?.options?.findIndex((o) => o.value.toLowerCase() === lower) ?? -1
+  if (!def?.options || oi < 0 || def.options[oi].color?.toLowerCase() === normalized) return defs
+  const options = def.options.map((o, i) => (i === oi ? { ...o, color: normalized } : o))
+  return defs.map((d, i) => (i === di ? { ...d, options } : d))
+}
+
 /** Sanitizes select options: trimmed, comma-free, case-insensitively unique, capped. */
 export function sanitizeCustomPropertyOptions(raw: unknown): CustomPropertyOption[] {
   if (!Array.isArray(raw)) return []
