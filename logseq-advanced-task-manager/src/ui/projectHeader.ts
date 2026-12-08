@@ -251,7 +251,9 @@ export function renderProjectHeader(
             formatRenameNotification(project.ticketId, project.title, sanitized),
             'success'
           )
-          ctx.openPage(res.newPageName, false)
+          // No navigation here: in the main view Logseq's `renamePage` already moved the route to
+          // the new name, and in the Right Sidebar the main route is deliberately kept. The store
+          // notify re-renders this header in place under the new name (`PageViewsManager`).
         }
       } catch (err) {
         ctx.showToast((err as Error).message, 'error')

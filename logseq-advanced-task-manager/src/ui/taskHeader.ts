@@ -265,7 +265,7 @@ export function renderTaskHeader(
         const res = await mutations.renameEntity(task.originalName, input.value)
         if (res.renamed) {
           ctx.showToast(formatRenameNotification(task.ticketId, task.title, sanitized), 'success')
-          ctx.openPage(res.newPageName, false)
+          // No navigation: see the matching comment in `projectHeader.ts`.
         }
       } catch (err) {
         ctx.showToast((err as Error).message, 'error')

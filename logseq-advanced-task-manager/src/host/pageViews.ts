@@ -55,6 +55,13 @@ interface MountedView {
   historyEl?: HTMLDivElement
   /** `store.version` the history section was last rendered at. */
   historyRenderedVersion?: number
+  /**
+   * Task/Project views only: the entity's ticket ID and page uuid at mount time. A rename keeps
+   * both, so a view whose page name vanished from the store can follow it (`findRenamedEntity`)
+   * instead of unmounting and flashing the raw page.
+   */
+  ticketId?: string
+  pageUuid?: string
 }
 
 /**
@@ -647,7 +654,9 @@ export class PageViewsManager {
         this.ctx.ensureHydrated?.('entity-page-mount')
       }
 
-      let entity = this.ctx.store.getEntityByPageName(rawName)
+      let entity =
+        this.ctx.store.getEntityByPageName(rawName) ??
+        this.findRenamedEntity(this.mountedMain, lowerName)
       if (!entity) {
         await this.ctx.store.refreshPages([rawName])
         entity = this.ctx.store.getEntityByPageName(rawName)
@@ -658,6 +667,7 @@ export class PageViewsManager {
         return
       }
 
+      this.followMainRename(entity)
       this.mountMainEntityView(mainPageEl, entity)
       // U-7: record the opened page's content, so blank edits to it don't stamp `edited::`.
       void this.ctx.store.primeContentBaseline(rawName)
@@ -691,12 +701,15 @@ export class PageViewsManager {
       return
     }
 
-    const entity = this.ctx.store.getEntityByPageName(this.mountedMain.pageLower)
+    const entity =
+      this.ctx.store.getEntityByPageName(this.mountedMain.pageLower) ??
+      this.findRenamedEntity(this.mountedMain, this.mountedMain.pageLower)
     if (!entity) {
       this.unmountMain()
       return
     }
 
+    this.followMainRename(entity)
     this.applyPageClasses(this.mountedMain.containerEl, entity)
     this.renderEntityView(this.mountedMain, entity, this.mainEntityUi, true)
   }
@@ -844,6 +857,50 @@ export class PageViewsManager {
   }
 
   /**
+   * The entity a Task/Project view still showing `shownLower` (the page name it was mounted for)
+   * now lives under, when the store already moved that page to a new name: same ticket ID, type
+   * and page uuid. Renames (`store.renameLocalEntity`) land before Logseq's route/DOM catch up,
+   * so without this the store notify would unmount the header and flash the raw page.
+   */
+  private findRenamedEntity(
+    mounted: MountedView | null | undefined,
+    shownLower: string
+  ): TaskRecord | ProjectRecord | null {
+    if (!mounted || mounted.kind === 'hub' || mounted.pageLower !== shownLower) return null
+    const uuid = mounted.pageUuid?.toLowerCase()
+    if (!mounted.ticketId || !uuid) return null
+    return (
+      this.ctx.store
+        .getEntitiesByTicketId(mounted.ticketId)
+        .find((e) => e.entityType === mounted.kind && e.uuid?.toLowerCase() === uuid) ?? null
+    )
+  }
+
+  /**
+   * Re-keys the main detail view (and its page-name-keyed UI state: subtask/group collapse,
+   * selection, history toggle) to `entity`'s name after a rename, so it updates in place.
+   */
+  private followMainRename(entity: TaskRecord | ProjectRecord): void {
+    const mounted = this.mountedMain
+    if (!mounted || mounted.kind === 'hub' || mounted.pageLower === entity.lowerName) return
+    if (mounted.pageUuid?.toLowerCase() !== entity.uuid?.toLowerCase()) return
+    const from = mounted.pageLower
+    const to = entity.lowerName
+    for (const states of [
+      this.taskSubtaskState,
+      this.projectViewState,
+      this.statusHistoryViewState,
+    ] as Map<string, unknown>[]) {
+      const state = states.get(from)
+      if (state !== undefined && !states.has(to)) {
+        states.set(to, state)
+        states.delete(from)
+      }
+    }
+    mounted.pageLower = to
+  }
+
+  /**
    * Inserts an empty Task/Project header mount directly above `.page-blocks-inner` in `pageEl`
    * (or at its top when the blocks aren't rendered). Shared by the main view and Right Sidebar
    * items; render it with `renderEntityView(..., true)`. `compact` adds `latm-entity-compact`
@@ -871,6 +928,8 @@ export class PageViewsManager {
       containerEl: pageEl,
       mountEl,
       renderedVersion: this.ctx.store.version,
+      ticketId: entity.ticketId,
+      pageUuid: entity.uuid,
     }
   }
 
@@ -1183,7 +1242,17 @@ export class PageViewsManager {
       const isHub = isPageItem && lower === TASKS_HUB_PAGE_LOWER
       const isEntity = isPageItem && Boolean(rawName && parseEntityPageName(rawName))
       const shouldHideHierarchy = isHub || isEntity
-      const entity = isEntity ? this.ctx.store.getEntityByPageName(rawName) : null
+      const mountedEntity = this.mountedSidebarEntities.get(itemEl)
+      const entity = isEntity
+        ? this.ctx.store.getEntityByPageName(rawName) ??
+          this.findRenamedEntity(mountedEntity, lower)
+        : null
+      // The item still shows the old name; keep its header mounted under the new one.
+      if (entity && mountedEntity && mountedEntity.pageLower !== entity.lowerName) {
+        if (mountedEntity.pageUuid?.toLowerCase() === entity.uuid?.toLowerCase()) {
+          mountedEntity.pageLower = entity.lowerName
+        }
+      }
       // U-7: a sidebar page can be edited too; seed its content baseline (no-op once known).
       if (entity) void this.ctx.store.primeContentBaseline(rawName)
       const shouldHidePageProps =

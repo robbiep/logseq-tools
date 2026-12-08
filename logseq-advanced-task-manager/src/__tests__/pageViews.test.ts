@@ -1913,3 +1913,145 @@ describe('PageViewsManager (main-view Hub guard vs. sidebar entity edits, B2.5)'
     expect(pressOnBody('z').defaultPrevented).toBe(true)
   })
 })
+
+describe('PageViewsManager (following a rename without remounting)', () => {
+  const OLD = 'Projects/(P-5) Q4 Launch'
+  const NEW = 'Projects/(P-5) Q4 Relaunch'
+  let currentPage: { originalName?: string; name?: string } | null
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let store: TaskManagerStore
+
+  function setMainTitle(name: string): void {
+    document.querySelector('#main-content-container .ls-page-title .title')!.textContent = name
+  }
+
+  function buildSidebarItem(pageName: string): HTMLElement {
+    const item = document.createElement('div')
+    item.className = 'flex sidebar-item content item-type-page'
+    item.innerHTML = `
+      <div class="sidebar-item-header"><a class="page-ref" data-ref="${pageName}">${pageName}</a></div>
+      <div role="region" id="sidebar-panel-content-0">
+        <div class="page relative"><div class="page-blocks-inner"></div></div>
+      </div>`
+    document.querySelector('#right-sidebar')!.appendChild(item)
+    return item
+  }
+
+  const mainHeader = () =>
+    document.querySelector('#main-content-container [data-latm-mount="project-header"]')
+
+  beforeEach(() => {
+    currentPage = { originalName: OLD, name: OLD.toLowerCase() }
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: { getCurrentPage: vi.fn(async () => currentPage), exitEditingMode: vi.fn() },
+    }
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="page">
+          <div class="relative">
+            <div class="ls-page-title"><span class="title">${OLD}</span></div>
+            <div class="page-blocks-inner"></div>
+          </div>
+        </div>
+      </div>
+      <div id="right-sidebar"></div>`
+    store = createMockStore({
+      projects: [
+        createProjectRecord({
+          numericId: 5,
+          title: 'Q4 Launch',
+          uuid: 'page-p5',
+          status: 'Active',
+          rawBlock1Content: 'status:: Active',
+        }),
+      ],
+      version: 1,
+    })
+    ctx = createMockUiContext({ store })
+    manager = new PageViewsManager(ctx)
+    store.subscribe(() => manager.refreshMounted())
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('keeps the main Project header mounted (same node, same UI state) across a rename', async () => {
+    await manager.sync()
+    const header = mainHeader() as HTMLElement
+    expect(header).not.toBeNull()
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    const showDoneBtn = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-toggle-pill')).find(
+        (b) => b.textContent === 'Show Completed'
+      )!
+    showDoneBtn().click()
+
+    // The store moves first (renameEntity), while Logseq still shows the old route.
+    store.renameLocalEntity(OLD, NEW)
+    expect(mainHeader()).toBe(header)
+    expect(header.isConnected).toBe(true)
+    expect(header.querySelector('.latm-entity-title')?.textContent).toContain('Q4 Relaunch')
+    expect(pageEl.classList.contains('latm-hidden-native-title')).toBe(true)
+
+    // Then Logseq's redirect lands on the new name: updated in place, not remounted.
+    currentPage = { originalName: NEW, name: NEW.toLowerCase() }
+    setMainTitle(NEW)
+    await manager.sync()
+    expect(mainHeader()).toBe(header)
+    expect(document.querySelectorAll('[data-latm-mount="project-header"]').length).toBe(1)
+    expect(showDoneBtn().classList.contains('latm-toggle-pill-active')).toBe(true)
+  })
+
+  it('still unmounts when the entity is deleted rather than renamed', async () => {
+    await manager.sync()
+    expect(mainHeader()).not.toBeNull()
+    store.removeLocalEntity(OLD)
+    expect(mainHeader()).toBeNull()
+  })
+
+  it('does not follow a different page that reuses the ticket ID', async () => {
+    await manager.sync()
+    store.removeLocalEntity(OLD, false)
+    store.upsertLocalEntity(
+      createProjectRecord({ numericId: 5, title: 'Other', uuid: 'page-other' })
+    )
+    expect(mainHeader()).toBeNull()
+  })
+
+  it('keeps a Right Sidebar Project header mounted across a rename', async () => {
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    setMainTitle('Daily Notes')
+    const item = buildSidebarItem(OLD)
+    manager.syncRightSidebarPages()
+    const header = item.querySelector('[data-latm-mount="project-header"]') as HTMLElement
+    expect(header).not.toBeNull()
+
+    store.renameLocalEntity(OLD, NEW)
+    expect(item.querySelector('[data-latm-mount="project-header"]')).toBe(header)
+    expect(header.textContent).toContain('Q4 Relaunch')
+
+    // Logseq updates the item's header link to the new name.
+    const link = item.querySelector('.page-ref') as HTMLElement
+    link.setAttribute('data-ref', NEW)
+    link.textContent = NEW
+    manager.syncRightSidebarPages({ forceEntityRender: true })
+    expect(item.querySelector('[data-latm-mount="project-header"]')).toBe(header)
+  })
+
+  it('does not navigate after renaming from the Project header', async () => {
+    await manager.sync()
+    const header = mainHeader() as HTMLElement
+    ;(header.querySelector('.latm-entity-title') as HTMLElement).click()
+    const input = header.querySelector('input.latm-entity-title-input') as HTMLInputElement
+    input.value = 'Q4 Relaunch'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect(ctx.mutations.renameEntity).toHaveBeenCalledWith(OLD, 'Q4 Relaunch'))
+    await Promise.resolve()
+    expect(ctx.showToast).toHaveBeenCalledWith(expect.stringContaining('Q4 Relaunch'), 'success')
+    expect(ctx.openPage).not.toHaveBeenCalled()
+  })
+})
