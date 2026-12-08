@@ -22,6 +22,7 @@ import { CUSTOM_PROPERTY_TYPE_ICONS } from './customPropertyFields'
 import { applyTaskDropMutations, type ReorderTasksRequest } from './groupedList'
 import { createUiIcon, type UiIconName } from './icons'
 import { openRemoveSortConfirmModal } from './modals'
+import type { ProjectReorderRequest } from './projectReorder'
 
 export const TASK_SORT_OPTIONS: ReadonlyArray<{
   value: Exclude<TaskSortBy, 'custom'>
@@ -76,8 +77,7 @@ export function getSortOptionLabel(
   sortBy: TaskSortBy | ProjectSortBy,
   defs?: readonly CustomPropertyDef[]
 ): string {
-  if (sortBy === 'custom') return 'Manual'
-  if (sortBy === 'default') return 'Default'
+  if (sortBy === 'custom' || sortBy === 'default') return 'Manual'
   const propLabel = getCustomPropertySortLabel(sortBy, defs)
   if (propLabel !== null) return propLabel
   return (
@@ -261,18 +261,7 @@ export function handleTaskListReorder(opts: {
 
   // Reorder attempt while non-custom sorted: prompt to remove sorting and select dragged task(s)
   if (opts.sortBy !== 'custom') {
-    openRemoveSortConfirmModal(ctx, {
-      sortLabel: formatSortChipLabel(opts.sortBy, opts.sortDir, ctx.store.settings.customProperties),
-      onRemove: () => {
-        for (const name of req.draggedTaskNames) {
-          opts.selectedTasks.add(name.toLowerCase())
-        }
-        if (req.draggedTaskNames.length > 0) {
-          opts.selectionAnchor.current = req.draggedTaskNames[0].toLowerCase()
-        }
-        opts.onApplyCustomSort()
-      },
-    })
+    promptRemoveSortForReorder(ctx, opts, req.draggedTaskNames.map((n) => n.toLowerCase()), opts.selectedTasks)
     return Promise.resolve()
   }
 
@@ -348,6 +337,64 @@ export function handleTaskListReorder(opts: {
     if (req.isCrossGroup || req.isParentChange) await dropMutations()
     await ctx.mutations.updateTaskOrders(updates)
   })()
+  reportFailure(ctx, work)
+  return work.catch(() => undefined)
+}
+
+/**
+ * A reorder attempt on a sorted list: asks to remove the sort, then selects the dragged items
+ * (lower names) and switches the view to manual order via `onApplyCustomSort`.
+ */
+function promptRemoveSortForReorder(
+  ctx: UiContext,
+  opts: {
+    sortBy: TaskSortBy | ProjectSortBy
+    sortDir: SortDirection
+    selectionAnchor: { current: string | null }
+    onApplyCustomSort: () => void
+  },
+  draggedLowerNames: readonly string[],
+  selected: Set<string>
+): void {
+  openRemoveSortConfirmModal(ctx, {
+    sortLabel: formatSortChipLabel(opts.sortBy, opts.sortDir, ctx.store.settings.customProperties),
+    onRemove: () => {
+      for (const name of draggedLowerNames) selected.add(name)
+      if (draggedLowerNames.length > 0) opts.selectionAnchor.current = draggedLowerNames[0]
+      opts.onApplyCustomSort()
+    },
+  })
+}
+
+/**
+ * Projects pane drop (F1.4), like `handleTaskListReorder` without groups or hierarchy: a sorted
+ * pane asks to switch to manual order first; manual order writes only the changed projects'
+ * Block 1 ranks (`mutations.updateProjectOrders`), never `[[Tasks]]`.
+ */
+export function handleProjectListReorder(opts: {
+  ctx: UiContext
+  sortBy: ProjectSortBy
+  sortDir: SortDirection
+  req: ProjectReorderRequest
+  selectedProjects: Set<string>
+  selectionAnchor: { current: string | null }
+  /** Switch the pane to manual sort (persist `{ sortBy: 'default', sortDir: 'asc' }`). */
+  onApplyCustomSort: () => void
+}): Promise<void> {
+  const { ctx, req } = opts
+  if (opts.sortBy !== 'default') {
+    promptRemoveSortForReorder(ctx, opts, req.moved.map((p) => p.lowerName), opts.selectedProjects)
+    return Promise.resolve()
+  }
+  const updates = planCustomOrderMove({
+    siblings: req.siblings,
+    moved: req.moved,
+    targetTicketId: req.targetTicketId,
+    position: req.position,
+    sortDir: opts.sortDir,
+    allTasks: ctx.store.projectsByLower.values(),
+  })
+  const work = ctx.mutations.updateProjectOrders(updates)
   reportFailure(ctx, work)
   return work.catch(() => undefined)
 }

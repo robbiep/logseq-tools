@@ -3203,7 +3203,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projTableCol).toBeTruthy()
     expect(
       Array.from(projTableCol.children).map((el) => el.className.split(' ')[0])
-    ).toEqual(['latm-row-select', 'latm-task-row-ticket-col', 'latm-pill-status-btn', 'latm-row-title-area'])
+    ).toEqual(['latm-drag-handle', 'latm-row-select', 'latm-task-row-ticket-col', 'latm-pill-status-btn', 'latm-row-title-area'])
     expect(projTableCol.querySelector('.latm-task-row-ticket-col .latm-task-row-ticket')).toBeTruthy()
     expect(projTableCol.querySelector('.latm-row-title-area .latm-proj-title')).toBeTruthy()
 
@@ -3229,7 +3229,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projCardId).toBeTruthy()
     expect(
       Array.from(projCardId.children).map((el) => el.className.split(' ')[0])
-    ).toEqual(['latm-row-select', 'latm-task-row-ticket', 'latm-pill-status-btn'])
+    ).toEqual(['latm-drag-handle', 'latm-row-select', 'latm-task-row-ticket', 'latm-pill-status-btn'])
 
     // Task ID styles match inline pill badge style and define uniform ticket column width
     expect(STYLES).toMatch(

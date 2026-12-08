@@ -737,6 +737,8 @@ export class EntityMutations {
       createdAt: nowTs,
       editedAt: nowTs,
       statusChangedAt: nowTs,
+      // New projects start unranked: they sort after ranked projects in manual order.
+      order: null,
       ...block1RecordFields(block1Content),
     }
 
@@ -778,12 +780,28 @@ export class EntityMutations {
   public async updateTaskOrders(
     updates: ReadonlyArray<{ ticketId: string; order: string | null }>
   ): Promise<void> {
+    await this.updateEntityOrders('task', updates)
+  }
+
+  /** Projects pane manual order (F1.4), written exactly like `updateTaskOrders`. */
+  public async updateProjectOrders(
+    updates: ReadonlyArray<{ ticketId: string; order: string | null }>
+  ): Promise<void> {
+    await this.updateEntityOrders('project', updates)
+  }
+
+  private async updateEntityOrders<T extends TaskRecord | ProjectRecord>(
+    entityType: T['entityType'],
+    updates: ReadonlyArray<{ ticketId: string; order: string | null }>
+  ): Promise<void> {
     const epoch = this.store.graphEpoch
-    const targets: Array<{ before: TaskRecord; order: string | null }> = []
+    const getLatest = (name: string): T | null =>
+      (entityType === 'task' ? this.store.getTask(name) : this.store.getProject(name)) as T | null
+    const targets: Array<{ before: T; order: string | null }> = []
     for (const { ticketId, order } of updates) {
       const existing = this.store
         .getEntitiesByTicketId(ticketId)
-        .find((e): e is TaskRecord => e.entityType === 'task')
+        .find((e): e is T => e.entityType === entityType)
       if (existing && existing.order !== order) targets.push({ before: existing, order })
     }
     if (targets.length === 0) return
@@ -796,9 +814,9 @@ export class EntityMutations {
     // Mirrors the written Block 1 into the store (no notify: the ranks already show).
     const syncLanded = () => {
       if (this.store.graphEpoch !== epoch) return
-      const synced: TaskRecord[] = []
+      const synced: T[] = []
       for (const [name, block1Content] of landed) {
-        const latest = this.store.getTask(name)
+        const latest = getLatest(name)
         if (!latest) continue
         synced.push({
           ...latest,
@@ -811,7 +829,7 @@ export class EntityMutations {
       for (const { before, order } of targets) {
         this.assertGraph(epoch)
         this.suppressEditedTouch(before.originalName)
-        const block1Content = await this.writeTaskOrder(before, order, epoch)
+        const block1Content = await this.writeEntityOrder(before, order, epoch)
         written++
         landed.set(before.originalName, block1Content)
         // The write landed in this graph; never mirror it into a newer graph's store.
@@ -821,9 +839,9 @@ export class EntityMutations {
     } catch (err) {
       syncLanded()
       if (this.store.graphEpoch === epoch) {
-        const reverted: TaskRecord[] = []
+        const reverted: T[] = []
         for (const { before, order } of targets.slice(written)) {
-          const latest = this.store.getTask(before.originalName)
+          const latest = getLatest(before.originalName)
           // Only undo our own optimistic rank, never a newer change.
           if (latest && latest.order === order) reverted.push({ ...latest, order: before.order })
         }
@@ -834,20 +852,24 @@ export class EntityMutations {
   }
 
   /**
-   * Sets (or, for `null`, clears) the rank in the task's Block 1 `latm` comment with one
+   * Sets (or, for `null`, clears) the rank in the entity's Block 1 `latm` comment with one
    * `updateBlock`. Returns the new Block 1 content.
    */
-  private async writeTaskOrder(task: TaskRecord, order: string | null, epoch: number): Promise<string> {
-    const block1Content = await this.patchPageBlock1(task, {}, epoch, {
+  private async writeEntityOrder(
+    entity: TaskRecord | ProjectRecord,
+    order: string | null,
+    epoch: number
+  ): Promise<string> {
+    const block1Content = await this.patchPageBlock1(entity, {}, epoch, {
       onlyExistingPropertiesBlock: true,
       meta: (current) => ({ ...current, order }),
     })
     if (block1Content === null) {
       // An empty tree is also what a deleted page returns: report that, not a generic failure.
-      const page = await logseq.Editor.getPage(task.uuid ?? task.originalName)
+      const page = await logseq.Editor.getPage(entity.uuid ?? entity.originalName)
       this.assertGraph(epoch)
-      if (!page) throw new Error(`Page "${task.originalName}" no longer exists.`)
-      throw new Error(`Could not save the order of "${task.originalName}".`)
+      if (!page) throw new Error(`Page "${entity.originalName}" no longer exists.`)
+      throw new Error(`Could not save the order of "${entity.originalName}".`)
     }
     return block1Content
   }

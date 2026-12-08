@@ -67,7 +67,7 @@ export function createProjectSelectionController(opts: {
     selectedClass: SELECTED_CLASS,
     itemSelector: PROJECT_ITEM_SELECTOR,
     rowClickSelect: true,
-    rowClickIgnoreSelector: '.latm-row-select',
+    rowClickIgnoreSelector: '.latm-row-select, .latm-drag-handle',
     dismissOnOutsideClick: true,
     // Cards in the grid layout wrap, so sweep-select hit-tests each item's full rect.
     sweepHitTest: 'rects',

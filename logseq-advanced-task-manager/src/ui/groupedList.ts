@@ -46,6 +46,7 @@ import {
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { asHostElement } from './dom'
+import { createDragHandle, mountDropIndicator, setDraggingActive } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
 import { openConfirmDeleteModal } from './modals'
@@ -1239,8 +1240,7 @@ export function renderGroupedList(
           // Ignore release failure
         }
       }
-      doc.documentElement?.classList.remove('latm-dragging-active')
-      doc.body?.classList.remove('latm-dragging-active')
+      setDraggingActive(doc, false)
       pendingDropUpdate = false
       for (const r of renderedEntries) {
         r.rowEl.classList.remove(
@@ -1351,21 +1351,8 @@ export function renderGroupedList(
         doc.body.appendChild(overlay)
         dragOverlayEl = overlay
 
-        for (const oldIndicator of Array.from(
-          doc.querySelectorAll('[data-latm-mount="drag-drop-indicator"]')
-        )) {
-          oldIndicator.remove()
-        }
-        const indicator = doc.createElement('div')
-        indicator.className = 'latm-drop-indicator forbid-edit'
-        indicator.setAttribute('data-latm-mount', 'drag-drop-indicator')
-        indicator.setAttribute('aria-hidden', 'true')
-        indicator.hidden = true
-        doc.body.appendChild(indicator)
-        dropIndicatorEl = indicator
-
-        doc.documentElement?.classList.add('latm-dragging-active')
-        doc.body?.classList.add('latm-dragging-active')
+        dropIndicatorEl = mountDropIndicator(doc)
+        setDraggingActive(doc, true)
         for (const r of renderedEntries) {
           if (draggingLowerSet.has(r.lowerName)) {
             r.rowEl.classList.add('latm-task-row-dragging-source')
@@ -2968,14 +2955,13 @@ function renderTaskRowAndSubtasks(
 
   let handleEl: HTMLButtonElement | null = null
   if (opts.canDrag && !isContext) {
-    handleEl = doc.createElement('button')
-    handleEl.type = 'button'
-    handleEl.className = 'latm-drag-handle forbid-edit'
-    handleEl.setAttribute('data-latm-drag-handle', task.ticketId)
-    handleEl.setAttribute('aria-label', `Drag to reorder ${task.ticketId} ${task.title}`)
+    handleEl = createDragHandle(doc, {
+      attr: 'data-latm-drag-handle',
+      ticketId: task.ticketId,
+      label: task.title,
+      title: 'Drag to reorder (or Space/Enter + Arrow keys)',
+    })
     handleEl.setAttribute('aria-pressed', 'false')
-    handleEl.title = 'Drag to reorder (or Space/Enter + Arrow keys)'
-    handleEl.appendChild(createUiIcon(doc, 'grip', 11))
   }
 
   const entry: RenderedTaskEntry = {
