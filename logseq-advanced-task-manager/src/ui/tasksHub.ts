@@ -89,11 +89,11 @@ import {
 import { asHostElement } from './dom'
 import {
   clearGroupedListResources,
-  flushPendingKeyboardGrabFocus,
   type GroupedListOptions,
   patchGroupedList,
   renderGroupedList,
 } from './groupedList'
+import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
 import {
@@ -3021,7 +3021,6 @@ function renderProjectsPane(
       projectTableCleanups.set(target, cleanups)
       cleanups.push(
         bindProjectReorder({
-          doc,
           container: target,
           projects: items,
           layout: state.projectViewMode === 'grid' ? 'grid' : 'rows',

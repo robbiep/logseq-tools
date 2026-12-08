@@ -2014,14 +2014,14 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 10, clientY: 150, pointerId: 7 }))
 
     // All selected items remain visible on the table at 30% opacity (non-interactive) while lifted copies float freely
-    expect(initialRows[0].classList.contains('latm-task-row-dragging-source')).toBe(true)
-    expect(initialRows[1].classList.contains('latm-task-row-dragging-source')).toBe(true)
-    expect(initialRows[1].classList.contains('latm-task-row-dragging-secondary')).toBe(false)
-    expect(initialRows[2].classList.contains('latm-task-row-dragging-source')).toBe(false)
+    expect(initialRows[0].classList.contains('latm-drag-source')).toBe(true)
+    expect(initialRows[1].classList.contains('latm-drag-source')).toBe(true)
+    expect(initialRows[1].classList.contains('latm-drag-source-secondary')).toBe(false)
+    expect(initialRows[2].classList.contains('latm-drag-source')).toBe(false)
     const dragOverlay = document.body.querySelector('[data-latm-mount="drag-overlay"]') as HTMLElement
     expect(dragOverlay).toBeTruthy()
     expect(dragOverlay.style.translate).toBe('0px 130px')
-    expect(dragOverlay.querySelectorAll('.latm-task-row-dragging').length).toBe(2)
+    expect(dragOverlay.querySelectorAll('.latm-drag-ghost').length).toBe(2)
 
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 10, clientY: 150, pointerId: 7 }))
     expect(document.body.querySelector('[data-latm-mount="drag-overlay"]')).toBeNull()
@@ -2054,13 +2054,13 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     t1Handle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 10, clientY: 20, pointerId: 17 }))
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 650, clientY: 125, pointerId: 17 }))
 
-    expect(rows[0].classList.contains('latm-task-row-dragging-source')).toBe(true)
-    expect(rows[2].classList.contains('latm-task-row-dragging-source')).toBe(true)
-    expect(rows[1].classList.contains('latm-task-row-dragging-source')).toBe(false)
+    expect(rows[0].classList.contains('latm-drag-source')).toBe(true)
+    expect(rows[2].classList.contains('latm-drag-source')).toBe(true)
+    expect(rows[1].classList.contains('latm-drag-source')).toBe(false)
     const overlay = document.body.querySelector('[data-latm-mount="drag-overlay"]') as HTMLElement
     expect(overlay).toBeTruthy()
     expect(overlay.style.translate).toBe('640px 105px')
-    expect(overlay.querySelectorAll('.latm-task-row-dragging').length).toBe(2)
+    expect(overlay.querySelectorAll('.latm-drag-ghost').length).toBe(2)
     expect(container.querySelector('.latm-grouped-list')?.getAttribute('data-drop')).toBe('true')
 
     const animSpy = vi.fn(() => ({ onfinish: null, oncancel: null }))
@@ -2068,8 +2068,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
-    expect(rows[0].classList.contains('latm-task-row-dragging-source')).toBe(false)
-    expect(rows[2].classList.contains('latm-task-row-dragging-source')).toBe(false)
+    expect(rows[0].classList.contains('latm-drag-source')).toBe(false)
+    expect(rows[2].classList.contains('latm-drag-source')).toBe(false)
     expect(animSpy).toHaveBeenCalledWith(
       [{ translate: '640px 105px' }, { translate: '0px 0px' }],
       expect.objectContaining({ duration: 150 })
@@ -2077,13 +2077,13 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     // Drag animation renders source rows at 30% opacity, floats transparent clones outside table shells, and uses thicker drop indicator
     expect(STYLES).toMatch(
-      /\.latm-task-row-dragging-source\s*\{[^}]*opacity:\s*0\.3;\s*pointer-events:\s*none;/s
+      /\.latm-drag-source\s*\{[^}]*opacity:\s*0\.3;\s*pointer-events:\s*none;/s
     )
     expect(STYLES).toMatch(
       /\.latm-dragging-active \.latm-hub-shell,\s*\.latm-dragging-active \.latm-subtasks-list-shell\s*\{[^}]*overflow:\s*visible;/s
     )
     expect(STYLES).toMatch(
-      /\.latm-task-row-dragging[^{]*\.latm-task-row-dragging\.latm-task-row-selected[^{]*\{[^}]*background:\s*transparent\s*!important;/s
+      /\.latm-drag-ghost[^{]*\.latm-drag-ghost\.latm-task-row-selected[^{]*\{[^}]*background:\s*transparent\s*!important;/s
     )
     expect(STYLES).toMatch(/\.latm-drop-indicator\s*\{[^}]*height:\s*4px;/s)
     expect(STYLES).toMatch(/\.latm-drop-indicator::before\s*\{[^}]*width:\s*10px;\s*height:\s*10px;/s)
@@ -2186,7 +2186,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 10, clientY: 310, pointerId: 32 }))
 
     const overlay = document.body.querySelector('[data-latm-mount="drag-overlay"]') as HTMLElement
-    expect(overlay.querySelectorAll('.latm-task-row-dragging')).toHaveLength(5)
+    expect(overlay.querySelectorAll('.latm-drag-ghost')).toHaveLength(5)
     expect(overlay.querySelector('.latm-drag-ghost-more')?.textContent).toBe('+2 more')
 
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 10, clientY: 310, pointerId: 32 }))
@@ -2627,7 +2627,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const p1Handle = rects.rP1.querySelector('[data-latm-drag-handle="T-10"]') as HTMLButtonElement
     p1Handle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 20, clientY: 20, pointerId: 11 }))
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 20, clientY: 100, pointerId: 11 }))
-    expect(rects.rC1.classList.contains('latm-task-row-drop-inside')).toBe(false)
+    expect(rects.rC1.classList.contains('latm-drop-inside')).toBe(false)
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 20, clientY: 100, pointerId: 11 }))
     expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
 
@@ -2636,7 +2636,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const otherHandle = rects.rOther.querySelector('[data-latm-drag-handle="T-13"]') as HTMLButtonElement
     otherHandle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 20, clientY: 180, pointerId: 12 }))
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 20, clientY: 100, pointerId: 12 }))
-    expect(rects.rC1.classList.contains('latm-task-row-drop-inside')).toBe(true)
+    expect(rects.rC1.classList.contains('latm-drop-inside')).toBe(true)
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 20, clientY: 100, pointerId: 12 }))
 
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith('Tasks/(T-13) Top Sibling', {
@@ -2841,7 +2841,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const h81 = r81b.querySelector('[data-latm-drag-handle="T-81"]') as HTMLButtonElement
     h81.dispatchEvent(makePointerEvent('pointerdown', { clientX: 20, clientY: 140, pointerId: 21 }))
     document.dispatchEvent(makePointerEvent('pointermove', { clientX: 20, clientY: 60, pointerId: 21 }))
-    expect(r80b.classList.contains('latm-task-row-drop-inside')).toBe(true)
+    expect(r80b.classList.contains('latm-drop-inside')).toBe(true)
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 20, clientY: 60, pointerId: 21 }))
 
     expect(ctx.mutations.updateTaskFields).toHaveBeenLastCalledWith('Tasks/(T-81) Call dad', {

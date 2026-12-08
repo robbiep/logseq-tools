@@ -10,7 +10,6 @@ import {
   buildProjectProgressMap,
   buildSubtaskIndex,
   buildSubtaskProgressMap,
-  collectForbiddenDropTargets,
   filterEffectiveMovedTasks,
   getProgressFromMap,
   type ProgressStats,
@@ -46,8 +45,14 @@ import {
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { asHostElement } from './dom'
-import { createDragHandle, mountDropIndicator, setDraggingActive } from './dragReorder'
+import {
+  bindDragReorder,
+  clearKeyboardGrab,
+  createDragHandle,
+  type DragReorderBinding,
+} from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
 import { openConfirmDeleteModal } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
@@ -75,43 +80,17 @@ const fallbackSelectionState = new WeakMap<
   HTMLElement,
   { selected: Set<string>; anchor: { current: string | null } }
 >()
-const keyboardGrabStateByDoc = new WeakMap<
-  Document,
-  { ticketId: string; refocus: boolean; announcement: string | null }
->()
 /** In-place patchers of rendered lists (S6.7), registered by `renderGroupedList`. */
 const groupedListPatchers = new WeakMap<
   HTMLElement,
   (nextOpts: GroupedListOptions, change: TaskUpdatedChange) => boolean
 >()
 
-const DRAG_THRESHOLD_PX = 4
-/** Most row clones in the pointer-drag ghost; extra dragged tasks show as a "+N more" pill. */
-const MAX_DRAG_GHOST_ROWS = 5
-// Per-depth list-mode indent: drag handle width (18px) + `.latm-task-row-left` gap (7px),
-// so a subtask's drag handle lines up directly under its parent's subtask caret.
-const LIST_SUBTASK_INDENT_PX = 25
+/** Keyboard grab scope of task lists (`bindDragReorder`). */
+const TASK_DRAG_SCOPE = 'task'
+/** A row drag may start on the row body, except over these (they keep their own clicks). */
 const INTERACTIVE_DESCENDANT_SELECTOR =
   'button, input, a, select, textarea, [role="button"], .latm-row-select, .latm-drag-handle, .latm-title-page-link'
-
-/**
- * Finishes a keyboard grab-move-drop refocus that `renderGroupedList` had to leave pending
- * because it rendered into a detached container (a full Tasks Hub / header re-render builds
- * its DOM before attaching it, e.g. when a reorder's store notify re-renders the mounted
- * view). Call once the rendered view is attached; a no-op when nothing is pending.
- */
-export function flushPendingKeyboardGrabFocus(root: HTMLElement): void {
-  const doc = root.ownerDocument
-  const pending = keyboardGrabStateByDoc.get(doc)
-  if (!pending?.refocus || !root.isConnected) return
-  const handle = root.querySelector<HTMLElement>(
-    `[data-latm-drag-handle="${pending.ticketId.replace(/["\\]/g, '\\$&')}"]`
-  )
-  if (!handle) return
-  pending.refocus = false
-  handle.closest<HTMLElement>('.latm-task-row')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  handle.focus({ preventScroll: true })
-}
 
 /**
  * Applies a single-task store change (`store.lastChange`, `task-updated`) to a list that
@@ -436,40 +415,13 @@ export function renderGroupedList(
 
   if (groups.length === 0) {
     container.classList.remove('latm-has-selection')
-    keyboardGrabStateByDoc.delete(doc)
+    clearKeyboardGrab(doc, TASK_DRAG_SCOPE)
     const empty = doc.createElement('div')
     empty.className = 'latm-empty-state'
     empty.textContent = opts.emptyMessage ?? 'No tasks match the current view and filters.'
     container.appendChild(empty)
     return
   }
-
-  const liveRegion = doc.createElement('div')
-  liveRegion.className = 'latm-sr-only'
-  liveRegion.setAttribute('aria-live', 'polite')
-  liveRegion.setAttribute('aria-atomic', 'true')
-  container.appendChild(liveRegion)
-
-  let announceTimer: ReturnType<typeof setTimeout> | null = null
-  const announce = (message: string) => {
-    if (announceTimer !== null) {
-      clearTimeout(announceTimer)
-      announceTimer = null
-    }
-    liveRegion.textContent = ''
-    announceTimer = setTimeout(() => {
-      announceTimer = null
-      if (liveRegion.isConnected) {
-        liveRegion.textContent = message
-      }
-    }, 30)
-  }
-  activeCleanups.push(() => {
-    if (announceTimer !== null) {
-      clearTimeout(announceTimer)
-      announceTimer = null
-    }
-  })
 
   const bulkBarHost = doc.createElement('div')
   bulkBarHost.className = 'latm-bulk-bar-host'
@@ -512,60 +464,21 @@ export function renderGroupedList(
 
   const renderedEntries: RenderedTaskEntry[] = []
   const renderedGroups: RenderedGroupEntry[] = []
-  const win = doc.defaultView || window
-  let activeDragCleanup: (() => void) | null = null
+  let drag: DragReorderBinding | null = null
 
-  // Drag hot path state (S6.4): the drop line is one fixed-position element on `doc.body`
-  // moved with `transform` (no inherited custom properties on the list), and the
-  // highlighted row/group are tracked so clearing them is O(1), not a loop over every row.
-  let dropIndicatorEl: HTMLElement | null = null
-  let activeDropInsideEl: HTMLElement | null = null
-  let activeDropGroupEl: HTMLElement | null = null
-
-  const clearDropMarker = () => {
-    // Attribute writes only on change: `data-drop` stays as a cheap "line shown" flag.
-    if (container.hasAttribute('data-drop')) container.removeAttribute('data-drop')
-    if (dropIndicatorEl && !dropIndicatorEl.hidden) dropIndicatorEl.hidden = true
-    activeDropGroupEl?.classList.remove('latm-group-drop-active')
-    activeDropGroupEl = null
-    activeDropInsideEl?.classList.remove('latm-task-row-drop-inside')
-    activeDropInsideEl = null
-  }
-
-  const markDropGroup = (el: HTMLElement) => {
-    if (activeDropGroupEl === el) return
-    activeDropGroupEl?.classList.remove('latm-group-drop-active')
-    el.classList.add('latm-group-drop-active')
-    activeDropGroupEl = el
-  }
-
-  const markDropInside = (el: HTMLElement) => {
-    el.classList.add('latm-task-row-drop-inside')
-    activeDropInsideEl = el
-  }
-
-  const showDropLine = (x: number, y: number, w: number) => {
-    if (!container.hasAttribute('data-drop')) container.setAttribute('data-drop', 'true')
-    if (!dropIndicatorEl) return
-    dropIndicatorEl.style.transform = `translate3d(${x}px, ${y}px, 0)`
-    dropIndicatorEl.style.width = `${w}px`
-    if (dropIndicatorEl.hidden) dropIndicatorEl.hidden = false
-  }
-
-  const findScrollContainer = (startEl: HTMLElement): HTMLElement | null => {
-    let cur = startEl.parentElement
-    while (cur && cur !== doc.body && cur !== doc.documentElement) {
-      try {
-        const oy = win.getComputedStyle(cur).overflowY
-        if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && cur.scrollHeight > cur.clientHeight + 1) {
-          return cur
-        }
-      } catch {
-        // Ignore computed style error
-      }
-      cur = cur.parentElement
+  /** Applies a task drop (pointer or keyboard): the caller's handler, else group/parent edits. */
+  const commitTaskDrop = (req: ReorderTasksRequest) => {
+    if (opts.onReorderTasks) {
+      opts.onReorderTasks(req)
+    } else if (canDragBetweenGroups && (req.isCrossGroup || req.isParentChange)) {
+      reportFailure(
+        ctx,
+        applyTaskDropMutations(ctx, req, opts.groupBy, {
+          expandedSubtasks: opts.expandedSubtasks,
+          rootParentTaskName: opts.rootParentTaskName,
+        })
+      )
     }
-    return (doc.scrollingElement as HTMLElement | null) ?? null
   }
 
   const getTaskRecord = (lowerName: string, group: TaskGroup): TaskRecord | null => {
@@ -576,917 +489,6 @@ export function renderGroupedList(
       null
     )
   }
-
-  const startPointerDrag = (
-    downEv: PointerEvent,
-    entry: RenderedTaskEntry,
-    group: TaskGroup,
-    fromHandle: boolean
-  ) => {
-    if (downEv.button !== 0) return
-    if (activeDragCleanup) return
-    if (!fromHandle) {
-      const targetEl = asHostElement(downEv.target)
-      if (targetEl?.closest(INTERACTIVE_DESCENDANT_SELECTOR)) return
-    }
-
-    downEv.stopPropagation()
-    if (fromHandle) {
-      downEv.preventDefault()
-    }
-
-    const activePointerId = typeof downEv.pointerId === 'number' ? downEv.pointerId : null
-    const captureEl: HTMLElement = fromHandle && entry.handleEl ? entry.handleEl : entry.rowEl
-    if (fromHandle && activePointerId !== null && typeof captureEl.setPointerCapture === 'function') {
-      try {
-        captureEl.setPointerCapture(activePointerId)
-      } catch {
-        // Ignore capture failure on detached/synthetic nodes
-      }
-    }
-
-    const startX = typeof downEv.clientX === 'number' ? downEv.clientX : 0
-    const startY = typeof downEv.clientY === 'number' ? downEv.clientY : 0
-    let lastClientX = startX
-    let lastClientY = startY
-    const scrollEl = findScrollContainer(container)
-
-    let dragging = false
-    let currentDx = 0
-    let currentDy = 0
-    let draggingTaskNames: string[] = []
-    let draggingLowerSet = new Set<string>()
-    let dragOverlayEl: HTMLElement | null = null
-    let forbiddenTargetLowers = new Set<string>()
-    const draggingSourceGroupKey = group.key
-    let currentDrop: {
-      targetGroup: TaskGroup
-      targetTask: TaskRecord | null
-      position: 'before' | 'after' | 'inside'
-      targetParentName: string | null
-      isCrossGroup: boolean
-      isParentChange: boolean
-    } | null = null
-    let rafId: number | null = null
-    let lastFrameTime = 0
-    // rAF coalescing (S6.4): the first `pointermove` of a frame resolves the drop target at
-    // once; later moves in the same frame only move the ghost and set `pendingDropUpdate`,
-    // which the per-frame `stepAutoScroll` (or `pointerup`) flushes with the latest position.
-    const hasRaf = typeof win.requestAnimationFrame === 'function'
-    let dropComputedThisFrame = false
-    let pendingDropUpdate = false
-
-    const isSamePointer = (ev: PointerEvent): boolean =>
-      activePointerId === null || typeof ev.pointerId !== 'number' || ev.pointerId === activePointerId
-
-    const findTargetGroupEntry = (clientY: number): RenderedGroupEntry | null => {
-      if (renderedGroups.length === 0) return null
-      let best = renderedGroups[0]
-      let bestDist = Infinity
-      for (const grpEntry of renderedGroups) {
-        const r = grpEntry.groupEl.getBoundingClientRect()
-        if (clientY >= r.top && clientY <= r.bottom) {
-          return grpEntry
-        }
-        const dist = clientY < r.top ? r.top - clientY : clientY - r.bottom
-        if (dist < bestDist) {
-          bestDist = dist
-          best = grpEntry
-        }
-      }
-      return best
-    }
-
-    // Element → rendered entry lookups for O(1) hit-testing, built once per drag (rows do
-    // not change mid-drag; a store re-render cancels the drag via `activeCleanups`).
-    let rowHitMap = new WeakMap<HTMLElement, { grp: RenderedGroupEntry; idx: number }>()
-    let addRowHitMap = new WeakMap<HTMLElement, { grp: RenderedGroupEntry; idx: number }>()
-    let groupHitMap = new WeakMap<HTMLElement, RenderedGroupEntry>()
-    const groupIndexByLower = new Map<RenderedGroupEntry, Map<string, number>>()
-    const buildHitMaps = () => {
-      rowHitMap = new WeakMap()
-      addRowHitMap = new WeakMap()
-      groupHitMap = new WeakMap()
-      for (const grp of renderedGroups) {
-        groupHitMap.set(grp.groupEl, grp)
-        const byLower = new Map<string, number>()
-        grp.entries.forEach((re, idx) => {
-          byLower.set(re.lowerName, idx)
-          rowHitMap.set(re.rowEl, { grp, idx })
-          if (re.addSubtaskRowEl) addRowHitMap.set(re.addSubtaskRowEl, { grp, idx })
-        })
-        groupIndexByLower.set(grp, byLower)
-      }
-    }
-
-    /**
-     * O(1) hit-test via `elementFromPoint` (the drag overlay and drop line are
-     * `pointer-events: none`). Returns `undefined` when unavailable (e.g. jsdom) or when it
-     * hits nothing of this list, so callers fall back to the rect scan.
-     */
-    const hitTest = (
-      clientX: number,
-      clientY: number
-    ):
-      | { grp: RenderedGroupEntry; rowIdx: number; addIdx: number }
-      | undefined => {
-      if (typeof doc.elementFromPoint !== 'function') return undefined
-      let hitEl: HTMLElement | null
-      try {
-        hitEl = asHostElement(doc.elementFromPoint(clientX, clientY))
-      } catch {
-        return undefined
-      }
-      const el = hitEl?.closest('.latm-task-row, .latm-subtask-quick-add-row, .latm-group')
-      if (!el || !container.contains(el)) return undefined
-      const row = rowHitMap.get(el as HTMLElement)
-      if (row) return { grp: row.grp, rowIdx: row.idx, addIdx: -1 }
-      const add = addRowHitMap.get(el as HTMLElement)
-      if (add) return { grp: add.grp, rowIdx: -1, addIdx: add.idx }
-      const grp = groupHitMap.get(el as HTMLElement)
-      return grp ? { grp, rowIdx: -1, addIdx: -1 } : undefined
-    }
-
-    // Per-drag cache of same-parent sibling orders for the no-op drop check, keyed by group
-    // and parent, so dragging within a large group allocates nothing per frame.
-    const siblingCache = new Map<string, { curOrder: string[]; movedSibs: string[]; remaining: string[] }>()
-
-    const moveOverlay = (clientX: number, clientY: number) => {
-      if (dragging && dragOverlayEl) {
-        currentDx = clientX - startX
-        currentDy = clientY - startY
-        dragOverlayEl.style.translate = `${currentDx}px ${currentDy}px`
-      }
-    }
-
-    const updateDropTarget = (clientX: number, clientY: number) => {
-      moveOverlay(clientX, clientY)
-      pendingDropUpdate = false
-
-      clearDropMarker()
-      const hit = hitTest(clientX, clientY)
-      const targetGrpEntry = hit?.grp ?? findTargetGroupEntry(clientY)
-      if (!targetGrpEntry) {
-        currentDrop = null
-        return
-      }
-
-      const isCrossGroup = targetGrpEntry.group.key !== draggingSourceGroupKey
-      const entries = targetGrpEntry.entries
-      const isParentForbidden = (parentLower: string | null): boolean =>
-        Boolean(parentLower && forbiddenTargetLowers.has(parentLower))
-
-      if (entries.length === 0) {
-        const draggedHasDiffParent = draggingTaskNames.some((n) => {
-          const curParent = getTaskRecord(n.toLowerCase(), group)?.parentTask?.toLowerCase() ?? null
-          return curParent !== rootParentLowerName
-        })
-        if (isCrossGroup || draggedHasDiffParent) {
-          markDropGroup(targetGrpEntry.groupEl)
-          currentDrop = {
-            targetGroup: targetGrpEntry.group,
-            targetTask: null,
-            position: 'after',
-            targetParentName: rootParentOriginalName,
-            isCrossGroup,
-            isParentChange: draggedHasDiffParent,
-          }
-        } else {
-          currentDrop = null
-        }
-        return
-      }
-
-      // Rects are read lazily and only for the rows the hit-test needs (S6.4): never a full
-      // `getBoundingClientRect()` sweep of the group per frame when `elementFromPoint` works.
-      type Rect = { left: number; right: number; width: number; top: number; bottom: number; height: number }
-      const toRect = (el: HTMLElement): Rect => {
-        const r = el.getBoundingClientRect()
-        return { left: r.left, right: r.right, width: r.width, top: r.top, bottom: r.bottom, height: r.height }
-      }
-      const rowRectCache = new Map<number, Rect>()
-      const rowRect = (i: number): Rect => {
-        let r = rowRectCache.get(i)
-        if (!r) {
-          r = toRect(entries[i].rowEl)
-          rowRectCache.set(i, r)
-        }
-        return r
-      }
-      const addRectCache = new Map<number, Rect | null>()
-      const addRect = (i: number): Rect | null => {
-        if (addRectCache.has(i)) return addRectCache.get(i)!
-        const el = entries[i].addSubtaskRowEl
-        const r = el ? toRect(el) : null
-        addRectCache.set(i, r)
-        return r
-      }
-      const sameGroupHit = hit && hit.grp === targetGrpEntry ? hit : undefined
-
-      type ResolvedDrop = {
-        targetEntry: RenderedTaskEntry | null
-        position: 'before' | 'after' | 'inside'
-        targetParentName: string | null
-        targetDepth: number
-        markerX: number
-        markerY: number
-        markerW: number
-        drawLine?: boolean
-      }
-      let resolved: ResolvedDrop | null = null
-
-      const inY = (r: Rect | null): boolean =>
-        r !== null && r.height > 0 && clientY >= r.top && clientY <= r.bottom
-      let hitRowIdx = -1
-      if (sameGroupHit) {
-        if (sameGroupHit.rowIdx !== -1 && inY(rowRect(sameGroupHit.rowIdx))) hitRowIdx = sameGroupHit.rowIdx
-      } else {
-        for (let i = 0; i < entries.length; i++) {
-          if (inY(rowRect(i))) {
-            hitRowIdx = i
-            break
-          }
-        }
-      }
-
-      if (hitRowIdx !== -1) {
-        const re = entries[hitRowIdx]
-        const r = rowRect(hitRowIdx)
-        if (forbiddenTargetLowers.has(re.lowerName)) {
-          currentDrop = null
-          return
-        }
-        const relY = (clientY - r.top) / r.height
-        const topThreshold = showSubtasks ? 0.28 : 0.5
-        const bottomThreshold = showSubtasks ? 0.72 : 0.5
-
-        if (showSubtasks && relY > topThreshold && relY < bottomThreshold) {
-          if (!isCrossGroup && draggingTaskNames.length === 1) {
-            const dt = getTaskRecord(draggingTaskNames[0].toLowerCase(), group)
-            if (dt && (dt.parentTask ?? '').toLowerCase() === re.lowerName) {
-              currentDrop = null
-              return
-            }
-          }
-          resolved = {
-            targetEntry: re,
-            position: 'inside',
-            targetParentName: re.originalName,
-            targetDepth: re.depth + 1,
-            markerX: r.left,
-            markerY: r.top,
-            markerW: r.width,
-          }
-        } else if (relY <= topThreshold) {
-          if (isParentForbidden(re.parentLowerName)) {
-            currentDrop = null
-            return
-          }
-          const indentOffset = re.depth * LIST_SUBTASK_INDENT_PX
-          resolved = {
-            targetEntry: re,
-            position: 'before',
-            targetParentName: re.parentOriginalName,
-            targetDepth: re.depth,
-            markerX: r.left + 12 + indentOffset,
-            markerY: r.top,
-            markerW: Math.max(0, r.width - 24 - indentOffset),
-          }
-        } else if (re.hasExpandedChildrenArea && !forbiddenTargetLowers.has(re.lowerName)) {
-          const childDepth = re.depth + 1
-          const indentOffset = childDepth * LIST_SUBTASK_INDENT_PX
-          const firstChild = entries.find(
-            (e) => e.parentLowerName === re.lowerName && !draggingLowerSet.has(e.lowerName)
-          )
-          if (firstChild) {
-            resolved = {
-              targetEntry: firstChild,
-              position: 'before',
-              targetParentName: re.originalName,
-              targetDepth: childDepth,
-              markerX: r.left + 12 + indentOffset,
-              markerY: r.bottom,
-              markerW: Math.max(0, r.width - 24 - indentOffset),
-            }
-          } else {
-            resolved = {
-              targetEntry: re,
-              position: 'inside',
-              targetParentName: re.originalName,
-              targetDepth: childDepth,
-              markerX: r.left + 12 + indentOffset,
-              markerY: r.bottom,
-              markerW: Math.max(0, r.width - 24 - indentOffset),
-              drawLine: true,
-            }
-          }
-        } else {
-          if (isParentForbidden(re.parentLowerName)) {
-            currentDrop = null
-            return
-          }
-          const indentOffset = re.depth * LIST_SUBTASK_INDENT_PX
-          resolved = {
-            targetEntry: re,
-            position: 'after',
-            targetParentName: re.parentOriginalName,
-            targetDepth: re.depth,
-            markerX: r.left + 12 + indentOffset,
-            markerY: r.bottom,
-            markerW: Math.max(0, r.width - 24 - indentOffset),
-          }
-        }
-      } else {
-        let hitAddIdx = -1
-        if (sameGroupHit) {
-          if (sameGroupHit.addIdx !== -1 && inY(addRect(sameGroupHit.addIdx))) hitAddIdx = sameGroupHit.addIdx
-        } else {
-          for (let i = 0; i < entries.length; i++) {
-            if (entries[i].addSubtaskRowEl && inY(addRect(i))) {
-              hitAddIdx = i
-              break
-            }
-          }
-        }
-        if (hitAddIdx !== -1) {
-          const owner = entries[hitAddIdx]
-          const ar = addRect(hitAddIdx)!
-          const isOutdent =
-            clientY > ar.top + ar.height * 0.65 || clientX < ar.left + 16 + owner.depth * LIST_SUBTASK_INDENT_PX + 20
-          if (!isOutdent) {
-            if (forbiddenTargetLowers.has(owner.lowerName)) {
-              currentDrop = null
-              return
-            }
-            const childDepth = owner.depth + 1
-            const indentOffset = childDepth * LIST_SUBTASK_INDENT_PX
-            const ownerChildren = entries.filter(
-              (e) => e.parentLowerName === owner.lowerName && !draggingLowerSet.has(e.lowerName)
-            )
-            const lastChild = ownerChildren[ownerChildren.length - 1]
-            if (lastChild) {
-              resolved = {
-                targetEntry: lastChild,
-                position: 'after',
-                targetParentName: owner.originalName,
-                targetDepth: childDepth,
-                markerX: ar.left + 12 + indentOffset,
-                markerY: ar.top,
-                markerW: Math.max(0, ar.width - 24 - indentOffset),
-              }
-            } else {
-              resolved = {
-                targetEntry: owner,
-                position: 'inside',
-                targetParentName: owner.originalName,
-                targetDepth: childDepth,
-                markerX: ar.left + 12 + indentOffset,
-                markerY: ar.top,
-                markerW: Math.max(0, ar.width - 24 - indentOffset),
-                drawLine: true,
-              }
-            }
-          } else {
-            if (
-              forbiddenTargetLowers.has(owner.lowerName) ||
-              isParentForbidden(owner.parentLowerName)
-            ) {
-              currentDrop = null
-              return
-            }
-            const indentOffset = owner.depth * LIST_SUBTASK_INDENT_PX
-            resolved = {
-              targetEntry: owner,
-              position: 'after',
-              targetParentName: owner.parentOriginalName,
-              targetDepth: owner.depth,
-              markerX: ar.left + 12 + indentOffset,
-              markerY: ar.bottom,
-              markerW: Math.max(0, ar.width - 24 - indentOffset),
-            }
-          }
-        } else {
-          const firstRect = rowRect(0)
-          const lastRect = rowRect(entries.length - 1)
-          // The group's bottom edge is the last row or an add-subtask row of it or one of its
-          // ancestors (each renders after its expanded children): O(depth), not O(rows).
-          let maxBottom = lastRect.bottom
-          const byLower = groupIndexByLower.get(targetGrpEntry)
-          let chainIdx: number | undefined = entries.length - 1
-          const seen = new Set<number>()
-          while (chainIdx !== undefined && !seen.has(chainIdx)) {
-            seen.add(chainIdx)
-            const ar = addRect(chainIdx)
-            if (ar && ar.height > 0 && ar.bottom > maxBottom) maxBottom = ar.bottom
-            const parentLower: string | null = entries[chainIdx].parentLowerName
-            chainIdx = parentLower ? byLower?.get(parentLower) : undefined
-          }
-
-          if (firstRect.height > 0 && clientY < firstRect.top) {
-            const firstRoot = entries.find(
-              (e) => e.depth === 0 && !draggingLowerSet.has(e.lowerName)
-            )
-            if (firstRoot) {
-              resolved = {
-                targetEntry: firstRoot,
-                position: 'before',
-                targetParentName: rootParentOriginalName,
-                targetDepth: 0,
-                markerX: firstRect.left + 12,
-                markerY: firstRect.top,
-                markerW: Math.max(0, firstRect.width - 24),
-              }
-            }
-          } else if (lastRect.height > 0 && clientY > maxBottom) {
-            let lastRoot: RenderedTaskEntry | null = null
-            for (let i = entries.length - 1; i >= 0; i--) {
-              if (entries[i].depth === 0 && !draggingLowerSet.has(entries[i].lowerName)) {
-                lastRoot = entries[i]
-                break
-              }
-            }
-            if (lastRoot) {
-              resolved = {
-                targetEntry: lastRoot,
-                position: 'after',
-                targetParentName: rootParentOriginalName,
-                targetDepth: 0,
-                markerX: lastRect.left + 12,
-                markerY: maxBottom,
-                markerW: Math.max(0, lastRect.width - 24),
-              }
-            }
-          } else {
-            // Rows are in vertical order: binary-search the first row whose midpoint is
-            // below the pointer (O(log n) rect reads).
-            let lo = 0
-            let hi = entries.length
-            while (lo < hi) {
-              const mid = (lo + hi) >> 1
-              const r = rowRect(mid)
-              if (clientY < r.top + r.height / 2) hi = mid
-              else lo = mid + 1
-            }
-            const slotIdx = lo
-            let refIdx = -1
-            let pos: 'before' | 'after' = 'before'
-            for (let i = slotIdx; i < entries.length; i++) {
-              if (!draggingLowerSet.has(entries[i].lowerName)) {
-                refIdx = i
-                pos = 'before'
-                break
-              }
-            }
-            if (refIdx === -1) {
-              for (let i = slotIdx - 1; i >= 0; i--) {
-                if (!draggingLowerSet.has(entries[i].lowerName)) {
-                  refIdx = i
-                  pos = 'after'
-                  break
-                }
-              }
-            }
-            if (refIdx !== -1) {
-              const refEntry = entries[refIdx]
-              const refRect = rowRect(refIdx)
-              if (isParentForbidden(refEntry.parentLowerName)) {
-                currentDrop = null
-                return
-              }
-              const indentOffset = refEntry.depth * LIST_SUBTASK_INDENT_PX
-              resolved = {
-                targetEntry: refEntry,
-                position: pos,
-                targetParentName: refEntry.parentOriginalName,
-                targetDepth: refEntry.depth,
-                markerX: refRect.left + 12 + indentOffset,
-                markerY: pos === 'before' ? refRect.top : refRect.bottom,
-                markerW: Math.max(0, refRect.width - 24 - indentOffset),
-              }
-            }
-          }
-        }
-      }
-
-      if (!resolved || !resolved.targetEntry) {
-        const draggedHasDiffParent = draggingTaskNames.some((n) => {
-          const curParent = getTaskRecord(n.toLowerCase(), group)?.parentTask?.toLowerCase() ?? null
-          return curParent !== rootParentLowerName
-        })
-        if (isCrossGroup || draggedHasDiffParent) {
-          markDropGroup(targetGrpEntry.groupEl)
-          currentDrop = {
-            targetGroup: targetGrpEntry.group,
-            targetTask: null,
-            position: 'after',
-            targetParentName: rootParentOriginalName,
-            isCrossGroup,
-            isParentChange: draggedHasDiffParent,
-          }
-        } else {
-          currentDrop = null
-        }
-        return
-      }
-
-      const targetParentLower = resolved.targetParentName?.toLowerCase() ?? null
-      const isParentChange = draggingTaskNames.some((n) => {
-        const curParent = getTaskRecord(n.toLowerCase(), group)?.parentTask?.toLowerCase() ?? null
-        return curParent !== targetParentLower
-      })
-
-      if (!isCrossGroup && !isParentChange && resolved.position !== 'inside') {
-        const sibKey = `${targetGrpEntry.group.key}\u0000${targetParentLower ?? ''}`
-        let sib = siblingCache.get(sibKey)
-        if (!sib) {
-          sib = { curOrder: [], movedSibs: [], remaining: [] }
-          for (const e of entries) {
-            if (e.parentLowerName !== targetParentLower) continue
-            sib.curOrder.push(e.lowerName)
-            ;(draggingLowerSet.has(e.lowerName) ? sib.movedSibs : sib.remaining).push(e.lowerName)
-          }
-          siblingCache.set(sibKey, sib)
-        }
-        const { curOrder, movedSibs, remaining } = sib
-        if (movedSibs.length === draggingLowerSet.size && movedSibs.length > 0) {
-          const targetSibIdx = remaining.indexOf(resolved.targetEntry.lowerName)
-          if (targetSibIdx !== -1) {
-            // No-op iff the moved block would land exactly where it already sits:
-            // compare the simulated order with the current one without allocating it.
-            const insertAt = resolved.position === 'before' ? targetSibIdx : targetSibIdx + 1
-            let same = true
-            for (let k = 0; k < curOrder.length && same; k++) {
-              const simVal =
-                k < insertAt
-                  ? remaining[k]
-                  : k < insertAt + movedSibs.length
-                    ? movedSibs[k - insertAt]
-                    : remaining[k - movedSibs.length]
-              same = simVal === curOrder[k]
-            }
-            if (same) {
-              currentDrop = null
-              return
-            }
-          }
-        }
-      }
-
-      if (resolved.position === 'inside' && !resolved.drawLine) {
-        markDropInside(resolved.targetEntry.rowEl)
-      } else {
-        showDropLine(resolved.markerX, resolved.markerY, resolved.markerW)
-      }
-      if (isCrossGroup) {
-        markDropGroup(targetGrpEntry.groupEl)
-      }
-
-      const targetTask = getTaskRecord(resolved.targetEntry.lowerName, targetGrpEntry.group)
-      currentDrop = {
-        targetGroup: targetGrpEntry.group,
-        targetTask,
-        position: resolved.position,
-        targetParentName: resolved.targetParentName,
-        isCrossGroup,
-        isParentChange,
-      }
-    }
-
-    const stepAutoScroll = (now: number) => {
-      if (!dragging) return
-      if (lastFrameTime === 0) lastFrameTime = now
-      const dt = Math.min(48, Math.max(0, now - lastFrameTime))
-      lastFrameTime = now
-      dropComputedThisFrame = false
-      let scrolled = false
-      if (scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight + 1) {
-        const sr = scrollEl.getBoundingClientRect()
-        const edgeZone = Math.min(48, sr.height / 3)
-        let delta = 0
-        if (edgeZone > 0 && sr.height > 0) {
-          if (lastClientY < sr.top + edgeZone) {
-            const intensity = Math.min(2, (sr.top + edgeZone - lastClientY) / edgeZone)
-            delta = -intensity * 0.45 * dt
-          } else if (lastClientY > sr.bottom - edgeZone) {
-            const intensity = Math.min(2, (lastClientY - (sr.bottom - edgeZone)) / edgeZone)
-            delta = intensity * 0.45 * dt
-          }
-        }
-        if (delta !== 0) {
-          const prevTop = scrollEl.scrollTop
-          scrollEl.scrollTop += delta
-          scrolled = scrollEl.scrollTop !== prevTop
-        }
-      }
-      if (scrolled || pendingDropUpdate) {
-        updateDropTarget(lastClientX, lastClientY)
-        dropComputedThisFrame = true
-      }
-      if (typeof win.requestAnimationFrame === 'function') {
-        rafId = win.requestAnimationFrame(stepAutoScroll)
-      }
-    }
-
-    const animateSnapback = (
-      overlayEl: HTMLElement | null,
-      fromDx: number,
-      fromDy: number
-    ) => {
-      if (!overlayEl) return
-      const reducedMotion =
-        typeof win.matchMedia === 'function' &&
-        win.matchMedia('(prefers-reduced-motion: reduce)').matches
-      if (reducedMotion || (fromDx === 0 && fromDy === 0) || typeof overlayEl.animate !== 'function') {
-        overlayEl.remove()
-        return
-      }
-      overlayEl.style.translate = ''
-      try {
-        const anim = overlayEl.animate(
-          [{ translate: `${fromDx}px ${fromDy}px` }, { translate: '0px 0px' }],
-          { duration: 150, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }
-        )
-        if (anim && typeof anim === 'object') {
-          anim.onfinish = () => overlayEl.remove()
-          anim.oncancel = () => overlayEl.remove()
-        } else {
-          overlayEl.remove()
-        }
-      } catch {
-        overlayEl.remove()
-      }
-    }
-
-    const cleanup = (keepOverlayForSnapback = false) => {
-      doc.removeEventListener('pointermove', onPointerMove as EventListener, true)
-      doc.removeEventListener('pointerup', onPointerUp as EventListener, true)
-      doc.removeEventListener('pointercancel', onPointerCancel as EventListener, true)
-      doc.removeEventListener('keydown', onDragEscape, true)
-      captureEl.removeEventListener('lostpointercapture', onLostCapture)
-      if (rafId !== null && typeof win.cancelAnimationFrame === 'function') {
-        win.cancelAnimationFrame(rafId)
-        rafId = null
-      }
-      if (
-        activePointerId !== null &&
-        typeof captureEl.hasPointerCapture === 'function' &&
-        typeof captureEl.releasePointerCapture === 'function'
-      ) {
-        try {
-          if (captureEl.hasPointerCapture(activePointerId)) {
-            captureEl.releasePointerCapture(activePointerId)
-          }
-        } catch {
-          // Ignore release failure
-        }
-      }
-      setDraggingActive(doc, false)
-      pendingDropUpdate = false
-      for (const r of renderedEntries) {
-        r.rowEl.classList.remove(
-          'latm-task-row-dragging',
-          'latm-task-row-dragging-source',
-          'latm-task-row-dragging-secondary'
-        )
-      }
-      if (!keepOverlayForSnapback && dragOverlayEl) {
-        dragOverlayEl.remove()
-      }
-      dragOverlayEl = null
-      clearDropMarker()
-      dropIndicatorEl?.remove()
-      dropIndicatorEl = null
-      if (activeDragCleanup === cleanup) {
-        activeDragCleanup = null
-      }
-    }
-
-    const onPointerMove = (moveEv: PointerEvent) => {
-      if (!isSamePointer(moveEv)) return
-      const cx = typeof moveEv.clientX === 'number' ? moveEv.clientX : startX
-      const cy = typeof moveEv.clientY === 'number' ? moveEv.clientY : startY
-      lastClientX = cx
-      lastClientY = cy
-
-      if (!dragging) {
-        if (Math.hypot(cx - startX, cy - startY) < DRAG_THRESHOLD_PX) return
-        dragging = true
-        moveEv.preventDefault()
-
-        if (selectedTasks.has(entry.lowerName) && selectedTasks.size > 0) {
-          draggingTaskNames = renderedEntries
-            .filter((r) => selectedTasks.has(r.lowerName))
-            .map((r) => r.originalName)
-        } else {
-          draggingTaskNames = [entry.originalName]
-        }
-        draggingLowerSet = new Set(draggingTaskNames.map((n) => n.toLowerCase()))
-        const draggingEntries = renderedEntries.filter((r) => draggingLowerSet.has(r.lowerName))
-        forbiddenTargetLowers = collectForbiddenDropTargets(draggingLowerSet, allTasks)
-        buildHitMaps()
-
-        if (activePointerId !== null && typeof captureEl.setPointerCapture === 'function') {
-          try {
-            if (typeof captureEl.hasPointerCapture !== 'function' || !captureEl.hasPointerCapture(activePointerId)) {
-              captureEl.setPointerCapture(activePointerId)
-            }
-          } catch {
-            // Ignore capture failure
-          }
-        }
-
-        for (const oldOverlay of Array.from(doc.querySelectorAll('[data-latm-mount="drag-overlay"]'))) {
-          oldOverlay.remove()
-        }
-        const overlay = doc.createElement('div')
-        overlay.className = 'latm-drag-overlay forbid-edit'
-        overlay.setAttribute('data-latm-mount', 'drag-overlay')
-        overlay.setAttribute('aria-hidden', 'true')
-        // Cap the lifted ghost at MAX_DRAG_GHOST_ROWS clones plus a "+N more" pill, so a
-        // large multi-select drag never deep-clones hundreds of rows (all still move on drop).
-        const ghostEntries = draggingEntries.slice(0, MAX_DRAG_GHOST_ROWS)
-        let lastGhostRect: DOMRect | null = null
-        for (const draggedEntry of ghostEntries) {
-          const rect = draggedEntry.rowEl.getBoundingClientRect()
-          lastGhostRect = rect
-          const ghost = draggedEntry.rowEl.cloneNode(true) as HTMLElement
-          ghost.removeAttribute('id')
-          ghost.removeAttribute('data-latm-task-ticket')
-          for (const attrEl of Array.from(
-            ghost.querySelectorAll('[id], [data-latm-task-ticket], [data-latm-drag-handle], [data-latm-row-select], [data-latm-subtask-toggle]')
-          )) {
-            attrEl.removeAttribute('id')
-            attrEl.removeAttribute('data-latm-task-ticket')
-            attrEl.removeAttribute('data-latm-drag-handle')
-            attrEl.removeAttribute('data-latm-row-select')
-            attrEl.removeAttribute('data-latm-subtask-toggle')
-          }
-          ghost.classList.remove(
-            'latm-task-row-dragging-source',
-            'latm-task-row-dragging-secondary',
-            'latm-task-row-kbd-grabbed'
-          )
-          ghost.classList.add('latm-task-row-dragging')
-          ghost.style.position = 'fixed'
-          ghost.style.left = `${rect.left}px`
-          ghost.style.top = `${rect.top}px`
-          ghost.style.width = `${rect.width}px`
-          ghost.style.height = `${rect.height}px`
-          ghost.style.margin = '0'
-          ghost.style.boxSizing = 'border-box'
-          overlay.appendChild(ghost)
-        }
-        const hiddenCount = draggingTaskNames.length - ghostEntries.length
-        if (hiddenCount > 0) {
-          const more = doc.createElement('div')
-          more.className = 'latm-drag-ghost-more'
-          more.setAttribute('data-latm-drag-ghost-more', String(hiddenCount))
-          more.textContent = `+${hiddenCount} more`
-          if (lastGhostRect) {
-            more.style.left = `${lastGhostRect.left + 12}px`
-            more.style.top = `${lastGhostRect.bottom + 4}px`
-          }
-          overlay.appendChild(more)
-        }
-        doc.body.appendChild(overlay)
-        dragOverlayEl = overlay
-
-        dropIndicatorEl = mountDropIndicator(doc)
-        setDraggingActive(doc, true)
-        for (const r of renderedEntries) {
-          if (draggingLowerSet.has(r.lowerName)) {
-            r.rowEl.classList.add('latm-task-row-dragging-source')
-          } else if (forbiddenTargetLowers.has(r.lowerName)) {
-            r.rowEl.classList.add('latm-task-row-dragging-secondary')
-          }
-        }
-
-        if (typeof win.requestAnimationFrame === 'function') {
-          lastFrameTime = 0
-          rafId = win.requestAnimationFrame(stepAutoScroll)
-        }
-      }
-
-      moveEv.preventDefault()
-      if (hasRaf && dropComputedThisFrame) {
-        moveOverlay(cx, cy)
-        pendingDropUpdate = true
-        return
-      }
-      updateDropTarget(cx, cy)
-      dropComputedThisFrame = hasRaf
-    }
-
-    const onPointerUp = (upEv: PointerEvent) => {
-      if (!isSamePointer(upEv)) return
-      // Flush a coalesced move so a fast flick never drops at a stale target.
-      if (dragging) {
-        if (typeof upEv.clientX === 'number') lastClientX = upEv.clientX
-        if (typeof upEv.clientY === 'number') lastClientY = upEv.clientY
-        if (pendingDropUpdate || lastClientX !== startX + currentDx || lastClientY !== startY + currentDy) {
-          updateDropTarget(lastClientX, lastClientY)
-        }
-      }
-      const wasDragging = dragging
-      const finalDrop = currentDrop
-      const finalDragged = [...draggingTaskNames]
-      const snapOverlay = dragOverlayEl
-      const snapDx = currentDx
-      const snapDy = currentDy
-      cleanup(wasDragging && !finalDrop)
-      if (!wasDragging) return
-
-      upEv.preventDefault()
-      upEv.stopPropagation()
-
-      let suppressNextClick = true
-      const onPostDragClick = (clickEv: MouseEvent) => {
-        if (!suppressNextClick) return
-        suppressNextClick = false
-        clickEv.preventDefault()
-        clickEv.stopPropagation()
-        entry.rowEl.removeEventListener('click', onPostDragClick, true)
-      }
-      entry.rowEl.addEventListener('click', onPostDragClick, true)
-      setTimeout(() => {
-        suppressNextClick = false
-        entry.rowEl.removeEventListener('click', onPostDragClick, true)
-      }, 0)
-
-      if (!finalDrop) {
-        animateSnapback(snapOverlay, snapDx, snapDy)
-        return
-      }
-      const req: ReorderTasksRequest = {
-        draggedTaskNames: finalDragged,
-        targetTaskName: finalDrop.targetTask?.originalName ?? null,
-        position: finalDrop.position,
-        targetGroup: finalDrop.targetGroup,
-        targetParentName: finalDrop.targetParentName,
-        isCrossGroup: finalDrop.isCrossGroup,
-        isParentChange: finalDrop.isParentChange,
-      }
-      if (opts.onReorderTasks) {
-        opts.onReorderTasks(req)
-      } else if (canDragBetweenGroups && (finalDrop.isCrossGroup || finalDrop.isParentChange)) {
-        reportFailure(
-          ctx,
-          applyTaskDropMutations(ctx, req, opts.groupBy, {
-            expandedSubtasks: opts.expandedSubtasks,
-            rootParentTaskName: opts.rootParentTaskName,
-          })
-        )
-      }
-    }
-
-    const onPointerCancel = (cancelEv: PointerEvent) => {
-      if (!isSamePointer(cancelEv)) return
-      const wasDragging = dragging
-      const snapOverlay = dragOverlayEl
-      const snapDx = currentDx
-      const snapDy = currentDy
-      cleanup(wasDragging)
-      if (wasDragging) {
-        animateSnapback(snapOverlay, snapDx, snapDy)
-        announce('Reorder canceled.')
-      }
-    }
-
-    const onDragEscape = (keyEv: KeyboardEvent) => {
-      if (keyEv.key !== 'Escape') return
-      const wasDragging = dragging
-      const snapOverlay = dragOverlayEl
-      const snapDx = currentDx
-      const snapDy = currentDy
-      keyEv.preventDefault()
-      keyEv.stopPropagation()
-      cleanup(wasDragging)
-      if (wasDragging) {
-        animateSnapback(snapOverlay, snapDx, snapDy)
-        announce('Reorder canceled.')
-      }
-    }
-
-    const onLostCapture = () => {
-      if (!activeDragCleanup) return
-      const wasDragging = dragging
-      cleanup()
-      if (wasDragging) {
-        announce('Reorder canceled.')
-      }
-    }
-
-    activeDragCleanup = cleanup
-    doc.addEventListener('pointermove', onPointerMove as EventListener, true)
-    doc.addEventListener('pointerup', onPointerUp as EventListener, true)
-    doc.addEventListener('pointercancel', onPointerCancel as EventListener, true)
-    doc.addEventListener('keydown', onDragEscape, true)
-    captureEl.addEventListener('lostpointercapture', onLostCapture)
-  }
-
-  activeCleanups.push(() => {
-    activeDragCleanup?.()
-  })
 
   const getSelectedOriginalNames = (): string[] => {
     return renderedEntries
@@ -1751,7 +753,7 @@ export function renderGroupedList(
     dismissOnOutsideClick: Boolean(opts.dismissSelectionOnOutsideClick),
     sweepHitTest: 'rows',
     // Let a row drag's own Escape handler cancel the drag.
-    shouldYieldEscape: () => activeDragCleanup !== null,
+    shouldYieldEscape: () => drag?.isActive() ?? false,
     onChange: () => {
       syncBulkBar()
       opts.onSelectionChange?.()
@@ -1787,213 +789,12 @@ export function renderGroupedList(
     })
   }
 
-  /**
-   * Keyboard grab-move-drop on a row's drag handle (delegated `keydown`): Space/Enter picks the
-   * row up or drops it, arrows move / nest / promote it, Escape cancels.
-   */
-  const onHandleKeydown = (e: KeyboardEvent, entry: RenderedTaskEntry, group: TaskGroup) => {
-    const handleEl = entry.handleEl
-    if (!handleEl) return
-    if (e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault()
-      e.stopPropagation()
-      const cur = keyboardGrabStateByDoc.get(doc)
-      if (cur?.ticketId === entry.ticketId) {
-        keyboardGrabStateByDoc.delete(doc)
-        handleEl.setAttribute('aria-pressed', 'false')
-        entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
-        announce(`Dropped ${entry.ticketId} ${entry.title}.`)
-      } else {
-        keyboardGrabStateByDoc.set(doc, {
-          ticketId: entry.ticketId,
-          refocus: false,
-          announcement: null,
-        })
-        handleEl.setAttribute('aria-pressed', 'true')
-        entry.rowEl.classList.add('latm-task-row-kbd-grabbed')
-        announce(
-          `Picked up ${entry.ticketId} ${entry.title}. Use Up and Down arrow keys to move, Left and Right to nest or promote, Space or Enter to drop, Escape to cancel.`
-        )
-      }
-      return
-    }
-
-    const cur = keyboardGrabStateByDoc.get(doc)
-    if (!cur || cur.ticketId !== entry.ticketId) return
-
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      keyboardGrabStateByDoc.delete(doc)
-      handleEl.setAttribute('aria-pressed', 'false')
-      entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
-      announce(`Reorder canceled for ${entry.ticketId}.`)
-      return
-    }
-
-    const dispatchKeyboardMove = (
-      req: ReorderTasksRequest,
-      msg: string
-    ) => {
-      cur.refocus = true
-      cur.announcement = msg
-      if (opts.onReorderTasks) {
-        opts.onReorderTasks(req)
-      } else if (canDragBetweenGroups && (req.isCrossGroup || req.isParentChange)) {
-        reportFailure(
-          ctx,
-          applyTaskDropMutations(ctx, req, opts.groupBy, {
-            expandedSubtasks: opts.expandedSubtasks,
-            rootParentTaskName: opts.rootParentTaskName,
-          })
-        )
-      }
-
-      if (doc.querySelector('[data-latm-modal]') || handleEl.isConnected) {
-        if (doc.querySelector('[data-latm-modal]')) {
-          keyboardGrabStateByDoc.delete(doc)
-          handleEl.setAttribute('aria-pressed', 'false')
-          entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
-        } else {
-          cur.refocus = false
-        }
-      }
-    }
-
-    const curIdx = renderedEntries.findIndex((r) => r.lowerName === entry.lowerName)
-    if (curIdx === -1) return
-    const forbidden = collectForbiddenDropTargets([entry.lowerName], allTasks)
-
-    if (e.key === 'ArrowRight' && showSubtasks) {
-      e.preventDefault()
-      e.stopPropagation()
-      let prevSibling: RenderedTaskEntry | null = null
-      for (let i = curIdx - 1; i >= 0; i--) {
-        const cand = renderedEntries[i]
-        if (cand.groupKey !== entry.groupKey || cand.depth < entry.depth) break
-        if (cand.parentLowerName === entry.parentLowerName) {
-          prevSibling = cand
-          break
-        }
-      }
-      if (!prevSibling || forbidden.has(prevSibling.lowerName)) {
-        announce(`Cannot nest ${entry.ticketId} further here.`)
-        return
-      }
-      dispatchKeyboardMove(
-        {
-          draggedTaskNames: [entry.originalName],
-          targetTaskName: prevSibling.originalName,
-          position: 'inside',
-          targetGroup: group,
-          targetParentName: prevSibling.originalName,
-          isCrossGroup: false,
-          isParentChange: true,
-        },
-        `Nested ${entry.ticketId} under ${prevSibling.ticketId}.`
-      )
-      return
-    }
-
-    if (e.key === 'ArrowLeft' && showSubtasks && entry.depth > 0 && entry.parentLowerName) {
-      e.preventDefault()
-      e.stopPropagation()
-      const parentEntry = renderedEntries.find(
-        (r) => r.lowerName === entry.parentLowerName && r.groupKey === entry.groupKey
-      )
-      if (!parentEntry) return
-      dispatchKeyboardMove(
-        {
-          draggedTaskNames: [entry.originalName],
-          targetTaskName: parentEntry.originalName,
-          position: 'after',
-          targetGroup: group,
-          targetParentName: parentEntry.parentOriginalName,
-          isCrossGroup: false,
-          isParentChange: true,
-        },
-        `Moved ${entry.ticketId} out of ${parentEntry.ticketId}.`
-      )
-      return
-    }
-
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      e.preventDefault()
-      e.stopPropagation()
-      const step = e.key === 'ArrowUp' ? -1 : 1
-      let nextIdx = curIdx + step
-      while (
-        nextIdx >= 0 &&
-        nextIdx < renderedEntries.length &&
-        (forbidden.has(renderedEntries[nextIdx].lowerName) ||
-          Boolean(
-            renderedEntries[nextIdx].parentLowerName &&
-            forbidden.has(renderedEntries[nextIdx].parentLowerName!)
-          ))
-      ) {
-        nextIdx += step
-      }
-      if (nextIdx < 0 || nextIdx >= renderedEntries.length) {
-        announce(
-          e.key === 'ArrowUp'
-            ? `${entry.ticketId} is at the top of the list.`
-            : `${entry.ticketId} is at the bottom of the list.`
-        )
-        return
-      }
-
-      const targetEntry = renderedEntries[nextIdx]
-      const targetGroupEntry = renderedGroups.find(
-        (g) => g.group.key === targetEntry.groupKey
-      )
-      const targetTask = targetGroupEntry
-        ? getTaskRecord(targetEntry.lowerName, targetGroupEntry.group)
-        : null
-      if (!targetGroupEntry || !targetTask) return
-
-      const position = e.key === 'ArrowUp' ? 'before' : 'after'
-      const isCrossGroup = targetEntry.groupKey !== entry.groupKey
-      const isParentChange =
-        (entry.parentLowerName ?? null) !== (targetEntry.parentLowerName ?? null)
-      dispatchKeyboardMove(
-        {
-          draggedTaskNames: [entry.originalName],
-          targetTaskName: targetTask.originalName,
-          position,
-          targetGroup: targetGroupEntry.group,
-          targetParentName: targetEntry.parentOriginalName,
-          isCrossGroup,
-          isParentChange,
-        },
-        `Moved ${entry.ticketId} to position ${nextIdx + 1} of ${renderedEntries.length}.`
-      )
-    }
-  }
-
-  /** Drag handle lost focus (delegated `focusout`): drop an un-moved keyboard grab. */
-  const onHandleBlur = (entry: RenderedTaskEntry) => {
-    const cur = keyboardGrabStateByDoc.get(doc)
-    if (cur && cur.ticketId === entry.ticketId && !cur.refocus) {
-      keyboardGrabStateByDoc.delete(doc)
-      entry.handleEl?.setAttribute('aria-pressed', 'false')
-      entry.rowEl.classList.remove('latm-task-row-kbd-grabbed')
-    }
-  }
-
   // Rendered rows by element (delegated events) and by task (in-place patches).
   let rowMetaByEl = new WeakMap<HTMLElement, RowMeta>()
   const rowMetaByLower = new Map<string, RowMeta>()
   const setRowMeta = (meta: RowMeta) => {
     rowMetaByEl.set(meta.rowEl, meta)
     rowMetaByLower.set(meta.lowerName, meta)
-  }
-
-  /** Marks a row's handle as keyboard-grabbed when the document's grab targets its task. */
-  const applyKeyboardGrabState = (entry: RenderedTaskEntry) => {
-    if (!canDragRows || !entry.handleEl) return
-    const isGrabbed = keyboardGrabStateByDoc.get(doc)?.ticketId === entry.ticketId
-    entry.handleEl.setAttribute('aria-pressed', String(isGrabbed))
-    entry.rowEl.classList.toggle('latm-task-row-kbd-grabbed', isGrabbed)
   }
 
   /** Registers a freshly rendered row (selection, drag hit-testing, delegated events). */
@@ -2005,7 +806,6 @@ export function renderGroupedList(
     groupEntry.entries.push(entry)
     groupEntry.rootLowerNames.push(entry.lowerName)
     selection.registerItem(entry.lowerName, entry.rowEl, entry.checkboxEl)
-    applyKeyboardGrabState(entry)
   }
 
   const rowRenderOptions = (
@@ -2037,8 +837,9 @@ export function renderGroupedList(
 
   // -------------------------------------------------------------------------------------
   // Delegated row events (S6.7): one set of listeners on the list container instead of
-  // ~10-15 per row. Row controls are found by `data-latm-row-action` / `.latm-drag-handle`
-  // and their row by `rowMetaByEl`; the task is read from the store when the event fires.
+  // ~10-15 per row. Row controls are found by `data-latm-row-action` and their row by
+  // `rowMetaByEl`; the task is read from the store when the event fires. Drag handles are
+  // handled by the drag engine's own delegated listeners (`bindDragReorder`, below).
   // Each handler stops propagation at the container, like the old per-control listeners
   // did at the control (the Hub mount also stops `mousedown`/`click` from reaching Logseq).
   // -------------------------------------------------------------------------------------
@@ -2049,9 +850,9 @@ export function renderGroupedList(
   }
   const latestTask = (meta: RowMeta): TaskRecord | null =>
     store.getTask(meta.lowerName) ?? opts.tasks.find((t) => t.lowerName === meta.lowerName) ?? null
-  /** The row control (`data-latm-row-action` or drag handle) an event targets, if any. */
+  /** The row control (`data-latm-row-action`) an event targets, if any. */
   const rowControlFor = (target: HTMLElement | null): HTMLElement | null => {
-    const el = target?.closest<HTMLElement>('[data-latm-row-action], .latm-drag-handle')
+    const el = target?.closest<HTMLElement>('[data-latm-row-action]')
     return el && rowMetaFor(el) ? el : null
   }
 
@@ -2081,7 +882,7 @@ export function renderGroupedList(
     e.preventDefault()
     e.stopPropagation()
     const action = controlEl.getAttribute('data-latm-row-action')
-    if (!action || !ROW_ACTIONS.has(action)) return // drag handle: click does nothing
+    if (!action || !ROW_ACTIONS.has(action)) return
     if ((controlEl as HTMLButtonElement).disabled) return
     const meta = rowMetaFor(controlEl)
     if (!meta) return
@@ -2097,49 +898,13 @@ export function renderGroupedList(
     dispatchRowAction(ctx, action as Exclude<RowAction, 'subtask-toggle'>, task, controlEl)
   }
 
-  const onListPointerDown = (e: PointerEvent) => {
-    if (!canDragRows) return
-    const target = asHostElement(e.target)
-    const meta = rowMetaFor(target)
-    if (!meta?.entry) return
-    const fromHandle = Boolean(meta.entry.handleEl && target && meta.entry.handleEl.contains(target))
-    startPointerDrag(e, meta.entry, meta.groupEntry.group, fromHandle)
-  }
-
-  const handleEntryFor = (target: HTMLElement | null): RowMeta | null => {
-    const handle = target?.closest<HTMLElement>('.latm-drag-handle')
-    if (!handle) return null
-    const meta = rowMetaFor(handle)
-    return meta?.entry?.handleEl === handle ? meta : null
-  }
-
-  const onListKeyDown = (e: KeyboardEvent) => {
-    if (!canDragRows) return
-    const meta = handleEntryFor(asHostElement(e.target))
-    if (meta?.entry) onHandleKeydown(e, meta.entry, meta.groupEntry.group)
-  }
-
-  // Set while a patch swaps rows, so the old handle's focus loss never drops a grab.
-  let patchingRows = false
-  const onListFocusOut = (e: FocusEvent) => {
-    if (!canDragRows || patchingRows) return
-    const meta = handleEntryFor(asHostElement(e.target))
-    if (meta?.entry) onHandleBlur(meta.entry)
-  }
-
   container.addEventListener('mousedown', onListMouseDown)
   container.addEventListener('click', onListClickCapture, true)
   container.addEventListener('click', onListClick)
-  container.addEventListener('pointerdown', onListPointerDown)
-  container.addEventListener('keydown', onListKeyDown)
-  container.addEventListener('focusout', onListFocusOut)
   activeCleanups.push(() => {
     container.removeEventListener('mousedown', onListMouseDown)
     container.removeEventListener('click', onListClickCapture, true)
     container.removeEventListener('click', onListClick)
-    container.removeEventListener('pointerdown', onListPointerDown)
-    container.removeEventListener('keydown', onListKeyDown)
-    container.removeEventListener('focusout', onListFocusOut)
     rowMetaByEl = new WeakMap()
     rowMetaByLower.clear()
   })
@@ -2493,49 +1258,46 @@ export function renderGroupedList(
   // Prune selections that are no longer visible in the rendered tree, then sync the DOM.
   selection.endRender()
 
-  // Reveal whole row when keyboard focus enters a drag handle
-  const onContainerFocusIn = (e: FocusEvent) => {
-    const target = asHostElement(e.target)
-    if (!target || typeof target.matches !== 'function') return
-    try {
-      if (!target.matches('.latm-drag-handle:focus-visible')) return
-    } catch {
-      if (!target.matches('.latm-drag-handle')) return
-    }
-    const rowEl = target.closest('.latm-task-row') as HTMLElement | null
-    rowEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  }
-  container.addEventListener('focusin', onContainerFocusIn)
-  activeCleanups.push(() => {
-    container.removeEventListener('focusin', onContainerFocusIn)
-  })
-
-  // Restore focus + announce after keyboard grab-move-drop re-render
-  const pendingKbd = keyboardGrabStateByDoc.get(doc)
   applyRowHeights(container, rowLayout)
   const cancelScrollAnchor = restoreScrollAnchor(container, rowLayout)
 
-  if (pendingKbd) {
-    const grabbedEntry = renderedEntries.find((r) => r.ticketId === pendingKbd.ticketId)
-    if (grabbedEntry && pendingKbd.refocus) {
-      // Detached (full view re-render): leave it to `flushPendingKeyboardGrabFocus`.
-      if (container.isConnected) {
-        if (grabbedEntry.handleEl) {
-          // Keep the moved row in view; don't let the anchor pass scroll it back.
-          cancelScrollAnchor()
-          grabbedEntry.rowEl.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-          grabbedEntry.handleEl.focus({ preventScroll: true })
-        }
-        pendingKbd.refocus = false
+  // Drag-to-reorder (pointer and keyboard) through the shared engine (F1.7); bound after the
+  // rows exist so a keyboard grab survives this re-render (refocus + announcement).
+  if (canDragRows) {
+    drag = bindDragReorder(
+      container,
+      createTaskDragAdapter({
+        container,
+        showSubtasks,
+        rootParentOriginalName,
+        groups: () => renderedGroups,
+        entries: () => renderedEntries,
+        entry: (lowerName) => {
+          const meta = rowMetaByLower.get(lowerName)
+          return meta?.entry ? { entry: meta.entry, group: meta.groupEntry } : null
+        },
+        entryForTarget: (target) => rowMetaFor(target)?.entry ?? null,
+        selected: selectedTasks,
+        allTasks: () => allTasks,
+        getTaskRecord,
+        commit: commitTaskDrop,
+      }),
+      {
+        scope: TASK_DRAG_SCOPE,
+        keyboardHelp:
+          'Use Up and Down arrow keys to move, Left and Right to nest or promote, Space or Enter to drop, Escape to cancel.',
+        itemDragIgnoreSelector: INTERACTIVE_DESCENDANT_SELECTOR,
+        ghostStripAttrs: [
+          'id',
+          'data-latm-task-ticket',
+          'data-latm-drag-handle',
+          'data-latm-row-select',
+          'data-latm-subtask-toggle',
+        ],
+        beforeRefocus: cancelScrollAnchor,
       }
-    } else if (!grabbedEntry) {
-      keyboardGrabStateByDoc.delete(doc)
-    }
-    if (pendingKbd.announcement) {
-      const msg = pendingKbd.announcement
-      pendingKbd.announcement = null
-      announce(msg)
-    }
+    )
+    activeCleanups.push(() => drag?.destroy())
   }
 
   syncTicketColumnWidth(container)
@@ -2591,15 +1353,13 @@ export function renderGroupedList(
       const groupIdx = meta.groupEntry.entries.indexOf(oldEntry)
       if (groupIdx !== -1) meta.groupEntry.entries[groupIdx] = newEntry
       selection.replaceItem(meta.lowerName, newEntry.rowEl, newEntry.checkboxEl)
-      applyKeyboardGrabState(newEntry)
+      drag?.refreshItems([{ key: newEntry.lowerName, el: newEntry.rowEl, handle: newEntry.handleEl }])
     }
 
-    patchingRows = true
-    try {
-      oldRow.replaceWith(next.rowEl)
-    } finally {
-      patchingRows = false
-    }
+    // The old handle's focus loss must not release a keyboard grab.
+    const swap = () => oldRow.replaceWith(next.rowEl)
+    if (drag) drag.preservingGrab(swap)
+    else swap()
     rowMetaByEl.delete(oldRow)
     setRowMeta({ ...meta, rowEl: next.rowEl, entry: newEntry })
     if (focusSelector) {
@@ -2629,7 +1389,7 @@ export function renderGroupedList(
   }
 
   groupedListPatchers.set(container, (nextOpts, change) => {
-    if (activeDragCleanup || !container.isConnected) return false
+    if (drag?.isActive() || !container.isConnected) return false
     // A new parent always moves the row (and changes both parents' subtask rows).
     if ((change.prev.parentTask ?? '').toLowerCase() !== (change.next.parentTask ?? '').toLowerCase()) {
       return false
@@ -2895,8 +1655,8 @@ interface TaskRowRenderOptions {
  * Builds one task row (plus, unless `rowOnly`, its expanded subtasks and add-subtask row)
  * into `parentEl`. Row controls carry no listeners of their own: they are tagged with
  * `data-latm-row-action` (and the drag handle with `data-latm-drag-handle`) and handled by
- * the list container's delegated listeners in `renderGroupedList`, which look the current
- * task up when the event fires.
+ * the list container's delegated listeners in `renderGroupedList` (the handle by its
+ * `bindDragReorder` engine), which look the current task up when the event fires.
  */
 function renderTaskRowAndSubtasks(
   parentEl: HTMLElement | DocumentFragment,
@@ -2961,7 +1721,6 @@ function renderTaskRowAndSubtasks(
       label: task.title,
       title: 'Drag to reorder (or Space/Enter + Arrow keys)',
     })
-    handleEl.setAttribute('aria-pressed', 'false')
   }
 
   const entry: RenderedTaskEntry = {

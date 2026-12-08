@@ -3,6 +3,7 @@ import { createDefaultFilterState, createDefaultProjectFilterState } from '../mo
 import type { ProjectRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
+import { clearKeyboardGrab } from '../ui/dragReorder'
 import { closeActiveModal } from '../ui/modals'
 import { closeActiveHubPopover, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createMockStore, createMockUiContext, createProjectRecord } from './helpers/factories'
@@ -87,6 +88,7 @@ describe('F1.4 Projects pane manual order', () => {
 
   afterEach(() => {
     unsubscribe()
+    clearKeyboardGrab(document, 'project')
     closeActiveHubPopover()
     closeActiveModal()
     vi.restoreAllMocks()
@@ -141,6 +143,59 @@ describe('F1.4 Projects pane manual order', () => {
     expect(state.projectFilter.sortBy).toBe('default')
     expect(state.selectedProjects?.has('projects/(p-1) project 1')).toBe(true)
     expect(tickets()).toEqual(['P-1', 'P-2', 'P-3', 'P-4'])
+    expect(ctx.mutations.updateProjectOrders).not.toHaveBeenCalled()
+  })
+
+  it('lifts a ghost of the dragged project and cancels on Escape (F1.7 engine)', () => {
+    stubLayout(false)
+    rerender()
+    const item = container.querySelector('[data-latm-project-ticket="P-2"]') as HTMLElement
+    container
+      .querySelector('[data-latm-project-drag-handle="P-2"]')!
+      .dispatchEvent(pointer('pointerdown', 1, 1))
+    document.dispatchEvent(pointer('pointermove', 50, 3 * ROW_H + 20))
+    const overlay = document.querySelector('[data-latm-mount="drag-overlay"]') as HTMLElement
+    expect(overlay.querySelectorAll('.latm-drag-ghost')).toHaveLength(1)
+    expect(overlay.querySelector('[data-latm-project-ticket]')).toBeNull()
+    expect(item.classList.contains('latm-drag-source')).toBe(true)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(item.classList.contains('latm-drag-source')).toBe(false)
+    expect(document.querySelector('[data-latm-mount="drag-drop-indicator"]')).toBeNull()
+    expect(ctx.mutations.updateProjectOrders).not.toHaveBeenCalled()
+  })
+
+  it('reorders with the keyboard: Space grabs, arrows move one slot and keep focus, Space drops', () => {
+    stubLayout(false)
+    rerender()
+    const handle = () =>
+      container.querySelector('[data-latm-project-drag-handle="P-2"]') as HTMLButtonElement
+    const press = (key: string) =>
+      handle().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    handle().focus()
+    press(' ')
+    expect(handle().getAttribute('aria-pressed')).toBe('true')
+    press('ArrowDown')
+    expect(tickets()).toEqual(['P-1', 'P-3', 'P-2', 'P-4'])
+    expect(document.activeElement).toBe(handle())
+    expect(handle().getAttribute('aria-pressed')).toBe('true')
+    press('ArrowLeft')
+    expect(tickets()).toEqual(['P-1', 'P-2', 'P-3', 'P-4'])
+    expect(document.activeElement).toBe(handle())
+    press(' ')
+    expect(handle().getAttribute('aria-pressed')).toBe('false')
+    expect(ctx.store.updateGraphState).not.toHaveBeenCalled()
+  })
+
+  it('asks to remove a field sort before a keyboard move, ending the grab', () => {
+    state.projectFilter = { ...createDefaultProjectFilterState(), sortBy: 'name', sortDir: 'asc' }
+    stubLayout(false)
+    rerender()
+    const handle = container.querySelector('[data-latm-project-drag-handle="P-1"]') as HTMLButtonElement
+    handle.focus()
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    expect(document.querySelector('[data-latm-modal="remove-sort"]')).toBeTruthy()
+    expect(handle.getAttribute('aria-pressed')).toBe('false')
     expect(ctx.mutations.updateProjectOrders).not.toHaveBeenCalled()
   })
 })
