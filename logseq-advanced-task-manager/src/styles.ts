@@ -639,6 +639,29 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   outline: none;
 }
 
+/*
+ * Scroll shadows (U-17, ui/scrollShadows.ts): inset edge shadows on the scroll container itself
+ * while content is hidden above / below. Nothing is added to the container's flow, so rows never
+ * shift and the shadow stays on the container's edges whatever its content or host styles.
+ */
+.latm-scroll-shadows {
+  transition: box-shadow 120ms ease;
+}
+
+.latm-scroll-shadows[data-latm-scroll-up] {
+  box-shadow: inset 0 10px 8px -8px rgba(0, 0, 0, 0.18);
+}
+
+.latm-scroll-shadows[data-latm-scroll-down] {
+  box-shadow: inset 0 -10px 8px -8px rgba(0, 0, 0, 0.18);
+}
+
+.latm-scroll-shadows[data-latm-scroll-up][data-latm-scroll-down] {
+  box-shadow:
+    inset 0 10px 8px -8px rgba(0, 0, 0, 0.18),
+    inset 0 -10px 8px -8px rgba(0, 0, 0, 0.18);
+}
+
 /* ---------- Date Picker Popover ---------- */
 .latm-date-popover {
   width: 264px;

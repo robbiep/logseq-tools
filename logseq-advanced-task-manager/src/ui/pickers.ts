@@ -16,6 +16,7 @@ import {
   type PropertyDialogActions,
 } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { bindScrollShadows } from './scrollShadows'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export function hasActivePicker(): boolean {
@@ -474,6 +475,7 @@ type LabelColorEditing = { section: 'selected' | 'all'; labelLower: string } | n
  *    clicking one selects it. `Create "<query>"` is the last row.
  *
  * Re-renders keep both containers' `scrollTop`, and the popover is positioned once, on open.
+ * Both scroll areas show edge shadows while rows are hidden above / below (`bindScrollShadows`).
  *
  * With `live`, the selection follows changes the picker did not make itself, e.g. a Logseq
  * `Cmd+Z` / `Cmd+Shift+Z` while the picker is open (B2.6): label writes are not optimistic,
@@ -543,6 +545,14 @@ export function openLabelsPicker(
   const list = doc.createElement('div')
   list.className = 'latm-popover-list'
   pop.appendChild(list)
+
+  // Edge shadows while either scroll area has rows hidden above / below.
+  const selectedShadows = bindScrollShadows(selectedBody)
+  const listShadows = bindScrollShadows(list)
+  onClose(() => {
+    selectedShadows.destroy()
+    listShadows.destroy()
+  })
 
   // Row buttons never take focus, so the search input keeps focus and caret across toggles
   // (a focused row button would be replaced by the re-render). Palette inputs still focus.
@@ -653,6 +663,7 @@ export function openLabelsPicker(
     }
     selectedBody.replaceChildren(...nodes)
     selectedBody.scrollTop = scrollTop
+    selectedShadows.update()
   }
 
   const renderList = () => {
@@ -693,6 +704,7 @@ export function openLabelsPicker(
     // One replace (no `textContent = ''` collapse), then the old scroll offset put back.
     list.replaceChildren(...nodes)
     list.scrollTop = scrollTop
+    listShadows.update()
   }
 
   const render = () => {

@@ -171,6 +171,21 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
     expect(listNames()).toEqual(['Ops'])
   })
 
+  it('gives both scroll areas scroll shadows, updated after re-renders', () => {
+    open(['Bug'], ['A', 'B', 'C'])
+    const body = section()!.querySelector<HTMLElement>('.latm-labels-selected-body')!
+    expect(body.classList.contains('latm-scroll-shadows')).toBe(true)
+    expect(list().classList.contains('latm-scroll-shadows')).toBe(true)
+
+    // jsdom has no layout: make the list overflow, then let a toggle re-render it.
+    Object.defineProperty(list(), 'clientHeight', { configurable: true, get: () => 100 })
+    Object.defineProperty(list(), 'scrollHeight', { configurable: true, get: () => 300 })
+    expect(list().hasAttribute('data-latm-scroll-down')).toBe(false)
+    clickLabel('A')
+    expect(list().hasAttribute('data-latm-scroll-down')).toBe(true)
+    expect(list().hasAttribute('data-latm-scroll-up')).toBe(false)
+  })
+
   it('omits the Selected section and Clear when nothing is selected', () => {
     open([], ['Bug', 'UI'])
     expect(section()).toBeNull()
