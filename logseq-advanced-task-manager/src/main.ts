@@ -506,7 +506,7 @@ async function main(): Promise<void> {
   const handleRouteChanged = async () => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
     dbChangeProcessor.scheduleFlushDeferred(120)
-    pageViews.syncHubRoute()
+    pageViews.syncMainRoute()
     // The replacement route re-enters this handler for [[Tasks Hub]].
     if (await redirectNamespacePage()) return
     const page = (await logseq.Editor.getCurrentPage()) as {
@@ -521,13 +521,13 @@ async function main(): Promise<void> {
           : ''
     const lower = pageName.trim().toLowerCase()
     const isHubPage = lower === TASKS_HUB_PAGE_LOWER
+    const isEntityPage = Boolean(parseEntityPageName(pageName))
     sidebar.setActive(isHubPage)
-    hydration.ensureHydrated('route-changed', {
-      forceIfEmpty: isHubPage || Boolean(parseEntityPageName(pageName)),
-    })
-    // Mount the Hub right away (its page is otherwise briefly empty); the DOM observer rescans
-    // if Logseq hasn't rendered the page container yet.
-    observer.scheduleScan(isHubPage ? 0 : 60)
+    hydration.ensureHydrated('route-changed', { forceIfEmpty: isHubPage || isEntityPage })
+    // Mount the Hub / Task / Project view right away (their native page is pre-hidden, so
+    // otherwise briefly empty); the DOM observer rescans if Logseq hasn't rendered the page
+    // container yet.
+    observer.scheduleScan(isHubPage || isEntityPage ? 0 : 60)
   }
 
   const offRoute = logseq.App.onRouteChanged(() => {
