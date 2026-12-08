@@ -76,6 +76,7 @@ function createHarness(opts: { debounceMs?: number } = {}) {
     dropUnconfirmedWrites: vi.fn((names: Iterable<string>) => {
       log.push(`drop-unconfirmed:${Array.from(names).join(',')}`)
     }),
+    acceptContentSignature: vi.fn((_name: string) => {}),
     batch: passThroughBatch,
   }
   const mutations = {
@@ -241,6 +242,8 @@ describe('DbChangeProcessor', () => {
       expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
       expect(h.todoSync.handleDbChangedBlocks).not.toHaveBeenCalled()
       expect(h.reconciler.handleChangedBlocks).not.toHaveBeenCalled()
+      // U-7: undone content becomes the content baseline.
+      expect(h.store.acceptContentSignature.mock.calls.map((c) => c[0])).toEqual([TASK_A, TASK_B])
     })
 
     it('lets an undo/redo read replace the plugin\'s unconfirmed write (B2.4 guard) before refreshing', async () => {
@@ -318,6 +321,8 @@ describe('DbChangeProcessor', () => {
       await h.processor.flush()
       expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
       expect(h.mutations.touchEditedTimeIfNeeded.mock.calls.map((c) => c[0])).toEqual([TASK_B])
+      // U-7: the own write becomes the content baseline; the user-edited page is judged instead.
+      expect(h.store.acceptContentSignature.mock.calls.map((c) => c[0])).toEqual([TASK_A])
     })
 
     it('judges own-write suppression at receipt time, not when a backlog is processed', async () => {

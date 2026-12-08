@@ -33,6 +33,7 @@ export interface DbChangeProcessorDeps {
     | 'refreshGraphStateFromTasksPage'
     | 'refreshPages'
     | 'dropUnconfirmedWrites'
+    | 'acceptContentSignature'
     | 'batch'
   >
   mutations: Pick<
@@ -460,6 +461,13 @@ export class DbChangeProcessor {
       // keep showing the undone change until the guard window ends.
       if (historyPages.size > 0) store.dropUnconfirmedWrites(historyPages)
       if (!(await runStage('refresh-pages', () => store.refreshPages(pageBatch)))) return
+      // U-7: content changed by something other than a user edit (the plugin's own writes,
+      // undo/redo) becomes the new baseline, so only later user edits are judged against it.
+      for (const pageName of pageBatch) {
+        if (!editedPages.has(pageName) && !this.deferredEditedPages.has(pageName.toLowerCase())) {
+          store.acceptContentSignature(pageName)
+        }
+      }
     }
 
     if (!(await this.processEditedPages(editedPageBatch, statusBefore, pageBlocks, runStage))) {

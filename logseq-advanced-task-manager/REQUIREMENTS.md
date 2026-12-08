@@ -102,7 +102,7 @@ status-changed:: Nov 27th, 2026 16:02
 | `parent-task` | `[[Tasks/(T-N) ...]]` | Optional | Links a subtask to its parent Task page. |
 | `labels` | Comma-separated strings | Optional | e.g. `backend, urgent`. Rendered as colored multi-select pills. |
 | `created` | Plaintext `<preferredDateFormat> HH:mm` | Plugin-managed | Stamped on creation. No `[[...]]` link. Read-only in the UI; sortable. |
-| `edited` | Plaintext `<preferredDateFormat> HH:mm` | Plugin-managed | Stamped on creation and updated on real entity edits (plugin UI or hand-edits of the page). Not touched by sort/reorder or housekeeping (e.g. Settings status migrations). |
+| `edited` | Plaintext `<preferredDateFormat> HH:mm` | Plugin-managed | Stamped on creation and updated on real entity edits (plugin UI or hand-edits of the page). A hand edit that only adds or removes blank content (an empty newline/bullet, whitespace, `id::`/`collapsed::` lines) does not update it. Not touched by sort/reorder or housekeeping (e.g. Settings status migrations). |
 | `status-changed` | Plaintext `<preferredDateFormat> HH:mm` | Plugin-managed | Stamped on creation and updated only when `status` actually changes (plugin UI, linked `TODO` sync, or a hand-edit of `status::`). Cached timestamp of the latest status transition (see Section 4.4). |
 
 ### 3.2 Project Page Properties (`Projects/(P-N) <Title>`)
