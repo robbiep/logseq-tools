@@ -563,7 +563,7 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
 }
 
 /* ---------- Labels picker Selected section (U-17) ---------- */
-/* Between the search input and the full list; min-height is latched inline during removals. */
+/* Between the search input and the unselected list; its rows are ordinary picker rows. */
 .latm-labels-selected {
   box-sizing: border-box;
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
@@ -614,33 +614,6 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.latm-labels-selected-row {
-  min-height: 30px;
-}
-
-.latm-labels-selected-main {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 5px 10px;
-  font-size: 14px;
-  color: var(--ls-primary-text-color, #1e293b);
-}
-
-.latm-label-picker-row > .latm-labels-selected-main {
-  padding-left: 4px;
-}
-
-.latm-labels-selected-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .latm-labels-remove-btn {

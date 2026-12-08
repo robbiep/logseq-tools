@@ -4,10 +4,11 @@ import { createMockStore, createTaskRecord } from './helpers/factories'
 
 const ANCHOR = { top: 0, left: 0, bottom: 10, right: 10, width: 10, height: 10 }
 
+/** Labels in the Selected section (U-17: a selected label is listed there only). */
 const checked = () =>
-  Array.from(document.querySelectorAll('.latm-popover-item-selected .latm-popover-item-label')).map(
-    (el) => el.textContent
-  )
+  Array.from(
+    document.querySelectorAll('[data-latm-labels-selected] .latm-popover-item-label')
+  ).map((el) => el.textContent)
 const clickLabel = (name: string) => {
   const btn = Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-popover-item')).find(
     (b) => b.querySelector('.latm-popover-item-label')?.textContent === name
@@ -118,7 +119,7 @@ describe('labels picker follows store changes while open (undo/redo, B2.6)', () 
   })
 })
 
-describe('labels picker layout: sticky input, Selected section, full list (U-17)', () => {
+describe('labels picker layout: sticky input, Selected section, unselected list (U-17)', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
   })
@@ -131,8 +132,6 @@ describe('labels picker layout: sticky input, Selected section, full list (U-17)
   const section = () => document.querySelector<HTMLElement>('[data-latm-labels-selected]')
   const list = () => pop().querySelector<HTMLElement>('.latm-popover-list')!
   const input = () => pop().querySelector<HTMLInputElement>('.latm-popover-search')!
-  const selectedNames = () =>
-    Array.from(document.querySelectorAll('.latm-labels-selected-name')).map((el) => el.textContent)
   const listNames = () =>
     Array.from(list().querySelectorAll('.latm-popover-item-label')).map((el) => el.textContent)
   const removeBtn = (label: string) =>
@@ -157,7 +156,7 @@ describe('labels picker layout: sticky input, Selected section, full list (U-17)
     return onChange
   }
 
-  it('renders the search input, then the Selected section, then the full list', () => {
+  it('renders the search input, then the Selected section, then the unselected list', () => {
     open(['UI', 'Bug'], ['Ops'])
     const children = Array.from(pop().children)
     expect(children.map((el) => el.className.split(' ')[0])).toEqual([
@@ -168,7 +167,8 @@ describe('labels picker layout: sticky input, Selected section, full list (U-17)
     expect(section()!.querySelector('.latm-labels-selected-count')!.textContent).toBe(
       'Labels · 2 selected'
     )
-    expect(selectedNames()).toEqual(['Bug', 'UI'])
+    expect(checked()).toEqual(['Bug', 'UI'])
+    expect(listNames()).toEqual(['Ops'])
   })
 
   it('omits the Selected section and Clear when nothing is selected', () => {
@@ -178,35 +178,37 @@ describe('labels picker layout: sticky input, Selected section, full list (U-17)
     expect(listNames()).toEqual(['Bug', 'UI'])
   })
 
-  it('keeps selected labels in the full list, checked at their A–Z position', () => {
-    open(['UI'], ['Bug', 'Ops'])
-    expect(listNames()).toEqual(['Bug', 'Ops', 'UI'])
-    expect(checked()).toEqual(['UI'])
-    const uiRow = Array.from(list().querySelectorAll('.latm-popover-item')).find(
-      (el) => el.textContent === 'UI'
-    )!
-    expect(uiRow.querySelector('.latm-popover-item-check')).not.toBeNull()
+  it('renders Selected rows as the same picker row as the unselected list', () => {
+    open(['UI'], ['Bug'], { onLabelColorChange: vi.fn() })
+    const selectedItem = section()!.querySelector<HTMLElement>('.latm-label-picker-row > .latm-popover-item')!
+    const listItem = list().querySelector<HTMLElement>('.latm-label-picker-row > .latm-popover-item')!
+    expect(selectedItem.className).toBe(listItem.className)
+    expect(selectedItem.classList.contains('latm-popover-item-selected')).toBe(false)
+    expect(selectedItem.title).toBe('UI')
   })
 
-  it('puts F1.6 actions on Selected rows only, never in the full list', () => {
+  it('moves a label between sections when selected and deselected', () => {
+    const onChange = open(['UI'], ['Bug', 'Ops'])
+    clickLabel('Bug')
+    expect(onChange).toHaveBeenLastCalledWith(['UI', 'Bug'])
+    expect(checked()).toEqual(['Bug', 'UI'])
+    expect(listNames()).toEqual(['Ops'])
+
+    clickLabel('UI') // the Selected row itself deselects
+    expect(onChange).toHaveBeenLastCalledWith(['Bug'])
+    expect(checked()).toEqual(['Bug'])
+    expect(listNames()).toEqual(['Ops', 'UI'])
+
+    removeBtn('Bug').click()
+    expect(onChange).toHaveBeenLastCalledWith([])
+    expect(section()).toBeNull()
+    expect(listNames()).toEqual(['Bug', 'Ops', 'UI'])
+  })
+
+  it('puts F1.6 actions on Selected rows only', () => {
     open(['UI'], ['Bug'], { labelActions: () => ({ onFilter: vi.fn(), onOpen: vi.fn() }) })
     expect(section()!.querySelectorAll('[data-latm-prop-action]')).toHaveLength(2)
     expect(list().querySelector('[data-latm-prop-action]')).toBeNull()
-  })
-
-  it('removes a label with × and with its checked full-list row', () => {
-    const onChange = open(['Bug', 'UI'], ['Ops'])
-    removeBtn('Bug').click()
-    expect(onChange).toHaveBeenLastCalledWith(['UI'])
-    expect(selectedNames()).toEqual(['UI'])
-    expect(checked()).toEqual(['UI'])
-
-    clickLabel('UI')
-    expect(onChange).toHaveBeenLastCalledWith([])
-    expect(checked()).toEqual([])
-    // The section stays latched (empty) until the pointer leaves the full list.
-    list().dispatchEvent(new MouseEvent('mouseleave'))
-    expect(section()).toBeNull()
   })
 
   it('Clear deselects everything in one onChange', () => {
@@ -215,16 +217,15 @@ describe('labels picker layout: sticky input, Selected section, full list (U-17)
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith([])
     expect(section()).toBeNull()
-    expect(checked()).toEqual([])
+    expect(listNames()).toEqual(['Bug', 'Ops', 'UI'])
   })
 
   it('keeps both containers scrolled when toggling', () => {
-    const onChange = open(['A', 'B'], ['C', 'D', 'E'])
+    open(['A', 'B'], ['C', 'D', 'E'])
     const body = section()!.querySelector<HTMLElement>('.latm-labels-selected-body')!
     list().scrollTop = 40
     body.scrollTop = 12
     clickLabel('D')
-    expect(onChange).toHaveBeenLastCalledWith(['A', 'B', 'D'])
     expect(list().scrollTop).toBe(40)
     expect(body.scrollTop).toBe(12)
     removeBtn('A').click()
@@ -232,59 +233,31 @@ describe('labels picker layout: sticky input, Selected section, full list (U-17)
     expect(body.scrollTop).toBe(12)
   })
 
-  it('latches the Selected section height on a full-list uncheck and releases it on mouseleave', () => {
-    open(['Bug', 'UI'], [])
-    vi.spyOn(section()!, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect)
-    clickLabel('UI')
-    expect(section()!.style.minHeight).toBe('96px')
-    clickLabel('Bug')
-    // Last label removed: the (empty) box keeps its height, without its header.
-    expect(section()!.style.minHeight).toBe('96px')
-    expect(section()!.querySelector<HTMLElement>('.latm-labels-selected-header')!.style.display).toBe(
-      'none'
-    )
-    list().dispatchEvent(new MouseEvent('mouseleave'))
-    expect(section()).toBeNull()
-  })
-
-  it('releases the latch on search input, and does not latch on × removal', () => {
-    open(['Bug', 'UI'], [])
-    vi.spyOn(section()!, 'getBoundingClientRect').mockReturnValue({ height: 96 } as DOMRect)
-    clickLabel('UI')
-    expect(section()!.style.minHeight).toBe('96px')
-    type('b')
-    expect(section()!.style.minHeight).toBe('')
-
-    removeBtn('Bug').click()
-    expect(section()).toBeNull()
-  })
-
-  it('expands one color palette at a time across both sections', () => {
+  it('expands one color palette at a time and closes it when its label moves', () => {
     open(['Bug'], ['UI'], { onLabelColorChange: vi.fn() })
-    const colorBtns = () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>('[data-latm-label-color-btn="Bug"]'))
-    expect(colorBtns()).toHaveLength(2)
-    colorBtns()[1].click() // full list
+    const colorBtn = (label: string) =>
+      document.querySelector<HTMLButtonElement>(`[data-latm-label-color-btn="${label}"]`)!
+    colorBtn('UI').click()
+    expect(list().querySelector('[data-latm-label-color-palette="UI"]')).not.toBeNull()
+    colorBtn('Bug').click()
     expect(document.querySelectorAll('[data-latm-label-color-palette]')).toHaveLength(1)
-    expect(list().querySelector('[data-latm-label-color-palette]')).not.toBeNull()
-    colorBtns()[0].click() // Selected section
-    expect(document.querySelectorAll('[data-latm-label-color-palette]')).toHaveLength(1)
-    expect(section()!.querySelector('[data-latm-label-color-palette]')).not.toBeNull()
+    expect(section()!.querySelector('[data-latm-label-color-palette="Bug"]')).not.toBeNull()
+    removeBtn('Bug').click()
+    expect(document.querySelector('[data-latm-label-color-palette]')).toBeNull()
   })
 
-  it('filters only the full list and creates labels into both sections', () => {
+  it('filters only the unselected list and creates labels into the Selected section', () => {
     const onChange = open(['UI'], ['Bug', 'Ops'])
     type('o')
     expect(listNames()).toEqual(['Ops', 'Create "o"'])
-    expect(selectedNames()).toEqual(['UI'])
+    expect(checked()).toEqual(['UI'])
 
     type('Perf')
-    expect(listNames()).toEqual(['Create "Perf"'])
     document.querySelector<HTMLButtonElement>('[data-latm-label-create="Perf"]')!.click()
     expect(onChange).toHaveBeenLastCalledWith(['UI', 'Perf'])
     expect(input().value).toBe('')
-    expect(selectedNames()).toEqual(['Perf', 'UI'])
     expect(checked()).toEqual(['Perf', 'UI'])
+    expect(listNames()).toEqual(['Bug', 'Ops'])
   })
 
   it('Enter selects an existing label matching the query ignoring case', () => {
@@ -292,8 +265,8 @@ describe('labels picker layout: sticky input, Selected section, full list (U-17)
     type('bug')
     input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     expect(onChange).toHaveBeenLastCalledWith(['Bug'])
-    expect(listNames()).toEqual(['Bug'])
-    expect(selectedNames()).toEqual(['Bug'])
+    expect(checked()).toEqual(['Bug'])
+    expect(listNames()).toEqual([])
   })
 
   it('syncs both sections from the store (undo/redo) without resetting scroll', () => {
@@ -311,8 +284,8 @@ describe('labels picker layout: sticky input, Selected section, full list (U-17)
     list().scrollTop = 25
     labels = ['Bug', 'Ops']
     for (const fn of listeners) fn()
-    expect(selectedNames()).toEqual(['Bug', 'Ops'])
     expect(checked()).toEqual(['Bug', 'Ops'])
+    expect(listNames()).toEqual(['UI'])
     expect(list().scrollTop).toBe(25)
   })
 })

@@ -457,28 +457,28 @@ type LabelColorEditing = { section: 'selected' | 'all'; labelLower: string } | n
 /**
  * Multi-select labels popover (U-17). Every toggle calls `onChange` with the full next list.
  *
+ * Each label is either selected or not, and is listed in exactly one of two sections. Rows of
+ * both sections are the same `createDotPickerItem` row (same font, padding and height), so
+ * selecting or removing a label moves one identical row from one section to the other.
+ *
  * Layout, top to bottom (the popover itself never scrolls):
- * 1. Search/create input (`.latm-popover-search-wrap`): filters the full list; `Enter` selects
- *    the existing label matching the query ignoring case, else creates and selects it.
+ * 1. Search/create input (`.latm-popover-search-wrap`): filters the unselected list; `Enter`
+ *    selects the existing label matching the query ignoring case, else creates and selects it.
  * 2. Selected section (`[data-latm-labels-selected]`, only while labels are selected): a
  *    `Labels · N selected` header with `Clear` (deselects all, one `onChange`), then the selected
  *    labels A–Z, NOT filtered by the search. Each `.latm-labels-selected-row` has the color dot
- *    button (with `onLabelColorChange`), the name, the F1.6 filter/open buttons (`labelActions`)
- *    and a remove `×` (`[data-latm-label-remove]`). Its body caps its height and scrolls.
- * 3. Full list (`.latm-popover-list`): every matching label A–Z; selected labels stay in place,
- *    bold with a check (`.latm-popover-item-selected`), and clicking a row toggles it. F1.6
- *    buttons live in the Selected section only. `Create "<query>"` is the last row.
+ *    button (with `onLabelColorChange`), the label (clicking it removes the label), the F1.6
+ *    filter/open buttons (`labelActions`) and a remove `×` (`[data-latm-label-remove]`). Its body
+ *    caps its height and scrolls.
+ * 3. Unselected list (`.latm-popover-list`): the matching labels that are not selected, A–Z;
+ *    clicking one selects it. `Create "<query>"` is the last row.
  *
- * Anti-jitter: re-renders keep both containers' `scrollTop`; the popover is positioned once,
- * on open; and unchecking a label in the full list latches the Selected section's `min-height`
- * to its height before the removal (kept even when no label is left), so the full list never
- * moves up under the pointer. The latch is released when the pointer leaves the full list, on
- * search input, on any action in the Selected section, and on close.
+ * Re-renders keep both containers' `scrollTop`, and the popover is positioned once, on open.
  *
  * With `live`, the selection follows changes the picker did not make itself, e.g. a Logseq
  * `Cmd+Z` / `Cmd+Shift+Z` while the picker is open (B2.6): label writes are not optimistic,
  * so the picker remembers the lists it committed that the store has not shown yet. A store
- * value matching one of them is its own write landing (later commits stay checked); any other
+ * value matching one of them is its own write landing (later commits stay selected); any other
  * new value is an outside change and replaces the selection. The picker closes once the entity
  * is gone.
  */
@@ -521,7 +521,7 @@ export function openLabelsPicker(
   searchWrap.appendChild(input)
   pop.appendChild(searchWrap)
 
-  // Selected section: attached right above the full list only while it has something to show.
+  // Selected section: attached right above the list only while labels are selected.
   const selectedSection = doc.createElement('div')
   selectedSection.className = 'latm-labels-selected'
   selectedSection.setAttribute('data-latm-labels-selected', '')
@@ -561,39 +561,32 @@ export function openLabelsPicker(
     opts.onChange(next)
   }
 
-  // --- Selected-section height latch (anti-jitter) ---
-  let latched = false
-  /** Holds the Selected section at its current height before a full-list removal shrinks it. */
-  const latchSelectedHeight = () => {
-    if (!selectedSection.isConnected) return
-    const height = selectedSection.getBoundingClientRect().height
-    if (height <= 0) return
-    selectedSection.style.minHeight = `${height}px`
-    latched = true
-  }
-  const releaseLatch = (rerender = true) => {
-    if (!latched) return
-    latched = false
-    selectedSection.style.minHeight = ''
-    if (rerender) renderSelected()
-  }
-
   const isColorEditing = (section: 'selected' | 'all', lower: string) =>
     onLabelColorChange !== undefined &&
     colorEditing?.section === section &&
     colorEditing.labelLower === lower
 
-  const toggleColorEditing = (section: 'selected' | 'all', lower: string) => {
-    colorEditing = isColorEditing(section, lower) ? null : { section, labelLower: lower }
-    render()
-  }
-
-  /** The row's color dot button wrapper (F1.3), plus its palette when expanded. */
-  const withColor = (
+  /**
+   * One label row, identical in both sections: the dot picker item (clicking it toggles the
+   * label), wrapped with its color dot button (F1.3) when colors are editable, plus its inline
+   * palette when expanded.
+   */
+  const labelRow = (
     section: 'selected' | 'all',
-    label: string,
-    item: HTMLElement
+    label: string
   ): { row: HTMLElement; palette: HTMLElement | null } => {
+    const item = createDotPickerItem(doc, {
+      label,
+      selected: false,
+      dotColor: getLabelColor(label, labelColors),
+      dotClass: 'latm-label-dot',
+    })
+    item.title = label
+    item.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      toggle(label)
+    })
     if (!onLabelColorChange) return { row: item, palette: null }
     const lower = label.toLowerCase()
     const expanded = isColorEditing(section, lower)
@@ -602,8 +595,8 @@ export function openLabelsPicker(
       dotSelector: '.latm-label-dot',
       expanded,
       onToggle: () => {
-        if (section === 'selected') releaseLatch(false)
-        toggleColorEditing(section, lower)
+        colorEditing = expanded ? null : { section, labelLower: lower }
+        render()
       },
     })
     const palette = expanded
@@ -622,34 +615,21 @@ export function openLabelsPicker(
 
   const renderSelected = () => {
     const labels = Array.from(selected).sort(compareLabels)
-    if (labels.length === 0 && !latched) {
+    if (labels.length === 0) {
       selectedSection.remove()
       selectedBody.replaceChildren()
-      if (colorEditing?.section === 'selected') colorEditing = null
       return
     }
     if (!selectedSection.isConnected) list.before(selectedSection)
-    selectedHeader.style.display = labels.length > 0 ? '' : 'none'
     selectedCount.textContent = `Labels · ${labels.length} selected`
 
     const scrollTop = selectedBody.scrollTop
     const nodes: HTMLElement[] = []
     for (const label of labels) {
-      const main = doc.createElement('span')
-      main.className = 'latm-labels-selected-main'
-      const dot = doc.createElement('span')
-      dot.className = 'latm-label-dot'
-      dot.style.backgroundColor = getLabelColor(label, labelColors)
-      const name = doc.createElement('span')
-      name.className = 'latm-labels-selected-name'
-      name.textContent = label
-      name.title = label
-      main.append(dot, name)
-
       const row = doc.createElement('div')
       row.className = 'latm-popover-item-row latm-labels-selected-row'
       row.setAttribute('data-latm-labels-selected-row', label)
-      const { row: lead, palette } = withColor('selected', label, main)
+      const { row: lead, palette } = labelRow('selected', label)
       row.appendChild(lead)
       const actions = createPropertyActionButtons(doc, opts.labelActions?.(label), close)
       if (actions) row.appendChild(actions)
@@ -664,10 +644,7 @@ export function openLabelsPicker(
       remove.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        releaseLatch(false)
-        selected.delete(label)
-        commit()
-        render()
+        toggle(label)
       })
       row.appendChild(remove)
 
@@ -678,39 +655,19 @@ export function openLabelsPicker(
     selectedBody.scrollTop = scrollTop
   }
 
-  const toggleFromList = (label: string) => {
-    if (selected.has(label)) {
-      latchSelectedHeight()
-      selected.delete(label)
-    } else {
-      selected.add(label)
-    }
-    commit()
-    render()
-  }
-
   const renderList = () => {
     const scrollTop = list.scrollTop
     const q = input.value.trim()
     const qLower = q.toLowerCase()
 
     const sorted = Array.from(known).sort(compareLabels)
-    const matching = sorted.filter((l) => !qLower || l.toLowerCase().includes(qLower))
+    const matching = sorted.filter(
+      (l) => !selected.has(l) && (!qLower || l.toLowerCase().includes(qLower))
+    )
 
     const nodes: HTMLElement[] = []
     for (const labelName of matching) {
-      const btn = createDotPickerItem(doc, {
-        label: labelName,
-        selected: selected.has(labelName),
-        dotColor: getLabelColor(labelName, labelColors),
-        dotClass: 'latm-label-dot',
-      })
-      btn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        toggleFromList(labelName)
-      })
-      const { row, palette } = withColor('all', labelName, btn)
+      const { row, palette } = labelRow('all', labelName)
       nodes.push(row)
       if (palette) nodes.push(palette)
     }
@@ -743,9 +700,18 @@ export function openLabelsPicker(
     renderList()
   }
 
+  /** Moves `label` to the other section and commits. */
+  const toggle = (label: string) => {
+    if (selected.has(label)) selected.delete(label)
+    else selected.add(label)
+    // A palette never follows its label into the other section.
+    if (colorEditing?.labelLower === label.toLowerCase()) colorEditing = null
+    commit()
+    render()
+  }
+
   /** Selects the known label matching `query` ignoring case, else creates it; clears the input. */
   const addFromQuery = (query: string) => {
-    releaseLatch(false)
     const qLower = query.toLowerCase()
     const label = Array.from(known).find((l) => l.toLowerCase() === qLower) ?? query
     input.value = ''
@@ -760,7 +726,6 @@ export function openLabelsPicker(
   clearBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    releaseLatch(false)
     if (selected.size > 0) {
       selected.clear()
       commit()
@@ -768,12 +733,7 @@ export function openLabelsPicker(
     render()
   })
 
-  list.addEventListener('mouseleave', () => releaseLatch())
-  input.addEventListener('focus', () => releaseLatch())
-  input.addEventListener('input', () => {
-    releaseLatch()
-    renderList()
-  })
+  input.addEventListener('input', renderList)
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       const q = input.value.trim()
@@ -787,7 +747,6 @@ export function openLabelsPicker(
       close()
     }
   })
-  onClose(() => releaseLatch(false))
 
   if (opts.live) {
     const live = opts.live
