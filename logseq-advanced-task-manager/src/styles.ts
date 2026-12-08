@@ -607,10 +607,14 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   outline: none;
 }
 
-.latm-labels-selected-body {
-  /* 4 rows (32.5px) + 3 gaps + bottom padding; openLabelsPicker re-measures with the real row. */
+/* Labels picker list: max-height is set inline (padding included) by openLabelsPicker. */
+.latm-labels-popover .latm-popover-list {
   box-sizing: border-box;
-  max-height: 140px;
+}
+
+.latm-labels-selected-body {
+  /* openLabelsPicker sets max-height to its share of the 8-row budget (padding included). */
+  box-sizing: border-box;
   overflow-y: auto;
   padding: 0 4px 4px;
   display: flex;

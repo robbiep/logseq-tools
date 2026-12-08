@@ -452,8 +452,31 @@ function compareLabels(a: string, b: string): number {
   return a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b)
 }
 
-/** Selected-section rows shown before it scrolls. */
-const SELECTED_VISIBLE_ROWS = 4
+/** Label rows the labels picker shows at most, across both sections, before they scroll. */
+export const LABELS_PICKER_VISIBLE_ROWS = 8
+/** Unselected-list rows kept visible (when it has that many) however many labels are selected. */
+export const LABELS_PICKER_MIN_UNSELECTED_ROWS = 4
+/** Row height used until a real row has laid out (16px picker row in the default theme). */
+const LABELS_PICKER_FALLBACK_ROW_PX = 32.5
+
+/**
+ * Splits the labels picker's `LABELS_PICKER_VISIBLE_ROWS` row budget between its sections, given
+ * how many rows each holds: the unselected list keeps up to `LABELS_PICKER_MIN_UNSELECTED_ROWS`,
+ * the Selected section takes what is left, and the list gets any rows the Selected section does
+ * not fill. A section holding more rows than it is given scrolls.
+ *
+ * E.g. with 9 labels: 4 selected / 5 unselected → 4 + 4 (list scrolls); 5 / 4 → 4 (scrolls) + 4;
+ * 6 / 3 → 5 (scrolls) + 3; 0 / 9 → 0 + 8 (scrolls). With 8 labels, 8 / 0 → 8 + 0.
+ */
+export function allocateLabelsPickerRows(
+  selectedRows: number,
+  unselectedRows: number
+): { selected: number; unselected: number } {
+  const reserved = Math.min(unselectedRows, LABELS_PICKER_MIN_UNSELECTED_ROWS)
+  const selected = Math.min(selectedRows, LABELS_PICKER_VISIBLE_ROWS - reserved)
+  const unselected = Math.min(unselectedRows, LABELS_PICKER_VISIBLE_ROWS - selected)
+  return { selected, unselected }
+}
 
 /** The labels picker row whose inline color palette is open: one row of one section at most. */
 type LabelColorEditing = { section: 'selected' | 'all'; labelLower: string } | null
@@ -470,13 +493,16 @@ type LabelColorEditing = { section: 'selected' | 'all'; labelLower: string } | n
  *    selects the existing label matching the query ignoring case, else creates and selects it.
  * 2. Selected section (`[data-latm-labels-selected]`, only while labels are selected): a
  *    `Labels · N selected` header with `Clear` (deselects all, one `onChange`), then the selected
- *    labels A–Z, NOT filtered by the search, showing `SELECTED_VISIBLE_ROWS` (4) rows before it
- *    scrolls. Each `.latm-labels-selected-row` has the color dot
+ *    labels A–Z, NOT filtered by the search. Each `.latm-labels-selected-row` has the color dot
  *    button (with `onLabelColorChange`), the label (clicking it removes the label), the F1.6
- *    filter/open buttons (`labelActions`) and a remove `×` (`[data-latm-label-remove]`). Its body
- *    caps its height and scrolls.
+ *    filter/open buttons (`labelActions`) and a remove `×` (`[data-latm-label-remove]`).
  * 3. Unselected list (`.latm-popover-list`): the matching labels that are not selected, A–Z;
  *    clicking one selects it. `Create "<query>"` is the last row.
+ *
+ * The two sections share one budget of `LABELS_PICKER_VISIBLE_ROWS` (8) rows, split by
+ * `allocateLabelsPickerRows` on every render (toggles and typing): each section's `max-height`
+ * fits exactly its share of rows (row height measured from a real row, since it follows the host
+ * font) and it scrolls past that.
  *
  * Re-renders keep both containers' `scrollTop`, and the popover is positioned once, on open.
  * Both scroll areas show edge shadows while rows are hidden above / below (`bindScrollShadows`).
@@ -627,26 +653,27 @@ export function openLabelsPicker(
     return { row, palette }
   }
 
-  /**
-   * Caps the Selected body at exactly `SELECTED_VISIBLE_ROWS` rows, measured from a real row
-   * once per popover (row height follows the host font), so it scrolls from the fifth row on.
-   * The CSS `max-height` is the fallback until a row has laid out.
-   */
-  let selectedCapMeasured = false
-  const fitSelectedCap = () => {
-    const row = selectedBody.querySelector<HTMLElement>('.latm-labels-selected-row')
-    const rowHeight = row?.getBoundingClientRect().height ?? 0
-    if (rowHeight <= 0) return
-    const style = (doc.defaultView ?? window).getComputedStyle(selectedBody)
+  /** Row height per section, measured once from a real row (0 until one has laid out). */
+  const rowHeights = { selected: 0, list: 0 }
+  const rowHeight = (section: keyof typeof rowHeights, row: Element | null): number => {
+    if (rowHeights[section] <= 0) rowHeights[section] = row?.getBoundingClientRect().height ?? 0
+    return rowHeights[section] > 0 ? rowHeights[section] : LABELS_PICKER_FALLBACK_ROW_PX
+  }
+  /** Sets `el`'s `max-height` to fit exactly `rows` rows plus its gaps and vertical padding. */
+  const fitRows = (el: HTMLElement, rows: number, height: number) => {
+    const style = (doc.defaultView ?? window).getComputedStyle(el)
     const gap = parseFloat(style.rowGap) || 0
     const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
-    const n = SELECTED_VISIBLE_ROWS
-    selectedBody.style.maxHeight = `${n * rowHeight + (n - 1) * gap + padding}px`
-    selectedCapMeasured = true
+    el.style.maxHeight = `${rows * height + Math.max(rows - 1, 0) * gap + padding}px`
   }
+
+  /** Rows (not palettes) currently rendered in each section. */
+  let selectedRowCount = 0
+  let listRowCount = 0
 
   const renderSelected = () => {
     const labels = Array.from(selected).sort(compareLabels)
+    selectedRowCount = labels.length
     if (labels.length === 0) {
       selectedSection.remove()
       selectedBody.replaceChildren()
@@ -655,7 +682,6 @@ export function openLabelsPicker(
     if (!selectedSection.isConnected) list.before(selectedSection)
     selectedCount.textContent = `Labels · ${labels.length} selected`
 
-    const scrollTop = selectedBody.scrollTop
     const nodes: HTMLElement[] = []
     for (const label of labels) {
       const row = doc.createElement('div')
@@ -684,13 +710,9 @@ export function openLabelsPicker(
       if (palette) nodes.push(palette)
     }
     selectedBody.replaceChildren(...nodes)
-    if (!selectedCapMeasured) fitSelectedCap()
-    selectedBody.scrollTop = scrollTop
-    selectedShadows.update()
   }
 
   const renderList = () => {
-    const scrollTop = list.scrollTop
     const q = input.value.trim()
     const qLower = q.toLowerCase()
 
@@ -707,7 +729,9 @@ export function openLabelsPicker(
     }
 
     const exactExists = sorted.some((l) => l.toLowerCase() === qLower)
-    if (q && !exactExists) {
+    const showCreate = q !== '' && !exactExists
+    listRowCount = matching.length + (showCreate ? 1 : 0)
+    if (showCreate) {
       const createBtn = doc.createElement('button')
       createBtn.type = 'button'
       createBtn.className = 'latm-popover-item forbid-edit'
@@ -724,15 +748,28 @@ export function openLabelsPicker(
       })
       nodes.push(createBtn)
     }
-    // One replace (no `textContent = ''` collapse), then the old scroll offset put back.
     list.replaceChildren(...nodes)
-    list.scrollTop = scrollTop
-    listShadows.update()
   }
 
+  /**
+   * Rebuilds both sections, sizes them to their share of the row budget, then puts back their
+   * scroll offsets (one replace per section, no `textContent = ''` collapse) and edge shadows.
+   */
   const render = () => {
+    const selectedTop = selectedBody.scrollTop
+    const listTop = list.scrollTop
     renderSelected()
     renderList()
+    const rows = allocateLabelsPickerRows(selectedRowCount, listRowCount)
+    if (selectedRowCount > 0) {
+      const row = selectedBody.querySelector('.latm-labels-selected-row')
+      fitRows(selectedBody, rows.selected, rowHeight('selected', row))
+    }
+    fitRows(list, rows.unselected, rowHeight('list', list.firstElementChild))
+    selectedBody.scrollTop = selectedTop
+    list.scrollTop = listTop
+    selectedShadows.update()
+    listShadows.update()
   }
 
   /** Moves `label` to the other section and commits. */
@@ -768,7 +805,8 @@ export function openLabelsPicker(
     render()
   })
 
-  input.addEventListener('input', renderList)
+  // Typing re-splits the row budget too: the list's row count changes.
+  input.addEventListener('input', render)
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       const q = input.value.trim()

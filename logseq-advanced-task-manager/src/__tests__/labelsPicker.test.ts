@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { closeActivePicker, liveEntityLabels, openLabelsPicker } from '../ui/pickers'
+import {
+  allocateLabelsPickerRows,
+  closeActivePicker,
+  liveEntityLabels,
+  openLabelsPicker,
+} from '../ui/pickers'
 import { createMockStore, createTaskRecord } from './helpers/factories'
 
 const ANCHOR = { top: 0, left: 0, bottom: 10, right: 10, width: 10, height: 10 }
@@ -186,15 +191,30 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
     expect(list().hasAttribute('data-latm-scroll-up')).toBe(false)
   })
 
-  it('caps the Selected section at 4 measured rows', () => {
+  it('sizes both sections to their share of the 8-row budget, re-split on toggle and typing', () => {
     // jsdom has no layout (and no picker CSS here, so no gap or padding): fake a 32.5px row.
     const rect = vi
       .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
       .mockReturnValue({ height: 32.5 } as DOMRect)
     try {
-      open(['A', 'B', 'C', 'D', 'E'], [])
-      const body = section()!.querySelector<HTMLElement>('.latm-labels-selected-body')!
-      expect(body.style.maxHeight).toBe('130px')
+      // 9 labels, 5 selected / 4 unselected: 4 rows each.
+      open(['A', 'B', 'C', 'D', 'E'], ['F', 'G', 'H', 'I'])
+      const body = () => section()!.querySelector<HTMLElement>('.latm-labels-selected-body')!
+      expect(body().style.maxHeight).toBe('130px')
+      expect(list().style.maxHeight).toBe('130px')
+
+      // 6 / 3: Selected takes the row the list no longer needs.
+      clickLabel('F')
+      expect(body().style.maxHeight).toBe(`${5 * 32.5}px`)
+      expect(list().style.maxHeight).toBe(`${3 * 32.5}px`)
+
+      // Typing narrows the list to 1 row (`Create` is not offered for an exact match).
+      const input = document.querySelector<HTMLInputElement>('.latm-popover-search')!
+      input.value = 'G'
+      input.dispatchEvent(new Event('input'))
+      expect(listNames()).toEqual(['G'])
+      expect(body().style.maxHeight).toBe(`${6 * 32.5}px`)
+      expect(list().style.maxHeight).toBe('32.5px')
     } finally {
       rect.mockRestore()
     }
@@ -316,5 +336,25 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
     expect(checked()).toEqual(['Bug', 'Ops'])
     expect(listNames()).toEqual(['UI'])
     expect(list().scrollTop).toBe(25)
+  })
+})
+
+describe('allocateLabelsPickerRows (U-17 row budget)', () => {
+  it.each([
+    // [selected, unselected] → [selected rows, unselected rows]
+    [0, 0, 0, 0],
+    [0, 3, 0, 3],
+    [0, 12, 0, 8],
+    [8, 0, 8, 0],
+    [12, 0, 8, 0],
+    [4, 5, 4, 4],
+    [5, 4, 4, 4],
+    [6, 3, 5, 3],
+    [7, 2, 6, 2],
+    [8, 1, 7, 1],
+    [2, 10, 2, 6],
+    [20, 20, 4, 4],
+  ])('%i selected, %i unselected → %i + %i rows', (s, u, expS, expU) => {
+    expect(allocateLabelsPickerRows(s, u)).toEqual({ selected: expS, unselected: expU })
   })
 })
