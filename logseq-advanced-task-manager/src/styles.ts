@@ -1042,6 +1042,10 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   user-select: none;
 }
 
+.latm-project-tasks-toolbar {
+  margin-top: 10px;
+}
+
 .latm-progress-pill {
   display: inline-flex;
   align-items: center;
