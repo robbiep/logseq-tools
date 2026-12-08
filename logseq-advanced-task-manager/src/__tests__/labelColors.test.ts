@@ -94,7 +94,7 @@ describe('labels picker color control (F1.3)', () => {
     expect(document.querySelector('.latm-popover-item .latm-label-dot')).not.toBeNull()
   })
 
-  it('picks a swatch without closing the picker or toggling the label, then resets', () => {
+  it('picks a swatch without closing the picker or toggling the label', () => {
     const onChange = vi.fn()
     const onLabelColorChange = vi.fn()
     openLabelsPicker(document, ANCHOR, {
@@ -108,8 +108,6 @@ describe('labels picker color control (F1.3)', () => {
     expect(palette()).toBeNull()
     colorBtn('Bug').click()
     expect(palette()?.getAttribute('data-latm-label-color-palette')).toBe('Bug')
-    const reset = palette()!.querySelector<HTMLButtonElement>('[data-latm-label-color-reset]')!
-    expect(reset.disabled).toBe(true)
 
     const swatch = STATUS_COLOR_PALETTE[2]
     palette()!.querySelector<HTMLButtonElement>(`[data-swatch-color="${swatch}"]`)!.click()
@@ -126,12 +124,6 @@ describe('labels picker color control (F1.3)', () => {
         'latm-color-swatch-active'
       )
     ).toBe(true)
-
-    palette()!.querySelector<HTMLButtonElement>('[data-latm-label-color-reset]')!.click()
-    expect(onLabelColorChange).toHaveBeenLastCalledWith('Bug', null)
-    expect(colorBtn('Bug').querySelector<HTMLElement>('.latm-label-dot')!.style.backgroundColor).toBe(
-      toCssColor(getDefaultLabelColor('Bug'))
-    )
 
     // The label toggle still works next to the color button.
     document.querySelector<HTMLButtonElement>('.latm-label-picker-row .latm-popover-item')!.click()
@@ -150,15 +142,35 @@ describe('labels picker color control (F1.3)', () => {
     colorBtn('UI').click()
     const custom = palette()!.querySelector<HTMLInputElement>('input[type="color"]')!
     expect(custom.value).toBe('#111111')
-    expect(palette()!.querySelector<HTMLButtonElement>('[data-latm-label-color-reset]')!.disabled).toBe(
-      false
-    )
     custom.value = '#12ab34'
     custom.dispatchEvent(new Event('change'))
     expect(onLabelColorChange).toHaveBeenLastCalledWith('UI', '#12ab34')
 
     colorBtn('UI').click()
     expect(palette()).toBeNull()
+  })
+
+  it('applies a typed hex value on Enter and flags invalid input', () => {
+    const onLabelColorChange = vi.fn()
+    openLabelsPicker(document, ANCHOR, {
+      selectedLabels: [],
+      availableLabels: ['Bug'],
+      labelColors: {},
+      onChange: vi.fn(),
+      onLabelColorChange,
+    })
+    colorBtn('Bug').click()
+    const hex = palette()!.querySelector<HTMLInputElement>('.latm-label-color-hex')!
+    expect(hex.value).toBe(getDefaultLabelColor('Bug').toUpperCase())
+
+    hex.value = 'nope'
+    hex.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    expect(hex.classList.contains('latm-input-error')).toBe(true)
+    expect(onLabelColorChange).not.toHaveBeenCalled()
+
+    hex.value = '#81FDCE'
+    hex.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    expect(onLabelColorChange).toHaveBeenLastCalledWith('Bug', '#81fdce')
   })
 })
 

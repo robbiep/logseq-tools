@@ -1,6 +1,5 @@
 import type { GraphState } from '../model/types'
 import {
-  getDefaultLabelColor,
   getLabelColor,
   hasLabelColorOverride,
   normalizeHexColor,
@@ -15,7 +14,7 @@ export type LabelColorChangeHandler = (label: string, color: string | null) => v
 
 /**
  * Inline color editor for one label (F1.3) in the labels picker: the `STATUS_COLOR_PALETTE`
- * swatches, a native custom-color input, and a Reset button that removes the override (disabled while there is none).
+ * swatches, a native custom-color input, and a hex text field.
  *
  * It is a plain element, not a popover: the labels picker shows it inside its own popover so
  * picking a color never closes the label workflow (a second popover would be an "outside click"
@@ -72,26 +71,38 @@ export function createLabelColorPalette(
     const hex = normalizeHexColor(custom.value)
     if (hex) opts.onChange(label, hex)
   })
-  swatches.appendChild(custom)
 
-  const reset = doc.createElement('button')
-  reset.type = 'button'
-  reset.className = 'latm-label-color-reset forbid-edit'
-  reset.setAttribute('data-latm-label-color-reset', 'true')
-  reset.textContent = 'Reset'
-  reset.title = overridden ? 'Use the default color' : 'Using the default color'
-  reset.disabled = !overridden
-  const defaultDot = doc.createElement('span')
-  defaultDot.className = 'latm-label-dot'
-  defaultDot.style.backgroundColor = getDefaultLabelColor(label)
-  reset.prepend(defaultDot)
-  reset.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (overridden) opts.onChange(label, null)
+  // Hex entry beside the native picker: the native dialog's own mode (HEX/RGB/HSL) can't be set
+  // by a page, so typing a hex value happens here. Applies on Enter or blur; invalid input is
+  // flagged and not saved.
+  const hexInput = doc.createElement('input')
+  hexInput.type = 'text'
+  hexInput.className = 'latm-label-color-hex forbid-edit'
+  hexInput.setAttribute('aria-label', `Hex color for label ${label}`)
+  hexInput.placeholder = '#rrggbb'
+  hexInput.maxLength = 7
+  hexInput.spellcheck = false
+  hexInput.autocomplete = 'off'
+  hexInput.value = custom.value.toUpperCase()
+  stopEvents(hexInput, ['keydown', 'keyup', 'input'])
+  const applyHex = () => {
+    const hex = normalizeHexColor(hexInput.value)
+    hexInput.classList.toggle('latm-input-error', hex === null)
+    if (hex && hex !== current) opts.onChange(label, hex)
+  }
+  hexInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      applyHex()
+    }
   })
+  hexInput.addEventListener('blur', applyHex)
 
-  wrap.append(swatches, reset)
+  const customRow = doc.createElement('div')
+  customRow.className = 'latm-label-color-custom-row'
+  customRow.append(custom, hexInput)
+
+  wrap.append(swatches, customRow)
   return wrap
 }
 

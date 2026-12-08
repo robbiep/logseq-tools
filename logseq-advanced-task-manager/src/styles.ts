@@ -3866,28 +3866,51 @@ body.latm-dragging-active,
 
 .latm-label-color-swatches {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Smaller than the status icon picker's swatches so all 12 fit on one row. */
+.latm-label-color-swatches .latm-color-swatch {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* Native picker and hex field share one left-aligned row of equal height. */
+.latm-label-color-custom-row {
+  display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.latm-label-color-reset {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  padding: 3px 8px;
+.latm-label-color-custom-row .latm-label-color-custom {
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.latm-label-color-hex {
+  box-sizing: border-box;
+  width: 84px;
+  height: 26px;
+  margin: 0;
+  padding: 0 6px;
   border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
   border-radius: 6px;
-  background: transparent;
+  background: var(--ls-primary-background-color, transparent);
   color: var(--ls-primary-text-color, inherit);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 12px;
-  cursor: pointer;
+  line-height: 24px;
+  text-transform: uppercase;
 }
 
-.latm-label-color-reset:disabled {
-  opacity: 0.5;
-  cursor: default;
+.latm-label-color-hex:focus {
+  outline: none;
+  border-color: var(--ls-link-text-color, #3b82f6);
 }
 
 .latm-icon-picker-body {
