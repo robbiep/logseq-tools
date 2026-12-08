@@ -78,10 +78,14 @@ import {
   resolveStatusDefinition,
   SETTINGS_STATUS_GROUP_ORDER,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import {
+  openEntityDateDialog,
+  openEntityLabelsDialog,
+  openEntityPriorityDialog,
+  openEntityStatusDialog,
+} from './entityPropertyDialogs'
 import { asHostElement } from './dom'
 import {
   clearGroupedListResources,
@@ -98,7 +102,6 @@ import {
   type ProjectSelectionController,
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
-import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   type AnchorRect,
@@ -120,7 +123,6 @@ import {
   withCustomPropertySortOptions,
   renderSortOptionsSection,
 } from './sortUi'
-import { openStatusPopover } from './statusPopover'
 
 export interface TasksHubState {
   activePane: HubPane
@@ -302,6 +304,28 @@ export function releaseHubTempViewForPane(state: TasksHubState, pane: 'tasks' | 
   if (temp.pane === pane) return true
   restoreTempPaneFields(state, temp)
   return false
+}
+
+/**
+ * Closes `pane`'s temporary view (like its ×, restoring the pre-temp state) once the user has
+ * removed every filter from it: no field filter (status, group, priority, label, project,
+ * due/target, custom property) and no search text. The sort chip is not a filter. Called after
+ * a filter chip's ×, the chip row's **Clear**, and every Filter popover change (unchecking an
+ * option, **Clear all**); while another filter remains, the temp view stays. Returns whether it was dismissed. Does not render.
+ */
+export function dismissHubTempViewIfUnfiltered(
+  state: TasksHubState,
+  pane: 'tasks' | 'projects',
+  defs: readonly CustomPropertyDef[]
+): boolean {
+  if (state.tempView?.pane !== pane) return false
+  const remaining =
+    pane === 'tasks'
+      ? countActiveFilters(state.filter, defs) + (state.filter.search.trim() ? 1 : 0)
+      : countActiveProjectFilters(state.projectFilter, defs) +
+        (state.projectFilter.search.trim() ? 1 : 0)
+  if (remaining > 0) return false
+  return dismissHubTempView(state)
 }
 
 /** The closable, never-persisted tab of an open temporary view. */
@@ -1671,6 +1695,14 @@ function renderTasksPane(
     }
   }
 
+  /** Removing the temp view's last filter closes it like its × (re-renders the Hub). */
+  const dismissTasksTempViewIfUnfiltered = (): boolean => {
+    if (!dismissHubTempViewIfUnfiltered(state, 'tasks', store.settings.customProperties)) return false
+    closeActiveHubPopover()
+    renderTasksHub(hubContainer, ctx, state, opts)
+    return true
+  }
+
   const renderTaskListBody = () => {
     const activeTaskViewMode = normalizeTaskViewMode(state.taskViewMode)
     state.taskViewMode = activeTaskViewMode
@@ -1699,6 +1731,7 @@ function renderTasksPane(
         e.preventDefault()
         e.stopPropagation()
         onRemove()
+        if (dismissTasksTempViewIfUnfiltered()) return
         persistHubViewState(ctx, state)
         if (listBody.isConnected) renderTaskListBody()
       })
@@ -1783,6 +1816,7 @@ function renderTasksPane(
             })
           }
         }
+        if (dismissTasksTempViewIfUnfiltered()) return
         persistHubViewState(ctx, state)
         if (listBody.isConnected) renderTaskListBody()
       })
@@ -1929,6 +1963,8 @@ function renderTasksPane(
     e.preventDefault()
     e.stopPropagation()
     openTasksFilterPopover(doc, filterBtn, ctx, state, () => {
+      // Unchecking the temp view's last filter (or Clear all) closes it and this popover.
+      if (dismissTasksTempViewIfUnfiltered()) return
       persistHubViewState(ctx, state)
       if (listBody.isConnected) renderTaskListBody()
     })
@@ -2714,6 +2750,17 @@ function renderProjectsPane(
     displayBtn.setAttribute('aria-label', label)
   }
 
+  /** Removing the temp view's last filter closes it like its × (re-renders the Hub). */
+  const dismissProjectsTempViewIfUnfiltered = (): boolean => {
+    if (!dismissHubTempViewIfUnfiltered(state, 'projects', store.settings.customProperties)) {
+      return false
+    }
+    clearProjectSelectionState()
+    closeActiveHubPopover()
+    renderTasksHub(hubContainer, ctx, state, opts)
+    return true
+  }
+
   const renderProjectsBody = () => {
     updateProjectFilterButtonLabel()
     updateProjectDisplayButtonLabel()
@@ -2737,6 +2784,7 @@ function renderProjectsPane(
         e.preventDefault()
         e.stopPropagation()
         onRemove()
+        if (dismissProjectsTempViewIfUnfiltered()) return
         persistHubViewState(ctx, state)
         if (body.isConnected) renderProjectsBody()
       })
@@ -2793,6 +2841,7 @@ function renderProjectsPane(
         clearProjectFieldFilters(projectFilter)
         projectFilter.sortBy = 'default'
         projectFilter.sortDir = 'asc'
+        if (dismissProjectsTempViewIfUnfiltered()) return
         persistHubViewState(ctx, state)
         if (body.isConnected) renderProjectsBody()
       })
@@ -3073,6 +3122,8 @@ function renderProjectsPane(
     e.preventDefault()
     e.stopPropagation()
     openProjectsFilterPopover(doc, filterBtn, ctx, projectFilter, () => {
+      // Unchecking the temp view's last filter (or Clear all) closes it and this popover.
+      if (dismissProjectsTempViewIfUnfiltered()) return
       persistHubViewState(ctx, state)
       if (body.isConnected) renderProjectsBody()
     })
@@ -3427,7 +3478,7 @@ function renderProjectsTable(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
   const prevCleanups = projectTableCleanups.get(container)
   if (prevCleanups) {
@@ -3490,14 +3541,7 @@ function renderProjectsTable(
     statusIconBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusIconBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusIconBtn)
     })
 
     const ticket = createTicketColumn(doc, proj.ticketId)
@@ -3538,14 +3582,7 @@ function renderProjectsTable(
     statusPill.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusPill), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusPill)
     })
     statusCol.appendChild(statusPill)
 
@@ -3567,9 +3604,7 @@ function renderProjectsTable(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
     prioCol.appendChild(prioBtn)
 
@@ -3601,20 +3636,7 @@ function renderProjectsTable(
     targetBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openDatePicker(doc, toAnchorRect(targetBtn), {
-        currentRaw: proj.targetDate,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(
-            ctx,
-            mutations.updateProjectFields(proj.originalName, { targetDate: formatted })
-          )
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { targetDate: null }))
-        },
-      })
+      openEntityDateDialog(ctx, proj, 'targetDate', targetBtn)
     })
     targetCol.appendChild(targetBtn)
 
@@ -3652,14 +3674,7 @@ function renderProjectsTable(
     lblTrigger.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openLabelsPicker(doc, toAnchorRect(lblTrigger), {
-        selectedLabels: proj.labels,
-        live: liveEntityLabels(store, 'project', proj.originalName),
-        availableLabels: Array.from(store.allLabels),
-        labelColors: settings.labelColors,
-        onChange: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { labels: next })),
-      })
+      openEntityLabelsDialog(ctx, proj, lblTrigger)
     })
     labelsCol.appendChild(lblTrigger)
 
@@ -3678,7 +3693,7 @@ function renderProjectsList(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
   const prevCleanups = projectTableCleanups.get(container)
   if (prevCleanups) {
@@ -3723,9 +3738,7 @@ function renderProjectsList(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
 
     const statusBtn = doc.createElement('button')
@@ -3740,14 +3753,7 @@ function renderProjectsList(
     statusBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(statusBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, statusBtn)
     })
 
     const ticket = createTicketColumn(doc, proj.ticketId)
@@ -3793,17 +3799,7 @@ function renderProjectsList(
         chip.addEventListener('click', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          openLabelsPicker(doc, toAnchorRect(chip), {
-            selectedLabels: proj.labels,
-            live: liveEntityLabels(store, 'project', proj.originalName),
-            availableLabels: Array.from(store.allLabels),
-            labelColors: settings.labelColors,
-            onChange: (next) =>
-              reportFailure(
-                ctx,
-                mutations.updateProjectFields(proj.originalName, { labels: next })
-              ),
-          })
+          openEntityLabelsDialog(ctx, proj, chip)
         })
         right.appendChild(chip)
       }
@@ -3836,20 +3832,7 @@ function renderProjectsList(
     targetBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openDatePicker(doc, toAnchorRect(targetBtn), {
-        currentRaw: proj.targetDate,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(
-            ctx,
-            mutations.updateProjectFields(proj.originalName, { targetDate: formatted })
-          )
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { targetDate: null }))
-        },
-      })
+      openEntityDateDialog(ctx, proj, 'targetDate', targetBtn)
     })
     right.appendChild(targetBtn)
 
@@ -3885,7 +3868,7 @@ function renderProjectsGrid(
   ctx: UiContext,
   selection?: ProjectSelectionController
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
 
   const grid = doc.createElement('div')
@@ -3925,14 +3908,7 @@ function renderProjectsGrid(
     stBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openStatusPopover(doc, toAnchorRect(stBtn), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: proj.status,
-        onSelect: (next) =>
-          reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { status: next })),
-      })
+      openEntityStatusDialog(ctx, proj, stBtn)
     })
 
     const ticket = doc.createElement('span')
@@ -3957,9 +3933,7 @@ function renderProjectsGrid(
     prioBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openPriorityPicker(doc, toAnchorRect(prioBtn), proj.priority, (prio) => {
-        reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { priority: prio }))
-      })
+      openEntityPriorityDialog(ctx, proj, prioBtn)
     })
 
     const stBadge = doc.createElement('span')
@@ -4002,14 +3976,7 @@ function renderProjectsGrid(
       chip.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        openLabelsPicker(doc, toAnchorRect(chip), {
-          selectedLabels: proj.labels,
-          live: liveEntityLabels(store, 'project', proj.originalName),
-          availableLabels: Array.from(store.allLabels),
-          labelColors: settings.labelColors,
-          onChange: (next) =>
-            reportFailure(ctx, mutations.updateProjectFields(proj.originalName, { labels: next })),
-        })
+        openEntityLabelsDialog(ctx, proj, chip)
       })
       labelsRow.appendChild(chip)
     }

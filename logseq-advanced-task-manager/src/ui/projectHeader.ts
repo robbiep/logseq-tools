@@ -21,9 +21,13 @@ import {
   PRIORITY_COLORS,
   resolveStatusDefinition,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import {
+  openEntityDateDialog,
+  openEntityLabelsDialog,
+  openEntityPriorityDialog,
+  openEntityStatusDialog,
+} from './entityPropertyDialogs'
 import { asHostElement } from './dom'
 import {
   clearGroupedListResources,
@@ -33,9 +37,7 @@ import {
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createMetaPill } from './metaPill'
-import { createHeaderPropertyActions } from './propertyActions'
 import { PageAutocompleteController } from './pageAutocomplete'
-import { openLabelsPicker, openPriorityPicker, liveEntityLabels } from './pickers'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   keepPopoverScroll,
@@ -52,7 +54,6 @@ import {
   TASK_SORT_OPTIONS,
   withCustomPropertySortOptions,
 } from './sortUi'
-import { openStatusPopover } from './statusPopover'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 
 const projectHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
@@ -284,24 +285,12 @@ export function renderProjectHeader(
   const metaBar = doc.createElement('div')
   metaBar.className = 'latm-meta-bar'
 
-  const propActions = createHeaderPropertyActions(ctx, 'projects')
-
+  // Property dialogs are shared with the Tasks Hub rows (`entityPropertyDialogs.ts`).
   const stLbl = doc.createElement('span')
   stLbl.textContent = statusDef.name
   const statusPill = createMetaPill(doc, {
     content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
-    onEdit: (anchor) => {
-      openStatusPopover(doc, toAnchorRect(anchor), {
-        entityType: 'project',
-        statuses: settings.projectStatuses,
-        statusGroups: settings.projectStatusGroups,
-        currentStatus: project.status,
-        actions: propActions.status(statusDef.name),
-        onSelect: (next) => {
-          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { status: next }))
-        },
-      })
-    },
+    onEdit: (anchor) => openEntityStatusDialog(ctx, project, anchor),
   })
   metaBar.appendChild(statusPill)
 
@@ -311,17 +300,7 @@ export function renderProjectHeader(
   const prioPill = createMetaPill(doc, {
     modifierClass: project.priority ? '' : 'latm-meta-pill-muted',
     content: [createPriorityIcon(doc, project.priority, 13), prioLbl],
-    onEdit: (anchor) => {
-      openPriorityPicker(
-        doc,
-        toAnchorRect(anchor),
-        project.priority,
-        (prio) => {
-          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { priority: prio }))
-        },
-        propActions.priority(project.priority)
-      )
-    },
+    onEdit: (anchor) => openEntityPriorityDialog(ctx, project, anchor),
   })
   metaBar.appendChild(prioPill)
 
@@ -332,23 +311,7 @@ export function renderProjectHeader(
   const startPill = createMetaPill(doc, {
     modifierClass: project.startDate ? '' : 'latm-meta-pill-muted',
     content: [createUiIcon(doc, 'calendar', 13), startLbl],
-    onEdit: (anchor) => {
-      openDatePicker(doc, toAnchorRect(anchor), {
-        currentRaw: project.startDate,
-        onOpenDatePage: ctx.openPage,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(
-            ctx,
-            mutations.updateProjectFields(project.originalName, { startDate: formatted })
-          )
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { startDate: null }))
-        },
-      })
-    },
+    onEdit: (anchor) => openEntityDateDialog(ctx, project, 'startDate', anchor),
   })
   metaBar.appendChild(startPill)
 
@@ -365,38 +328,12 @@ export function renderProjectHeader(
   const targetPill = createMetaPill(doc, {
     modifierClass: targetOverdue ? 'latm-meta-pill-overdue' : project.targetDate ? '' : 'latm-meta-pill-muted',
     content: [createUiIcon(doc, 'calendar', 13), targetLbl],
-    onEdit: (anchor) => {
-      openDatePicker(doc, toAnchorRect(anchor), {
-        currentRaw: project.targetDate,
-        onOpenDatePage: ctx.openPage,
-        dateFormat: store.dateFormat,
-        startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          reportFailure(
-            ctx,
-            mutations.updateProjectFields(project.originalName, { targetDate: formatted })
-          )
-        },
-        onClear: () => {
-          reportFailure(ctx, mutations.updateProjectFields(project.originalName, { targetDate: null }))
-        },
-      })
-    },
+    onEdit: (anchor) => openEntityDateDialog(ctx, project, 'targetDate', anchor),
   })
   metaBar.appendChild(targetPill)
 
   /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
-  const openEntityLabelsPicker = (anchor: HTMLElement) => {
-    openLabelsPicker(doc, toAnchorRect(anchor), {
-      selectedLabels: project.labels,
-      live: liveEntityLabels(store, 'project', project.originalName),
-      availableLabels: Array.from(store.allLabels),
-      labelColors: settings.labelColors,
-      labelActions: propActions.label,
-      onChange: (next) =>
-        reportFailure(ctx, mutations.updateProjectFields(project.originalName, { labels: next })),
-    })
-  }
+  const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, project, anchor)
 
   // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
   const labelChips: Node[] = project.labels.map((label) => {

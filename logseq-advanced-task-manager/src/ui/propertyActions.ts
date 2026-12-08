@@ -4,9 +4,11 @@ import type { CustomPropertyDef } from '../model/types'
 import type { HubTempViewRequest } from './tasksHub'
 
 /**
- * Optional navigation actions of a property dialog (F1.6), passed by the Task/Project page
- * headers to the shared pickers (status, priority, project, date, labels). Pickers opened
- * elsewhere (Hub rows, bulk bars) pass none and render exactly as before.
+ * Optional navigation actions of a property dialog (F1.6), passed to the shared pickers
+ * (status, priority, project, date, labels) by `entityPropertyDialogs.ts` (the single-entity
+ * dialogs used by the Task/Project page headers and the Tasks Hub rows, F1.6.1) and by the
+ * custom property editors. Pickers opened for several or not-yet-created entities (bulk
+ * bars, create modals) pass none and render without buttons.
  *
  * - `onFilter` (filter icon): opens the Tasks/Projects Hub on a temporary view filtered to the value.
  * - `onOpen` (right arrow): opens the value's page (`shiftKey` → Right Sidebar).
@@ -112,7 +114,8 @@ export function createPropertyActionBar(
 }
 
 /**
- * Builds the dialog actions of a Task/Project page header's properties (F1.6). `pane` is the
+ * Builds the dialog actions of one Task's/Project's properties (F1.6; page headers and, via
+ * `entityPropertyDialogs.ts`, Tasks Hub rows). `pane` is the
  * Hub pane the filter button opens (`tasks` for a Task page, `projects` for a Project page).
  * Each builder returns null when the property has no value to filter on or open.
  */
