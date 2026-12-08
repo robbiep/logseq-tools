@@ -562,6 +562,92 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
   flex-shrink: 0;
 }
 
+/* ---------- Labels picker Selected section (U-17) ---------- */
+.latm-labels-selected {
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-labels-selected-header {
+  gap: 8px;
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.latm-labels-selected-count {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-labels-clear-btn {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  margin: -2px -4px -2px 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: normal;
+  cursor: pointer;
+}
+
+.latm-labels-clear-btn:hover,
+.latm-labels-clear-btn:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-link-text-color, #3b82f6);
+  outline: none;
+}
+
+/* openLabelsPicker sets both scroll areas' max-height inline, padding included. */
+.latm-labels-selected-body,
+.latm-labels-popover .latm-popover-list {
+  box-sizing: border-box;
+}
+
+.latm-labels-selected-body {
+  overflow-y: auto;
+  padding: 0 4px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* A .latm-prop-action-btn that stays neutral on hover. */
+.latm-labels-remove-btn {
+  flex-shrink: 0;
+}
+
+.latm-labels-remove-btn:hover,
+.latm-labels-remove-btn:focus-visible {
+  color: var(--ls-primary-text-color, #1e293b);
+}
+
+/*
+ * Scroll shadows (ui/scrollShadows.ts): inset shadows on the container itself, so rows never shift.
+ * Both are always declared and only their colors change: transitions pair shadow-list entries by
+ * position, so a list growing from one entry to two would animate the bottom shadow upward.
+ */
+.latm-scroll-shadows {
+  --latm-scroll-shadow-up: rgba(0, 0, 0, 0);
+  --latm-scroll-shadow-down: rgba(0, 0, 0, 0);
+  box-shadow:
+    inset 0 10px 8px -8px var(--latm-scroll-shadow-up),
+    inset 0 -10px 8px -8px var(--latm-scroll-shadow-down);
+  transition: box-shadow 120ms ease;
+}
+
+.latm-scroll-shadows[data-latm-scroll-up] {
+  --latm-scroll-shadow-up: rgba(0, 0, 0, 0.18);
+}
+
+.latm-scroll-shadows[data-latm-scroll-down] {
+  --latm-scroll-shadow-down: rgba(0, 0, 0, 0.18);
+}
+
 /* ---------- Date Picker Popover ---------- */
 .latm-date-popover {
   width: 264px;
