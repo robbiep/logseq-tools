@@ -643,23 +643,26 @@ html.latm-tasks-hub-route #main-content-container :is(.ls-page-title, .page-titl
  * Scroll shadows (U-17, ui/scrollShadows.ts): inset edge shadows on the scroll container itself
  * while content is hidden above / below. Nothing is added to the container's flow, so rows never
  * shift and the shadow stays on the container's edges whatever its content or host styles.
+ *
+ * Both shadows are always declared, top then bottom, and only their colors change: the
+ * transition interpolates shadow lists position by position, so a list that grew from one
+ * (bottom) to two (top, bottom) entries would animate the bottom shadow toward the top.
  */
 .latm-scroll-shadows {
+  --latm-scroll-shadow-up: rgba(0, 0, 0, 0);
+  --latm-scroll-shadow-down: rgba(0, 0, 0, 0);
+  box-shadow:
+    inset 0 10px 8px -8px var(--latm-scroll-shadow-up),
+    inset 0 -10px 8px -8px var(--latm-scroll-shadow-down);
   transition: box-shadow 120ms ease;
 }
 
 .latm-scroll-shadows[data-latm-scroll-up] {
-  box-shadow: inset 0 10px 8px -8px rgba(0, 0, 0, 0.18);
+  --latm-scroll-shadow-up: rgba(0, 0, 0, 0.18);
 }
 
 .latm-scroll-shadows[data-latm-scroll-down] {
-  box-shadow: inset 0 -10px 8px -8px rgba(0, 0, 0, 0.18);
-}
-
-.latm-scroll-shadows[data-latm-scroll-up][data-latm-scroll-down] {
-  box-shadow:
-    inset 0 10px 8px -8px rgba(0, 0, 0, 0.18),
-    inset 0 -10px 8px -8px rgba(0, 0, 0, 0.18);
+  --latm-scroll-shadow-down: rgba(0, 0, 0, 0.18);
 }
 
 /* ---------- Date Picker Popover ---------- */
