@@ -1,3 +1,4 @@
+import type { BlockEntity, IBatchBlock } from '@logseq/libs/dist/LSPlugin'
 import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
 import {
   customPropertyKeyRenameMaps,
@@ -5,6 +6,7 @@ import {
   findCustomPropertyDef,
   matchesNodeFilter,
   nodeFilterPagePropertyLine,
+  BUILT_IN_ENTITY_PROPERTY_KEYS,
   serializeCustomPropertyValue,
   type CustomPropertyKeyRename,
 } from '../model/customProperties'
@@ -22,6 +24,7 @@ import {
 import {
   block1RecordFields,
   isPropertiesBlock,
+  parseRawProperties,
   normalizePropertyObject,
   patchPropertiesContent,
   replacePropertyLinkTarget,
@@ -80,6 +83,14 @@ export interface CreateTaskInput {
   due?: string | null
   parentTask?: string | null
   labels?: string[]
+  /**
+   * Extra Block 1 property lines written as-is (raw values, keyed as read from Markdown), e.g.
+   * every other property of the page being duplicated (F1.8). The plugin's own keys and
+   * `id`/`alias`/identity keys are dropped (`pickDuplicableProperties`).
+   */
+  extraProperties?: Record<string, string>
+  /** Note blocks (with children) inserted below Block 1 instead of the blank note block (F1.8). */
+  bodyBlocks?: IBatchBlock[]
   bodyLines?: string[]
   /**
    * Internal (promotion with children to move): skip the blank editable note block that a
@@ -95,6 +106,10 @@ export interface CreateProjectInput {
   startDate?: string | null
   targetDate?: string | null
   labels?: string[]
+  /** As in `CreateTaskInput.extraProperties`. */
+  extraProperties?: Record<string, string>
+  /** As in `CreateTaskInput.bodyBlocks`. */
+  bodyBlocks?: IBatchBlock[]
 }
 
 /** Progress of one bulk operation, emitted on start, after each item, and once when done. */
@@ -602,6 +617,7 @@ export class EntityMutations {
     const nowTs = this.formatNowTimestamp()
 
     const propsMap: Record<string, string | null> = {
+      ...pickDuplicableProperties(input.extraProperties ?? {}),
       status,
       project,
       priority: input.priority ?? null,
@@ -634,7 +650,9 @@ export class EntityMutations {
     await this.writeInitialBlock1(page.uuid, block1Content, epoch)
 
     const bodyText = (input.bodyLines ?? []).join('\n').trim()
-    if (bodyText) {
+    if (input.bodyBlocks && input.bodyBlocks.length > 0) {
+      await this.insertBodyBlocks(page.uuid, input.bodyBlocks, epoch)
+    } else if (bodyText) {
       this.assertGraph(epoch)
       await logseq.Editor.appendBlockInPage(page.uuid, bodyText)
     } else if (!input.skipInitialBlankBlock) {
@@ -692,6 +710,7 @@ export class EntityMutations {
     const nowTs = this.formatNowTimestamp()
 
     const propsMap: Record<string, string | null> = {
+      ...pickDuplicableProperties(input.extraProperties ?? {}),
       status,
       priority: input.priority ?? null,
       'start-date': startDate,
@@ -718,7 +737,11 @@ export class EntityMutations {
     }
 
     await this.writeInitialBlock1(page.uuid, block1Content, epoch)
-    await this.appendInitialBlankNoteBlock(page.uuid, epoch)
+    if (input.bodyBlocks && input.bodyBlocks.length > 0) {
+      await this.insertBodyBlocks(page.uuid, input.bodyBlocks, epoch)
+    } else {
+      await this.appendInitialBlankNoteBlock(page.uuid, epoch)
+    }
     this.assertGraph(epoch)
 
     const record: ProjectRecord = {
@@ -1511,6 +1534,36 @@ export class EntityMutations {
     )
   }
 
+  /**
+   * Duplicate (F1.8): creates one new task per selected task via `createTask` with the same
+   * title, every Block 1 property (plugin fields and any other user property, except `id`
+   * and `alias`) and a copy of all note blocks. The copy gets a new ticket ID, fresh
+   * `created`/`edited`/`status-changed` stamps and history, and no manual rank (sorts after
+   * ranked tasks). Resolves the new records in selection order.
+   */
+  public async bulkDuplicateTasks(taskPageNames: string[]): Promise<TaskRecord[]> {
+    const created: TaskRecord[] = []
+    await this.runBulk(taskPageNames, TASKS_DUPLICATED, async (pageName, epoch) => {
+      const task = this.store.getTask(pageName)
+      if (!task) return
+      const { properties, bodyBlocks } = await this.readPageForCopy(task, epoch)
+      const { task: copy } = await this.createTask({
+        title: task.title,
+        status: task.status,
+        project: task.project,
+        priority: task.priority,
+        scheduled: task.scheduled,
+        due: task.due,
+        parentTask: task.parentTask,
+        labels: task.labels,
+        extraProperties: properties,
+        bodyBlocks,
+      })
+      created.push(copy)
+    })
+    return created
+  }
+
   public async bulkUpdateProjectFields(
     projectPageNames: string[],
     patch: ProjectFieldsPatch
@@ -1534,6 +1587,28 @@ export class EntityMutations {
         await this.applyProjectFields(pageName, { labels: nextLabels }, {}, epoch)
       }
     })
+  }
+
+  /** Duplicate (F1.8): like `bulkDuplicateTasks`, via `createProject`; linked tasks are not copied. */
+  public async bulkDuplicateProjects(projectPageNames: string[]): Promise<ProjectRecord[]> {
+    const created: ProjectRecord[] = []
+    await this.runBulk(projectPageNames, PROJECTS_DUPLICATED, async (pageName, epoch) => {
+      const project = this.store.getProject(pageName)
+      if (!project) return
+      const { properties, bodyBlocks } = await this.readPageForCopy(project, epoch)
+      const { project: copy } = await this.createProject({
+        title: project.title,
+        status: project.status,
+        priority: project.priority,
+        startDate: project.startDate,
+        targetDate: project.targetDate,
+        labels: project.labels,
+        extraProperties: properties,
+        bodyBlocks,
+      })
+      created.push(copy)
+    })
+    return created
   }
 
   public async bulkDeleteProjects(projectPageNames: string[]): Promise<void> {
@@ -1742,6 +1817,51 @@ export class EntityMutations {
   private async appendInitialBlankNoteBlock(pageUuid: string, epoch: number): Promise<void> {
     this.assertGraph(epoch)
     await logseq.Editor.appendBlockInPage(pageUuid, '')
+  }
+
+  /** Inserts `blocks` (with children) as top-level notes right after a new page's Block 1. */
+  private async insertBodyBlocks(pageUuid: string, blocks: IBatchBlock[], epoch: number): Promise<void> {
+    this.assertGraph(epoch)
+    const tree = await logseq.Editor.getPageBlocksTree(pageUuid)
+    this.assertGraph(epoch)
+    const block1 = tree?.[0]
+    if (!block1?.uuid) throw new Error('New page has no Block 1 to insert notes after.')
+    await logseq.Editor.insertBatchBlock(block1.uuid, blocks, { sibling: true })
+  }
+
+  /**
+   * Reads an entity page for Duplicate (F1.8): Block 1's raw properties, and its note blocks
+   * (everything below Block 1) as an `insertBatchBlock` batch. `id::` lines are dropped so the copies get fresh UUIDs (two
+   * blocks with one UUID corrupt the graph); `((refs))` keep pointing at the original blocks.
+   */
+  private async readPageForCopy(
+    entity: EntityRecord,
+    epoch: number
+  ): Promise<{ properties: Record<string, string>; bodyBlocks: IBatchBlock[] }> {
+    const pageUuid = await this.resolveEntityPageUuid(entity, epoch)
+    const tree = await logseq.Editor.getPageBlocksTree(pageUuid)
+    this.assertGraph(epoch)
+    const blocks = Array.isArray(tree) ? [...tree] : []
+    // Block 1 as read now (the cached copy may predate a hand edit); its `latm` comment is
+    // not a property line, so order and history are never copied.
+    let block1Content = entity.rawBlock1Content ?? ''
+    if (blocks.length > 0 && isPropertiesBlock(blocks[0].content ?? '')) {
+      block1Content = blocks.shift()?.content ?? ''
+    }
+    const properties = parseRawProperties(block1Content)
+    const toBatch = (b: BlockEntity): IBatchBlock => {
+      const children = (b.children ?? []).filter(
+        (c): c is BlockEntity => typeof c === 'object' && c !== null && 'content' in c
+      )
+      return {
+        content: stripBlockIdLines(b.content ?? ''),
+        ...(children.length > 0 ? { children: children.map(toBatch) } : {}),
+      }
+    }
+    const batch = blocks.map(toBatch)
+    // A page holding only the blank starter note copies as a fresh blank note.
+    const blankOnly = batch.length === 1 && !batch[0].content.trim() && !batch[0].children
+    return { properties, bodyBlocks: blankOnly ? [] : batch }
   }
 
   /**
@@ -1964,6 +2084,34 @@ const TASKS_UPDATED = { one: 'task', many: 'tasks', verb: 'updated' }
 const TASKS_DELETED = { one: 'task', many: 'tasks', verb: 'deleted' }
 const PROJECTS_UPDATED = { one: 'project', many: 'projects', verb: 'updated' }
 const PROJECTS_DELETED = { one: 'project', many: 'projects', verb: 'deleted' }
+/** Keys never copied from `extraProperties`: plugin-managed fields, identity and per-page keys. */
+const NON_DUPLICABLE_PROPERTY_KEYS: ReadonlySet<string> = new Set([
+  ...BUILT_IN_ENTITY_PROPERTY_KEYS,
+  'task-type',
+  'task-id',
+  'title',
+  'id',
+  // An alias names exactly one page; a second page with it would steal or break its links.
+  'alias',
+])
+
+function pickDuplicableProperties(props: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const [key, value] of Object.entries(props)) {
+    if (!NON_DUPLICABLE_PROPERTY_KEYS.has(key.trim().toLowerCase()) && value.trim()) out[key] = value
+  }
+  return out
+}
+
+function stripBlockIdLines(content: string): string {
+  return content
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*id::/i.test(line))
+    .join('\n')
+}
+
+const TASKS_DUPLICATED = { one: 'task', many: 'tasks', verb: 'duplicated' }
+const PROJECTS_DUPLICATED = { one: 'project', many: 'projects', verb: 'duplicated' }
 
 /** Adds `add` (case-insensitively unique) and removes `removeLower` from a label list. */
 function modifyLabels(labels: string[], add?: string, removeLower?: string): string[] {

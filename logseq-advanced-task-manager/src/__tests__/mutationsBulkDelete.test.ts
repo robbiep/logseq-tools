@@ -427,4 +427,49 @@ describe('EntityMutations bulk / delete / cascade', () => {
       expect(await currentPageName(fake)).toBe('Tasks')
     })
   })
+
+  describe('bulk duplicate (F1.8)', () => {
+    it('copies every property and the whole note tree into new tasks with new IDs', async () => {
+      const t1 = taskPage(1, { project: P1, labels: 'red, blue' })
+      t1.blocks = [
+        `${t1.blocks![0] as string}\npriority:: High\nestimate:: 3\nicon:: 🚀\nalias:: Rocket\nid:: 6500a1b2-0000-4000-8000-000000000001`,
+        { content: 'First note\nid:: 6500a1b2-0000-4000-8000-000000000002', children: ['Nested child'] },
+        'Second note',
+      ]
+      const { fake, store, mutations, progress } = await setup([projectPage(P1, 1), t1, taskPage(2)])
+
+      const copies = await mutations.bulkDuplicateTasks([taskName(1), taskName(2)])
+
+      expect(copies.map((c) => c.originalName)).toEqual(['Tasks/(T-3) Task 1', 'Tasks/(T-4) Task 2'])
+      const copy = store.getTask('Tasks/(T-3) Task 1')!
+      expect(copy).toMatchObject({ status: 'Todo', project: P1, priority: 'High', labels: ['red', 'blue'], order: null })
+      const b1 = block1(fake, 'Tasks/(T-3) Task 1')
+      expect(b1).toContain('estimate:: 3')
+      expect(b1).toContain('icon:: 🚀')
+      expect(b1).not.toContain('alias::')
+      expect(b1).not.toContain('id::')
+
+      const [, first, second] = fake.inspect.blocks('Tasks/(T-3) Task 1')
+      expect(first.content).toBe('First note')
+      expect((first.children as { content: string }[]).map((c) => c.content)).toEqual(['Nested child'])
+      expect(second.content).toBe('Second note')
+      // A body-less source gets one blank note, like a new task.
+      expect(fake.inspect.contents('Tasks/(T-4) Task 2').slice(1)).toEqual([''])
+      // Originals are untouched.
+      expect(fake.inspect.contents(taskName(1))[1]).toContain('First note')
+      expect(progress.at(-1)).toMatchObject({ total: 2, completed: 2, done: true })
+    })
+
+    it('duplicates projects with their notes', async () => {
+      const p2 = projectPage(P2, 2)
+      p2.blocks = ['status:: Backlog\nowner:: Ada', 'Plan']
+      const { fake, store, mutations } = await setup([projectPage(P1, 1), p2])
+      const copies = await mutations.bulkDuplicateProjects([P2])
+      expect(copies.map((c) => c.originalName)).toEqual(['Projects/(P-3) Growth'])
+      expect(store.getProject('Projects/(P-3) Growth')?.status).toBe('Backlog')
+      const contents = fake.inspect.contents('Projects/(P-3) Growth')
+      expect(contents[0]).toContain('owner:: Ada')
+      expect(contents.slice(1)).toEqual(['Plan'])
+    })
+  })
 })
