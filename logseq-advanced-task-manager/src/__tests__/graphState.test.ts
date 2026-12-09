@@ -792,6 +792,25 @@ describe('[[Tasks]] write isolation across graph switches and initial load', () 
       expect(fake.inspect.contents('Tasks')).toEqual([diskComment])
     })
 
+    it('DT-3: keeps a pre-settle ID counter when a [[Tasks]] refresh is the first settle', async () => {
+      const disk = { ...stateWithLabelColors({ disk: '#111111' }), nextTaskId: 3 }
+      const fake = createFakeLogseq({
+        pages: [taskPage, { name: 'Tasks', blocks: [serializeGraphStateComment(disk)] }],
+      })
+      restore = installFakeLogseq(fake)
+
+      const store = new TaskManagerStore()
+      store.updateGraphState({ nextTaskId: 10 }, { persist: true })
+      // A DB.onChanged on [[Tasks]] arrives before the first hydration.
+      await store.refreshGraphStateFromTasksPage()
+      await flushWrites()
+
+      expect(store.hasSettledGraphState).toBe(true)
+      expect(store.settings.nextTaskId).toBe(10)
+      expect(store.settings.labelColors).toEqual({ disk: '#111111' })
+      expect(fake.inspect.contents('Tasks')[0]).toContain('"nextTaskId":10')
+    })
+
     it('DT-3: an external [[Tasks]] refresh never lowers an in-memory ID counter', async () => {
       const disk = { ...createEmptyGraphState(), nextTaskId: 4 }
       const fake = createFakeLogseq({

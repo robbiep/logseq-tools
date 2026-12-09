@@ -273,8 +273,8 @@ export class TaskManagerStore {
    * Marks on-disk graph state as settled. When metadata was found on disk it wins
    * and any pre-settle in-memory change is dropped (the caller has already applied
    * the disk state), except higher `nextTaskId` / `nextProjectId` counters, which the
-   * caller keeps and re-persists (`withPreservedIdCounters`). When it was confirmed absent, a pending pre-settle change is
-   * flushed so the user's early edit is not lost.
+   * caller keeps and re-persists (`withPreservedIdCounters`). When it was confirmed
+   * absent, a pending pre-settle change is flushed so the user's early edit is not lost.
    */
   private settleGraphState(foundOnDisk: boolean): void {
     this.graphStateSettled = true
@@ -312,6 +312,22 @@ export class TaskManagerStore {
       },
       raised: true,
     }
+  }
+
+  /**
+   * The `nextTaskId` / `nextProjectId` floor stored on `[[Tasks]]`, read directly for an ID
+   * allocation that runs before graph state has settled (DT-3): until then `settings` lacks
+   * the on-disk counter, so a create could reuse the ID of a deleted entity. `undefined` when
+   * `[[Tasks]]` holds no counter. Throws when `[[Tasks]]` cannot be read (`error` /
+   * `unavailable`), since allocating without the floor could reuse an ID. Never writes.
+   */
+  public async readDiskNextEntityId(entityType: EntityType): Promise<number | undefined> {
+    const res = await this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy)
+    if (res.status === 'error' || res.status === 'unavailable') {
+      throw new Error('Could not read [[Tasks]] to pick a free ID. Try again in a moment.')
+    }
+    const state = res.found ? res.state : null
+    return entityType === 'task' ? state?.nextTaskId : state?.nextProjectId
   }
 
   /**
@@ -575,7 +591,8 @@ export class TaskManagerStore {
     this.graphState = next
     this.graphStateLoadedFromPage = true
     this.settleGraphState(true)
-    if (preserved.raised) this.persistGraphState(next)
+    // The duplicate repair below writes `next` (counters included) itself.
+    if (preserved.raised && !readRes.hasDuplicates) this.persistGraphState(next)
     this.settings = buildMergedSettings(this.rawLocalSettings, next)
     if (readRes.hasDuplicates) {
       this.deduplicateGraphStateIfNeeded(next, readRes.duplicateCount)
@@ -899,7 +916,10 @@ export class TaskManagerStore {
       if (tasksGraphState.found && tasksGraphState.state) {
         this.settleGraphState(true)
         // Memory held a higher ID counter than disk: write it back (the write merges by max).
-        if (idCountersRaised && this.graphState) this.persistGraphState(this.graphState)
+        // A duplicate-metadata repair above already wrote this state, counters included.
+        if (idCountersRaised && !tasksGraphState.hasDuplicates && this.graphState) {
+          this.persistGraphState(this.graphState)
+        }
       } else if (
         pages.length > 0 &&
         (tasksGraphState.status === 'no-page' ||

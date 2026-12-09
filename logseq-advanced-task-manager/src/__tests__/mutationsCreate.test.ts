@@ -6,7 +6,9 @@ import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { PageViewsManager } from '../host/pageViews'
 import {
+  createEmptyGraphState,
   parseGraphStateComment,
+  serializeGraphStateComment,
   presetViewSortKey,
   projectViewSortKey,
   sanitizeGraphState,
@@ -235,6 +237,38 @@ describe('EntityMutations creation lock', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     fake.DB.datascriptQuery.mockRejectedValue(new Error('datalog unavailable'))
     fake.Editor.getAllPages.mockRejectedValue(new Error('not ready'))
+
+    await expect(mutations.createTask({ title: 'New' })).rejects.toThrow(/pick a free ID/)
+    expect(fake.Editor.createPage).not.toHaveBeenCalled()
+  })
+
+  it('DT-3: a create before [[Tasks]] settles never reuses a deleted ID below the disk floor', async () => {
+    const disk = { ...createEmptyGraphState(), nextTaskId: 20, nextProjectId: 9 }
+    const { store, mutations } = await setup(
+      [
+        NOTE_PAGE,
+        { name: 'Tasks/(T-6) Last', uuid: 'page-t-6', blocks: ['status:: Todo'] },
+        { name: 'Tasks', uuid: 'page-tasks', blocks: [serializeGraphStateComment(disk)] },
+      ],
+      { hydrate: false }
+    )
+    expect(store.hasSettledGraphState).toBe(false)
+
+    const { task } = await mutations.createTask({ title: 'Early' })
+    const { project } = await mutations.createProject({ title: 'Early' })
+
+    expect(task.ticketId).toBe('T-20')
+    expect(project.ticketId).toBe('P-9')
+  })
+
+  it('DT-3: refuses to allocate before settling when [[Tasks]] cannot be read', async () => {
+    const { fake, store, mutations } = await setup([NOTE_PAGE], { hydrate: false })
+    expect(store.hasSettledGraphState).toBe(false)
+    const realGetPage = fake.Editor.getPage.getMockImplementation()!
+    fake.Editor.getPage.mockImplementation(async (ref, ...rest) => {
+      if (typeof ref === 'string' && ref.toLowerCase() === 'tasks') throw new Error('db not ready')
+      return realGetPage(ref, ...rest)
+    })
 
     await expect(mutations.createTask({ title: 'New' })).rejects.toThrow(/pick a free ID/)
     expect(fake.Editor.createPage).not.toHaveBeenCalled()

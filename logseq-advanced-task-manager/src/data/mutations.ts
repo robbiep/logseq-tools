@@ -593,11 +593,15 @@ export class EntityMutations {
    * loop then also skips exact-title collisions.
    *
    * Scanning starts at the graph-synced `nextTaskId` / `nextProjectId` floor when that is
-   * higher, so IDs of deleted entities are never reused. Callers advance the floor with
+   * higher, so IDs of deleted entities are never reused. Before `[[Tasks]]` graph state has
+   * settled the floor isn't in `settings` yet, so it is read from `[[Tasks]]` directly
+   * (`store.readDiskNextEntityId`). Callers advance the floor with
    * `advanceNextEntityIdCounter` once the page claiming the ID exists.
    *
-   * Throws when the live read fails on a graph that hasn't hydrated: the store is empty then,
-   * so allocating would silently restart at `T-1`.
+   * Throws when both live reads (Datalog and `getAllPages()`) fail on a graph that hasn't
+   * hydrated, and when `[[Tasks]]` can't be read before settling. A live read that succeeds
+   * but comes back empty while Logseq is still loading is not detected: as before, the
+   * allocation then relies on the store, the floor and the `getPage(candidate)` check.
    */
   public async allocateUniquePageName(
     entityType: EntityType,
@@ -637,10 +641,14 @@ export class EntityMutations {
       if (parsed?.entityType === entityType) takenTicketIds.add(parsed.ticketId)
     }
 
-    let numericId = Math.max(
-      computeNextNumericId(existingNames, entityType),
-      this.persistedNextEntityId(entityType) ?? 1
-    )
+    // Before settling, `settings` holds only in-memory counter bumps: add the on-disk floor.
+    const floor = this.store.hasSettledGraphState
+      ? this.persistedNextEntityId(entityType)
+      : Math.max(
+          (await this.store.readDiskNextEntityId(entityType)) ?? 1,
+          this.persistedNextEntityId(entityType) ?? 1
+        )
+    let numericId = Math.max(computeNextNumericId(existingNames, entityType), floor ?? 1)
     while (true) {
       const candidate = formatEntityPageName(entityType, numericId, sanitized)
       const ticketId = formatTicketId(entityType, numericId)
