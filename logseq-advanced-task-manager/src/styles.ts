@@ -572,7 +572,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   flex-shrink: 0;
 }
 
-/* ---------- Labels picker Selected section (U-17) ---------- */
+/* ---------- Option picker Selected section (U-17; labels + custom select / multi-select, U-18-1) ---------- */
 .latm-labels-selected {
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
@@ -612,9 +612,9 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   outline: none;
 }
 
-/* openLabelsPicker sets both scroll areas' max-height inline, padding included. */
+/* openOptionPicker sets both scroll areas' max-height inline, padding included. */
 .latm-labels-selected-body,
-.latm-labels-popover .latm-popover-list {
+.latm-option-picker .latm-popover-list {
   box-sizing: border-box;
 }
 
