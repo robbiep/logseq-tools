@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  allocateLabelsPickerRows,
+  allocateOptionPickerRows,
   closeActivePicker,
   liveEntityLabels,
   openLabelsPicker,
@@ -339,7 +339,7 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
   })
 })
 
-describe('allocateLabelsPickerRows (U-17 row budget)', () => {
+describe('allocateOptionPickerRows (U-17 row budget)', () => {
   it.each([
     // [selected, unselected] → [selected rows, unselected rows]
     [0, 0, 0, 0],
@@ -355,6 +355,6 @@ describe('allocateLabelsPickerRows (U-17 row budget)', () => {
     [2, 10, 2, 6],
     [20, 20, 4, 4],
   ])('%i selected, %i unselected → %i + %i rows', (s, u, expS, expU) => {
-    expect(allocateLabelsPickerRows(s, u)).toEqual({ selected: expS, unselected: expU })
+    expect(allocateOptionPickerRows(s, u)).toEqual({ selected: expS, unselected: expU })
   })
 })

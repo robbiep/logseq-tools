@@ -186,26 +186,3 @@ export function createHeaderPropertyActions(
 
 /** `Omit` applied to each member of a union (keeps `HubTempViewRequest`'s discrimination). */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
-
-/**
- * Appends a multi-select dialog row to `list`: `btn` alone, or (when `actions` has any) `btn`
- * and its filter/open buttons in one row. Used for selected values only (labels, custom
- * multi-select options).
- */
-export function appendRowWithActions(
-  doc: Document,
-  list: HTMLElement,
-  btn: HTMLElement,
-  actions: PropertyDialogActions | null | undefined,
-  close: () => void
-): void {
-  const rowActions = createPropertyActionButtons(doc, actions, close)
-  if (!rowActions) {
-    list.appendChild(btn)
-    return
-  }
-  const row = doc.createElement('div')
-  row.className = 'latm-popover-item-row'
-  row.append(btn, rowActions)
-  list.appendChild(row)
-}
