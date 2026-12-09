@@ -127,6 +127,15 @@ function areRecordMapsEqual<T extends EntityRecord>(
   return true
 }
 
+/**
+ * Whether `record` is a bare stub: a Task/Project-named page with no Block 1 content and no
+ * properties, such as the empty page Logseq OG creates when a stale name is visited (DT-4).
+ * Plugin-created entities always have a properties Block 1.
+ */
+export function isBareStubRecord(record: EntityRecord): boolean {
+  return !record.hasPropertiesBlock && !record.rawBlock1Content?.trim()
+}
+
 export class TaskManagerStore {
   public tasksByLower = new Map<string, TaskRecord>()
   public projectsByLower = new Map<string, ProjectRecord>()
@@ -564,22 +573,27 @@ export class TaskManagerStore {
   }
 
   /**
-   * `getEntityByPageName`, falling back to the page's ticket ID for a stale pre-rename name
-   * (DT-4): `Tasks/(T-1) Alpha` resolves to the live `Tasks/(T-1) Beta`. The fallback applies only
-   * to a parseable Task/Project name and only when exactly one entity of the same type holds that
-   * ticket ID, so duplicate ticket IDs never resolve to an arbitrary page. Callers that navigate
-   * must still confirm the stale page is really gone (`resolveStaleEntityTarget`): during a native
-   * rename the route or link can show the new name before the store has moved the record.
+   * `getEntityByPageName`, resolving a stale pre-rename name to the live entity by ticket ID
+   * (DT-4): `Tasks/(T-1) Alpha` resolves to the live `Tasks/(T-1) Beta`. Applies only to a
+   * parseable Task/Project name, and only when exactly one other entity of the same type holds
+   * that ticket ID, so duplicate ticket IDs never resolve to an arbitrary page. A name the store
+   * holds resolves to itself, unless that record is a bare stub (`isBareStubRecord`: the empty page
+   * Logseq creates when an old name is visited) and one real entity holds its ticket ID.
+   * Callers that navigate must still confirm the stale page is really gone or empty
+   * (`resolveStaleEntityTarget`): during a native rename the route or link can show the new name
+   * before the store has moved the record.
    */
   public getLiveEntity(pageName: string | null | undefined): EntityRecord | null {
     const exact = this.getEntityByPageName(pageName)
-    if (exact) return exact
     const parsed = parseEntityPageName(pageName)
-    if (!parsed) return null
-    const matches = this.getEntitiesByTicketId(parsed.ticketId).filter(
-      (e) => e.entityType === parsed.entityType
+    if (!parsed || (exact && !isBareStubRecord(exact))) return exact
+    const others = this.getEntitiesByTicketId(parsed.ticketId).filter(
+      (e) => e.entityType === parsed.entityType && e.lowerName !== parsed.lowerName
     )
-    return matches.length === 1 ? matches[0] : null
+    const real = others.filter((e) => !isBareStubRecord(e))
+    if (real.length === 1) return real[0]
+    if (!exact && others.length === 1) return others[0]
+    return exact
   }
 
   public getTask(pageName: string | null | undefined): TaskRecord | null {

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
+import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
-import { resolveStaleEntityTarget } from '../host/staleEntityRedirect'
+import { TodoSyncManager } from '../data/todoSync'
+import { redirectStaleRoute, resolveStaleEntityTarget } from '../host/staleEntityRedirect'
 import type { UiContext } from '../ui/context'
 import { createInlineTitleArea } from '../ui/inlineTitleCell'
 import { closeActivePageAutocomplete } from '../ui/pageAutocomplete'
@@ -59,6 +61,24 @@ describe('store.getLiveEntity', () => {
     const store = storeWith(LIVE, 'Tasks/(T-1) Gamma')
     expect(store.getLiveEntity(OLD)).toBeNull()
   })
+
+  it('sees through an empty old-name page the store already picked up', () => {
+    const store = storeWith(LIVE)
+    const stub = createTaskRecord({ numericId: 1, title: 'Alpha', hasPropertiesBlock: false })
+    store.upsertLocalEntity(stub, false)
+    expect(store.getLiveEntity(OLD)?.originalName).toBe(LIVE)
+    // The live page still resolves to itself, never to the stub.
+    expect(store.getLiveEntity(LIVE)?.originalName).toBe(LIVE)
+  })
+
+  it('keeps a bare link stub that has no real sibling', () => {
+    const store = new TaskManagerStore()
+    store.upsertLocalEntity(
+      createTaskRecord({ numericId: 7, title: 'New', hasPropertiesBlock: false }),
+      false
+    )
+    expect(store.getLiveEntity('Tasks/(T-7) New')?.originalName).toBe('Tasks/(T-7) New')
+  })
 })
 
 describe('resolveStaleEntityTarget', () => {
@@ -81,8 +101,7 @@ describe('resolveStaleEntityTarget', () => {
     vi.restoreAllMocks()
   })
 
-  const resolve = (name: string, allowEmptyStub = false) =>
-    resolveStaleEntityTarget(name, { store, isRenaming }, { allowEmptyStub })
+  const resolve = (name: string) => resolveStaleEntityTarget(name, { store, isRenaming })
 
   it('redirects a stale name whose page is gone to the live page', async () => {
     await expect(resolve(OLD)).resolves.toBe(LIVE)
@@ -108,7 +127,7 @@ describe('resolveStaleEntityTarget', () => {
     // Store still holds the old name; the route/link already shows the real new page.
     store = storeWith(OLD)
     fake.addPage({ name: 'Tasks/(T-1) Renamed', blocks: ['status:: Todo'] })
-    await expect(resolve('Tasks/(T-1) Renamed', true)).resolves.toBeNull()
+    await expect(resolve('Tasks/(T-1) Renamed')).resolves.toBeNull()
   })
 
   it('does not redirect to a live page Logseq no longer has', async () => {
@@ -116,15 +135,88 @@ describe('resolveStaleEntityTarget', () => {
     await expect(resolve(OLD)).resolves.toBeNull()
   })
 
-  it('treats an empty stub at the stale name as gone only on the route path', async () => {
+  it('treats an empty page at the stale name as gone', async () => {
     fake.addPage({ name: OLD })
-    await expect(resolve(OLD)).resolves.toBeNull()
-    await expect(resolve(OLD, true)).resolves.toBe(LIVE)
+    await expect(resolve(OLD)).resolves.toBe(LIVE)
   })
 
   it('keeps a stale-named page that has content', async () => {
     fake.addPage({ name: OLD, blocks: ['Real notes'] })
-    await expect(resolve(OLD, true)).resolves.toBeNull()
+    await expect(resolve(OLD)).resolves.toBeNull()
+  })
+
+  it('replaces the route with the live page', async () => {
+    await expect(redirectStaleRoute(OLD, { store, isRenaming }, () => true)).resolves.toBe(true)
+    expect(fake.App.replaceState).toHaveBeenCalledWith('page', { name: LIVE })
+  })
+
+  it('never replaces a newer route that arrived during the lookups', async () => {
+    let routeSeq = 1
+    const seq = routeSeq
+    fake.Editor.getPage.mockImplementationOnce(async () => {
+      routeSeq++ // a second Cmd+[ lands while the first is still being checked
+      return null
+    })
+    await expect(
+      redirectStaleRoute(OLD, { store, isRenaming }, () => seq === routeSeq)
+    ).resolves.toBe(false)
+    expect(fake.App.replaceState).not.toHaveBeenCalled()
+  })
+})
+
+describe('EntityMutations.deleteEmptyStalePage', () => {
+  let fake: FakeLogseq
+  let restore: () => void
+  let store: TaskManagerStore
+  let mutations: EntityMutations
+
+  beforeEach(() => {
+    fake = createFakeLogseq({
+      pages: [{ name: LIVE, blocks: ['status:: Todo'] }],
+      currentPage: LIVE,
+    })
+    restore = installFakeLogseq(fake)
+    answerEmptinessQueries(fake)
+    store = storeWith(LIVE)
+    mutations = new EntityMutations(store, new TodoSyncManager(store))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    restore()
+    vi.restoreAllMocks()
+  })
+
+  it('deletes the empty old-name page, drops its stub record and keeps the route', async () => {
+    fake.addPage({ name: OLD })
+    store.upsertLocalEntity(
+      createTaskRecord({ numericId: 1, title: 'Alpha', hasPropertiesBlock: false }),
+      false
+    )
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(true)
+    expect(fake.inspect.page(OLD)).toBeFalsy()
+    expect(store.getEntityByPageName(OLD)).toBeNull()
+    expect(store.getEntitiesByTicketId('T-1').map((e) => e.originalName)).toEqual([LIVE])
+    // OG's deletePage sends the user home; the route guard puts them back.
+    expect(fake.App.replaceState).toHaveBeenCalledWith('page', { name: LIVE })
+  })
+
+  it('keeps an old-name page with content', async () => {
+    fake.addPage({ name: OLD, blocks: ['Notes'] })
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
+  it('never deletes a page the store holds as a real entity', async () => {
+    fake.addPage({ name: OLD })
+    store.upsertLocalEntity(createTaskRecord({ numericId: 1, title: 'Alpha' }), false)
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when the page is already gone', async () => {
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
   })
 })
 
@@ -193,6 +285,30 @@ describe('inline title edit vs background re-render', () => {
     await Promise.resolve()
     expect(renameSpy).not.toHaveBeenCalled()
     expect(findOpenTitleEdit(document)).toBeNull()
+  })
+
+  it('holds re-renders until the rename settles, then runs them once', async () => {
+    let settle!: () => void
+    renameSpy.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settle = () =>
+            resolve({ renamed: true, titleChanged: true, newPageName: 'Tasks/(T-5) Renamed' })
+        })
+    )
+    const { view, input } = mount()
+    const rerender = vi.fn()
+    expect(deferRenderWhileTitleEditing(view, rerender)).toBe(true)
+    input.value = 'Renamed'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect(renameSpy).toHaveBeenCalledTimes(1))
+    // Mid-rename: a store notify is still held back, nothing has re-rendered yet.
+    expect(deferRenderWhileTitleEditing(view, rerender)).toBe(true)
+    expect(rerender).not.toHaveBeenCalled()
+
+    settle()
+    await vi.waitFor(() => expect(rerender).toHaveBeenCalledTimes(1))
+    expect(findOpenTitleEdit(view)).toBeNull()
   })
 
   it('still commits on a real blur', async () => {

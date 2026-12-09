@@ -14,7 +14,11 @@ import { TASKS_HUB_PAGE_LOWER, TASKS_HUB_PAGE_NAME } from './hubPage'
 import { redirectNamespacePagesToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
-import { resolveStaleEntityTarget } from './host/staleEntityRedirect'
+import {
+  isPossiblyStaleEntityName,
+  redirectStaleRoute,
+  resolveStaleEntityTarget,
+} from './host/staleEntityRedirect'
 import {
   formatRenameNotification,
   parseEntityPageName,
@@ -107,6 +111,9 @@ async function main(): Promise<void> {
     store,
     isRenaming: (ticketId: string) => mutations.isRenaming(ticketId),
   }
+  // Stale names redirected away from, whose empty auto-created page (if any) is deleted by the
+  // next route change once the route has left them (`cleanUpStalePages`).
+  const staleNamesToClean = new Set<string>()
 
   const openResolvedPage = (pageName: string, shiftKey: boolean) => {
     if (shiftKey) {
@@ -127,13 +134,14 @@ async function main(): Promise<void> {
   // renamed page instead, since navigating to the old name would make Logseq recreate it. Names
   // the store holds, and non-entity pages, open synchronously as before.
   const openPage = (pageName: string, shiftKey = false) => {
-    if (!parseEntityPageName(pageName) || store.getEntityByPageName(pageName)) {
+    if (!isPossiblyStaleEntityName(pageName, store)) {
       openResolvedPage(pageName, shiftKey)
       return
     }
-    const opening = resolveStaleEntityTarget(pageName, staleRedirectDeps).then((live) =>
+    const opening = resolveStaleEntityTarget(pageName, staleRedirectDeps).then((live) => {
+      if (live) staleNamesToClean.add(pageName)
       openResolvedPage(live ?? pageName, shiftKey)
-    )
+    })
     reportFailure({ showToast }, opening, 'Could not open page')
   }
 
@@ -504,7 +512,19 @@ async function main(): Promise<void> {
   }
   hostDoc.addEventListener('focusout', onEditorFocusOut, true)
 
-  const handleRouteChanged = async () => {
+  // Bumped on every route change, so a handler that awaited can tell a newer route arrived.
+  let routeSeq = 0
+
+  /** Deletes the empty pages left at stale names the route has since moved off (DT-4). */
+  const cleanUpStalePages = async (currentLower: string) => {
+    for (const name of Array.from(staleNamesToClean)) {
+      if (name.trim().toLowerCase() === currentLower) continue
+      staleNamesToClean.delete(name)
+      await mutations.deleteEmptyStalePage(name)
+    }
+  }
+
+  const handleRouteChanged = async (seq: number) => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
     dbChangeProcessor.scheduleFlushDeferred(120)
     pageViews.syncMainRoute()
@@ -524,16 +544,17 @@ async function main(): Promise<void> {
     const isHubPage = lower === TASKS_HUB_PAGE_LOWER
     const isEntityPage = Boolean(parseEntityPageName(pageName))
     // DT-4: Back/Forward or a native link onto a stale pre-rename name replaces the route with the
-    // live page (the replacement route re-enters this handler). Logseq may already have created
-    // an empty stub for the old name by now, hence `allowEmptyStub`.
-    if (isEntityPage && !store.getEntityByPageName(pageName)) {
-      const live = await resolveStaleEntityTarget(pageName, staleRedirectDeps, {
-        allowEmptyStub: true,
-      })
-      if (live) {
-        logseq.App.replaceState('page', { name: live })
+    // live page (the replacement route re-enters this handler, which then deletes the empty page
+    // Logseq may have created at the old name). Skipped when a newer route arrived meanwhile, so
+    // it never replaces a page the user has since moved to.
+    if (isEntityPage && isPossiblyStaleEntityName(pageName, store)) {
+      if (await redirectStaleRoute(pageName, staleRedirectDeps, () => seq === routeSeq)) {
+        staleNamesToClean.add(pageName)
         return
       }
+    }
+    if (seq === routeSeq && staleNamesToClean.size > 0) {
+      cleanUpStalePages(lower).catch(logFailure('Stale page cleanup'))
     }
     sidebar.setActive(isHubPage)
     hydration.ensureHydrated('route-changed', { forceIfEmpty: isHubPage || isEntityPage })
@@ -544,7 +565,7 @@ async function main(): Promise<void> {
   }
 
   const offRoute = logseq.App.onRouteChanged(() => {
-    handleRouteChanged().catch(logFailure('Route change handling'))
+    handleRouteChanged(++routeSeq).catch(logFailure('Route change handling'))
   })
 
   // Undo/redo transactions refresh pages but never trigger plugin writes (B2.6): any write

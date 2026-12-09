@@ -255,16 +255,18 @@ export function renderTaskHeader(
         renderTitleDisplay()
         return
       }
-      finish()
+      finished = true
       titleAc?.destroy()
       const { sanitized } = sanitizeTitleForPageName(input.value)
       if (!sanitized) {
         ctx.showToast('Title cannot be empty.', 'warning')
         renderTitleDisplay()
+        endEdit()
         return
       }
       if (sanitized === task.title) {
         renderTitleDisplay()
+        endEdit()
         return
       }
       try {
@@ -276,6 +278,10 @@ export function renderTaskHeader(
       } catch (err) {
         ctx.showToast((err as Error).message, 'error')
         renderTitleDisplay()
+      } finally {
+        // End the edit only once the rename settles (DT-4): renders held back while it was open
+        // then run once with the renamed record instead of redrawing the old title mid-rename.
+        endEdit()
       }
     }
 
@@ -293,6 +299,8 @@ export function renderTaskHeader(
       }
     })
     input.addEventListener('blur', () => {
+      // Already committed or cancelled: a blur from the input being swapped out is ignored.
+      if (finished) return
       // Detached by a re-render (DT-4): drop the partial title instead of committing it.
       if (!input.isConnected) {
         finish()
