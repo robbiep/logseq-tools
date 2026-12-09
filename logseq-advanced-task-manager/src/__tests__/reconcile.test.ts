@@ -312,6 +312,21 @@ describe('reconcile model', () => {
         expect(window.location.hash).toContain(encodeURIComponent('Tasks/(T-1) Task 2'))
       })
 
+      it('restores the canonical page when its duplicate is renamed onto a new ID', async () => {
+        // `resolveByReassigningNewId` renames the duplicate while the user views canonical.
+        const canonicalName = 'Tasks/(T-5) Alpha'
+        window.location.hash = `#/page/${encodeURIComponent(canonicalName)}`
+        const { replaceState } = installRouteFake({ originalName: canonicalName })
+        const store = new TaskManagerStore()
+        store.upsertLocalEntity(createTaskRecord({ numericId: 5, title: 'Alpha' }))
+        store.upsertLocalEntity(createTaskRecord({ numericId: 5, title: 'Beta' }))
+        const mutations = new EntityMutations(store, new TodoSyncManager(store))
+
+        await mutations.renamePagePreservingRoute('Tasks/(T-5) Beta', 'Tasks/(T-9) Beta')
+
+        expect(replaceState).toHaveBeenCalledWith('page', { name: canonicalName })
+      })
+
       it('restores another renamed entity under its current name', async () => {
         window.location.hash = `#/page/${encodeURIComponent('Projects/(P-3) Old')}`
         const { replaceState } = installRouteFake({ originalName: 'Projects/(P-3) Old' })

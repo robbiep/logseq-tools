@@ -192,6 +192,9 @@ export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
  * `appendBlockInPage(name)` create a missing page, which is how a bulk edit interrupted by a
  * graph switch used to recreate the old graph's tasks in the new one.
  */
+/** How long a plugin rename's old name stays marked as its own move (`noteOwnPageMove`). */
+const OWN_PAGE_MOVE_TTL_MS = 10_000
+
 export class EntityMutations {
   private store: TaskManagerStore
   private todoSync: TodoSyncManager
@@ -212,6 +215,8 @@ export class EntityMutations {
   private creationLock: Promise<void> = Promise.resolve()
   /** Per-ticket-ID (upper-case) tails of the promise chains that serialize `renameEntity`. */
   private renameLocks = new Map<string, Promise<void>>()
+  /** Lower-cased old names of pages the plugin is renaming, until when (`noteOwnPageMove`). */
+  private ownPageMoves = new Map<string, number>()
   /**
    * Page names handed out by `allocateUniquePageName` in the current graph epoch. Covers
    * allocations whose page isn't (yet) in the store, e.g. a create that failed after
@@ -464,6 +469,27 @@ export class EntityMutations {
       const win = getHostWindow()
       if (win) win.location.hash = route.hash
     }
+  }
+
+  /**
+   * Records that the plugin itself is renaming the page `oldName` (`renamePagePreservingRoute`,
+   * used by every plugin page rename, each of which repairs its own links). A refresh that sees
+   * the move meanwhile still reports it to the page-moved listener, which then skips its repair
+   * (`repairReferencesAfterPageMove`): a second concurrent repair would only add duplicate
+   * writes and undo entries. Flows outside the rename lock (`resolveByReassigningNewId`) need
+   * this; `isRenaming` covers `renameEntity`.
+   */
+  private noteOwnPageMove(oldName: string): void {
+    const now = Date.now()
+    for (const [name, expiresAt] of this.ownPageMoves) {
+      if (expiresAt < now) this.ownPageMoves.delete(name)
+    }
+    this.ownPageMoves.set(oldName.trim().toLowerCase(), now + OWN_PAGE_MOVE_TTL_MS)
+  }
+
+  private isOwnPageMove(oldName: string): boolean {
+    const expiresAt = this.ownPageMoves.get(oldName.trim().toLowerCase())
+    return expiresAt !== undefined && expiresAt >= Date.now()
   }
 
   public suppressEditedTouch(pageName: string, ttlMs = 2000): void {
@@ -1455,6 +1481,8 @@ export class EntityMutations {
 
     // `renamePage` addresses pages by name: never run it against a newer graph.
     this.assertGraph(epoch)
+    // The caller repairs links itself: the page-moved listener must not repair them again.
+    this.noteOwnPageMove(oldName)
     // A previous route naming ANY name of this entity (the URL can lag behind an earlier rename,
     // and `getCurrentPage` then reads nothing) is the renamed page: restoring it would recreate
     // that old page (DT-2), so Logseq's own redirect to `newName` stands.
@@ -1462,6 +1490,9 @@ export class EntityMutations {
     const namesRenamedEntity = (name: string | null): boolean => {
       if (!name) return false
       if (name.trim().toLowerCase() === oldLower) return true
+      // A cached page is a different page (e.g. the canonical one while
+      // `resolveByReassigningNewId` renames its duplicate), not a lagging name of this one.
+      if (this.store.getEntityByPageName(name)) return false
       const parsed = parseEntityPageName(name)
       return Boolean(
         renamedTicket &&
@@ -1624,7 +1655,7 @@ export class EntityMutations {
    * (`TaskManagerStore.setPageMovedListener`). `renameEntity` does its own repair.
    */
   public async repairReferencesAfterPageMove(move: EntityPageMove): Promise<void> {
-    if (this.isRenaming(move.ticketId)) return
+    if (this.isRenaming(move.ticketId) || this.isOwnPageMove(move.from)) return
     await this.repairReferencesAfterRename(move.entityType, move.from, move.to)
     this.store.notify()
   }

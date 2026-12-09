@@ -930,6 +930,10 @@ export class TaskManagerStore {
     opts: { fromHistory?: ReadonlySet<string> } = {}
   ): Promise<void> {
     const unique = Array.from(new Set(pageNames.map((n) => n.trim()).filter(Boolean)))
+    // Matched ignoring case, like `dropUnconfirmedWrites`: a miss would write during an undo.
+    const historyLower = new Set(
+      Array.from(opts.fromHistory ?? [], (n) => n.trim().toLowerCase())
+    )
     let changed = false
 
     for (const name of unique) {
@@ -957,7 +961,7 @@ export class TaskManagerStore {
         const moved = await this.evictRenamedEntity(record)
         if (moved) {
           changed = true
-          if (!opts.fromHistory?.has(name)) this.pageMovedListener?.(moved)
+          if (!historyLower.has(name.toLowerCase())) this.pageMovedListener?.(moved)
         }
         this.contentSignatures.set(record.lowerName, meaningfulContentSignature(blocks))
         const prev = this.getEntityByPageName(record.lowerName)

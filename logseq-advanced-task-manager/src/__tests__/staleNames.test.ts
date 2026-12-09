@@ -105,6 +105,34 @@ describe('stale page names (DT-2)', () => {
       }
     })
 
+    it('does not repair links again for a rename the plugin is making itself', async () => {
+      const { store, mutations } = await setup()
+      const repair = vi.spyOn(mutations, 'repairReferencesAfterRename')
+      const repairs: Promise<void>[] = []
+      store.setPageMovedListener((move) =>
+        repairs.push(mutations.repairReferencesAfterPageMove(move))
+      )
+      // As `resolveByReassigningNewId` does: outside the rename lock, repairing links itself.
+      await mutations.renamePagePreservingRoute(PROJECT, RENAMED)
+
+      await store.refreshPages([RENAMED])
+      await Promise.all(repairs)
+
+      expect(repairs).toHaveLength(1)
+      expect(repair).not.toHaveBeenCalled()
+    })
+
+    it('matches undo/redo pages ignoring case', async () => {
+      const { fake, store } = await setup()
+      const moves: EntityPageMove[] = []
+      store.setPageMovedListener((move) => moves.push(move))
+      await fake.Editor.renamePage(PROJECT, RENAMED)
+
+      await store.refreshPages([RENAMED], { fromHistory: new Set([RENAMED.toLowerCase()]) })
+
+      expect(moves).toEqual([])
+    })
+
     it('does not report a rename read from an undo/redo', async () => {
       const { fake, store, namesOf } = await setup()
       const moves: EntityPageMove[] = []
