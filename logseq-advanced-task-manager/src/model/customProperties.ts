@@ -192,6 +192,35 @@ export function sanitizeCustomPropertyOptions(raw: unknown): CustomPropertyOptio
   return out
 }
 
+/**
+ * Adds `raw` as a new option of the select / multi-select property `key` (U-18-2: creating an
+ * option from the property's dialog). `raw` is sanitized like every option (trimmed, commas and
+ * line breaks collapsed, wiki-link brackets stripped). Returns:
+ * - `{ defs, value }` with new objects and the option appended (no color) when it was added;
+ * - `{ defs }` itself and the configured spelling as `value` when an option already equals it
+ *   ignoring case (nothing to add, select that one instead);
+ * - `null` when it cannot be added: unknown or non-select property, a value that sanitizes to
+ *   nothing, or `MAX_CUSTOM_PROPERTY_OPTIONS` options already.
+ */
+export function addCustomPropertyOption(
+  defs: readonly CustomPropertyDef[],
+  key: string,
+  raw: string
+): { defs: readonly CustomPropertyDef[]; value: string } | null {
+  const di = defs.findIndex((d) => d.key === key)
+  const def = defs[di]
+  if (!def || !hasOptions(def.type)) return null
+  const value = sanitizeOptionValue(raw)
+  if (!value) return null
+  const options = def.options ?? []
+  const lower = value.toLowerCase()
+  const existing = options.find((o) => o.value.toLowerCase() === lower)
+  if (existing) return { defs, value: existing.value }
+  if (options.length >= MAX_CUSTOM_PROPERTY_OPTIONS) return null
+  const next = { ...def, options: [...options.map((o) => ({ ...o })), { value }] }
+  return { defs: defs.map((d, i) => (i === di ? next : d)), value }
+}
+
 function normalizeAppliesTo(raw: unknown): CustomPropertyAppliesTo {
   return raw === 'task' || raw === 'project' ? raw : 'both'
 }

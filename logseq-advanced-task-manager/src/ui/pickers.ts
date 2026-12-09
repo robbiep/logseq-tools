@@ -499,8 +499,17 @@ export interface OptionPickerOptions {
    * Writes are not assumed to be optimistic (see `live`).
    */
   onChange: (next: string[]) => void
-  /** Offers `Create "<query>"` (and `Enter` on an unknown query adds it as a new value). Default false. */
+  /** Offers `Create "<value>"` (and `Enter` on an unknown query adds it as a new value). Default false. */
   allowCreate?: boolean
+  /**
+   * With `allowCreate`: the value a typed (trimmed) query would create, e.g. sanitized; `null`
+   * when it can't be created (invalid, or no room for another option), which hides the Create
+   * row. A result equal to a known value ignoring case selects that value instead. Default: the
+   * query itself.
+   */
+  createValue?: (query: string) => string | null
+  /** With `allowCreate`: called with a new value right before the change that selects it. */
+  onCreate?: (value: string) => void
   /** Follows changes the picker did not make itself (undo/redo) while open; closes once the entity is gone. */
   live?: LiveOptionValuesSource
   /** Filter/open buttons on each Selected row (F1.6); null hides them for a value. */
@@ -572,6 +581,12 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     if (hit !== undefined) return hit
     known.push(value)
     return value
+  }
+  /** The value a typed query would create, or null (creation off, or `createValue` refuses it). */
+  const createdValue = (query: string): string | null => {
+    if (opts.allowCreate !== true) return null
+    const value = opts.createValue ? opts.createValue(query) : query
+    return value ? value : null
   }
   const fromValues = (values: readonly string[]): string[] => {
     const out = values.map(canonical)
@@ -756,12 +771,13 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       if (palette) nodes.push(palette)
     }
 
-    const showCreate = opts.allowCreate === true && q !== '' && findKnown(q) === undefined
+    const created = q !== '' && findKnown(q) === undefined ? createdValue(q) : null
+    const showCreate = created !== null && findKnown(created) === undefined
     if (showCreate) {
-      const createBtn = button('latm-popover-item', ['data-latm-label-create', q], () => addFromQuery(q))
+      const createBtn = button('latm-popover-item', ['data-latm-label-create', created], () => addFromQuery(q))
       const txt = doc.createElement('span')
       txt.className = 'latm-popover-item-label'
-      txt.textContent = `Create "${q}"`
+      txt.textContent = `Create "${created}"`
       createBtn.append(createUiIcon(doc, 'plus', 13), txt)
       nodes.push(createBtn)
     }
@@ -810,13 +826,21 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   }
 
   /**
-   * Selects the known value matching `query` ignoring case, else (with `allowCreate`) adds and
-   * selects it; clears the input. Does nothing for an unknown query without `allowCreate`.
+   * Selects the known value matching `query` (or the value it would create) ignoring case, else
+   * (with `allowCreate`) creates that value (`onCreate`) and selects it; clears the input. Does
+   * nothing for an unknown query that can't be created.
    */
   const addFromQuery = (query: string) => {
-    const match = findKnown(query)
-    if (match === undefined && !opts.allowCreate) return
-    const value = match ?? canonical(query)
+    let value = findKnown(query)
+    if (value === undefined) {
+      const created = createdValue(query)
+      if (created === null) return
+      value = findKnown(created)
+      if (value === undefined) {
+        value = canonical(created)
+        opts.onCreate?.(value)
+      }
+    }
     input.value = ''
     if (!selected.has(value)) {
       select(value)
