@@ -291,6 +291,9 @@ async function main(): Promise<void> {
 
   pageViews = new PageViewsManager(ctx)
   mutations.setEntityDeletedListener((deleted) => pageViews.pruneDeletedEntityFromHubs(deleted))
+  store.setPageMovedListener((move) =>
+    reportFailure(ctx, mutations.repairReferencesAfterPageMove(move), 'Repairing renamed links')
+  )
 
   const reconciler = new TicketReconciler(store, mutations, {
     showToast,
@@ -329,7 +332,10 @@ async function main(): Promise<void> {
   const inlinePills = new InlinePillsManager(hostDoc, {
     // DT-4 / B2.3: a pill still showing a pre-rename name resolves to the live entity by ticket
     // ID, so its status/field/rename edits and clicks target the renamed page, not the old one.
+    // DT-2: a pill also follows its entity by uuid / ticket ID (`InlinePillsManager.resolveTarget`).
     getEntity: (pageName) => store.getLiveEntity(pageName),
+    getEntityByUuid: (uuid) => store.getEntityByUuid(uuid),
+    getEntitiesByTicketId: (ticketId) => store.getEntitiesByTicketId(ticketId),
     getProject: (pageName) => store.getProject(pageName),
     getSettings: () => store.settings,
     getDateFormat: () => store.dateFormat,
@@ -626,6 +632,7 @@ async function main(): Promise<void> {
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
     mutations.setEntityDeletedListener(null)
+    store.setPageMovedListener(null)
     bulkProgress.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')

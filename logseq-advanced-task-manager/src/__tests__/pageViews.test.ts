@@ -472,6 +472,8 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
       getCurrentPage
     const inlinePills = new InlinePillsManager(document, {
       getEntity: () => null,
+      getEntityByUuid: () => null,
+      getEntitiesByTicketId: () => [],
       getProject: () => null,
       getSettings: () => ctx.store.settings,
       getDateFormat: () => ctx.store.dateFormat,
@@ -569,6 +571,8 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
       window.location.hash = '#/page/Notes'
       const inlinePills = new InlinePillsManager(document, {
         getEntity: () => null,
+        getEntityByUuid: () => null,
+        getEntitiesByTicketId: () => [],
         getProject: () => null,
         getSettings: () => ctx.store.settings,
         getDateFormat: () => ctx.store.dateFormat,
@@ -1401,6 +1405,8 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
 
     const inlinePills = new InlinePillsManager(document, {
       getEntity: () => null,
+      getEntityByUuid: () => null,
+      getEntitiesByTicketId: () => [],
       getProject: () => null,
       getSettings: () => ctx.store.settings,
       getDateFormat: () => ctx.store.dateFormat,

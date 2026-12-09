@@ -48,10 +48,11 @@ import {
 } from '../model/statusHistory'
 import { getDefaultStatusName, resolveStatusDefinition } from '../model/workflows'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
+import { pageNameFromRouteHash } from '../routeHash'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import { isPageConfirmedEmpty } from './pageEmptiness'
 import { sameUuid } from './uuid'
-import { isBareStubRecord, type TaskManagerStore } from './store'
+import { isBareStubRecord, type EntityPageMove, type TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
 
 /**
@@ -191,6 +192,9 @@ export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
  * `appendBlockInPage(name)` create a missing page, which is how a bulk edit interrupted by a
  * graph switch used to recreate the old graph's tasks in the new one.
  */
+/** How long a plugin rename's old name stays marked as its own move (`noteOwnPageMove`). */
+const OWN_PAGE_MOVE_TTL_MS = 10_000
+
 export class EntityMutations {
   private store: TaskManagerStore
   private todoSync: TodoSyncManager
@@ -211,6 +215,8 @@ export class EntityMutations {
   private creationLock: Promise<void> = Promise.resolve()
   /** Per-ticket-ID (upper-case) tails of the promise chains that serialize `renameEntity`. */
   private renameLocks = new Map<string, Promise<void>>()
+  /** Lower-cased old names of pages the plugin is renaming, until when (`noteOwnPageMove`). */
+  private ownPageMoves = new Map<string, number>()
   /**
    * Page names handed out by `allocateUniquePageName` in the current graph epoch. Covers
    * allocations whose page isn't (yet) in the store, e.g. a create that failed after
@@ -245,6 +251,14 @@ export class EntityMutations {
    */
   public isRenaming(ticketId: string): boolean {
     return this.renameLocks.has(normalizeTicketKey(ticketId))
+  }
+
+  /**
+   * Resolves once every rename of `ticketId` queued so far has settled (at once when none is).
+   * The reconciler re-checks links it skipped meanwhile (`isRenaming`) after this.
+   */
+  public whenRenameSettled(ticketId: string): Promise<void> {
+    return this.renameLocks.get(normalizeTicketKey(ticketId)) ?? Promise.resolve()
   }
 
   /**
@@ -457,6 +471,27 @@ export class EntityMutations {
     }
   }
 
+  /**
+   * Records that the plugin itself is renaming the page `oldName` (`renamePagePreservingRoute`,
+   * used by every plugin page rename, each of which repairs its own links). A refresh that sees
+   * the move meanwhile still reports it to the page-moved listener, which then skips its repair
+   * (`repairReferencesAfterPageMove`): a second concurrent repair would only add duplicate
+   * writes and undo entries. Flows outside the rename lock (`resolveByReassigningNewId`) need
+   * this; `isRenaming` covers `renameEntity`.
+   */
+  private noteOwnPageMove(oldName: string): void {
+    const now = Date.now()
+    for (const [name, expiresAt] of this.ownPageMoves) {
+      if (expiresAt < now) this.ownPageMoves.delete(name)
+    }
+    this.ownPageMoves.set(oldName.trim().toLowerCase(), now + OWN_PAGE_MOVE_TTL_MS)
+  }
+
+  private isOwnPageMove(oldName: string): boolean {
+    const expiresAt = this.ownPageMoves.get(oldName.trim().toLowerCase())
+    return expiresAt !== undefined && expiresAt >= Date.now()
+  }
+
   public suppressEditedTouch(pageName: string, ttlMs = 2000): void {
     const clean = pageName.trim().toLowerCase()
     if (!clean) return
@@ -571,6 +606,34 @@ export class EntityMutations {
     }
   }
 
+  /**
+   * The record `entity` is cached as now, or `null` once deleted. Writes capture a record
+   * before awaiting Logseq; upserting that snapshot would undo newer edits and, after a
+   * rename, bring the old page name back. Looked up by page uuid, which a rename keeps.
+   */
+  private liveRecord<T extends EntityRecord>(entity: T): T | null {
+    const live =
+      this.store.getEntityByUuid(entity.uuid) ?? this.store.getEntityByPageName(entity.lowerName)
+    return live?.entityType === entity.entityType ? (live as T) : null
+  }
+
+  /**
+   * The page name to write for a `project::` / `parent-task::` target. A ref held since before
+   * a rename (an open modal or picker) resolves to the page that has its ticket ID now, so
+   * writing the link doesn't recreate the old page. Anything else is returned as passed.
+   */
+  private resolveEntityRef(ref: string | null | undefined, type: EntityType): string | null {
+    const name = stripWikiLink(ref ?? '').trim()
+    return name ? this.store.resolveEntityPageName(name, type) : null
+  }
+
+  private resolvePatchRefs(patch: TaskFieldsPatch): TaskFieldsPatch {
+    const next = { ...patch }
+    if (next.project) next.project = this.resolveEntityRef(next.project, 'project')
+    if (next.parentTask) next.parentTask = this.resolveEntityRef(next.parentTask, 'task')
+    return next
+  }
+
   private persistedNextEntityId(entityType: EntityType): number | undefined {
     return entityType === 'task' ? this.store.settings.nextTaskId : this.store.settings.nextProjectId
   }
@@ -642,31 +705,10 @@ export class EntityMutations {
     const alloc = await this.allocateUniquePageName('task', input.title)
     this.assertGraph(epoch)
     const status = input.status?.trim() || getDefaultStatusName('task', this.store.settings)
-    const project = input.project ? toWikiLink(input.project) : null
-    const parentTask = input.parentTask ? toWikiLink(input.parentTask) : null
     const scheduled = this.normalizeDateInput(input.scheduled)
     const due = this.normalizeDateInput(input.due)
     const labels = (input.labels ?? []).map((l) => l.trim()).filter(Boolean)
     const nowTs = this.formatNowTimestamp()
-
-    const propsMap: Record<string, string | null> = {
-      ...pickDuplicableProperties(input.extraProperties ?? {}),
-      status,
-      project,
-      priority: input.priority ?? null,
-      scheduled,
-      due,
-      'parent-task': parentTask,
-      labels: labels.length > 0 ? labels.join(', ') : null,
-      created: nowTs,
-      edited: nowTs,
-      'status-changed': nowTs,
-    }
-    // The initial transition lives in Block 1's `latm` comment (B2.6): no separate history block.
-    const block1Content = serializeProperties(propsMap, {
-      order: null,
-      history: [{ at: nowTs, from: null, to: status }],
-    })
 
     this.suppressEditedTouch(alloc.pageName)
     this.todoSync.suppress(`page:${alloc.pageName.toLowerCase()}`)
@@ -679,6 +721,28 @@ export class EntityMutations {
     if (!page) {
       throw new Error(`Failed to create task page "${alloc.pageName}".`)
     }
+
+    // Resolved after `createPage`, as close to the write as possible: a rename may have landed.
+    const project = this.resolveEntityRef(input.project, 'project')
+    const parentTask = this.resolveEntityRef(input.parentTask, 'task')
+    const propsMap: Record<string, string | null> = {
+      ...pickDuplicableProperties(input.extraProperties ?? {}),
+      status,
+      project: project ? toWikiLink(project) : null,
+      priority: input.priority ?? null,
+      scheduled,
+      due,
+      'parent-task': parentTask ? toWikiLink(parentTask) : null,
+      labels: labels.length > 0 ? labels.join(', ') : null,
+      created: nowTs,
+      edited: nowTs,
+      'status-changed': nowTs,
+    }
+    // The initial transition lives in Block 1's `latm` comment (B2.6): no separate history block.
+    const block1Content = serializeProperties(propsMap, {
+      order: null,
+      history: [{ at: nowTs, from: null, to: status }],
+    })
 
     await this.writeInitialBlock1(page.uuid, block1Content, epoch)
 
@@ -702,11 +766,11 @@ export class EntityMutations {
       numericId: alloc.numericId,
       title: alloc.sanitizedTitle,
       status,
-      project: input.project?.trim() || null,
+      project,
       priority: input.priority ?? null,
       scheduled,
       due,
-      parentTask: input.parentTask?.trim() || null,
+      parentTask,
       labels,
       createdAt: nowTs,
       editedAt: nowTs,
@@ -939,6 +1003,7 @@ export class EntityMutations {
     this.assertGraph(epoch)
     const existing = this.store.getTask(taskPageName)
     if (!existing) return
+    patch = this.resolvePatchRefs(patch)
 
     if (patch.parentTask !== undefined && patch.parentTask !== null) {
       if (wouldCreateCycle(existing.lowerName, patch.parentTask, this.store.tasksByLower)) {
@@ -1022,6 +1087,10 @@ export class EntityMutations {
       await this.todoSync.syncLinkedTodosForTask(existing.originalName, def.category)
       this.assertGraph(epoch)
     }
+    // Again right before the write: a target may have been renamed during the `TODO` sync.
+    patch = this.resolvePatchRefs(patch)
+    if (patch.project) propUpdates.project = toWikiLink(patch.project)
+    if (patch.parentTask) propUpdates['parent-task'] = toWikiLink(patch.parentTask)
     // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
     const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
       meta: statusChangeMeta(existing.status, patch.status, nextStatusChangedAt),
@@ -1029,34 +1098,41 @@ export class EntityMutations {
     // The block write landed in this graph; never mirror it into a newer graph's store.
     this.assertGraphAfterWrite(epoch)
 
-    const updated: TaskRecord = {
-      ...existing,
-      status: patch.status !== undefined ? patch.status : existing.status,
-      project: patch.project !== undefined ? patch.project : existing.project,
-      priority: patch.priority !== undefined ? patch.priority : existing.priority,
-      scheduled:
-        patch.scheduled !== undefined ? propUpdates.scheduled ?? null : existing.scheduled,
-      due: patch.due !== undefined ? propUpdates.due ?? null : existing.due,
-      parentTask: patch.parentTask !== undefined ? patch.parentTask : existing.parentTask,
-      labels:
-        patch.labels !== undefined
-          ? patch.labels.map((l) => l.trim()).filter(Boolean)
-          : existing.labels,
-      editedAt: nextEditedAt,
-      statusChangedAt: nextStatusChangedAt,
+    // Only what this edit changed, applied to the record as it is now (see `liveRecord`).
+    const changes: Partial<TaskRecord> = {
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.project !== undefined ? { project: patch.project } : {}),
+      ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+      ...(patch.scheduled !== undefined ? { scheduled: propUpdates.scheduled ?? null } : {}),
+      ...(patch.due !== undefined ? { due: propUpdates.due ?? null } : {}),
+      ...(patch.parentTask !== undefined ? { parentTask: patch.parentTask } : {}),
+      ...(patch.labels !== undefined
+        ? { labels: patch.labels.map((l) => l.trim()).filter(Boolean) }
+        : {}),
+      ...(shouldTouchEdited ? { editedAt: nextEditedAt } : {}),
+      ...(statusChanged ? { statusChangedAt: nextStatusChangedAt } : {}),
       ...block1RecordFields(nextBlock1),
     }
 
+    const live = this.liveRecord(existing)
+    // Deleted while the write was in flight: nothing to mirror.
+    if (!live) return
+
     const cascadeProject = patch.project !== undefined && patch.project !== existing.project
     const applyLocally = async (): Promise<void> => {
-      this.store.upsertLocalEntity(updated)
+      this.store.upsertLocalEntity({ ...live, ...changes })
 
       // Cascade project:: update to all descendant subtasks
       if (cascadeProject) {
-        const descendants = getDescendantTasks(existing.lowerName, this.store.tasksByLower.values())
+        // Under both names: mid-rename, subtasks may still point at the old one.
+        const descendants = new Set(
+          [live.lowerName, existing.lowerName].flatMap((root) =>
+            getDescendantTasks(root, this.store.tasksByLower.values())
+          )
+        )
         for (const desc of descendants) {
           await this.applyTaskFields(
-            desc.originalName,
+            this.liveRecord(desc)?.originalName ?? desc.originalName,
             { project: patch.project },
             { syncTodos: false, touchEdited: opts.touchEdited },
             epoch
@@ -1187,24 +1263,21 @@ export class EntityMutations {
     })
     this.assertGraphAfterWrite(epoch)
 
-    const updated: ProjectRecord = {
-      ...existing,
-      status: patch.status !== undefined ? patch.status : existing.status,
-      priority: patch.priority !== undefined ? patch.priority : existing.priority,
-      startDate:
-        patch.startDate !== undefined ? propUpdates['start-date'] ?? null : existing.startDate,
-      targetDate:
-        patch.targetDate !== undefined ? propUpdates['target-date'] ?? null : existing.targetDate,
-      labels:
-        patch.labels !== undefined
-          ? patch.labels.map((l) => l.trim()).filter(Boolean)
-          : existing.labels,
-      editedAt: nextEditedAt,
-      statusChangedAt: nextStatusChangedAt,
+    const live = this.liveRecord(existing)
+    if (!live) return
+    this.store.upsertLocalEntity({
+      ...live,
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+      ...(patch.startDate !== undefined ? { startDate: propUpdates['start-date'] ?? null } : {}),
+      ...(patch.targetDate !== undefined ? { targetDate: propUpdates['target-date'] ?? null } : {}),
+      ...(patch.labels !== undefined
+        ? { labels: patch.labels.map((l) => l.trim()).filter(Boolean) }
+        : {}),
+      ...(shouldTouchEdited ? { editedAt: nextEditedAt } : {}),
+      ...(statusChanged ? { statusChangedAt: nextStatusChangedAt } : {}),
       ...block1RecordFields(nextBlock1),
-    }
-
-    this.store.upsertLocalEntity(updated)
+    })
   }
 
   /**
@@ -1435,7 +1508,29 @@ export class EntityMutations {
 
     // `renamePage` addresses pages by name: never run it against a newer graph.
     this.assertGraph(epoch)
-    const wasViewingRenamedPage = prevPageName.toLowerCase() === oldLower
+    // The caller repairs links itself: the page-moved listener must not repair them again.
+    this.noteOwnPageMove(oldName)
+    // A previous route naming ANY name of this entity (the URL can lag behind an earlier rename,
+    // and `getCurrentPage` then reads nothing) is the renamed page: restoring it would recreate
+    // that old page (DT-2), so Logseq's own redirect to `newName` stands.
+    const renamedTicket = parseEntityPageName(oldName)
+    const namesRenamedEntity = (name: string | null): boolean => {
+      if (!name) return false
+      if (name.trim().toLowerCase() === oldLower) return true
+      // A cached page is a different page (e.g. the canonical one while
+      // `resolveByReassigningNewId` renames its duplicate), not a lagging name of this one.
+      if (this.store.getEntityByPageName(name)) return false
+      const parsed = parseEntityPageName(name)
+      return Boolean(
+        renamedTicket &&
+          parsed &&
+          parsed.entityType === renamedTicket.entityType &&
+          parsed.ticketId === renamedTicket.ticketId
+      )
+    }
+    const wasViewingRenamedPage =
+      namesRenamedEntity(prevPageName) ||
+      (!prevPageName && namesRenamedEntity(pageNameFromRouteHash(prevHash)))
     if (wasViewingRenamedPage) {
       await logseq.Editor.renamePage(oldName, newName)
       return
@@ -1459,8 +1554,12 @@ export class EntityMutations {
       restored = true
       cleanup()
       try {
+        const prevHashPage = pageNameFromRouteHash(prevHash)
         if (prevPageName) {
-          logseq.App.replaceState('page', { name: prevPageName })
+          // Another Task/Project page may have been renamed since it was opened.
+          logseq.App.replaceState('page', { name: this.store.resolveEntityPageName(prevPageName) })
+        } else if (prevHashPage && parseEntityPageName(prevHashPage)) {
+          logseq.App.replaceState('page', { name: this.store.resolveEntityPageName(prevHashPage) })
         } else if (prevBlockUuid) {
           logseq.App.replaceState('page', { name: prevBlockUuid })
         } else if (!prevHash || prevHash === '#/' || prevHash === '#') {
@@ -1553,7 +1652,10 @@ export class EntityMutations {
           newPageName,
           epoch
         )
-        this.store.upsertLocalEntity({ ...child, project: newPageName }, false)
+        const live = this.liveRecord(child)
+        if (live && (live.project ?? '').toLowerCase() === oldLower) {
+          this.store.upsertLocalEntity({ ...live, project: newPageName }, false)
+        }
       }
     } else {
       const subtasks = this.store
@@ -1567,9 +1669,22 @@ export class EntityMutations {
           newPageName,
           epoch
         )
-        this.store.upsertLocalEntity({ ...sub, parentTask: newPageName }, false)
+        const live = this.liveRecord(sub)
+        if (live && (live.parentTask ?? '').toLowerCase() === oldLower) {
+          this.store.upsertLocalEntity({ ...live, parentTask: newPageName }, false)
+        }
       }
     }
+  }
+
+  /**
+   * Repairs `project::` / `parent-task::` links after a rename made outside the plugin
+   * (`TaskManagerStore.setPageMovedListener`). `renameEntity` does its own repair.
+   */
+  public async repairReferencesAfterPageMove(move: EntityPageMove): Promise<void> {
+    if (this.isRenaming(move.ticketId) || this.isOwnPageMove(move.from)) return
+    await this.repairReferencesAfterRename(move.entityType, move.from, move.to)
+    this.store.notify()
   }
 
   public async deleteProject(projectPageName: string): Promise<void> {
@@ -1829,7 +1944,8 @@ export class EntityMutations {
         const nextBlock1 = await this.patchPageBlock1(entity, {}, epoch, { renameKeys: map })
         this.assertGraph(epoch)
         const fields = block1RecordFields(nextBlock1)
-        this.store.upsertLocalEntity({ ...entity, ...fields } as EntityRecord, false)
+        const live = this.liveRecord(entity)
+        if (live) this.store.upsertLocalEntity({ ...live, ...fields }, false)
         // An old key still present (and not re-created by a swap) was skipped: the page already
         // had the new key.
         const targetsOfRename = new Set(map.values())
@@ -1881,16 +1997,17 @@ export class EntityMutations {
           this.todoSync.suppress(`page:${task.lowerName}`)
           const nextBlock1 = await this.patchPageBlock1(task, { status: nextStatus }, epoch)
           this.assertGraph(epoch)
-          const updated: TaskRecord = {
-            ...task,
-            status: nextStatus,
-            ...block1RecordFields(nextBlock1),
+          const live = this.liveRecord(task)
+          if (live) {
+            this.store.upsertLocalEntity(
+              { ...live, status: nextStatus, ...block1RecordFields(nextBlock1) },
+              false
+            )
           }
-          this.store.upsertLocalEntity(updated, false)
-          if (opts.categoryChangedLower?.has(oldLower)) {
+          if (live && opts.categoryChangedLower?.has(oldLower)) {
             this.assertGraph(epoch)
             const def = resolveStatusDefinition('task', nextStatus, this.store.settings)
-            await this.todoSync.syncLinkedTodosForTask(task.originalName, def.category)
+            await this.todoSync.syncLinkedTodosForTask(live.originalName, def.category)
           }
           updatedCount++
         } catch (err) {
@@ -1918,12 +2035,13 @@ export class EntityMutations {
           this.suppressEditedTouch(project.originalName)
           const nextBlock1 = await this.patchPageBlock1(project, { status: nextStatus }, epoch)
           this.assertGraph(epoch)
-          const updated: ProjectRecord = {
-            ...project,
-            status: nextStatus,
-            ...block1RecordFields(nextBlock1),
+          const live = this.liveRecord(project)
+          if (live) {
+            this.store.upsertLocalEntity(
+              { ...live, status: nextStatus, ...block1RecordFields(nextBlock1) },
+              false
+            )
           }
-          this.store.upsertLocalEntity(updated, false)
           updatedCount++
         } catch (err) {
           if (isGraphChangedError(err)) throw err
@@ -2186,7 +2304,8 @@ export class EntityMutations {
     // Stamp onto the record as it is now: a UI edit (e.g. a status change) that landed while
     // the patch was awaited is newer than `existing` and must not be reverted. Its Block 1 is
     // then newer than `nextBlock1` too, so only the timestamps are taken from this stamp.
-    const current = this.store.getEntityByPageName(existing.lowerName) ?? existing
+    const current = this.liveRecord(existing)
+    if (!current) return true
     this.store.upsertLocalEntity({
       ...current,
       editedAt: nowTs,
