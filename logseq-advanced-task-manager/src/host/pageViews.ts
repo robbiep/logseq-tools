@@ -2,6 +2,7 @@ import type { DeletedEntityRef } from '../model/graphState'
 import { renameCustomPropertyKeysInFilter } from '../model/customProperties'
 import { sameUuid } from '../data/uuid'
 import { parseEntityPageName } from '../model/naming'
+import { deferRenderWhileTitleEditing } from '../ui/titleEditGuard'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
 import {
@@ -290,6 +291,8 @@ export class PageViewsManager {
     allowPatch = true
   ): void {
     const { store } = this.ctx
+    // DT-4: never replace an inline title input mid-edit; catch up once the edit ends.
+    if (deferRenderWhileTitleEditing(mount.mountEl, this.rerenderAfterTitleEdit)) return
     const change = store.lastChange
     const patched =
       allowPatch &&
@@ -748,6 +751,11 @@ export class PageViewsManager {
     }
   }
 
+  /** Re-runs the renders `deferRenderWhileTitleEditing` skipped (one shared instance dedupes). */
+  private readonly rerenderAfterTitleEdit = (): void => {
+    this.refreshMounted()
+  }
+
   public refreshMounted(): void {
     // Re-render sidebar Task/Project headers even without a store change: a per-page
     // "Show raw properties" toggle also lands here.
@@ -1000,7 +1008,11 @@ export class PageViewsManager {
     ui: EntityViewUiState,
     force: boolean
   ): void {
-    if (force || mounted.renderedVersion !== this.ctx.store.version) {
+    if (
+      (force || mounted.renderedVersion !== this.ctx.store.version) &&
+      // DT-4: never replace the header's title input mid-edit; catch up once the edit ends.
+      !deferRenderWhileTitleEditing(mounted.mountEl, this.rerenderAfterTitleEdit)
+    ) {
       mounted.renderedVersion = this.ctx.store.version
       if (entity.entityType === 'task') {
         renderTaskHeader(mounted.mountEl, this.ctx, entity, ui.task(entity.lowerName))

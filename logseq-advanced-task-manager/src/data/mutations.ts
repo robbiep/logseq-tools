@@ -52,7 +52,7 @@ import { pageNameFromRouteHash } from '../routeHash'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import { isPageConfirmedEmpty } from './pageEmptiness'
 import { sameUuid } from './uuid'
-import type { EntityPageMove, TaskManagerStore } from './store'
+import { isBareStubRecord, type EntityPageMove, type TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
 
 /**
@@ -1400,6 +1400,33 @@ export class EntityMutations {
     })
     this.assertGraphAfterWrite(epoch)
     this.store.removeLocalEntity(targetName, false)
+  }
+
+  /**
+   * DT-4: deletes the empty page Logseq OG auto-created at a stale pre-rename Task/Project name
+   * (visited via Back or an old link before the plugin redirected). Deletes only a page that is
+   * confirmed empty (`isPageConfirmedEmpty`) and that the store doesn't hold as a real entity
+   * (a bare stub record is fine), and keeps the current route (OG's `deletePage` redirects home).
+   * Call it only once the route has moved off `pageName`. Returns whether a page was deleted.
+   */
+  public async deleteEmptyStalePage(pageName: string): Promise<boolean> {
+    const epoch = this.store.graphEpoch
+    const held = this.store.getEntityByPageName(pageName)
+    if (held && !isBareStubRecord(held)) return false
+    const page = await logseq.Editor.getPage(pageName)
+    this.assertGraph(epoch)
+    if (!page) return false
+    const name = page.originalName || page.name || pageName
+    if (!(await isPageConfirmedEmpty(page.uuid, page.name || name))) return false
+    await this.withRoutePreserved(async () => {
+      // `deletePage` addresses the page by name, so it must not run once the graph changed.
+      this.assertGraph(epoch)
+      await logseq.Editor.deletePage(name)
+      this.routeGuard.deleted.add(name.toLowerCase())
+    })
+    this.assertGraphAfterWrite(epoch)
+    this.store.removeLocalEntity(name)
+    return true
   }
 
   /**

@@ -137,6 +137,15 @@ function areRecordMapsEqual<T extends EntityRecord>(
   return true
 }
 
+/**
+ * Whether `record` is a bare stub: a Task/Project-named page with no Block 1 content and no
+ * properties, such as the empty page Logseq OG creates when a stale name is visited (DT-4).
+ * Plugin-created entities always have a properties Block 1.
+ */
+export function isBareStubRecord(record: EntityRecord): boolean {
+  return !record.hasPropertiesBlock && !record.rawBlock1Content?.trim()
+}
+
 export class TaskManagerStore {
   public tasksByLower = new Map<string, TaskRecord>()
   public projectsByLower = new Map<string, ProjectRecord>()
@@ -576,6 +585,30 @@ export class TaskManagerStore {
     return this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower) ?? null
   }
 
+  /**
+   * `getEntityByPageName`, resolving a stale pre-rename name to the live entity by ticket ID
+   * (DT-4): `Tasks/(T-1) Alpha` resolves to the live `Tasks/(T-1) Beta`. Applies only to a
+   * parseable Task/Project name, and only when exactly one other entity of the same type holds
+   * that ticket ID, so duplicate ticket IDs never resolve to an arbitrary page. A name the store
+   * holds resolves to itself, unless that record is a bare stub (`isBareStubRecord`: the empty page
+   * Logseq creates when an old name is visited) and one real entity holds its ticket ID.
+   * Callers that navigate must still confirm the stale page is really gone or empty
+   * (`resolveStaleEntityTarget`): during a native rename the route or link can show the new name
+   * before the store has moved the record.
+   */
+  public getLiveEntity(pageName: string | null | undefined): EntityRecord | null {
+    const exact = this.getEntityByPageName(pageName)
+    const parsed = parseEntityPageName(pageName)
+    if (!parsed || (exact && !isBareStubRecord(exact))) return exact
+    const others = this.getEntitiesByTicketId(parsed.ticketId).filter(
+      (e) => e.entityType === parsed.entityType && e.lowerName !== parsed.lowerName
+    )
+    const real = others.filter((e) => !isBareStubRecord(e))
+    if (real.length === 1) return real[0]
+    if (!exact && others.length === 1) return others[0]
+    return exact
+  }
+
   /** The cached entity of the page with this uuid, whatever it is named now. */
   public getEntityByUuid(uuid: string | null | undefined): EntityRecord | null {
     if (!uuid) return null
@@ -587,9 +620,11 @@ export class TaskManagerStore {
    * The page to use for `name`: `name` itself unless it is a Task/Project page name (of
    * `type`, when given) that is not cached; then the current name of the one cached entity of
    * that type with its ticket ID, i.e. the page it was renamed to. With no such entity, or
-   * several (a ticket conflict), `name` is returned unchanged. Opening or linking a stale name
-   * makes Logseq create that page again (DT-2), so name-based navigation and link writes of
-   * Task/Project pages go through this.
+   * several (a ticket conflict), `name` is returned unchanged. Linking or routing to a stale
+   * name makes Logseq create that page again (DT-2), so `project::` / `parent-task::` writes
+   * (`resolveEntityRef`) and the rename route restore go through this. UI navigation
+   * (`openPage`) uses `getLiveEntity` + `resolveStaleEntityTarget` (DT-4), which also confirm
+   * the old page is gone or empty in Logseq before redirecting.
    */
   public resolveEntityPageName(name: string, type?: EntityType): string {
     const parsed = parseEntityPageName(name)

@@ -15,6 +15,11 @@ import { redirectNamespacePagesToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
 import {
+  isPossiblyStaleEntityName,
+  redirectStaleRoute,
+  resolveStaleEntityTarget,
+} from './host/staleEntityRedirect'
+import {
   formatRenameNotification,
   parseEntityPageName,
   sanitizeTitleForPageName,
@@ -102,10 +107,15 @@ async function main(): Promise<void> {
 
   const rawPropsOverrides = new Set<string>()
 
-  // Every name-based navigation goes through here: a Task/Project name captured before a
-  // rename resolves to the renamed page, since Logseq creates any page it is sent to (DT-2).
-  const openPage = (requestedName: string, shiftKey = false) => {
-    const pageName = store.resolveEntityPageName(requestedName)
+  const staleRedirectDeps = {
+    store,
+    isRenaming: (ticketId: string) => mutations.isRenaming(ticketId),
+  }
+  // Stale names redirected away from, whose empty auto-created page (if any) is deleted by the
+  // next route change once the route has left them (`cleanUpStalePages`).
+  const staleNamesToClean = new Set<string>()
+
+  const openResolvedPage = (pageName: string, shiftKey: boolean) => {
     if (shiftKey) {
       const opening = logseq.Editor.getPage(pageName).then((page) => {
         if (page?.uuid) {
@@ -118,6 +128,21 @@ async function main(): Promise<void> {
     } else {
       logseq.App.pushState('page', { name: pageName })
     }
+  }
+
+  // DT-4: a stale pre-rename Task/Project name (old pill, breadcrumb or title link) opens the live
+  // renamed page instead, since navigating to the old name would make Logseq recreate it. Names
+  // the store holds, and non-entity pages, open synchronously as before.
+  const openPage = (pageName: string, shiftKey = false) => {
+    if (!isPossiblyStaleEntityName(pageName, store)) {
+      openResolvedPage(pageName, shiftKey)
+      return
+    }
+    const opening = resolveStaleEntityTarget(pageName, staleRedirectDeps).then((live) => {
+      if (live) staleNamesToClean.add(pageName)
+      openResolvedPage(live ?? pageName, shiftKey)
+    })
+    reportFailure({ showToast }, opening, 'Could not open page')
   }
 
   const openTasksHubPage = async (shiftKey = false) => {
@@ -305,7 +330,10 @@ async function main(): Promise<void> {
   }
 
   const inlinePills = new InlinePillsManager(hostDoc, {
-    getEntity: (pageName) => store.getEntityByPageName(pageName),
+    // DT-4 / B2.3: a pill still showing a pre-rename name resolves to the live entity by ticket
+    // ID, so its status/field/rename edits and clicks target the renamed page, not the old one.
+    // DT-2: a pill also follows its entity by uuid / ticket ID (`InlinePillsManager.resolveTarget`).
+    getEntity: (pageName) => store.getLiveEntity(pageName),
     getEntityByUuid: (uuid) => store.getEntityByUuid(uuid),
     getEntitiesByTicketId: (ticketId) => store.getEntitiesByTicketId(ticketId),
     getProject: (pageName) => store.getProject(pageName),
@@ -490,7 +518,19 @@ async function main(): Promise<void> {
   }
   hostDoc.addEventListener('focusout', onEditorFocusOut, true)
 
-  const handleRouteChanged = async () => {
+  // Bumped on every route change, so a handler that awaited can tell a newer route arrived.
+  let routeSeq = 0
+
+  /** Deletes the empty pages left at stale names the route has since moved off (DT-4). */
+  const cleanUpStalePages = async (currentLower: string) => {
+    for (const name of Array.from(staleNamesToClean)) {
+      if (name.trim().toLowerCase() === currentLower) continue
+      staleNamesToClean.delete(name)
+      await mutations.deleteEmptyStalePage(name)
+    }
+  }
+
+  const handleRouteChanged = async (seq: number) => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
     dbChangeProcessor.scheduleFlushDeferred(120)
     pageViews.syncMainRoute()
@@ -509,6 +549,19 @@ async function main(): Promise<void> {
     const lower = pageName.trim().toLowerCase()
     const isHubPage = lower === TASKS_HUB_PAGE_LOWER
     const isEntityPage = Boolean(parseEntityPageName(pageName))
+    // DT-4: Back/Forward or a native link onto a stale pre-rename name replaces the route with the
+    // live page (the replacement route re-enters this handler, which then deletes the empty page
+    // Logseq may have created at the old name). Skipped when a newer route arrived meanwhile, so
+    // it never replaces a page the user has since moved to.
+    if (isEntityPage && isPossiblyStaleEntityName(pageName, store)) {
+      if (await redirectStaleRoute(pageName, staleRedirectDeps, () => seq === routeSeq)) {
+        staleNamesToClean.add(pageName)
+        return
+      }
+    }
+    if (seq === routeSeq && staleNamesToClean.size > 0) {
+      cleanUpStalePages(lower).catch(logFailure('Stale page cleanup'))
+    }
     sidebar.setActive(isHubPage)
     hydration.ensureHydrated('route-changed', { forceIfEmpty: isHubPage || isEntityPage })
     // Mount the Hub / Task / Project view right away (their native page is pre-hidden, so
@@ -518,7 +571,7 @@ async function main(): Promise<void> {
   }
 
   const offRoute = logseq.App.onRouteChanged(() => {
-    handleRouteChanged().catch(logFailure('Route change handling'))
+    handleRouteChanged(++routeSeq).catch(logFailure('Route change handling'))
   })
 
   // Undo/redo transactions refresh pages but never trigger plugin writes (B2.6): any write
