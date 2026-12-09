@@ -12,7 +12,8 @@
  *   the popover open, × removes one, each change is written at once;
  * - `select` / `multi-select`: the shared option picker (`openOptionPicker`, U-18-1) in single /
  *   multi mode: search, Selected section with `Clear` and remove `×`, then the other options;
- *   `select` replaces its value (and closes), `multi-select` writes each toggle;
+ *   `select` replaces its value (and closes), `multi-select` writes each toggle; typing a new
+ *   value offers `Create "<value>"`, which adds it to the definition's options (U-18-2);
  * - `date`: the shared date picker (`openDatePicker`);
  * - `checkbox`: the pill shows `<Label>: [ ]` (box checked or empty) and toggles on click.
  *
@@ -28,6 +29,7 @@
  */
 
 import {
+  addCustomPropertyOption,
   formatCustomPropertyDisplay,
   getCustomPropertyDefsFor,
   readCustomPropertyValue,
@@ -487,9 +489,13 @@ function openNodePopover(
  * `multi-select` (`'multi'` mode: each toggle writes the full list) editor: the shared
  * `openOptionPicker` (U-18-1), so both get the labels picker's U-17 layout (search, Selected
  * section with F1.6 actions and remove `×`, shared 8-row budget, scroll shadows) and live
- * undo/redo sync. Options keep their configured order; creating new options is not offered.
- * Configured options get the color control (F1.3, saved into the definition); hand-typed values
- * that are not options stay shown and removable, without one (their color isn't stored).
+ * undo/redo sync. Options keep their configured order. Typing a value that is no option (ignoring
+ * case) offers `Create "<value>"` (U-18-2): `Enter` or a click adds the sanitized value to the
+ * definition's options (`addCustomPropertyOption`, `[[Tasks]]` `latm-state` `customProperties`,
+ * capped at `MAX_CUSTOM_PROPERTY_OPTIONS`) and then selects it on the entity (Block 1 write).
+ * Configured options get the color control (F1.3, saved into the definition), new ones at once;
+ * hand-typed values that are not options stay shown and removable, without one (their color
+ * isn't stored).
  */
 function openOptionsPopover(
   ctx: UiContext,
@@ -501,15 +507,22 @@ function openOptionsPopover(
   const { doc, store } = ctx
   const multi = def.type === 'multi-select'
   const configured = def.options ?? []
-  const findOption = (value: string) =>
-    configured.find((o) => o.value.toLowerCase() === value.toLowerCase())
+  // Read the definition live: options created (or recolored) while the dialog is open count.
+  const findOption = (value: string) => {
+    const lower = value.toLowerCase()
+    const current = store.settings.customProperties.find((d) => d.key === def.key) ?? def
+    return current.options?.find((o) => o.value.toLowerCase() === lower)
+  }
   openOptionPicker(doc, anchor, {
     mode: multi ? 'multi' : 'single',
     name: def.label,
-    placeholder: `Filter ${def.label}...`,
+    placeholder: `Filter or create ${def.label.toLowerCase()}...`,
     selected: optionValues(def, entity.customProperties[def.key]),
     options: configured.map((o) => o.value),
     onChange: (next) => save(ctx, entity, def, multi ? (next.length > 0 ? next : null) : (next[0] ?? null)),
+    allowCreate: true,
+    createValue: (query) => addCustomPropertyOption(store.settings.customProperties, def.key, query)?.value ?? null,
+    onCreate: (value) => saveNewOption(ctx, def.key, value),
     live: {
       read: () => {
         const current =
@@ -544,6 +557,20 @@ function saveOptionColor(ctx: UiContext, key: string, value: string, color: stri
   const current = ctx.store.settings.customProperties
   const next = setCustomPropertyOptionColor(current, key, value, color)
   if (next === current) return
+  const patch: Partial<GraphState> = { customProperties: [...next] }
+  if (ctx.saveGraphState) ctx.saveGraphState(patch)
+  else ctx.store.updateGraphState(patch)
+}
+
+/**
+ * Adds `value` as a new option of property `key` (`[[Tasks]]` `latm-state` `customProperties`),
+ * notifying the store so Settings and every other dialog list it. Nothing is written when it
+ * is already an option or can't be added (see `addCustomPropertyOption`).
+ */
+function saveNewOption(ctx: UiContext, key: string, value: string): void {
+  const current = ctx.store.settings.customProperties
+  const next = addCustomPropertyOption(current, key, value)?.defs
+  if (!next || next === current) return
   const patch: Partial<GraphState> = { customProperties: [...next] }
   if (ctx.saveGraphState) ctx.saveGraphState(patch)
   else ctx.store.updateGraphState(patch)

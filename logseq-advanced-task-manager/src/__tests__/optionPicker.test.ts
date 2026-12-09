@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MAX_CUSTOM_PROPERTY_OPTIONS } from '../model/customProperties'
 import type { CustomPropertyDef } from '../model/types'
 import { closeActivePicker, hasActivePicker, openOptionPicker, type OptionPickerOptions } from '../ui/pickers'
 import { renderTaskHeader } from '../ui/taskHeader'
@@ -120,6 +121,29 @@ describe('openOptionPicker (U-18-1)', () => {
       expect(input().value).toBe('Perf')
     })
 
+    it('createValue normalizes the created value; null hides Create; onCreate runs before onChange', () => {
+      const calls: string[] = []
+      const onChange = open({
+        allowCreate: true,
+        createValue: (q) => (q === 'nope' ? null : q.replace(/\[|\]/g, '')),
+        onCreate: (v) => calls.push(`create:${v}`),
+      })
+      onChange.mockImplementation((next: string[]) => calls.push(`change:${next.join(',')}`))
+      type('nope')
+      expect(document.querySelector('[data-latm-label-create]')).toBeNull()
+      pressEnter()
+      expect(onChange).not.toHaveBeenCalled()
+      // Normalizes to a known value: selects it, creates nothing.
+      type('[[api]]')
+      expect(document.querySelector('[data-latm-label-create]')).toBeNull()
+      pressEnter()
+      expect(calls).toEqual(['change:API'])
+      type('[[Perf]]')
+      expect(document.querySelector('[data-latm-label-create="Perf"]')!.textContent).toBe('Create "Perf"')
+      pressEnter()
+      expect(calls).toEqual(['change:API', 'create:Perf', 'change:API,Perf'])
+    })
+
     it('with allowCreate, Enter adds and selects the new value', () => {
       const onChange = open({ allowCreate: true })
       type('Perf')
@@ -227,18 +251,84 @@ describe('custom select / multi-select dialogs use the option picker (U-18-1)', 
     expect(hasActivePicker()).toBe(true)
   })
 
-  it('select: filters options and does not create new ones', () => {
-    const { ctx, openEditor } = mount({})
+  it('select: filters options; Enter on an existing option ignoring case selects it, no duplicate', () => {
+    const { ctx, task, openEditor } = mount({})
     openEditor('phase')
     expect(section()).toBeNull()
     type('sh')
-    expect(listNames()).toEqual(['Ship'])
-    type('Deploy')
+    expect(listNames()).toEqual(['Ship', 'Create "sh"'])
+    type('[[ship]]')
     expect(listNames()).toEqual([])
     expect(document.querySelector('[data-latm-label-create]')).toBeNull()
     pressEnter()
-    expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+    expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(task, 'phase', 'Ship')
     expect(ctx.store.settings.customProperties.find((d) => d.key === 'phase')!.options).toHaveLength(3)
+  })
+
+  it('select: Enter creates a new option, saves it to the definition and replaces the value (U-18-2)', () => {
+    const { ctx, task, openEditor } = mount({ phase: 'Build' })
+    openEditor('phase')
+    type('  Deploy, prod ')
+    const create = document.querySelector<HTMLButtonElement>('[data-latm-label-create]')!
+    expect(create.getAttribute('data-latm-label-create')).toBe('Deploy prod')
+    expect(create.textContent).toBe('Create "Deploy prod"')
+    pressEnter()
+    expect(ctx.store.settings.customProperties.find((d) => d.key === 'phase')!.options).toEqual([
+      { value: 'Plan' },
+      { value: 'Build' },
+      { value: 'Ship' },
+      { value: 'Deploy prod' },
+    ])
+    expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledTimes(1)
+    expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(task, 'phase', 'Deploy prod')
+    expect(hasActivePicker()).toBe(false)
+  })
+
+  it('multi-select: clicking Create adds the option, selects it, and it gets a color control', () => {
+    const { ctx, task, openEditor } = mount({ areas: 'UI' })
+    openEditor('areas')
+    type('[[Perf]]')
+    document.querySelector<HTMLButtonElement>('[data-latm-label-create="Perf"]')!.click()
+    expect(ctx.store.settings.customProperties.find((d) => d.key === 'areas')!.options!.map((o) => o.value)).toEqual(
+      ['UI', 'API', 'Docs', 'Perf']
+    )
+    expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(task, 'areas', ['UI', 'Perf'])
+    expect(selectedNames()).toEqual(['UI', 'Perf'])
+    expect(input().value).toBe('')
+    expect(hasActivePicker()).toBe(true)
+
+    document.querySelector<HTMLButtonElement>('[data-latm-label-color-btn="Perf"]')!.click()
+    document
+      .querySelector<HTMLButtonElement>('[data-latm-label-color-palette="Perf"] [data-swatch-color="#22c55e"]')!
+      .click()
+    expect(ctx.store.settings.customProperties.find((d) => d.key === 'areas')!.options![3]).toEqual({
+      value: 'Perf',
+      color: '#22c55e',
+    })
+  })
+
+  it('offers no Create row for values that sanitize to nothing or once the options are full', () => {
+    const { ctx, store, openEditor } = mount({})
+    openEditor('areas')
+    type(' , ')
+    expect(document.querySelector('[data-latm-label-create]')).toBeNull()
+    pressEnter()
+    expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+    closeActivePicker()
+
+    const full = Array.from({ length: MAX_CUSTOM_PROPERTY_OPTIONS }, (_, i) => ({ value: `Opt ${i}` }))
+    store.updateGraphState(
+      { customProperties: DEFS.map((d) => (d.key === 'areas' ? { ...d, options: full } : d)) },
+      { persist: false }
+    )
+    openEditor('areas')
+    type('Perf')
+    expect(document.querySelector('[data-latm-label-create]')).toBeNull()
+    pressEnter()
+    expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+    expect(store.settings.customProperties.find((d) => d.key === 'areas')!.options).toHaveLength(
+      MAX_CUSTOM_PROPERTY_OPTIONS
+    )
   })
 
   it('multi-select: toggles write the full list; removing the last value clears it', () => {
