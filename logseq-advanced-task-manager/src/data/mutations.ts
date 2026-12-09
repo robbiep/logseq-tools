@@ -152,6 +152,53 @@ function getHostWindow(): Window | null {
   }
 }
 
+/** Lower-case `:block/name` prefix of every page of `entityType`, as matched by Datalog. */
+const LIVE_ENTITY_NAME_PREFIX: Record<EntityType, string> = {
+  task: 'tasks/(t-',
+  project: 'projects/(p-',
+}
+
+/**
+ * Every `Tasks/(T-…` / `Projects/(P-…` page name currently in Logseq's DB, read live for ID
+ * allocation (DT-3). A Datalog prefix query on `:block/name` (lower-cased names, which
+ * `parseEntityPageName` accepts) is tried first; if Datalog is unavailable or fails it falls
+ * back to the O(N) `getAllPages()`. Returns `null` when neither could be read.
+ */
+async function readLiveEntityPageNames(entityType: EntityType): Promise<string[] | null> {
+  const prefix = LIVE_ENTITY_NAME_PREFIX[entityType]
+  try {
+    const rows = (await logseq.DB.datascriptQuery(`
+      [:find ?name
+       :where
+       [?p :block/name ?name]
+       [(clojure.string/starts-with? ?name ${JSON.stringify(prefix)})]]
+    `)) as unknown
+    if (Array.isArray(rows)) {
+      const names: string[] = []
+      for (const row of rows) {
+        const name: unknown = Array.isArray(row) ? row[0] : row
+        if (typeof name === 'string') names.push(name)
+      }
+      return names
+    }
+  } catch (err) {
+    console.warn('[logseq-advanced-task-manager] live entity name query failed:', err)
+  }
+  try {
+    const pages = await logseq.Editor.getAllPages()
+    if (!Array.isArray(pages)) return null
+    const names: string[] = []
+    for (const p of pages) {
+      const name = p.originalName || p.name
+      if (name && name.toLowerCase().startsWith(prefix)) names.push(name)
+    }
+    return names
+  } catch (err) {
+    console.warn('[logseq-advanced-task-manager] getAllPages() failed:', err)
+    return null
+  }
+}
+
 type TaskFieldsPatch = Partial<{
   status: string
   project: string | null
@@ -537,14 +584,24 @@ export class EntityMutations {
    * Picks the next free `T-N` / `P-N` page name. Call it inside `withCreationLock` together
    * with the write that claims the name, or a concurrent create can pick the same ID.
    *
-   * Once the store has hydrated it holds every Task/Project page, so the names come from the
-   * store plus this epoch's earlier allocations; only before hydration does it fall back to
-   * the O(N) `getAllPages()` IPC. The `getPage(candidate)` / ticket-ID loop still skips IDs
-   * taken by pages the store hasn't seen yet.
+   * The taken IDs come from the store, this epoch's earlier allocations, and a live read of
+   * every `Tasks/(T-` / `Projects/(P-` page in Logseq's DB (`readLiveEntityPageNames`). The
+   * live read runs even once the store has hydrated (DT-3): `hasHydratedGraph` turns true
+   * after the first page pass, which can predate indexing of some entity pages, and pages
+   * made outside the plugin (`Cmd+K`, file sync) only reach the store later, so the store
+   * alone could hand out an ID that already exists. The `getPage(candidate)` / ticket-ID
+   * loop then also skips exact-title collisions.
    *
    * Scanning starts at the graph-synced `nextTaskId` / `nextProjectId` floor when that is
-   * higher, so IDs of deleted entities are never reused. Callers advance the floor with
+   * higher, so IDs of deleted entities are never reused. Before `[[Tasks]]` graph state has
+   * settled the floor isn't in `settings` yet, so it is read from `[[Tasks]]` directly
+   * (`store.readDiskNextEntityId`). Callers advance the floor with
    * `advanceNextEntityIdCounter` once the page claiming the ID exists.
+   *
+   * Throws when both live reads (Datalog and `getAllPages()`) fail on a graph that hasn't
+   * hydrated, and when `[[Tasks]]` can't be read before settling. A live read that succeeds
+   * but comes back empty while Logseq is still loading is not detected: as before, the
+   * allocation then relies on the store, the floor and the `getPage(candidate)` check.
    */
   public async allocateUniquePageName(
     entityType: EntityType,
@@ -569,27 +626,35 @@ export class EntityMutations {
 
     const existingNames = new Set<string>(this.store.getAllEntityPageNames())
     for (const name of allocated) existingNames.add(name)
-    if (!this.store.hasHydratedGraph) {
-      try {
-        const pages = await logseq.Editor.getAllPages()
-        for (const p of pages ?? []) {
-          if (p.originalName) existingNames.add(p.originalName)
-          else if (p.name) existingNames.add(p.name)
-        }
-      } catch {
-        // Ignore if getAllPages unavailable
-      }
+    const liveNames = await readLiveEntityPageNames(entityType)
+    if (liveNames) {
+      for (const name of liveNames) existingNames.add(name)
+    } else if (!this.store.hasHydratedGraph) {
+      throw new Error(
+        'Could not read existing Tasks/Projects pages to pick a free ID. Try again in a moment.'
+      )
+    }
+    // Ticket IDs held by any known page, whatever its title (names may be lower-cased).
+    const takenTicketIds = new Set<string>()
+    for (const name of existingNames) {
+      const parsed = parseEntityPageName(name)
+      if (parsed?.entityType === entityType) takenTicketIds.add(parsed.ticketId)
     }
 
-    let numericId = Math.max(
-      computeNextNumericId(existingNames, entityType),
-      this.persistedNextEntityId(entityType) ?? 1
-    )
+    // Before settling, `settings` holds only in-memory counter bumps: add the on-disk floor.
+    const floor = this.store.hasSettledGraphState
+      ? this.persistedNextEntityId(entityType)
+      : Math.max(
+          (await this.store.readDiskNextEntityId(entityType)) ?? 1,
+          this.persistedNextEntityId(entityType) ?? 1
+        )
+    let numericId = Math.max(computeNextNumericId(existingNames, entityType), floor ?? 1)
     while (true) {
       const candidate = formatEntityPageName(entityType, numericId, sanitized)
       const ticketId = formatTicketId(entityType, numericId)
       const conflictByName = await logseq.Editor.getPage(candidate)
-      const conflictById = this.store.entitiesByTicketId.has(ticketId)
+      const conflictById =
+        this.store.entitiesByTicketId.has(ticketId) || takenTicketIds.has(ticketId)
       if (!conflictByName && !conflictById) {
         // Reserved even if the caller's write later fails: it may have landed anyway, and a
         // skipped number is harmless while a reused one is a duplicate ticket ID.

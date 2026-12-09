@@ -7,7 +7,8 @@
  * implementations behave like a minimal, consistent Logseq graph.
  *
  * Deliberate simplifications (override the spy when a test needs more fidelity):
- * - `DB.datascriptQuery` returns `[]`; Datalog is not evaluated.
+ * - `DB.datascriptQuery` returns `[]`; Datalog is not evaluated, except the `:block/name`
+ *   prefix query of ID allocation (`liveEntityNameRows`), answered from the fake's pages.
  * - Page `properties` come from the seed / `createPage` argument only; they are NOT re-derived
  *   from Block 1 content after `updateBlock`.
  * - `insertBlock`/`insertBatchBlock`/`moveBlock` with `sibling: false` / `children: true` place the
@@ -453,7 +454,10 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
   // ---------- DB / App / UI / settings ----------
 
   const DB = {
-    datascriptQuery: vi.fn(async (_query: string, ..._inputs: unknown[]): Promise<unknown> => []),
+    datascriptQuery: vi.fn(
+      async (query: string, ..._inputs: unknown[]): Promise<unknown> =>
+        liveEntityNameRows(query, Array.from(pages.values(), (p) => p.originalName)) ?? []
+    ),
     onChanged: vi.fn((cb: (payload: DbChangedPayload) => void) => {
       dbListeners.add(cb)
       return () => {
@@ -565,12 +569,31 @@ function flattenContents(blocks: BlockEntity[]): string[] {
 }
 
 /**
+ * Answers ID allocation's live page-name query (`[:find ?name … (clojure.string/starts-with?
+ * ?name "<prefix>")]`) with the lower-cased names of `pageNames` matching the prefix, like
+ * `:block/name`. `undefined` for any other query.
+ */
+function liveEntityNameRows(query: string, pageNames: string[]): string[][] | undefined {
+  if (!/\[:find \?name\s/.test(query)) return undefined
+  const literal = /starts-with\? \?name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
+  if (!literal) return undefined
+  const prefix = JSON.parse(literal) as string
+  return pageNames
+    .map((n) => n.toLowerCase())
+    .filter((n) => n.startsWith(prefix))
+    .map((n) => [n])
+}
+
+/**
  * Answers the two `isPageConfirmedEmpty` Datalog queries from the fake graph (the fake does not
  * evaluate Datalog). `contents` overrides what the content query reports, simulating a block
- * tree API that lags behind the DB. Every other query (e.g. reference lookups) returns `[]`.
+ * tree API that lags behind the DB. The live page-name query is still answered
+ * (`liveEntityNameRows`); every other query (e.g. reference lookups) returns `[]`.
  */
 export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): void {
   fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
+    const live = liveEntityNameRows(query, fake.inspect.pageNames())
+    if (live) return live
     const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
     if (!literal) return []
     const page = fake.inspect.page(JSON.parse(literal) as string)
