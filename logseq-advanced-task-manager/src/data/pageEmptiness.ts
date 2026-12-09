@@ -43,8 +43,10 @@ function rowStrings(rows: unknown): string[] | null {
  * an empty stub. Resolves `true` only when the page is confirmed to hold no non-whitespace block
  * content; any doubt resolves `false` so the caller keeps the page.
  *
- * - `getPageBlocksTree` throwing or returning `null`/`undefined` (Logseq still indexing, page not
- *   loaded yet) is treated as unknown, never as empty.
+ * - `getPageBlocksTree` throwing (or returning a non-array) is treated as unknown, never as empty.
+ * - `getPageBlocksTree` returning `null`/`undefined` (a virtual stub with no `.md` file yet, or a
+ *   page Logseq has not loaded) is confirmed empty only by Datalog: same `:block/uuid` identity
+ *   check as below, and the page must have zero `:block/page` blocks (not merely blank ones).
  * - A tree with any non-blank block (at any depth) is not empty.
  * - An empty or all-blank tree may be stale, so it is cross-checked with Datalog: the page must
  *   resolve by `:block/name` (`pageLowerName`) to the same `:block/uuid` (`pageUuid`), and none of
@@ -65,8 +67,10 @@ export async function isPageConfirmedEmpty(
     console.warn(`${LOG_PREFIX} getPageBlocksTree failed; keeping page "${name}":`, err)
     return false
   }
-  if (!Array.isArray(blocks)) return false
-  if (!isPageBlocksEmpty(blocks as BlockLike[])) return false
+  const treeMissing = blocks == null
+  if (!treeMissing && (!Array.isArray(blocks) || !isPageBlocksEmpty(blocks as BlockLike[]))) {
+    return false
+  }
 
   try {
     const uuids = rowStrings(await logseq.DB.datascriptQuery(pageUuidQuery(name)))
@@ -75,7 +79,9 @@ export async function isPageConfirmedEmpty(
     }
     const contents = rowStrings(await logseq.DB.datascriptQuery(pageContentQuery(name)))
     if (!contents) return false
-    return contents.every((content) => content.trim().length === 0)
+    return treeMissing
+      ? contents.length === 0
+      : contents.every((content) => content.trim().length === 0)
   } catch (err) {
     console.warn(`${LOG_PREFIX} emptiness query failed; keeping page "${name}":`, err)
     return false

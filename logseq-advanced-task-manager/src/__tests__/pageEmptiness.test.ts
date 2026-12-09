@@ -75,8 +75,19 @@ describe('isPageConfirmedEmpty', () => {
   it.each([
     ['null', null],
     ['undefined', undefined],
-  ])('never treats a %s block tree as empty', async (_label, value) => {
+  ])('confirms a virtual stub (%s tree) when Datalog finds zero blocks (DT-6)', async (_l, value) => {
     fake.Editor.getPageBlocksTree.mockResolvedValueOnce(value as unknown as BlockEntity[])
+    await expect(check()).resolves.toBe(true)
+  })
+
+  it('keeps a page with a null tree when Datalog finds blocks, even blank ones', async () => {
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as unknown as BlockEntity[])
+    answerEmptinessQueries(fake, ['  '])
+    await expect(check()).resolves.toBe(false)
+  })
+
+  it('keeps the page when getPageBlocksTree returns a non-array', async () => {
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce({} as unknown as BlockEntity[])
     await expect(check()).resolves.toBe(false)
     expect(fake.DB.datascriptQuery).not.toHaveBeenCalled()
   })
@@ -180,9 +191,10 @@ describe('TicketReconciler delete guards', () => {
     })
 
     it.each([
-      ['returns null', null],
+      ['returns null while Datalog reports content', null],
       ['throws', new Error('not indexed yet')],
     ] as const)('keeps the duplicate when getPageBlocksTree %s', async (_label, value) => {
+      answerEmptinessQueries(fake, ['Unmerged notes'])
       stubTree(value)
       await resolve()
       expect(fake.Editor.deletePage).not.toHaveBeenCalled()
@@ -208,12 +220,21 @@ describe('TicketReconciler delete guards', () => {
       expect(onConflictDetected).not.toHaveBeenCalled()
     })
 
+    it('auto-renames over a virtual stub whose tree is null (DT-6)', async () => {
+      stubTree(null)
+      await editRefBlock()
+      expect(fake.Editor.deletePage).toHaveBeenCalledWith(STUB)
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANONICAL, 'Task 2')
+      expect(onConflictDetected).not.toHaveBeenCalled()
+    })
+
     it.each([
-      ['returns null', null],
+      ['returns null while Datalog reports content', null],
       ['throws', new Error('not indexed yet')],
     ] as const)(
       'raises a conflict instead of deleting when getPageBlocksTree %s',
       async (_label, value) => {
+        answerEmptinessQueries(fake, ['Unmerged notes'])
         stubTree(value)
         await editRefBlock()
         expect(fake.Editor.deletePage).not.toHaveBeenCalled()
@@ -223,6 +244,16 @@ describe('TicketReconciler delete guards', () => {
         )
       }
     )
+
+    it('lifts post-write suppression for undo/redo blocks (DT-6)', async () => {
+      reconciler.suppressBlock('ref')
+      await editRefBlock()
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+      await reconciler.handleChangedBlocks([fake.inspect.block('ref')!], null, {
+        historyUuids: ['ref'],
+      })
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANONICAL, 'Task 2')
+    })
 
     it('raises a conflict when the tree is [] but Datalog reports content', async () => {
       answerEmptinessQueries(fake, ['Notes the tree API missed'])
@@ -244,12 +275,12 @@ describe('TicketReconciler delete guards', () => {
     })
 
     it.each([
-      ['returns null', null],
+      ['returns null while Datalog reports content', null],
       ['returns [] while Datalog reports content', []],
     ] as const)(
       'aborts without deleting when getPageBlocksTree %s',
-      async (label, value) => {
-        if (label.includes('Datalog')) answerEmptinessQueries(fake, ['Unmerged notes'])
+      async (_label, value) => {
+        answerEmptinessQueries(fake, ['Unmerged notes'])
         stubTree(value as BlockEntity[] | null)
         await expect(resolve()).rejects.toThrow(/nothing was renamed or deleted/)
         expect(fake.Editor.deletePage).not.toHaveBeenCalled()

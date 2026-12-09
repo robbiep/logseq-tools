@@ -112,6 +112,8 @@ interface DbChangeBatch {
   /** Changed block uuids per unresolved page db id. */
   pageIdBlocks: Map<number, string[]>
   blockBatch: BlockEntity[]
+  /** Blocks changed by an undo/redo: reconciled only (DT-6). */
+  historyBlocks: BlockEntity[]
   shouldRefreshTasksState: boolean
 }
 
@@ -174,6 +176,7 @@ export class DbChangeProcessor {
   private readonly pendingPageIdBlocks = new Map<number, Set<string>>()
   /** Latest version of each changed block, keyed by uuid. */
   private readonly pendingChangedBlocks = new Map<string, BlockEntity>()
+  private readonly pendingHistoryBlocks = new Map<string, BlockEntity>()
   private pendingTasksPageChanged = false
 
   /** Tail of the serialized batch chain; never rejects. */
@@ -197,9 +200,9 @@ export class DbChangeProcessor {
    *
    * `fromHistory` marks a Logseq undo/redo transaction (`isHistoryTx(txMeta)`, B2.6): its
    * pages are still refreshed, but it never stamps `edited::` / `status-changed::`, records a
-   * status transition, syncs linked `TODO`s or runs the reconciler. Any such write would push a
-   * new entry onto Logseq's undo stack, clearing its redo stack and recording the undone change
-   * as a new one.
+   * status transition or syncs linked `TODO`s. Any such write would push a new entry onto
+   * Logseq's undo stack, clearing its redo stack and recording the undone change as a new one.
+   * Its blocks still go to the reconciler (DT-6, see `processBatch`).
    */
   public enqueue(
     blocks: BlockEntity[] | null | undefined,
@@ -210,7 +213,9 @@ export class DbChangeProcessor {
     if (Array.isArray(blocks)) {
       for (const blk of blocks) {
         if (!blk) continue
-        if (blk.uuid && !fromHistory) this.pendingChangedBlocks.set(blk.uuid, blk)
+        if (blk.uuid) {
+          ;(fromHistory ? this.pendingHistoryBlocks : this.pendingChangedBlocks).set(blk.uuid, blk)
+        }
         const page = blk.page as { id?: unknown; originalName?: unknown; name?: unknown } | undefined
         const pageName =
           nameOf(page) ?? (page ? null : nameOf(blk as { originalName?: unknown; name?: unknown }))
@@ -275,6 +280,7 @@ export class DbChangeProcessor {
       pageBlocks: toArrayMap(this.pendingPageBlocks),
       pageIdBlocks: toArrayMap(this.pendingPageIdBlocks),
       blockBatch: Array.from(this.pendingChangedBlocks.values()),
+      historyBlocks: Array.from(this.pendingHistoryBlocks.values()),
       shouldRefreshTasksState: this.pendingTasksPageChanged,
     }
     this.clearPending()
@@ -352,6 +358,7 @@ export class DbChangeProcessor {
     this.pendingPageBlocks.clear()
     this.pendingPageIdBlocks.clear()
     this.pendingChangedBlocks.clear()
+    this.pendingHistoryBlocks.clear()
     this.pendingTasksPageChanged = false
   }
 
@@ -406,7 +413,7 @@ export class DbChangeProcessor {
     const { store, mutations, todoSync, reconciler, pageIndex, hydration, observer } = this.deps
     const { runStage } = this.createStageRunner(gen)
 
-    const { pageIdBatch, blockBatch } = batch
+    const { pageIdBatch, blockBatch, historyBlocks } = batch
     const pageBlocks = new Map<string, Set<string>>()
     for (const [name, uuids] of batch.pageBlocks) {
       for (const uuid of uuids) addToSetMap(pageBlocks, name, uuid)
@@ -481,8 +488,18 @@ export class DbChangeProcessor {
         })
       )
       if (!synced) return
+    }
+
+    // DT-6: undo/redo blocks are reconciled too, so undoing an inline link rename (the block is
+    // back to `[[Tasks/(T-1) Alpha]]`) renames the task back. That rename clears Logseq's redo
+    // stack (accepted trade-off).
+    if (blockBatch.length > 0 || historyBlocks.length > 0) {
       const reconciled = await runStage('reconcile', () =>
-        reconciler.handleChangedBlocks(blockBatch, this.deps.getHostDoc())
+        reconciler.handleChangedBlocks(
+          historyBlocks.length > 0 ? [...blockBatch, ...historyBlocks] : blockBatch,
+          this.deps.getHostDoc(),
+          { historyUuids: historyBlocks.map((b) => b.uuid) }
+        )
       )
       if (!reconciled) return
     }
