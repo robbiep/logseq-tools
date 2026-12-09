@@ -42,6 +42,11 @@ function isBlankSubtree(block: BlockEntity | BlockUUIDTuple): boolean {
   return (block.children ?? []).every(isBlankSubtree)
 }
 
+/** Delay after a ticket's renames settle before a skipped block is re-checked (DB events land). */
+const TICKET_IDLE_RECHECK_MS = 300
+/** Polls while the ticket is still busy (reconciling has no promise): about 15 s in all. */
+const TICKET_IDLE_MAX_CHECKS = 50
+
 export class TicketReconciler {
   private store: TaskManagerStore
   private mutations: EntityMutations
@@ -51,6 +56,14 @@ export class TicketReconciler {
   private reconcilingTickets = new Set<string>()
   private deferredBlockUuids = new Set<string>()
   private deferredTimer: ReturnType<typeof setTimeout> | null = null
+  /**
+   * Blocks with a link skipped because its ticket was being renamed or reconciled (lower-cased
+   * uuids), re-checked once that settles (`recheckWhenTicketIdle`), and their pending timers.
+   */
+  private blocksWaitingOnTicket = new Set<string>()
+  private ticketIdleTimers = new Set<ReturnType<typeof setTimeout>>()
+  /** Host document of the latest batch, for the editing check of a re-checked block. */
+  private hostDoc: Document | null = null
   private destroyed = false
 
   constructor(
@@ -89,6 +102,7 @@ export class TicketReconciler {
     opts: { historyUuids?: string[] } = {}
   ): Promise<void> {
     if (this.destroyed || !Array.isArray(blocks) || blocks.length === 0) return
+    this.hostDoc = hostDoc
     for (const uuid of opts.historyUuids ?? []) this.suppressedBlocks.delete(uuid.toLowerCase())
 
     const candidateUuids = new Set<string>()
@@ -148,6 +162,9 @@ export class TicketReconciler {
     this.deferredBlockUuids.clear()
     this.suppressedBlocks.clear()
     this.reconcilingTickets.clear()
+    for (const timer of this.ticketIdleTimers) clearTimeout(timer)
+    this.ticketIdleTimers.clear()
+    this.blocksWaitingOnTicket.clear()
   }
 
   public async resolveByRenamingCanonical(
@@ -308,7 +325,15 @@ export class TicketReconciler {
     await this.reconcileCommittedBlock(uuid)
   }
 
-  private async reconcileCommittedBlock(blockUuid: string): Promise<void> {
+  /**
+   * `recheck`: a re-check of a block skipped while its ticket was busy. Its links may have been
+   * read mid-rename, so a link to a page that doesn't exist is not taken as a rename request
+   * (only a link the user typed, which made Logseq create the page, is).
+   */
+  private async reconcileCommittedBlock(
+    blockUuid: string,
+    opts: { recheck?: boolean } = {}
+  ): Promise<void> {
     if (this.destroyed || this.isBlockSuppressed(blockUuid)) return
 
     const latestBlock = await logseq.Editor.getBlock(blockUuid)
@@ -318,8 +343,11 @@ export class TicketReconciler {
     if (allLinksInBlock.length === 0) return
 
     for (const link of allLinksInBlock) {
-      // `isRenaming`: a rename's own mid-flight events would read as a conflict.
+      // `isRenaming`: a rename's own mid-flight events would read as a conflict. The block is
+      // re-checked once the ticket is idle: dropping it would strand a link the user typed
+      // meanwhile, leaving its auto-created page as a duplicate (DT-2).
       if (this.reconcilingTickets.has(link.ticketId) || this.mutations.isRenaming(link.ticketId)) {
+        this.recheckWhenTicketIdle(link.ticketId, blockUuid)
         continue
       }
 
@@ -385,6 +413,7 @@ export class TicketReconciler {
       }
 
       if (decision.action === 'auto-rename-stub') {
+        if (opts.recheck && !targetPage) continue
         this.reconcilingTickets.add(link.ticketId)
         try {
           const actualStubName = targetPage?.originalName || targetPage?.name || decision.to.originalName
@@ -416,6 +445,57 @@ export class TicketReconciler {
           triggeringBlockUuid: blockUuid,
         })
       }
+    }
+  }
+
+  /**
+   * Re-checks `blockUuid` once `ticketId` has no rename queued or running and is not being
+   * reconciled (polled, as reconciling has no promise), through the usual editing deferral.
+   * Gives up after `TICKET_IDLE_MAX_CHECKS` polls; a later edit of the block is checked anyway.
+   */
+  private recheckWhenTicketIdle(ticketId: string, blockUuid: string, attempt = 0): void {
+    const key = blockUuid.toLowerCase()
+    if (this.destroyed || (attempt === 0 && this.blocksWaitingOnTicket.has(key))) return
+    this.blocksWaitingOnTicket.add(key)
+    const epoch = this.store.graphEpoch
+    void this.mutations.whenRenameSettled(ticketId).then(() => {
+      const timer = setTimeout(() => {
+        this.ticketIdleTimers.delete(timer)
+        if (this.destroyed || this.store.graphEpoch !== epoch) {
+          this.blocksWaitingOnTicket.delete(key)
+          return
+        }
+        if (this.reconcilingTickets.has(ticketId) || this.mutations.isRenaming(ticketId)) {
+          if (attempt + 1 < TICKET_IDLE_MAX_CHECKS) {
+            this.recheckWhenTicketIdle(ticketId, blockUuid, attempt + 1)
+          } else {
+            this.blocksWaitingOnTicket.delete(key)
+          }
+          return
+        }
+        this.blocksWaitingOnTicket.delete(key)
+        void this.recheckBlock(blockUuid)
+      }, TICKET_IDLE_RECHECK_MS)
+      this.ticketIdleTimers.add(timer)
+    })
+  }
+
+  private async recheckBlock(blockUuid: string): Promise<void> {
+    try {
+      if (await isBlockActivelyEditing(blockUuid, this.hostDoc)) {
+        // Still being typed into: the regular deferral re-checks it once editing ends.
+        this.deferredBlockUuids.add(blockUuid)
+        this.scheduleFlushDeferred(this.hostDoc, 450)
+        return
+      }
+      await this.reconcileCommittedBlock(blockUuid, { recheck: true })
+    } catch (err) {
+      if (isGraphChangedError(err)) return
+      console.error('[logseq-advanced-task-manager] deferred reconcile failed:', err)
+      this.callbacks.showToast(
+        err instanceof Error ? err.message : 'Failed to reconcile a renamed link',
+        'error'
+      )
     }
   }
 

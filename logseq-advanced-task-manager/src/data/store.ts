@@ -24,6 +24,7 @@ import {
 } from '../model/reconcile'
 import type {
   EntityRecord,
+  EntityType,
   GraphState,
   HubViewState,
   PluginSettings,
@@ -40,8 +41,17 @@ import {
   type ReadGraphStateResult,
   type ReadGraphStateStatus,
 } from './graphState'
+import { sameUuid } from './uuid'
 
 type StoreListener = () => void
+
+/** A cached entity whose page was found renamed (`TaskManagerStore.setPageMovedListener`). */
+export interface EntityPageMove {
+  entityType: EntityType
+  ticketId: string
+  from: string
+  to: string
+}
 
 /**
  * What a store notification changed (S6.7), exposed as `store.lastChange` for the
@@ -132,6 +142,9 @@ export class TaskManagerStore {
   public projectsByLower = new Map<string, ProjectRecord>()
   public entitiesByTicketId = new Map<string, EntityRecord>()
   private entitiesByTicketIdAll = new Map<string, EntityRecord[]>()
+  /** Lower-cased page uuid → `lowerName` of the cached entity (see `getEntityByUuid`). */
+  private lowerNameByUuid = new Map<string, string>()
+  private pageMovedListener: ((move: EntityPageMove) => void) | null = null
   private labelsCache = new Set<string>()
   /**
    * Stale-read guard (B2.4). Every in-memory entity write that does not come from a Logseq
@@ -563,6 +576,40 @@ export class TaskManagerStore {
     return this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower) ?? null
   }
 
+  /** The cached entity of the page with this uuid, whatever it is named now. */
+  public getEntityByUuid(uuid: string | null | undefined): EntityRecord | null {
+    if (!uuid) return null
+    const record = this.getEntityByPageName(this.lowerNameByUuid.get(uuid.toLowerCase()))
+    return record && sameUuid(record.uuid, uuid) ? record : null
+  }
+
+  /**
+   * The page to use for `name`: `name` itself unless it is a Task/Project page name (of
+   * `type`, when given) that is not cached; then the current name of the one cached entity of
+   * that type with its ticket ID, i.e. the page it was renamed to. With no such entity, or
+   * several (a ticket conflict), `name` is returned unchanged. Opening or linking a stale name
+   * makes Logseq create that page again (DT-2), so name-based navigation and link writes of
+   * Task/Project pages go through this.
+   */
+  public resolveEntityPageName(name: string, type?: EntityType): string {
+    const parsed = parseEntityPageName(name)
+    if (!parsed || (type && parsed.entityType !== type) || this.getEntityByPageName(name)) {
+      return name
+    }
+    const matches = this.getEntitiesByTicketId(parsed.ticketId).filter(
+      (e) => e.entityType === parsed.entityType
+    )
+    return matches.length === 1 ? matches[0].originalName : name
+  }
+
+  /**
+   * Called when a `refreshPages` read shows a cached entity's page under a new name (a native
+   * or external rename), after the old record was evicted. Not called for undo/redo reads.
+   */
+  public setPageMovedListener(listener: ((move: EntityPageMove) => void) | null): void {
+    this.pageMovedListener = listener
+  }
+
   public getTask(pageName: string | null | undefined): TaskRecord | null {
     if (!pageName) return null
     return this.tasksByLower.get(pageName.trim().toLowerCase()) ?? null
@@ -624,6 +671,7 @@ export class TaskManagerStore {
     this.projectsByLower.clear()
     this.entitiesByTicketId.clear()
     this.entitiesByTicketIdAll.clear()
+    this.lowerNameByUuid.clear()
     this.unconfirmedWrites.clear()
     this.cancelUnconfirmedRechecks()
     this.contentSignatures.clear()
@@ -873,7 +921,14 @@ export class TaskManagerStore {
     }
   }
 
-  public async refreshPages(pageNames: string[]): Promise<void> {
+  /**
+   * Re-reads `pageNames` into the cache. `fromHistory` names pages changed by an undo/redo,
+   * whose renames are never reported to the page-moved listener (it writes).
+   */
+  public async refreshPages(
+    pageNames: string[],
+    opts: { fromHistory?: ReadonlySet<string> } = {}
+  ): Promise<void> {
     const unique = Array.from(new Set(pageNames.map((n) => n.trim()).filter(Boolean)))
     let changed = false
 
@@ -899,6 +954,11 @@ export class TaskManagerStore {
         // A stale read of a page just written locally: keep the local state; a re-read is
         // scheduled. See `unconfirmedWrites`.
         if (this.rejectsReadForUnconfirmedWrite(parsed.lowerName, record)) continue
+        const moved = await this.evictRenamedEntity(record)
+        if (moved) {
+          changed = true
+          if (!opts.fromHistory?.has(name)) this.pageMovedListener?.(moved)
+        }
         this.contentSignatures.set(record.lowerName, meaningfulContentSignature(blocks))
         const prev = this.getEntityByPageName(record.lowerName)
         if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
@@ -912,6 +972,28 @@ export class TaskManagerStore {
     // Upserts/removes above marked labels dirty only if some entity's labels changed, and
     // noted what changed (one task's refresh stays patchable).
     if (changed) this.deliver()
+  }
+
+  /**
+   * Drops the cached entity that `read`'s page was cached as under another name, once Logseq
+   * confirms the page no longer answers to that name. Only reads may evict: a local write
+   * carrying a pre-rename record must never remove the renamed one.
+   */
+  private async evictRenamedEntity(read: EntityRecord): Promise<EntityPageMove | null> {
+    const prior = this.getEntityByUuid(read.uuid)
+    if (!prior || prior.lowerName === read.lowerName) return null
+    const epoch = this.epoch
+    const stillThere = await logseq.Editor.getPage(prior.originalName)
+    if (epoch !== this.epoch || (stillThere && sameUuid(stillThere.uuid, read.uuid))) return null
+    // A tombstone, so a late read or hydration of the old name cannot bring it back.
+    this.markLocalWrite(prior.lowerName, null, prior.originalName)
+    if (!this.applyLocalRemove(prior.originalName)) return null
+    return {
+      entityType: prior.entityType,
+      ticketId: prior.ticketId,
+      from: prior.originalName,
+      to: read.originalName,
+    }
   }
 
   /**
@@ -1067,6 +1149,8 @@ export class TaskManagerStore {
     if (!existing) return false
     this.tasksByLower.delete(lower)
     this.projectsByLower.delete(lower)
+    const uuidKey = existing.uuid?.toLowerCase()
+    if (uuidKey && this.lowerNameByUuid.get(uuidKey) === lower) this.lowerNameByUuid.delete(uuidKey)
     if (!this.removeFromTicketIndex(existing)) this.rebuildTicketIndex()
     if (existing.labels.length > 0) this.labelsDirty = true
     this.noteChange(FULL_CHANGE)
@@ -1098,6 +1182,7 @@ export class TaskManagerStore {
       this.tasksByLower.delete(record.lowerName)
       this.projectsByLower.set(record.lowerName, record)
     }
+    if (record.uuid) this.lowerNameByUuid.set(record.uuid.toLowerCase(), record.lowerName)
 
     const incremental = prevOtherType
       ? false
@@ -1305,7 +1390,9 @@ export class TaskManagerStore {
 
   private rebuildTicketIndex(): void {
     const allByTicket = new Map<string, EntityRecord[]>()
+    this.lowerNameByUuid = new Map()
     for (const record of [...this.tasksByLower.values(), ...this.projectsByLower.values()]) {
+      if (record.uuid) this.lowerNameByUuid.set(record.uuid.toLowerCase(), record.lowerName)
       const list = allByTicket.get(record.ticketId) ?? []
       list.push(record)
       allByTicket.set(record.ticketId, list)
