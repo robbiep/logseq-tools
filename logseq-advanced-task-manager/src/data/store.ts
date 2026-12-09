@@ -3,6 +3,7 @@ import { normalizeLogseqStartOfWeek } from '../model/dates'
 import {
   createEmptyGraphState,
   extractGraphStateFromSettings,
+  maxNextEntityId,
   mergeGraphStateForWrite,
   sanitizeGraphState,
   withHubViewState,
@@ -271,7 +272,8 @@ export class TaskManagerStore {
   /**
    * Marks on-disk graph state as settled. When metadata was found on disk it wins
    * and any pre-settle in-memory change is dropped (the caller has already applied
-   * the disk state). When it was confirmed absent, a pending pre-settle change is
+   * the disk state), except higher `nextTaskId` / `nextProjectId` counters, which the
+   * caller keeps and re-persists (`withPreservedIdCounters`). When it was confirmed absent, a pending pre-settle change is
    * flushed so the user's early edit is not lost.
    */
   private settleGraphState(foundOnDisk: boolean): void {
@@ -285,6 +287,31 @@ export class TaskManagerStore {
     this.graphStateLoadedFromPage = true
     if (flushDurable) this.persistGraphState(state)
     if (flushHubView) this.persistHubViewState(state.hubViewState)
+  }
+
+  /**
+   * `disk` with `nextTaskId` / `nextProjectId` raised to the in-memory values when those are
+   * higher (DT-3). Every other field of `disk` wins as usual, but the ID counters only ever
+   * move forward: a pre-settle bump (a create that ran before `[[Tasks]]` was read) must not
+   * be lowered by the older disk value, or the next create could reuse that ID. `raised`
+   * tells the caller to persist the result so disk catches up.
+   */
+  private withPreservedIdCounters(disk: GraphState): { state: GraphState; raised: boolean } {
+    const local = this.graphState
+    if (!local) return { state: disk, raised: false }
+    const nextTaskId = maxNextEntityId(disk.nextTaskId, local.nextTaskId)
+    const nextProjectId = maxNextEntityId(disk.nextProjectId, local.nextProjectId)
+    if (nextTaskId === disk.nextTaskId && nextProjectId === disk.nextProjectId) {
+      return { state: disk, raised: false }
+    }
+    return {
+      state: {
+        ...disk,
+        ...(nextTaskId !== undefined ? { nextTaskId } : {}),
+        ...(nextProjectId !== undefined ? { nextProjectId } : {}),
+      },
+      raised: true,
+    }
   }
 
   /**
@@ -532,9 +559,13 @@ export class TaskManagerStore {
     if (durableIsSelf && hubViewIsSelf) {
       return false
     }
+    // Adopting the disk copy never lowers an in-memory ID counter (DT-3).
+    const preserved = durableIsSelf
+      ? { state: readRes.state, raised: false }
+      : this.withPreservedIdCounters(readRes.state)
     const next = sanitizeGraphState(
       withHubViewState(
-        durableIsSelf && current ? current : readRes.state,
+        durableIsSelf && current ? current : preserved.state,
         hubViewIsSelf && current ? current.hubViewState : readRes.state.hubViewState
       ),
       defaultHubGroupBy
@@ -544,6 +575,7 @@ export class TaskManagerStore {
     this.graphState = next
     this.graphStateLoadedFromPage = true
     this.settleGraphState(true)
+    if (preserved.raised) this.persistGraphState(next)
     this.settings = buildMergedSettings(this.rawLocalSettings, next)
     if (readRes.hasDuplicates) {
       this.deduplicateGraphStateIfNeeded(next, readRes.duplicateCount)
@@ -835,15 +867,20 @@ export class TaskManagerStore {
 
       // Apply graph-scoped state from [[Tasks]] BEFORE building entity records so
       // omitted status:: defaults and label colors reflect the graph's workflow.
+      let idCountersRaised = false
       if (tasksGraphState.found && tasksGraphState.state) {
         // A debounced Hub view write not yet on disk is newer than what was just read.
-        const diskState =
+        const readState =
           this.graphState && this.graphPersistence.hasPendingHubViewWrite()
             ? sanitizeGraphState(
                 withHubViewState(tasksGraphState.state, this.graphState.hubViewState),
                 this.settings.defaultHubGroupBy
               )
             : tasksGraphState.state
+        // Disk wins, except a higher in-memory ID counter (e.g. bumped pre-settle) is kept.
+        const preserved = this.withPreservedIdCounters(readState)
+        const diskState = preserved.state
+        idCountersRaised = preserved.raised
         this.graphState = diskState
         this.graphStateLoadedFromPage = true
         this.settings = buildMergedSettings(this.rawLocalSettings, diskState)
@@ -861,6 +898,8 @@ export class TaskManagerStore {
 
       if (tasksGraphState.found && tasksGraphState.state) {
         this.settleGraphState(true)
+        // Memory held a higher ID counter than disk: write it back (the write merges by max).
+        if (idCountersRaised && this.graphState) this.persistGraphState(this.graphState)
       } else if (
         pages.length > 0 &&
         (tasksGraphState.status === 'no-page' ||
