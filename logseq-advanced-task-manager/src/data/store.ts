@@ -563,6 +563,25 @@ export class TaskManagerStore {
     return this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower) ?? null
   }
 
+  /**
+   * `getEntityByPageName`, falling back to the page's ticket ID for a stale pre-rename name
+   * (DT-4): `Tasks/(T-1) Alpha` resolves to the live `Tasks/(T-1) Beta`. The fallback applies only
+   * to a parseable Task/Project name and only when exactly one entity of the same type holds that
+   * ticket ID, so duplicate ticket IDs never resolve to an arbitrary page. Callers that navigate
+   * must still confirm the stale page is really gone (`resolveStaleEntityTarget`): during a native
+   * rename the route or link can show the new name before the store has moved the record.
+   */
+  public getLiveEntity(pageName: string | null | undefined): EntityRecord | null {
+    const exact = this.getEntityByPageName(pageName)
+    if (exact) return exact
+    const parsed = parseEntityPageName(pageName)
+    if (!parsed) return null
+    const matches = this.getEntitiesByTicketId(parsed.ticketId).filter(
+      (e) => e.entityType === parsed.entityType
+    )
+    return matches.length === 1 ? matches[0] : null
+  }
+
   public getTask(pageName: string | null | undefined): TaskRecord | null {
     if (!pageName) return null
     return this.tasksByLower.get(pageName.trim().toLowerCase()) ?? null

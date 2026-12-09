@@ -12,6 +12,7 @@ import { createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
+import { beginTitleEdit } from './titleEditGuard'
 
 export interface InlineTitleAreaOptions {
   doc: Document
@@ -112,6 +113,11 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
     }
 
     let finished = false
+    const endEdit = beginTitleEdit(input)
+    const finish = () => {
+      finished = true
+      endEdit()
+    }
     const commit = async (source: 'enter' | 'blur') => {
       if (finished) return
       if (hasUnclosedWikiLink(input.value)) {
@@ -121,13 +127,13 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
           return
         }
         // Blur: never strip the `[[` and rename silently; discard the edit instead.
-        finished = true
+        finish()
         titleAc?.destroy()
         ctx.showToast(UNCLOSED_WIKILINK_CANCEL_MESSAGE, 'warning')
         renderDisplay()
         return
       }
-      finished = true
+      finish()
       titleAc?.destroy()
 
       const { sanitized } = sanitizeTitleForPageName(input.value)
@@ -157,7 +163,7 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
 
     const cancel = () => {
       if (finished) return
-      finished = true
+      finish()
       titleAc?.destroy()
       renderDisplay()
     }
@@ -174,6 +180,12 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
       }
     })
     input.addEventListener('blur', () => {
+      // Detached by a re-render (DT-4): drop the partial title instead of committing it.
+      if (!input.isConnected) {
+        finish()
+        titleAc?.destroy()
+        return
+      }
       void commit('blur')
     })
 

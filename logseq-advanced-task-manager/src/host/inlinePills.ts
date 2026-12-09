@@ -7,6 +7,10 @@ import { closeActiveRenamePopover } from '../ui/renamePopover'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
 
 export interface InlinePillsHostApi {
+  /**
+   * The entity a pill's page name refers to. Wired to `store.getLiveEntity`, so a stale pre-rename
+   * name still resolves to the live entity by ticket ID (DT-4 / B2.3).
+   */
   getEntity: (pageName: string) => EntityRecord | null
   getProject: (pageName: string) => ProjectRecord | null
   getSettings: () => PluginSettings

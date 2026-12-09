@@ -2197,3 +2197,53 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     expect(ctx.openPage).not.toHaveBeenCalled()
   })
 })
+
+describe('PageViewsManager (DT-4: background re-render during a title edit)', () => {
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let store: TaskManagerStore
+  let task: TaskRecord
+
+  beforeEach(() => {
+    task = makeTask()
+    const currentPage = { originalName: task.originalName, name: task.lowerName }
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: { getCurrentPage: vi.fn(async () => currentPage), exitEditingMode: vi.fn() },
+    }
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="page">
+          <div class="relative"><div class="page-blocks-inner">
+            <div class="ls-block pre-block" blockid="props-uuid"></div>
+          </div></div>
+        </div>
+      </div>
+      <div id="right-sidebar"></div>`
+    store = createMockStore({ tasks: [task], version: 1 })
+    ctx = createMockUiContext({ store })
+    manager = new PageViewsManager(ctx)
+    store.subscribe(() => manager.refreshMounted())
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('keeps the header title input through a store update, then catches up when the edit ends', async () => {
+    await manager.sync()
+    ;(document.querySelector('.latm-entity-title') as HTMLElement).click()
+    const input = document.querySelector('.latm-entity-title-input') as HTMLInputElement
+    input.value = 'Half-typ'
+
+    store.upsertLocalEntity({ ...task, priority: 'High' })
+    expect(input.isConnected).toBe(true)
+    expect(document.querySelector('.latm-entity-title-input')).toBe(input)
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(document.querySelector('.latm-entity-title-input')).toBeNull()
+    expect(document.querySelector('.latm-entity-title')?.textContent).toContain(task.title)
+    expect(ctx.mutations.renameEntity).not.toHaveBeenCalled()
+  })
+})

@@ -14,6 +14,7 @@ import { TASKS_HUB_PAGE_LOWER, TASKS_HUB_PAGE_NAME } from './hubPage'
 import { redirectNamespacePagesToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
+import { resolveStaleEntityTarget } from './host/staleEntityRedirect'
 import {
   formatRenameNotification,
   parseEntityPageName,
@@ -102,7 +103,12 @@ async function main(): Promise<void> {
 
   const rawPropsOverrides = new Set<string>()
 
-  const openPage = (pageName: string, shiftKey = false) => {
+  const staleRedirectDeps = {
+    store,
+    isRenaming: (ticketId: string) => mutations.isRenaming(ticketId),
+  }
+
+  const openResolvedPage = (pageName: string, shiftKey: boolean) => {
     if (shiftKey) {
       const opening = logseq.Editor.getPage(pageName).then((page) => {
         if (page?.uuid) {
@@ -115,6 +121,20 @@ async function main(): Promise<void> {
     } else {
       logseq.App.pushState('page', { name: pageName })
     }
+  }
+
+  // DT-4: a stale pre-rename Task/Project name (old pill, breadcrumb or title link) opens the live
+  // renamed page instead, since navigating to the old name would make Logseq recreate it. Names
+  // the store holds, and non-entity pages, open synchronously as before.
+  const openPage = (pageName: string, shiftKey = false) => {
+    if (!parseEntityPageName(pageName) || store.getEntityByPageName(pageName)) {
+      openResolvedPage(pageName, shiftKey)
+      return
+    }
+    const opening = resolveStaleEntityTarget(pageName, staleRedirectDeps).then((live) =>
+      openResolvedPage(live ?? pageName, shiftKey)
+    )
+    reportFailure({ showToast }, opening, 'Could not open page')
   }
 
   const openTasksHubPage = async (shiftKey = false) => {
@@ -299,7 +319,9 @@ async function main(): Promise<void> {
   }
 
   const inlinePills = new InlinePillsManager(hostDoc, {
-    getEntity: (pageName) => store.getEntityByPageName(pageName),
+    // DT-4 / B2.3: a pill still showing a pre-rename name resolves to the live entity by ticket
+    // ID, so its status/field/rename edits and clicks target the renamed page, not the old one.
+    getEntity: (pageName) => store.getLiveEntity(pageName),
     getProject: (pageName) => store.getProject(pageName),
     getSettings: () => store.settings,
     getDateFormat: () => store.dateFormat,
@@ -501,6 +523,18 @@ async function main(): Promise<void> {
     const lower = pageName.trim().toLowerCase()
     const isHubPage = lower === TASKS_HUB_PAGE_LOWER
     const isEntityPage = Boolean(parseEntityPageName(pageName))
+    // DT-4: Back/Forward or a native link onto a stale pre-rename name replaces the route with the
+    // live page (the replacement route re-enters this handler). Logseq may already have created
+    // an empty stub for the old name by now, hence `allowEmptyStub`.
+    if (isEntityPage && !store.getEntityByPageName(pageName)) {
+      const live = await resolveStaleEntityTarget(pageName, staleRedirectDeps, {
+        allowEmptyStub: true,
+      })
+      if (live) {
+        logseq.App.replaceState('page', { name: live })
+        return
+      }
+    }
     sidebar.setActive(isHubPage)
     hydration.ensureHydrated('route-changed', { forceIfEmpty: isHubPage || isEntityPage })
     // Mount the Hub / Task / Project view right away (their native page is pre-hidden, so
