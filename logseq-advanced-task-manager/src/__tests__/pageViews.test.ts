@@ -1747,6 +1747,34 @@ describe('PageViewsManager (B2.4: first task on an empty Project page)', () => {
   })
 })
 
+/** A Logseq OG Right Sidebar page item: header link + collapsible region with the page. */
+function buildSidebarPageItem(pageName: string, panelId = 'sidebar-panel-content-0'): HTMLElement {
+  const item = document.createElement('div')
+  item.className = 'flex sidebar-item content color-level rounded-md shadow-lg item-type-page'
+  item.innerHTML = `
+    <div class="flex flex-col w-full relative">
+      <div class="flex flex-row justify-between pr-2 sidebar-item-header">
+        <a class="page-ref" data-ref="${pageName}">${pageName}</a>
+        <button type="button" class="sidebar-close-btn">×</button>
+      </div>
+      <div role="region" id="${panelId}" class="initial">
+        <div class="page relative">
+          <div class="relative">
+            <div class="ls-page-title"><span class="title">${pageName}</span></div>
+            <div class="page-blocks-inner">
+              <div class="ls-block pre-block"><div class="block-properties page-properties">status:: Todo</div></div>
+              <div class="ls-block"><div class="block-content">Note</div></div>
+            </div>
+          </div>
+          <div class="references page-linked mt-6">
+            <div class="foldable-title"><h2>Linked References</h2></div>
+          </div>
+        </div>
+      </div>
+    </div>`
+  return item
+}
+
 describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', () => {
   let currentPage: { originalName?: string; name?: string } | null
   let ctx: UiContext
@@ -1754,34 +1782,6 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
   let store: TaskManagerStore
   let task: TaskRecord
   let project: ProjectRecord
-
-  /** A Logseq OG Right Sidebar page item: header link + collapsible region with the page. */
-  function buildSidebarPageItem(pageName: string, panelId = 'sidebar-panel-content-0'): HTMLElement {
-    const item = document.createElement('div')
-    item.className = 'flex sidebar-item content color-level rounded-md shadow-lg item-type-page'
-    item.innerHTML = `
-      <div class="flex flex-col w-full relative">
-        <div class="flex flex-row justify-between pr-2 sidebar-item-header">
-          <a class="page-ref" data-ref="${pageName}">${pageName}</a>
-          <button type="button" class="sidebar-close-btn">×</button>
-        </div>
-        <div role="region" id="${panelId}" class="initial">
-          <div class="page relative">
-            <div class="relative">
-              <div class="ls-page-title"><span class="title">${pageName}</span></div>
-              <div class="page-blocks-inner">
-                <div class="ls-block pre-block"><div class="block-properties page-properties">status:: Todo</div></div>
-                <div class="ls-block"><div class="block-content">Note</div></div>
-              </div>
-            </div>
-            <div class="references page-linked mt-6">
-              <div class="foldable-title"><h2>Linked References</h2></div>
-            </div>
-          </div>
-        </div>
-      </div>`
-    return item
-  }
 
   const sidebarList = () => document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
 
@@ -2035,5 +2035,165 @@ describe('PageViewsManager (main-view Hub guard vs. sidebar entity edits, B2.5)'
     // After interacting with the Hub again, <body>-targeted native edit shortcuts stay blocked.
     mousedown(hub!.querySelector('button')!)
     expect(pressOnBody('z').defaultPrevented).toBe(true)
+  })
+})
+
+describe('PageViewsManager (following a rename without remounting)', () => {
+  const OLD = 'Projects/(P-5) Q4 Launch'
+  const NEW = 'Projects/(P-5) Q4 Relaunch'
+  let currentPage: { originalName?: string; name?: string } | null
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let store: TaskManagerStore
+
+  function setMainTitle(name: string): void {
+    document.querySelector('#main-content-container .ls-page-title .title')!.textContent = name
+  }
+
+  const mainHeader = () =>
+    document.querySelector('#main-content-container [data-latm-mount="project-header"]')
+
+  beforeEach(() => {
+    currentPage = { originalName: OLD, name: OLD.toLowerCase() }
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: { getCurrentPage: vi.fn(async () => currentPage), exitEditingMode: vi.fn() },
+    }
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="page">
+          <div class="relative">
+            <div class="ls-page-title"><span class="title">${OLD}</span></div>
+            <div class="page-blocks-inner"></div>
+          </div>
+        </div>
+      </div>
+      <div id="right-sidebar"></div>`
+    store = createMockStore({
+      projects: [
+        createProjectRecord({
+          numericId: 5,
+          title: 'Q4 Launch',
+          uuid: 'page-p5',
+          status: 'Active',
+          rawBlock1Content: 'status:: Active',
+        }),
+      ],
+      version: 1,
+    })
+    ctx = createMockUiContext({ store })
+    manager = new PageViewsManager(ctx)
+    store.subscribe(() => manager.refreshMounted())
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('keeps the main Project header mounted (same node, same UI state) across a rename', async () => {
+    await manager.sync()
+    const header = mainHeader() as HTMLElement
+    expect(header).not.toBeNull()
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    const showDoneBtn = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-toggle-pill')).find(
+        (b) => b.textContent === 'Show Completed'
+      )!
+    showDoneBtn().click()
+
+    // The store moves first (renameEntity), while Logseq still shows the old route.
+    store.renameLocalEntity(OLD, NEW)
+    expect(mainHeader()).toBe(header)
+    expect(header.isConnected).toBe(true)
+    expect(header.querySelector('.latm-entity-title')?.textContent).toContain('Q4 Relaunch')
+    expect(pageEl.classList.contains('latm-hidden-native-title')).toBe(true)
+
+    // Then Logseq's redirect lands on the new name: updated in place, not remounted.
+    currentPage = { originalName: NEW, name: NEW.toLowerCase() }
+    setMainTitle(NEW)
+    await manager.sync()
+    expect(mainHeader()).toBe(header)
+    expect(document.querySelectorAll('[data-latm-mount="project-header"]').length).toBe(1)
+    expect(showDoneBtn().classList.contains('latm-toggle-pill-active')).toBe(true)
+  })
+
+  it('keeps the page visible when Logseq redirects before the store has moved (DT-7 pre-hide)', async () => {
+    await manager.sync()
+    const header = mainHeader() as HTMLElement
+    const isPending = () => document.documentElement.classList.contains('latm-entity-route-pending')
+
+    // Logseq's renamePage redirects first; the store record still has the old name.
+    window.location.hash = `#/page/${encodeURIComponent(NEW)}`
+    setMainTitle(NEW)
+    manager.syncMainRoute()
+    expect(isPending()).toBe(false)
+    expect(mainHeader()).toBe(header)
+
+    // renameEntity then moves the store record: the same header follows it.
+    store.renameLocalEntity(OLD, NEW)
+    manager.syncMainRoute()
+    expect(isPending()).toBe(false)
+    expect(mainHeader()).toBe(header)
+    expect(header.querySelector('.latm-entity-title')?.textContent).toContain('Q4 Relaunch')
+
+    // A different ticket's route the store doesn't know is still pre-hidden.
+    window.location.hash = `#/page/${encodeURIComponent('Projects/(P-6) Other')}`
+    setMainTitle('Projects/(P-6) Other')
+    manager.syncMainRoute()
+    expect(isPending()).toBe(true)
+    window.location.hash = ''
+  })
+
+  it.each([
+    ['the entity is deleted', () => store.removeLocalEntity(OLD)],
+    [
+      'a different page reuses the ticket ID',
+      () => {
+        store.removeLocalEntity(OLD, false)
+        store.upsertLocalEntity(
+          createProjectRecord({ numericId: 5, title: 'Other', uuid: 'page-other' })
+        )
+      },
+    ],
+  ])('unmounts the main header when %s', async (_label, change) => {
+    await manager.sync()
+    expect(mainHeader()).not.toBeNull()
+    change()
+    expect(mainHeader()).toBeNull()
+  })
+
+  it('keeps a Right Sidebar Project header mounted across a rename', async () => {
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    setMainTitle('Daily Notes')
+    const item = buildSidebarPageItem(OLD)
+    document.querySelector('#right-sidebar')!.appendChild(item)
+    manager.syncRightSidebarPages()
+    const header = item.querySelector('[data-latm-mount="project-header"]') as HTMLElement
+    expect(header).not.toBeNull()
+
+    store.renameLocalEntity(OLD, NEW)
+    expect(item.querySelector('[data-latm-mount="project-header"]')).toBe(header)
+    expect(header.textContent).toContain('Q4 Relaunch')
+
+    // Logseq updates the item's header link to the new name.
+    const link = item.querySelector('.page-ref') as HTMLElement
+    link.setAttribute('data-ref', NEW)
+    link.textContent = NEW
+    manager.syncRightSidebarPages({ forceEntityRender: true })
+    expect(item.querySelector('[data-latm-mount="project-header"]')).toBe(header)
+  })
+
+  it('does not navigate after renaming from the Project header', async () => {
+    await manager.sync()
+    const header = mainHeader() as HTMLElement
+    ;(header.querySelector('.latm-entity-title') as HTMLElement).click()
+    const input = header.querySelector('input.latm-entity-title-input') as HTMLInputElement
+    input.value = 'Q4 Relaunch'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect(ctx.mutations.renameEntity).toHaveBeenCalledWith(OLD, 'Q4 Relaunch'))
+    await Promise.resolve()
+    expect(ctx.showToast).toHaveBeenCalledWith(expect.stringContaining('Q4 Relaunch'), 'success')
+    expect(ctx.openPage).not.toHaveBeenCalled()
   })
 })

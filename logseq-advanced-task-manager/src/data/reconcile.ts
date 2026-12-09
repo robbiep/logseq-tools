@@ -312,7 +312,10 @@ export class TicketReconciler {
     if (allLinksInBlock.length === 0) return
 
     for (const link of allLinksInBlock) {
-      if (this.reconcilingTickets.has(link.ticketId)) continue
+      // `isRenaming`: a rename's own mid-flight events would read as a conflict.
+      if (this.reconcilingTickets.has(link.ticketId) || this.mutations.isRenaming(link.ticketId)) {
+        continue
+      }
 
       const existingForTicket = this.store.getEntitiesByTicketId(link.ticketId)
       if (existingForTicket.length === 0) {

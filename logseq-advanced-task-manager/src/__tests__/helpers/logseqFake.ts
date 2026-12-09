@@ -555,3 +555,30 @@ export function installFakeLogseq(fake: FakeLogseq = createFakeLogseq()): () => 
     else delete g.logseq
   }
 }
+
+/** Every block's content in `blocks`, depth-first. */
+function flattenContents(blocks: BlockEntity[]): string[] {
+  return blocks.flatMap((b) => [
+    b.content,
+    ...flattenContents((b.children ?? []).filter((c): c is BlockEntity => !Array.isArray(c))),
+  ])
+}
+
+/**
+ * Answers the two `isPageConfirmedEmpty` Datalog queries from the fake graph (the fake does not
+ * evaluate Datalog). `contents` overrides what the content query reports, simulating a block
+ * tree API that lags behind the DB. Every other query (e.g. reference lookups) returns `[]`.
+ */
+export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): void {
+  fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
+    const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
+    if (!literal) return []
+    const page = fake.inspect.page(JSON.parse(literal) as string)
+    if (!page) return []
+    if (query.includes('?uuid-str')) return [[page.uuid]]
+    if (query.includes('?content')) {
+      return (contents ?? flattenContents(fake.inspect.blocks(page.uuid))).map((c) => [c])
+    }
+    return []
+  })
+}
