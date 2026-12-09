@@ -10,6 +10,7 @@ describe('InlinePillsManager (jsdom)', () => {
   let projects: Map<string, ProjectRecord>
   let openedPages: Array<{ name: string; shiftKey: boolean }>
   let manager: InlinePillsManager
+  const allEntities = (): EntityRecord[] => [...tasks.values(), ...projects.values()]
 
   beforeEach(() => {
     document.body.innerHTML = `
@@ -101,6 +102,8 @@ describe('InlinePillsManager (jsdom)', () => {
     manager = new InlinePillsManager(document, {
       getEntity: (name) =>
         tasks.get(name.toLowerCase()) ?? projects.get(name.toLowerCase()) ?? null,
+      getEntityByUuid: (uuid) => allEntities().find((e) => e.uuid === uuid) ?? null,
+      getEntitiesByTicketId: (ticketId) => allEntities().filter((e) => e.ticketId === ticketId),
       getProject: (name) => projects.get(name.toLowerCase()) ?? null,
       getSettings: () => DEFAULT_SETTINGS,
       getDateFormat: () => 'MMM do, yyyy',
@@ -283,6 +286,57 @@ describe('InlinePillsManager (jsdom)', () => {
     expect(document.querySelectorAll('.latm-native-ref-hidden').length).toBe(0)
   })
 
+  describe('after a rename the anchor still names the old page (DT-2)', () => {
+    const OLD = 'tasks/(t-42) call dad'
+    const NEW = 'Tasks/(T-42) Call mom'
+    const renameInStore = () => {
+      const cur = tasks.get(OLD)!
+      tasks.delete(OLD)
+      tasks.set(NEW.toLowerCase(), { ...cur, originalName: NEW, lowerName: NEW.toLowerCase(), title: 'Call mom' })
+    }
+    const mainTaskPill = () =>
+      document.querySelector('#main-content-container .latm-pill-task') as HTMLElement
+
+    it('shows and opens the renamed page on refresh', () => {
+      manager.scan()
+      renameInStore()
+      manager.refreshAll()
+
+      const pill = mainTaskPill()
+      expect(pill.querySelector('.latm-pill-title')?.textContent).toBe('Call mom')
+      expect(pill.getAttribute('data-latm-page')).toBe(NEW.toLowerCase())
+      pill.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      expect(openedPages).toEqual([{ name: NEW, shiftKey: false }])
+    })
+
+    it('opens the current name even when clicked before any refresh', () => {
+      manager.scan()
+      renameInStore()
+
+      mainTaskPill().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      expect(openedPages).toEqual([{ name: NEW, shiftKey: false }])
+    })
+
+    it('resolves a stale anchor seen for the first time by its ticket ID', () => {
+      renameInStore()
+      manager.scan()
+
+      expect(mainTaskPill().querySelector('.latm-pill-title')?.textContent).toBe('Call mom')
+    })
+
+    it('keeps the anchor name when the ticket ID is ambiguous', () => {
+      renameInStore()
+      const twin = { ...tasks.get(NEW.toLowerCase())!, originalName: 'Tasks/(T-42) Twin', lowerName: 'tasks/(t-42) twin', title: 'Twin' }
+      tasks.set(twin.lowerName, twin)
+      manager.scan()
+
+      const pill = mainTaskPill()
+      expect(pill.querySelector('.latm-pill-title')?.textContent).toBe('Call dad')
+      pill.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      expect(openedPages).toEqual([{ name: 'Tasks/(T-42) Call dad', shiftKey: false }])
+    })
+  })
+
   it('opens rename popover from inline pill edit icon and calls renameEntity', async () => {
     const renameEntity = vi.fn(async (entity: EntityRecord, nextTitle: string) => {
       const nextName = formatEntityPageName(entity.entityType, entity.numericId, nextTitle)
@@ -298,6 +352,8 @@ describe('InlinePillsManager (jsdom)', () => {
     const mgrWithRename = new InlinePillsManager(document, {
       getEntity: (name) =>
         tasks.get(name.toLowerCase()) ?? projects.get(name.toLowerCase()) ?? null,
+      getEntityByUuid: (uuid) => allEntities().find((e) => e.uuid === uuid) ?? null,
+      getEntitiesByTicketId: (ticketId) => allEntities().filter((e) => e.ticketId === ticketId),
       getProject: (name) => projects.get(name.toLowerCase()) ?? null,
       getSettings: () => DEFAULT_SETTINGS,
       getDateFormat: () => 'MMM do, yyyy',

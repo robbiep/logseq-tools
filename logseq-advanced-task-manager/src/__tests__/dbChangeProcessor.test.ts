@@ -241,7 +241,7 @@ describe('DbChangeProcessor', () => {
         fromHistory: true,
       })
       await h.processor.flush()
-      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B], expect.anything())
       expect(h.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
       expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
       expect(h.todoSync.handleDbChangedBlocks).not.toHaveBeenCalled()

@@ -102,7 +102,10 @@ async function main(): Promise<void> {
 
   const rawPropsOverrides = new Set<string>()
 
-  const openPage = (pageName: string, shiftKey = false) => {
+  // Every name-based navigation goes through here: a Task/Project name captured before a
+  // rename resolves to the renamed page, since Logseq creates any page it is sent to (DT-2).
+  const openPage = (requestedName: string, shiftKey = false) => {
+    const pageName = store.resolveEntityPageName(requestedName)
     if (shiftKey) {
       const opening = logseq.Editor.getPage(pageName).then((page) => {
         if (page?.uuid) {
@@ -263,6 +266,9 @@ async function main(): Promise<void> {
 
   pageViews = new PageViewsManager(ctx)
   mutations.setEntityDeletedListener((deleted) => pageViews.pruneDeletedEntityFromHubs(deleted))
+  store.setPageMovedListener((move) =>
+    reportFailure(ctx, mutations.repairReferencesAfterPageMove(move), 'Repairing renamed links')
+  )
 
   const reconciler = new TicketReconciler(store, mutations, {
     showToast,
@@ -300,6 +306,8 @@ async function main(): Promise<void> {
 
   const inlinePills = new InlinePillsManager(hostDoc, {
     getEntity: (pageName) => store.getEntityByPageName(pageName),
+    getEntityByUuid: (uuid) => store.getEntityByUuid(uuid),
+    getEntitiesByTicketId: (ticketId) => store.getEntitiesByTicketId(ticketId),
     getProject: (pageName) => store.getProject(pageName),
     getSettings: () => store.settings,
     getDateFormat: () => store.dateFormat,
@@ -571,6 +579,7 @@ async function main(): Promise<void> {
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
     mutations.setEntityDeletedListener(null)
+    store.setPageMovedListener(null)
     bulkProgress.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
