@@ -79,11 +79,17 @@ export class TicketReconciler {
     return true
   }
 
+  /**
+   * `historyUuids`: blocks changed by an undo/redo. Never the plugin's own echo, so their
+   * post-write suppression is lifted: a quick `Cmd+Z` of an inline rename still renames back.
+   */
   public async handleChangedBlocks(
     blocks: BlockEntity[],
-    hostDoc: Document | null
+    hostDoc: Document | null,
+    opts: { historyUuids?: string[] } = {}
   ): Promise<void> {
     if (this.destroyed || !Array.isArray(blocks) || blocks.length === 0) return
+    for (const uuid of opts.historyUuids ?? []) this.suppressedBlocks.delete(uuid.toLowerCase())
 
     const candidateUuids = new Set<string>()
     for (const blk of blocks) {
