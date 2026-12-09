@@ -16,7 +16,7 @@ import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import type { EntityMutations } from './mutations'
 import { isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
-import { normalizeUuid } from './uuid'
+import { normalizeUuid, pageTreeId } from './uuid'
 
 export interface LiveTicketConflict {
   ticketId: string
@@ -189,7 +189,7 @@ export class TicketReconciler {
       if (dupPage) {
         // The duplicate is deleted after this move, so an unreadable (`null`) or unconfirmed
         // empty tree must abort before anything is written instead of merging nothing.
-        const dupBlocks = await logseq.Editor.getPageBlocksTree(dupPage.uuid)
+        const dupBlocks = await logseq.Editor.getPageBlocksTree(pageTreeId(dupPage, actualDupName))
         if (
           !Array.isArray(dupBlocks) ||
           (dupBlocks.length === 0 &&
@@ -296,7 +296,7 @@ export class TicketReconciler {
 
       // Only delete the duplicate when it is confirmed empty; an unreadable or stale tree keeps it.
       if (dupPage && (await isPageConfirmedEmpty(dupPage.uuid, dupPage.name || actualDupName))) {
-        await logseq.Editor.deletePage(actualDupName)
+        await this.mutations.deletePageKeepingRoute(actualDupName)
         this.store.removeLocalEntity(actualDupName)
         this.callbacks.showToast(
           `Restored links to ${canonical.ticketId} "${canonical.title}"`,
@@ -374,6 +374,14 @@ export class TicketReconciler {
         logseq.Editor.getPage(canonical.originalName),
         logseq.Editor.getPage(link.originalName),
       ])
+
+      // A uuid-less page at a name the entity was just renamed away from is what Logseq leaves
+      // there while re-parsing stale property text: not a rename request, and acting on it would
+      // rename the entity back (DT-5). Any other uuid-less page is one the user's typing created:
+      // Logseq creates the pages a page-properties block links without a uuid.
+      if (targetPage && !targetPage.uuid && this.mutations.wasRecentlyRenamedFrom(link.originalName)) {
+        continue
+      }
 
       // A missing target page has nothing to lose. An existing one counts as empty only when
       // confirmed; otherwise it is classified as non-empty and surfaces as a conflict instead of
@@ -517,7 +525,7 @@ export class TicketReconciler {
     if (stubPageName.trim().toLowerCase() !== canonical.lowerName) {
       const stubPage = await logseq.Editor.getPage(stubPageName)
       if (stubPage) {
-        await logseq.Editor.deletePage(stubPage.originalName || stubPage.name || stubPageName)
+        await this.mutations.deletePageKeepingRoute(stubPage.originalName || stubPage.name || stubPageName)
       }
       this.store.removeLocalEntity(stubPageName, false)
     }

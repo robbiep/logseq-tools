@@ -342,6 +342,44 @@ export function replacePropertyLinkTarget(
 }
 
 /**
+ * Re-points the links of a page-link (`Node`) property from `oldPageName` to `newPageName`
+ * (DT-5), on the `propertyKey::` line of Block 1 content. Handles single and multi-link values
+ * (`[[A]], [[B]]`, `#[[A]]`): only a `[[...]]` whose target equals `oldPageName` (ignoring case)
+ * is rewritten, in place, so the other links, their order and separators are kept. A bare value
+ * that is entirely `oldPageName` (a hand-written single Node) becomes `[[newPageName]]`; bare
+ * names inside a comma list are left alone, since a title may itself contain a comma.
+ */
+export function replacePageLinkListTarget(
+  content: string,
+  propertyKey: string,
+  oldPageName: string,
+  newPageName: string
+): { content: string; changed: boolean } {
+  const targetKeyLower = propertyKey.trim().toLowerCase()
+  const oldLower = stripWikiLink(oldPageName).toLowerCase()
+  const newName = stripWikiLink(newPageName)
+  if (!oldLower || !newName) return { content, changed: false }
+
+  let changed = false
+  const nextLines = content.split(/\r?\n/).map((line) => {
+    const match = line.trim().match(PROP_LINE_RE)
+    if (!match || match[1].trim().toLowerCase() !== targetKeyLower) return line
+    const value = match[2]
+    let nextValue = value.replace(/\[\[([^\]]+)\]\]/g, (link, name: string) =>
+      name.trim().toLowerCase() === oldLower ? `[[${newName}]]` : link
+    )
+    if (nextValue === value && value.trim().replace(/^#/, '').toLowerCase() === oldLower) {
+      nextValue = `[[${newName}]]`
+    }
+    if (nextValue === value) return line
+    changed = true
+    return `${match[1].trim()}:: ${nextValue.trim()}`
+  })
+
+  return { content: changed ? nextLines.join('\n') : content, changed }
+}
+
+/**
  * The entity-record fields derived from Block 1's content. Spread into a record whenever its
  * Block 1 is (re)written or re-read, so the content, its properties-block flag, the status
  * history from its `latm` comment and the custom property values never disagree.

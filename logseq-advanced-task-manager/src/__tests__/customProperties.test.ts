@@ -653,6 +653,7 @@ describe('Node pages created or checked against the filter', () => {
         pages: [
           { name: 'Ada', blocks: ['tags:: Person'], properties: { tags: ['person'] } },
           { name: 'SomePage', blocks: ['hello'] },
+          { name: 'Tasks/(T-4) Real', properties: { status: 'Todo' }, blocks: ['status:: Todo'] },
         ],
       })
       restore = installFakeLogseq(fake)
@@ -678,6 +679,18 @@ describe('Node pages created or checked against the filter', () => {
       // Without a filter nothing is checked or created.
       expect(await mutations.prepareNodePage('Anything', undefined)).toBeNull()
       expect(fake.Editor.createPage).not.toHaveBeenCalled()
+    })
+
+    it('refuses a missing Task/Project name whose ticket ID already exists (DT-5)', async () => {
+      fake.Editor.createPage.mockClear()
+      expect(await mutations.prepareNodePage('Tasks/(T-4) Old title', tag)).toBe(
+        'T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.'
+      )
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+      expect(fake.inspect.page('Tasks/(T-4) Old title')).toBeNull()
+      // A free ticket ID, or the other entity type, is still created.
+      expect(await mutations.prepareNodePage('Projects/(P-4) New', tag)).toBeNull()
+      expect(fake.inspect.contents('Projects/(P-4) New')[0]).toBe('tags:: #Person')
     })
   })
 })

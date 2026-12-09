@@ -25,6 +25,7 @@ import {
   type FakeLogseq,
   type FakeBlockSeed,
   type FakePageSeed,
+  answerEmptinessQueries,
   installFakeLogseq,
 } from './helpers/logseqFake'
 
@@ -641,6 +642,37 @@ describe('TicketReconciler', () => {
       // The mock rename resolves to the new page name, which the edited link already uses.
       expect(fake.inspect.block('b1')?.content).toBe(`Work on [[${DUP}]]`)
       expect(callbacks.onRenameCompleted).toHaveBeenCalledWith(canonical.lowerName, DUP)
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+    })
+
+    it('ignores a link to a uuid-less page at a name just renamed away from (DT-5)', async () => {
+      // Logseq left a uuid-less page at the old name; a block still naming it is no rename request.
+      setup([CANON_PAGE, { name: DUP, noUuid: true }, journalWith(`Work on [[${DUP}]]`)])
+      vi.spyOn(mutations, 'wasRecentlyRenamedFrom').mockImplementation(
+        (name) => name.toLowerCase() === DUP.toLowerCase()
+      )
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+    })
+
+    it('renames when a page-properties link is typed onto a new name (uuid-less page, DT-5)', async () => {
+      // Logseq creates the pages a page-properties block links without a uuid: typing the new
+      // title there is a rename request like typing it anywhere else.
+      setup([
+        CANON_PAGE,
+        { name: DUP, noUuid: true },
+        { name: 'Notes', blocks: [{ content: `related:: [[${DUP}]]`, uuid: 'b1' }] },
+      ])
+      answerEmptinessQueries(fake)
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+      expect(fake.inspect.page(DUP)).toBeNull()
       expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
     })
 

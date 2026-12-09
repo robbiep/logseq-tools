@@ -19,7 +19,7 @@ import {
   serializeHubViewStateComment,
 } from '../model/hubViewState'
 import type { GraphState, HubGroupBy, HubViewState } from '../model/types'
-import { normalizeUuid } from './uuid'
+import { normalizeUuid, pageTreeId } from './uuid'
 
 export type ReadGraphStateStatus =
   | 'found'
@@ -354,7 +354,7 @@ export class GraphStatePersistence {
 
     try {
       const page = await editor.getPage('Tasks')
-      const blocks = page ? await editor.getPageBlocksTree(page.uuid) : null
+      const blocks = page ? await editor.getPageBlocksTree(pageTreeId(page, 'Tasks')) : null
       const treeList = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
 
       if (treeList.length > 0) {
@@ -462,7 +462,7 @@ export class GraphStatePersistence {
       }
       if (!page || isStale()) return null
 
-      const blocks = await editor.getPageBlocksTree(page.uuid)
+      const blocks = await editor.getPageBlocksTree(pageTreeId(page, 'Tasks'))
       if (isStale()) return null
       const list = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
       const extracted = extractAllGraphStatesFromBlocks(list)
@@ -545,7 +545,7 @@ export class GraphStatePersistence {
         page = await editor.createPage('Tasks', {}, { redirect: false, createFirstBlock: false })
       }
       if (!page || isStale()) return false
-      const blocks = await editor.getPageBlocksTree(page.uuid)
+      const blocks = await editor.getPageBlocksTree(pageTreeId(page, 'Tasks'))
       if (isStale()) return false
       const list = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
       return await this.writeHubViewBlock(
