@@ -1,6 +1,7 @@
 import { asHostElement, isHostElement } from '../ui/dom'
 import type { InlinePillsManager } from './inlinePills'
 import type { PageViewsManager } from './pageViews'
+import { syncReferenceEntityProps } from './referenceProps'
 import type { SearchResultsManager } from './searchResults'
 import type { SidebarShortcutManager } from './sidebar'
 
@@ -115,6 +116,8 @@ export class HostDomObserver {
         // Pre-hide / mount the main-view Tasks Hub or Task/Project view before paint (no
         // debounce, no IPC).
         this.pageViews.syncMainRoute()
+        // Hide Task/Project Block 1 in Linked/Unlinked References before paint (U-19).
+        syncReferenceEntityProps(this.doc)
         if (mutations.some(mutationTouchesRightSidebar)) {
           this.pageViews.syncRightSidebarPages()
         }
@@ -145,6 +148,7 @@ export class HostDomObserver {
     if (this.destroyed) return
     this.sidebar.ensureInjected()
     this.inlinePills.scan()
+    syncReferenceEntityProps(this.doc)
     this.searchResults?.scan()
     void this.pageViews.sync()
   }
