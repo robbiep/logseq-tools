@@ -22,6 +22,12 @@ export const STYLES = `
   display: none !important;
 }
 
+/* U-19: Task/Project Block 1 (page properties) shown as a Linked/Unlinked Reference
+   (marked by host/referenceProps.ts); the entity pill header stays. */
+.latm-ref-props-hidden {
+  display: none !important;
+}
+
 /* Hide native page properties on Task & Project pages (main view & right sidebar) */
 .latm-hide-page-props :is(.page-blocks-inner, .sidebar-item-content) .pre-block:not(.ls-block .ls-block):not(.embed-page .pre-block):not(.references .pre-block),
 .latm-hide-page-props :is(.page-blocks-inner, .sidebar-item-content) .page-properties:not(.ls-block .ls-block .page-properties):not(.embed-page .page-properties):not(.references .page-properties),

@@ -8,6 +8,7 @@ import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
 import { TaskManagerStore } from './data/store'
 import { TodoSyncManager } from './data/todoSync'
 import { InlinePillsManager } from './host/inlinePills'
+import { clearReferenceEntityProps } from './host/referenceProps'
 import { HostDomObserver } from './host/observer'
 import { PageViewsManager } from './host/pageViews'
 import { TASKS_HUB_PAGE_LOWER, TASKS_HUB_PAGE_NAME } from './hubPage'
@@ -655,6 +656,7 @@ async function main(): Promise<void> {
     unsubscribeStore()
     observer.destroy()
     inlinePills.destroy()
+    clearReferenceEntityProps(hostDoc)
     searchResults.destroy()
     pageViews.destroy()
     sidebar.destroy()
