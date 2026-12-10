@@ -163,6 +163,59 @@ describe('stale page names (DT-2)', () => {
     })
   })
 
+  describe('uuid index recovery (M-17) and move listener order (M-08)', () => {
+    it('evicts the old record on a later refresh once Logseq stops answering to the old name', async () => {
+      const { fake, store, namesOf } = await setup()
+      const moves: EntityPageMove[] = []
+      store.setPageMovedListener((move) => moves.push(move))
+      await fake.Editor.renamePage(OTHER, 'Projects/(P-2) Moved')
+      const moved = await fake.Editor.getPage('Projects/(P-2) Moved')
+      const realGetPage = fake.Editor.getPage.getMockImplementation()!
+      fake.Editor.getPage.mockImplementation(async (name: Parameters<typeof realGetPage>[0]) =>
+        name === OTHER ? moved : realGetPage(name)
+      )
+      await store.refreshPages(['Projects/(P-2) Moved'])
+      expect(namesOf('P-2')).toContain(OTHER)
+
+      // Logseq catches up: the old name no longer resolves to the page.
+      fake.Editor.getPage.mockImplementation(realGetPage)
+      await store.refreshPages(['Projects/(P-2) Moved'])
+
+      expect(namesOf('P-2')).toEqual(['Projects/(P-2) Moved'])
+      expect(moves.map((m) => [m.from, m.to])).toEqual([[OTHER, 'Projects/(P-2) Moved']])
+    })
+
+    it('runs the page-moved listener only once the moved record is cached under its new name', async () => {
+      const { fake, store } = await setup()
+      const seen: Array<string | null> = []
+      store.setPageMovedListener((move) => {
+        seen.push(store.getEntityByPageName(move.to)?.originalName ?? null)
+      })
+      await fake.Editor.renamePage(OTHER, 'Projects/(P-2) Moved')
+
+      await store.refreshPages(['Projects/(P-2) Moved'])
+
+      expect(seen).toEqual(['Projects/(P-2) Moved'])
+    })
+
+    it('keeps getEntityByUuid on the surviving record when one of two same-uuid records is removed', async () => {
+      const { store } = await setup()
+      const other = store.getProject(OTHER)!
+      const twin = {
+        ...other,
+        originalName: 'Projects/(P-2) Twin',
+        lowerName: 'projects/(p-2) twin',
+        title: 'Twin',
+      }
+      store.upsertLocalEntity(twin, false)
+      expect(store.getEntityByUuid(other.uuid)?.originalName).toBe('Projects/(P-2) Twin')
+
+      store.removeLocalEntity('Projects/(P-2) Twin', false)
+
+      expect(store.getEntityByUuid(other.uuid)?.originalName).toBe(OTHER)
+    })
+  })
+
   describe('write finishing after a rename', () => {
     it.each([
       ['updateProjectFields', (m: EntityMutations) => m.updateProjectFields(PROJECT, { priority: 'High' })],

@@ -81,6 +81,42 @@ describe('store.getLiveEntity', () => {
   })
 })
 
+describe('store reassigned ticket names and resolveEntityPageName (M-16)', () => {
+  const FOO = 'Tasks/(T-1) Foo'
+  const BAR = 'Tasks/(T-1) Bar'
+
+  it('never resolves a reassigned name to the remaining holder of its old ticket ID', () => {
+    const store = storeWith(BAR)
+    expect(store.getLiveEntity(FOO)?.originalName).toBe(BAR)
+    store.markTicketReassigned(FOO)
+    expect(store.getLiveEntity(FOO)).toBeNull()
+    expect(store.resolveEntityPageName(FOO, 'task')).toBe(FOO)
+    // A real entity cached under the name again lifts the mark.
+    store.upsertLocalEntity(createTaskRecord({ numericId: 1, title: 'Foo', originalName: FOO }), false)
+    expect(store.getLiveEntity(FOO)?.originalName).toBe(FOO)
+  })
+
+  it('clears reassigned names on graph change', () => {
+    const store = storeWith(BAR)
+    store.markTicketReassigned(FOO)
+    store.resetForGraphChange()
+    store.upsertLocalEntity(createTaskRecord({ numericId: 1, title: 'Bar', originalName: BAR }), false)
+    expect(store.getLiveEntity(FOO)?.originalName).toBe(BAR)
+  })
+
+  it('resolveEntityPageName sees through a bare stub cached at the stale name', () => {
+    const store = storeWith(LIVE)
+    store.upsertLocalEntity(
+      createTaskRecord({ numericId: 1, title: 'Alpha', hasPropertiesBlock: false }),
+      false
+    )
+    expect(store.getEntityByPageName(OLD)).not.toBeNull()
+    expect(store.resolveEntityPageName(OLD, 'task')).toBe(LIVE)
+    expect(store.resolveEntityPageName(OLD, 'project')).toBe(OLD)
+    expect(store.resolveEntityPageName(LIVE)).toBe(LIVE)
+  })
+})
+
 describe('resolveStaleEntityTarget', () => {
   let fake: FakeLogseq
   let restore: () => void
@@ -145,6 +181,21 @@ describe('resolveStaleEntityTarget', () => {
     await expect(resolve(OLD)).resolves.toBeNull()
   })
 
+  it('M-19: returns nothing when the graph changes during the lookups', async () => {
+    fake.Editor.getPage.mockImplementationOnce(async () => {
+      store.resetForGraphChange() // Logseq switched graphs while the old name was checked
+      return null
+    })
+    await expect(resolve(OLD)).resolves.toBeNull()
+  })
+
+  it('M-19: never redirects a duplicate\'s old name to the T-1 page that stayed (M-16)', async () => {
+    // Reassignment moved OLD's page to another ticket ID; LIVE is an unrelated page keeping T-1.
+    store.markTicketReassigned(OLD)
+    await expect(resolve(OLD)).resolves.toBeNull()
+    expect(fake.App.replaceState).not.toHaveBeenCalled()
+  })
+
   it('replaces the route with the live page', async () => {
     await expect(redirectStaleRoute(OLD, { store, isRenaming }, () => true)).resolves.toBe(true)
     expect(fake.App.replaceState).toHaveBeenCalledWith('page', { name: LIVE })
@@ -199,6 +250,64 @@ describe('EntityMutations.deleteEmptyStalePage', () => {
     expect(store.getEntitiesByTicketId('T-1').map((e) => e.originalName)).toEqual([LIVE])
     // OG's deletePage sends the user home; the route guard puts them back.
     expect(fake.App.replaceState).toHaveBeenCalledWith('page', { name: LIVE })
+  })
+
+  it('M-20: does nothing while the ticket is being renamed or before hydration', async () => {
+    fake.addPage({ name: OLD })
+    vi.spyOn(mutations, 'isRenaming').mockReturnValue(true)
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+    vi.mocked(mutations.isRenaming).mockReturnValue(false)
+    store.hasHydratedGraph = false
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
+  it('M-20: keeps the page when the entity was renamed back onto it mid-check', async () => {
+    fake.addPage({ name: OLD })
+    const realGetPage = fake.Editor.getPage.getMockImplementation()!
+    let calls = 0
+    fake.Editor.getPage.mockImplementation(async (ref, ...rest) => {
+      const page = await realGetPage(ref, ...rest)
+      // The re-read right before deleting: the live entity is back at OLD meanwhile.
+      if (typeof ref === 'string' && ref.toLowerCase() === OLD.toLowerCase() && ++calls === 2) {
+        store.renameLocalEntity(LIVE, OLD)
+      }
+      return page
+    })
+
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
+  it('M-20: keeps the page when another page took the name mid-check', async () => {
+    fake.addPage({ name: OLD })
+    const realGetPage = fake.Editor.getPage.getMockImplementation()!
+    let calls = 0
+    fake.Editor.getPage.mockImplementation(async (ref, ...rest) => {
+      const page = await realGetPage(ref, ...rest)
+      if (typeof ref === 'string' && ref.toLowerCase() === OLD.toLowerCase() && ++calls === 2) {
+        return page ? { ...page, uuid: 'someone-else' } : page
+      }
+      return page
+    })
+
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
+  it('M-20: never deletes the live entity\'s own page under a stale-looking name', async () => {
+    // The store lags a native rename: the page at OLD is the entity's own (same uuid).
+    const own = fake.addPage({ name: OLD })
+    store.upsertLocalEntity(
+      createTaskRecord({ numericId: 1, title: 'Beta', originalName: LIVE, uuid: own.uuid }),
+      false
+    )
+
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
   })
 
   it('keeps an old-name page with content', async () => {

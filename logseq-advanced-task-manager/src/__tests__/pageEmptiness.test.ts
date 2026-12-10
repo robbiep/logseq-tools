@@ -111,6 +111,46 @@ describe('isPageConfirmedEmpty', () => {
     await expect(isPageConfirmedEmpty(stubUuid, 'tasks/(t-9) missing')).resolves.toBe(false)
   })
 
+  it('M-01: keeps a page whose entity still reports page properties, even with an empty tree', async () => {
+    fake.addPage({ name: 'Reparsing', properties: { status: 'Todo' } })
+    const page = fake.inspect.page('Reparsing')!
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as unknown as BlockEntity[])
+    await expect(isPageConfirmedEmpty(page.uuid, 'reparsing')).resolves.toBe(false)
+    await expect(isPageConfirmedEmpty(page.uuid, 'reparsing')).resolves.toBe(false)
+    expect(fake.DB.datascriptQuery).not.toHaveBeenCalled()
+  })
+
+  it('M-01: keeps a file-backed page whose blocks are not parsed yet (null tree)', async () => {
+    fake.addPage({ name: 'On disk', file: true })
+    const page = fake.inspect.page('On disk')!
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as unknown as BlockEntity[])
+    await expect(isPageConfirmedEmpty(page.uuid, 'on disk')).resolves.toBe(false)
+  })
+
+  it('M-01: still confirms a virtual stub (no :block/file) with a null tree', async () => {
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as unknown as BlockEntity[])
+    await expect(check()).resolves.toBe(true)
+    const queries = fake.DB.datascriptQuery.mock.calls.map(([q]) => q)
+    expect(queries.some((q) => q.includes(':block/file'))).toBe(true)
+    expect(queries.some((q) => q.includes('?b-str'))).toBe(true)
+  })
+
+  it('M-01: keeps a null-tree page with block entities that have no :block/content', async () => {
+    fake.addPage({ name: 'Unparsed', blocks: [''] })
+    const page = fake.inspect.page('Unparsed')!
+    const real = fake.DB.datascriptQuery.getMockImplementation()!
+    fake.DB.datascriptQuery.mockImplementation(async (query: string) =>
+      query.includes('?content') && !query.includes('?b-str') ? [] : real(query)
+    )
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as unknown as BlockEntity[])
+    await expect(isPageConfirmedEmpty(page.uuid, 'unparsed')).resolves.toBe(false)
+  })
+
+  it('keeps the page when getPage throws', async () => {
+    fake.Editor.getPage.mockRejectedValueOnce(new Error('db not ready'))
+    await expect(check()).resolves.toBe(false)
+  })
+
   it('escapes the page name as an EDN string literal', async () => {
     await isPageConfirmedEmpty(stubUuid, 'a "quoted" \\ name')
     const query = fake.DB.datascriptQuery.mock.calls[0][0]
@@ -228,6 +268,11 @@ describe('TicketReconciler delete guards', () => {
       reconciler.suppressBlock('ref')
       await editRefBlock()
       expect(mutations.renameEntity).not.toHaveBeenCalled()
+      // The block's earlier inline edit renamed T-1 away from STUB (M-05: only then may an
+      // undo/redo of it rename back).
+      ;(
+        reconciler as unknown as { inlineRenamedBlocks: Map<string, { ticketId: string; fromLower: string }> }
+      ).inlineRenamedBlocks.set('ref', { ticketId: 'T-1', fromLower: STUB.toLowerCase() })
       await reconciler.handleChangedBlocks([fake.inspect.block('ref')!], null, {
         historyUuids: ['ref'],
       })

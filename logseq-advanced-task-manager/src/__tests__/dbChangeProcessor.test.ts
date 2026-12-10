@@ -283,6 +283,28 @@ describe('DbChangeProcessor', () => {
       expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
     })
 
+    it('M-09: an edit undone within the debounce never reaches todo sync', async () => {
+      const h = createHarness()
+      h.processor.enqueue([ogBlock('t1', 11, 'DONE Ship it')])
+      h.processor.enqueue([ogBlock('t1', 11, 'TODO Ship it')], { fromHistory: true })
+      await h.processor.flush()
+      expect(h.todoSync.handleDbChangedBlocks).not.toHaveBeenCalled()
+      const [blocks, , opts] = h.reconciler.handleChangedBlocks.mock.calls[0] ?? []
+      expect(blocks?.map((b) => b.content)).toEqual(['TODO Ship it'])
+      expect(opts).toEqual({ historyUuids: ['t1'] })
+    })
+
+    it('M-09: a regular change after an undo of the same block is no longer history', async () => {
+      const h = createHarness()
+      h.processor.enqueue([ogBlock('t1', 11, `Work on [[${TASK_A}]]`)], { fromHistory: true })
+      h.processor.enqueue([ogBlock('t1', 11, `Work on [[${TASK_A}]] now`)])
+      await h.processor.flush()
+      const [blocks, , opts] = h.reconciler.handleChangedBlocks.mock.calls[0] ?? []
+      expect(blocks?.map((b) => b.uuid)).toEqual(['t1'])
+      expect(opts).toEqual({ historyUuids: [] })
+      expect(h.todoSync.handleDbChangedBlocks.mock.calls[0]?.[0].map((b) => b.uuid)).toEqual(['t1'])
+    })
+
     it('still stamps a page that also had a regular change in the same batch', async () => {
       const h = createHarness()
       h.processor.enqueue([ogBlock('a1', 11)], { fromHistory: true })

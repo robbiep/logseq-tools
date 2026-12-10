@@ -210,3 +210,22 @@ describe('Block 1 latm metadata comment (B2.6)', () => {
     )
   })
 })
+
+describe('replacePageLinkListTarget with nested [[links]] in titles (M-15)', () => {
+  it('re-points a linked title that contains a nested [[Page]] link', () => {
+    const old = 'Tasks/(T-1) Call [[Alice]]'
+    const res = replacePageLinkListTarget(
+      `status:: Todo\nrelated:: [[${old}]], [[Other]]`,
+      'related',
+      old,
+      'Tasks/(T-1) Call [[Alice]] back'
+    )
+    expect(res.changed).toBe(true)
+    expect(res.content).toBe('status:: Todo\nrelated:: [[Tasks/(T-1) Call [[Alice]] back]], [[Other]]')
+  })
+
+  it('never matches the nested link on its own', () => {
+    const res = replacePageLinkListTarget('related:: [[Tasks/(T-1) Call [[Alice]]]]', 'related', 'Alice', 'Bob')
+    expect(res.changed).toBe(false)
+  })
+})

@@ -35,6 +35,7 @@ import {
   readCustomPropertyValue,
   serializeCustomPropertyValue,
   setCustomPropertyOptionColor,
+  splitPageLinkValue,
 } from '../model/customProperties'
 import { parseEntityPageName, stripWikiLink } from '../model/naming'
 import type { CustomPropertyDef, CustomPropertyValue, EntityRecord, GraphState } from '../model/types'
@@ -328,13 +329,18 @@ function openNodePopover(
   const raw = entity.customProperties[def.key] ?? ''
   const multi = def.multiple === true
   let ac: PageAutocompleteController | null = null
+  /** Set once the popover is dismissed: a page check still in flight must not save then. */
+  let closed = false
   // A single Node: its page on a current-value row under the title, with filter / open (F1.6).
   const singlePage = multi ? null : String(readCustomPropertyValue(def, raw) ?? '') || null
   const { pop, close, reposition } = createCustomPopover(
     doc,
     anchor,
     def.label,
-    () => ac?.destroy(),
+    () => {
+      closed = true
+      ac?.destroy()
+    },
     (closePop) =>
       singlePage
         ? createPropertyActionBar(doc, def.label, actionsFor?.(singlePage), closePop, [
@@ -435,23 +441,37 @@ function openNodePopover(
 
   let checking = false
   const submit = () => {
-    const value = stripWikiLink(input.value.trim())
+    const typed = input.value.trim()
+    const value = stripWikiLink(typed)
     if (value && serializeCustomPropertyValue(def, value) === null) {
       error.show('Enter a value.')
       input.focus()
       return
     }
-    if (value && (def.nodeFilter || parseEntityPageName(value))) {
+    // The pages the save will actually link: `serializeCustomPropertyValue` drops a leading `#`
+    // and splits comma lists (`[[A]], [[B]]`), keeping only the first for a single Node.
+    const candidates = splitPageLinkValue(typed)
+    const pagesToCheck = multi ? candidates : candidates.slice(0, 1)
+    if (value && (def.nodeFilter || pagesToCheck.some((p) => parseEntityPageName(p)))) {
       // A filtered Node may only link a page that matches the filter; a missing page is
       // created with the matching tag/property first. Any Node is refused a missing
       // Task/Project name whose ticket ID already exists (DT-5).
       if (checking) return
       checking = true
+      const check = async (): Promise<string | null> => {
+        for (const page of pagesToCheck) {
+          const mismatch = await ctx.mutations.prepareNodePage(page, def.nodeFilter)
+          if (mismatch) return mismatch
+        }
+        return null
+      }
       reportFailure(
         ctx,
-        ctx.mutations.prepareNodePage(value, def.nodeFilter).then(
+        check().then(
           (mismatch) => {
             checking = false
+            // Dismissed meanwhile (Esc, outside click): never save behind the user's back.
+            if (closed) return
             if (mismatch) {
               error.show(mismatch)
               input.focus()
@@ -460,6 +480,7 @@ function openNodePopover(
             accept(value)
           },
           (err: unknown) => {
+            checking = false
             close()
             throw err
           }

@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { UiContext } from '../ui/context'
+import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
+import { renderTaskHeader } from '../ui/taskHeader'
+import { deferRenderWhileTitleEditing, findOpenTitleEdit } from '../ui/titleEditGuard'
+import {
+  createMockMutations,
+  createMockStore,
+  createMockUiContext,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
+
+/** Header title edits ending without a re-render, and the Project tasks toggle (T-03). */
+describe('Task/Project header title edit (T-03)', () => {
+  const notRenamed = vi.fn(async () => ({ renamed: false, titleChanged: false, newPageName: '' }))
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+    notRenamed.mockClear()
+  })
+
+  const projectState = (): ProjectViewState => ({
+    search: '',
+    groupBy: 'status',
+    sortBy: 'custom',
+    sortDir: 'asc',
+    showCompleted: false,
+    collapsedGroups: new Set(),
+    expandedSubtasks: new Set(),
+  })
+
+  const ctxWith = (renameEntity: UiContext['mutations']['renameEntity']): UiContext => {
+    const store = createMockStore()
+    return createMockUiContext({
+      store,
+      mutations: createMockMutations({ renameEntity }, { store }),
+    })
+  }
+
+  const openTitleEdit = (container: HTMLElement): HTMLInputElement => {
+    ;(container.querySelector('.latm-entity-title') as HTMLElement).click()
+    const input = container.querySelector('input.latm-entity-title-input') as HTMLInputElement
+    expect(input).not.toBeNull()
+    return input
+  }
+
+  it('shows the Task title again when the rename reports { renamed: false }', async () => {
+    const ctx = ctxWith(notRenamed)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderTaskHeader(container, ctx, createTaskRecord({ numericId: 5, title: 'Original' }), {
+      subtasksCollapsed: false,
+      expandedSubtasks: new Set(),
+    })
+
+    const input = openTitleEdit(container)
+    input.value = 'Renamed'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    await vi.waitFor(() => expect(notRenamed).toHaveBeenCalled())
+    await vi.waitFor(() => expect(input.isConnected).toBe(false))
+    expect(container.querySelector('.latm-entity-title')?.textContent).toContain('Original')
+  })
+
+  it('shows the Project title again when the rename reports { renamed: false }', async () => {
+    const ctx = ctxWith(notRenamed)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderProjectHeader(
+      container,
+      ctx,
+      createProjectRecord({ numericId: 5, title: 'Original' }),
+      projectState()
+    )
+
+    const input = openTitleEdit(container)
+    input.value = 'Renamed'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    await vi.waitFor(() => expect(notRenamed).toHaveBeenCalled())
+    await vi.waitFor(() => expect(input.isConnected).toBe(false))
+    expect(container.querySelector('.latm-entity-title')?.textContent).toContain('Original')
+  })
+
+  it('the Project tasks toggle ends an open title edit, so its deferred renders still run', () => {
+    const ctx = ctxWith(notRenamed)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderProjectHeader(
+      container,
+      ctx,
+      createProjectRecord({ numericId: 5, title: 'Original' }),
+      projectState()
+    )
+    const input = openTitleEdit(container)
+    input.focus()
+    const deferred = vi.fn()
+    expect(deferRenderWhileTitleEditing(container, deferred)).toBe(true)
+
+    ;(container.querySelector('[data-latm-project-tasks-toggle="true"]') as HTMLElement).click()
+
+    expect(deferred).toHaveBeenCalledTimes(1)
+    expect(findOpenTitleEdit(container)).toBeNull()
+    expect(container.querySelector('.latm-toolbar')).toBeNull()
+  })
+
+  it('the Project tasks toggle renders the project as cached now', () => {
+    const ctx = ctxWith(notRenamed)
+    const project = createProjectRecord({ numericId: 5, title: 'Original', uuid: 'page-p5' })
+    ctx.store.upsertLocalEntity(project, false)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderProjectHeader(container, ctx, project, projectState())
+
+    // Renamed in the store; this header's closure still holds the old record.
+    ctx.store.renameLocalEntity(project.originalName, 'Projects/(P-5) Relaunch')
+    ;(container.querySelector('[data-latm-project-tasks-toggle="true"]') as HTMLElement).click()
+
+    expect(container.querySelector('.latm-entity-title')?.textContent).toContain('Relaunch')
+  })
+})

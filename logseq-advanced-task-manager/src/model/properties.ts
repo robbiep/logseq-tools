@@ -1,6 +1,6 @@
 import { pickCustomPropertyRawValues } from './customProperties'
 import { isLatmBlock1Line, parseBlock1Meta, serializeBlock1MetaComment, type Block1Meta } from './latmBlock1'
-import { camelToKebabKey, stripWikiLink, toWikiLink } from './naming'
+import { camelToKebabKey, replaceTopLevelWikiLinks, stripWikiLink, toWikiLink } from './naming'
 import type { EntityRecord, Priority } from './types'
 
 const PROP_LINE_RE = /^([A-Za-z0-9_-]+)::\s*(.*)$/
@@ -365,8 +365,9 @@ export function replacePageLinkListTarget(
     const match = line.trim().match(PROP_LINE_RE)
     if (!match || match[1].trim().toLowerCase() !== targetKeyLower) return line
     const value = match[2]
-    let nextValue = value.replace(/\[\[([^\]]+)\]\]/g, (link, name: string) =>
-      name.trim().toLowerCase() === oldLower ? `[[${newName}]]` : link
+    // Balanced scan: a title may itself contain `[[Page]]` links (M-15).
+    let nextValue = replaceTopLevelWikiLinks(value, (link) =>
+      link.inner.trim().toLowerCase() === oldLower ? `[[${newName}]]` : link.full
     )
     if (nextValue === value && value.trim().replace(/^#/, '').toLowerCase() === oldLower) {
       nextValue = `[[${newName}]]`

@@ -55,6 +55,11 @@ export interface FakePageSeed {
   properties?: Record<string, unknown>
   journal?: boolean
   blocks?: FakeBlockSeed[]
+  /**
+   * The page's `:block/file` (a `.md` file on disk), as answered by `answerEmptinessQueries`.
+   * `true` uses a generated path. Omitted means a virtual page with no file.
+   */
+  file?: boolean | string
 }
 
 export interface FakeGraphInfo {
@@ -87,6 +92,7 @@ interface FakePage {
   properties: Record<string, unknown>
   journal: boolean
   noUuid: boolean
+  file: string | null
   children: FakeBlock[]
 }
 
@@ -240,6 +246,12 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       properties: { ...seed.properties },
       journal: seed.journal ?? false,
       noUuid: seed.noUuid ?? false,
+      file:
+        typeof seed.file === 'string'
+          ? seed.file
+          : seed.file
+            ? `pages/${seed.name.replace(/\//g, '___')}.md`
+            : null,
       children: [],
     }
     nextId++
@@ -531,6 +543,20 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
         return block ? blockSnapshot(block, true) : null
       },
       pageNames: (): string[] => Array.from(pages.values(), (p) => p.originalName),
+      /** The page's `:block/file` path, or `null` for a virtual page. */
+      file: (ref: PageRef): string | null => findPage(ref)?.file ?? null,
+      /** Every block entity id on the page (any depth), as strings like `(str ?b)`. */
+      blockIds: (ref: PageRef): string[] => {
+        const ids: string[] = []
+        const walk = (blocks: FakeBlock[]) => {
+          for (const b of blocks) {
+            ids.push(String(b.id))
+            walk(b.children)
+          }
+        }
+        walk(findPage(ref)?.children ?? [])
+        return ids
+      },
     },
 
     /** Seeds an extra page after construction. */
@@ -583,8 +609,8 @@ function flattenContents(blocks: BlockEntity[]): string[] {
  * `:block/name`. `undefined` for any other query.
  */
 function liveEntityNameRows(query: string, pageNames: string[]): string[][] | undefined {
-  if (!/\[:find \?name\s/.test(query)) return undefined
-  const literal = /starts-with\? \?name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
+  if (!/\[:find \?name\s/.test(query) || !query.includes(':block/name')) return undefined
+  const literal = /\(clojure\.string\/starts-with\? \?name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
   if (!literal) return undefined
   const prefix = JSON.parse(literal) as string
   return pageNames
@@ -594,23 +620,34 @@ function liveEntityNameRows(query: string, pageNames: string[]): string[][] | un
 }
 
 /**
- * Answers the two `isPageConfirmedEmpty` Datalog queries from the fake graph (the fake does not
- * evaluate Datalog). `contents` overrides what the content query reports, simulating a block
- * tree API that lags behind the DB. The live page-name query is still answered
- * (`liveEntityNameRows`); every other query (e.g. reference lookups) returns `[]`.
+ * Answers the `isPageConfirmedEmpty` Datalog queries (uuid, page entity, `:block/file`, block
+ * entities, block content) from the fake graph (the fake does not evaluate Datalog). `contents`
+ * overrides what the content query reports (and, when given, the block-entity query reports one
+ * entity per entry), simulating a block tree API that lags behind the DB. The live page-name
+ * query is still answered (`liveEntityNameRows`); every other query, including reference lookups
+ * (`:block/refs`, `:block/properties-text-values`), returns `[]`.
  */
 export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): void {
   fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
     const live = liveEntityNameRows(query, fake.inspect.pageNames())
     if (live) return live
+    if (query.includes(':block/refs') || query.includes(':block/properties-text-values')) return []
     const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
     if (!literal) return []
     const page = fake.inspect.page(JSON.parse(literal) as string)
     if (!page) return []
+    const ref = page.uuid || page.originalName
     if (query.includes('?uuid-str')) return page.uuid ? [[page.uuid]] : []
     if (query.includes('?id-str')) return [[String(page.id)]]
+    if (query.includes(':block/file')) {
+      const file = fake.inspect.file(ref)
+      return file ? [[file]] : []
+    }
+    if (query.includes('?b-str')) {
+      return contents ? contents.map((_, i) => [`block-${i}`]) : fake.inspect.blockIds(ref).map((id) => [id])
+    }
     if (query.includes('?content')) {
-      return (contents ?? flattenContents(fake.inspect.blocks(page.uuid || page.originalName))).map((c) => [c])
+      return (contents ?? flattenContents(fake.inspect.blocks(ref))).map((c) => [c])
     }
     return []
   })

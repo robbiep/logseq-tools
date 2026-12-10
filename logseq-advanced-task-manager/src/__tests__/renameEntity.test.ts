@@ -4,6 +4,7 @@ import { type LiveTicketConflict, TicketReconciler } from '../data/reconcile'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import type { CustomPropertyDef } from '../model/types'
+import { createProjectRecord } from './helpers/factories'
 import {
   answerEmptinessQueries,
   createFakeLogseq,
@@ -219,9 +220,12 @@ describe('EntityMutations.renameEntity hardening', () => {
       return { onConflictDetected, onRenameCompleted, res, store, mutations }
     }
 
-    it('raises a false conflict when the reconciler is not muted (control)', async () => {
-      const { onConflictDetected } = await renameWithMidRenameChange(false)
-      expect(onConflictDetected).toHaveBeenCalledTimes(1)
+    it('even unmuted, reads the renamed page as an external rename, not a conflict (M-07)', async () => {
+      // The link's page carries canonical's uuid: canonical moved there, whatever Logseq left at
+      // the old name.
+      const { onConflictDetected, store } = await renameWithMidRenameChange(false)
+      expect(onConflictDetected).not.toHaveBeenCalled()
+      expect(p1Names(store)).toEqual([RENAMED])
     })
 
     it('is ignored for the ticket being renamed', async () => {
@@ -281,6 +285,9 @@ describe('EntityMutations.renameEntity hardening', () => {
 
   it('does not force-save the block being edited (its unsaved text would be replaced)', async () => {
     const { fake, mutations } = await setup()
+    // Re-read live before each re-save (M-04), so the blocks must exist.
+    fake.addPage({ name: 'Notes A', blocks: [{ uuid: 'editing-props', content: `owner:: [[${RENAMED}]]` }] })
+    fake.addPage({ name: 'Notes B', blocks: [{ uuid: 'idle-props', content: `owner:: [[${RENAMED}]]` }] })
     const emptiness = fake.DB.datascriptQuery.getMockImplementation()!
     fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
       if (!query.includes(':block/properties-text-values')) return emptiness(query)
@@ -389,6 +396,193 @@ describe('EntityMutations.renameEntity hardening', () => {
 
       expect(fake.inspect.contents(OTHER_PROJECT)[0]).toBe(`status:: Active\nowner:: [[${res.newPageName}]]`)
       expect(store.getProject(OTHER_PROJECT)!.customProperties.owner).toBe(`[[${res.newPageName}]]`)
+    })
+  })
+
+  describe('PR #64 pre-merge hardening', () => {
+    const WATCHER = 'Tasks/(T-2) Watcher'
+    const OWNER_DEF: CustomPropertyDef[] = [
+      { key: 'owner', label: 'Owner', type: 'page-link', appliesTo: 'both' },
+    ]
+
+    /** Answers the stale property-text query with `rows` (uuid, content, text values, page). */
+    function staleRows(fake: FakeLogseq, rows: unknown[][]): void {
+      const emptiness = fake.DB.datascriptQuery.getMockImplementation()!
+      fake.DB.datascriptQuery.mockImplementation(async (query: string) =>
+        query.includes(':block/properties-text-values') ? rows : emptiness(query)
+      )
+    }
+    const forcedSaves = (fake: FakeLogseq) =>
+      fake.Editor.updateBlock.mock.calls.filter(([, , opts]) => (opts as Record<string, unknown> | undefined)?.['force?'])
+
+    it('M-04: never force-saves a block whose live content still links the old name', async () => {
+      const { fake, mutations } = await setup({
+        pages: [{ name: 'Notes', blocks: [{ uuid: 'stale-content', content: `owner:: [[${PROJECT}]]` }] }],
+      })
+      staleRows(fake, [['stale-content', `owner:: [[${PROJECT}]]`, `{:owner "[[${PROJECT}]]"}`, 'notes']])
+
+      await mutations.renameEntity(PROJECT, 'Core V2')
+
+      expect(forcedSaves(fake)).toEqual([])
+      expect(fake.inspect.page(PROJECT)).toBeNull()
+    })
+
+    it('M-04: re-saves the live block content (not the query snapshot) and suppresses its todo sync', async () => {
+      const { fake, mutations } = await setup({
+        pages: [{ name: 'Notes', blocks: [{ uuid: 'props', content: `status:: Doing\nowner:: [[${RENAMED}]]` }] }],
+      })
+      staleRows(fake, [['props', `status:: Todo\nowner:: [[${RENAMED}]]`, `{:owner "[[${PROJECT}]]"}`, 'notes']])
+      const suppress = vi.spyOn(TodoSyncManager.prototype, 'suppress')
+
+      await mutations.renameEntity(PROJECT, 'Core V2')
+
+      expect(forcedSaves(fake)).toEqual([['props', `status:: Doing\nowner:: [[${RENAMED}]]`, { 'force?': true }]])
+      expect(suppress).toHaveBeenCalledWith('block:props')
+    })
+
+    it('M-04: skips Block 1s the link repair already wrote', async () => {
+      const { fake, store, mutations } = await setup()
+      const childBlock = fake.inspect.blocks(CHILD)[0].uuid
+      staleRows(fake, [[childBlock, `status:: Todo\nproject:: [[${RENAMED}]]`, `{:project "[[${PROJECT}]]"}`, CHILD.toLowerCase()]])
+
+      await mutations.renameEntity(PROJECT, 'Core V2')
+
+      expect(fake.inspect.contents(CHILD)[0]).toBe(`status:: Todo\nproject:: [[${RENAMED}]]`)
+      expect(forcedSaves(fake)).toEqual([])
+      expect(store.getTask(CHILD)!.project).toBe(RENAMED)
+    })
+
+    it('M-12: updates cached Node values when Logseq already rewrote Block 1', async () => {
+      const { fake, store, mutations } = await setup({
+        pages: [
+          {
+            name: WATCHER,
+            properties: { status: 'Todo', owner: `[[${PROJECT}]]` },
+            blocks: [{ uuid: 'watcher-b1', content: `status:: Todo\nowner:: [[${PROJECT}]]` }],
+          },
+        ],
+      })
+      store.updateGraphState({ customProperties: OWNER_DEF }, { persist: false })
+      // Logseq OG's renamePage rewrites `:block/content` on referencing pages itself.
+      const realRename = fake.Editor.renamePage.getMockImplementation()!
+      fake.Editor.renamePage.mockImplementation(async (from: string, to: string) => {
+        await realRename(from, to)
+        await fake.Editor.updateBlock('watcher-b1', `status:: Todo\nowner:: [[${to}]]`)
+      })
+      fake.Editor.updateBlock.mockClear()
+
+      await mutations.renameEntity(PROJECT, 'Core V2')
+
+      expect(store.getTask(WATCHER)!.customProperties.owner).toBe(`[[${RENAMED}]]`)
+      expect(store.getTask(WATCHER)!.rawBlock1Content).toBe(`status:: Todo\nowner:: [[${RENAMED}]]`)
+      // No second write of the already-rewritten Block 1 by the repair.
+      expect(fake.Editor.updateBlock.mock.calls.filter(([uuid]) => uuid === 'watcher-b1')).toHaveLength(1)
+    })
+
+    it('M-12: one failing link repair does not abort the others nor fail the rename', async () => {
+      const { fake, store, mutations } = await setup({
+        pages: [
+          {
+            name: WATCHER,
+            properties: { status: 'Todo', owner: `[[${PROJECT}]]` },
+            blocks: [`status:: Todo\nowner:: [[${PROJECT}]]`],
+          },
+        ],
+      })
+      store.updateGraphState({ customProperties: OWNER_DEF }, { persist: false })
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const realTree = fake.Editor.getPageBlocksTree.getMockImplementation()!
+      fake.Editor.getPageBlocksTree.mockImplementation(async (ref) => {
+        if (typeof ref === 'string' && ref.toLowerCase() === CHILD.toLowerCase()) throw new Error('unreadable')
+        return realTree(ref)
+      })
+
+      await expect(mutations.renameEntity(PROJECT, 'Core V2')).resolves.toMatchObject({ renamed: true })
+
+      expect(fake.inspect.contents(WATCHER)[0]).toBe(`status:: Todo\nowner:: [[${RENAMED}]]`)
+      expect(p1Names(store)).toEqual([RENAMED])
+    })
+
+    it('M-13: renames the live entity, never a bare stub cached at the stale name', async () => {
+      const { fake, store, mutations } = await setup()
+      await mutations.renameEntity(PROJECT, 'Core V2')
+      // Visiting the old name makes Logseq create an empty page there, which the store caches.
+      const stub = fake.addPage({ name: PROJECT })
+      store.upsertLocalEntity(
+        createProjectRecord({ numericId: 1, title: 'Core', uuid: stub.uuid, hasPropertiesBlock: false }),
+        false
+      )
+
+      await mutations.renameEntity(PROJECT, 'Core V3')
+
+      expect(fake.inspect.page('Projects/(P-1) Core V3')!.uuid).toBe(store.getProject('Projects/(P-1) Core V3')!.uuid)
+      expect(fake.inspect.page(RENAMED)).toBeNull()
+      expect(fake.inspect.page(PROJECT)).not.toBeNull()
+    })
+
+    it('M-13: a queued rename still finds the entity while its ticket ID is duplicated', async () => {
+      const { fake, store, mutations } = await setup({
+        pages: [{ name: 'Projects/(P-1) Twin', properties: { status: 'Active' }, blocks: ['status:: Active'] }],
+      })
+      const uuid = store.getProject(PROJECT)!.uuid
+
+      const first = mutations.renameEntity(PROJECT, 'A')
+      const second = mutations.renameEntity(PROJECT, 'B')
+      await first
+      await second
+
+      expect(store.getEntityByUuid(uuid)!.originalName).toBe('Projects/(P-1) B')
+      expect(fake.inspect.page('Projects/(P-1) Twin')).not.toBeNull()
+    })
+
+    it('M-14: a case-only rename that Logseq silently skipped fails', async () => {
+      const { fake, store, mutations } = await setup()
+      fake.Editor.renamePage.mockImplementation(async () => {})
+
+      await expect(mutations.renameEntity(PROJECT, 'core')).rejects.toThrow(/did not take effect/)
+
+      expect(p1Names(store)).toEqual([PROJECT])
+    })
+  })
+
+  describe('graph-switch isolation and page-move lock (M-08, M-19)', () => {
+    it('M-08: repairs links of a native rename while holding the ticket\'s rename lock', async () => {
+      const { mutations } = await setup()
+      let renamingDuringRepair: boolean | null = null
+      vi.spyOn(mutations, 'repairReferencesAfterRename').mockImplementation(async () => {
+        renamingDuringRepair = mutations.isRenaming('P-1')
+      })
+
+      await mutations.repairReferencesAfterPageMove({
+        entityType: 'project',
+        ticketId: 'P-1',
+        from: PROJECT,
+        to: RENAMED,
+      })
+
+      expect(renamingDuringRepair).toBe(true)
+      expect(mutations.isRenaming('P-1')).toBe(false)
+    })
+
+    it('M-19: deletePageKeepingRoute refuses to delete once the graph changed', async () => {
+      const { fake, store, mutations } = await setup({ pages: [{ name: 'Scratch' }] })
+      const epoch = store.graphEpoch
+      store.resetForGraphChange()
+
+      await expect(mutations.deletePageKeepingRoute('Scratch', epoch)).rejects.toThrow()
+
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+    })
+
+    it('M-19: forgets rename sources on graph change', async () => {
+      const { mutations } = await setup()
+      await mutations.renameEntity(PROJECT, 'Core V2')
+      expect(mutations.renamedFromAt(PROJECT)).not.toBeNull()
+
+      mutations.resetForGraphChange()
+
+      expect(mutations.renamedFromAt(PROJECT)).toBeNull()
+      expect(mutations.wasRecentlyRenamedFrom(PROJECT)).toBe(false)
     })
   })
 })

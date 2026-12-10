@@ -214,7 +214,16 @@ export class DbChangeProcessor {
       for (const blk of blocks) {
         if (!blk) continue
         if (blk.uuid) {
-          ;(fromHistory ? this.pendingHistoryBlocks : this.pendingChangedBlocks).set(blk.uuid, blk)
+          // Last writer wins per block (M-09): an undo right after an edit must not leave the
+          // pre-undo block queued as a regular change (its todo sync would revert the undo),
+          // and a plugin write right after an undo must not keep the block marked as history.
+          if (fromHistory) {
+            this.pendingChangedBlocks.delete(blk.uuid)
+            this.pendingHistoryBlocks.set(blk.uuid, blk)
+          } else {
+            this.pendingHistoryBlocks.delete(blk.uuid)
+            this.pendingChangedBlocks.set(blk.uuid, blk)
+          }
         }
         const page = blk.page as { id?: unknown; originalName?: unknown; name?: unknown } | undefined
         const pageName =

@@ -1521,3 +1521,37 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
     expect(patch.nextProjectId).toBe(4)
   })
 })
+
+describe('GraphStatePersistence uuid-less [[Tasks]] (M-18)', () => {
+  let restore: (() => void) | null = null
+
+  afterEach(() => {
+    restore?.()
+    restore = null
+    vi.restoreAllMocks()
+  })
+
+  it('M-18: appends latm-state and latm-hub-view to a uuid-less [[Tasks]] with a prose Block 1', async () => {
+    const fake = createFakeLogseq({
+      pages: [{ name: 'Tasks', noUuid: true, blocks: ['Notes about my tasks'] }],
+    })
+    restore = installFakeLogseq(fake)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const persistence = new GraphStatePersistence()
+
+    const written = await persistence.writeToTasksPage({
+      ...createEmptyGraphState(),
+      labelColors: { urgent: '#ef4444' },
+    })
+    expect(written).not.toBeNull()
+    persistence.scheduleHubViewWrite(sanitizeHubViewState({ activeTab: 'projects' }, 'project')!, 'project', 0)
+    await persistence.flushPendingHubViewWrite()
+
+    const contents = fake.inspect.contents('Tasks')
+    expect(contents[0]).toBe('Notes about my tasks')
+    expect(contents.some((c) => c.includes('latm-state:'))).toBe(true)
+    expect(contents.some((c) => c.includes('latm-hub-view:'))).toBe(true)
+    expect(fake.Editor.appendBlockInPage.mock.calls.every(([ref]) => ref === 'Tasks')).toBe(true)
+    expect(warn).not.toHaveBeenCalled()
+  })
+})
