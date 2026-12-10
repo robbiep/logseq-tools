@@ -60,6 +60,28 @@ export function findTopLevelWikiLinks(content: string): WikiLinkMatch[] {
   return matches
 }
 
+/**
+ * `content` with every balanced top-level `[[...]]` link (see `findTopLevelWikiLinks`, so nested
+ * `[[Page]]` links inside a title stay part of their outer link) replaced by `replace(match)`.
+ * With `includeHash`, a `#` right before a link is part of the replaced range.
+ */
+export function replaceTopLevelWikiLinks(
+  content: string,
+  replace: (match: WikiLinkMatch) => string,
+  opts: { includeHash?: boolean } = {}
+): string {
+  const matches = findTopLevelWikiLinks(content)
+  if (matches.length === 0) return content
+  let out = ''
+  let pos = 0
+  for (const m of matches) {
+    const start = opts.includeHash && m.start > pos && content[m.start - 1] === '#' ? m.start - 1 : m.start
+    out += content.slice(pos, start) + replace(m)
+    pos = m.end
+  }
+  return out + content.slice(pos)
+}
+
 export function parseEntityPageName(pageName: string | undefined | null): ParsedEntityName | null {
   if (!pageName || typeof pageName !== 'string') return null
   const trimmed = pageName.trim()

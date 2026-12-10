@@ -689,6 +689,7 @@ describe('Node pages created or checked against the filter', () => {
         pages: [
           { name: 'Ada', blocks: ['tags:: Person'], properties: { tags: ['person'] } },
           { name: 'SomePage', blocks: ['hello'] },
+          { name: 'Tasks/(T-4) Real', properties: { status: 'Todo' }, blocks: ['status:: Todo'] },
         ],
       })
       restore = installFakeLogseq(fake)
@@ -715,12 +716,70 @@ describe('Node pages created or checked against the filter', () => {
       expect(await mutations.prepareNodePage('Anything', undefined)).toBeNull()
       expect(fake.Editor.createPage).not.toHaveBeenCalled()
     })
+
+    it('refuses a missing Task/Project name whose ticket ID already exists (DT-5)', async () => {
+      fake.Editor.createPage.mockClear()
+      expect(await mutations.prepareNodePage('Tasks/(T-4) Old title', tag)).toBe(
+        'T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.'
+      )
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+      expect(fake.inspect.page('Tasks/(T-4) Old title')).toBeNull()
+      // A free ticket ID, or the other entity type, is still created.
+      expect(await mutations.prepareNodePage('Projects/(P-4) New', tag)).toBeNull()
+      expect(fake.inspect.contents('Projects/(P-4) New')[0]).toBe('tags:: #Person')
+    })
+
+    it('refuses it for an unfiltered Node too, creating nothing else (DT-5)', async () => {
+      fake.Editor.createPage.mockClear()
+      expect(await mutations.prepareNodePage('Tasks/(T-4) Old title', undefined)).toBe(
+        'T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.'
+      )
+      // The existing page, a free ticket ID or a plain page: accepted, nothing created.
+      expect(await mutations.prepareNodePage('Tasks/(T-4) Real', undefined)).toBeNull()
+      expect(await mutations.prepareNodePage('Tasks/(T-9) New', undefined)).toBeNull()
+      expect(await mutations.prepareNodePage('Plain page', undefined)).toBeNull()
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['a uuid-less leftover page', { noUuid: true }],
+      ['a bare stub page', {}],
+    ])('M-11: refuses a stale Task name when %s already exists at it', async (_label, extra) => {
+      fake.addPage({ name: 'Tasks/(T-4) Old title', ...extra })
+      const expected = 'T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.'
+      expect(await mutations.prepareNodePage('Tasks/(T-4) Old title', undefined)).toBe(expected)
+      expect(await mutations.prepareNodePage('Tasks/(T-4) Old title', tag)).toBe(expected)
+    })
+
+    it('M-11: refuses a ticket ID held only by a live page the store has not seen', async () => {
+      // e.g. created with Cmd+K or synced in before hydration picked it up.
+      await fake.Editor.createPage('Tasks/(T-7) Synced', {}, { redirect: false, createFirstBlock: false })
+      fake.Editor.createPage.mockClear()
+      expect(await mutations.prepareNodePage('Tasks/(T-7) Other title', undefined)).toBe(
+        'T-7 already exists as [[Tasks/(T-7) Synced]]. Pick it instead of creating a duplicate page.'
+      )
+      // A genuinely free ticket ID is still accepted.
+      expect(await mutations.prepareNodePage('Tasks/(T-8) Free', undefined)).toBeNull()
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+    })
+
+    it('M-11: still accepts the real entity page itself', async () => {
+      expect(await mutations.prepareNodePage('tasks/(t-4) real', undefined)).toBeNull()
+    })
   })
 })
 
 describe('multiple-page Node properties', () => {
   const single: CustomPropertyDef = { key: 'owner', label: 'Owner', type: 'page-link', appliesTo: 'both' }
   const multi: CustomPropertyDef = { ...single, key: 'owners', multiple: true }
+
+  it('M-15: splits page lists whose linked titles contain nested [[links]]', () => {
+    expect(splitPageLinkValue('[[Tasks/(T-1) Call [[Alice]]]], #[[Tasks/(T-2) Ping [[Bob]]]], Carol')).toEqual([
+      'Tasks/(T-1) Call [[Alice]]',
+      'Tasks/(T-2) Ping [[Bob]]',
+      'Carol',
+    ])
+  })
 
   it('splits page lists (commas inside links kept) and reads single vs multiple', () => {
     expect(splitPageLinkValue('[[Smith, John]], [[Ann]], #[[Big Co]], Bob, [[ann]]')).toEqual([

@@ -214,6 +214,70 @@ describe('graph switch during writes', () => {
     expectGraphUntouched(fakeB, bNamesBefore)
   })
 
+  it('M-03: a hydration spanning a graph switch never writes graph A\'s ID counter to graph B', async () => {
+    fakeA.addPage({
+      name: 'Tasks',
+      uuid: 'a-tasks',
+      blocks: [serializeGraphStateComment({ ...createEmptyGraphState(), nextTaskId: 500 })],
+    })
+    fakeB.addPage({
+      name: 'Tasks',
+      uuid: 'b-tasks',
+      blocks: [serializeGraphStateComment({ ...createEmptyGraphState(), nextTaskId: 5 })],
+    })
+    const fresh = new TaskManagerStore()
+    // Logseq switches graphs right after graph A's [[Tasks]] read resolves.
+    const realTree = fakeA.Editor.getPageBlocksTree.getMockImplementation()!
+    fakeA.Editor.getPageBlocksTree.mockImplementation(async (...args) => {
+      const blocks = await realTree(...args)
+      if (args[0] === 'a-tasks') {
+        ;(globalThis as { logseq?: unknown }).logseq = fakeB
+        fresh.resetForGraphChange()
+        void fresh.hydrate()
+      }
+      return blocks
+    })
+
+    await fresh.hydrate()
+    await flush()
+
+    expect(fresh.settings.nextTaskId).toBe(5)
+    expect(fresh.getEntityByPageName('Tasks/(T-2) Task 2')).toBeNull()
+    expect(fakeB.inspect.contents('Tasks')[0]).toContain('"nextTaskId":5')
+    expect(fakeB.Editor.updateBlock).not.toHaveBeenCalled()
+  })
+
+  it('M-03: a [[Tasks]] refresh spanning a graph switch adopts nothing', async () => {
+    fakeA.addPage({
+      name: 'Tasks',
+      blocks: [serializeGraphStateComment({ ...createEmptyGraphState(), labelColors: { a: '#111111' } })],
+    })
+    const realGetPage = fakeA.Editor.getPage.getMockImplementation()!
+    fakeA.Editor.getPage.mockImplementation(async (...args) => {
+      const page = await realGetPage(...args)
+      if (args[0] === 'Tasks') switchToGraphB()
+      return page
+    })
+
+    await expect(store.refreshGraphStateFromTasksPage()).resolves.toBe(false)
+
+    expect(store.settings.labelColors).toEqual({})
+  })
+
+  it('M-19: refreshPages spanning a graph switch never caches graph A\'s entity', async () => {
+    const real = fakeA.Editor.getPageBlocksTree.getMockImplementation()!
+    fakeA.Editor.getPageBlocksTree.mockImplementation(async (...args) => {
+      const blocks = await real(...args)
+      switchToGraphB()
+      return blocks
+    })
+
+    await store.refreshPages(['Tasks/(T-1) Task 1', 'Tasks/(T-2) Task 2'])
+
+    expect(store.getEntityByPageName('Tasks/(T-1) Task 1')).toBeNull()
+    expect(store.getEntityByPageName('Tasks/(T-2) Task 2')).toBeNull()
+  })
+
   it('cancels a pending debounced Hub view write on graph switch so it never lands on graph B', async () => {
     vi.useFakeTimers()
     try {

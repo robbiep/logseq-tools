@@ -3,7 +3,6 @@ import type { SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin'
 import { DbChangeProcessor, isHistoryTx } from './data/dbChangeProcessor'
 import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
-import { isPageConfirmedEmpty } from './data/pageEmptiness'
 import { PageIndex } from './data/pageIndex'
 import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
 import { TaskManagerStore } from './data/store'
@@ -17,7 +16,11 @@ import { redirectNamespacePagesToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
 import {
-  formatEntityPageName,
+  isPossiblyStaleEntityName,
+  redirectStaleRoute,
+  resolveStaleEntityTarget,
+} from './host/staleEntityRedirect'
+import {
   formatRenameNotification,
   parseEntityPageName,
   sanitizeTitleForPageName,
@@ -105,9 +108,31 @@ async function main(): Promise<void> {
 
   const rawPropsOverrides = new Set<string>()
 
-  const openPage = (pageName: string, shiftKey = false) => {
+  const staleRedirectDeps = {
+    store,
+    isRenaming: (ticketId: string) => mutations.isRenaming(ticketId),
+  }
+  // Stale names redirected away from, whose empty auto-created page (if any) is deleted by the
+  // next route change once the route has left them (`cleanUpStalePages`). Per graph: cleared on
+  // graph change, so a name from graph A never deletes a same-named page in graph B (M-19).
+  const staleNamesToClean = new Set<string>()
+  // Bumped on every route change (and graph change), so a handler that awaited can tell a newer
+  // route arrived.
+  let routeSeq = 0
+  // Set by `beforeunload`: in-flight navigations stop instead of acting on a torn-down plugin.
+  let unloaded = false
+  /**
+   * Whether an async navigation started at `epoch` may still act: Logseq OG's `pushState` /
+   * `openInRightSidebar` act on whichever graph is open NOW, so one that resolves after a graph
+   * switch would open (and create) graph A's page in graph B (M-19).
+   */
+  const navigationStillValid = (epoch: number) => !unloaded && epoch === store.graphEpoch
+
+  const openResolvedPage = (pageName: string, shiftKey: boolean) => {
     if (shiftKey) {
+      const epoch = store.graphEpoch
       const opening = logseq.Editor.getPage(pageName).then((page) => {
+        if (!navigationStillValid(epoch)) return
         if (page?.uuid) {
           logseq.Editor.openInRightSidebar(page.uuid)
         } else {
@@ -118,6 +143,23 @@ async function main(): Promise<void> {
     } else {
       logseq.App.pushState('page', { name: pageName })
     }
+  }
+
+  // DT-4: a stale pre-rename Task/Project name (old pill, breadcrumb or title link) opens the live
+  // renamed page instead, since navigating to the old name would make Logseq recreate it. Names
+  // the store holds, and non-entity pages, open synchronously as before.
+  const openPage = (pageName: string, shiftKey = false) => {
+    if (!isPossiblyStaleEntityName(pageName, store)) {
+      openResolvedPage(pageName, shiftKey)
+      return
+    }
+    const epoch = store.graphEpoch
+    const opening = resolveStaleEntityTarget(pageName, staleRedirectDeps).then((live) => {
+      if (!navigationStillValid(epoch)) return
+      if (live) staleNamesToClean.add(pageName)
+      openResolvedPage(live ?? pageName, shiftKey)
+    })
+    reportFailure({ showToast }, opening, 'Could not open page')
   }
 
   const openTasksHubPage = async (shiftKey = false) => {
@@ -266,6 +308,9 @@ async function main(): Promise<void> {
 
   pageViews = new PageViewsManager(ctx)
   mutations.setEntityDeletedListener((deleted) => pageViews.pruneDeletedEntityFromHubs(deleted))
+  store.setPageMovedListener((move) =>
+    reportFailure(ctx, mutations.repairReferencesAfterPageMove(move), 'Repairing renamed links')
+  )
 
   const reconciler = new TicketReconciler(store, mutations, {
     showToast,
@@ -291,27 +336,8 @@ async function main(): Promise<void> {
       await store.refreshPages([entity.originalName])
     }
 
+    // `renameEntity` itself clears an empty stub at the target name (or reports a non-empty one).
     const { sanitized } = sanitizeTitleForPageName(nextTitle)
-    if (sanitized) {
-      const targetName = formatEntityPageName(entity.entityType, entity.numericId, sanitized)
-      if (targetName.toLowerCase() !== entity.lowerName) {
-        const existingTarget = await logseq.Editor.getPage(targetName)
-        // Delete a colliding page only when it is confirmed to be an empty stub; a transient
-        // `null`/stale `[]` tree keeps it, and `renameEntity` then reports the collision.
-        if (
-          existingTarget &&
-          (await isPageConfirmedEmpty(
-            existingTarget.uuid,
-            existingTarget.name || existingTarget.originalName || targetName
-          ))
-        ) {
-          await logseq.Editor.deletePage(
-            existingTarget.originalName || existingTarget.name || targetName
-          )
-        }
-      }
-    }
-
     const res = await mutations.renameEntity(entity.originalName, nextTitle)
     if (res.renamed && sanitized) {
       showToast(formatRenameNotification(entity.ticketId, entity.title, sanitized), 'success')
@@ -321,7 +347,14 @@ async function main(): Promise<void> {
   }
 
   const inlinePills = new InlinePillsManager(hostDoc, {
+    // `InlinePillsManager.resolveTarget` (M-22): the exact page when it has properties, else the
+    // page the pill showed before (by uuid, DT-2), else the live entity a pre-rename name stands
+    // for (DT-4 / B2.3), so status/rename edits and clicks target the renamed page, not the old
+    // one, while a property-less page sharing the ticket ID in a conflict keeps its own pill.
     getEntity: (pageName) => store.getEntityByPageName(pageName),
+    getLiveEntity: (pageName) => store.getLiveEntity(pageName),
+    getEntityByUuid: (uuid) => store.getEntityByUuid(uuid),
+    getEntitiesByTicketId: (ticketId) => store.getEntitiesByTicketId(ticketId),
     getProject: (pageName) => store.getProject(pageName),
     getSettings: () => store.settings,
     getDateFormat: () => store.dateFormat,
@@ -354,6 +387,7 @@ async function main(): Promise<void> {
       }
     },
     onGraphUrlChanged: () => {
+      resetGraphScopedState()
       rawPropsOverrides.clear()
       pageIndex.invalidate()
       pageViews.resetForGraphChange()
@@ -504,7 +538,28 @@ async function main(): Promise<void> {
   }
   hostDoc.addEventListener('focusout', onEditorFocusOut, true)
 
-  const handleRouteChanged = async () => {
+  /**
+   * Drops per-graph state held outside the store on a graph switch or unload (M-19): pending
+   * stale-page deletions, in-flight route handlers (`routeSeq`), and the reconciler's and
+   * mutations' rename/move bookkeeping, none of which may act on the next graph.
+   */
+  function resetGraphScopedState(): void {
+    staleNamesToClean.clear()
+    routeSeq++
+    reconciler.resetForGraphChange()
+    mutations.resetForGraphChange()
+  }
+
+  /** Deletes the empty pages left at stale names the route has since moved off (DT-4). */
+  const cleanUpStalePages = async (currentLower: string) => {
+    for (const name of Array.from(staleNamesToClean)) {
+      if (name.trim().toLowerCase() === currentLower) continue
+      staleNamesToClean.delete(name)
+      await mutations.deleteEmptyStalePage(name)
+    }
+  }
+
+  const handleRouteChanged = async (seq: number) => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
     dbChangeProcessor.scheduleFlushDeferred(120)
     pageViews.syncMainRoute()
@@ -523,6 +578,21 @@ async function main(): Promise<void> {
     const lower = pageName.trim().toLowerCase()
     const isHubPage = lower === TASKS_HUB_PAGE_LOWER
     const isEntityPage = Boolean(parseEntityPageName(pageName))
+    // DT-4: Back/Forward or a native link onto a stale pre-rename name replaces the route with the
+    // live page (the replacement route re-enters this handler, which then deletes the empty page
+    // Logseq may have created at the old name). Skipped when a newer route arrived meanwhile, so
+    // it never replaces a page the user has since moved to.
+    if (isEntityPage && isPossiblyStaleEntityName(pageName, store)) {
+      if (await redirectStaleRoute(pageName, staleRedirectDeps, () => seq === routeSeq)) {
+        staleNamesToClean.add(pageName)
+        return
+      }
+    }
+    // A newer route (or a graph switch) arrived while this one awaited: it handles the rest.
+    if (seq !== routeSeq) return
+    if (staleNamesToClean.size > 0) {
+      cleanUpStalePages(lower).catch(logFailure('Stale page cleanup'))
+    }
     sidebar.setActive(isHubPage)
     hydration.ensureHydrated('route-changed', { forceIfEmpty: isHubPage || isEntityPage })
     // Mount the Hub / Task / Project view right away (their native page is pre-hidden, so
@@ -532,7 +602,7 @@ async function main(): Promise<void> {
   }
 
   const offRoute = logseq.App.onRouteChanged(() => {
-    handleRouteChanged().catch(logFailure('Route change handling'))
+    handleRouteChanged(++routeSeq).catch(logFailure('Route change handling'))
   })
 
   // Undo/redo transactions refresh pages but never trigger plugin writes (B2.6): any write
@@ -545,6 +615,7 @@ async function main(): Promise<void> {
     rawPropsOverrides.clear()
     pageIndex.invalidate()
     store.resetForGraphChange()
+    resetGraphScopedState()
     dbChangeProcessor.resetForGraphChange()
     pageViews.resetForGraphChange()
     void hydration.trigger('graph-changed')
@@ -563,6 +634,7 @@ async function main(): Promise<void> {
   })
 
   logseq.beforeunload(async () => {
+    unloaded = true
     // First, while the Logseq API is still usable: write the debounced Hub view
     // (`latm-hub-view`) so quitting right after a Hub click doesn't lose it.
     try {
@@ -571,6 +643,7 @@ async function main(): Promise<void> {
       console.warn('[logseq-advanced-task-manager] failed flushing [[Tasks]] writes on unload:', err)
     }
     store.cancelUnconfirmedRechecks()
+    resetGraphScopedState()
     dbChangeProcessor.destroy()
     hostDoc.removeEventListener('focusout', onEditorFocusOut, true)
     hydration.destroy()
@@ -594,6 +667,7 @@ async function main(): Promise<void> {
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
     mutations.setEntityDeletedListener(null)
+    store.setPageMovedListener(null)
     bulkProgress.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')

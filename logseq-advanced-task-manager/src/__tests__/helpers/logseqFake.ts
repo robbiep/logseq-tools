@@ -7,7 +7,8 @@
  * implementations behave like a minimal, consistent Logseq graph.
  *
  * Deliberate simplifications (override the spy when a test needs more fidelity):
- * - `DB.datascriptQuery` returns `[]`; Datalog is not evaluated.
+ * - `DB.datascriptQuery` returns `[]`; Datalog is not evaluated, except the `:block/name`
+ *   prefix query of ID allocation (`liveEntityNameRows`), answered from the fake's pages.
  * - Page `properties` come from the seed / `createPage` argument only; they are NOT re-derived
  *   from Block 1 content after `updateBlock`.
  * - `insertBlock`/`insertBatchBlock`/`moveBlock` with `sibling: false` / `children: true` place the
@@ -46,9 +47,19 @@ export interface FakePageSeed {
   /** Original (display-cased) page name; lookups are case-insensitive. */
   name: string
   uuid?: string
+  /**
+   * Returned by the API without a `uuid`, like a page Logseq OG created by `:block/name` alone
+   * (the fake still tracks one internally). Datalog finds it by name but not by `:block/uuid`.
+   */
+  noUuid?: boolean
   properties?: Record<string, unknown>
   journal?: boolean
   blocks?: FakeBlockSeed[]
+  /**
+   * The page's `:block/file` (a `.md` file on disk), as answered by `answerEmptinessQueries`.
+   * `true` uses a generated path. Omitted means a virtual page with no file.
+   */
+  file?: boolean | string
 }
 
 export interface FakeGraphInfo {
@@ -80,6 +91,8 @@ interface FakePage {
   originalName: string
   properties: Record<string, unknown>
   journal: boolean
+  noUuid: boolean
+  file: string | null
   children: FakeBlock[]
 }
 
@@ -232,6 +245,13 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       originalName: seed.name,
       properties: { ...seed.properties },
       journal: seed.journal ?? false,
+      noUuid: seed.noUuid ?? false,
+      file:
+        typeof seed.file === 'string'
+          ? seed.file
+          : seed.file
+            ? `pages/${seed.name.replace(/\//g, '___')}.md`
+            : null,
       children: [],
     }
     nextId++
@@ -244,7 +264,7 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
 
   const pageSnapshot = (page: FakePage): PageEntity => ({
     id: page.id,
-    uuid: page.uuid,
+    uuid: (page.noUuid ? undefined : page.uuid) as string,
     name: page.originalName.toLowerCase(),
     originalName: page.originalName,
     'journal?': page.journal,
@@ -348,6 +368,8 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       if (state.currentPage?.toLowerCase() === oldName.toLowerCase()) state.currentPage = newName
     }),
     getPageBlocksTree: vi.fn(async (ref: PageRef): Promise<BlockEntity[]> => {
+      // Logseq OG's `get-page` runs `parse-uuid` on the argument first.
+      if (ref == null) throw new Error('Expected string, got: nil')
       const page = findPage(ref)
       return page ? page.children.map((b) => blockSnapshot(b, true)) : []
     }),
@@ -453,7 +475,10 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
   // ---------- DB / App / UI / settings ----------
 
   const DB = {
-    datascriptQuery: vi.fn(async (_query: string, ..._inputs: unknown[]): Promise<unknown> => []),
+    datascriptQuery: vi.fn(
+      async (query: string, ..._inputs: unknown[]): Promise<unknown> =>
+        liveEntityNameRows(query, Array.from(pages.values(), (p) => p.originalName)) ?? []
+    ),
     onChanged: vi.fn((cb: (payload: DbChangedPayload) => void) => {
       dbListeners.add(cb)
       return () => {
@@ -518,6 +543,20 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
         return block ? blockSnapshot(block, true) : null
       },
       pageNames: (): string[] => Array.from(pages.values(), (p) => p.originalName),
+      /** The page's `:block/file` path, or `null` for a virtual page. */
+      file: (ref: PageRef): string | null => findPage(ref)?.file ?? null,
+      /** Every block entity id on the page (any depth), as strings like `(str ?b)`. */
+      blockIds: (ref: PageRef): string[] => {
+        const ids: string[] = []
+        const walk = (blocks: FakeBlock[]) => {
+          for (const b of blocks) {
+            ids.push(String(b.id))
+            walk(b.children)
+          }
+        }
+        walk(findPage(ref)?.children ?? [])
+        return ids
+      },
     },
 
     /** Seeds an extra page after construction. */
@@ -554,4 +593,62 @@ export function installFakeLogseq(fake: FakeLogseq = createFakeLogseq()): () => 
     if (hadPrevious) g.logseq = previous
     else delete g.logseq
   }
+}
+
+/** Every block's content in `blocks`, depth-first. */
+function flattenContents(blocks: BlockEntity[]): string[] {
+  return blocks.flatMap((b) => [
+    b.content,
+    ...flattenContents((b.children ?? []).filter((c): c is BlockEntity => !Array.isArray(c))),
+  ])
+}
+
+/**
+ * Answers ID allocation's live page-name query (`[:find ?name … (clojure.string/starts-with?
+ * ?name "<prefix>")]`) with the lower-cased names of `pageNames` matching the prefix, like
+ * `:block/name`. `undefined` for any other query.
+ */
+function liveEntityNameRows(query: string, pageNames: string[]): string[][] | undefined {
+  if (!/\[:find \?name\s/.test(query) || !query.includes(':block/name')) return undefined
+  const literal = /\(clojure\.string\/starts-with\? \?name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
+  if (!literal) return undefined
+  const prefix = JSON.parse(literal) as string
+  return pageNames
+    .map((n) => n.toLowerCase())
+    .filter((n) => n.startsWith(prefix))
+    .map((n) => [n])
+}
+
+/**
+ * Answers the `isPageConfirmedEmpty` Datalog queries (uuid, page entity, `:block/file`, block
+ * entities, block content) from the fake graph (the fake does not evaluate Datalog). `contents`
+ * overrides what the content query reports (and, when given, the block-entity query reports one
+ * entity per entry), simulating a block tree API that lags behind the DB. The live page-name
+ * query is still answered (`liveEntityNameRows`); every other query, including reference lookups
+ * (`:block/refs`, `:block/properties-text-values`), returns `[]`.
+ */
+export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): void {
+  fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
+    const live = liveEntityNameRows(query, fake.inspect.pageNames())
+    if (live) return live
+    if (query.includes(':block/refs') || query.includes(':block/properties-text-values')) return []
+    const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
+    if (!literal) return []
+    const page = fake.inspect.page(JSON.parse(literal) as string)
+    if (!page) return []
+    const ref = page.uuid || page.originalName
+    if (query.includes('?uuid-str')) return page.uuid ? [[page.uuid]] : []
+    if (query.includes('?id-str')) return [[String(page.id)]]
+    if (query.includes(':block/file')) {
+      const file = fake.inspect.file(ref)
+      return file ? [[file]] : []
+    }
+    if (query.includes('?b-str')) {
+      return contents ? contents.map((_, i) => [`block-${i}`]) : fake.inspect.blockIds(ref).map((id) => [id])
+    }
+    if (query.includes('?content')) {
+      return (contents ?? flattenContents(fake.inspect.blocks(ref))).map((c) => [c])
+    }
+    return []
+  })
 }

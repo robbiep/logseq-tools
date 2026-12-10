@@ -752,6 +752,87 @@ describe('[[Tasks]] write isolation across graph switches and initial load', () 
       expect(content).toContain('"later":"#333333"')
     })
 
+    it('DT-3: keeps a higher pre-settle ID counter when [[Tasks]] settles with a lower one, and persists it', async () => {
+      const disk = { ...stateWithLabelColors({ disk: '#111111' }), nextTaskId: 3, nextProjectId: 7 }
+      const fake = createFakeLogseq({
+        pages: [taskPage, { name: 'Tasks', blocks: [serializeGraphStateComment(disk)] }],
+      })
+      restore = installFakeLogseq(fake)
+
+      const store = new TaskManagerStore()
+      // A create that ran before [[Tasks]] was read bumped the task counter (project lower).
+      store.updateGraphState({ nextTaskId: 10, nextProjectId: 2 }, { persist: true })
+      await store.hydrate()
+      await flushWrites()
+
+      expect(store.hasSettledGraphState).toBe(true)
+      expect(store.settings.nextTaskId).toBe(10)
+      expect(store.settings.nextProjectId).toBe(7) // disk higher: disk wins
+      expect(store.settings.labelColors).toEqual({ disk: '#111111' }) // other fields: disk wins
+      const [content] = fake.inspect.contents('Tasks')
+      expect(content).toContain('"nextTaskId":10')
+      expect(content).toContain('"nextProjectId":7')
+      expect(content).toContain('"disk":"#111111"')
+    })
+
+    it('DT-3: does not rewrite [[Tasks]] when the disk ID counters are already ahead', async () => {
+      const disk = { ...createEmptyGraphState(), nextTaskId: 12, nextProjectId: 4 }
+      const diskComment = serializeGraphStateComment(disk)
+      const fake = createFakeLogseq({ pages: [taskPage, { name: 'Tasks', blocks: [diskComment] }] })
+      restore = installFakeLogseq(fake)
+
+      const store = new TaskManagerStore()
+      store.updateGraphState({ nextTaskId: 5 }, { persist: true })
+      await store.hydrate()
+      await flushWrites()
+
+      expect(store.settings.nextTaskId).toBe(12)
+      expect(store.settings.nextProjectId).toBe(4)
+      expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+      expect(fake.inspect.contents('Tasks')).toEqual([diskComment])
+    })
+
+    it('DT-3: keeps a pre-settle ID counter when a [[Tasks]] refresh is the first settle', async () => {
+      const disk = { ...stateWithLabelColors({ disk: '#111111' }), nextTaskId: 3 }
+      const fake = createFakeLogseq({
+        pages: [taskPage, { name: 'Tasks', blocks: [serializeGraphStateComment(disk)] }],
+      })
+      restore = installFakeLogseq(fake)
+
+      const store = new TaskManagerStore()
+      store.updateGraphState({ nextTaskId: 10 }, { persist: true })
+      // A DB.onChanged on [[Tasks]] arrives before the first hydration.
+      await store.refreshGraphStateFromTasksPage()
+      await flushWrites()
+
+      expect(store.hasSettledGraphState).toBe(true)
+      expect(store.settings.nextTaskId).toBe(10)
+      expect(store.settings.labelColors).toEqual({ disk: '#111111' })
+      expect(fake.inspect.contents('Tasks')[0]).toContain('"nextTaskId":10')
+    })
+
+    it('DT-3: an external [[Tasks]] refresh never lowers an in-memory ID counter', async () => {
+      const disk = { ...createEmptyGraphState(), nextTaskId: 4 }
+      const fake = createFakeLogseq({
+        pages: [taskPage, { name: 'Tasks', blocks: [{ uuid: 'tasks-state', content: serializeGraphStateComment(disk) }] }],
+      })
+      restore = installFakeLogseq(fake)
+      const store = new TaskManagerStore()
+      await store.hydrate()
+      store.updateGraphState({ nextTaskId: 9 }, { persist: true })
+      await flushWrites()
+
+      // Another device rewrites [[Tasks]] with a stale (lower) counter and a new label color.
+      const external = { ...createEmptyGraphState(), nextTaskId: 6, labelColors: { ext: '#123456' } }
+      await fake.Editor.updateBlock('tasks-state', serializeGraphStateComment(external))
+      await store.refreshGraphStateFromTasksPage()
+      await flushWrites()
+
+      expect(store.settings.nextTaskId).toBe(9)
+      expect(store.settings.labelColors).toEqual({ ext: '#123456' })
+      expect(fake.inspect.contents('Tasks')[0]).toContain('"nextTaskId":9')
+    })
+
     it('does not write after an error read, then flushes the pending change once [[Tasks]] is confirmed missing', async () => {
       const fake = createFakeLogseq({ pages: [taskPage] })
       restore = installFakeLogseq(fake)
@@ -1438,5 +1519,39 @@ describe('S3.2 buildDeleteCleanupGraphStatePatch', () => {
     })
     expect(patch).not.toHaveProperty('hubViewState')
     expect(patch.nextProjectId).toBe(4)
+  })
+})
+
+describe('GraphStatePersistence uuid-less [[Tasks]] (M-18)', () => {
+  let restore: (() => void) | null = null
+
+  afterEach(() => {
+    restore?.()
+    restore = null
+    vi.restoreAllMocks()
+  })
+
+  it('M-18: appends latm-state and latm-hub-view to a uuid-less [[Tasks]] with a prose Block 1', async () => {
+    const fake = createFakeLogseq({
+      pages: [{ name: 'Tasks', noUuid: true, blocks: ['Notes about my tasks'] }],
+    })
+    restore = installFakeLogseq(fake)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const persistence = new GraphStatePersistence()
+
+    const written = await persistence.writeToTasksPage({
+      ...createEmptyGraphState(),
+      labelColors: { urgent: '#ef4444' },
+    })
+    expect(written).not.toBeNull()
+    persistence.scheduleHubViewWrite(sanitizeHubViewState({ activeTab: 'projects' }, 'project')!, 'project', 0)
+    await persistence.flushPendingHubViewWrite()
+
+    const contents = fake.inspect.contents('Tasks')
+    expect(contents[0]).toBe('Notes about my tasks')
+    expect(contents.some((c) => c.includes('latm-state:'))).toBe(true)
+    expect(contents.some((c) => c.includes('latm-hub-view:'))).toBe(true)
+    expect(fake.Editor.appendBlockInPage.mock.calls.every(([ref]) => ref === 'Tasks')).toBe(true)
+    expect(warn).not.toHaveBeenCalled()
   })
 })

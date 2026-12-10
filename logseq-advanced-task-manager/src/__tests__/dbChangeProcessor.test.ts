@@ -95,9 +95,11 @@ function createHarness(opts: { debounceMs?: number } = {}) {
     }),
   }
   const reconciler = {
-    handleChangedBlocks: vi.fn(async (blocks: BlockEntity[]) => {
-      log.push(`reconcile:${blocks.map((b) => b.uuid).join(',')}`)
-    }),
+    handleChangedBlocks: vi.fn(
+      async (blocks: BlockEntity[], _doc?: Document | null, _opts?: { historyUuids?: string[] }) => {
+        log.push(`reconcile:${blocks.map((b) => b.uuid).join(',')}`)
+      }
+    ),
   }
   const pageIndex = { invalidate: vi.fn(() => log.push('invalidate')) }
   const hydration = { ensureHydrated: vi.fn() }
@@ -189,7 +191,9 @@ describe('DbChangeProcessor', () => {
       ['a1', 'new'],
       ['b1', 'text'],
     ])
-    expect(h.reconciler.handleChangedBlocks).toHaveBeenCalledWith(blocks, document)
+    expect(h.reconciler.handleChangedBlocks).toHaveBeenCalledWith(blocks, document, {
+      historyUuids: [],
+    })
   })
 
   it('classifies [[Tasks]], metadata comments, and suppressed edits', async () => {
@@ -237,11 +241,10 @@ describe('DbChangeProcessor', () => {
         fromHistory: true,
       })
       await h.processor.flush()
-      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B])
+      expect(h.store.refreshPages).toHaveBeenCalledWith([TASK_A, TASK_B], expect.anything())
       expect(h.store.refreshGraphStateFromTasksPage).toHaveBeenCalledTimes(1)
       expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
       expect(h.todoSync.handleDbChangedBlocks).not.toHaveBeenCalled()
-      expect(h.reconciler.handleChangedBlocks).not.toHaveBeenCalled()
       // U-7: undone content becomes the content baseline.
       expect(h.store.acceptContentSignature.mock.calls.map((c) => c[0])).toEqual([TASK_A, TASK_B])
     })
@@ -263,6 +266,43 @@ describe('DbChangeProcessor', () => {
       h2.processor.enqueue([block('a1', TASK_A)])
       await h2.processor.flush()
       expect(h2.store.dropUnconfirmedWrites).not.toHaveBeenCalled()
+    })
+
+    it('reconciles undo/redo blocks (DT-6) without any other write', async () => {
+      const h = createHarness()
+      // `Cmd+Z` after an inline rename restores a journal block's link to the old page name.
+      h.processor.enqueue([ogBlock('j1', 13, `Work on [[${TASK_A}]]`)], { fromHistory: true })
+      h.processor.enqueue([ogBlock('j2', 13)])
+      await h.processor.flush()
+      expect(h.reconciler.handleChangedBlocks).toHaveBeenCalledTimes(1)
+      const [blocks, , opts] = h.reconciler.handleChangedBlocks.mock.calls[0]
+      expect(blocks.map((b) => b.uuid)).toEqual(['j2', 'j1'])
+      expect(opts).toEqual({ historyUuids: ['j1'] })
+      // TODO sync only sees the regular change.
+      expect(h.todoSync.handleDbChangedBlocks.mock.calls[0]?.[0].map((b) => b.uuid)).toEqual(['j2'])
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+    })
+
+    it('M-09: an edit undone within the debounce never reaches todo sync', async () => {
+      const h = createHarness()
+      h.processor.enqueue([ogBlock('t1', 11, 'DONE Ship it')])
+      h.processor.enqueue([ogBlock('t1', 11, 'TODO Ship it')], { fromHistory: true })
+      await h.processor.flush()
+      expect(h.todoSync.handleDbChangedBlocks).not.toHaveBeenCalled()
+      const [blocks, , opts] = h.reconciler.handleChangedBlocks.mock.calls[0] ?? []
+      expect(blocks?.map((b) => b.content)).toEqual(['TODO Ship it'])
+      expect(opts).toEqual({ historyUuids: ['t1'] })
+    })
+
+    it('M-09: a regular change after an undo of the same block is no longer history', async () => {
+      const h = createHarness()
+      h.processor.enqueue([ogBlock('t1', 11, `Work on [[${TASK_A}]]`)], { fromHistory: true })
+      h.processor.enqueue([ogBlock('t1', 11, `Work on [[${TASK_A}]] now`)])
+      await h.processor.flush()
+      const [blocks, , opts] = h.reconciler.handleChangedBlocks.mock.calls[0] ?? []
+      expect(blocks?.map((b) => b.uuid)).toEqual(['t1'])
+      expect(opts).toEqual({ historyUuids: [] })
+      expect(h.todoSync.handleDbChangedBlocks.mock.calls[0]?.[0].map((b) => b.uuid)).toEqual(['t1'])
     })
 
     it('still stamps a page that also had a regular change in the same batch', async () => {

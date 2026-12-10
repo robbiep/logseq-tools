@@ -3,6 +3,7 @@ import { normalizeLogseqStartOfWeek } from '../model/dates'
 import {
   createEmptyGraphState,
   extractGraphStateFromSettings,
+  maxNextEntityId,
   mergeGraphStateForWrite,
   sanitizeGraphState,
   withHubViewState,
@@ -24,6 +25,7 @@ import {
 } from '../model/reconcile'
 import type {
   EntityRecord,
+  EntityType,
   GraphState,
   HubViewState,
   PluginSettings,
@@ -40,8 +42,18 @@ import {
   type ReadGraphStateResult,
   type ReadGraphStateStatus,
 } from './graphState'
+import { isGraphChangedError } from './graphChanged'
+import { pageTreeId, sameUuid } from './uuid'
 
 type StoreListener = () => void
+
+/** A cached entity whose page was found renamed (`TaskManagerStore.setPageMovedListener`). */
+export interface EntityPageMove {
+  entityType: EntityType
+  ticketId: string
+  from: string
+  to: string
+}
 
 /**
  * What a store notification changed (S6.7), exposed as `store.lastChange` for the
@@ -127,11 +139,31 @@ function areRecordMapsEqual<T extends EntityRecord>(
   return true
 }
 
+/**
+ * Whether `record` is a bare stub: a Task/Project-named page with no Block 1 content and no
+ * properties, such as the empty page Logseq OG creates when a stale name is visited (DT-4).
+ * Plugin-created entities always have a properties Block 1.
+ */
+export function isBareStubRecord(record: EntityRecord): boolean {
+  return !record.hasPropertiesBlock && !record.rawBlock1Content?.trim()
+}
+
 export class TaskManagerStore {
   public tasksByLower = new Map<string, TaskRecord>()
   public projectsByLower = new Map<string, ProjectRecord>()
   public entitiesByTicketId = new Map<string, EntityRecord>()
   private entitiesByTicketIdAll = new Map<string, EntityRecord[]>()
+  /** Lower-cased page uuid → `lowerName` of the cached entity (see `getEntityByUuid`). */
+  private lowerNameByUuid = new Map<string, string>()
+  /**
+   * Lower-cased names of pages whose entity was moved to a different ticket ID (duplicate-ID
+   * reassignment, `markTicketReassigned`). `getLiveEntity` never guesses another holder of the
+   * old ticket ID for these: after `Tasks/(T-1) Foo` became `Tasks/(T-9) Foo`, the old name must
+   * not resolve to the remaining `Tasks/(T-1) Bar`. Cleared on graph change, and per name once a
+   * real (non-stub) entity is cached under it again.
+   */
+  private reassignedNames = new Set<string>()
+  private pageMovedListener: ((move: EntityPageMove) => void) | null = null
   private labelsCache = new Set<string>()
   /**
    * Stale-read guard (B2.4). Every in-memory entity write that does not come from a Logseq
@@ -249,8 +281,9 @@ export class TaskManagerStore {
   /**
    * Marks on-disk graph state as settled. When metadata was found on disk it wins
    * and any pre-settle in-memory change is dropped (the caller has already applied
-   * the disk state). When it was confirmed absent, a pending pre-settle change is
-   * flushed so the user's early edit is not lost.
+   * the disk state), except higher `nextTaskId` / `nextProjectId` counters, which the
+   * caller keeps and re-persists (`withPreservedIdCounters`). When it was confirmed
+   * absent, a pending pre-settle change is flushed so the user's early edit is not lost.
    */
   private settleGraphState(foundOnDisk: boolean): void {
     this.graphStateSettled = true
@@ -263,6 +296,52 @@ export class TaskManagerStore {
     this.graphStateLoadedFromPage = true
     if (flushDurable) this.persistGraphState(state)
     if (flushHubView) this.persistHubViewState(state.hubViewState)
+  }
+
+  /**
+   * `disk` with `nextTaskId` / `nextProjectId` raised to the in-memory values when those are
+   * higher (DT-3). Every other field of `disk` wins as usual, but the ID counters only ever
+   * move forward: a pre-settle bump (a create that ran before `[[Tasks]]` was read) must not
+   * be lowered by the older disk value, or the next create could reuse that ID. `raised`
+   * tells the caller to persist the result so disk catches up.
+   */
+  private withPreservedIdCounters(disk: GraphState): { state: GraphState; raised: boolean } {
+    const local = this.graphState
+    if (!local) return { state: disk, raised: false }
+    const nextTaskId = maxNextEntityId(disk.nextTaskId, local.nextTaskId)
+    const nextProjectId = maxNextEntityId(disk.nextProjectId, local.nextProjectId)
+    if (nextTaskId === disk.nextTaskId && nextProjectId === disk.nextProjectId) {
+      return { state: disk, raised: false }
+    }
+    return {
+      state: {
+        ...disk,
+        ...(nextTaskId !== undefined ? { nextTaskId } : {}),
+        ...(nextProjectId !== undefined ? { nextProjectId } : {}),
+      },
+      raised: true,
+    }
+  }
+
+  /**
+   * The `nextTaskId` / `nextProjectId` floor stored on `[[Tasks]]`, read directly for an ID
+   * allocation that runs before graph state has settled (DT-3): until then `settings` lacks
+   * the on-disk counter, so a create could reuse the ID of a deleted entity. `undefined` when
+   * `[[Tasks]]` holds no counter. Throws when `[[Tasks]]` cannot be read (`error` /
+   * `unavailable`), since allocating without the floor could reuse an ID. Never writes, and
+   * never advances the persistence merge base (`updateBase: false`): `graphState` is still empty
+   * defaults here, so a base equal to disk would let a later settle write those defaults over
+   * `[[Tasks]]` (M-02).
+   */
+  public async readDiskNextEntityId(entityType: EntityType): Promise<number | undefined> {
+    const res = await this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy, {
+      updateBase: false,
+    })
+    if (res.status === 'error' || res.status === 'unavailable') {
+      throw new Error('Could not read [[Tasks]] to pick a free ID. Try again in a moment.')
+    }
+    const state = res.found ? res.state : null
+    return entityType === 'task' ? state?.nextTaskId : state?.nextProjectId
   }
 
   /**
@@ -497,8 +576,12 @@ export class TaskManagerStore {
    * happens.
    */
   public async refreshGraphStateFromTasksPage(): Promise<boolean> {
+    const epoch = this.epoch
     const defaultHubGroupBy = this.settings.defaultHubGroupBy
     const readRes = await this.graphPersistence.readFromTasksPage(defaultHubGroupBy)
+    // A read that spanned a graph switch belongs to the old graph: adopting (and re-persisting)
+    // it would write its ID counters and state onto the new graph's `[[Tasks]]` (M-03).
+    if (epoch !== this.epoch) return false
     if (!readRes.found || !readRes.state) return false
     const current = this.graphState
     const durableIsSelf =
@@ -510,9 +593,13 @@ export class TaskManagerStore {
     if (durableIsSelf && hubViewIsSelf) {
       return false
     }
+    // Adopting the disk copy never lowers an in-memory ID counter (DT-3).
+    const preserved = durableIsSelf
+      ? { state: readRes.state, raised: false }
+      : this.withPreservedIdCounters(readRes.state)
     const next = sanitizeGraphState(
       withHubViewState(
-        durableIsSelf && current ? current : readRes.state,
+        durableIsSelf && current ? current : preserved.state,
         hubViewIsSelf && current ? current.hubViewState : readRes.state.hubViewState
       ),
       defaultHubGroupBy
@@ -522,6 +609,8 @@ export class TaskManagerStore {
     this.graphState = next
     this.graphStateLoadedFromPage = true
     this.settleGraphState(true)
+    // The duplicate repair below writes `next` (counters included) itself.
+    if (preserved.raised && !readRes.hasDuplicates) this.persistGraphState(next)
     this.settings = buildMergedSettings(this.rawLocalSettings, next)
     if (readRes.hasDuplicates) {
       this.deduplicateGraphStateIfNeeded(next, readRes.duplicateCount)
@@ -563,6 +652,76 @@ export class TaskManagerStore {
     return this.tasksByLower.get(lower) ?? this.projectsByLower.get(lower) ?? null
   }
 
+  /**
+   * `getEntityByPageName`, resolving a stale pre-rename name to the live entity by ticket ID
+   * (DT-4): `Tasks/(T-1) Alpha` resolves to the live `Tasks/(T-1) Beta`. Applies only to a
+   * parseable Task/Project name, and only when exactly one other entity of the same type holds
+   * that ticket ID, so duplicate ticket IDs never resolve to an arbitrary page. A name the store
+   * holds resolves to itself, unless that record is a bare stub (`isBareStubRecord`: the empty page
+   * Logseq creates when an old name is visited) and one real entity holds its ticket ID.
+   * A name whose entity was reassigned to a new ticket ID (`markTicketReassigned`) never
+   * resolves to another holder of the old ID.
+   * Callers that navigate must still confirm the stale page is really gone or empty
+   * (`resolveStaleEntityTarget`): during a native rename the route or link can show the new name
+   * before the store has moved the record.
+   */
+  public getLiveEntity(pageName: string | null | undefined): EntityRecord | null {
+    const exact = this.getEntityByPageName(pageName)
+    const parsed = parseEntityPageName(pageName)
+    if (!parsed || (exact && !isBareStubRecord(exact))) return exact
+    // The entity under this name moved to another ticket ID: other holders of the old ID are
+    // unrelated pages, never its new name (M-16).
+    if (this.reassignedNames.has(parsed.lowerName)) return exact
+    const others = this.getEntitiesByTicketId(parsed.ticketId).filter(
+      (e) => e.entityType === parsed.entityType && e.lowerName !== parsed.lowerName
+    )
+    const real = others.filter((e) => !isBareStubRecord(e))
+    if (real.length === 1) return real[0]
+    if (!exact && others.length === 1) return others[0]
+    return exact
+  }
+
+  /** The cached entity of the page with this uuid, whatever it is named now. */
+  public getEntityByUuid(uuid: string | null | undefined): EntityRecord | null {
+    if (!uuid) return null
+    const record = this.getEntityByPageName(this.lowerNameByUuid.get(uuid.toLowerCase()))
+    return record && sameUuid(record.uuid, uuid) ? record : null
+  }
+
+  /**
+   * Records that the entity cached as `oldName` now lives under a different ticket ID (e.g.
+   * duplicate-ID reassignment renamed `Tasks/(T-1) Foo` to `Tasks/(T-9) Foo`), so
+   * `getLiveEntity(oldName)` stops resolving to whichever page still holds the old ID.
+   */
+  public markTicketReassigned(oldName: string): void {
+    const parsed = parseEntityPageName(oldName)
+    if (parsed) this.reassignedNames.add(parsed.lowerName)
+  }
+
+  /**
+   * The page to use for `name`: `name` itself unless it is a Task/Project page name (of
+   * `type`, when given) that is not cached (or is cached only as a bare stub); then the live
+   * entity `getLiveEntity` resolves it to, i.e. the page it was renamed to. With no such entity,
+   * several (a ticket conflict), or a reassigned ticket ID, `name` is returned unchanged. Linking or routing to a stale
+   * name makes Logseq create that page again (DT-2), so `project::` / `parent-task::` writes
+   * (`resolveEntityRef`) and the rename route restore go through this. UI navigation
+   * (`openPage`) uses `getLiveEntity` + `resolveStaleEntityTarget` (DT-4), which also confirm
+   * the old page is gone or empty in Logseq before redirecting.
+   */
+  public resolveEntityPageName(name: string, type?: EntityType): string {
+    const parsed = parseEntityPageName(name)
+    if (!parsed || (type && parsed.entityType !== type)) return name
+    return this.getLiveEntity(name)?.originalName ?? name
+  }
+
+  /**
+   * Called when a `refreshPages` read shows a cached entity's page under a new name (a native
+   * or external rename), after the old record was evicted. Not called for undo/redo reads.
+   */
+  public setPageMovedListener(listener: ((move: EntityPageMove) => void) | null): void {
+    this.pageMovedListener = listener
+  }
+
   public getTask(pageName: string | null | undefined): TaskRecord | null {
     if (!pageName) return null
     return this.tasksByLower.get(pageName.trim().toLowerCase()) ?? null
@@ -598,8 +757,11 @@ export class TaskManagerStore {
   }
 
   public async refreshUserConfigs(): Promise<void> {
+    const epoch = this.epoch
     try {
       const configs = await logseq.App.getUserConfigs()
+      // Read from the previous graph's session: the new graph re-reads its own.
+      if (epoch !== this.epoch) return
       if (configs?.preferredDateFormat) {
         this.dateFormat = configs.preferredDateFormat
       }
@@ -624,6 +786,8 @@ export class TaskManagerStore {
     this.projectsByLower.clear()
     this.entitiesByTicketId.clear()
     this.entitiesByTicketIdAll.clear()
+    this.lowerNameByUuid.clear()
+    this.reassignedNames.clear()
     this.unconfirmedWrites.clear()
     this.cancelUnconfirmedRechecks()
     this.contentSignatures.clear()
@@ -690,10 +854,29 @@ export class TaskManagerStore {
     const hasGraphApi = typeof logseq.App?.getCurrentGraph === 'function'
     let graphUrl: string | null = null
     let graphName: string | null = null
+    // Every await below may span a graph switch (`resetForGraphChange`). A pass that did must
+    // not apply anything: its reads belong to the old graph, and persisting its ID counters or
+    // graph state would write them onto the new graph's `[[Tasks]]` (M-03). The switch also
+    // requests a re-hydration, which reads the new graph from scratch.
+    const epoch = this.epoch
+    const staleResult = (): HydrateResult => ({
+      ok: false,
+      graphUrl: this.lastHydratedGraphUrl,
+      totalPages: 0,
+      taskCount: this.tasksByLower.size,
+      projectCount: this.projectsByLower.size,
+      preBlockCount: 0,
+      preBlocksOk: false,
+      changed: false,
+      graphStateFound: false,
+      graphStateStatus: 'unavailable',
+      tasksPageExists: false,
+    })
 
     try {
       if (hasGraphApi) {
         const graph = await logseq.App.getCurrentGraph()
+        if (epoch !== this.epoch) return staleResult()
         graphUrl = graph?.url || graph?.path || graph?.name || null
         graphName = graph?.name || null
       }
@@ -703,11 +886,13 @@ export class TaskManagerStore {
       const prevSettingsJson = JSON.stringify(this.settings)
 
       await this.refreshUserConfigs()
+      if (epoch !== this.epoch) return staleResult()
       const [pages, preBlocksResult, tasksGraphState] = await Promise.all([
         logseq.Editor.getAllPages(),
         this.queryPreBlocks(),
         this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy),
       ])
+      if (epoch !== this.epoch) return staleResult()
 
       if (pages == null || (hasGraphApi && graphUrl === null && pages.length === 0)) {
         return {
@@ -752,15 +937,20 @@ export class TaskManagerStore {
 
       // Apply graph-scoped state from [[Tasks]] BEFORE building entity records so
       // omitted status:: defaults and label colors reflect the graph's workflow.
+      let idCountersRaised = false
       if (tasksGraphState.found && tasksGraphState.state) {
         // A debounced Hub view write not yet on disk is newer than what was just read.
-        const diskState =
+        const readState =
           this.graphState && this.graphPersistence.hasPendingHubViewWrite()
             ? sanitizeGraphState(
                 withHubViewState(tasksGraphState.state, this.graphState.hubViewState),
                 this.settings.defaultHubGroupBy
               )
             : tasksGraphState.state
+        // Disk wins, except a higher in-memory ID counter (e.g. bumped pre-settle) is kept.
+        const preserved = this.withPreservedIdCounters(readState)
+        const diskState = preserved.state
+        idCountersRaised = preserved.raised
         this.graphState = diskState
         this.graphStateLoadedFromPage = true
         this.settings = buildMergedSettings(this.rawLocalSettings, diskState)
@@ -778,6 +968,11 @@ export class TaskManagerStore {
 
       if (tasksGraphState.found && tasksGraphState.state) {
         this.settleGraphState(true)
+        // Memory held a higher ID counter than disk: write it back (the write merges by max).
+        // A duplicate-metadata repair above already wrote this state, counters included.
+        if (idCountersRaised && !tasksGraphState.hasDuplicates && this.graphState) {
+          this.persistGraphState(this.graphState)
+        }
       } else if (
         pages.length > 0 &&
         (tasksGraphState.status === 'no-page' ||
@@ -873,45 +1068,123 @@ export class TaskManagerStore {
     }
   }
 
-  public async refreshPages(pageNames: string[]): Promise<void> {
+  /**
+   * Re-reads `pageNames` into the cache. `fromHistory` names pages changed by an undo/redo,
+   * whose renames are never reported to the page-moved listener (it writes).
+   */
+  public async refreshPages(
+    pageNames: string[],
+    opts: { fromHistory?: ReadonlySet<string> } = {}
+  ): Promise<void> {
+    const epoch = this.epoch
     const unique = Array.from(new Set(pageNames.map((n) => n.trim()).filter(Boolean)))
+    // Matched ignoring case, like `dropUnconfirmedWrites`: a miss would write during an undo.
+    const historyLower = new Set(
+      Array.from(opts.fromHistory ?? [], (n) => n.trim().toLowerCase())
+    )
     let changed = false
+    // One unreadable page must not keep the others (e.g. a just-renamed one) stale: each page is
+    // read on its own and the first failure is rethrown once the rest are done.
+    let firstError: unknown = null
 
     for (const name of unique) {
       const parsed = parseEntityPageName(name)
       if (!parsed) continue
-      const page = await logseq.Editor.getPage(name)
-      if (!page) {
-        if (this.rejectsReadForUnconfirmedWrite(parsed.lowerName, null)) continue
-        // The page was deleted externally.
-        if (this.applyLocalRemove(name)) {
-          changed = true
-        }
-        continue
-      }
-      const blocks = await logseq.Editor.getPageBlocksTree(page.uuid)
-      const block1Content = blocks?.[0]?.content ?? null
-      // Status, timestamps, history and rank all come from Block 1, so a refresh after an
-      // undo/redo brings every one of them back in step. Never writes (refreshes can be
-      // undo/redo echoes).
-      const record = this.buildEntityRecord(page, block1Content)
-      if (record) {
-        // A stale read of a page just written locally: keep the local state; a re-read is
-        // scheduled. See `unconfirmedWrites`.
-        if (this.rejectsReadForUnconfirmedWrite(parsed.lowerName, record)) continue
-        this.contentSignatures.set(record.lowerName, meaningfulContentSignature(blocks))
-        const prev = this.getEntityByPageName(record.lowerName)
-        if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
-          // Read result, not a local write: no revision stamp.
-          this.noteEntityReplaced(this.applyLocalUpsert(record), record)
-          changed = true
-        }
+      // After a graph switch, every read targets the new graph: stop (M-19).
+      if (epoch !== this.epoch) return
+      try {
+        if (await this.refreshOnePage(name, parsed.lowerName, historyLower, epoch)) changed = true
+      } catch (err) {
+        if (isGraphChangedError(err)) throw err
+        firstError ??= err
       }
     }
+    if (epoch !== this.epoch) return
 
     // Upserts/removes above marked labels dirty only if some entity's labels changed, and
     // noted what changed (one task's refresh stays patchable).
     if (changed) this.deliver()
+    if (firstError) throw firstError
+  }
+
+  /**
+   * `refreshPages` for one entity page; resolves whether the cache changed. Applies nothing once
+   * `epoch` is no longer current (a read that spanned a graph switch).
+   */
+  private async refreshOnePage(
+    name: string,
+    lowerName: string,
+    historyLower: ReadonlySet<string>,
+    epoch: number
+  ): Promise<boolean> {
+    const page = await logseq.Editor.getPage(name)
+    if (epoch !== this.epoch) return false
+    // A page without a uuid is never a Task/Project of its own (see `buildEntityRecord`): the
+    // entity's page is gone from this name just as when it is missing (e.g. renamed externally,
+    // with Logseq leaving a uuid-less page behind), so a record cached under it is dropped.
+    if (!page?.uuid) {
+      if (this.rejectsReadForUnconfirmedWrite(lowerName, null)) return false
+      // The page was deleted (or moved) externally.
+      return this.applyLocalRemove(name)
+    }
+    const blocks = await logseq.Editor.getPageBlocksTree(pageTreeId(page, name))
+    if (epoch !== this.epoch) return false
+    const block1Content = blocks?.[0]?.content ?? null
+    // Status, timestamps, history and rank all come from Block 1, so a refresh after an
+    // undo/redo brings every one of them back in step. Never writes (refreshes can be
+    // undo/redo echoes).
+    const record = this.buildEntityRecord(page, block1Content)
+    if (!record) return false
+    // A stale read of a page just written locally: keep the local state; a re-read is
+    // scheduled. See `unconfirmedWrites`.
+    if (this.rejectsReadForUnconfirmedWrite(lowerName, record)) return false
+    let changed = false
+    const moved = await this.evictRenamedEntity(record)
+    if (epoch !== this.epoch) return false
+    if (moved) changed = true
+    this.contentSignatures.set(record.lowerName, meaningfulContentSignature(blocks))
+    const prev = this.getEntityByPageName(record.lowerName)
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
+      // Read result, not a local write: no revision stamp.
+      this.noteEntityReplaced(this.applyLocalUpsert(record), record)
+      changed = true
+    }
+    // Only once the moved record is cached under its new name (M-08): the listener's link
+    // repair resolves the entity from the store.
+    if (moved && !historyLower.has(name.toLowerCase())) this.pageMovedListener?.(moved)
+    return changed
+  }
+
+  /**
+   * Drops the cached entity that `read`'s page was cached as under another name, once Logseq
+   * confirms the page no longer answers to that name. Only reads may evict: a local write
+   * carrying a pre-rename record must never remove the renamed one.
+   */
+  private async evictRenamedEntity(read: EntityRecord): Promise<EntityPageMove | null> {
+    let prior = this.getEntityByUuid(read.uuid)
+    if (!prior || prior.lowerName === read.lowerName) {
+      // The uuid index may already point at the new name: an earlier refresh upserted it while
+      // Logseq still answered to the old one. Find the old record by ticket ID instead, or it
+      // would stay cached (a false ticket conflict) forever (M-17).
+      prior =
+        this.getEntitiesByTicketId(read.ticketId).find(
+          (e) => e.lowerName !== read.lowerName && sameUuid(e.uuid, read.uuid)
+        ) ?? null
+    }
+    if (!prior) return null
+    const epoch = this.epoch
+    const stillThere = await logseq.Editor.getPage(prior.originalName)
+    if (epoch !== this.epoch || (stillThere && sameUuid(stillThere.uuid, read.uuid))) return null
+    // A tombstone, so a late read or hydration of the old name cannot bring it back.
+    this.markLocalWrite(prior.lowerName, null, prior.originalName)
+    if (!this.applyLocalRemove(prior.originalName)) return null
+    if (prior.ticketId !== read.ticketId) this.markTicketReassigned(prior.originalName)
+    return {
+      entityType: prior.entityType,
+      ticketId: prior.ticketId,
+      from: prior.originalName,
+      to: read.originalName,
+    }
   }
 
   /**
@@ -928,7 +1201,9 @@ export class TaskManagerStore {
     try {
       const page = await logseq.Editor.getPage(pageName)
       if (!page) return
-      const blocks = (await logseq.Editor.getPageBlocksTree(page.uuid)) as SignatureBlock[] | null
+      const blocks = (await logseq.Editor.getPageBlocksTree(pageTreeId(page, pageName))) as
+        | SignatureBlock[]
+        | null
       // A null tree is Logseq still indexing: not a baseline.
       if (!Array.isArray(blocks) || epoch !== this.epoch) return
       if (this.stampedContentSignatures.has(lower)) return
@@ -1067,6 +1342,7 @@ export class TaskManagerStore {
     if (!existing) return false
     this.tasksByLower.delete(lower)
     this.projectsByLower.delete(lower)
+    this.releaseUuidIndex(existing.uuid, lower)
     if (!this.removeFromTicketIndex(existing)) this.rebuildTicketIndex()
     if (existing.labels.length > 0) this.labelsDirty = true
     this.noteChange(FULL_CHANGE)
@@ -1098,6 +1374,10 @@ export class TaskManagerStore {
       this.tasksByLower.delete(record.lowerName)
       this.projectsByLower.set(record.lowerName, record)
     }
+    const prev = prevSameType ?? prevOtherType
+    if (prev?.uuid && !sameUuid(prev.uuid, record.uuid)) this.releaseUuidIndex(prev.uuid, record.lowerName)
+    if (record.uuid) this.lowerNameByUuid.set(record.uuid.toLowerCase(), record.lowerName)
+    if (!isBareStubRecord(record)) this.reassignedNames.delete(record.lowerName)
 
     const incremental = prevOtherType
       ? false
@@ -1109,6 +1389,26 @@ export class TaskManagerStore {
     const prevLabels = (prevSameType ?? prevOtherType)?.labels ?? []
     if (!sameLabels(prevLabels, record.labels)) this.labelsDirty = true
     return prevSameType ?? prevOtherType
+  }
+
+  /**
+   * Drops `uuid`'s `lowerNameByUuid` entry if it still points at `lower` (a record that was just
+   * removed or replaced there), re-pointing it to another cached record with the same uuid when
+   * one exists (two records can briefly share a uuid, e.g. an unconfirmed local write next to a
+   * hydrated read), so `getEntityByUuid` keeps finding the survivor (M-17).
+   */
+  private releaseUuidIndex(uuid: string | null | undefined, lower: string): void {
+    const uuidKey = uuid?.toLowerCase()
+    if (!uuidKey || this.lowerNameByUuid.get(uuidKey) !== lower) return
+    for (const map of [this.tasksByLower, this.projectsByLower] as Map<string, EntityRecord>[]) {
+      for (const [otherLower, record] of map) {
+        if (otherLower !== lower && sameUuid(record.uuid, uuidKey)) {
+          this.lowerNameByUuid.set(uuidKey, otherLower)
+          return
+        }
+      }
+    }
+    this.lowerNameByUuid.delete(uuidKey)
   }
 
   /**
@@ -1187,7 +1487,15 @@ export class TaskManagerStore {
     this.notify()
   }
 
+  /**
+   * The cached record for an entity page, or `null` when `page` is not one. A page Logseq returns
+   * without a uuid (e.g. what it leaves at a Task's old name after a rename) is never an entity:
+   * pages created by the plugin or by typing a link always get one, every write addresses Block 1
+   * by uuid, and caching it would add a second record for the ticket ID (a false duplicate that
+   * the reconciler and the `edited::` stamper would then act on).
+   */
   private buildEntityRecord(page: PageEntity, block1Content: string | null): EntityRecord | null {
+    if (!page.uuid) return null
     const originalName = page.originalName || page.name
     const parsed = parseEntityPageName(originalName)
     if (!parsed) return null
@@ -1305,7 +1613,9 @@ export class TaskManagerStore {
 
   private rebuildTicketIndex(): void {
     const allByTicket = new Map<string, EntityRecord[]>()
+    this.lowerNameByUuid = new Map()
     for (const record of [...this.tasksByLower.values(), ...this.projectsByLower.values()]) {
+      if (record.uuid) this.lowerNameByUuid.set(record.uuid.toLowerCase(), record.lowerName)
       const list = allByTicket.get(record.ticketId) ?? []
       list.push(record)
       allByTicket.set(record.ticketId, list)

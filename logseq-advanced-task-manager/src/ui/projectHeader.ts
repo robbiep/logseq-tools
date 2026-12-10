@@ -54,6 +54,7 @@ import {
   withCustomPropertySortOptions,
 } from './sortUi'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
+import { beginTitleEdit, findOpenTitleEdit } from './titleEditGuard'
 
 const projectHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
 
@@ -85,6 +86,13 @@ export interface ProjectViewState {
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
   selectionAnchor?: { current: string | null }
+}
+
+/** `project` as the store caches it now (by page uuid, else name), else `project` itself. */
+function latestProjectRecord(ctx: UiContext, project: ProjectRecord): ProjectRecord {
+  const byUuid = project.uuid ? ctx.store.getEntityByUuid(project.uuid) : null
+  if (byUuid?.entityType === 'project') return byUuid
+  return ctx.store.getProject(project.originalName) ?? project
 }
 
 export function renderProjectHeader(
@@ -219,6 +227,11 @@ export function renderProjectHeader(
     if (titleAc) activeControllers.push(titleAc)
 
     let finished = false
+    const endEdit = beginTitleEdit(input)
+    const finish = () => {
+      finished = true
+      endEdit()
+    }
     const commit = async (source: 'enter' | 'blur') => {
       if (finished) return
       if (hasUnclosedWikiLink(input.value)) {
@@ -228,7 +241,7 @@ export function renderProjectHeader(
           return
         }
         // Blur: never strip the `[[` and rename silently; discard the edit instead.
-        finished = true
+        finish()
         titleAc?.destroy()
         ctx.showToast(UNCLOSED_WIKILINK_CANCEL_MESSAGE, 'warning')
         renderTitleDisplay()
@@ -240,10 +253,12 @@ export function renderProjectHeader(
       if (!sanitized) {
         ctx.showToast('Title cannot be empty.', 'warning')
         renderTitleDisplay()
+        endEdit()
         return
       }
       if (sanitized === project.title) {
         renderTitleDisplay()
+        endEdit()
         return
       }
       try {
@@ -253,11 +268,20 @@ export function renderProjectHeader(
             formatRenameNotification(project.ticketId, project.title, sanitized),
             'success'
           )
-          ctx.openPage(res.newPageName, false)
+          // No navigation here: in the main view Logseq's `renamePage` already moved the route to
+          // the new name, and in the Right Sidebar the main route is deliberately kept. The store
+          // notify re-renders this header in place under the new name (`PageViewsManager`).
         }
       } catch (err) {
         ctx.showToast((err as Error).message, 'error')
         renderTitleDisplay()
+      } finally {
+        // End the edit only once the rename settles (DT-4): renders held back while it was open
+        // then run once with the renamed record instead of redrawing the old title mid-rename.
+        endEdit()
+        // Nothing re-rendered the header (e.g. `{ renamed: false }` with no store change): the
+        // input would stay open after its edit ended, so show the title again (T-03).
+        if (input.isConnected) renderTitleDisplay()
       }
     }
 
@@ -269,12 +293,22 @@ export function renderProjectHeader(
         void commit('enter')
       } else if (e.key === 'Escape') {
         e.preventDefault()
-        finished = true
+        finish()
         titleAc?.destroy()
         renderTitleDisplay()
       }
     })
-    input.addEventListener('blur', () => void commit('blur'))
+    input.addEventListener('blur', () => {
+      // Already committed or cancelled: a blur from the input being swapped out is ignored.
+      if (finished) return
+      // Detached by a re-render (DT-4): drop the partial title instead of committing it.
+      if (!input.isConnected) {
+        finish()
+        titleAc?.destroy()
+        return
+      }
+      void commit('blur')
+    })
 
     titleRow.appendChild(input)
     input.focus()
@@ -417,7 +451,16 @@ export function renderProjectHeader(
     e.preventDefault()
     e.stopPropagation()
     viewState.tasksCollapsed = !viewState.tasksCollapsed
-    renderProjectHeader(container, ctx, project, viewState)
+    // The re-render below replaces the header, title input included. End an open title edit
+    // first (as clicking elsewhere would: a blur commits it), so its deferred re-renders still
+    // run rather than being dropped with the detached input (T-03).
+    const openEdit = findOpenTitleEdit(container)
+    if (openEdit) {
+      if (doc.activeElement === openEdit) openEdit.blur()
+      else openEdit.dispatchEvent(new FocusEvent('blur'))
+    }
+    // This closure's `project` may predate a rename or field edit: render the record as cached now.
+    renderProjectHeader(container, ctx, latestProjectRecord(ctx, project), viewState)
   })
   tasksSection.appendChild(tasksHeader)
 

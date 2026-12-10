@@ -14,12 +14,18 @@ import {
   isPageBlocksEmpty,
 } from '../model/reconcile'
 import type { TaskRecord } from '../model/types'
-import { createMockMutations, createMockStore, createTaskRecord } from './helpers/factories'
+import {
+  createMockMutations,
+  createMockStore,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
 import {
   createFakeLogseq,
   type FakeLogseq,
   type FakeBlockSeed,
   type FakePageSeed,
+  answerEmptinessQueries,
   installFakeLogseq,
 } from './helpers/logseqFake'
 
@@ -52,6 +58,18 @@ function makeTask(
   }
 }
 
+
+/** Records that `blockUuid`'s inline link edit renamed `ticketId` away from `fromName` (M-05). */
+function recordInlineRename(
+  reconciler: TicketReconciler,
+  blockUuid: string,
+  ticketId: string,
+  fromName: string
+): void {
+  ;(
+    reconciler as unknown as { inlineRenamedBlocks: Map<string, { ticketId: string; fromLower: string }> }
+  ).inlineRenamedBlocks.set(blockUuid.toLowerCase(), { ticketId, fromLower: fromName.toLowerCase() })
+}
 describe('reconcile model', () => {
   it('detects empty vs non-empty page block trees accurately', () => {
     // An unreadable tree is unknown, never empty (see isPageConfirmedEmpty for delete checks).
@@ -273,6 +291,94 @@ describe('reconcile model', () => {
       await mutations.renamePagePreservingRoute('Tasks/(T-1) Task 1', 'Tasks/(T-1) Task 2')
 
       expect(replaceState).toHaveBeenCalledWith('home')
+    })
+
+    it('T-02: only an exact route to the new name counts as the rename redirect', async () => {
+      const currentPage = { originalName: 'Nov 26th, 2026' }
+      const replaceState = vi.fn()
+      let routeListener: ((e: { path: string }) => void) | null = null
+      ;(globalThis as Record<string, unknown>).logseq = {
+        Editor: { getCurrentPage: vi.fn(async () => currentPage), renamePage: vi.fn(async () => {}) },
+        App: {
+          onRouteChanged: vi.fn((cb: (e: { path: string }) => void) => {
+            routeListener = cb
+            return () => (routeListener = null)
+          }),
+          replaceState,
+        },
+      }
+      const store = new TaskManagerStore()
+      const mutations = new EntityMutations(store, new TodoSyncManager(store))
+      await mutations.renamePagePreservingRoute('Projects/(P-1) Old', 'Projects/(P-1) Core')
+
+      // The user opens a different page whose name merely contains the new name.
+      routeListener!({ path: `/page/${encodeURIComponent('Projects/(P-1) Core V2')}` })
+      await new Promise((r) => setTimeout(r, 0))
+      expect(replaceState).not.toHaveBeenCalled()
+
+      routeListener!({ path: `/page/${encodeURIComponent('projects/(p-1) core')}` })
+      await new Promise((r) => setTimeout(r, 0))
+      expect(replaceState).toHaveBeenCalledWith('page', { name: 'Nov 26th, 2026' })
+    })
+
+    describe('never restores a page name that a rename made stale (DT-2)', () => {
+      function installRouteFake(current: { originalName: string } | null) {
+        let currentPage = current
+        const replaceState = vi.fn()
+        const renamePage = vi.fn(async (_oldName: string, newName: string) => {
+          currentPage = { originalName: newName }
+          window.location.hash = `#/page/${encodeURIComponent(newName)}`
+        })
+        ;(globalThis as Record<string, unknown>).logseq = {
+          Editor: { getCurrentPage: vi.fn(async () => currentPage), renamePage },
+          App: { onRouteChanged: vi.fn(() => () => {}), replaceState },
+        }
+        return { replaceState, renamePage }
+      }
+
+      afterEach(() => {
+        window.location.hash = ''
+      })
+
+      it('keeps the redirect when the URL still names an older name of the renamed entity', async () => {
+        // The URL lags behind an earlier rename, so `getCurrentPage` finds no page.
+        window.location.hash = `#/page/${encodeURIComponent('Tasks/(T-1) Task 0')}`
+        const { replaceState } = installRouteFake(null)
+        const store = new TaskManagerStore()
+        const mutations = new EntityMutations(store, new TodoSyncManager(store))
+
+        await mutations.renamePagePreservingRoute('Tasks/(T-1) Task 1', 'Tasks/(T-1) Task 2')
+
+        expect(replaceState).not.toHaveBeenCalled()
+        expect(window.location.hash).toContain(encodeURIComponent('Tasks/(T-1) Task 2'))
+      })
+
+      it('restores the canonical page when its duplicate is renamed onto a new ID', async () => {
+        // `resolveByReassigningNewId` renames the duplicate while the user views canonical.
+        const canonicalName = 'Tasks/(T-5) Alpha'
+        window.location.hash = `#/page/${encodeURIComponent(canonicalName)}`
+        const { replaceState } = installRouteFake({ originalName: canonicalName })
+        const store = new TaskManagerStore()
+        store.upsertLocalEntity(createTaskRecord({ numericId: 5, title: 'Alpha' }))
+        store.upsertLocalEntity(createTaskRecord({ numericId: 5, title: 'Beta' }))
+        const mutations = new EntityMutations(store, new TodoSyncManager(store))
+
+        await mutations.renamePagePreservingRoute('Tasks/(T-5) Beta', 'Tasks/(T-9) Beta')
+
+        expect(replaceState).toHaveBeenCalledWith('page', { name: canonicalName })
+      })
+
+      it('restores another renamed entity under its current name', async () => {
+        window.location.hash = `#/page/${encodeURIComponent('Projects/(P-3) Old')}`
+        const { replaceState } = installRouteFake({ originalName: 'Projects/(P-3) Old' })
+        const store = new TaskManagerStore()
+        store.upsertLocalEntity(createProjectRecord({ numericId: 3, title: 'New' }))
+        const mutations = new EntityMutations(store, new TodoSyncManager(store))
+
+        await mutations.renamePagePreservingRoute('Tasks/(T-1) Task 1', 'Tasks/(T-1) Task 2')
+
+        expect(replaceState).toHaveBeenCalledWith('page', { name: 'Projects/(P-3) New' })
+      })
     })
   })
 })
@@ -547,9 +653,10 @@ describe('TicketReconciler', () => {
 
       const newName = 'Tasks/(T-2) Task 2'
       expect(res).toEqual({ newPageName: newName, ticketId: 'T-2' })
-      expect(mutations.allocateUniquePageName).toHaveBeenCalledWith('task', 'Task 2')
-      expect(mutations.renamePagePreservingRoute).toHaveBeenCalledWith(DUP, newName)
-      expect(mutations.repairReferencesAfterRename).toHaveBeenCalledWith('task', DUP, newName)
+      const epoch = store.graphEpoch
+      expect(mutations.allocateUniquePageName).toHaveBeenCalledWith('task', 'Task 2', epoch)
+      expect(mutations.renamePagePreservingRoute).toHaveBeenCalledWith(DUP, newName, epoch)
+      expect(mutations.repairReferencesAfterRename).toHaveBeenCalledWith('task', DUP, newName, epoch)
       expect(store.getEntitiesByTicketId('T-1').map((e) => e.originalName)).toEqual([CANON])
       expect(store.refreshPages).toHaveBeenCalledWith([newName])
       expect(callbacks.showToast).toHaveBeenCalledWith(
@@ -579,6 +686,94 @@ describe('TicketReconciler', () => {
       expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
     })
 
+    it('ignores a link to a uuid-less page at a name just renamed away from (DT-5)', async () => {
+      // Logseq left a uuid-less page at the old name; a block still naming it is no rename request.
+      setup([CANON_PAGE, { name: DUP, noUuid: true }, journalWith(`Work on [[${DUP}]]`)])
+      vi.spyOn(mutations, 'renamedFromAt').mockImplementation((name) =>
+        name.toLowerCase() === DUP.toLowerCase() ? Date.now() : null
+      )
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+    })
+
+    describe('a uuid-less page at a name just renamed away from, in a block the user changed (DT-5)', () => {
+      function arrange(): void {
+        setup([
+          CANON_PAGE,
+          { name: DUP, noUuid: true },
+          { name: 'Notes', blocks: [{ content: `related:: [[${DUP}]]`, uuid: 'b1' }] },
+        ])
+        answerEmptinessQueries(fake)
+        // Renamed away from DUP a second ago, i.e. before the block changes below.
+        vi.spyOn(mutations, 'renamedFromAt').mockReturnValue(Date.now() - 1000)
+      }
+
+      it('renames back on an undo/redo of the block whose inline edit renamed it (M-05)', async () => {
+        arrange()
+        // b1's inline edit renamed T-1 from DUP to CANON.
+        recordInlineRename(reconciler, 'b1', 'T-1', DUP)
+
+        await reconciler.handleChangedBlocks(changed(), null, { historyUuids: ['b1'] })
+
+        expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+      })
+
+      it('never renames on an undo/redo of a block with no recorded inline rename (M-05)', async () => {
+        arrange()
+
+        await reconciler.handleChangedBlocks(changed(), null, { historyUuids: ['b1'] })
+
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+        expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+        expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+      })
+
+      it('ignores the block when it was changed before the rename (M-06)', async () => {
+        arrange()
+        vi.spyOn(mutations, 'renamedFromAt').mockReturnValue(Date.now() + 60_000)
+        fake.state.editingBlockUuid = 'b1'
+        await reconciler.handleChangedBlocks(changed(), null)
+        fake.state.editingBlockUuid = null
+
+        await reconciler.flushDeferred(null)
+
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+      })
+
+      it('renames back once the user finishes typing the old title', async () => {
+        arrange()
+        fake.state.editingBlockUuid = 'b1'
+
+        await reconciler.handleChangedBlocks(changed(), null)
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+
+        fake.state.editingBlockUuid = null
+        await reconciler.flushDeferred(null)
+        expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+      })
+    })
+
+    it('renames when a page-properties link is typed onto a new name (uuid-less page, DT-5)', async () => {
+      // Logseq creates the pages a page-properties block links without a uuid: typing the new
+      // title there is a rename request like typing it anywhere else.
+      setup([
+        CANON_PAGE,
+        { name: DUP, noUuid: true },
+        { name: 'Notes', blocks: [{ content: `related:: [[${DUP}]]`, uuid: 'b1' }] },
+      ])
+      answerEmptinessQueries(fake)
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+      expect(fake.inspect.page(DUP)).toBeNull()
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+    })
+
     it('reports a conflict when the linked duplicate page has notes', async () => {
       setup([CANON_PAGE, DUP_PAGE, journalWith(`See [[${DUP}]]`)])
 
@@ -595,16 +790,153 @@ describe('TicketReconciler', () => {
       expect(fake.Editor.deletePage).not.toHaveBeenCalled()
     })
 
+    it('M-05: undoing an inline rename renames back once, and a further undo/redo never ping-pongs', async () => {
+      setup([CANON_PAGE, journalWith(`Work on [[${DUP}]]`)])
+      // 1. The inline edit renames T-1 from CANON to DUP (mocked rename: mirror it by hand).
+      await reconciler.handleChangedBlocks(changed(), null)
+      expect(mutations.renameEntity).toHaveBeenCalledTimes(1)
+      expect(mutations.renameEntity).toHaveBeenLastCalledWith(CANON, 'Task 2')
+      await fake.Editor.renamePage(CANON, DUP)
+      store.renameLocalEntity(CANON, DUP)
+
+      // 2. Cmd+Z restores the block's link to CANON: renames back.
+      await fake.Editor.updateBlock('b1', `Work on [[${CANON}]]`)
+      await reconciler.handleChangedBlocks(changed(), null, { historyUuids: ['b1'] })
+      expect(mutations.renameEntity).toHaveBeenCalledTimes(2)
+      expect(mutations.renameEntity).toHaveBeenLastCalledWith(DUP, 'Task 1')
+      await fake.Editor.renamePage(DUP, CANON)
+      store.renameLocalEntity(DUP, CANON)
+
+      // 3. Another undo/redo puts DUP back in the block: no rename this time.
+      await fake.Editor.updateBlock('b1', `Work on [[${DUP}]]`)
+      await reconciler.handleChangedBlocks(changed(), null, { historyUuids: ['b1'] })
+      await fake.Editor.updateBlock('b1', `Work on [[${CANON}]]`)
+      await reconciler.handleChangedBlocks(changed(), null, { historyUuids: ['b1'] })
+      expect(mutations.renameEntity).toHaveBeenCalledTimes(2)
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+    })
+
+    it('M-05: an undo/redo block is refreshed as a history read', async () => {
+      setup([CANON_PAGE, DUP_PAGE, journalWith(`See [[${DUP}]]`)])
+
+      await reconciler.handleChangedBlocks(changed(), null, { historyUuids: ['b1'] })
+
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+      expect(store.refreshPages).toHaveBeenCalledWith([DUP], { fromHistory: new Set([DUP]) })
+    })
+
+    it('M-07: a uuid-less leftover at the canonical name means an external rename', async () => {
+      // Renamed natively CANON -> DUP (same page uuid); Logseq left a uuid-less page at CANON.
+      setup([
+        { name: CANON, noUuid: true },
+        { name: DUP, uuid: canonical.uuid, blocks: ['status:: In Progress'] },
+        journalWith(`See [[${DUP}]]`),
+      ])
+      answerEmptinessQueries(fake)
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(mutations.repairReferencesAfterRename).toHaveBeenCalledWith('task', CANON, DUP, store.graphEpoch)
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(fake.inspect.page(DUP)).not.toBeNull()
+    })
+
+    it('M-19: a graph switch mid-reconcile stops before deleting the stub', async () => {
+      setup([CANON_PAGE, { name: DUP }, journalWith(`Work on [[${DUP}]]`)])
+      answerEmptinessQueries(fake)
+      const real = fake.DB.datascriptQuery.getMockImplementation()!
+      fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
+        // rewriteAllReferences' reference query: Logseq switches graphs meanwhile.
+        if (query.includes(':block/refs')) store.resetForGraphChange()
+        return real(query)
+      })
+
+      await reconciler.handleChangedBlocks(changed(), null)
+
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+      expect(callbacks.showToast).not.toHaveBeenCalledWith(expect.anything(), 'error')
+    })
+
+    it('M-19: resetForGraphChange drops deferred blocks and inline-rename records', async () => {
+      setup([CANON_PAGE, journalWith(`Work on [[${DUP}]]`)])
+      fake.state.editingBlockUuid = 'b1'
+      await reconciler.handleChangedBlocks(changed(), null)
+      recordInlineRename(reconciler, 'b1', 'T-1', DUP)
+
+      reconciler.resetForGraphChange()
+      fake.state.editingBlockUuid = null
+      await reconciler.flushDeferred(null)
+
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+      const internals = reconciler as unknown as { inlineRenamedBlocks: Map<string, unknown> }
+      expect(internals.inlineRenamedBlocks.size).toBe(0)
+    })
+
     it('repairs references after an external rename of the canonical page', async () => {
       // The canonical record is cached but its page is gone (renamed outside the plugin).
       setup([DUP_PAGE, journalWith(`See [[${DUP}]]`)])
 
       await reconciler.handleChangedBlocks(changed(), null)
 
-      expect(mutations.repairReferencesAfterRename).toHaveBeenCalledWith('task', CANON, DUP)
+      expect(mutations.repairReferencesAfterRename).toHaveBeenCalledWith('task', CANON, DUP, store.graphEpoch)
       expect(store.getEntityByPageName(DUP)?.ticketId).toBe('T-1')
       expect(store.getEntityByPageName(CANON)).toBeNull()
       expect(callbacks.onRenameCompleted).toHaveBeenCalledWith(canonical.lowerName, DUP)
+    })
+
+    describe('a link edited while its ticket is being renamed (DT-2)', () => {
+      /** `isRenaming` holds until the returned function is called. */
+      function holdRename(): () => void {
+        let renaming = true
+        let settle!: () => void
+        const settled = new Promise<void>((resolve) => (settle = resolve))
+        vi.spyOn(mutations, 'isRenaming').mockImplementation(() => renaming)
+        vi.spyOn(mutations, 'whenRenameSettled').mockReturnValue(settled)
+        return () => {
+          renaming = false
+          settle()
+        }
+      }
+
+      it('is reconciled once the rename settles instead of leaving its page a duplicate', async () => {
+        const stub: FakePageSeed = { name: DUP, blocks: [] }
+        setup([CANON_PAGE, stub, journalWith(`Work on [[${DUP}]]`)])
+        routeDatalog(fake, { confirmEmpty: [DUP] })
+        const release = holdRename()
+
+        await reconciler.handleChangedBlocks(changed(), null)
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+
+        release()
+        await vi.waitFor(() => expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2'))
+      })
+
+      it('is not taken as a rename when its linked page does not exist', async () => {
+        setup([CANON_PAGE, journalWith(`Work on [[${DUP}]]`)])
+        const release = holdRename()
+
+        await reconciler.handleChangedBlocks(changed(), null)
+        release()
+        await new Promise((r) => setTimeout(r, 400))
+
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+      })
+
+      it('is dropped on destroy', async () => {
+        const stub: FakePageSeed = { name: DUP, blocks: [] }
+        setup([CANON_PAGE, stub, journalWith(`Work on [[${DUP}]]`)])
+        routeDatalog(fake, { confirmEmpty: [DUP] })
+        const release = holdRename()
+
+        await reconciler.handleChangedBlocks(changed(), null)
+        reconciler.destroy()
+        release()
+        await new Promise((r) => setTimeout(r, 400))
+
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+      })
     })
 
     it('ignores suppressed blocks until the suppression TTL expires', async () => {

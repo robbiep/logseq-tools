@@ -4,6 +4,7 @@ import {
   parseProjectProperties,
   parseTaskProperties,
   patchPropertiesContent,
+  replacePageLinkListTarget,
   replacePropertyLinkTarget,
 } from '../model/properties'
 import { parseBlock1Meta, serializeBlock1MetaComment } from '../model/latmBlock1'
@@ -98,6 +99,38 @@ describe('properties', () => {
   })
 })
 
+describe('replacePageLinkListTarget (DT-5 Node links)', () => {
+  const OLD = 'Tasks/(T-1) Alpha'
+  const NEW = 'Tasks/(T-1) Beta'
+
+  it('rewrites a single link and only the matching links of a multi-link list', () => {
+    const content = [
+      'status:: Todo',
+      `owner:: [[${OLD}]]`,
+      `blockers:: [[Smith, John]], [[tasks/(t-1) alpha]], #[[${OLD}]], [[Tasks/(T-2) Other]]`,
+      'notes:: Tasks/(T-1) Alpha is mentioned',
+    ].join('\n')
+    const owner = replacePageLinkListTarget(content, 'owner', OLD, NEW)
+    expect(owner.changed).toBe(true)
+    expect(owner.content).toContain(`owner:: [[${NEW}]]`)
+    const both = replacePageLinkListTarget(owner.content, 'Blockers', OLD, NEW)
+    expect(both.content.split('\n')).toEqual([
+      'status:: Todo',
+      `owner:: [[${NEW}]]`,
+      `blockers:: [[Smith, John]], [[${NEW}]], #[[${NEW}]], [[Tasks/(T-2) Other]]`,
+      'notes:: Tasks/(T-1) Alpha is mentioned',
+    ])
+  })
+
+  it('links a bare whole value, leaves bare list items and non-matches untouched', () => {
+    expect(replacePageLinkListTarget(`owner:: ${OLD}`, 'owner', OLD, NEW).content).toBe(`owner:: [[${NEW}]]`)
+    const list = `owners:: ${OLD}, Bob`
+    expect(replacePageLinkListTarget(list, 'owners', OLD, NEW)).toEqual({ content: list, changed: false })
+    const other = 'owner:: [[Tasks/(T-1) Alphabet]]'
+    expect(replacePageLinkListTarget(other, 'owner', OLD, NEW)).toEqual({ content: other, changed: false })
+  })
+})
+
 describe('Block 1 latm metadata comment (B2.6)', () => {
   const T1: StatusTransition = { at: '2026-12-04 16:35', from: null, to: 'Todo' }
   const T2: StatusTransition = { at: '2026-12-04 16:44', from: 'Todo', to: 'In Progress' }
@@ -175,5 +208,24 @@ describe('Block 1 latm metadata comment (B2.6)', () => {
     expect(patchPropertiesContent(`status:: Todo\n${line}\n${comment({ order: 'a0' })}`, {})).toBe(
       `status:: Todo\n${line}`
     )
+  })
+})
+
+describe('replacePageLinkListTarget with nested [[links]] in titles (M-15)', () => {
+  it('re-points a linked title that contains a nested [[Page]] link', () => {
+    const old = 'Tasks/(T-1) Call [[Alice]]'
+    const res = replacePageLinkListTarget(
+      `status:: Todo\nrelated:: [[${old}]], [[Other]]`,
+      'related',
+      old,
+      'Tasks/(T-1) Call [[Alice]] back'
+    )
+    expect(res.changed).toBe(true)
+    expect(res.content).toBe('status:: Todo\nrelated:: [[Tasks/(T-1) Call [[Alice]] back]], [[Other]]')
+  })
+
+  it('never matches the nested link on its own', () => {
+    const res = replacePageLinkListTarget('related:: [[Tasks/(T-1) Call [[Alice]]]]', 'related', 'Alice', 'Bob')
+    expect(res.changed).toBe(false)
   })
 })

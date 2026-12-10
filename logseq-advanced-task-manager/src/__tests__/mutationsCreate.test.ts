@@ -6,7 +6,9 @@ import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { PageViewsManager } from '../host/pageViews'
 import {
+  createEmptyGraphState,
   parseGraphStateComment,
+  serializeGraphStateComment,
   presetViewSortKey,
   projectViewSortKey,
   sanitizeGraphState,
@@ -157,21 +159,48 @@ describe('EntityMutations creation lock', () => {
     expect(fakeB.inspect.page('Tasks/(T-2) Fresh')).not.toBeNull()
   })
 
-  it('skips getAllPages() once the store has hydrated', async () => {
+  it('reads live entity names via Datalog (no getAllPages()) once the store has hydrated', async () => {
     const { fake, store, mutations } = await setup([
       NOTE_PAGE,
       { name: 'Tasks/(T-3) Existing', uuid: 'page-t-3', blocks: ['status:: Todo'] },
     ])
     expect(store.hasHydratedGraph).toBe(true)
     fake.Editor.getAllPages.mockClear()
+    fake.DB.datascriptQuery.mockClear()
 
     const { task } = await mutations.createTask({ title: 'New' })
 
     expect(fake.Editor.getAllPages).not.toHaveBeenCalled()
+    expect(fake.DB.datascriptQuery).toHaveBeenCalledWith(expect.stringContaining('"tasks/(t-"'))
     expect(task.ticketId).toBe('T-4')
   })
 
-  it('falls back to getAllPages() before hydration and respects unseen IDs', async () => {
+  it('DT-3: never reuses the ID of a Cmd+K / synced page the hydrated store has not seen', async () => {
+    const { fake, store, mutations } = await setup([
+      NOTE_PAGE,
+      { name: 'Tasks/(T-3) Existing', uuid: 'page-t-3', blocks: ['status:: Todo'] },
+    ])
+    expect(store.hasHydratedGraph).toBe(true)
+    // Created outside the plugin (empty page, no DB.onChanged wiring here): not in the store.
+    await fake.Editor.createPage('Tasks/(T-4) ', {}, { redirect: false, createFirstBlock: false })
+    expect(store.entitiesByTicketId.has('T-4')).toBe(false)
+
+    const { task } = await mutations.createTask({ title: 'New' })
+
+    expect(task.ticketId).toBe('T-5')
+    expect(fake.inspect.page('Tasks/(T-5) New')).not.toBeNull()
+  })
+
+  it('DT-3: never reuses a project ID the hydrated store has not seen', async () => {
+    const { fake, mutations } = await setup([NOTE_PAGE])
+    await fake.Editor.createPage('Projects/(P-2) Synced', {}, { redirect: false, createFirstBlock: false })
+
+    const { project } = await mutations.createProject({ title: 'Launch' })
+
+    expect(project.ticketId).toBe('P-3')
+  })
+
+  it('reads live entity names before hydration and respects unseen IDs', async () => {
     const { fake, store, mutations } = await setup(
       [NOTE_PAGE, { name: 'Tasks/(T-5) Unseen', uuid: 'page-t-5', blocks: ['status:: Todo'] }],
       { hydrate: false }
@@ -180,8 +209,114 @@ describe('EntityMutations creation lock', () => {
 
     const { task } = await mutations.createTask({ title: 'New' })
 
+    expect(fake.Editor.getAllPages).not.toHaveBeenCalled()
+    expect(task.ticketId).toBe('T-6')
+  })
+
+  it('falls back to getAllPages() when Datalog is unavailable', async () => {
+    const { fake, store, mutations } = await setup(
+      [NOTE_PAGE, { name: 'Tasks/(T-5) Unseen', uuid: 'page-t-5', blocks: ['status:: Todo'] }],
+      { hydrate: false }
+    )
+    expect(store.hasHydratedGraph).toBe(false)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fake.DB.datascriptQuery.mockRejectedValue(new Error('datalog unavailable'))
+
+    const { task } = await mutations.createTask({ title: 'New' })
+
     expect(fake.Editor.getAllPages).toHaveBeenCalled()
     expect(task.ticketId).toBe('T-6')
+  })
+
+  it('DT-3: refuses to allocate on an unhydrated graph when no live read succeeds', async () => {
+    const { fake, store, mutations } = await setup(
+      [NOTE_PAGE, { name: 'Tasks/(T-5) Unseen', uuid: 'page-t-5', blocks: ['status:: Todo'] }],
+      { hydrate: false }
+    )
+    expect(store.hasHydratedGraph).toBe(false)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fake.DB.datascriptQuery.mockRejectedValue(new Error('datalog unavailable'))
+    fake.Editor.getAllPages.mockRejectedValue(new Error('not ready'))
+
+    await expect(mutations.createTask({ title: 'New' })).rejects.toThrow(/pick a free ID/)
+    expect(fake.Editor.createPage).not.toHaveBeenCalled()
+  })
+
+  it('DT-3: a create before [[Tasks]] settles never reuses a deleted ID below the disk floor', async () => {
+    const disk = { ...createEmptyGraphState(), nextTaskId: 20, nextProjectId: 9 }
+    const { store, mutations } = await setup(
+      [
+        NOTE_PAGE,
+        { name: 'Tasks/(T-6) Last', uuid: 'page-t-6', blocks: ['status:: Todo'] },
+        { name: 'Tasks', uuid: 'page-tasks', blocks: [serializeGraphStateComment(disk)] },
+      ],
+      { hydrate: false }
+    )
+    expect(store.hasSettledGraphState).toBe(false)
+
+    const { task } = await mutations.createTask({ title: 'Early' })
+    const { project } = await mutations.createProject({ title: 'Early' })
+
+    expect(task.ticketId).toBe('T-20')
+    expect(project.ticketId).toBe('P-9')
+  })
+
+  it('M-02: a pre-settle create followed by a transient empty [[Tasks]] read keeps disk metadata', async () => {
+    const disk = { ...createEmptyGraphState(), nextTaskId: 20, labelColors: { urgent: '#ef4444' } }
+    const { fake, store, mutations } = await setup(
+      [
+        NOTE_PAGE,
+        { name: 'Tasks', uuid: 'page-tasks', blocks: [serializeGraphStateComment(disk)] },
+      ],
+      { hydrate: false }
+    )
+    const { task } = await mutations.createTask({ title: 'Early' })
+    expect(task.ticketId).toBe('T-20')
+
+    // Hydration reads [[Tasks]] while Logseq is re-parsing it: the tree is briefly empty.
+    const realTree = fake.Editor.getPageBlocksTree.getMockImplementation()!
+    let transient = true
+    fake.Editor.getPageBlocksTree.mockImplementation(async (ref) => {
+      if (transient && ref === 'page-tasks') {
+        transient = false
+        return []
+      }
+      return realTree(ref)
+    })
+    await store.hydrate()
+    await flush()
+
+    const line = fake.inspect.contents('Tasks').find((c) => c.includes('latm-state:'))!
+    const parsed = parseGraphStateComment(line).parsed!
+    expect(parsed.labelColors).toEqual({ urgent: '#ef4444' })
+    expect(parsed.nextTaskId).toBe(21)
+  })
+
+  it('DT-3: refuses to allocate before settling when [[Tasks]] cannot be read', async () => {
+    const { fake, store, mutations } = await setup([NOTE_PAGE], { hydrate: false })
+    expect(store.hasSettledGraphState).toBe(false)
+    const realGetPage = fake.Editor.getPage.getMockImplementation()!
+    fake.Editor.getPage.mockImplementation(async (ref, ...rest) => {
+      if (typeof ref === 'string' && ref.toLowerCase() === 'tasks') throw new Error('db not ready')
+      return realGetPage(ref, ...rest)
+    })
+
+    await expect(mutations.createTask({ title: 'New' })).rejects.toThrow(/pick a free ID/)
+    expect(fake.Editor.createPage).not.toHaveBeenCalled()
+  })
+
+  it('still allocates from the store when no live read succeeds after hydration', async () => {
+    const { fake, mutations } = await setup([
+      NOTE_PAGE,
+      { name: 'Tasks/(T-3) Existing', uuid: 'page-t-3', blocks: ['status:: Todo'] },
+    ])
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    fake.DB.datascriptQuery.mockResolvedValue(null)
+    fake.Editor.getAllPages.mockResolvedValue(null as never)
+
+    const { task } = await mutations.createTask({ title: 'New' })
+
+    expect(task.ticketId).toBe('T-4')
   })
 
   it('serializes duplicate-ID reassignment with concurrent creates', async () => {

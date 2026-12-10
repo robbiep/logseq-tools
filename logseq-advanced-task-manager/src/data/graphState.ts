@@ -19,7 +19,7 @@ import {
   serializeHubViewStateComment,
 } from '../model/hubViewState'
 import type { GraphState, HubGroupBy, HubViewState } from '../model/types'
-import { normalizeUuid } from './uuid'
+import { normalizeUuid, pageTreeId } from './uuid'
 
 export type ReadGraphStateStatus =
   | 'found'
@@ -328,13 +328,22 @@ export class GraphStatePersistence {
     }
   }
 
+  /**
+   * Reads `[[Tasks]]` metadata once queued writes have finished. By default a found state also
+   * becomes the three-way-merge base (`lastKnownDiskState`) for later writes. Pass
+   * `{ updateBase: false }` for a peek that must not advance the base, e.g. reading the ID floor
+   * before the store has settled its graph state: a base advanced to disk while the store still
+   * holds empty defaults would let a later write treat those defaults as user edits and wipe
+   * `[[Tasks]]`.
+   */
   public async readFromTasksPage(
-    defaultHubGroupBy: HubGroupBy = 'project'
+    defaultHubGroupBy: HubGroupBy = 'project',
+    opts: { updateBase?: boolean } = {}
   ): Promise<ReadGraphStateResult> {
     await this.writeQueue
     const readGen = this.generation
     const result = await this.readFromTasksPageUnqueued(defaultHubGroupBy)
-    if (result.found && result.state && readGen === this.generation) {
+    if (opts.updateBase !== false && result.found && result.state && readGen === this.generation) {
       this.lastKnownDiskState = withoutHubViewState(result.state)
     }
     return result
@@ -354,7 +363,7 @@ export class GraphStatePersistence {
 
     try {
       const page = await editor.getPage('Tasks')
-      const blocks = page ? await editor.getPageBlocksTree(page.uuid) : null
+      const blocks = page ? await editor.getPageBlocksTree(pageTreeId(page, 'Tasks')) : null
       const treeList = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
 
       if (treeList.length > 0) {
@@ -462,7 +471,7 @@ export class GraphStatePersistence {
       }
       if (!page || isStale()) return null
 
-      const blocks = await editor.getPageBlocksTree(page.uuid)
+      const blocks = await editor.getPageBlocksTree(pageTreeId(page, 'Tasks'))
       if (isStale()) return null
       const list = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
       const extracted = extractAllGraphStatesFromBlocks(list)
@@ -509,7 +518,8 @@ export class GraphStatePersistence {
         await editor.updateBlock(list[0].uuid, serialized)
       } else {
         if (isStale()) return null
-        await editor.appendBlockInPage(page.uuid, serialized)
+        // `[[Tasks]]` can be uuid-less (Logseq OG namespace pages); address it by name then.
+        await editor.appendBlockInPage(pageTreeId(page, 'Tasks'), serialized)
       }
 
       if (isStale()) return null
@@ -545,12 +555,12 @@ export class GraphStatePersistence {
         page = await editor.createPage('Tasks', {}, { redirect: false, createFirstBlock: false })
       }
       if (!page || isStale()) return false
-      const blocks = await editor.getPageBlocksTree(page.uuid)
+      const blocks = await editor.getPageBlocksTree(pageTreeId(page, 'Tasks'))
       if (isStale()) return false
       const list = Array.isArray(blocks) ? (blocks as BlockEntity[]) : []
       return await this.writeHubViewBlock(
         editor,
-        page.uuid,
+        pageTreeId(page, 'Tasks'),
         list,
         serializeHubViewStateComment(state, defaultHubGroupBy),
         isStale
@@ -569,7 +579,7 @@ export class GraphStatePersistence {
    */
   private async writeHubViewBlock(
     editor: typeof logseq.Editor,
-    pageUuid: string,
+    pageRef: string,
     list: BlockEntity[],
     serialized: string,
     isStale: () => boolean
@@ -602,7 +612,7 @@ export class GraphStatePersistence {
     } else if (list.length > 0 && !list[0].content?.trim()) {
       await editor.updateBlock(list[0].uuid, serialized)
     } else {
-      await editor.appendBlockInPage(pageUuid, serialized)
+      await editor.appendBlockInPage(pageRef, serialized)
     }
     return !isStale()
   }

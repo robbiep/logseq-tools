@@ -1,13 +1,26 @@
+import { isBareStubRecord } from '../data/store'
+import { sameUuid } from '../data/uuid'
 import type { PageSearchResult } from '../model/pageIndex'
 import { parseEntityPageName } from '../model/naming'
-import type { EntityRecord, PluginSettings, ProjectRecord } from '../model/types'
+import type { EntityRecord, ParsedEntityName, PluginSettings, ProjectRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
 import { buildEntityTooltipRows, renderEntityPillContent } from '../ui/entityPill'
 import { closeActiveRenamePopover } from '../ui/renamePopover'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
 
 export interface InlinePillsHostApi {
+  /** The cached entity of exactly this page name (`store.getEntityByPageName`). */
   getEntity: (pageName: string) => EntityRecord | null
+  /**
+   * The live entity a (possibly stale, pre-rename) page name stands for (`store.getLiveEntity`):
+   * by ticket ID when the name is not cached or cached only as a bare stub (DT-4 / B2.3).
+   * Consulted only after the exact page and the pill's own page uuid (M-22).
+   */
+  getLiveEntity?: (pageName: string) => EntityRecord | null
+  /** The cached entity of the page with this uuid, whatever it is named now. */
+  getEntityByUuid: (uuid: string) => EntityRecord | null
+  /** Every cached entity with this ticket ID (more than one = a ticket conflict). */
+  getEntitiesByTicketId: (ticketId: string) => EntityRecord[]
   getProject: (pageName: string) => ProjectRecord | null
   getSettings: () => PluginSettings
   /** Graph `preferredDateFormat`, for reading dates shown in the hover tooltip. */
@@ -22,12 +35,30 @@ interface MountedPill {
   anchorEl: HTMLElement
   hiddenContainerEl: HTMLElement
   pillEl: HTMLSpanElement
+  /** Lower-cased name of the page the pill shows: the live entity's, else the anchor's. */
   pageLower: string
   /** Case-preserved page name; `pageLower` is for lookups only and must not be displayed. */
   originalName: string
+  /** Page uuid of the entity last rendered, so the pill follows it across renames. */
+  uuid: string | null
   renderKey: string
 }
 
+/** What a pill's anchor names, and the live entity it stands for (`null` = not cached). */
+interface PillTarget {
+  parsed: ParsedEntityName
+  entity: EntityRecord | null
+}
+
+/**
+ * Renders `[[Tasks/(T-N) ...]]` / `[[Projects/(P-N) ...]]` page refs as pills.
+ *
+ * DT-2: a pill shows and opens the entity as cached NOW, never the name in its anchor. After a
+ * rename Logseq may keep the old anchor (linked references reuse it, updating it in place or
+ * not at all), and the hidden anchor's old name would otherwise be shown, and opening it would
+ * make Logseq create the old page again. `resolveTarget` follows the entity by page uuid, then by
+ * ticket ID (single match of the same type only), and every refresh re-reads the anchor.
+ */
 export class InlinePillsManager {
   private doc: Document
   private api: InlinePillsHostApi
@@ -53,50 +84,23 @@ export class InlinePillsManager {
         if (seenAnchors.has(anchorEl)) return
         seenAnchors.add(anchorEl)
 
-        if (this.shouldSkipAnchor(anchorEl)) return
-
-        const refName = this.getRefName(anchorEl)
-        const parsed = parseEntityPageName(refName)
-        if (!parsed) return
-
-        const entity = this.api.getEntity(parsed.lowerName)
+        // A mounted anchor carries `.latm-native-ref-hidden` itself, so it is checked before
+        // `shouldSkipAnchor`: Logseq may change its `data-ref` in place, or move it into the
+        // editor, and the pill must follow or go (M-22).
         const existing = this.mounted.get(anchorEl)
-
         if (existing) {
-          const nextKey = this.computeRenderKey(
-            parsed.lowerName,
-            entity,
-            parsed.entityType,
-            parsed.ticketId,
-            parsed.title
-          )
-          if (existing.pageLower === parsed.lowerName && existing.renderKey === nextKey) {
-            return
-          }
-          existing.pageLower = parsed.lowerName
-          existing.originalName = entity?.originalName ?? parsed.originalName
-          existing.renderKey = nextKey
-          this.renderPill(
-            existing.pillEl,
-            parsed.lowerName,
-            entity,
-            parsed.entityType,
-            parsed.ticketId,
-            parsed.title,
-            parsed.originalName
-          )
+          const target = this.shouldSkipAnchor(anchorEl, true)
+            ? null
+            : this.resolveTarget(anchorEl, existing)
+          if (target) this.updatePill(existing, target)
+          else this.unmountPill(existing)
           return
         }
+        if (this.shouldSkipAnchor(anchorEl)) return
 
-        this.mountPill(
-          anchorEl,
-          parsed.lowerName,
-          entity,
-          parsed.entityType,
-          parsed.ticketId,
-          parsed.title,
-          parsed.originalName
-        )
+        const target = this.resolveTarget(anchorEl)
+        if (!target) return
+        this.mountPill(anchorEl, target)
       })
     }
   }
@@ -104,30 +108,61 @@ export class InlinePillsManager {
   public refreshAll(): void {
     this.cleanupOrphans()
     for (const entry of this.mounted.values()) {
-      const entity = this.api.getEntity(entry.pageLower)
-      const sourceName = entity?.originalName ?? entry.originalName
-      const parsed = parseEntityPageName(sourceName)
-      if (!parsed) continue
-      entry.originalName = sourceName
-      const nextKey = this.computeRenderKey(
-        entry.pageLower,
-        entity,
-        parsed.entityType,
-        parsed.ticketId,
-        parsed.title
-      )
-      if (entry.renderKey === nextKey) continue
-      entry.renderKey = nextKey
-      this.renderPill(
-        entry.pillEl,
-        entry.pageLower,
-        entity,
-        parsed.entityType,
-        parsed.ticketId,
-        parsed.title,
-        parsed.originalName
-      )
+      const target = this.resolveTarget(entry.anchorEl, entry)
+      if (target) this.updatePill(entry, target)
     }
+  }
+
+  /**
+   * The entity `anchorEl` stands for, in this order (M-22):
+   * 1. the page it names, when cached with Block 1 properties (not a bare stub);
+   * 2. the page this pill showed before, by uuid, whatever it is named now (a stale anchor after
+   *    a rename) — even a bare stub, so a property-less notes page sharing a ticket ID with
+   *    another page in a conflict keeps showing itself;
+   * 3. the live entity the name resolves to (`getLiveEntity`: a stale or recreated old name);
+   * 4. the one cached entity of the same type with the anchor's ticket ID;
+   * 5. the exact page even as a bare stub.
+   * A conflict (several) or none leaves the anchor's own name.
+   */
+  private resolveTarget(anchorEl: HTMLElement, prev?: MountedPill): PillTarget | null {
+    const parsed = parseEntityPageName(this.getRefName(anchorEl))
+    if (!parsed) return null
+    const sameTicket = (e: EntityRecord | null | undefined): EntityRecord | null =>
+      e && e.entityType === parsed.entityType && e.ticketId === parsed.ticketId ? e : null
+    const exact = sameTicket(this.api.getEntity(parsed.lowerName))
+    if (exact && !isBareStubRecord(exact)) return { parsed, entity: exact }
+    const byUuid = prev?.uuid ? sameTicket(this.api.getEntityByUuid(prev.uuid)) : null
+    if (byUuid) return { parsed, entity: byUuid }
+    const live = sameTicket(this.api.getLiveEntity?.(parsed.lowerName))
+    if (live) return { parsed, entity: live }
+    const byTicket = this.api
+      .getEntitiesByTicketId(parsed.ticketId)
+      .filter((e) => e.entityType === parsed.entityType)
+    if (byTicket.length === 1) return { parsed, entity: byTicket[0] }
+    if (exact) return { parsed, entity: exact }
+    // Not cached (any more): keep the casing last shown for this same page.
+    const lastShown =
+      prev?.pageLower === parsed.lowerName ? parseEntityPageName(prev.originalName) : null
+    return { parsed: lastShown ?? parsed, entity: null }
+  }
+
+  /** Removes a mounted pill and shows its native page ref again. */
+  private unmountPill(entry: MountedPill): void {
+    entry.hiddenContainerEl.classList.remove('latm-native-ref-hidden')
+    entry.pillEl.remove()
+    this.mounted.delete(entry.anchorEl)
+  }
+
+  private updatePill(entry: MountedPill, target: PillTarget): void {
+    const pageLower = target.entity?.lowerName ?? target.parsed.lowerName
+    const nextKey = this.computeRenderKey(pageLower, target)
+    entry.uuid = target.entity?.uuid ?? entry.uuid
+    if (entry.pageLower === pageLower && entry.renderKey === nextKey) return
+    entry.pageLower = pageLower
+    entry.originalName = target.entity?.originalName ?? target.parsed.originalName
+    entry.renderKey = nextKey
+    entry.pillEl.setAttribute('data-latm-page', pageLower)
+    this.renderPill(entry.pillEl, pageLower, target)
   }
 
   public destroy(): void {
@@ -170,67 +205,39 @@ export class InlinePillsManager {
     return [text, wrapRef].find((name) => name?.toLowerCase() === lower) ?? dataRef
   }
 
-  private shouldSkipAnchor(anchorEl: HTMLElement): boolean {
-    if (
-      anchorEl.closest(
-        '[data-latm-mount], .latm-native-ref-hidden, .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer, .ls-page-title, .editor-wrapper, textarea, [contenteditable="true"]'
-      )
-    ) {
-      return true
-    }
-    return false
+  /**
+   * Whether `anchorEl` gets no pill: inside plugin UI, a page title or the editor, or (unless
+   * `mounted`, i.e. the anchor already has a pill, which hides it itself) a hidden native ref.
+   */
+  private shouldSkipAnchor(anchorEl: HTMLElement, mounted = false): boolean {
+    const selector =
+      '[data-latm-mount], .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer, .ls-page-title, .editor-wrapper, textarea, [contenteditable="true"]'
+    return Boolean(anchorEl.closest(mounted ? selector : `${selector}, .latm-native-ref-hidden`))
   }
 
-  private computeRenderKey(
-    pageLower: string,
-    entity: EntityRecord | null,
-    fallbackType: 'task' | 'project',
-    fallbackTicketId: string,
-    fallbackTitle: string
-  ): string {
+  private computeRenderKey(pageLower: string, { parsed, entity }: PillTarget): string {
     const settings = this.api.getSettings()
-    const entityType = entity?.entityType ?? fallbackType
-    const ticketId = entity?.ticketId ?? fallbackTicketId
-    const title = entity?.title ?? fallbackTitle
+    const entityType = entity?.entityType ?? parsed.entityType
+    const ticketId = entity?.ticketId ?? parsed.ticketId
+    const title = entity?.title ?? parsed.title
     const statusDef = resolveStatusDefinition(entityType, entity?.status ?? '', settings)
     const hasRename = this.api.renameEntity ? '1' : '0'
     return `${pageLower}|${entityType}|${ticketId}|${title}|${statusDef.name}|${statusDef.category}|${statusDef.group}|${statusDef.icon}|${statusDef.color}|${hasRename}`
   }
 
-  private mountPill(
-    anchorEl: HTMLElement,
-    pageLower: string,
-    entity: EntityRecord | null,
-    fallbackType: 'task' | 'project',
-    fallbackTicketId: string,
-    fallbackTitle: string,
-    fallbackOriginalName: string
-  ): void {
+  private mountPill(anchorEl: HTMLElement, target: PillTarget): void {
     const pageRefWrap = anchorEl.closest('.page-reference') as HTMLElement | null
     const hiddenContainerEl = pageRefWrap ?? anchorEl
     hiddenContainerEl.classList.add('latm-native-ref-hidden')
 
+    const pageLower = target.entity?.lowerName ?? target.parsed.lowerName
     const pillEl = this.doc.createElement('span')
     pillEl.className = 'latm-pill forbid-edit'
     pillEl.setAttribute('data-latm-mount', 'inline-pill')
     pillEl.setAttribute('data-latm-page', pageLower)
 
-    const renderKey = this.computeRenderKey(
-      pageLower,
-      entity,
-      fallbackType,
-      fallbackTicketId,
-      fallbackTitle
-    )
-    this.renderPill(
-      pillEl,
-      pageLower,
-      entity,
-      fallbackType,
-      fallbackTicketId,
-      fallbackTitle,
-      fallbackOriginalName
-    )
+    const renderKey = this.computeRenderKey(pageLower, target)
+    this.renderPill(pillEl, pageLower, target)
 
     hiddenContainerEl.insertAdjacentElement('afterend', pillEl)
 
@@ -239,49 +246,78 @@ export class InlinePillsManager {
       hiddenContainerEl,
       pillEl,
       pageLower,
-      originalName: entity?.originalName ?? fallbackOriginalName,
+      originalName: target.entity?.originalName ?? target.parsed.originalName,
+      uuid: target.entity?.uuid ?? null,
       renderKey,
     })
   }
 
-  private renderPill(
-    pillEl: HTMLSpanElement,
-    pageLower: string,
-    entity: EntityRecord | null,
-    fallbackType: 'task' | 'project',
-    fallbackTicketId: string,
-    fallbackTitle: string,
-    fallbackOriginalName: string
-  ): void {
+  private renderPill(pillEl: HTMLSpanElement, pageLower: string, target: PillTarget): void {
+    const { parsed, entity } = target
     renderEntityPillContent(pillEl, {
       doc: this.doc,
       entity,
       fallback: {
-        entityType: fallbackType,
-        ticketId: fallbackTicketId,
-        title: fallbackTitle,
-        originalName: fallbackOriginalName || pageLower,
+        entityType: parsed.entityType,
+        ticketId: parsed.ticketId,
+        title: parsed.title,
+        originalName: parsed.originalName || pageLower,
         lowerName: pageLower,
       },
       settings: this.api.getSettings(),
-      onUpdateStatus: (target, nextStatus) => this.api.updateStatus(target, nextStatus),
+      // A popover may stay open across a rename: act on the entity as cached now (M-22).
+      onUpdateStatus: (t, nextStatus) => this.api.updateStatus(this.liveEntity(pillEl, t), nextStatus),
       onRename: this.api.renameEntity
-        ? (target, newTitle) => this.api.renameEntity!(target, newTitle)
+        ? (t, newTitle) => this.api.renameEntity!(this.liveEntity(pillEl, t), newTitle)
         : undefined,
       searchPages: this.api.searchPages,
-      onOpenPage: (pageName, shiftKey) => this.api.openPage(pageName, shiftKey),
+      // Opens the entity's page as cached at click time: a name captured at render time may
+      // predate a rename, and opening it would recreate the old page (DT-2).
+      onOpenPage: (pageName, shiftKey) =>
+        this.api.openPage(this.livePageName(pillEl, pageName), shiftKey),
       onBeforeModalOrPopover: () => this.hideTooltip(),
-      onHoverStart: () => this.scheduleTooltip(pillEl, pageLower),
+      onHoverStart: () => this.scheduleTooltip(pillEl),
       onHoverEnd: () => this.hideTooltip(),
     })
   }
 
-  private scheduleTooltip(anchorEl: HTMLElement, pageLower: string): void {
+  /**
+   * `pageName` (the pill's own page, as rendered) re-resolved to its entity's current name.
+   * Names of other pages (links inside a title) are returned unchanged.
+   */
+  private livePageName(pillEl: HTMLSpanElement, pageName: string): string {
+    const entry = this.entryForPill(pillEl)
+    if (!entry || pageName.toLowerCase() !== entry.pageLower) return pageName
+    const target = this.resolveTarget(entry.anchorEl, entry)
+    return target?.entity?.originalName ?? pageName
+  }
+
+  private entryForPill(pillEl: HTMLSpanElement): MountedPill | undefined {
+    return [...this.mounted.values()].find((e) => e.pillEl === pillEl)
+  }
+
+  /**
+   * `rendered` (the entity a pill rendered, captured by its popover) as cached now: the same page
+   * by uuid, else what the pill resolves to now when that is the same page or `rendered` has no
+   * uuid; else `rendered` itself.
+   */
+  private liveEntity(pillEl: HTMLSpanElement, rendered: EntityRecord): EntityRecord {
+    const byUuid = rendered.uuid ? this.api.getEntityByUuid(rendered.uuid) : null
+    if (byUuid) return byUuid
+    const entry = this.entryForPill(pillEl)
+    const now = entry ? this.resolveTarget(entry.anchorEl, entry)?.entity : null
+    if (now && (!rendered.uuid || sameUuid(now.uuid, rendered.uuid))) return now
+    return rendered
+  }
+
+  private scheduleTooltip(pillEl: HTMLSpanElement): void {
     this.hideTooltip()
     this.tooltipTimer = setTimeout(() => {
-      const entity = this.api.getEntity(pageLower)
-      if (!entity || !anchorEl.isConnected) return
-      this.showTooltip(anchorEl, entity)
+      // Resolved like the pill itself (exact page, its uuid, then the live entity), at hover time.
+      const entry = this.entryForPill(pillEl)
+      const entity = entry ? this.resolveTarget(entry.anchorEl, entry)?.entity : null
+      if (!entity || !pillEl.isConnected) return
+      this.showTooltip(pillEl, entity)
     }, 350)
   }
 
@@ -329,11 +365,7 @@ export class InlinePillsManager {
 
   private cleanupOrphans(): void {
     for (const [anchorEl, entry] of this.mounted.entries()) {
-      if (!anchorEl.isConnected || !entry.pillEl.isConnected) {
-        entry.hiddenContainerEl.classList.remove('latm-native-ref-hidden')
-        entry.pillEl.remove()
-        this.mounted.delete(anchorEl)
-      }
+      if (!anchorEl.isConnected || !entry.pillEl.isConnected) this.unmountPill(entry)
     }
   }
 }
