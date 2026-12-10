@@ -467,7 +467,11 @@ export class DbChangeProcessor {
       // plugin's own unconfirmed write of that page (B2.4 guard) right away, or the UI would
       // keep showing the undone change until the guard window ends.
       if (historyPages.size > 0) store.dropUnconfirmedWrites(historyPages)
-      if (!(await runStage('refresh-pages', () => store.refreshPages(pageBatch)))) return
+      const refresh = () =>
+        historyPages.size > 0
+          ? store.refreshPages(pageBatch, { fromHistory: historyPages })
+          : store.refreshPages(pageBatch)
+      if (!(await runStage('refresh-pages', refresh))) return
       // U-7: content changed by something other than a user edit (the plugin's own writes,
       // undo/redo) becomes the new baseline, so only later user edits are judged against it.
       for (const pageName of pageBatch) {

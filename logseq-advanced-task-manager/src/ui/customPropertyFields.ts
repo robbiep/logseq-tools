@@ -36,7 +36,7 @@ import {
   serializeCustomPropertyValue,
   setCustomPropertyOptionColor,
 } from '../model/customProperties'
-import { stripWikiLink } from '../model/naming'
+import { parseEntityPageName, stripWikiLink } from '../model/naming'
 import type { CustomPropertyDef, CustomPropertyValue, EntityRecord, GraphState } from '../model/types'
 import { getLabelColor } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
@@ -441,9 +441,10 @@ function openNodePopover(
       input.focus()
       return
     }
-    if (value && def.nodeFilter) {
+    if (value && (def.nodeFilter || parseEntityPageName(value))) {
       // A filtered Node may only link a page that matches the filter; a missing page is
-      // created with the matching tag/property first.
+      // created with the matching tag/property first. Any Node is refused a missing
+      // Task/Project name whose ticket ID already exists (DT-5).
       if (checking) return
       checking = true
       reportFailure(

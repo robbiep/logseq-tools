@@ -377,6 +377,17 @@ describe('EntityMutations bulk / delete / cascade', () => {
       expect(await currentPageName(fake)).toBe('Tasks')
     })
 
+    it('deletePageKeepingRoute (reconciler deletes) returns to the page the user was on', async () => {
+      const { fake, mutations } = await setup([HUB, taskPage(1), taskPage(2)], {
+        currentPage: 'Tasks',
+      })
+
+      await mutations.deletePageKeepingRoute(taskName(2))
+
+      expect(fake.inspect.page(taskName(2))).toBeNull()
+      expect(await currentPageName(fake)).toBe('Tasks')
+    })
+
     it('restores the route once for a whole bulk project delete', async () => {
       const { fake, mutations } = await setup(
         [HUB, projectPage(P1, 1), projectPage(P2, 2), taskPage(1, { project: P1 })],

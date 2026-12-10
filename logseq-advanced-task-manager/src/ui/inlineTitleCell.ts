@@ -12,6 +12,7 @@ import { createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
+import { beginTitleEdit } from './titleEditGuard'
 
 export interface InlineTitleAreaOptions {
   doc: Document
@@ -112,6 +113,11 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
     }
 
     let finished = false
+    const endEdit = beginTitleEdit(input)
+    const finish = () => {
+      finished = true
+      endEdit()
+    }
     const commit = async (source: 'enter' | 'blur') => {
       if (finished) return
       if (hasUnclosedWikiLink(input.value)) {
@@ -121,7 +127,7 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
           return
         }
         // Blur: never strip the `[[` and rename silently; discard the edit instead.
-        finished = true
+        finish()
         titleAc?.destroy()
         ctx.showToast(UNCLOSED_WIKILINK_CANCEL_MESSAGE, 'warning')
         renderDisplay()
@@ -134,10 +140,12 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
       if (!sanitized) {
         ctx.showToast('Title cannot be empty.', 'warning')
         renderDisplay()
+        endEdit()
         return
       }
       if (sanitized === currentTitle) {
         renderDisplay()
+        endEdit()
         return
       }
       const prevTitle = currentTitle
@@ -152,12 +160,16 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
       } catch (err) {
         ctx.showToast((err as Error).message, 'error')
         renderDisplay()
+      } finally {
+        // End the edit only once the rename settles (DT-4): renders held back while it was open
+        // then run once with the renamed record instead of redrawing the old title mid-rename.
+        endEdit()
       }
     }
 
     const cancel = () => {
       if (finished) return
-      finished = true
+      finish()
       titleAc?.destroy()
       renderDisplay()
     }
@@ -174,6 +186,14 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
       }
     })
     input.addEventListener('blur', () => {
+      // Already committed or cancelled: a blur from the input being swapped out is ignored.
+      if (finished) return
+      // Detached by a re-render (DT-4): drop the partial title instead of committing it.
+      if (!input.isConnected) {
+        finish()
+        titleAc?.destroy()
+        return
+      }
       void commit('blur')
     })
 

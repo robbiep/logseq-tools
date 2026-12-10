@@ -40,6 +40,7 @@ import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
+import { beginTitleEdit } from './titleEditGuard'
 
 export interface TaskViewState {
   subtasksCollapsed: boolean
@@ -234,6 +235,11 @@ export function renderTaskHeader(
     if (titleAc) activeControllers.push(titleAc)
 
     let finished = false
+    const endEdit = beginTitleEdit(input)
+    const finish = () => {
+      finished = true
+      endEdit()
+    }
     const commit = async (source: 'enter' | 'blur') => {
       if (finished) return
       if (hasUnclosedWikiLink(input.value)) {
@@ -243,7 +249,7 @@ export function renderTaskHeader(
           return
         }
         // Blur: never strip the `[[` and rename silently; discard the edit instead.
-        finished = true
+        finish()
         titleAc?.destroy()
         ctx.showToast(UNCLOSED_WIKILINK_CANCEL_MESSAGE, 'warning')
         renderTitleDisplay()
@@ -255,10 +261,12 @@ export function renderTaskHeader(
       if (!sanitized) {
         ctx.showToast('Title cannot be empty.', 'warning')
         renderTitleDisplay()
+        endEdit()
         return
       }
       if (sanitized === task.title) {
         renderTitleDisplay()
+        endEdit()
         return
       }
       try {
@@ -270,6 +278,10 @@ export function renderTaskHeader(
       } catch (err) {
         ctx.showToast((err as Error).message, 'error')
         renderTitleDisplay()
+      } finally {
+        // End the edit only once the rename settles (DT-4): renders held back while it was open
+        // then run once with the renamed record instead of redrawing the old title mid-rename.
+        endEdit()
       }
     }
 
@@ -281,12 +293,20 @@ export function renderTaskHeader(
         void commit('enter')
       } else if (e.key === 'Escape') {
         e.preventDefault()
-        finished = true
+        finish()
         titleAc?.destroy()
         renderTitleDisplay()
       }
     })
     input.addEventListener('blur', () => {
+      // Already committed or cancelled: a blur from the input being swapped out is ignored.
+      if (finished) return
+      // Detached by a re-render (DT-4): drop the partial title instead of committing it.
+      if (!input.isConnected) {
+        finish()
+        titleAc?.destroy()
+        return
+      }
       void commit('blur')
     })
 
