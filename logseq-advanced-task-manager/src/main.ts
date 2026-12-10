@@ -1,5 +1,5 @@
 import '@logseq/libs'
-import type { SettingSchemaDesc } from '@logseq/libs/dist/LSPlugin'
+import type { SettingSchemaDesc, SimpleCommandKeybinding } from '@logseq/libs/dist/LSPlugin'
 import { DbChangeProcessor, isHistoryTx } from './data/dbChangeProcessor'
 import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
@@ -422,11 +422,6 @@ async function main(): Promise<void> {
   const insertLinkFromUi = (blockUuid: string, pageName: string) =>
     reportFailure({ showToast }, insertLinkIntoBlock(blockUuid, pageName), 'Could not insert link')
 
-  logseq.Editor.registerBlockContextMenuItem('Promote to Task', async (e) => {
-    if (!e?.uuid) return
-    await ctx.openPromoteModalForBlock(e.uuid)
-  })
-
   logseq.Editor.registerSlashCommand('New Task', async (e) => {
     openCreateTaskModal(ctx, {
       onCreated: (task) => {
@@ -450,11 +445,6 @@ async function main(): Promise<void> {
     await ctx.openPromoteModalForBlock(uuid)
   })
 
-  logseq.App.registerCommandPalette(
-    { key: 'latm-open-hub', label: 'Advanced Task Manager: Open Tasks Hub' },
-    () => openTasksHubFromUi()
-  )
-
   // Logseq never awaits command palette or route callbacks, so their rejections
   // have to be caught here.
   const logFailure = (action: string) => (err: unknown) => {
@@ -476,20 +466,6 @@ async function main(): Promise<void> {
     })
   }
 
-  logseq.App.registerCommandPalette(
-    { key: 'latm-new-task', label: 'Advanced Task Manager: New Task' },
-    () => {
-      newTaskFromPalette().catch(reportCommandFailure('New Task'))
-    }
-  )
-
-  logseq.App.registerCommandPalette(
-    { key: 'latm-new-project', label: 'Advanced Task Manager: New Project' },
-    () => {
-      openCreateProjectModal(ctx)
-    }
-  )
-
   const promoteCurrentBlockFromPalette = async () => {
     const cur = await logseq.Editor.getCurrentBlock()
     if (!cur?.uuid) {
@@ -499,10 +475,54 @@ async function main(): Promise<void> {
     await ctx.openPromoteModalForBlock(cur.uuid, cur.content)
   }
 
+  // Logseq OG's `unregister_plugin_simple_command` (called on plugin reload/disable) only removes
+  // command-palette entries present in `@shortcut-config/*shortcut-cmds`, which `register_plugin_simple_command`
+  // populates only when `keybinding` is truthy. Passing `{ binding: '' }` registers the entry in
+  // `*shortcut-cmds` without binding any shortcut, so reloading the plugin cleanly unregisters
+  // these commands instead of logging "Command with same id already exist".
+  const PALETTE_NO_KEYBINDING: SimpleCommandKeybinding = { binding: '' }
+
+  logseq.Editor.registerBlockContextMenuItem('Promote to Task', async (e) => {
+    if (!e?.uuid) return
+    await ctx.openPromoteModalForBlock(e.uuid)
+  })
+
+  logseq.App.registerCommandPalette(
+    {
+      key: 'latm-open-hub',
+      label: 'Advanced Task Manager: Open Tasks Hub',
+      keybinding: PALETTE_NO_KEYBINDING,
+    },
+    () => openTasksHubFromUi()
+  )
+
+  logseq.App.registerCommandPalette(
+    {
+      key: 'latm-new-task',
+      label: 'Advanced Task Manager: New Task',
+      keybinding: PALETTE_NO_KEYBINDING,
+    },
+    () => {
+      newTaskFromPalette().catch(reportCommandFailure('New Task'))
+    }
+  )
+
+  logseq.App.registerCommandPalette(
+    {
+      key: 'latm-new-project',
+      label: 'Advanced Task Manager: New Project',
+      keybinding: PALETTE_NO_KEYBINDING,
+    },
+    () => {
+      openCreateProjectModal(ctx)
+    }
+  )
+
   logseq.App.registerCommandPalette(
     {
       key: 'latm-promote-block',
       label: 'Advanced Task Manager: Promote Current Block to Task',
+      keybinding: PALETTE_NO_KEYBINDING,
     },
     () => {
       promoteCurrentBlockFromPalette().catch(reportCommandFailure('Promote Current Block to Task'))
