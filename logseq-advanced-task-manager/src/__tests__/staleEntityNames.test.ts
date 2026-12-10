@@ -181,6 +181,21 @@ describe('resolveStaleEntityTarget', () => {
     await expect(resolve(OLD)).resolves.toBeNull()
   })
 
+  it('M-19: returns nothing when the graph changes during the lookups', async () => {
+    fake.Editor.getPage.mockImplementationOnce(async () => {
+      store.resetForGraphChange() // Logseq switched graphs while the old name was checked
+      return null
+    })
+    await expect(resolve(OLD)).resolves.toBeNull()
+  })
+
+  it('M-19: never redirects a duplicate\'s old name to the T-1 page that stayed (M-16)', async () => {
+    // Reassignment moved OLD's page to another ticket ID; LIVE is an unrelated page keeping T-1.
+    store.markTicketReassigned(OLD)
+    await expect(resolve(OLD)).resolves.toBeNull()
+    expect(fake.App.replaceState).not.toHaveBeenCalled()
+  })
+
   it('replaces the route with the live page', async () => {
     await expect(redirectStaleRoute(OLD, { store, isRenaming }, () => true)).resolves.toBe(true)
     expect(fake.App.replaceState).toHaveBeenCalledWith('page', { name: LIVE })

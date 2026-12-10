@@ -282,6 +282,9 @@ export function renderTaskHeader(
         // End the edit only once the rename settles (DT-4): renders held back while it was open
         // then run once with the renamed record instead of redrawing the old title mid-rename.
         endEdit()
+        // Nothing re-rendered the header (e.g. `{ renamed: false }` with no store change): the
+        // input would stay open after its edit ended, so show the title again (T-03).
+        if (input.isConnected) renderTitleDisplay()
       }
     }
 

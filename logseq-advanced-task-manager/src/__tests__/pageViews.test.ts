@@ -2190,6 +2190,92 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     expect(item.querySelector('[data-latm-mount="project-header"]')).toBe(header)
   })
 
+  it('M-21: keeps a Right Sidebar header mounted across a second store-first sync', () => {
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    setMainTitle('Daily Notes')
+    const item = buildSidebarPageItem(OLD)
+    document.querySelector('#right-sidebar')!.appendChild(item)
+    const prime = vi.spyOn(store, 'primeContentBaseline')
+    manager.syncRightSidebarPages()
+    const header = item.querySelector('[data-latm-mount="project-header"]') as HTMLElement
+
+    // The store moves first (sync #1 re-keys the view), then an `edited::` write syncs again
+    // while the item still shows the old name.
+    store.renameLocalEntity(OLD, NEW)
+    manager.syncRightSidebarPages({ forceEntityRender: true })
+    manager.syncRightSidebarPages({ forceEntityRender: true })
+
+    expect(item.querySelector('[data-latm-mount="project-header"]')).toBe(header)
+    expect(header.isConnected).toBe(true)
+    expect(header.textContent).toContain('Q4 Relaunch')
+    expect(prime).toHaveBeenLastCalledWith(NEW)
+  })
+
+  it('M-21: keeps a Right Sidebar header mounted when Logseq renames the item first', () => {
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    setMainTitle('Daily Notes')
+    const item = buildSidebarPageItem(OLD)
+    document.querySelector('#right-sidebar')!.appendChild(item)
+    manager.syncRightSidebarPages()
+    const header = item.querySelector('[data-latm-mount="project-header"]') as HTMLElement
+
+    // DOM first: the item's link shows the new name while the store still has the old one.
+    const link = item.querySelector('.page-ref') as HTMLElement
+    link.setAttribute('data-ref', NEW)
+    link.textContent = NEW
+    manager.syncRightSidebarPages({ forceEntityRender: true })
+    expect(item.querySelector('[data-latm-mount="project-header"]')).toBe(header)
+
+    store.renameLocalEntity(OLD, NEW)
+    manager.syncRightSidebarPages({ forceEntityRender: true })
+    expect(item.querySelector('[data-latm-mount="project-header"]')).toBe(header)
+    expect(header.textContent).toContain('Q4 Relaunch')
+  })
+
+  it('M-21: never adopts a sidebar item of a different page with the same ticket ID', () => {
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    setMainTitle('Daily Notes')
+    const item = buildSidebarPageItem(OLD)
+    document.querySelector('#right-sidebar')!.appendChild(item)
+    manager.syncRightSidebarPages()
+    expect(item.querySelector('[data-latm-mount="project-header"]')).not.toBeNull()
+
+    // The page at P-5 is replaced by another page (different uuid) under a new name.
+    store.removeLocalEntity(OLD, false)
+    store.upsertLocalEntity(createProjectRecord({ numericId: 5, title: 'Other', uuid: 'page-other' }))
+    manager.syncRightSidebarPages({ forceEntityRender: true })
+
+    expect(item.querySelector('[data-latm-mount="project-header"]')).toBeNull()
+  })
+
+  it('M-21: keeps the main header across a second sync while the route still has the old name', async () => {
+    await manager.sync()
+    const header = mainHeader() as HTMLElement
+
+    store.renameLocalEntity(OLD, NEW)
+    await manager.sync()
+    await manager.sync()
+
+    expect(mainHeader()).toBe(header)
+    expect(header.querySelector('.latm-entity-title')?.textContent).toContain('Q4 Relaunch')
+  })
+
+  it('T-03: a sync still awaiting Logseq never mounts after destroy()', async () => {
+    let release!: () => void
+    ;(logseq.Editor.getCurrentPage as ReturnType<typeof vi.fn>).mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve(currentPage)))
+    )
+    const pending = manager.sync()
+    manager.destroy()
+    release()
+    await pending
+
+    expect(mainHeader()).toBeNull()
+    manager.refreshMounted()
+    manager.syncRightSidebarPages()
+    expect(mainHeader()).toBeNull()
+  })
+
   it('does not navigate after renaming from the Project header', async () => {
     await manager.sync()
     const header = mainHeader() as HTMLElement

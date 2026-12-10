@@ -337,6 +337,189 @@ describe('InlinePillsManager (jsdom)', () => {
     })
   })
 
+  describe('pill resolution and in-place anchor changes (M-22)', () => {
+    const DAD = 'tasks/(t-42) call dad'
+    const mainTaskPill = () =>
+      document.querySelector('#main-content-container .block-content .latm-pill-task') as HTMLElement | null
+    const mainAnchor = () =>
+      document.querySelector('#main-content-container .block-content a.page-ref') as HTMLElement
+    const withProps = (t: TaskRecord): TaskRecord => ({
+      ...t,
+      hasPropertiesBlock: true,
+      rawBlock1Content: 'status:: TODO',
+    })
+    /** Mirrors `store.getLiveEntity`: a bare-stub/uncached name follows the one real holder. */
+    const getLiveEntity = (name: string): EntityRecord | null => {
+      const lower = name.toLowerCase()
+      const exact = tasks.get(lower) ?? projects.get(lower) ?? null
+      if (exact && (exact.hasPropertiesBlock || exact.rawBlock1Content?.trim())) return exact
+      const ticket = /\((t|p)-\d+\)/i.exec(lower)?.[0].slice(1, -1).toUpperCase()
+      const real = allEntities().filter(
+        (e) =>
+          e.ticketId === ticket &&
+          e.lowerName !== lower &&
+          (e.hasPropertiesBlock || Boolean(e.rawBlock1Content?.trim()))
+      )
+      return real.length === 1 ? real[0] : exact
+    }
+    let updateStatus: ReturnType<typeof vi.fn<(entity: EntityRecord, next: string) => void>>
+    let renameEntity: ReturnType<typeof vi.fn<(entity: EntityRecord, next: string) => void>>
+    let mgr: InlinePillsManager
+
+    beforeEach(() => {
+      manager.destroy()
+      tasks.set(DAD, { ...tasks.get(DAD)!, uuid: 'u-dad' })
+      updateStatus = vi.fn<(entity: EntityRecord, next: string) => void>()
+      renameEntity = vi.fn<(entity: EntityRecord, next: string) => void>()
+      mgr = new InlinePillsManager(document, {
+        getEntity: (name) => tasks.get(name.toLowerCase()) ?? projects.get(name.toLowerCase()) ?? null,
+        getLiveEntity,
+        getEntityByUuid: (uuid) => allEntities().find((e) => e.uuid === uuid) ?? null,
+        getEntitiesByTicketId: (ticketId) => allEntities().filter((e) => e.ticketId === ticketId),
+        getProject: (name) => projects.get(name.toLowerCase()) ?? null,
+        getSettings: () => DEFAULT_SETTINGS,
+        getDateFormat: () => 'MMM do, yyyy',
+        updateStatus,
+        renameEntity,
+        openPage: (name, shiftKey) => openedPages.push({ name, shiftKey }),
+      })
+    })
+
+    afterEach(() => {
+      mgr.destroy()
+      vi.useRealTimers()
+    })
+
+    it('keeps a property-less notes page on its own pill in a ticket conflict', () => {
+      mgr.scan()
+      expect(mainTaskPill()?.querySelector('.latm-pill-title')?.textContent).toBe('Call dad')
+
+      // Another page takes T-42, with Block 1 properties: a duplicate-ID conflict.
+      const real = withProps({
+        ...tasks.get(DAD)!,
+        uuid: 'u-real',
+        originalName: 'Tasks/(T-42) Real',
+        lowerName: 'tasks/(t-42) real',
+        title: 'Real',
+      })
+      tasks.set(real.lowerName, real)
+      mgr.refreshAll()
+
+      const pill = mainTaskPill()!
+      expect(pill.querySelector('.latm-pill-title')?.textContent).toBe('Call dad')
+      pill.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      expect(openedPages).toEqual([{ name: 'Tasks/(T-42) Call dad', shiftKey: false }])
+    })
+
+    it('shows the live entity for a recreated stub at a pre-rename name (DT-4)', () => {
+      // T-42 was renamed to "Call mom" (with properties); Logseq recreated "Call dad" as a stub.
+      tasks.set(
+        'tasks/(t-42) call mom',
+        withProps({
+          ...tasks.get(DAD)!,
+          uuid: 'u-mom',
+          originalName: 'Tasks/(T-42) Call mom',
+          lowerName: 'tasks/(t-42) call mom',
+          title: 'Call mom',
+        })
+      )
+      tasks.set(DAD, { ...tasks.get(DAD)!, uuid: 'u-stub' })
+      mgr.scan()
+
+      expect(mainTaskPill()?.querySelector('.latm-pill-title')?.textContent).toBe('Call mom')
+    })
+
+    it('follows an anchor whose data-ref changes in place, and unmounts when it no longer names an entity', () => {
+      mgr.scan()
+      const anchor = mainAnchor()
+      const wrap = anchor.closest('.page-reference') as HTMLElement
+      expect(wrap.classList.contains('latm-native-ref-hidden')).toBe(true)
+
+      anchor.setAttribute('data-ref', 'projects/(p-5) q4 launch')
+      anchor.textContent = 'Projects/(P-5) Q4 Launch'
+      wrap.setAttribute('data-ref', 'Projects/(P-5) Q4 Launch')
+      mgr.scan()
+      const pillAfter = wrap.nextElementSibling as HTMLElement
+      expect(pillAfter.classList.contains('latm-pill-project')).toBe(true)
+      expect(pillAfter.querySelector('.latm-pill-ticket')?.textContent).toBe('P-5')
+
+      anchor.setAttribute('data-ref', 'some page')
+      anchor.textContent = 'Some page'
+      wrap.setAttribute('data-ref', 'Some page')
+      mgr.scan()
+      expect(wrap.classList.contains('latm-native-ref-hidden')).toBe(false)
+      expect(wrap.nextElementSibling?.getAttribute('data-latm-mount')).not.toBe('inline-pill')
+    })
+
+    it('unmounts a pill whose anchor moved into the editor', () => {
+      mgr.scan()
+      const wrap = mainAnchor().closest('.page-reference') as HTMLElement
+      ;(wrap.parentElement as HTMLElement).classList.add('editor-wrapper')
+      mgr.scan()
+      expect(wrap.classList.contains('latm-native-ref-hidden')).toBe(false)
+      expect(wrap.parentElement!.querySelector('.latm-pill-task')).toBeNull()
+    })
+
+    it('an open status popover updates the entity as renamed meanwhile', () => {
+      mgr.scan()
+      ;(mainTaskPill()!.querySelector('.latm-pill-status-btn') as HTMLButtonElement).click()
+      const cur = tasks.get(DAD)!
+      tasks.delete(DAD)
+      tasks.set('tasks/(t-42) call mom', {
+        ...cur,
+        originalName: 'Tasks/(T-42) Call mom',
+        lowerName: 'tasks/(t-42) call mom',
+        title: 'Call mom',
+      })
+
+      ;(document.querySelector('[data-latm-mount="status-popover"] [data-status-name="Complete"]') as HTMLButtonElement).click()
+
+      expect(updateStatus).toHaveBeenCalledTimes(1)
+      expect(updateStatus.mock.calls[0][0].originalName).toBe('Tasks/(T-42) Call mom')
+    })
+
+    it('an open rename popover renames the entity as renamed meanwhile', async () => {
+      mgr.scan()
+      ;(mainTaskPill()!.querySelector('.latm-pill-edit-btn') as HTMLButtonElement).click()
+      const cur = tasks.get(DAD)!
+      tasks.delete(DAD)
+      tasks.set('tasks/(t-42) call mom', {
+        ...cur,
+        originalName: 'Tasks/(T-42) Call mom',
+        lowerName: 'tasks/(t-42) call mom',
+        title: 'Call mom',
+      })
+      const pop = document.querySelector('[data-latm-mount="rename-popover"]') as HTMLElement
+      ;(pop.querySelector('input') as HTMLInputElement).value = 'Call grandma'
+      ;(pop.querySelector('.latm-btn-primary') as HTMLButtonElement).click()
+      await Promise.resolve()
+
+      expect(renameEntity).toHaveBeenCalledTimes(1)
+      expect(renameEntity.mock.calls[0][0].originalName).toBe('Tasks/(T-42) Call mom')
+    })
+
+    it('the hover tooltip resolves the pill as renamed meanwhile', () => {
+      vi.useFakeTimers()
+      mgr.scan()
+      const cur = tasks.get(DAD)!
+      tasks.delete(DAD)
+      tasks.set('tasks/(t-42) call mom', {
+        ...cur,
+        status: 'Complete',
+        originalName: 'Tasks/(T-42) Call mom',
+        lowerName: 'tasks/(t-42) call mom',
+        title: 'Call mom',
+      })
+
+      mainTaskPill()!.dispatchEvent(new MouseEvent('mouseenter'))
+      vi.advanceTimersByTime(400)
+
+      const tip = document.querySelector('[data-latm-mount="pill-tooltip"]')
+      expect(tip).not.toBeNull()
+      expect(tip!.textContent).toContain('Complete')
+    })
+  })
+
   it('opens rename popover from inline pill edit icon and calls renameEntity', async () => {
     const renameEntity = vi.fn(async (entity: EntityRecord, nextTitle: string) => {
       const nextName = formatEntityPageName(entity.entityType, entity.numericId, nextTitle)

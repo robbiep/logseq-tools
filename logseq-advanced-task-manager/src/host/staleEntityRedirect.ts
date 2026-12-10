@@ -13,7 +13,7 @@ import { parseEntityPageName } from '../model/naming'
  * have created (`EntityMutations.deleteEmptyStalePage`) once the route has moved off it.
  */
 export interface StaleEntityRedirectDeps {
-  store: Pick<TaskManagerStore, 'getLiveEntity' | 'hasHydratedGraph'>
+  store: Pick<TaskManagerStore, 'getLiveEntity' | 'hasHydratedGraph' | 'graphEpoch'>
   /** `EntityMutations.isRenaming`: the route/store disagree by design while a rename runs. */
   isRenaming: (ticketId: string) => boolean
 }
@@ -40,7 +40,8 @@ export function isPossiblyStaleEntityName(
  * `pageName` doesn't exist in Logseq or is a confirmed-empty page (`isPageConfirmedEmpty`, e.g.
  * the stub Logseq created when the old name was visited); and the live page exists. The Logseq
  * checks guard the store lagging a native rename, where the new name is a real page with content
- * and the store still holds the old one.
+ * and the store still holds the old one. A graph switch during the lookups (`store.graphEpoch`)
+ * also returns `null`: the answer was about the previous graph (M-19).
  */
 export async function resolveStaleEntityTarget(
   pageName: string,
@@ -51,6 +52,7 @@ export async function resolveStaleEntityTarget(
   if (!isPossiblyStaleEntityName(pageName, deps.store)) return null
   const live = deps.store.getLiveEntity(pageName)!
   if (deps.isRenaming(parsed.ticketId)) return null
+  const epoch = deps.store.graphEpoch
 
   try {
     const stale = await logseq.Editor.getPage(pageName)
@@ -60,8 +62,8 @@ export async function resolveStaleEntityTarget(
   } catch {
     return null
   }
-  // A rename may have started while the lookups ran.
-  if (deps.isRenaming(parsed.ticketId)) return null
+  // A rename may have started, or the graph changed, while the lookups ran.
+  if (deps.store.graphEpoch !== epoch || deps.isRenaming(parsed.ticketId)) return null
   return live.originalName
 }
 
