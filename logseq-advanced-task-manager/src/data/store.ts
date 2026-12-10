@@ -999,13 +999,14 @@ export class TaskManagerStore {
     historyLower: ReadonlySet<string>
   ): Promise<boolean> {
     const page = await logseq.Editor.getPage(name)
-    if (!page) {
+    // A page without a uuid is never a Task/Project of its own (see `buildEntityRecord`): the
+    // entity's page is gone from this name just as when it is missing (e.g. renamed externally,
+    // with Logseq leaving a uuid-less page behind), so a record cached under it is dropped.
+    if (!page?.uuid) {
       if (this.rejectsReadForUnconfirmedWrite(lowerName, null)) return false
-      // The page was deleted externally.
+      // The page was deleted (or moved) externally.
       return this.applyLocalRemove(name)
     }
-    // A page without a uuid is never a Task/Project of its own (see `buildEntityRecord`).
-    if (!page.uuid) return false
     const blocks = await logseq.Editor.getPageBlocksTree(pageTreeId(page, name))
     const block1Content = blocks?.[0]?.content ?? null
     // Status, timestamps, history and rank all come from Block 1, so a refresh after an

@@ -659,6 +659,38 @@ describe('TicketReconciler', () => {
       expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
     })
 
+    describe('a uuid-less page at a name just renamed away from, in a block the user changed (DT-5)', () => {
+      function arrange(): void {
+        setup([
+          CANON_PAGE,
+          { name: DUP, noUuid: true },
+          { name: 'Notes', blocks: [{ content: `related:: [[${DUP}]]`, uuid: 'b1' }] },
+        ])
+        answerEmptinessQueries(fake)
+        vi.spyOn(mutations, 'wasRecentlyRenamedFrom').mockReturnValue(true)
+      }
+
+      it('renames back on an undo/redo of the block', async () => {
+        arrange()
+
+        await reconciler.handleChangedBlocks(changed(), null, { historyUuids: ['b1'] })
+
+        expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+      })
+
+      it('renames back once the user finishes typing the old title', async () => {
+        arrange()
+        fake.state.editingBlockUuid = 'b1'
+
+        await reconciler.handleChangedBlocks(changed(), null)
+        expect(mutations.renameEntity).not.toHaveBeenCalled()
+
+        fake.state.editingBlockUuid = null
+        await reconciler.flushDeferred(null)
+        expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task 2')
+      })
+    })
+
     it('renames when a page-properties link is typed onto a new name (uuid-less page, DT-5)', async () => {
       // Logseq creates the pages a page-properties block links without a uuid: typing the new
       // title there is a rename request like typing it anywhere else.

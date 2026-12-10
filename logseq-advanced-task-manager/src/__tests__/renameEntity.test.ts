@@ -279,6 +279,26 @@ describe('EntityMutations.renameEntity hardening', () => {
     })
   })
 
+  it('does not force-save the block being edited (its unsaved text would be replaced)', async () => {
+    const { fake, mutations } = await setup()
+    const emptiness = fake.DB.datascriptQuery.getMockImplementation()!
+    fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
+      if (!query.includes(':block/properties-text-values')) return emptiness(query)
+      return [
+        ['EDITING-PROPS', `owner:: [[${RENAMED}]]`, `{:owner "[[${PROJECT}]]"}`, 'Tasks/(T-2) Owner'],
+        ['idle-props', `owner:: [[${RENAMED}]]`, `{:owner "[[${PROJECT}]]"}`, 'Tasks/(T-3) Other'],
+      ]
+    })
+    fake.state.editingBlockUuid = 'editing-props'
+
+    await mutations.renameEntity(PROJECT, 'Core V2')
+
+    const forced = fake.Editor.updateBlock.mock.calls
+      .filter(([, , opts]) => (opts as Record<string, unknown> | undefined)?.['force?'])
+      .map(([uuid]) => uuid)
+    expect(forced).toEqual(['idle-props'])
+  })
+
   it('force-saves blocks whose rendered property text still names the old page', async () => {
     // Logseq OG renders link-valued properties from `:block/properties-text-values`, which its
     // renamePage leaves stale: those blocks must be re-parsed or they keep an old-name anchor.

@@ -692,6 +692,18 @@ describe('Node pages created or checked against the filter', () => {
       expect(await mutations.prepareNodePage('Projects/(P-4) New', tag)).toBeNull()
       expect(fake.inspect.contents('Projects/(P-4) New')[0]).toBe('tags:: #Person')
     })
+
+    it('refuses it for an unfiltered Node too, creating nothing else (DT-5)', async () => {
+      fake.Editor.createPage.mockClear()
+      expect(await mutations.prepareNodePage('Tasks/(T-4) Old title', undefined)).toBe(
+        'T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.'
+      )
+      // The existing page, a free ticket ID or a plain page: accepted, nothing created.
+      expect(await mutations.prepareNodePage('Tasks/(T-4) Real', undefined)).toBeNull()
+      expect(await mutations.prepareNodePage('Tasks/(T-9) New', undefined)).toBeNull()
+      expect(await mutations.prepareNodePage('Plain page', undefined)).toBeNull()
+      expect(fake.Editor.createPage).not.toHaveBeenCalled()
+    })
   })
 })
 

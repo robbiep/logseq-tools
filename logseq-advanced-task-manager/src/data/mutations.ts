@@ -271,11 +271,6 @@ export class EntityMutations {
   }
 
   /**
-   * Whether a `renameEntity` of `ticketId` is queued or running. The live `TicketReconciler`
-   * ignores the ticket meanwhile: the rename's own `DB.onChanged` events (blocks linking the new
-   * name while the store still holds the old one) would read as an external rename or a conflict.
-   */
-  /**
    * Whether an entity was renamed away from `pageName` within the last
    * `RECENT_RENAME_SOURCE_TTL_MS`. Logseq can leave a uuid-less page at that old name (stale
    * property text); the reconciler must not take a link to it as a request to rename back (DT-5).
@@ -289,6 +284,11 @@ export class EntityMutations {
     return false
   }
 
+  /**
+   * Whether a `renameEntity` of `ticketId` is queued or running. The live `TicketReconciler`
+   * ignores the ticket meanwhile: the rename's own `DB.onChanged` events (blocks linking the new
+   * name while the store still holds the old one) would read as an external rename or a conflict.
+   */
   public isRenaming(ticketId: string): boolean {
     return this.renameLocks.has(normalizeTicketKey(ticketId))
   }
@@ -1708,7 +1708,11 @@ export class EntityMutations {
   ): Promise<void> {
     const oldLower = oldPageName.trim().toLowerCase()
     if (oldLower !== newPageName.trim().toLowerCase()) {
-      this.recentRenameSources.set(oldLower, Date.now() + RECENT_RENAME_SOURCE_TTL_MS)
+      const now = Date.now()
+      for (const [name, until] of this.recentRenameSources) {
+        if (until <= now) this.recentRenameSources.delete(name)
+      }
+      this.recentRenameSources.set(oldLower, now + RECENT_RENAME_SOURCE_TTL_MS)
     }
     const linkKey = entityType === 'project' ? 'project' : 'parent-task'
     const targets = new Map<string, { entity: EntityRecord; linkKey: boolean; nodeKeys: string[] }>()
@@ -1729,6 +1733,9 @@ export class EntityMutations {
       for (const def of getCustomPropertyDefsFor(defs, entity.entityType)) {
         if (def.type !== 'page-link') continue
         const raw = entity.customProperties[def.key]
+        // `splitPageLinkValue` also yields bare comma items (`Ann, Tasks/(T-1) Alpha`), which
+        // `replacePageLinkListTarget` deliberately leaves alone (not links, so Logseq's rename
+        // doesn't touch them either): such a page is collected but gets no write.
         if (raw && splitPageLinkValue(raw).some((p) => p.toLowerCase() === oldLower)) {
           target(entity).nodeKeys.push(def.key)
         }
@@ -1769,6 +1776,10 @@ export class EntityMutations {
    * its current content (`updateBlock(..., { 'force?': true })` reaches OG's
    * `save-block-if-changed!`), which re-parses it and rebuilds the text values. The content is
    * unchanged and the `edited::` stamp is suppressed. Best effort: failures are logged.
+   * Checked against Logseq OG 1.0.1 (`api/update_block` passes its opts through, and linked
+   * references showed the new anchor afterwards). The block being edited is skipped: OG's
+   * `update_block` only replaces its editor text there, which would drop unsaved typing (it is
+   * re-parsed anyway when the user's edit saves). Each re-save may add an undo step.
    */
   private async reparseStalePropertyLinks(
     oldPageName: string,
@@ -1800,11 +1811,21 @@ export class EntityMutations {
       return
     }
     if (!Array.isArray(rows)) return
+    let editingUuid: string | null = null
+    if (rows.length > 0) {
+      try {
+        editingUuid = normalizeUuid(await logseq.Editor.checkEditing())
+      } catch {
+        editingUuid = null
+      }
+      this.assertGraph(epoch)
+    }
     for (const row of rows as unknown[]) {
       if (!Array.isArray(row)) continue
       const [rawUuid, content, textValues, pageName] = row as unknown[]
       const uuid = normalizeUuid(rawUuid)
       if (!uuid || typeof content !== 'string' || typeof textValues !== 'string') continue
+      if (editingUuid && uuid.toLowerCase() === editingUuid.toLowerCase()) continue
       if (!propertyTextValuesLink(textValues, oldLower)) continue
       try {
         if (typeof pageName === 'string') {
@@ -2036,29 +2057,36 @@ export class EntityMutations {
    * created with the matching property as its Block 1 (`tags:: #Person`,
    * `quarter:: [[2026-Q4]]`). Resolves `null` when the value can be saved.
    * A missing `Tasks/(T-N) ...` / `Projects/(P-N) ...` name whose ticket ID an entity of that
-   * type already holds (a stale or mistyped title) is refused with an error instead (DT-5):
-   * creating it would make a second, non-empty page with that ticket ID.
+   * type already holds (a stale or mistyped title) is refused with an error instead (DT-5),
+   * for filtered and unfiltered Nodes alike: linking it would make a second page with that
+   * ticket ID (or read as an inline rename of the entity). Without a filter nothing else is
+   * checked or created.
    */
   public async prepareNodePage(
     pageName: string,
     filter: CustomPropertyNodeFilter | undefined
   ): Promise<string | null> {
     const name = pageName.trim()
-    if (!filter || !name) return null
+    if (!name) return null
+    const parsed = parseEntityPageName(name)
+    // Unfiltered Nodes are only checked for the ticket ID guard below.
+    if (!filter && !parsed) return null
     const epoch = this.store.graphEpoch
     const existing = await logseq.Editor.getPage(name)
     this.assertGraph(epoch)
     if (existing) {
+      if (!filter) return null
       const props = normalizePropertyObject(existing.properties as Record<string, unknown> | undefined)
       return matchesNodeFilter(filter, props) ? null : describeNodeFilterMismatch(existing.originalName ?? name, filter)
     }
-    const parsed = parseEntityPageName(name)
     const holder = parsed
       ? this.store.getEntitiesByTicketId(parsed.ticketId).find((e) => e.entityType === parsed.entityType)
       : undefined
     if (parsed && holder) {
       return `${parsed.ticketId} already exists as ${toWikiLink(holder.originalName)}. Pick it instead of creating a duplicate page.`
     }
+    // Without a filter there is nothing to seed: Logseq creates the page when the link is saved.
+    if (!filter) return null
     const line = nodeFilterPagePropertyLine(filter)
     const page = await logseq.Editor.createPage(name, {}, { redirect: false, createFirstBlock: true })
     if (!page) throw new Error(`Failed to create page "${name}".`)
@@ -2523,7 +2551,6 @@ export class EntityMutations {
     await logseq.Editor.updateBlock(first.uuid, content)
     return content
   }
-
 }
 
 const TASKS_UPDATED = { one: 'task', many: 'tasks', verb: 'updated' }

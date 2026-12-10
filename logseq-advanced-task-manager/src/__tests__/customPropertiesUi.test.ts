@@ -368,6 +368,42 @@ describe('custom properties UI', () => {
     })
   })
 
+  describe('unfiltered Node editor (DT-5)', () => {
+    it('refuses a stale Task name whose ticket already exists, and saves plain pages unchecked', async () => {
+      const prepare = ctx.mutations.prepareNodePage as unknown as ReturnType<typeof vi.fn>
+      prepare.mockResolvedValueOnce('T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.')
+      renderProjectHeader(container, ctx, project, {
+        search: '',
+        groupBy: 'status',
+        sortBy: 'custom',
+        sortDir: 'asc',
+        showCompleted: false,
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+      })
+      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
+      input.value = 'Tasks/(T-4) Old title'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await vi.waitFor(() => {
+        expect(pop.querySelector('.latm-rename-error')!.textContent).toBe(
+          'T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.'
+        )
+      })
+      expect(prepare).toHaveBeenCalledWith('Tasks/(T-4) Old title', undefined)
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeTruthy()
+
+      input.value = 'Person 1'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      // Not a Task/Project name: saved at once, without a check.
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', 'Person 1')
+      expect(prepare).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
+    })
+  })
+
   describe('multiple-page Node editor', () => {
     it('adds pages as chips, writes each change and stays open', async () => {
       const defs = DEFS.map((d) => (d.key === 'client' ? { ...d, multiple: true as const } : d))

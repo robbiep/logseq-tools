@@ -47,6 +47,25 @@ describe('pages Logseq returns without a uuid', () => {
     expect(fake.Editor.getPageBlocksTree).not.toHaveBeenCalledWith(undefined)
   })
 
+  it('refreshPages drops a cached record whose name now resolves to a uuid-less page', async () => {
+    // Renamed outside the plugin, with only the old name reported: Logseq left a uuid-less
+    // page there, which is no more the entity's page than a missing one.
+    const fake = createFakeLogseq({
+      pages: [{ name: TASK, properties: { status: 'Todo' }, blocks: ['status:: Todo'] }],
+    })
+    restore = installFakeLogseq(fake)
+    const store = new TaskManagerStore()
+    await store.hydrate()
+    expect(store.getTask(TASK)?.status).toBe('Todo')
+
+    await fake.Editor.deletePage(TASK)
+    fake.addPage({ name: TASK, noUuid: true })
+    await store.refreshPages([TASK])
+
+    expect(store.getTask(TASK)).toBeNull()
+    expect(store.getEntitiesByTicketId('T-1')).toEqual([])
+  })
+
   it('refreshPages still refreshes the other pages when one read fails, then rethrows', async () => {
     const fake = createFakeLogseq({
       pages: [
