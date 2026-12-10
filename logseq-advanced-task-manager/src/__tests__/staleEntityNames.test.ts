@@ -81,6 +81,42 @@ describe('store.getLiveEntity', () => {
   })
 })
 
+describe('store reassigned ticket names and resolveEntityPageName (M-16)', () => {
+  const FOO = 'Tasks/(T-1) Foo'
+  const BAR = 'Tasks/(T-1) Bar'
+
+  it('never resolves a reassigned name to the remaining holder of its old ticket ID', () => {
+    const store = storeWith(BAR)
+    expect(store.getLiveEntity(FOO)?.originalName).toBe(BAR)
+    store.markTicketReassigned(FOO)
+    expect(store.getLiveEntity(FOO)).toBeNull()
+    expect(store.resolveEntityPageName(FOO, 'task')).toBe(FOO)
+    // A real entity cached under the name again lifts the mark.
+    store.upsertLocalEntity(createTaskRecord({ numericId: 1, title: 'Foo', originalName: FOO }), false)
+    expect(store.getLiveEntity(FOO)?.originalName).toBe(FOO)
+  })
+
+  it('clears reassigned names on graph change', () => {
+    const store = storeWith(BAR)
+    store.markTicketReassigned(FOO)
+    store.resetForGraphChange()
+    store.upsertLocalEntity(createTaskRecord({ numericId: 1, title: 'Bar', originalName: BAR }), false)
+    expect(store.getLiveEntity(FOO)?.originalName).toBe(BAR)
+  })
+
+  it('resolveEntityPageName sees through a bare stub cached at the stale name', () => {
+    const store = storeWith(LIVE)
+    store.upsertLocalEntity(
+      createTaskRecord({ numericId: 1, title: 'Alpha', hasPropertiesBlock: false }),
+      false
+    )
+    expect(store.getEntityByPageName(OLD)).not.toBeNull()
+    expect(store.resolveEntityPageName(OLD, 'task')).toBe(LIVE)
+    expect(store.resolveEntityPageName(OLD, 'project')).toBe(OLD)
+    expect(store.resolveEntityPageName(LIVE)).toBe(LIVE)
+  })
+})
+
 describe('resolveStaleEntityTarget', () => {
   let fake: FakeLogseq
   let restore: () => void
