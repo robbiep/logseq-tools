@@ -212,16 +212,18 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
   const action = (kind: 'filter' | 'open', root: ParentNode = document) =>
     root.querySelector<HTMLElement>(`[data-latm-prop-action="${kind}"]`)
 
-  it('select: current-value row filters by the value and opens its page', () => {
+  it('select: the Selected row filters by the value and opens its page (U-18-1)', () => {
     const { ctx, openHubTempView, open } = mount({ phase: 'Beta' })
     open('phase')
-    const current = document.querySelector<HTMLElement>('[data-latm-prop-current]')!
-    expect(current.textContent).toBe('Beta')
-    expect(current.querySelector('.latm-popover-item-check')).toBeNull()
+    expect(document.querySelector('[data-latm-prop-current]')).toBeNull()
+    const row = document.querySelector<HTMLElement>('[data-latm-labels-selected-row="Beta"]')!
+    expect(row.querySelector('[data-latm-cprop-option="Beta"]')).not.toBeNull()
+    // The unselected option has no actions.
     expect(
-      document.querySelector('[data-latm-cprop-option="Beta"] .latm-popover-item-check')
+      document.querySelector('.latm-popover-list [data-latm-cprop-option="Alpha"]')
     ).not.toBeNull()
-    action('filter', current)!.click()
+    expect(document.querySelectorAll('[data-latm-prop-action="filter"]')).toHaveLength(1)
+    action('filter', row)!.click()
     expect(openHubTempView).toHaveBeenCalledWith({
       pane: 'tasks',
       property: 'custom',
@@ -273,10 +275,12 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
     expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
   })
 
-  it('empty values show the plain title header', () => {
+  it('empty values show no actions and no Selected section', () => {
     const { open } = mount({})
     open('phase')
     expect(document.querySelector('.latm-prop-actions')).toBeNull()
-    expect(document.querySelector('.latm-popover-header')!.textContent).toBe('Phase')
+    expect(document.querySelector('[data-latm-prop-action]')).toBeNull()
+    expect(document.querySelector('[data-latm-labels-selected]')).toBeNull()
+    expect(document.querySelector('[aria-label="Select phase"]')).not.toBeNull()
   })
 })

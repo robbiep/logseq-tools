@@ -10,14 +10,18 @@
  *   clears it; the value is stored as `key:: [[Page]]`. A `multiple` Node lists its pages as
  *   removable chips above the input: choosing a page adds it (`key:: [[A]], [[B]]`) and keeps
  *   the popover open, × removes one, each change is written at once;
- * - `select`: an option list with "Clear"; `multi-select`: a toggle list that writes each change;
+ * - `select` / `multi-select`: the shared option picker (`openOptionPicker`, U-18-1) in single /
+ *   multi mode: search, Selected section with `Clear` and remove `×`, then the other options;
+ *   `select` replaces its value (and closes), `multi-select` writes each toggle; typing a new
+ *   value offers `Create "<value>"`, which adds it to the definition's options (U-18-2);
  * - `date`: the shared date picker (`openDatePicker`);
  * - `checkbox`: the pill shows `<Label>: [ ]` (box checked or empty) and toggles on click.
  *
  * On the headers each dialog also gets the F1.6 filter / open-page buttons for its value(s)
- * (`createHeaderPropertyActions(...).custom`): single-value dialogs (select, Node) on a
- * current-value row under the title, text/number in the title row, multi-select options and
- * multiple-Node chips on each held value; dates get the date picker's journal-page arrow.
+ * (`createHeaderPropertyActions(...).custom`): a single Node on a current-value row under the
+ * title, text/number in the title row, select / multi-select
+ * values on their Selected rows, multiple-Node chips on each held value; dates get the date
+ * picker's journal-page arrow.
  *
  * Every change is one `EntityMutations.updateCustomProperty` call (one Block 1 write that also
  * stamps `edited::`). Popovers register under `POPOVER_KEYS.picker`, so opening one closes any
@@ -25,6 +29,7 @@
  */
 
 import {
+  addCustomPropertyOption,
   formatCustomPropertyDisplay,
   getCustomPropertyDefsFor,
   readCustomPropertyValue,
@@ -40,10 +45,8 @@ import { openDatePicker } from './datePicker'
 import { createUiIcon, type UiIconName } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createRemovableChip } from './chips'
-import { createColorPalette, wrapWithColorButton } from './labelColorPalette'
-import { createBasePopover, createDotPickerItem } from './pickers'
+import { createBasePopover, openOptionPicker } from './pickers'
 import {
-  appendRowWithActions,
   createHeaderPropertyActions,
   createPropertyActionBar,
   createPropertyActionButtons,
@@ -481,7 +484,19 @@ function openNodePopover(
   })
 }
 
-/** `select` (pick one, or clear) and `multi-select` (toggle, each change written) popover. */
+/**
+ * `select` (`'single'` mode: picking a value replaces it and closes; `×` / `Clear` remove it) and
+ * `multi-select` (`'multi'` mode: each toggle writes the full list) editor: the shared
+ * `openOptionPicker` (U-18-1), so both get the labels picker's U-17 layout (search, Selected
+ * section with F1.6 actions and remove `×`, shared 8-row budget, scroll shadows) and live
+ * undo/redo sync. Options keep their configured order. Typing a value that is no option (ignoring
+ * case) offers `Create "<value>"` (U-18-2): `Enter` or a click adds the sanitized value to the
+ * definition's options (`addCustomPropertyOption`, `[[Tasks]]` `latm-state` `customProperties`,
+ * capped at `MAX_CUSTOM_PROPERTY_OPTIONS`) and then selects it on the entity (Block 1 write).
+ * Configured options get the color control (F1.3, saved into the definition), new ones at once;
+ * hand-typed values that are not options stay shown and removable, without one (their color
+ * isn't stored).
+ */
 function openOptionsPopover(
   ctx: UiContext,
   entity: EntityRecord,
@@ -489,116 +504,49 @@ function openOptionsPopover(
   anchor: AnchorRect,
   actionsFor?: ValueActions
 ): void {
-  const { doc } = ctx
+  const { doc, store } = ctx
   const multi = def.type === 'multi-select'
-  const current = readCustomPropertyValue(def, entity.customProperties[def.key])
-  let selected: string[] = current === null ? [] : Array.isArray(current) ? current : [String(current)]
-  const optionColor = (value: string) =>
-    def.options?.find((o) => o.value.toLowerCase() === value.toLowerCase())?.color ??
-    getLabelColor(value, {})
-  // A select: its value on a current-value row under the title, with filter / open (F1.6);
-  // a multi-select puts them on each selected option's row instead.
-  const singleValue = !multi && selected.length > 0 ? selected[0] : null
-  const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) => {
-    if (!singleValue) return null
-    const dot = doc.createElement('span')
-    dot.className = 'latm-dot'
-    dot.style.backgroundColor = optionColor(singleValue)
-    return createPropertyActionBar(doc, def.label, actionsFor?.(singleValue), closePop, [
-      dot,
-      currentValueLabel(doc, singleValue),
-    ])
+  const configured = def.options ?? []
+  // Read the definition live: options created (or recolored) while the dialog is open count.
+  const findOption = (value: string) => {
+    const lower = value.toLowerCase()
+    const current = store.settings.customProperties.find((d) => d.key === def.key) ?? def
+    return current.options?.find((o) => o.value.toLowerCase() === lower)
+  }
+  openOptionPicker(doc, anchor, {
+    mode: multi ? 'multi' : 'single',
+    name: def.label,
+    placeholder: `Filter or create ${def.label.toLowerCase()}...`,
+    selected: optionValues(def, entity.customProperties[def.key]),
+    options: configured.map((o) => o.value),
+    onChange: (next) => save(ctx, entity, def, multi ? (next.length > 0 ? next : null) : (next[0] ?? null)),
+    allowCreate: true,
+    createValue: (query) => addCustomPropertyOption(store.settings.customProperties, def.key, query)?.value ?? null,
+    onCreate: (value) => saveNewOption(ctx, def.key, value),
+    live: {
+      read: () => {
+        const current =
+          entity.entityType === 'task' ? store.getTask(entity.originalName) : store.getProject(entity.originalName)
+        return current ? optionValues(def, current.customProperties[def.key]) : null
+      },
+      subscribe: (listener) => store.subscribe(listener),
+    },
+    valueActions: actionsFor,
+    colorOf: (value) => findOption(value)?.color ?? getLabelColor(value, {}),
+    hasCustomColor: (value) => findOption(value)?.color !== undefined,
+    onColorChange: (value, hex) => saveOptionColor(ctx, def.key, value, hex),
+    canEditColor: (value) => findOption(value) !== undefined,
+    order: 'given',
+    optionAttr: 'data-latm-cprop-option',
+    popoverClass: 'latm-cprop-popover',
+    mount: 'custom-property-popover',
   })
+}
 
-  const list = doc.createElement('div')
-  list.className = 'latm-popover-list'
-  pop.appendChild(list)
-
-  const options = [...(def.options ?? []).map((o) => ({ value: o.value, color: o.color }))]
-  // Values typed by hand that are not configured options stay selectable (and removable).
-  for (const v of selected) {
-    if (!options.some((o) => o.value.toLowerCase() === v.toLowerCase())) options.push({ value: v, color: undefined })
-  }
-
-  /** Configured option whose inline color palette is expanded (lower-cased), if any (F1.3). */
-  let colorEditingLower: string | null = null
-  const isOption = (value: string) =>
-    (def.options ?? []).some((o) => o.value.toLowerCase() === value.toLowerCase())
-
-  const render = () => {
-    list.textContent = ''
-    for (const opt of options) {
-      const isSel = selected.some((v) => v.toLowerCase() === opt.value.toLowerCase())
-      const btn = createDotPickerItem(doc, {
-        label: opt.value,
-        selected: isSel,
-        dotColor: opt.color ?? getLabelColor(opt.value, {}),
-        dotClass: 'latm-dot',
-      })
-      btn.setAttribute('data-latm-cprop-option', opt.value)
-      btn.addEventListener('click', (e) => {
-        e.preventDefault()
-        if (!multi) {
-          close()
-          save(ctx, entity, def, opt.value)
-          return
-        }
-        selected = isSel
-          ? selected.filter((v) => v.toLowerCase() !== opt.value.toLowerCase())
-          : [...selected, opt.value]
-        save(ctx, entity, def, selected.length > 0 ? selected : null)
-        render()
-      })
-      // Configured options get the shared color control (F1.3); hand-typed values don't, as
-      // their color isn't stored anywhere.
-      const lower = opt.value.toLowerCase()
-      const colorable = isOption(opt.value)
-      const editing = colorable && colorEditingLower === lower
-      const rowEl: HTMLElement = colorable
-        ? wrapWithColorButton(doc, btn, {
-            name: opt.value,
-            dotSelector: '.latm-dot',
-            expanded: editing,
-            onToggle: () => {
-              colorEditingLower = editing ? null : lower
-              render()
-            },
-          })
-        : btn
-      appendRowWithActions(doc, list, rowEl, multi && isSel ? actionsFor?.(opt.value) : null, close)
-      if (editing) {
-        list.appendChild(
-          createColorPalette(doc, {
-            name: opt.value,
-            current: opt.color ?? getLabelColor(opt.value, {}),
-            custom: opt.color !== undefined,
-            onPick: (hex) => {
-              opt.color = hex
-              saveOptionColor(ctx, def.key, opt.value, hex)
-              render()
-            },
-          })
-        )
-      }
-    }
-    if (selected.length > 0) {
-      const clear = doc.createElement('button')
-      clear.type = 'button'
-      clear.className = 'latm-popover-item forbid-edit'
-      clear.setAttribute('data-latm-cprop-option-clear', 'true')
-      const label = doc.createElement('span')
-      label.className = 'latm-popover-item-label'
-      label.textContent = 'Clear'
-      clear.appendChild(label)
-      clear.addEventListener('click', (e) => {
-        e.preventDefault()
-        close()
-        save(ctx, entity, def, null)
-      })
-      list.appendChild(clear)
-    }
-  }
-  render()
+/** The values a select / multi-select raw property value holds (`[]` when empty). */
+function optionValues(def: CustomPropertyDef, raw: string | null | undefined): string[] {
+  const value = readCustomPropertyValue(def, raw)
+  return value === null ? [] : Array.isArray(value) ? value : [String(value)]
 }
 
 /**
@@ -609,6 +557,20 @@ function saveOptionColor(ctx: UiContext, key: string, value: string, color: stri
   const current = ctx.store.settings.customProperties
   const next = setCustomPropertyOptionColor(current, key, value, color)
   if (next === current) return
+  const patch: Partial<GraphState> = { customProperties: [...next] }
+  if (ctx.saveGraphState) ctx.saveGraphState(patch)
+  else ctx.store.updateGraphState(patch)
+}
+
+/**
+ * Adds `value` as a new option of property `key` (`[[Tasks]]` `latm-state` `customProperties`),
+ * notifying the store so Settings and every other dialog list it. Nothing is written when it
+ * is already an option or can't be added (see `addCustomPropertyOption`).
+ */
+function saveNewOption(ctx: UiContext, key: string, value: string): void {
+  const current = ctx.store.settings.customProperties
+  const next = addCustomPropertyOption(current, key, value)?.defs
+  if (!next || next === current) return
   const patch: Partial<GraphState> = { customProperties: [...next] }
   if (ctx.saveGraphState) ctx.saveGraphState(patch)
   else ctx.store.updateGraphState(patch)

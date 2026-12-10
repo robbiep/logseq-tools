@@ -1,10 +1,13 @@
 import { sanitizeTitleForPageName } from '../model/naming'
 import type { PluginSettings, Priority, ProjectRecord } from '../model/types'
-import { getLabelColor, PRIORITY_ORDER, resolveStatusDefinition,
-  setLabelColorOverride,
+import {
+  getLabelColor,
+  hasLabelColorOverride,
+  PRIORITY_ORDER,
+  resolveStatusDefinition,
 } from '../model/workflows'
 import {
-  createLabelColorPalette,
+  createColorPalette,
   type LabelColorChangeHandler,
   wrapWithColorButton,
 } from './labelColorPalette'
@@ -417,13 +420,16 @@ export function openProjectPicker(
 }
 
 /**
- * Live view of one entity's labels for an open labels picker: `read()` returns the labels as
+ * Live view of one entity's values for an open option picker: `read()` returns the values as
  * the store has them now (`null` once the entity is gone), `subscribe` reports store changes.
  */
-export interface LiveLabelsSource {
+export interface LiveOptionValuesSource {
   read: () => string[] | null
   subscribe: (listener: () => void) => () => void
 }
+
+/** `LiveOptionValuesSource` of an entity's labels (the labels picker's `live`). */
+export type LiveLabelsSource = LiveOptionValuesSource
 
 /** `LiveLabelsSource` for the Task/Project page `pageName` in `store`. */
 export function liveEntityLabels(
@@ -441,88 +447,163 @@ export function liveEntityLabels(
   }
 }
 
-/** Case-insensitive, order-insensitive identity of a label list. */
-function labelSetKey(labels: readonly string[]): string {
-  return Array.from(new Set(labels.map((l) => l.toLowerCase()))).sort().join('\u0000')
+/** Case-insensitive, order-insensitive identity of a value list. */
+function valueSetKey(values: readonly string[]): string {
+  return Array.from(new Set(values.map((v) => v.toLowerCase()))).sort().join('\u0000')
 }
 
-
-/** Case-insensitive A–Z order shared by both sections of the labels picker. */
-const labelCollator = new Intl.Collator(undefined, { sensitivity: 'base' })
-function compareLabels(a: string, b: string): number {
-  return labelCollator.compare(a, b) || a.localeCompare(b)
+/** Case-insensitive A–Z order (the labels picker's `order: 'alpha'`). */
+const optionCollator = new Intl.Collator(undefined, { sensitivity: 'base' })
+function compareAlpha(a: string, b: string): number {
+  return optionCollator.compare(a, b) || a.localeCompare(b)
 }
 
-/** Label rows the labels picker shows at most, across both sections, before they scroll. */
-export const LABELS_PICKER_VISIBLE_ROWS = 8
-/** Unselected-list rows kept visible (when it has that many) however many labels are selected. */
-export const LABELS_PICKER_MIN_UNSELECTED_ROWS = 4
+/** Option rows an option picker shows at most, across both sections, before they scroll. */
+export const OPTION_PICKER_VISIBLE_ROWS = 8
+/** Unselected-list rows kept visible (when it has that many) however many values are selected. */
+export const OPTION_PICKER_MIN_UNSELECTED_ROWS = 4
 /** Row height used until a real row has laid out (16px picker row in the default theme). */
-const LABELS_PICKER_FALLBACK_ROW_PX = 32.5
+const OPTION_PICKER_FALLBACK_ROW_PX = 32.5
 
 /**
- * Splits the labels picker's `LABELS_PICKER_VISIBLE_ROWS` row budget between its sections: the
- * unselected list keeps up to `LABELS_PICKER_MIN_UNSELECTED_ROWS`, the Selected section takes what
+ * Splits the option picker's `OPTION_PICKER_VISIBLE_ROWS` row budget between its sections: the
+ * unselected list keeps up to `OPTION_PICKER_MIN_UNSELECTED_ROWS`, the Selected section takes what
  * is left, and the list gets any rows Selected does not fill. A section given fewer rows scrolls.
- * E.g. 9 labels: 4 selected / 5 unselected → 4 + 4; 5 / 4 → 4 + 4; 6 / 3 → 5 + 3; 0 / 9 → 0 + 8.
+ * E.g. 9 values: 4 selected / 5 unselected → 4 + 4; 5 / 4 → 4 + 4; 6 / 3 → 5 + 3; 0 / 9 → 0 + 8.
  */
-export function allocateLabelsPickerRows(
+export function allocateOptionPickerRows(
   selectedRows: number,
   unselectedRows: number
 ): { selected: number; unselected: number } {
-  const reserved = Math.min(unselectedRows, LABELS_PICKER_MIN_UNSELECTED_ROWS)
-  const selected = Math.min(selectedRows, LABELS_PICKER_VISIBLE_ROWS - reserved)
-  const unselected = Math.min(unselectedRows, LABELS_PICKER_VISIBLE_ROWS - selected)
+  const reserved = Math.min(unselectedRows, OPTION_PICKER_MIN_UNSELECTED_ROWS)
+  const selected = Math.min(selectedRows, OPTION_PICKER_VISIBLE_ROWS - reserved)
+  const unselected = Math.min(unselectedRows, OPTION_PICKER_VISIBLE_ROWS - selected)
   return { selected, unselected }
 }
 
+/** `'single'`: at most one value, picking one replaces it. `'multi'`: each click toggles one. */
+export type OptionPickerMode = 'single' | 'multi'
+
+export interface OptionPickerOptions {
+  mode: OptionPickerMode
+  /** Property name: Selected header (`<name> · N selected`, or `<name>` in single mode), aria label. */
+  name: string
+  /** Search input placeholder. */
+  placeholder: string
+  /** Values selected when the picker opens. */
+  selected: string[]
+  /** Known values, listed below the Selected section (selected values not in it are added). */
+  options: string[]
+  /**
+   * Called with the full next selection after every change (single mode: `[]` or `[value]`).
+   * Writes are not assumed to be optimistic (see `live`).
+   */
+  onChange: (next: string[]) => void
+  /** Offers `Create "<value>"` (and `Enter` on an unknown query adds it as a new value). Default false. */
+  allowCreate?: boolean
+  /**
+   * With `allowCreate`: the value a typed (trimmed) query would create, e.g. sanitized; `null`
+   * when it can't be created (invalid, or no room for another option), which hides the Create
+   * row. A result equal to a known value ignoring case selects that value instead. Default: the
+   * query itself.
+   */
+  createValue?: (query: string) => string | null
+  /** With `allowCreate`: called with a new value right before the change that selects it. */
+  onCreate?: (value: string) => void
+  /** Follows changes the picker did not make itself (undo/redo) while open; closes once the entity is gone. */
+  live?: LiveOptionValuesSource
+  /** Filter/open buttons on each Selected row (F1.6); null hides them for a value. */
+  valueActions?: (value: string) => PropertyDialogActions | null
+  /** Dot color of a value. */
+  colorOf: (value: string) => string
+  /** Whether a value's color was picked by the user (highlights its palette swatch). */
+  hasCustomColor?: (value: string) => boolean
+  /** Saves a picked color; enables the per-row color control (F1.3). */
+  onColorChange?: (value: string, hex: string) => void
+  /** Which values get the color control when `onColorChange` is set (default: all). */
+  canEditColor?: (value: string) => boolean
+  /** `'alpha'` (default): both sections A–Z ignoring case. `'given'`: the order of `options`. */
+  order?: 'alpha' | 'given'
+  /** Attribute set to the value on each option button (e.g. `data-latm-cprop-option`). */
+  optionAttr?: string
+  /** Extra popover class and `data-latm-mount` (default `picker-popover`). */
+  popoverClass?: string
+  mount?: string
+}
+
 /**
- * Multi-select labels popover (U-17). Every toggle calls `onChange` with the full next list.
+ * Searchable option picker (U-17 layout, generalized in U-18-1) behind the labels picker and the
+ * custom `select` / `multi-select` editors.
  *
- * Top to bottom: the search/create input (filters the list; `Enter` selects the label matching
- * ignoring case, else creates it), the Selected section (`[data-latm-labels-selected]`, only while
- * labels are selected: `Labels · N selected` + `Clear`, then the selected labels A–Z with F1.6
- * actions and a remove `×`), then the unselected list A–Z ending in `Create "<query>"`. Each
- * label is in exactly one section, as the same `createDotPickerItem` row, so a toggle moves one
- * identical row. Both sections share `allocateLabelsPickerRows`' row budget, keep `scrollTop`
- * across re-renders and show edge shadows (`bindScrollShadows`); the popover is positioned once.
+ * Top to bottom: the search input (filters the unselected list; `Enter` selects the value
+ * matching ignoring case, else creates it when `allowCreate`), the Selected section
+ * (`[data-latm-labels-selected]`, only while values are selected: header + `Clear`
+ * (`[data-latm-labels-clear]`), then the selected values with F1.6 actions and a remove `×`
+ * (`[data-latm-label-remove]`)), then the unselected list ending in `Create "<query>"`
+ * (`[data-latm-label-create]`) when creation is allowed. Each value is in exactly one section, as
+ * the same `createDotPickerItem` row, so a toggle moves one identical row. Both sections share
+ * `allocateOptionPickerRows`' row budget, keep `scrollTop` across re-renders and show edge
+ * shadows (`bindScrollShadows`); the popover is positioned once. (The `latm-labels-*` hooks
+ * predate U-18 and are shared by every option picker.)
+ *
+ * Values match ignoring case: an opening or live value equal to a known option ignoring case is
+ * shown (and written back) as that option. In single mode, picking an unselected value writes
+ * `[value]` and closes the picker; the Selected row, `×` and `Clear` write `[]` and keep it open.
+ * In multi mode every toggle writes the full list and keeps it open.
  *
  * With `live`, the selection follows changes the picker did not make itself, e.g. a Logseq
- * `Cmd+Z` / `Cmd+Shift+Z` while the picker is open (B2.6): label writes are not optimistic,
- * so the picker remembers the lists it committed that the store has not shown yet. A store
- * value matching one of them is its own write landing (later commits stay selected); any other
- * new value is an outside change and replaces the selection. The picker closes once the entity
- * is gone.
+ * `Cmd+Z` / `Cmd+Shift+Z` while the picker is open (B2.6): writes are not optimistic, so the
+ * picker remembers the lists it committed that the store has not shown yet. A store value
+ * matching one of them is its own write landing (later commits stay selected); any other new
+ * value is an outside change and replaces the selection. The picker closes once the entity is gone.
  */
-export function openLabelsPicker(
-  doc: Document,
-  anchor: AnchorRect,
-  opts: {
-    selectedLabels: string[]
-    availableLabels: string[]
-    labelColors: Record<string, string>
-    onChange: (nextLabels: string[]) => void
-    live?: LiveLabelsSource
-    /** Filter/open buttons on each label row of the Selected section (F1.6); null hides them for a label. */
-    labelActions?: (label: string) => PropertyDialogActions | null
-    /** Sets (`color`) or resets (`null`) a label's color; enables the per-row color control (F1.3). */
-    onLabelColorChange?: LabelColorChangeHandler
-  }
-): () => void {
+export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: OptionPickerOptions): () => void {
+  const single = opts.mode === 'single'
   const { pop, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
     doc,
     anchor,
-    'Select labels',
-    'latm-labels-popover'
+    `Select ${opts.name.toLowerCase()}`,
+    `latm-option-picker ${opts.popoverClass ?? ''}`,
+    { mount: opts.mount }
   )
 
-  const selected = new Set<string>(opts.selectedLabels)
-  const known = new Set<string>([...opts.availableLabels, ...opts.selectedLabels])
-  /** Colors as the picker shows them, updated on each color edit made here. */
-  let labelColors = opts.labelColors
-  /** Lowercased label whose inline color palette is open; closed whenever the label moves. */
+  /** Known values in `options` order (exact strings; never two equal ignoring case on add). */
+  const known: string[] = []
+  const findKnown = (value: string) => {
+    if (known.includes(value)) return value
+    const lower = value.toLowerCase()
+    return known.find((v) => v.toLowerCase() === lower)
+  }
+  for (const v of opts.options) if (!known.includes(v)) known.push(v)
+  /** `value` as the known value equal to it ignoring case, adding it when there is none. */
+  const canonical = (value: string): string => {
+    const hit = findKnown(value)
+    if (hit !== undefined) return hit
+    known.push(value)
+    return value
+  }
+  /** The value a typed query would create, or null (creation off, or `createValue` refuses it). */
+  const createdValue = (query: string): string | null => {
+    if (opts.allowCreate !== true) return null
+    const value = opts.createValue ? opts.createValue(query) : query
+    return value ? value : null
+  }
+  const fromValues = (values: readonly string[]): string[] => {
+    const out = values.map(canonical)
+    return single ? out.slice(0, 1) : out
+  }
+
+  const selected = new Set<string>(fromValues(opts.selected))
+  const compare =
+    opts.order === 'given'
+      ? (a: string, b: string) => known.indexOf(a) - known.indexOf(b)
+      : compareAlpha
+  /** Colors picked in this picker, by lowercased value (shown until it closes). */
+  const pickedColors = new Map<string, string>()
+  const colorOf = (value: string) => pickedColors.get(value.toLowerCase()) ?? opts.colorOf(value)
+  /** Lowercased value whose inline color palette is open; closed whenever the value moves. */
   let colorEditing: string | null = null
-  const onLabelColorChange = opts.onLabelColorChange
+  const onColorChange = opts.onColorChange
 
   /** A non-focusing `<button>` (see the popover `mousedown` below) running `onClick`. */
   const button = (className: string, attr: [string, string], onClick: () => void) => {
@@ -539,12 +620,12 @@ export function openLabelsPicker(
   const input = doc.createElement('input')
   input.type = 'text'
   input.className = 'latm-popover-search forbid-edit'
-  input.placeholder = 'Filter or create label...'
+  input.placeholder = opts.placeholder
   stopEvents(input, ['keydown', 'keyup', 'input'])
   searchWrap.appendChild(input)
   pop.appendChild(searchWrap)
 
-  // Selected section: attached right above the list only while labels are selected.
+  // Selected section: attached right above the list only while values are selected.
   const selectedSection = doc.createElement('div')
   selectedSection.className = 'latm-labels-selected'
   selectedSection.setAttribute('data-latm-labels-selected', '')
@@ -561,7 +642,7 @@ export function openLabelsPicker(
     render()
   })
   clearBtn.textContent = 'Clear'
-  clearBtn.title = 'Remove all labels'
+  clearBtn.title = single ? `Clear ${opts.name}` : `Remove all ${opts.name.toLowerCase()}`
   selectedHeader.append(selectedCount, clearBtn)
   const selectedBody = doc.createElement('div')
   selectedBody.className = 'latm-labels-selected-body'
@@ -584,30 +665,31 @@ export function openLabelsPicker(
   })
 
   /** Store value last seen by the picker, and committed lists not yet seen in the store. */
-  let lastSeenKey = labelSetKey(opts.live?.read() ?? opts.selectedLabels)
+  let lastSeenKey = valueSetKey(opts.live?.read() ?? opts.selected)
   let pendingKeys: string[] = []
 
   const commit = () => {
     const next = Array.from(selected)
-    if (opts.live) pendingKeys.push(labelSetKey(next))
+    if (opts.live) pendingKeys.push(valueSetKey(next))
     opts.onChange(next)
   }
 
-  /** One label row, identical in both sections (click toggles), plus its open color palette. */
-  const labelRow = (label: string): { row: HTMLElement; palette: HTMLElement | null } => {
+  /** One option row, identical in both sections (click toggles), plus its open color palette. */
+  const optionRow = (value: string): { row: HTMLElement; palette: HTMLElement | null } => {
     const item = createDotPickerItem(doc, {
-      label,
+      label: value,
       selected: false,
-      dotColor: getLabelColor(label, labelColors),
+      dotColor: colorOf(value),
       dotClass: 'latm-label-dot',
     })
-    item.title = label
-    item.addEventListener('click', () => toggle(label))
-    if (!onLabelColorChange) return { row: item, palette: null }
-    const lower = label.toLowerCase()
+    item.title = value
+    if (opts.optionAttr) item.setAttribute(opts.optionAttr, value)
+    item.addEventListener('click', () => toggle(value))
+    if (!onColorChange || (opts.canEditColor && !opts.canEditColor(value))) return { row: item, palette: null }
+    const lower = value.toLowerCase()
     const expanded = colorEditing === lower
     const row = wrapWithColorButton(doc, item, {
-      name: label,
+      name: value,
       dotSelector: '.latm-label-dot',
       expanded,
       onToggle: () => {
@@ -616,12 +698,13 @@ export function openLabelsPicker(
       },
     })
     const palette = expanded
-      ? createLabelColorPalette(doc, {
-          label,
-          labelColors,
-          onChange: (l, color) => {
-            labelColors = setLabelColorOverride(labelColors, l, color)
-            onLabelColorChange(l, color)
+      ? createColorPalette(doc, {
+          name: value,
+          current: colorOf(value),
+          custom: pickedColors.has(lower) || (opts.hasCustomColor?.(value) ?? false),
+          onPick: (hex) => {
+            pickedColors.set(lower, hex)
+            onColorChange(value, hex)
             render()
           },
         })
@@ -637,34 +720,34 @@ export function openLabelsPicker(
     const style = (doc.defaultView ?? window).getComputedStyle(el)
     const gap = parseFloat(style.rowGap) || 0
     const padding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
-    const height = rowPx > 0 ? rowPx : LABELS_PICKER_FALLBACK_ROW_PX
+    const height = rowPx > 0 ? rowPx : OPTION_PICKER_FALLBACK_ROW_PX
     el.style.maxHeight = `${rows * height + Math.max(rows - 1, 0) * gap + padding}px`
   }
 
   const renderSelected = () => {
-    const labels = Array.from(selected).sort(compareLabels)
-    if (labels.length === 0) {
+    const values = Array.from(selected).sort(compare)
+    if (values.length === 0) {
       selectedSection.remove()
       selectedBody.replaceChildren()
       return
     }
     if (!selectedSection.isConnected) list.before(selectedSection)
-    selectedCount.textContent = `Labels · ${labels.length} selected`
+    selectedCount.textContent = single ? opts.name : `${opts.name} · ${values.length} selected`
 
     const nodes: HTMLElement[] = []
-    for (const label of labels) {
+    for (const value of values) {
       const row = doc.createElement('div')
       row.className = 'latm-popover-item-row latm-labels-selected-row'
-      row.setAttribute('data-latm-labels-selected-row', label)
-      const { row: lead, palette } = labelRow(label)
+      row.setAttribute('data-latm-labels-selected-row', value)
+      const { row: lead, palette } = optionRow(value)
       row.appendChild(lead)
-      const actions = createPropertyActionButtons(doc, opts.labelActions?.(label), close)
+      const actions = createPropertyActionButtons(doc, opts.valueActions?.(value), close)
       if (actions) row.appendChild(actions)
-      const remove = button('latm-prop-action-btn latm-labels-remove-btn', ['data-latm-label-remove', label], () =>
-        toggle(label)
+      const remove = button('latm-prop-action-btn latm-labels-remove-btn', ['data-latm-label-remove', value], () =>
+        toggle(value)
       )
-      remove.setAttribute('aria-label', `Remove ${label}`)
-      remove.title = `Remove ${label}`
+      remove.setAttribute('aria-label', `Remove ${value}`)
+      remove.title = `Remove ${value}`
       remove.appendChild(createUiIcon(doc, 'close', 12))
       row.appendChild(remove)
       nodes.push(row)
@@ -673,33 +756,28 @@ export function openLabelsPicker(
     selectedBody.replaceChildren(...nodes)
   }
 
-  /** Known label equal to `query` ignoring case. */
-  const findKnown = (query: string) => {
-    const lower = query.toLowerCase()
-    return Array.from(known).find((l) => l.toLowerCase() === lower)
-  }
-
   /** Renders the unselected list; returns its row count (palettes excluded). */
   const renderList = (): number => {
     const q = input.value.trim()
     const qLower = q.toLowerCase()
-    const matching = Array.from(known)
-      .filter((l) => !selected.has(l) && (!qLower || l.toLowerCase().includes(qLower)))
-      .sort(compareLabels)
+    const matching = known
+      .filter((v) => !selected.has(v) && (!qLower || v.toLowerCase().includes(qLower)))
+      .sort(compare)
 
     const nodes: HTMLElement[] = []
-    for (const labelName of matching) {
-      const { row, palette } = labelRow(labelName)
+    for (const value of matching) {
+      const { row, palette } = optionRow(value)
       nodes.push(row)
       if (palette) nodes.push(palette)
     }
 
-    const showCreate = q !== '' && !findKnown(q)
+    const created = q !== '' && findKnown(q) === undefined ? createdValue(q) : null
+    const showCreate = created !== null && findKnown(created) === undefined
     if (showCreate) {
-      const createBtn = button('latm-popover-item', ['data-latm-label-create', q], () => addFromQuery(q))
+      const createBtn = button('latm-popover-item', ['data-latm-label-create', created], () => addFromQuery(q))
       const txt = doc.createElement('span')
       txt.className = 'latm-popover-item-label'
-      txt.textContent = `Create "${q}"`
+      txt.textContent = `Create "${created}"`
       createBtn.append(createUiIcon(doc, 'plus', 13), txt)
       nodes.push(createBtn)
     }
@@ -712,7 +790,7 @@ export function openLabelsPicker(
     const selectedTop = selectedBody.scrollTop
     const listTop = list.scrollTop
     renderSelected()
-    const rows = allocateLabelsPickerRows(selected.size, renderList())
+    const rows = allocateOptionPickerRows(selected.size, renderList())
     if (selected.size > 0) fitRows(selectedBody, rows.selected)
     fitRows(list, rows.unselected)
     selectedBody.scrollTop = selectedTop
@@ -721,25 +799,55 @@ export function openLabelsPicker(
     listShadows.update()
   }
 
-  /** Moves `label` to the other section and commits; its palette never follows it. */
-  const toggle = (label: string) => {
-    if (selected.has(label)) selected.delete(label)
-    else selected.add(label)
-    if (colorEditing === label.toLowerCase()) colorEditing = null
+  /** Selects an unselected value (single mode: replacing the current one, then closing). */
+  const select = (value: string) => {
+    if (single) {
+      selected.clear()
+      selected.add(value)
+      commit()
+      close()
+      return
+    }
+    selected.add(value)
     commit()
     render()
   }
 
-  /** Selects the known label matching `query` ignoring case, else creates it; clears the input. */
-  const addFromQuery = (query: string) => {
-    const label = findKnown(query) ?? query
-    input.value = ''
-    if (!selected.has(label)) {
-      known.add(label)
-      selected.add(label)
-      commit()
+  /** Moves `value` to the other section and commits; its palette never follows it. */
+  const toggle = (value: string) => {
+    if (colorEditing === value.toLowerCase()) colorEditing = null
+    if (!selected.has(value)) {
+      select(value)
+      return
     }
+    selected.delete(value)
+    commit()
     render()
+  }
+
+  /**
+   * Selects the known value matching `query` (or the value it would create) ignoring case, else
+   * (with `allowCreate`) creates that value (`onCreate`) and selects it; clears the input. Does
+   * nothing for an unknown query that can't be created.
+   */
+  const addFromQuery = (query: string) => {
+    let value = findKnown(query)
+    if (value === undefined) {
+      const created = createdValue(query)
+      if (created === null) return
+      value = findKnown(created)
+      if (value === undefined) {
+        value = canonical(created)
+        opts.onCreate?.(value)
+      }
+    }
+    input.value = ''
+    if (!selected.has(value)) {
+      select(value)
+      return
+    }
+    if (single) close()
+    else render()
   }
 
   // Typing re-splits the row budget too: the list's row count changes.
@@ -766,7 +874,7 @@ export function openLabelsPicker(
         close()
         return
       }
-      const key = labelSetKey(current)
+      const key = valueSetKey(current)
       if (key === lastSeenKey) return
       lastSeenKey = key
       const own = pendingKeys.indexOf(key)
@@ -776,12 +884,9 @@ export function openLabelsPicker(
       } else {
         pendingKeys = []
       }
-      if (labelSetKey(Array.from(selected)) === key) return
+      if (valueSetKey(Array.from(selected)) === key) return
       selected.clear()
-      for (const label of current) {
-        selected.add(label)
-        known.add(label)
-      }
+      for (const value of fromValues(current)) selected.add(value)
       colorEditing = null
       render()
     }
@@ -794,4 +899,42 @@ export function openLabelsPicker(
   attachGlobalListeners()
   setTimeout(() => input.focus(), 0)
   return close
+}
+
+/**
+ * Multi-select labels popover (U-17): `openOptionPicker` in `'multi'` mode, A–Z, with creation
+ * (`Enter` selects the label matching ignoring case, else creates it). Every toggle calls
+ * `onChange` with the full next list. Labels without `onLabelColorChange` get no color control.
+ */
+export function openLabelsPicker(
+  doc: Document,
+  anchor: AnchorRect,
+  opts: {
+    selectedLabels: string[]
+    availableLabels: string[]
+    labelColors: Record<string, string>
+    onChange: (nextLabels: string[]) => void
+    live?: LiveLabelsSource
+    /** Filter/open buttons on each label row of the Selected section (F1.6); null hides them for a label. */
+    labelActions?: (label: string) => PropertyDialogActions | null
+    /** Sets (`color`) or resets (`null`) a label's color; enables the per-row color control (F1.3). */
+    onLabelColorChange?: LabelColorChangeHandler
+  }
+): () => void {
+  const { labelColors } = opts
+  return openOptionPicker(doc, anchor, {
+    mode: 'multi',
+    name: 'Labels',
+    placeholder: 'Filter or create label...',
+    selected: opts.selectedLabels,
+    options: opts.availableLabels,
+    onChange: opts.onChange,
+    allowCreate: true,
+    live: opts.live,
+    valueActions: opts.labelActions,
+    colorOf: (label) => getLabelColor(label, labelColors),
+    hasCustomColor: (label) => hasLabelColorOverride(label, labelColors),
+    onColorChange: opts.onLabelColorChange,
+    popoverClass: 'latm-labels-popover',
+  })
 }

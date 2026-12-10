@@ -8,6 +8,7 @@ import { PageIndex } from '../data/pageIndex'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import {
+  addCustomPropertyOption,
   countActiveCustomPropertyFilters,
   CUSTOM_FILTER_ANY,
   CUSTOM_FILTER_EMPTY,
@@ -15,6 +16,7 @@ import {
   formatCustomPropertyDisplay,
   getCustomPropertyFilterChoices,
   isReservedPropertyKey,
+  MAX_CUSTOM_PROPERTY_OPTIONS,
   matchesCustomPropertyFilter,
   matchesNodeFilter,
   nodeFilterPagePropertyLine,
@@ -115,6 +117,40 @@ describe('custom property keys & definitions', () => {
       },
       { key: 'future', label: 'Future', type: 'text', appliesTo: 'both' },
     ])
+  })
+})
+
+describe('addCustomPropertyOption (U-18-2)', () => {
+  const DEFS: CustomPropertyDef[] = [
+    { key: 'size', label: 'Size', type: 'select', appliesTo: 'both', options: [{ value: 'S', color: '#22c55e' }, { value: 'M' }] },
+    { key: 'areas', label: 'Areas', type: 'multi-select', appliesTo: 'task' },
+    { key: 'notes', label: 'Notes', type: 'text', appliesTo: 'both' },
+  ]
+
+  it('appends the sanitized value as new objects, leaving the input untouched', () => {
+    const out = addCustomPropertyOption(DEFS, 'size', '  [[Extra\nLarge, x]] ')!
+    expect(out.value).toBe('Extra Large x')
+    expect(out.defs).not.toBe(DEFS)
+    expect(out.defs[0].options).toEqual([{ value: 'S', color: '#22c55e' }, { value: 'M' }, { value: 'Extra Large x' }])
+    expect(out.defs[1]).toBe(DEFS[1])
+    expect(DEFS[0].options).toHaveLength(2)
+    // A multi-select without options yet.
+    expect(addCustomPropertyOption(DEFS, 'areas', 'UI')!.defs[1].options).toEqual([{ value: 'UI' }])
+  })
+
+  it('returns the configured spelling, unchanged defs, for an existing option ignoring case', () => {
+    expect(addCustomPropertyOption(DEFS, 'size', ' [[s]] ')).toEqual({ defs: DEFS, value: 'S' })
+  })
+
+  it('refuses empty values, unknown or non-select properties, and full option lists', () => {
+    expect(addCustomPropertyOption(DEFS, 'size', ' , \n ')).toBeNull()
+    expect(addCustomPropertyOption(DEFS, 'missing', 'X')).toBeNull()
+    expect(addCustomPropertyOption(DEFS, 'notes', 'X')).toBeNull()
+    const options = Array.from({ length: MAX_CUSTOM_PROPERTY_OPTIONS }, (_, i) => ({ value: `O${i}` }))
+    const full: CustomPropertyDef[] = [{ ...DEFS[0], options }]
+    expect(addCustomPropertyOption(full, 'size', 'New')).toBeNull()
+    // An existing option is still found when the list is full.
+    expect(addCustomPropertyOption(full, 'size', 'o3')).toEqual({ defs: full, value: 'O3' })
   })
 })
 
