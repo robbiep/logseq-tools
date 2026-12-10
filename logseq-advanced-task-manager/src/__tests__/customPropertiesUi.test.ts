@@ -404,6 +404,56 @@ describe('custom properties UI', () => {
     })
   })
 
+  describe('Node editor page checks (M-11)', () => {
+    const openClientEditor = () => {
+      renderProjectHeader(container, ctx, project, {
+        search: '',
+        groupBy: 'status',
+        sortBy: 'custom',
+        sortDir: 'asc',
+        showCompleted: false,
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+      })
+      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      return pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
+    }
+
+    it('checks a #-prefixed or comma-listed Task name as the page the save would link', async () => {
+      const prepare = ctx.mutations.prepareNodePage as unknown as ReturnType<typeof vi.fn>
+      prepare.mockResolvedValue('T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.')
+      const input = openClientEditor()
+      input.value = '#Tasks/(T-4) Old title'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledWith('Tasks/(T-4) Old title', undefined))
+      await vi.waitFor(() => expect(document.querySelector('.latm-rename-error')!.textContent).toContain('T-4'))
+
+      input.value = '[[Tasks/(T-4) Old title]], [[Alice]]'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(2))
+      expect(prepare).toHaveBeenLastCalledWith('Tasks/(T-4) Old title', undefined)
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+    })
+
+    it('never saves when the popover was dismissed while the check ran', async () => {
+      const prepare = ctx.mutations.prepareNodePage as unknown as ReturnType<typeof vi.fn>
+      let resolveCheck!: (v: string | null) => void
+      prepare.mockReturnValueOnce(new Promise<string | null>((r) => (resolveCheck = r)))
+      const input = openClientEditor()
+      input.value = 'Tasks/(T-9) New'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await vi.waitFor(() => expect(prepare).toHaveBeenCalled())
+
+      closeActivePicker()
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
+      resolveCheck(null)
+      await new Promise((r) => setTimeout(r, 0))
+
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+    })
+  })
+
   describe('multiple-page Node editor', () => {
     it('adds pages as chips, writes each change and stays open', async () => {
       const defs = DEFS.map((d) => (d.key === 'client' ? { ...d, multiple: true as const } : d))

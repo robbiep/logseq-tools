@@ -25,7 +25,13 @@
  */
 
 import { formatJournalDateLink, formatShortDateDisplay, parsePlaintextDate, startOfLocalDay } from './dates'
-import { camelToKebabKey, NATURAL_COLLATOR, stripWikiLink, toWikiLink } from './naming'
+import {
+  camelToKebabKey,
+  NATURAL_COLLATOR,
+  replaceTopLevelWikiLinks,
+  stripWikiLink,
+  toWikiLink,
+} from './naming'
 import type {
   CustomPropertyAppliesTo,
   CustomPropertyDef,
@@ -408,8 +414,9 @@ function splitListValue(raw: string): string[] {
 }
 
 /**
- * Page names in a Node value: each `[[Page]]` (commas inside links allowed), then any plain
- * comma-separated names outside links; `#` dropped, case-insensitively unique.
+ * Page names in a Node value: each balanced top-level `[[Page]]` (commas and nested `[[links]]`
+ * inside allowed), then any plain comma-separated names outside links; `#` dropped,
+ * case-insensitively unique.
  */
 export function splitPageLinkValue(raw: string): string[] {
   const out: string[] = []
@@ -421,10 +428,15 @@ export function splitPageLinkValue(raw: string): string[] {
       out.push(clean)
     }
   }
-  const rest = raw.replace(/#?\[\[([^\]]+)\]\]/g, (_, name: string) => {
-    add(name)
-    return ','
-  })
+  // Balanced scan: a linked title may itself contain `[[Page]]` links (M-15).
+  const rest = replaceTopLevelWikiLinks(
+    raw,
+    (link) => {
+      add(link.inner)
+      return ','
+    },
+    { includeHash: true }
+  )
   for (const part of rest.split(',')) add(part)
   return out
 }

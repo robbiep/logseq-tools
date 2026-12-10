@@ -281,6 +281,34 @@ describe('reconcile model', () => {
       expect(replaceState).toHaveBeenCalledWith('home')
     })
 
+    it('T-02: only an exact route to the new name counts as the rename redirect', async () => {
+      const currentPage = { originalName: 'Nov 26th, 2026' }
+      const replaceState = vi.fn()
+      let routeListener: ((e: { path: string }) => void) | null = null
+      ;(globalThis as Record<string, unknown>).logseq = {
+        Editor: { getCurrentPage: vi.fn(async () => currentPage), renamePage: vi.fn(async () => {}) },
+        App: {
+          onRouteChanged: vi.fn((cb: (e: { path: string }) => void) => {
+            routeListener = cb
+            return () => (routeListener = null)
+          }),
+          replaceState,
+        },
+      }
+      const store = new TaskManagerStore()
+      const mutations = new EntityMutations(store, new TodoSyncManager(store))
+      await mutations.renamePagePreservingRoute('Projects/(P-1) Old', 'Projects/(P-1) Core')
+
+      // The user opens a different page whose name merely contains the new name.
+      routeListener!({ path: `/page/${encodeURIComponent('Projects/(P-1) Core V2')}` })
+      await new Promise((r) => setTimeout(r, 0))
+      expect(replaceState).not.toHaveBeenCalled()
+
+      routeListener!({ path: `/page/${encodeURIComponent('projects/(p-1) core')}` })
+      await new Promise((r) => setTimeout(r, 0))
+      expect(replaceState).toHaveBeenCalledWith('page', { name: 'Nov 26th, 2026' })
+    })
+
     describe('never restores a page name that a rename made stale (DT-2)', () => {
       function installRouteFake(current: { originalName: string } | null) {
         let currentPage = current
