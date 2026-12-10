@@ -268,6 +268,11 @@ describe('TicketReconciler delete guards', () => {
       reconciler.suppressBlock('ref')
       await editRefBlock()
       expect(mutations.renameEntity).not.toHaveBeenCalled()
+      // The block's earlier inline edit renamed T-1 away from STUB (M-05: only then may an
+      // undo/redo of it rename back).
+      ;(
+        reconciler as unknown as { inlineRenamedBlocks: Map<string, { ticketId: string; fromLower: string }> }
+      ).inlineRenamedBlocks.set('ref', { ticketId: 'T-1', fromLower: STUB.toLowerCase() })
       await reconciler.handleChangedBlocks([fake.inspect.block('ref')!], null, {
         historyUuids: ['ref'],
       })

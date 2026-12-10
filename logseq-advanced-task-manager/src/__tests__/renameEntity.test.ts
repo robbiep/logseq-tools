@@ -220,9 +220,12 @@ describe('EntityMutations.renameEntity hardening', () => {
       return { onConflictDetected, onRenameCompleted, res, store, mutations }
     }
 
-    it('raises a false conflict when the reconciler is not muted (control)', async () => {
-      const { onConflictDetected } = await renameWithMidRenameChange(false)
-      expect(onConflictDetected).toHaveBeenCalledTimes(1)
+    it('even unmuted, reads the renamed page as an external rename, not a conflict (M-07)', async () => {
+      // The link's page carries canonical's uuid: canonical moved there, whatever Logseq left at
+      // the old name.
+      const { onConflictDetected, store } = await renameWithMidRenameChange(false)
+      expect(onConflictDetected).not.toHaveBeenCalled()
+      expect(p1Names(store)).toEqual([RENAMED])
     })
 
     it('is ignored for the ticket being renamed', async () => {
@@ -539,6 +542,47 @@ describe('EntityMutations.renameEntity hardening', () => {
       await expect(mutations.renameEntity(PROJECT, 'core')).rejects.toThrow(/did not take effect/)
 
       expect(p1Names(store)).toEqual([PROJECT])
+    })
+  })
+
+  describe('graph-switch isolation and page-move lock (M-08, M-19)', () => {
+    it('M-08: repairs links of a native rename while holding the ticket\'s rename lock', async () => {
+      const { mutations } = await setup()
+      let renamingDuringRepair: boolean | null = null
+      vi.spyOn(mutations, 'repairReferencesAfterRename').mockImplementation(async () => {
+        renamingDuringRepair = mutations.isRenaming('P-1')
+      })
+
+      await mutations.repairReferencesAfterPageMove({
+        entityType: 'project',
+        ticketId: 'P-1',
+        from: PROJECT,
+        to: RENAMED,
+      })
+
+      expect(renamingDuringRepair).toBe(true)
+      expect(mutations.isRenaming('P-1')).toBe(false)
+    })
+
+    it('M-19: deletePageKeepingRoute refuses to delete once the graph changed', async () => {
+      const { fake, store, mutations } = await setup({ pages: [{ name: 'Scratch' }] })
+      const epoch = store.graphEpoch
+      store.resetForGraphChange()
+
+      await expect(mutations.deletePageKeepingRoute('Scratch', epoch)).rejects.toThrow()
+
+      expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+    })
+
+    it('M-19: forgets rename sources on graph change', async () => {
+      const { mutations } = await setup()
+      await mutations.renameEntity(PROJECT, 'Core V2')
+      expect(mutations.renamedFromAt(PROJECT)).not.toBeNull()
+
+      mutations.resetForGraphChange()
+
+      expect(mutations.renamedFromAt(PROJECT)).toBeNull()
+      expect(mutations.wasRecentlyRenamedFrom(PROJECT)).toBe(false)
     })
   })
 })

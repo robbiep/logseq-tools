@@ -237,6 +237,64 @@ describe('EntityMutations.deleteEmptyStalePage', () => {
     expect(fake.App.replaceState).toHaveBeenCalledWith('page', { name: LIVE })
   })
 
+  it('M-20: does nothing while the ticket is being renamed or before hydration', async () => {
+    fake.addPage({ name: OLD })
+    vi.spyOn(mutations, 'isRenaming').mockReturnValue(true)
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+    vi.mocked(mutations.isRenaming).mockReturnValue(false)
+    store.hasHydratedGraph = false
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
+  it('M-20: keeps the page when the entity was renamed back onto it mid-check', async () => {
+    fake.addPage({ name: OLD })
+    const realGetPage = fake.Editor.getPage.getMockImplementation()!
+    let calls = 0
+    fake.Editor.getPage.mockImplementation(async (ref, ...rest) => {
+      const page = await realGetPage(ref, ...rest)
+      // The re-read right before deleting: the live entity is back at OLD meanwhile.
+      if (typeof ref === 'string' && ref.toLowerCase() === OLD.toLowerCase() && ++calls === 2) {
+        store.renameLocalEntity(LIVE, OLD)
+      }
+      return page
+    })
+
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
+  it('M-20: keeps the page when another page took the name mid-check', async () => {
+    fake.addPage({ name: OLD })
+    const realGetPage = fake.Editor.getPage.getMockImplementation()!
+    let calls = 0
+    fake.Editor.getPage.mockImplementation(async (ref, ...rest) => {
+      const page = await realGetPage(ref, ...rest)
+      if (typeof ref === 'string' && ref.toLowerCase() === OLD.toLowerCase() && ++calls === 2) {
+        return page ? { ...page, uuid: 'someone-else' } : page
+      }
+      return page
+    })
+
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
+  it('M-20: never deletes the live entity\'s own page under a stale-looking name', async () => {
+    // The store lags a native rename: the page at OLD is the entity's own (same uuid).
+    const own = fake.addPage({ name: OLD })
+    store.upsertLocalEntity(
+      createTaskRecord({ numericId: 1, title: 'Beta', originalName: LIVE, uuid: own.uuid }),
+      false
+    )
+
+    await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
+
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+  })
+
   it('keeps an old-name page with content', async () => {
     fake.addPage({ name: OLD, blocks: ['Notes'] })
     await expect(mutations.deleteEmptyStalePage(OLD)).resolves.toBe(false)
