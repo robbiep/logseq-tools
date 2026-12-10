@@ -320,10 +320,15 @@ export class TaskManagerStore {
    * allocation that runs before graph state has settled (DT-3): until then `settings` lacks
    * the on-disk counter, so a create could reuse the ID of a deleted entity. `undefined` when
    * `[[Tasks]]` holds no counter. Throws when `[[Tasks]]` cannot be read (`error` /
-   * `unavailable`), since allocating without the floor could reuse an ID. Never writes.
+   * `unavailable`), since allocating without the floor could reuse an ID. Never writes, and
+   * never advances the persistence merge base (`updateBase: false`): `graphState` is still empty
+   * defaults here, so a base equal to disk would let a later settle write those defaults over
+   * `[[Tasks]]` (M-02).
    */
   public async readDiskNextEntityId(entityType: EntityType): Promise<number | undefined> {
-    const res = await this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy)
+    const res = await this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy, {
+      updateBase: false,
+    })
     if (res.status === 'error' || res.status === 'unavailable') {
       throw new Error('Could not read [[Tasks]] to pick a free ID. Try again in a moment.')
     }

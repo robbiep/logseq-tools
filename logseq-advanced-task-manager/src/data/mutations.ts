@@ -53,7 +53,7 @@ import { getDefaultStatusName, resolveStatusDefinition } from '../model/workflow
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { pageNameFromRouteHash } from '../routeHash'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
-import { isPageConfirmedEmpty } from './pageEmptiness'
+import { hasPageProperties, isPageConfirmedEmpty } from './pageEmptiness'
 import { normalizeUuid, sameUuid } from './uuid'
 import { isBareStubRecord, type EntityPageMove, type TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
@@ -2661,16 +2661,4 @@ function modifyLabels(labels: string[], add?: string, removeLower?: string): str
     next = next.filter((l) => l.toLowerCase() !== removeLower)
   }
   return next
-}
-
-/**
- * Whether a Logseq page entity still reports page-level properties (`page.properties`, which
- * Logseq OG derives from the parsed Block 1). Used to tell a transiently unreadable Block 1
- * from a page that really has none.
- */
-function hasPageProperties(properties: unknown): boolean {
-  if (!properties || typeof properties !== 'object') return false
-  return Object.values(properties as Record<string, unknown>).some((value) =>
-    Array.isArray(value) ? value.length > 0 : value !== null && value !== undefined && value !== ''
-  )
 }

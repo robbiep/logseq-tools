@@ -261,6 +261,37 @@ describe('EntityMutations creation lock', () => {
     expect(project.ticketId).toBe('P-9')
   })
 
+  it('M-02: a pre-settle create followed by a transient empty [[Tasks]] read keeps disk metadata', async () => {
+    const disk = { ...createEmptyGraphState(), nextTaskId: 20, labelColors: { urgent: '#ef4444' } }
+    const { fake, store, mutations } = await setup(
+      [
+        NOTE_PAGE,
+        { name: 'Tasks', uuid: 'page-tasks', blocks: [serializeGraphStateComment(disk)] },
+      ],
+      { hydrate: false }
+    )
+    const { task } = await mutations.createTask({ title: 'Early' })
+    expect(task.ticketId).toBe('T-20')
+
+    // Hydration reads [[Tasks]] while Logseq is re-parsing it: the tree is briefly empty.
+    const realTree = fake.Editor.getPageBlocksTree.getMockImplementation()!
+    let transient = true
+    fake.Editor.getPageBlocksTree.mockImplementation(async (ref) => {
+      if (transient && ref === 'page-tasks') {
+        transient = false
+        return []
+      }
+      return realTree(ref)
+    })
+    await store.hydrate()
+    await flush()
+
+    const line = fake.inspect.contents('Tasks').find((c) => c.includes('latm-state:'))!
+    const parsed = parseGraphStateComment(line).parsed!
+    expect(parsed.labelColors).toEqual({ urgent: '#ef4444' })
+    expect(parsed.nextTaskId).toBe(21)
+  })
+
   it('DT-3: refuses to allocate before settling when [[Tasks]] cannot be read', async () => {
     const { fake, store, mutations } = await setup([NOTE_PAGE], { hydrate: false })
     expect(store.hasSettledGraphState).toBe(false)
