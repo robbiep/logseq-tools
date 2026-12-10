@@ -4,6 +4,7 @@ import {
   parseProjectProperties,
   parseTaskProperties,
   patchPropertiesContent,
+  replacePageLinkListTarget,
   replacePropertyLinkTarget,
 } from '../model/properties'
 import { parseBlock1Meta, serializeBlock1MetaComment } from '../model/latmBlock1'
@@ -95,6 +96,38 @@ describe('properties', () => {
     expect(res.changed).toBe(true)
     expect(res.content).toContain('project:: [[Projects/(P-5) New Name]]')
     expect(res.content).toContain('priority:: Low')
+  })
+})
+
+describe('replacePageLinkListTarget (DT-5 Node links)', () => {
+  const OLD = 'Tasks/(T-1) Alpha'
+  const NEW = 'Tasks/(T-1) Beta'
+
+  it('rewrites a single link and only the matching links of a multi-link list', () => {
+    const content = [
+      'status:: Todo',
+      `owner:: [[${OLD}]]`,
+      `blockers:: [[Smith, John]], [[tasks/(t-1) alpha]], #[[${OLD}]], [[Tasks/(T-2) Other]]`,
+      'notes:: Tasks/(T-1) Alpha is mentioned',
+    ].join('\n')
+    const owner = replacePageLinkListTarget(content, 'owner', OLD, NEW)
+    expect(owner.changed).toBe(true)
+    expect(owner.content).toContain(`owner:: [[${NEW}]]`)
+    const both = replacePageLinkListTarget(owner.content, 'Blockers', OLD, NEW)
+    expect(both.content.split('\n')).toEqual([
+      'status:: Todo',
+      `owner:: [[${NEW}]]`,
+      `blockers:: [[Smith, John]], [[${NEW}]], #[[${NEW}]], [[Tasks/(T-2) Other]]`,
+      'notes:: Tasks/(T-1) Alpha is mentioned',
+    ])
+  })
+
+  it('links a bare whole value, leaves bare list items and non-matches untouched', () => {
+    expect(replacePageLinkListTarget(`owner:: ${OLD}`, 'owner', OLD, NEW).content).toBe(`owner:: [[${NEW}]]`)
+    const list = `owners:: ${OLD}, Bob`
+    expect(replacePageLinkListTarget(list, 'owners', OLD, NEW)).toEqual({ content: list, changed: false })
+    const other = 'owner:: [[Tasks/(T-1) Alphabet]]'
+    expect(replacePageLinkListTarget(other, 'owner', OLD, NEW)).toEqual({ content: other, changed: false })
   })
 })
 

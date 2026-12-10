@@ -15,6 +15,16 @@ function pageUuidQuery(lowerName: string): string {
 `
 }
 
+/** Every page entity named `lowerName`, as `(str ?p)`; finds pages that have no `:block/uuid`. */
+function pageExistsQuery(lowerName: string): string {
+  return `
+[:find ?id-str
+ :where
+ [?p :block/name ${JSON.stringify(lowerName)}]
+ [(str ?p) ?id-str]]
+`
+}
+
 function pageContentQuery(lowerName: string): string {
   return `
 [:find ?content
@@ -52,17 +62,20 @@ function rowStrings(rows: unknown): string[] | null {
  *   resolve by `:block/name` (`pageLowerName`) to the same `:block/uuid` (`pageUuid`), and none of
  *   its `:block/page` blocks may have non-whitespace `:block/content`. A failing, unavailable, or
  *   malformed query, or an identity mismatch, resolves `false`.
+ * - A page Logseq returned without a uuid (`pageUuid` empty) is addressed by name instead: its
+ *   name must resolve to exactly one page entity that still has no `:block/uuid`.
  */
 export async function isPageConfirmedEmpty(
-  pageUuid: string,
+  pageUuid: string | null | undefined,
   pageLowerName: string
 ): Promise<boolean> {
   const name = pageLowerName.trim().toLowerCase()
-  if (!pageUuid || !name) return false
+  if (!name) return false
 
   let blocks: unknown
   try {
-    blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
+    // Never `getPageBlocksTree(undefined)`: Logseq throws `Expected string, got: nil`.
+    blocks = await logseq.Editor.getPageBlocksTree(pageUuid || name)
   } catch (err) {
     console.warn(`${LOG_PREFIX} getPageBlocksTree failed; keeping page "${name}":`, err)
     return false
@@ -74,8 +87,12 @@ export async function isPageConfirmedEmpty(
 
   try {
     const uuids = rowStrings(await logseq.DB.datascriptQuery(pageUuidQuery(name)))
-    if (!uuids || uuids.length !== 1 || uuids[0].toLowerCase() !== pageUuid.toLowerCase()) {
-      return false
+    if (!uuids) return false
+    if (pageUuid) {
+      if (uuids.length !== 1 || uuids[0].toLowerCase() !== pageUuid.toLowerCase()) return false
+    } else {
+      const ids = rowStrings(await logseq.DB.datascriptQuery(pageExistsQuery(name)))
+      if (uuids.length !== 0 || !ids || ids.length !== 1) return false
     }
     const contents = rowStrings(await logseq.DB.datascriptQuery(pageContentQuery(name)))
     if (!contents) return false

@@ -42,7 +42,8 @@ import {
   type ReadGraphStateResult,
   type ReadGraphStateStatus,
 } from './graphState'
-import { sameUuid } from './uuid'
+import { isGraphChangedError } from './graphChanged'
+import { pageTreeId, sameUuid } from './uuid'
 
 type StoreListener = () => void
 
@@ -1029,47 +1030,66 @@ export class TaskManagerStore {
       Array.from(opts.fromHistory ?? [], (n) => n.trim().toLowerCase())
     )
     let changed = false
+    // One unreadable page must not keep the others (e.g. a just-renamed one) stale: each page is
+    // read on its own and the first failure is rethrown once the rest are done.
+    let firstError: unknown = null
 
     for (const name of unique) {
       const parsed = parseEntityPageName(name)
       if (!parsed) continue
-      const page = await logseq.Editor.getPage(name)
-      if (!page) {
-        if (this.rejectsReadForUnconfirmedWrite(parsed.lowerName, null)) continue
-        // The page was deleted externally.
-        if (this.applyLocalRemove(name)) {
-          changed = true
-        }
-        continue
-      }
-      const blocks = await logseq.Editor.getPageBlocksTree(page.uuid)
-      const block1Content = blocks?.[0]?.content ?? null
-      // Status, timestamps, history and rank all come from Block 1, so a refresh after an
-      // undo/redo brings every one of them back in step. Never writes (refreshes can be
-      // undo/redo echoes).
-      const record = this.buildEntityRecord(page, block1Content)
-      if (record) {
-        // A stale read of a page just written locally: keep the local state; a re-read is
-        // scheduled. See `unconfirmedWrites`.
-        if (this.rejectsReadForUnconfirmedWrite(parsed.lowerName, record)) continue
-        const moved = await this.evictRenamedEntity(record)
-        if (moved) {
-          changed = true
-          if (!historyLower.has(name.toLowerCase())) this.pageMovedListener?.(moved)
-        }
-        this.contentSignatures.set(record.lowerName, meaningfulContentSignature(blocks))
-        const prev = this.getEntityByPageName(record.lowerName)
-        if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
-          // Read result, not a local write: no revision stamp.
-          this.noteEntityReplaced(this.applyLocalUpsert(record), record)
-          changed = true
-        }
+      try {
+        if (await this.refreshOnePage(name, parsed.lowerName, historyLower)) changed = true
+      } catch (err) {
+        if (isGraphChangedError(err)) throw err
+        firstError ??= err
       }
     }
 
     // Upserts/removes above marked labels dirty only if some entity's labels changed, and
     // noted what changed (one task's refresh stays patchable).
     if (changed) this.deliver()
+    if (firstError) throw firstError
+  }
+
+  /** `refreshPages` for one entity page; resolves whether the cache changed. */
+  private async refreshOnePage(
+    name: string,
+    lowerName: string,
+    historyLower: ReadonlySet<string>
+  ): Promise<boolean> {
+    const page = await logseq.Editor.getPage(name)
+    // A page without a uuid is never a Task/Project of its own (see `buildEntityRecord`): the
+    // entity's page is gone from this name just as when it is missing (e.g. renamed externally,
+    // with Logseq leaving a uuid-less page behind), so a record cached under it is dropped.
+    if (!page?.uuid) {
+      if (this.rejectsReadForUnconfirmedWrite(lowerName, null)) return false
+      // The page was deleted (or moved) externally.
+      return this.applyLocalRemove(name)
+    }
+    const blocks = await logseq.Editor.getPageBlocksTree(pageTreeId(page, name))
+    const block1Content = blocks?.[0]?.content ?? null
+    // Status, timestamps, history and rank all come from Block 1, so a refresh after an
+    // undo/redo brings every one of them back in step. Never writes (refreshes can be
+    // undo/redo echoes).
+    const record = this.buildEntityRecord(page, block1Content)
+    if (!record) return false
+    // A stale read of a page just written locally: keep the local state; a re-read is
+    // scheduled. See `unconfirmedWrites`.
+    if (this.rejectsReadForUnconfirmedWrite(lowerName, record)) return false
+    let changed = false
+    const moved = await this.evictRenamedEntity(record)
+    if (moved) {
+      changed = true
+      if (!historyLower.has(name.toLowerCase())) this.pageMovedListener?.(moved)
+    }
+    this.contentSignatures.set(record.lowerName, meaningfulContentSignature(blocks))
+    const prev = this.getEntityByPageName(record.lowerName)
+    if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
+      // Read result, not a local write: no revision stamp.
+      this.noteEntityReplaced(this.applyLocalUpsert(record), record)
+      changed = true
+    }
+    return changed
   }
 
   /**
@@ -1108,7 +1128,9 @@ export class TaskManagerStore {
     try {
       const page = await logseq.Editor.getPage(pageName)
       if (!page) return
-      const blocks = (await logseq.Editor.getPageBlocksTree(page.uuid)) as SignatureBlock[] | null
+      const blocks = (await logseq.Editor.getPageBlocksTree(pageTreeId(page, pageName))) as
+        | SignatureBlock[]
+        | null
       // A null tree is Logseq still indexing: not a baseline.
       if (!Array.isArray(blocks) || epoch !== this.epoch) return
       if (this.stampedContentSignatures.has(lower)) return
@@ -1370,7 +1392,15 @@ export class TaskManagerStore {
     this.notify()
   }
 
+  /**
+   * The cached record for an entity page, or `null` when `page` is not one. A page Logseq returns
+   * without a uuid (e.g. what it leaves at a Task's old name after a rename) is never an entity:
+   * pages created by the plugin or by typing a link always get one, every write addresses Block 1
+   * by uuid, and caching it would add a second record for the ticket ID (a false duplicate that
+   * the reconciler and the `edited::` stamper would then act on).
+   */
   private buildEntityRecord(page: PageEntity, block1Content: string | null): EntityRecord | null {
+    if (!page.uuid) return null
     const originalName = page.originalName || page.name
     const parsed = parseEntityPageName(originalName)
     if (!parsed) return null

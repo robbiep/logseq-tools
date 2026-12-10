@@ -47,6 +47,11 @@ export interface FakePageSeed {
   /** Original (display-cased) page name; lookups are case-insensitive. */
   name: string
   uuid?: string
+  /**
+   * Returned by the API without a `uuid`, like a page Logseq OG created by `:block/name` alone
+   * (the fake still tracks one internally). Datalog finds it by name but not by `:block/uuid`.
+   */
+  noUuid?: boolean
   properties?: Record<string, unknown>
   journal?: boolean
   blocks?: FakeBlockSeed[]
@@ -81,6 +86,7 @@ interface FakePage {
   originalName: string
   properties: Record<string, unknown>
   journal: boolean
+  noUuid: boolean
   children: FakeBlock[]
 }
 
@@ -233,6 +239,7 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       originalName: seed.name,
       properties: { ...seed.properties },
       journal: seed.journal ?? false,
+      noUuid: seed.noUuid ?? false,
       children: [],
     }
     nextId++
@@ -245,7 +252,7 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
 
   const pageSnapshot = (page: FakePage): PageEntity => ({
     id: page.id,
-    uuid: page.uuid,
+    uuid: (page.noUuid ? undefined : page.uuid) as string,
     name: page.originalName.toLowerCase(),
     originalName: page.originalName,
     'journal?': page.journal,
@@ -349,6 +356,8 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       if (state.currentPage?.toLowerCase() === oldName.toLowerCase()) state.currentPage = newName
     }),
     getPageBlocksTree: vi.fn(async (ref: PageRef): Promise<BlockEntity[]> => {
+      // Logseq OG's `get-page` runs `parse-uuid` on the argument first.
+      if (ref == null) throw new Error('Expected string, got: nil')
       const page = findPage(ref)
       return page ? page.children.map((b) => blockSnapshot(b, true)) : []
     }),
@@ -598,9 +607,10 @@ export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): v
     if (!literal) return []
     const page = fake.inspect.page(JSON.parse(literal) as string)
     if (!page) return []
-    if (query.includes('?uuid-str')) return [[page.uuid]]
+    if (query.includes('?uuid-str')) return page.uuid ? [[page.uuid]] : []
+    if (query.includes('?id-str')) return [[String(page.id)]]
     if (query.includes('?content')) {
-      return (contents ?? flattenContents(fake.inspect.blocks(page.uuid))).map((c) => [c])
+      return (contents ?? flattenContents(fake.inspect.blocks(page.uuid || page.originalName))).map((c) => [c])
     }
     return []
   })

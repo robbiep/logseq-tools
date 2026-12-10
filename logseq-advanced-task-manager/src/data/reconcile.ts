@@ -16,7 +16,7 @@ import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import type { EntityMutations } from './mutations'
 import { isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
-import { normalizeUuid } from './uuid'
+import { normalizeUuid, pageTreeId } from './uuid'
 
 export interface LiveTicketConflict {
   ticketId: string
@@ -46,6 +46,8 @@ function isBlankSubtree(block: BlockEntity | BlockUUIDTuple): boolean {
 const TICKET_IDLE_RECHECK_MS = 300
 /** Polls while the ticket is still busy (reconciling has no promise): about 15 s in all. */
 const TICKET_IDLE_MAX_CHECKS = 50
+/** How long a block stays "changed by the user" (`userChangedBlocks`); covers the ticket-idle re-checks. */
+const USER_CHANGED_BLOCK_TTL_MS = 60_000
 
 export class TicketReconciler {
   private store: TaskManagerStore
@@ -62,6 +64,12 @@ export class TicketReconciler {
    */
   private blocksWaitingOnTicket = new Set<string>()
   private ticketIdleTimers = new Set<ReturnType<typeof setTimeout>>()
+  /**
+   * Blocks the user changed themselves (lower-cased uuid -> expiry, ms): typed into (seen while
+   * being edited) or changed by an undo/redo. A link in one of these to a uuid-less page at a
+   * recently renamed-away name is the user's rename (back), not Logseq's leftover (DT-5).
+   */
+  private userChangedBlocks = new Map<string, number>()
   /** Host document of the latest batch, for the editing check of a re-checked block. */
   private hostDoc: Document | null = null
   private destroyed = false
@@ -103,7 +111,10 @@ export class TicketReconciler {
   ): Promise<void> {
     if (this.destroyed || !Array.isArray(blocks) || blocks.length === 0) return
     this.hostDoc = hostDoc
-    for (const uuid of opts.historyUuids ?? []) this.suppressedBlocks.delete(uuid.toLowerCase())
+    for (const uuid of opts.historyUuids ?? []) {
+      this.suppressedBlocks.delete(uuid.toLowerCase())
+      this.markUserChanged(uuid)
+    }
 
     const candidateUuids = new Set<string>()
     for (const blk of blocks) {
@@ -165,6 +176,20 @@ export class TicketReconciler {
     for (const timer of this.ticketIdleTimers) clearTimeout(timer)
     this.ticketIdleTimers.clear()
     this.blocksWaitingOnTicket.clear()
+    this.userChangedBlocks.clear()
+  }
+
+  private markUserChanged(uuid: string): void {
+    const now = Date.now()
+    for (const [key, until] of this.userChangedBlocks) {
+      if (until <= now) this.userChangedBlocks.delete(key)
+    }
+    this.userChangedBlocks.set(uuid.toLowerCase(), now + USER_CHANGED_BLOCK_TTL_MS)
+  }
+
+  private isUserChanged(uuid: string): boolean {
+    const until = this.userChangedBlocks.get(uuid.toLowerCase())
+    return until !== undefined && until > Date.now()
   }
 
   public async resolveByRenamingCanonical(
@@ -189,7 +214,7 @@ export class TicketReconciler {
       if (dupPage) {
         // The duplicate is deleted after this move, so an unreadable (`null`) or unconfirmed
         // empty tree must abort before anything is written instead of merging nothing.
-        const dupBlocks = await logseq.Editor.getPageBlocksTree(dupPage.uuid)
+        const dupBlocks = await logseq.Editor.getPageBlocksTree(pageTreeId(dupPage, actualDupName))
         if (
           !Array.isArray(dupBlocks) ||
           (dupBlocks.length === 0 &&
@@ -296,7 +321,7 @@ export class TicketReconciler {
 
       // Only delete the duplicate when it is confirmed empty; an unreadable or stale tree keeps it.
       if (dupPage && (await isPageConfirmedEmpty(dupPage.uuid, dupPage.name || actualDupName))) {
-        await logseq.Editor.deletePage(actualDupName)
+        await this.mutations.deletePageKeepingRoute(actualDupName)
         this.store.removeLocalEntity(actualDupName)
         this.callbacks.showToast(
           `Restored links to ${canonical.ticketId} "${canonical.title}"`,
@@ -318,6 +343,7 @@ export class TicketReconciler {
   private async processBlockUuid(uuid: string, hostDoc: Document | null): Promise<void> {
     if (this.isBlockSuppressed(uuid)) return
     if (await isBlockActivelyEditing(uuid, hostDoc)) {
+      this.markUserChanged(uuid)
       this.deferredBlockUuids.add(uuid)
       this.scheduleFlushDeferred(hostDoc, 450)
       return
@@ -374,6 +400,21 @@ export class TicketReconciler {
         logseq.Editor.getPage(canonical.originalName),
         logseq.Editor.getPage(link.originalName),
       ])
+
+      // A uuid-less page at a name the entity was just renamed away from is what Logseq leaves
+      // there while re-parsing stale property text: not a rename request, and acting on it would
+      // rename the entity back (DT-5). Unless the user changed this block (typed the old title
+      // back, or undid the rename): that is a rename back. Any other uuid-less page is one the
+      // user's typing created: Logseq creates the pages a page-properties block links without a
+      // uuid.
+      if (
+        targetPage &&
+        !targetPage.uuid &&
+        !this.isUserChanged(blockUuid) &&
+        this.mutations.wasRecentlyRenamedFrom(link.originalName)
+      ) {
+        continue
+      }
 
       // A missing target page has nothing to lose. An existing one counts as empty only when
       // confirmed; otherwise it is classified as non-empty and surfaces as a conflict instead of
@@ -484,6 +525,7 @@ export class TicketReconciler {
     try {
       if (await isBlockActivelyEditing(blockUuid, this.hostDoc)) {
         // Still being typed into: the regular deferral re-checks it once editing ends.
+        this.markUserChanged(blockUuid)
         this.deferredBlockUuids.add(blockUuid)
         this.scheduleFlushDeferred(this.hostDoc, 450)
         return
@@ -517,7 +559,7 @@ export class TicketReconciler {
     if (stubPageName.trim().toLowerCase() !== canonical.lowerName) {
       const stubPage = await logseq.Editor.getPage(stubPageName)
       if (stubPage) {
-        await logseq.Editor.deletePage(stubPage.originalName || stubPage.name || stubPageName)
+        await this.mutations.deletePageKeepingRoute(stubPage.originalName || stubPage.name || stubPageName)
       }
       this.store.removeLocalEntity(stubPageName, false)
     }
