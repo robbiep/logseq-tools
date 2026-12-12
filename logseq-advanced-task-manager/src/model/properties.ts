@@ -174,6 +174,24 @@ export function parseCustomPropertyRawValues(
   return pickCustomPropertyRawValues(raw)
 }
 
+/**
+ * The page a cloned Task/Project was cloned from (U-19): Block 1's `clones:: [[<source page>]]`
+ * as a bare page name (first link), or `null` when absent. Read like `parent-task::`: from
+ * `block1Content` when it is a properties block, else from Logseq's page properties
+ * (`fallbackProps`, only when Block 1 was not read).
+ */
+export function parseClonesValue(
+  block1Content: string | null | undefined,
+  fallbackProps?: Record<string, unknown> | null
+): string | null {
+  if (typeof block1Content === 'string') {
+    return isPropertiesBlock(block1Content)
+      ? parsePageLinkValue(parseRawProperties(block1Content)['clones'])
+      : null
+  }
+  return parsePageLinkValue(normalizePropertyObject(fallbackProps)['clones'])
+}
+
 export interface ParsedProjectFields {
   status: string | null
   priority: Priority | null
@@ -383,15 +401,20 @@ export function replacePageLinkListTarget(
 /**
  * The entity-record fields derived from Block 1's content. Spread into a record whenever its
  * Block 1 is (re)written or re-read, so the content, its properties-block flag, the status
- * history from its `latm` comment and the custom property values never disagree.
+ * history from its `latm` comment, the custom property values and the `clones::` source never
+ * disagree.
  */
 export function block1RecordFields(
   content: string
-): Pick<EntityRecord, 'rawBlock1Content' | 'hasPropertiesBlock' | 'statusHistory' | 'customProperties'> {
+): Pick<
+  EntityRecord,
+  'rawBlock1Content' | 'hasPropertiesBlock' | 'statusHistory' | 'customProperties' | 'clones'
+> {
   return {
     rawBlock1Content: content,
     hasPropertiesBlock: isPropertiesBlock(content),
     statusHistory: parseBlock1Meta(content).history,
     customProperties: parseCustomPropertyRawValues(content),
+    clones: parseClonesValue(content),
   }
 }

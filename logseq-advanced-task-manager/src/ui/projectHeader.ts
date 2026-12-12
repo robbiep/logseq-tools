@@ -33,6 +33,7 @@ import {
   renderGroupedList,
 } from './groupedList'
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
+import { createClonesTimestampItem } from './clonesLink'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createHeaderLabelChips, createMetaPill } from './metaPill'
@@ -397,7 +398,8 @@ export function renderProjectHeader(
   if (customBar) metaBar.appendChild(customBar)
   card.appendChild(metaBar)
 
-  if (project.createdAt || project.editedAt || project.statusChangedAt) {
+  const clonesItem = createClonesTimestampItem(ctx, project)
+  if (project.createdAt || project.editedAt || project.statusChangedAt || clonesItem) {
     const tsRow = doc.createElement('div')
     tsRow.className = 'latm-timestamps-row'
     if (project.createdAt) {
@@ -424,6 +426,8 @@ export function renderProjectHeader(
       statusChangedEl.textContent = `Status changed: ${formatShortTimestampDisplay(project.statusChangedAt, undefined, store.dateFormat)}`
       tsRow.appendChild(statusChangedEl)
     }
+    // U-19: the clone source, right after `Status changed:`.
+    if (clonesItem) tsRow.appendChild(clonesItem)
     card.appendChild(tsRow)
   }
 

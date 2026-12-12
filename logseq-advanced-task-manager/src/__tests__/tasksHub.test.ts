@@ -2213,7 +2213,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const taskActions = Array.from(
       container.querySelectorAll('[data-latm-bulk-bar="true"] [data-latm-bulk-action], [data-latm-bulk-bar="true"] .latm-bulk-sep')
     ).map((el) => el.getAttribute('data-latm-bulk-action') ?? 'sep')
-    expect(taskActions.slice(-3)).toEqual(['sep', 'duplicate', 'delete'])
+    expect(taskActions.slice(-3)).toEqual(['sep', 'clone', 'delete'])
 
     // Bulk priority update
     const bulkPrioBtn = container.querySelector(
@@ -2364,7 +2364,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       const actions = Array.from(bulkBar()!.querySelectorAll('[data-latm-bulk-action]')).map((el) =>
         el.getAttribute('data-latm-bulk-action')
       )
-      expect(actions).toEqual(['status', 'priority', 'start', 'target', 'labels', 'duplicate', 'delete'])
+      expect(actions).toEqual(['status', 'priority', 'start', 'target', 'labels', 'clone', 'delete'])
 
       const projByTicket = new Map(
         ctx.store.getAllProjects().map((p) => [p.ticketId, p.originalName])
@@ -2444,7 +2444,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const actions = Array.from(
       container.querySelectorAll('[data-latm-bulk-bar="true"] [data-latm-bulk-action], [data-latm-bulk-bar="true"] .latm-bulk-sep')
     ).map((el) => el.getAttribute('data-latm-bulk-action') ?? 'sep')
-    expect(actions.slice(-3)).toEqual(['sep', 'duplicate', 'delete'])
+    expect(actions.slice(-3)).toEqual(['sep', 'clone', 'delete'])
 
     // Bulk delete goes through the confirm modal.
     ; (container.querySelector('[data-latm-bulk-action="delete"]') as HTMLButtonElement).click()

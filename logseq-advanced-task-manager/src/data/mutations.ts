@@ -95,12 +95,17 @@ export interface CreateTaskInput {
   labels?: string[]
   /**
    * Extra Block 1 property lines written as-is (raw values, keyed as read from Markdown), e.g.
-   * every other property of the page being duplicated (F1.8). The plugin's own keys and
+   * every other property of the page being cloned (F1.8). The plugin's own keys and
    * `id`/`alias`/identity keys are dropped (`pickDuplicableProperties`).
    */
   extraProperties?: Record<string, string>
   /** Note blocks (with children) inserted below Block 1 instead of the blank note block (F1.8). */
   bodyBlocks?: IBatchBlock[]
+  /**
+   * Clone (U-19): page name of the Task this one is cloned from, written as
+   * `clones:: [[<page>]]` (resolved through `resolveEntityRef`, like `parent-task::`).
+   */
+  clones?: string | null
   bodyLines?: string[]
   /**
    * Internal (promotion with children to move): skip the blank editable note block that a
@@ -120,6 +125,8 @@ export interface CreateProjectInput {
   extraProperties?: Record<string, string>
   /** As in `CreateTaskInput.bodyBlocks`. */
   bodyBlocks?: IBatchBlock[]
+  /** As in `CreateTaskInput.clones`, for the source Project. */
+  clones?: string | null
 }
 
 /** Progress of one bulk operation, emitted on start, after each item, and once when done. */
@@ -890,6 +897,7 @@ export class EntityMutations {
     // Resolved after `createPage`, as close to the write as possible: a rename may have landed.
     const project = this.resolveEntityRef(input.project, 'project')
     const parentTask = this.resolveEntityRef(input.parentTask, 'task')
+    const clones = this.resolveEntityRef(input.clones, 'task')
     const propsMap: Record<string, string | null> = {
       ...pickDuplicableProperties(input.extraProperties ?? {}),
       status,
@@ -902,6 +910,7 @@ export class EntityMutations {
       created: nowTs,
       edited: nowTs,
       'status-changed': nowTs,
+      clones: clones ? toWikiLink(clones) : null,
     }
     // The initial transition lives in Block 1's `latm` comment (B2.6): no separate history block.
     const block1Content = serializeProperties(propsMap, {
@@ -970,6 +979,7 @@ export class EntityMutations {
     const targetDate = this.normalizeDateInput(input.targetDate)
     const labels = (input.labels ?? []).map((l) => l.trim()).filter(Boolean)
     const nowTs = this.formatNowTimestamp()
+    const clones = this.resolveEntityRef(input.clones, 'project')
 
     const propsMap: Record<string, string | null> = {
       ...pickDuplicableProperties(input.extraProperties ?? {}),
@@ -981,6 +991,7 @@ export class EntityMutations {
       created: nowTs,
       edited: nowTs,
       'status-changed': nowTs,
+      clones: clones ? toWikiLink(clones) : null,
     }
     const block1Content = serializeProperties(propsMap, {
       order: null,
@@ -1857,9 +1868,9 @@ export class EntityMutations {
   /**
    * Re-points links to a renamed Task/Project page, in case Logseq OG did not rewrite the
    * wiki-links inside page properties: `project::` (project renamed) / `parent-task::` (task
-   * renamed) on child tasks, and every custom `Node` (`page-link`) property on Tasks and
-   * Projects whose raw value links `oldPageName` (DT-5; single or multi-link, see
-   * `replacePageLinkListTarget`). A stale link would make Logseq re-create the old page on the
+   * renamed) on child tasks, every clone's `clones::` (U-19), and every custom `Node`
+   * (`page-link`) property on Tasks and Projects whose raw value links `oldPageName` (DT-5;
+   * single or multi-link, see `replacePageLinkListTarget`). A stale link would make Logseq re-create the old page on the
    * next re-parse. Each affected page gets at most ONE Block 1 write (no `edited::` stamp), and
    * only when something on disk actually changed.
    */
@@ -1907,6 +1918,8 @@ export class EntityMutations {
           target(entity).nodeKeys.push(def.key)
         }
       }
+      // A clone's `clones:: [[<source>]]` (U-19) follows its source's rename like a Node link.
+      if ((entity.clones ?? '').toLowerCase() === oldLower) target(entity).nodeKeys.push('clones')
     }
 
     // Block 1s written here are re-parsed by that write: `reparseStalePropertyLinks` skips them.
@@ -2173,20 +2186,21 @@ export class EntityMutations {
   }
 
   /**
-   * Duplicate (F1.8): creates one new task per selected task via `createTask` with the same
-   * title, every Block 1 property (plugin fields and any other user property, except `id`
-   * and `alias`) and a copy of all note blocks. The copy gets a new ticket ID, fresh
-   * `created`/`edited`/`status-changed` stamps and history, and no manual rank (sorts after
-   * ranked tasks). Resolves the new records in selection order.
+   * Clone (F1.8, U-19): creates one new task per selected task via `createTask` titled
+   * `Clone of <title>` (`cloneTitle`), with every Block 1 property (plugin fields and any other
+   * user property, except `id`, `alias` and the source's own `clones::`), a copy of all note
+   * blocks, and `clones:: [[<source page>]]` pointing at the selected task. The clone gets a
+   * new ticket ID, fresh `created`/`edited`/`status-changed` stamps and history, and no manual
+   * rank (sorts after ranked tasks). Resolves the new records in selection order.
    */
-  public async bulkDuplicateTasks(taskPageNames: string[]): Promise<TaskRecord[]> {
+  public async bulkCloneTasks(taskPageNames: string[]): Promise<TaskRecord[]> {
     const created: TaskRecord[] = []
-    await this.runBulk(taskPageNames, TASKS_DUPLICATED, async (pageName, epoch) => {
+    await this.runBulk(taskPageNames, TASKS_CLONED, async (pageName, epoch) => {
       const task = this.store.getTask(pageName)
       if (!task) return
       const { properties, bodyBlocks } = await this.readPageForCopy(task, epoch)
       const { task: copy } = await this.createTask({
-        title: task.title,
+        title: cloneTitle(task.title),
         status: task.status,
         project: task.project,
         priority: task.priority,
@@ -2196,6 +2210,7 @@ export class EntityMutations {
         labels: task.labels,
         extraProperties: properties,
         bodyBlocks,
+        clones: task.originalName,
       })
       created.push(copy)
     })
@@ -2227,15 +2242,15 @@ export class EntityMutations {
     })
   }
 
-  /** Duplicate (F1.8): like `bulkDuplicateTasks`, via `createProject`; linked tasks are not copied. */
-  public async bulkDuplicateProjects(projectPageNames: string[]): Promise<ProjectRecord[]> {
+  /** Clone (F1.8, U-19): like `bulkCloneTasks`, via `createProject`; linked tasks are not copied. */
+  public async bulkCloneProjects(projectPageNames: string[]): Promise<ProjectRecord[]> {
     const created: ProjectRecord[] = []
-    await this.runBulk(projectPageNames, PROJECTS_DUPLICATED, async (pageName, epoch) => {
+    await this.runBulk(projectPageNames, PROJECTS_CLONED, async (pageName, epoch) => {
       const project = this.store.getProject(pageName)
       if (!project) return
       const { properties, bodyBlocks } = await this.readPageForCopy(project, epoch)
       const { project: copy } = await this.createProject({
-        title: project.title,
+        title: cloneTitle(project.title),
         status: project.status,
         priority: project.priority,
         startDate: project.startDate,
@@ -2243,6 +2258,7 @@ export class EntityMutations {
         labels: project.labels,
         extraProperties: properties,
         bodyBlocks,
+        clones: project.originalName,
       })
       created.push(copy)
     })
@@ -2530,7 +2546,7 @@ export class EntityMutations {
   }
 
   /**
-   * Reads an entity page for Duplicate (F1.8): Block 1's raw properties, and its note blocks
+   * Reads an entity page for Clone (F1.8): Block 1's raw properties, and its note blocks
    * (everything below Block 1) as an `insertBatchBlock` batch. `id::` lines are dropped so the copies get fresh UUIDs (two
    * blocks with one UUID corrupt the graph); `((refs))` keep pointing at the original blocks.
    */
@@ -2833,8 +2849,13 @@ function stripBlockIdLines(content: string): string {
     .join('\n')
 }
 
-const TASKS_DUPLICATED = { one: 'task', many: 'tasks', verb: 'duplicated' }
-const PROJECTS_DUPLICATED = { one: 'project', many: 'projects', verb: 'duplicated' }
+const TASKS_CLONED = { one: 'task', many: 'tasks', verb: 'cloned' }
+const PROJECTS_CLONED = { one: 'project', many: 'projects', verb: 'cloned' }
+
+/** Title of a clone (U-19): `Clone of <original title>`. */
+export function cloneTitle(title: string): string {
+  return `Clone of ${title}`
+}
 
 /** Adds `add` (case-insensitively unique) and removes `removeLower` from a label list. */
 function modifyLabels(labels: string[], add?: string, removeLower?: string): string[] {

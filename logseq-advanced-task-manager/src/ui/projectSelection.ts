@@ -226,14 +226,14 @@ export function createProjectSelectionController(opts: {
 
     addSep()
 
-    addActionBtn('duplicate', 'Duplicate', 'copy', () => {
+    addActionBtn('clone', 'Clone', 'copy', () => {
       const count = selectedNames.length
       const plural = count === 1 ? '' : 's'
       reportFailure(
         ctx,
-        mutations.bulkDuplicateProjects(selectedNames).then(() => {
+        mutations.bulkCloneProjects(selectedNames).then(() => {
           clearSelection()
-          ctx.showToast(`Duplicated ${count} project${plural}`, 'info')
+          ctx.showToast(`Cloned ${count} project${plural}`, 'info')
         })
       )
     })

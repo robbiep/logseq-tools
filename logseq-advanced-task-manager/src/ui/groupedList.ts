@@ -696,14 +696,14 @@ export function renderGroupedList(
     addSep()
 
     bar.appendChild(
-      makeActionBtn('duplicate', 'Duplicate', 'copy', () => {
+      makeActionBtn('clone', 'Clone', 'copy', () => {
         const count = selectedNames.length
         const plural = count === 1 ? '' : 's'
         reportFailure(
           ctx,
-          mutations.bulkDuplicateTasks(selectedNames).then(() => {
+          mutations.bulkCloneTasks(selectedNames).then(() => {
             selection.clear()
-            ctx.showToast(`Duplicated ${count} task${plural}`, 'info')
+            ctx.showToast(`Cloned ${count} task${plural}`, 'info')
           })
         )
       })

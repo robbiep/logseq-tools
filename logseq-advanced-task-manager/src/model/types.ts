@@ -341,6 +341,12 @@ export interface TaskRecord {
    * Set together with `rawBlock1Content` via `block1RecordFields`.
    */
   customProperties: Record<string, string>
+  /**
+   * Page name of the Task/Project this one was cloned from (U-19, Block 1 `clones::`), or
+   * `null`/absent when it is not a clone. Set together with `rawBlock1Content` via
+   * `block1RecordFields`.
+   */
+  clones?: string | null
 }
 
 export interface ProjectRecord {
@@ -375,6 +381,12 @@ export interface ProjectRecord {
    * Set together with `rawBlock1Content` via `block1RecordFields`.
    */
   customProperties: Record<string, string>
+  /**
+   * Page name of the Task/Project this one was cloned from (U-19, Block 1 `clones::`), or
+   * `null`/absent when it is not a clone. Set together with `rawBlock1Content` via
+   * `block1RecordFields`.
+   */
+  clones?: string | null
 }
 
 export type EntityRecord = TaskRecord | ProjectRecord

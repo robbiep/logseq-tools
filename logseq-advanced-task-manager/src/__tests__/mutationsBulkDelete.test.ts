@@ -439,8 +439,8 @@ describe('EntityMutations bulk / delete / cascade', () => {
     })
   })
 
-  describe('bulk duplicate (F1.8)', () => {
-    it('copies every property and the whole note tree into new tasks with new IDs', async () => {
+  describe('bulk clone (F1.8, U-19)', () => {
+    it('copies every property and the whole note tree into new "Clone of" tasks with new IDs', async () => {
       const t1 = taskPage(1, { project: P1, labels: 'red, blue' })
       t1.blocks = [
         `${t1.blocks![0] as string}\npriority:: High\nestimate:: 3\nicon:: 🚀\nalias:: Rocket\nid:: 6500a1b2-0000-4000-8000-000000000001`,
@@ -449,38 +449,81 @@ describe('EntityMutations bulk / delete / cascade', () => {
       ]
       const { fake, store, mutations, progress } = await setup([projectPage(P1, 1), t1, taskPage(2)])
 
-      const copies = await mutations.bulkDuplicateTasks([taskName(1), taskName(2)])
+      const copies = await mutations.bulkCloneTasks([taskName(1), taskName(2)])
 
-      expect(copies.map((c) => c.originalName)).toEqual(['Tasks/(T-3) Task 1', 'Tasks/(T-4) Task 2'])
-      const copy = store.getTask('Tasks/(T-3) Task 1')!
-      expect(copy).toMatchObject({ status: 'Todo', project: P1, priority: 'High', labels: ['red', 'blue'], order: null })
-      const b1 = block1(fake, 'Tasks/(T-3) Task 1')
+      const C1 = 'Tasks/(T-3) Clone of Task 1'
+      const C2 = 'Tasks/(T-4) Clone of Task 2'
+      expect(copies.map((c) => c.originalName)).toEqual([C1, C2])
+      const copy = store.getTask(C1)!
+      expect(copy).toMatchObject({
+        title: 'Clone of Task 1',
+        status: 'Todo',
+        project: P1,
+        priority: 'High',
+        labels: ['red', 'blue'],
+        order: null,
+        clones: taskName(1),
+      })
+      const b1 = block1(fake, C1)
+      expect(b1).toContain(`clones:: [[${taskName(1)}]]`)
       expect(b1).toContain('estimate:: 3')
       expect(b1).toContain('icon:: 🚀')
       expect(b1).not.toContain('alias::')
       expect(b1).not.toContain('id::')
+      // `clones` is a plugin key, not a custom property value.
+      expect(copy.customProperties).not.toHaveProperty('clones')
 
-      const [, first, second] = fake.inspect.blocks('Tasks/(T-3) Task 1')
+      const [, first, second] = fake.inspect.blocks(C1)
       expect(first.content).toBe('First note')
       expect((first.children as { content: string }[]).map((c) => c.content)).toEqual(['Nested child'])
       expect(second.content).toBe('Second note')
       // A body-less source gets one blank note, like a new task.
-      expect(fake.inspect.contents('Tasks/(T-4) Task 2').slice(1)).toEqual([''])
+      expect(fake.inspect.contents(C2).slice(1)).toEqual([''])
       // Originals are untouched.
       expect(fake.inspect.contents(taskName(1))[1]).toContain('First note')
+      expect(store.getTask(taskName(1))?.clones ?? null).toBeNull()
       expect(progress.at(-1)).toMatchObject({ total: 2, completed: 2, done: true })
     })
 
-    it('duplicates projects with their notes', async () => {
+    it('clones projects with their notes and a clones:: link to the source', async () => {
       const p2 = projectPage(P2, 2)
       p2.blocks = ['status:: Backlog\nowner:: Ada', 'Plan']
       const { fake, store, mutations } = await setup([projectPage(P1, 1), p2])
-      const copies = await mutations.bulkDuplicateProjects([P2])
-      expect(copies.map((c) => c.originalName)).toEqual(['Projects/(P-3) Growth'])
-      expect(store.getProject('Projects/(P-3) Growth')?.status).toBe('Backlog')
-      const contents = fake.inspect.contents('Projects/(P-3) Growth')
+      const copies = await mutations.bulkCloneProjects([P2])
+      const C = 'Projects/(P-3) Clone of Growth'
+      expect(copies.map((c) => c.originalName)).toEqual([C])
+      expect(store.getProject(C)).toMatchObject({ status: 'Backlog', title: 'Clone of Growth', clones: P2 })
+      const contents = fake.inspect.contents(C)
       expect(contents[0]).toContain('owner:: Ada')
+      expect(contents[0]).toContain(`clones:: [[${P2}]]`)
       expect(contents.slice(1)).toEqual(['Plan'])
+    })
+
+    it('points a clone of a clone at its direct source, never the original', async () => {
+      const t2 = taskPage(2)
+      t2.blocks = [`${t2.blocks![0] as string}\nclones:: [[${taskName(1)}]]`]
+      const { fake, store, mutations } = await setup([taskPage(1), t2])
+      expect(store.getTask(taskName(2))?.clones).toBe(taskName(1))
+
+      await mutations.bulkCloneTasks([taskName(2)])
+
+      const C = 'Tasks/(T-3) Clone of Task 2'
+      const b1 = block1(fake, C)
+      expect(b1).toContain(`clones:: [[${taskName(2)}]]`)
+      expect(b1).not.toContain(taskName(1))
+      expect(store.getTask(C)?.clones).toBe(taskName(2))
+    })
+
+    it("re-points a clone's clones:: link when its source is renamed", async () => {
+      const t2 = taskPage(2)
+      t2.blocks = [`${t2.blocks![0] as string}\nclones:: [[${taskName(1)}]]`]
+      const { fake, store, mutations } = await setup([taskPage(1), t2])
+
+      const renamed = 'Tasks/(T-1) Renamed'
+      await mutations.repairReferencesAfterRename('task', taskName(1), renamed)
+
+      expect(block1(fake, taskName(2))).toContain(`clones:: [[${renamed}]]`)
+      expect(store.getTask(taskName(2))?.clones).toBe(renamed)
     })
   })
 })
