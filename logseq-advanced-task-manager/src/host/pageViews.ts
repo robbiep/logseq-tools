@@ -791,6 +791,8 @@ export class PageViewsManager {
     const entity = this.resolveMountedEntity(this.mountedMain, this.mountedMain.pageLower)
     if (!entity) {
       this.unmountMain()
+      // Converted to the other type (U-22): the route may already show its new page.
+      this.syncMainRoute()
       return
     }
 

@@ -163,6 +163,12 @@ export class TaskManagerStore {
    * real (non-stub) entity is cached under it again.
    */
   private reassignedNames = new Set<string>()
+  /**
+   * Pages converted to the other entity type or a regular page this session (U-22), by lower-cased
+   * old name. Navigating to the old name (e.g. Back) would make Logseq recreate it as an empty
+   * Task/Project, so it redirects like a pre-rename name (`host/staleEntityRedirect.ts`).
+   */
+  private convertedPages = new Map<string, { pageName: string; uuid?: string }>()
   private pageMovedListener: ((move: EntityPageMove) => void) | null = null
   private labelsCache = new Set<string>()
   /**
@@ -698,6 +704,23 @@ export class TaskManagerStore {
     if (parsed) this.reassignedNames.add(parsed.lowerName)
   }
 
+  /** Records that the entity cached as `oldName` was converted into `pageName` (U-22). */
+  public markEntityConverted(oldName: string, pageName: string, uuid?: string): void {
+    this.markTicketReassigned(oldName)
+    this.convertedPages.set(oldName.trim().toLowerCase(), { pageName, uuid })
+  }
+
+  /**
+   * The page the Task/Project named `oldName` was converted into, or `null` when it wasn't or a
+   * real entity is cached under that name again. `pageName` is the name at conversion; `uuid`
+   * finds the page if it was renamed or converted since.
+   */
+  public getConvertedPage(oldName: string): { pageName: string; uuid?: string } | null {
+    const held = this.getEntityByPageName(oldName)
+    if (held && !isBareStubRecord(held)) return null
+    return this.convertedPages.get(oldName.trim().toLowerCase()) ?? null
+  }
+
   /**
    * The page to use for `name`: `name` itself unless it is a Task/Project page name (of
    * `type`, when given) that is not cached (or is cached only as a bare stub); then the live
@@ -788,6 +811,7 @@ export class TaskManagerStore {
     this.entitiesByTicketIdAll.clear()
     this.lowerNameByUuid.clear()
     this.reassignedNames.clear()
+    this.convertedPages.clear()
     this.unconfirmedWrites.clear()
     this.cancelUnconfirmedRechecks()
     this.contentSignatures.clear()

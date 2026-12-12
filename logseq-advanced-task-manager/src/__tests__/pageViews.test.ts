@@ -2190,6 +2190,32 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     expect(mainHeader()).toBeNull()
   })
 
+  it('swaps the open header for the new type when the page was converted (U-22)', async () => {
+    await manager.sync()
+    const AS_TASK = 'Tasks/(T-3) Q4 Launch'
+    // Logseq's rename redirect lands before the store's change is notified.
+    window.location.hash = `#/page/${encodeURIComponent(AS_TASK)}`
+    setMainTitle(AS_TASK)
+    store.removeLocalEntity(OLD, false)
+    store.upsertLocalEntity(createTaskRecord({ numericId: 3, title: 'Q4 Launch', uuid: 'page-p5' }))
+    expect(mainHeader()).toBeNull()
+    expect(document.querySelectorAll('[data-latm-mount="task-header"]')).toHaveLength(1)
+    expect(document.documentElement.classList.contains('latm-entity-route-pending')).toBe(false)
+    window.location.hash = ''
+  })
+
+  it('shows the native page when the open entity was converted to a page (U-22)', async () => {
+    await manager.sync()
+    window.location.hash = '#/page/Q4%20Launch'
+    setMainTitle('Q4 Launch')
+    store.removeLocalEntity(OLD)
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    expect(document.querySelector('[data-latm-mount]')).toBeNull()
+    expect(pageEl.className).not.toContain('latm-')
+    expect(document.documentElement.classList.contains('latm-entity-route-pending')).toBe(false)
+    window.location.hash = ''
+  })
+
   it('keeps a Right Sidebar Project header mounted across a rename', async () => {
     currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
     setMainTitle('Daily Notes')

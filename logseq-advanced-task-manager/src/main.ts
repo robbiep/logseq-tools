@@ -31,6 +31,7 @@ import { reportFailure, showFailureToast } from './reportFailure'
 import { STYLES } from './styles'
 import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
+import { convertFromPageMenu } from './ui/conversion'
 import {
   closeActiveModal,
   openConfirmDeleteModal,
@@ -486,6 +487,16 @@ async function main(): Promise<void> {
     if (!e?.uuid) return
     await ctx.openPromoteModalForBlock(e.uuid)
   })
+
+  // Logseq's own page `...` menu. Items can't depend on the page: see `convertFromPageMenu`.
+  for (const [label, target] of [
+    ['Convert to Task', 'task'],
+    ['Convert to Project', 'project'],
+  ] as const) {
+    logseq.App.registerPageMenuItem(label, (e) => {
+      if (e?.page) convertFromPageMenu(ctx, e.page, target)
+    })
+  }
 
   logseq.App.registerCommandPalette(
     {
