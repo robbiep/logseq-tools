@@ -484,7 +484,10 @@ describe('Hub row property dialogs (F1.6.1)', () => {
         '.latm-proj-row, .latm-proj-list-row, .latm-proj-card'
       )!
 
-      rowEl.querySelector<HTMLElement>('.latm-pill-status-btn')!.click()
+      const statusBtn = rowEl.querySelector<HTMLElement>(
+        viewMode === 'table' ? '.latm-proj-col-status button' : '.latm-pill-status-btn'
+      )!
+      statusBtn.click()
       expect(current()!.textContent).toBe('Active')
       action('filter', current()!)!.click()
       expect(openHubTempView).toHaveBeenLastCalledWith({
