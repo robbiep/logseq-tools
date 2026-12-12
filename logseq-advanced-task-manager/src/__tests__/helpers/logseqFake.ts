@@ -54,6 +54,8 @@ export interface FakePageSeed {
   noUuid?: boolean
   properties?: Record<string, unknown>
   journal?: boolean
+  /** `whiteboard` for a whiteboard page. */
+  type?: string
   blocks?: FakeBlockSeed[]
   /**
    * The page's `:block/file` (a `.md` file on disk), as answered by `answerEmptinessQueries`.
@@ -91,6 +93,7 @@ interface FakePage {
   originalName: string
   properties: Record<string, unknown>
   journal: boolean
+  type?: string
   noUuid: boolean
   file: string | null
   children: FakeBlock[]
@@ -245,6 +248,7 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       originalName: seed.name,
       properties: { ...seed.properties },
       journal: seed.journal ?? false,
+      type: seed.type,
       noUuid: seed.noUuid ?? false,
       file:
         typeof seed.file === 'string'
@@ -268,6 +272,7 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     name: page.originalName.toLowerCase(),
     originalName: page.originalName,
     'journal?': page.journal,
+    type: page.type,
     properties: { ...page.properties },
     format: 'markdown',
   })

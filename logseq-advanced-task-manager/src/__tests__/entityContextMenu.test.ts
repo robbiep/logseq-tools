@@ -4,6 +4,7 @@ import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/type
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { clearKeyboardGrab } from '../ui/dragReorder'
+import { closeActiveModal } from '../ui/modals'
 import { closeAllPopovers, hasAnyActivePopover } from '../ui/popoverManager'
 import { clearProjectHeaderControllers, renderProjectHeader } from '../ui/projectHeader'
 import { clearTaskHeaderControllers, renderTaskHeader } from '../ui/taskHeader'
@@ -293,6 +294,10 @@ describe('entity context menu (U-21)', () => {
         expect(item(`convert-${to}`).textContent).toBe(label)
         item(`convert-${to}`).click()
         expect(menus()).toHaveLength(0)
+        if (to === 'page') {
+          expect(convert).not.toHaveBeenCalled()
+          document.querySelector<HTMLElement>('.latm-btn-danger')!.click()
+        }
         expect(convert).toHaveBeenCalledExactlyOnceWith(source.originalName, to)
         await nextTick()
         expect(ctx.showToast).toHaveBeenCalledExactlyOnceWith(toast, 'success')
@@ -306,8 +311,10 @@ describe('entity context menu (U-21)', () => {
       renderTask()
       headerButton().click()
       item('convert-page').click()
+      document.querySelector<HTMLElement>('.latm-btn-danger')!.click()
       await nextTick()
       expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('already exists'), 'error')
+      closeActiveModal()
 
       convert.mockResolvedValueOnce({ newPageName: 'X', ticketId: 'P-3', failedPages: ['Tasks/(T-3) Child'] })
       headerButton().click()

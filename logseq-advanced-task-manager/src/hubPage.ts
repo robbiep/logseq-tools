@@ -25,8 +25,8 @@ export const NAMESPACE_PAGE_PANES: ReadonlyMap<string, RedirectHubPane> = new Ma
   ['projects', 'projects'],
 ])
 
-/** Whether `pageName` is a page the plugin owns or redirects, so no note can live there. */
+/** Whether the plugin owns or redirects `pageName`, or Logseq itself needs it (`Contents`). */
 export function isReservedPageName(pageName: string): boolean {
   const lower = pageName.trim().toLowerCase()
-  return lower === TASKS_HUB_PAGE_LOWER || NAMESPACE_PAGE_PANES.has(lower)
+  return lower === 'contents' || lower === TASKS_HUB_PAGE_LOWER || NAMESPACE_PAGE_PANES.has(lower)
 }

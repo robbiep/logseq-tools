@@ -80,7 +80,7 @@ describe('EntityMutations.convertEntity', () => {
    * T-9 Root > T-1 Alpha (P-1) > T-2 Child > T-3 Grandchild, T-4 Clone of T-1, all but T-9 and T-4
    * in P-1. The rename also rewrites `[[links]]`, as Logseq OG's does.
    */
-  async function setup(extra: Array<{ name: string; blocks?: string[]; journal?: boolean }> = []) {
+  async function setup(extra: Array<{ name: string; blocks?: string[]; journal?: boolean; type?: string }> = []) {
     const pages = [
       { name: 'Tasks', blocks: [''] },
       { name: PROJECT, blocks: [PROJECT_BLOCK1, 'Project note'] },
@@ -356,6 +356,23 @@ describe('EntityMutations.convertEntity', () => {
     expect(fake.inspect.page(TASK)).toBeNull()
   })
 
+  it.each([
+    ['Contents', 'reserved'],
+    ['Today', 'journal page'],
+    ['Dec 5th, 2031', 'journal page'],
+    ['Board', 'whiteboard'],
+  ])('does not turn a task titled %s into that page, even when it is empty', async (title, message) => {
+    const { fake, mutations } = await setup([
+      { name: `Tasks/(T-7) ${title}`, blocks: ['status:: Todo'] },
+      { name: 'Contents', blocks: [''] },
+      { name: 'Today', blocks: [''], journal: true },
+      { name: 'Board', blocks: [''], type: 'whiteboard' },
+    ])
+    await expect(mutations.convertEntity(`Tasks/(T-7) ${title}`, 'page')).rejects.toThrow(message)
+    expect(fake.Editor.deletePage).not.toHaveBeenCalled()
+    expect(fake.Editor.renamePage).not.toHaveBeenCalled()
+  })
+
   describe('convertPageToEntity', () => {
     it.each([
       ['task', 'Tasks/(T-10) Some Page'],
@@ -422,11 +439,13 @@ describe('EntityMutations.convertEntity', () => {
       ['Contents', 'needs the page'],
       ['Dec 5th, 2026', 'journal'],
       ['Parent', 'below it'],
+      ['Board', 'whiteboard'],
     ])('refuses %s without renaming anything', async (name, message) => {
       const { fake, mutations } = await setup([
         { name: 'Contents', blocks: ['x'] },
         { name: 'Dec 5th, 2026', blocks: ['x'], journal: true },
         { name: 'Parent', blocks: ['x'] },
+        { name: 'Board', blocks: ['x'], type: 'whiteboard' },
         { name: 'Parent/Child', blocks: ['x'] },
       ])
       await expect(mutations.convertPageToEntity(name, 'task')).rejects.toThrow(message)

@@ -4,36 +4,53 @@
  */
 
 import type { ConvertEntityResult } from '../data/mutations'
-import type { ConversionTarget } from '../model/convertEntity'
 import { parseEntityPageName } from '../model/naming'
 import type { EntityRecord, EntityType } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
+import { openConfirmDeleteModal } from './modals'
 
 type ConversionContext = Pick<UiContext, 'store' | 'mutations' | 'showToast'>
 
-function reportConversion(
+async function announceConversion(
   ctx: ConversionContext,
   source: string,
   work: Promise<ConvertEntityResult>
-): void {
-  reportFailure(
-    ctx,
-    work.then(({ newPageName, ticketId, failedPages }) => {
-      const done = `Converted ${source} to ${ticketId ?? `page "${newPageName}"`}`
-      if (failedPages.length === 0) ctx.showToast(done, 'success')
-      else ctx.showToast(`${done}, but could not update: ${failedPages.join(', ')}`, 'warning')
-    })
-  )
+): Promise<void> {
+  const { newPageName, ticketId, failedPages } = await work
+  const done = `Converted ${source} to ${ticketId ?? `page "${newPageName}"`}`
+  if (failedPages.length === 0) ctx.showToast(done, 'success')
+  else ctx.showToast(`${done}, but could not update: ${failedPages.join(', ')}`, 'warning')
+}
+
+/**
+ * Asks before converting an entity to a regular page: unlike the other conversions, that drops
+ * data (status history, manual order, links from its tasks) which converting back can't restore.
+ */
+export function confirmConvertToPage(ctx: UiContext, entity: EntityRecord): void {
+  const detached =
+    entity.entityType === 'task'
+      ? 'Its subtasks are detached.'
+      : 'Its tasks move to Unassigned, and saved views and Hub filters stop filtering by it.'
+  openConfirmDeleteModal(ctx, {
+    title: `Convert ${entity.ticketId} to a page?`,
+    message:
+      `"${entity.title}" keeps its notes, properties and links, but leaves the Tasks Hub and loses ` +
+      `its status history and manual order. ${detached} Converting it back does not restore these.`,
+    confirmLabel: 'Convert to Page',
+    onConfirm: () =>
+      announceConversion(ctx, entity.ticketId, ctx.mutations.convertEntity(entity.originalName, 'page')),
+  })
 }
 
 /** Converts one entity in place. On its own page Logseq's rename moves the route along. */
 export function convertEntity(
   ctx: ConversionContext,
   entity: EntityRecord,
-  target: ConversionTarget
+  target: EntityType
 ): void {
-  reportConversion(ctx, entity.ticketId, ctx.mutations.convertEntity(entity.originalName, target))
+  const work = ctx.mutations.convertEntity(entity.originalName, target)
+  reportFailure(ctx, announceConversion(ctx, entity.ticketId, work))
 }
 
 /**
@@ -47,7 +64,7 @@ export function convertFromPageMenu(
   target: EntityType
 ): void {
   if (!parseEntityPageName(pageName)) {
-    reportConversion(ctx, 'page', ctx.mutations.convertPageToEntity(pageName, target))
+    reportFailure(ctx, announceConversion(ctx, 'page', ctx.mutations.convertPageToEntity(pageName, target)))
     return
   }
   const entity = ctx.store.getLiveEntity(pageName)

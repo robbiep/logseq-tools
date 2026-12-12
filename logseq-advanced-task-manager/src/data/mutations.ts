@@ -1,4 +1,4 @@
-import type { BlockEntity, IBatchBlock } from '@logseq/libs/dist/LSPlugin'
+import type { BlockEntity, IBatchBlock, PageEntity } from '@logseq/libs/dist/LSPlugin'
 import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
 import {
   customPropertyKeyRenameMaps,
@@ -75,6 +75,12 @@ import type { TodoSyncManager } from './todoSync'
  * on disk, so it lands in the same `updateBlock` as the property changes (B2.6).
  */
 type Block1MetaUpdate = (current: Block1Meta) => Block1Meta
+
+/** What kind of page Logseq manages `page` as, when it is neither a note nor an entity. */
+function specialPageKind(page: PageEntity): 'journal page' | 'whiteboard' | null {
+  if (page['journal?']) return 'journal page'
+  return page.type === 'whiteboard' ? 'whiteboard' : null
+}
 
 /** What a page rename or Block 1 write needs to know: an entity record, or any regular page. */
 type PageIdentity = Pick<EntityRecord, 'uuid' | 'originalName' | 'lowerName'>
@@ -1707,8 +1713,18 @@ export class EntityMutations {
     }
     if (isReservedPageName(newPageName) || parseEntityPageName(newPageName)) {
       throw new Error(
-        `"${newPageName}" is a page name reserved for Tasks and Projects. Rename ${existing.ticketId} first.`
+        `"${newPageName}" is a page name reserved for Logseq or this plugin. Rename ${existing.ticketId} first.`
       )
+    }
+    // Checked before `clearRenameTarget`, which would delete today's journal while it is empty. A
+    // date in the graph's format is refused without a page too: Logseq would use it as the journal.
+    const taken = await logseq.Editor.getPage(newPageName)
+    this.assertGraph(epoch)
+    const special = this.normalizeDateInput(newPageName) === `[[${newPageName}]]`
+      ? 'journal page'
+      : taken && specialPageKind(taken)
+    if (special) {
+      throw new Error(`"${newPageName}" is the name of a ${special}. Rename ${existing.ticketId} first.`)
     }
     const dependents = this.tasksLinking(existing)
     await this.clearRenameTarget(
@@ -1741,7 +1757,7 @@ export class EntityMutations {
    * gets its status and dates back, mapped as by `convertEntity` if it was the other type;
    * otherwise the status is the default one. `created::` is kept when set.
    *
-   * Throws without changing anything for a page that can't become one: missing, a journal,
+   * Throws without changing anything for a page that can't become one: missing, a journal or whiteboard,
    * owned by Logseq or this plugin, already a Task/Project, or with namespace child pages.
    */
   public async convertPageToEntity(
@@ -1758,8 +1774,9 @@ export class EntityMutations {
       const lowerName = originalName.toLowerCase()
       const refuse = (reason: string) => new Error(`"${originalName}" can't be converted: ${reason}.`)
       if (parseEntityPageName(originalName)) throw refuse('it already is a Task or Project')
-      if (page['journal?']) throw refuse('it is a journal page')
-      if (isReservedPageName(originalName) || lowerName === 'contents') {
+      const special = specialPageKind(page)
+      if (special) throw refuse(`it is a ${special}`)
+      if (isReservedPageName(originalName)) {
         throw refuse('Logseq or this plugin needs the page under that name')
       }
       // Logseq renames these along, to `Tasks/(T-N) <title>/<child>`: each would read as another

@@ -27,7 +27,7 @@ import type { CustomPropertyDef, EntityRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
-import { convertEntity } from './conversion'
+import { confirmConvertToPage, convertEntity } from './conversion'
 import { createCheckboxBox, CUSTOM_PROPERTY_TYPE_ICONS, openCustomPropertyEditor } from './customPropertyFields'
 import {
   type EntityDateField,
@@ -291,7 +291,7 @@ export function openEntityContextMenu(
       id: `convert-${target}`,
       label: `Convert to ${label}`,
       icon: createUiIcon(doc, icon, 14),
-      run: (e) => convertEntity(ctx, e, target),
+      run: (e) => (target === 'page' ? confirmConvertToPage(ctx, e) : convertEntity(ctx, e, target)),
     })
     const convert = [
       entity.entityType === 'task'
