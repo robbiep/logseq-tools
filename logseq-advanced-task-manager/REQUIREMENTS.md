@@ -353,14 +353,14 @@ Applies anywhere a rendered `a.page-ref` links to a Task (`Tasks/(T-N) ...`) or 
 ### 6.2 Custom Task Page View (`[[Tasks/(T-N) <Title>]]`)
 When the user navigates to any Task page in the main viewport:
 - **Title bar replacement:** Visually hide Logseq's default page title element (which would otherwise show `Tasks/(T-42) Call dad`) and mount a dedicated **Task Page Header** directly above the page's blocks.
-- **Raw properties visibility:** When `hideRawPropertiesOnEntityPages` is enabled (default `true`), visually hide Block 1's raw property block (only when Block 1 really is a properties block). The header must offer a `"Show raw properties"` / `"Hide raw properties"` toggle so users can inspect or hand-edit raw Markdown properties. *(Not currently reachable from the UI — see Known Discrepancies.)*
+- **Raw properties visibility:** When `hideRawPropertiesOnEntityPages` is enabled (default `true`), visually hide Block 1's raw property block (only when Block 1 really is a properties block). The header must offer a `"Show raw properties"` / `"Hide raw properties"` toggle so users can inspect or hand-edit raw Markdown properties. The toggle is in the header's context menu; with the setting off raw properties always show, so it is omitted.
 - **Native Hierarchy section:** Logseq's redundant namespace **Hierarchy** section is hidden on Task, Project, and `[[Tasks]]` pages.
 - **Header layout:**
   1. **Breadcrumb / Identity Row:**
      - `Tasks` clickable breadcrumb (opens `[[Tasks Hub]]` on the Tasks pane; `Shift+Click` opens it in the right sidebar).
      - **Project breadcrumb** (if assigned — opens the Project page) and **Parent Task breadcrumb** (if this task is a subtask); `Shift+Click` opens either in the right sidebar.
      - Distinct **`T-42`** ticket chip (clicking copies `[[Tasks/(T-42) Call dad]]` to the clipboard with toast feedback).
-     - **Delete** (trash) button opening the Delete Task confirmation.
+     - **`...`** button opening the **context menu**, shared by Tasks and Projects: **Show / Hide raw properties**, **Copy page reference** (copies `[[Tasks/(T-42) Call dad]]`), **Clone**, and **Delete** (opens the delete confirmation). Clicking a drag handle in any list without dragging opens the same menu with **Edit properties ›** instead of the raw properties toggle: a submenu of every editable built-in property plus the custom properties that apply, each opening its existing dialog (checkboxes toggle directly).
   2. **Editable Title Row:**
      - Displays **only** the human title (`Call dad`) in large page-title typography — no `Tasks/(T-42)` prefix; `[[Page]]` links in the title are clickable.
      - Clicking edits inline (with `[[` page autocomplete); `Enter` or `blur` sanitizes and renames to `Tasks/(T-42) <NewTitle>`; `Escape` reverts.
@@ -390,7 +390,7 @@ When the user navigates to any Project page:
      - `Projects` breadcrumb (opens the Hub's **Projects** pane; `Shift+Click` opens it in the right sidebar).
      - Distinct **`P-5`** ticket chip (click to copy `[[Projects/(P-5) Q4 Launch]]`).
      - Completion progress bar & count (e.g., `4 / 7 tasks completed`, Section 4.1).
-     - **Delete** (trash) button opening the Delete Project confirmation.
+     - **`...`** button opening the context menu (Section 6.2).
   2. **Editable Title Row:**
      - Displays **only** `"Q4 Launch"`; editing renames to `Projects/(P-5) <NewTitle>` and repairs `project::` links on child tasks.
   3. **Interactive Metadata Bar:**
@@ -665,6 +665,5 @@ npm run check   # typecheck, lint, test, build
 
 Cases where the current code does not meet this spec and looks like a bug rather than an intentional change. Fix the code (not this document) unless the requirement is deliberately dropped.
 
-1. **No raw-properties toggle (Sections 6.2, 6.3, 4.2).** `UiContext.toggleRawPropsForPage` exists in `src/main.ts` and `src/host/pageViews.ts` honors it, but no UI calls it: the Task and Project headers have no overflow menu or toggle. With `hideRawPropertiesOnEntityPages` on, users cannot reveal raw Block 1 properties except by turning the setting off. The setting's own description in `src/main.ts` still promises "a toggle in the page header menu".
-2. **`defaultHubGroupBy` is ignored on Hub open (Section 4.2).** `PageViewsManager.createInitialHubState()` in `src/host/pageViews.ts` overrides the grouping from `createDefaultFilterState()` with `groupBy: 'status'`, so the setting (default `'project'`, labelled "Default grouping mode when opening the [[Tasks]] Hub") has no visible effect; it is only used as a fallback when sanitizing persisted views.
-3. **`/New Task` and `/New Project` append instead of inserting at the cursor (Section 6.5).** `insertLinkIntoBlock()` in `src/main.ts` sets the block to `<existing content> <link>`, so a slash command typed mid-sentence puts the link at the end of the block.
+1. **`defaultHubGroupBy` is ignored on Hub open (Section 4.2).** `PageViewsManager.createInitialHubState()` in `src/host/pageViews.ts` overrides the grouping from `createDefaultFilterState()` with `groupBy: 'status'`, so the setting (default `'project'`, labelled "Default grouping mode when opening the [[Tasks]] Hub") has no visible effect; it is only used as a fallback when sanitizing persisted views.
+2. **`/New Task` and `/New Project` append instead of inserting at the cursor (Section 6.5).** `insertLinkIntoBlock()` in `src/main.ts` sets the block to `<existing content> <link>`, so a slash command typed mid-sentence puts the link at the end of the block.

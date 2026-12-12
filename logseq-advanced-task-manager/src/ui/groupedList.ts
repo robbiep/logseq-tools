@@ -51,6 +51,7 @@ import {
   createDragHandle,
   type DragReorderBinding,
 } from './dragReorder'
+import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContextMenu'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
@@ -115,6 +116,7 @@ export function patchGroupedList(
 }
 
 export function clearGroupedListResources(container: HTMLElement): void {
+  closeEntityContextMenuIn(container)
   groupedListPatchers.delete(container)
   const controllers = groupedListControllers.get(container)
   if (controllers) {
@@ -1308,6 +1310,11 @@ export function renderGroupedList(
           'data-latm-row-select',
           'data-latm-subtask-toggle',
         ],
+        onHandleClick: (key, handle) => {
+          const meta = rowMetaByLower.get(key)
+          const task = meta ? latestTask(meta) : null
+          if (task) openEntityContextMenu(ctx, task, handle)
+        },
         beforeRefocus: cancelScrollAnchor,
       }
     )
@@ -1370,6 +1377,7 @@ export function renderGroupedList(
       drag?.refreshItems([{ key: newEntry.lowerName, el: newEntry.rowEl, handle: newEntry.handleEl }])
     }
 
+    closeEntityContextMenuIn(oldRow)
     // The old handle's focus loss must not release a keyboard grab.
     const swap = () => oldRow.replaceWith(next.rowEl)
     if (drag) drag.preservingGrab(swap)
@@ -1733,7 +1741,7 @@ function renderTaskRowAndSubtasks(
       attr: 'data-latm-drag-handle',
       ticketId: task.ticketId,
       label: task.title,
-      title: 'Drag to reorder (or Space/Enter + Arrow keys)',
+      title: 'Click for actions, drag to reorder (or Space/Enter + Arrow keys)',
     })
   }
 

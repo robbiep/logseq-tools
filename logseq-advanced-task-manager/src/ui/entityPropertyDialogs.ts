@@ -1,6 +1,6 @@
 import { resolveStatusDefinition } from '../model/workflows'
 import { labelColorSaver } from './labelColorPalette'
-import type { ProjectRecord, TaskRecord } from '../model/types'
+import type { EntityRecord, ProjectRecord, TaskRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
@@ -32,6 +32,19 @@ export type EntityDateField = 'scheduled' | 'due' | 'startDate' | 'targetDate'
 type DialogContext = UiContext
 
 const paneOf = (entity: Entity) => (entity.entityType === 'task' ? 'tasks' : 'projects')
+
+/**
+ * `entity` as the store caches it now (by page uuid, else name), else `entity` itself: it may have
+ * been edited or renamed since a control was rendered with it.
+ */
+export function latestEntity<T extends EntityRecord>(ctx: UiContext, entity: T): T {
+  const { store } = ctx
+  const byUuid = store.getEntityByUuid(entity.uuid)
+  if (byUuid?.entityType === entity.entityType) return byUuid as T
+  const byName =
+    entity.entityType === 'task' ? store.getTask(entity.originalName) : store.getProject(entity.originalName)
+  return (byName as T | null) ?? entity
+}
 
 /** Writes one field patch to `entity`'s Block 1, reporting failures as a toast. */
 function updateEntity(

@@ -66,6 +66,15 @@ export const CUSTOM_PROPERTY_TYPE_ICONS: Record<CustomPropertyDef['type'], UiIco
   'page-link': 'externalLink',
 }
 
+/** The checked / empty box of a checkbox property (its control carries `aria-checked`). */
+export function createCheckboxBox(doc: Document, checked: boolean): HTMLSpanElement {
+  const box = doc.createElement('span')
+  box.className = `latm-cprop-checkbox${checked ? ' latm-cprop-checkbox-checked' : ''}`
+  box.setAttribute('aria-hidden', 'true')
+  if (checked) box.appendChild(createUiIcon(doc, 'check', 10))
+  return box
+}
+
 /**
  * The custom property pills of `entity`, as a meta bar row, or `null` when no definition
  * applies to its type.
@@ -74,8 +83,6 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
   const { doc, store } = ctx
   const defs = getCustomPropertyDefsFor(store.settings.customProperties, entity.entityType)
   if (defs.length === 0) return null
-
-  const propActions = createHeaderPropertyActions(ctx, entity.entityType === 'task' ? 'tasks' : 'projects')
 
   const bar = doc.createElement('div')
   bar.className = 'latm-meta-bar latm-cprop-bar'
@@ -94,13 +101,9 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
       pill.className = 'latm-meta-pill latm-cprop-checkbox-pill forbid-edit'
       pill.setAttribute('role', 'checkbox')
       pill.setAttribute('aria-checked', String(checked))
-      const box = doc.createElement('span')
-      box.className = `latm-cprop-checkbox ${checked ? 'latm-cprop-checkbox-checked' : ''}`.trim()
-      box.setAttribute('aria-hidden', 'true')
-      if (checked) box.appendChild(createUiIcon(doc, 'check', 10))
       // `<Label>: [ ]`
       lbl.textContent = `${def.label}:`
-      pill.append(lbl, box)
+      pill.append(lbl, createCheckboxBox(doc, checked))
     } else {
       const display = formatCustomPropertyDisplay(def, raw, { dateFormat: store.dateFormat })
       pill.className = `latm-meta-pill ${display ? '' : 'latm-meta-pill-muted'} forbid-edit`
@@ -112,7 +115,7 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
     pill.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openCustomPropertyEditor(ctx, entity, def, pill, (value) => propActions.custom(def, value))
+      openCustomPropertyEditor(ctx, entity, def, pill)
     })
     bar.appendChild(pill)
   }
@@ -130,18 +133,18 @@ function save(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef, valu
 type ValueActions = (value: string) => PropertyDialogActions | null
 
 /**
- * Opens the editor of `def` for `entity`, anchored at `anchorEl`. With `actionsFor`, the
- * editor shows the F1.6 filter/open buttons for the current value(s) (and dates the journal-page
- * arrow); without it, it renders as a plain editor.
+ * Opens the editor of `def` for `entity`, anchored at `anchorEl`, with the F1.6 filter/open
+ * buttons for the current value(s) (dates: the journal-page arrow).
  */
 export function openCustomPropertyEditor(
   ctx: UiContext,
   entity: EntityRecord,
   def: CustomPropertyDef,
-  anchorEl: HTMLElement,
-  actionsFor?: ValueActions
+  anchorEl: HTMLElement
 ): void {
   const { doc, store } = ctx
+  const actions = createHeaderPropertyActions(ctx, entity.entityType === 'task' ? 'tasks' : 'projects')
+  const actionsFor: ValueActions = (value) => actions.custom(def, value)
   const raw = entity.customProperties[def.key] ?? null
   const anchor = toAnchorRect(anchorEl)
   switch (def.type) {
@@ -155,7 +158,7 @@ export function openCustomPropertyEditor(
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => save(ctx, entity, def, formatted),
         onClear: () => save(ctx, entity, def, null),
-        onOpenDatePage: actionsFor ? ctx.openPage : undefined,
+        onOpenDatePage: ctx.openPage,
       })
       return
     case 'select':
@@ -258,12 +261,12 @@ function openValuePopover(
   entity: EntityRecord,
   def: CustomPropertyDef,
   anchor: AnchorRect,
-  actionsFor?: ValueActions
+  actionsFor: ValueActions
 ): void {
   const { doc } = ctx
   const currentRaw = entity.customProperties[def.key]?.trim() || null
   const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) =>
-    createPropertyActionBar(doc, def.label, currentRaw ? actionsFor?.(currentRaw) : null, closePop)
+    createPropertyActionBar(doc, def.label, currentRaw ? actionsFor(currentRaw) : null, closePop)
   )
 
   const body = doc.createElement('div')
@@ -323,7 +326,7 @@ function openNodePopover(
   entity: EntityRecord,
   def: CustomPropertyDef,
   anchor: AnchorRect,
-  actionsFor?: ValueActions
+  actionsFor: ValueActions
 ): void {
   const { doc } = ctx
   const raw = entity.customProperties[def.key] ?? ''
@@ -343,7 +346,7 @@ function openNodePopover(
     },
     (closePop) =>
       singlePage
-        ? createPropertyActionBar(doc, def.label, actionsFor?.(singlePage), closePop, [
+        ? createPropertyActionBar(doc, def.label, actionsFor(singlePage), closePop, [
             createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS['page-link'], 13),
             currentValueLabel(doc, singlePage),
           ])
@@ -376,7 +379,7 @@ function openNodePopover(
           removeLabel: `Remove ${page}`,
           attr: ['data-latm-cprop-page', page],
           // F1.6: each held page gets its filter / open buttons.
-          trailing: createPropertyActionButtons(doc, actionsFor?.(page), close),
+          trailing: createPropertyActionButtons(doc, actionsFor(page), close),
           onRemove: () => {
             pages = pages.filter((p) => p !== page)
             save(ctx, entity, def, pages.length > 0 ? [...pages] : null)
@@ -524,7 +527,7 @@ function openOptionsPopover(
   entity: EntityRecord,
   def: CustomPropertyDef,
   anchor: AnchorRect,
-  actionsFor?: ValueActions
+  actionsFor: ValueActions
 ): void {
   const { doc, store } = ctx
   const multi = def.type === 'multi-select'

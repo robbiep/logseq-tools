@@ -1054,25 +1054,46 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
     expect(store.getProject('Projects/(P-1) Empty Props')?.hasPropertiesBlock).toBe(false)
   })
 
-  it('renders a direct trashcan delete button instead of the triple-dot overflow menu on Task and Project headers', async () => {
-    // Task page
-    await manager.sync()
-    const taskMount = document.querySelector('[data-latm-mount="task-header"]') as HTMLElement
-    expect(taskMount.querySelector('[aria-label="Task actions"]')).toBeNull()
-    const taskDeleteBtn = taskMount.querySelector('[aria-label="Delete Task"]') as HTMLButtonElement | null
-    expect(taskDeleteBtn).not.toBeNull()
-    taskDeleteBtn!.click()
-    expect(ctx.openConfirmDeleteTask).toHaveBeenCalledWith(task)
+  it('offers the context menu in Task and Project headers, in the main view and the Right Sidebar', async () => {
+    const item = (id: string) =>
+      document.querySelector<HTMLButtonElement>(`[data-latm-mount="entity-context-menu"] [data-latm-menu-item="${id}"]`)
+    const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
+    const sidebarItem = (name: string) =>
+      document.querySelector(`.sidebar-item[data-test-item="${name}"]`) as HTMLElement
 
-    // Project page
+    await manager.sync()
+    expect(document.querySelector('[aria-label="Delete Task"], [aria-label="Delete Project"]')).toBeNull()
+    const checkMenu = (root: HTMLElement, entity: TaskRecord | ProjectRecord) => {
+      const isTask = entity.entityType === 'task'
+      const confirm = isTask ? ctx.openConfirmDeleteTask : ctx.openConfirmDeleteProject
+      // Looked up each time: the toggle re-renders the mounted header.
+      const open = () =>
+        root.querySelector<HTMLButtonElement>(`[aria-label="${isTask ? 'Task' : 'Project'} actions"]`)!.click()
+
+      expect(root.classList.contains('latm-hide-raw-props')).toBe(true)
+      open()
+      expect(item('raw-props')!.textContent).toBe('Show raw properties')
+      item('raw-props')!.click()
+      expect(root.classList.contains('latm-hide-raw-props')).toBe(false)
+      expect(item('raw-props')).toBeNull()
+
+      open()
+      expect(item('raw-props')!.textContent).toBe('Hide raw properties')
+      item('raw-props')!.click()
+      expect(root.classList.contains('latm-hide-raw-props')).toBe(true)
+
+      vi.mocked(confirm).mockClear()
+      open()
+      item('delete')!.click()
+      expect(confirm).toHaveBeenCalledWith(entity, { keepRoute: false })
+    }
+    checkMenu(pageEl, task)
+    checkMenu(sidebarItem('task'), task)
+    checkMenu(sidebarItem('project'), project)
+
     currentPage = { originalName: project.originalName, name: project.lowerName }
     await manager.sync()
-    const projMount = document.querySelector('[data-latm-mount="project-header"]') as HTMLElement
-    expect(projMount.querySelector('[aria-label="Project actions"]')).toBeNull()
-    const projDeleteBtn = projMount.querySelector('[aria-label="Delete Project"]') as HTMLButtonElement | null
-    expect(projDeleteBtn).not.toBeNull()
-    projDeleteBtn!.click()
-    expect(ctx.openConfirmDeleteProject).toHaveBeenCalledWith(project)
+    checkMenu(pageEl, project)
   })
 
   it('persists Tasks and Projects view settings in [[Tasks]] metadata and restores them across a simulated Logseq restart', async () => {

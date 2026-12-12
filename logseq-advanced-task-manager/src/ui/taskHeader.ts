@@ -31,6 +31,7 @@ import {
   renderGroupedList,
 } from './groupedList'
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
+import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
 import { createTimestampsRow } from './timestampsRow'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
@@ -53,9 +54,11 @@ const taskHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteControlle
 
 /**
  * Destroy the autocomplete controllers (and their document listeners) of a header rendered into
- * `container`. Runs on re-render; hosts must also call it before unmounting the container.
+ * `container`, and close its context menu. Runs on re-render; hosts must also call it before
+ * unmounting the container.
  */
 export function clearTaskHeaderControllers(container: HTMLElement): void {
+  closeEntityContextMenuIn(container)
   const existing = taskHeaderControllers.get(container)
   if (existing) {
     for (const ctrl of existing) ctrl.destroy()
@@ -174,19 +177,7 @@ export function renderTaskHeader(
   const spacer = doc.createElement('div')
   spacer.className = 'latm-identity-spacer'
 
-  const deleteBtn = doc.createElement('button')
-  deleteBtn.type = 'button'
-  deleteBtn.className = 'latm-icon-btn latm-icon-btn-danger forbid-edit'
-  deleteBtn.title = 'Delete Task'
-  deleteBtn.setAttribute('aria-label', 'Delete Task')
-  deleteBtn.appendChild(createUiIcon(doc, 'trash', 15))
-  deleteBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    ctx.openConfirmDeleteTask(task)
-  })
-
-  identityRow.append(currentSep, currentCrumb, spacer, deleteBtn)
+  identityRow.append(currentSep, currentCrumb, spacer, createEntityMenuButton(ctx, task))
   card.appendChild(identityRow)
 
   // 2. Editable Title Row

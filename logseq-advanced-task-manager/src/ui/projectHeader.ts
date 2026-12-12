@@ -21,6 +21,7 @@ import {
 } from '../model/workflows'
 import type { UiContext } from './context'
 import {
+  latestEntity,
   openEntityDateDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
@@ -32,6 +33,7 @@ import {
   renderGroupedList,
 } from './groupedList'
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
+import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
 import { createTimestampsRow } from './timestampsRow'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
@@ -64,9 +66,11 @@ export function closeActiveProjectSortPopover(): void {
 
 /**
  * Destroy the autocomplete controllers (and their document listeners) of a header rendered into
- * `container`. Runs on re-render; hosts must also call it before unmounting the container.
+ * `container`, and close its context menu. Runs on re-render; hosts must also call it before
+ * unmounting the container.
  */
 export function clearProjectHeaderControllers(container: HTMLElement): void {
+  closeEntityContextMenuIn(container)
   const existing = projectHeaderControllers.get(container)
   if (existing) {
     for (const ctrl of existing) ctrl.destroy()
@@ -86,13 +90,6 @@ export interface ProjectViewState {
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
   selectionAnchor?: { current: string | null }
-}
-
-/** `project` as the store caches it now (by page uuid, else name), else `project` itself. */
-function latestProjectRecord(ctx: UiContext, project: ProjectRecord): ProjectRecord {
-  const byUuid = project.uuid ? ctx.store.getEntityByUuid(project.uuid) : null
-  if (byUuid?.entityType === 'project') return byUuid
-  return ctx.store.getProject(project.originalName) ?? project
 }
 
 export function renderProjectHeader(
@@ -166,19 +163,7 @@ export function renderProjectHeader(
   const spacer = doc.createElement('div')
   spacer.className = 'latm-identity-spacer'
 
-  const deleteBtn = doc.createElement('button')
-  deleteBtn.type = 'button'
-  deleteBtn.className = 'latm-icon-btn latm-icon-btn-danger forbid-edit'
-  deleteBtn.title = 'Delete Project'
-  deleteBtn.setAttribute('aria-label', 'Delete Project')
-  deleteBtn.appendChild(createUiIcon(doc, 'trash', 15))
-  deleteBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    ctx.openConfirmDeleteProject(project)
-  })
-
-  identityRow.append(projCrumb, currentSep, currentCrumb, spacer, progWrap, deleteBtn)
+  identityRow.append(projCrumb, currentSep, currentCrumb, spacer, progWrap, createEntityMenuButton(ctx, project))
   card.appendChild(identityRow)
 
   // 2. Editable Title Row
@@ -433,7 +418,7 @@ export function renderProjectHeader(
       else openEdit.dispatchEvent(new FocusEvent('blur'))
     }
     // This closure's `project` may predate a rename or field edit: render the record as cached now.
-    renderProjectHeader(container, ctx, latestProjectRecord(ctx, project), viewState)
+    renderProjectHeader(container, ctx, latestEntity(ctx, project), viewState)
   })
   tasksSection.appendChild(tasksHeader)
 

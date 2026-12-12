@@ -256,7 +256,7 @@ async function main(): Promise<void> {
       openPromoteTaskModal(ctx, { blockUuid, rawContent: content })
     },
     openPromoteModalForItem: (item) => openPromoteModalForLegacyItem(ctx, item),
-    openConfirmDeleteTask: (task) => {
+    openConfirmDeleteTask: (task, opts) => {
       const subCount = store
         .getAllTasks()
         .filter((t) => (t.parentTask ?? '').toLowerCase() === task.lowerName).length
@@ -271,11 +271,11 @@ async function main(): Promise<void> {
         onConfirm: async () => {
           await mutations.deleteTask(task.originalName)
           showToast(`Deleted ${task.ticketId}`, 'info')
-          openTasksHubFromUi()
+          if (!opts?.keepRoute) openTasksHubFromUi()
         },
       })
     },
-    openConfirmDeleteProject: (project) => {
+    openConfirmDeleteProject: (project, opts) => {
       const linkedCount = store
         .getAllTasks()
         .filter((t) => (t.project ?? '').toLowerCase() === project.lowerName).length
@@ -286,7 +286,7 @@ async function main(): Promise<void> {
         onConfirm: async () => {
           await mutations.deleteProject(project.originalName)
           showToast(`Deleted ${project.ticketId}`, 'info')
-          openTasksHubFromUi()
+          if (!opts?.keepRoute) openTasksHubFromUi()
         },
       })
     },
