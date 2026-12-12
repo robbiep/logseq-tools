@@ -161,35 +161,31 @@ export function parseCustomPropertyRawValues(
   block1Content: string | null | undefined,
   fallbackProps?: Record<string, unknown> | null
 ): Record<string, string> {
-  if (typeof block1Content === 'string') {
-    return isPropertiesBlock(block1Content)
-      ? pickCustomPropertyRawValues(parseRawProperties(block1Content))
-      : {}
-  }
-  const raw: Record<string, string> = {}
-  for (const [key, value] of Object.entries(normalizePropertyObject(fallbackProps))) {
-    if (value === null || value === undefined) continue
-    raw[key] = Array.isArray(value) ? value.map((v) => String(v)).join(', ') : String(value)
-  }
-  return pickCustomPropertyRawValues(raw)
+  return parseBlock1PropertyFields(block1Content, fallbackProps).customProperties
 }
 
 /**
- * The page a cloned Task/Project was cloned from (U-19): Block 1's `clones:: [[<source page>]]`
- * as a bare page name (first link), or `null` when absent. Read like `parent-task::`: from
- * `block1Content` when it is a properties block, else from Logseq's page properties
- * (`fallbackProps`, only when Block 1 was not read).
+ * The record fields read from Block 1's property lines with ONE parse (hydration runs this per
+ * entity): `customProperties` (see `parseCustomPropertyRawValues`) and `clones`, the page a
+ * cloned Task/Project was cloned from (U-19, `clones:: [[<source page>]]` as a bare page name,
+ * first link; `null` when absent). Same sources as `parseCustomPropertyRawValues`: Block 1 when
+ * read (a prose Block 1 has neither), else Logseq's page properties.
  */
-export function parseClonesValue(
+export function parseBlock1PropertyFields(
   block1Content: string | null | undefined,
   fallbackProps?: Record<string, unknown> | null
-): string | null {
+): { customProperties: Record<string, string>; clones: string | null } {
   if (typeof block1Content === 'string') {
-    return isPropertiesBlock(block1Content)
-      ? parsePageLinkValue(parseRawProperties(block1Content)['clones'])
-      : null
+    const raw = isPropertiesBlock(block1Content) ? parseRawProperties(block1Content) : {}
+    return { customProperties: pickCustomPropertyRawValues(raw), clones: parsePageLinkValue(raw['clones']) }
   }
-  return parsePageLinkValue(normalizePropertyObject(fallbackProps)['clones'])
+  const props = normalizePropertyObject(fallbackProps)
+  const raw: Record<string, string> = {}
+  for (const [key, value] of Object.entries(props)) {
+    if (value === null || value === undefined) continue
+    raw[key] = Array.isArray(value) ? value.map((v) => String(v)).join(', ') : String(value)
+  }
+  return { customProperties: pickCustomPropertyRawValues(raw), clones: parsePageLinkValue(props['clones']) }
 }
 
 export interface ParsedProjectFields {
@@ -414,7 +410,6 @@ export function block1RecordFields(
     rawBlock1Content: content,
     hasPropertiesBlock: isPropertiesBlock(content),
     statusHistory: parseBlock1Meta(content).history,
-    customProperties: parseCustomPropertyRawValues(content),
-    clones: parseClonesValue(content),
+    ...parseBlock1PropertyFields(content),
   }
 }

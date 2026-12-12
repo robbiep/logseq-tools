@@ -1,6 +1,5 @@
 import {
   formatShortDateDisplay,
-  formatShortTimestampDisplay,
   isDateOverdue,
 } from '../model/dates'
 import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
@@ -32,7 +31,7 @@ import {
   renderGroupedList,
 } from './groupedList'
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
-import { createClonesTimestampItem } from './clonesLink'
+import { createTimestampsRow } from './timestampsRow'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createHeaderLabelChips, createMetaPill, truncateHeaderText } from './metaPill'
@@ -418,38 +417,8 @@ export function renderTaskHeader(
   if (customBar) metaBar.appendChild(customBar)
   card.appendChild(metaBar)
 
-  const clonesItem = createClonesTimestampItem(ctx, task)
-  if (task.createdAt || task.editedAt || task.statusChangedAt || clonesItem) {
-    const tsRow = doc.createElement('div')
-    tsRow.className = 'latm-timestamps-row'
-    if (task.createdAt) {
-      const createdEl = doc.createElement('span')
-      createdEl.className = 'latm-timestamp-item latm-tabular-nums'
-      createdEl.setAttribute('data-latm-timestamp', 'created')
-      createdEl.title = `Created: ${task.createdAt}`
-      createdEl.textContent = `Created: ${formatShortTimestampDisplay(task.createdAt, undefined, store.dateFormat)}`
-      tsRow.appendChild(createdEl)
-    }
-    if (task.editedAt) {
-      const editedEl = doc.createElement('span')
-      editedEl.className = 'latm-timestamp-item latm-tabular-nums'
-      editedEl.setAttribute('data-latm-timestamp', 'edited')
-      editedEl.title = `Edited: ${task.editedAt}`
-      editedEl.textContent = `Edited: ${formatShortTimestampDisplay(task.editedAt, undefined, store.dateFormat)}`
-      tsRow.appendChild(editedEl)
-    }
-    if (task.statusChangedAt) {
-      const statusChangedEl = doc.createElement('span')
-      statusChangedEl.className = 'latm-timestamp-item latm-tabular-nums'
-      statusChangedEl.setAttribute('data-latm-timestamp', 'status-changed')
-      statusChangedEl.title = `Status changed: ${task.statusChangedAt}`
-      statusChangedEl.textContent = `Status changed: ${formatShortTimestampDisplay(task.statusChangedAt, undefined, store.dateFormat)}`
-      tsRow.appendChild(statusChangedEl)
-    }
-    // U-19: the clone source, right after `Status changed:`.
-    if (clonesItem) tsRow.appendChild(clonesItem)
-    card.appendChild(tsRow)
-  }
+  const tsRow = createTimestampsRow(ctx, task)
+  if (tsRow) card.appendChild(tsRow)
 
   // 4. Subtasks Section (shared Grouped List subsection for this task)
   const allTasks = store.getAllTasks()

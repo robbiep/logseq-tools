@@ -1077,7 +1077,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 
 .latm-ticket-pill-link:hover,
 .latm-ticket-pill-link:focus-visible {
-  color: var(--ls-link-text-color, #2563eb);
+  color: var(--ls-link-text-color, #3b82f6);
   border-color: currentColor;
 }
 
@@ -4887,7 +4887,7 @@ body.latm-dragging-active,
 
 .latm-cprop-checkbox-checked {
   background: var(--ls-link-text-color, #2563eb);
-  border-color: var(--ls-link-text-color, #2563eb);
+  border-color: var(--ls-link-text-color, #3b82f6);
   color: #fff;
 }
 
