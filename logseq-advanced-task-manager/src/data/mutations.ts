@@ -16,6 +16,7 @@ import {
   conversionPropertyUpdates,
   convertedRecord,
   mapStatusForConversion,
+  type ConversionStamps,
   type ConversionTarget,
 } from '../model/convertEntity'
 import { buildDeleteCleanupGraphStatePatch, type DeletedEntityRef } from '../model/graphState'
@@ -61,7 +62,7 @@ import {
   type StatusTransition,
 } from '../model/statusHistory'
 import { getDefaultStatusName, resolveStatusDefinition } from '../model/workflows'
-import { TASKS_HUB_PAGE_LOWER, TASKS_HUB_PAGE_NAME } from '../hubPage'
+import { isReservedPageName, TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { pageNameFromRouteHash } from '../routeHash'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import { hasPageProperties, isPageConfirmedEmpty } from './pageEmptiness'
@@ -236,9 +237,6 @@ export interface ConvertEntityResult {
    */
   failedPages: string[]
 }
-
-/** Pages the plugin owns (graph state, Hub UI): a Task/Project never becomes one of them. */
-const RESERVED_PAGE_NAMES: ReadonlySet<string> = new Set(['tasks', 'projects', TASKS_HUB_PAGE_LOWER])
 
 type TaskFieldsPatch = Partial<{
   status: string
@@ -1541,12 +1539,7 @@ export class EntityMutations {
       await this.clearRenameTarget(existing, newPageName, epoch)
     }
 
-    this.suppressEditedTouch(existing.originalName)
-    this.suppressEditedTouch(newPageName)
-    await this.renamePagePreservingRoute(existing.originalName, newPageName, epoch)
-    // `renamePage` ran: the rename itself may well have landed.
-    this.assertGraphAfterWrite(epoch)
-    await this.verifyRenameLanded(existing, newPageName, caseOnly, epoch)
+    await this.renamePageVerified(existing, newPageName, caseOnly, epoch)
 
     // The page now lives at `newPageName`: move the store record before any later step can fail.
     this.store.renameLocalEntity(existing.originalName, newPageName)
@@ -1583,6 +1576,21 @@ export class EntityMutations {
     }
   }
 
+  /** Renames `existing`'s page and confirms it landed (`verifyRenameLanded`); changes nothing else. */
+  private async renamePageVerified(
+    existing: EntityRecord,
+    newPageName: string,
+    caseOnly: boolean,
+    epoch: number
+  ): Promise<void> {
+    this.suppressEditedTouch(existing.originalName)
+    this.suppressEditedTouch(newPageName)
+    await this.renamePagePreservingRoute(existing.originalName, newPageName, epoch)
+    // `renamePage` ran: the rename itself may well have landed.
+    this.assertGraphAfterWrite(epoch)
+    await this.verifyRenameLanded(existing, newPageName, caseOnly, epoch)
+  }
+
   /**
    * Converts a Task or Project in place (U-22) into the other entity type (with the next unused
    * ticket ID) or a regular page named by its title. The page is renamed, never recreated, so its
@@ -1615,10 +1623,8 @@ export class EntityMutations {
     return this.withRenameLock(initial.ticketId, async () => {
       this.assertGraph(epoch)
       // Renamed, or converted by an earlier queued call, since the caller looked it up.
-      const existing = initial.uuid ? this.store.getEntityByUuid(initial.uuid) : initial
-      if (existing?.entityType !== initial.entityType) {
-        throw new Error(`${initial.ticketId} no longer exists.`)
-      }
+      const existing = this.liveRecord(initial)
+      if (!existing) throw new Error(`${initial.ticketId} no longer exists.`)
       return target === 'page'
         ? this.convertEntityToPage(existing, epoch)
         : this.convertEntityType(existing, target, epoch)
@@ -1630,7 +1636,11 @@ export class EntityMutations {
     target: EntityType,
     epoch: number
   ): Promise<ConvertEntityResult> {
-    const dependents = this.conversionDependents(existing)
+    // Read before the rename, which makes Logseq rewrite their links.
+    const dependents =
+      existing.entityType === 'project'
+        ? this.tasksLinking(existing)
+        : getDescendantTasks(existing.lowerName, this.store.tasksByLower.values())
     const { pageName: newPageName, ticketId } = await this.withCreationLock(async () => {
       const alloc = await this.allocateUniquePageName(target, existing.title, epoch)
       await this.renameForConversion(existing, alloc.pageName, epoch)
@@ -1639,7 +1649,7 @@ export class EntityMutations {
     })
 
     const status = mapStatusForConversion(existing.status, existing.entityType, this.store.settings)
-    const stamps = {
+    const stamps: ConversionStamps = {
       status,
       edited: this.formatNowTimestamp(),
       statusChanged: status !== existing.status,
@@ -1673,11 +1683,12 @@ export class EntityMutations {
           this.store.upsertLocalEntity({ ...live, ...fields, startDate, targetDate })
         }
       },
-      dependents: dependents.map(({ task, direct }) => {
-        if (target === 'project') {
-          return { task, patch: { project: newPageName, ...(direct ? { parentTask: null } : {}) } }
+      dependents: dependents.map((task) => {
+        if (target === 'task') {
+          return { task, patch: { project: null, ...(task.parentTask ? {} : { parentTask: newPageName }) } }
         }
-        return { task, patch: { project: null, ...(task.parentTask ? {} : { parentTask: newPageName }) } }
+        const isDirect = (task.parentTask ?? '').toLowerCase() === existing.lowerName
+        return { task, patch: { project: newPageName, ...(isDirect ? { parentTask: null } : {}) } }
       }),
     })
     return { newPageName, ticketId, failedPages }
@@ -1691,12 +1702,12 @@ export class EntityMutations {
     if (!newPageName) {
       throw new Error(`${existing.ticketId} has no title to name the page after. Give it one first.`)
     }
-    if (RESERVED_PAGE_NAMES.has(newPageName.toLowerCase()) || parseEntityPageName(newPageName)) {
+    if (isReservedPageName(newPageName) || parseEntityPageName(newPageName)) {
       throw new Error(
         `"${newPageName}" is a page name reserved for Tasks and Projects. Rename ${existing.ticketId} first.`
       )
     }
-    const dependents = this.conversionDependents(existing).filter(({ direct }) => direct)
+    const dependents = this.tasksLinking(existing)
     await this.clearRenameTarget(
       existing,
       newPageName,
@@ -1711,46 +1722,39 @@ export class EntityMutations {
       record: null,
       updateBlock1: async () => {
         await this.patchPageBlock1({ ...existing, originalName: newPageName }, {}, epoch, {
-          meta: () => ({ ...EMPTY_BLOCK1_META }),
+          meta: () => EMPTY_BLOCK1_META,
         })
       },
-      dependents: dependents.map(({ task }) => ({ task, patch: detach })),
+      dependents: dependents.map((task) => ({ task, patch: detach })),
     })
     return { newPageName, ticketId: null, failedPages }
   }
 
-  /**
-   * The tasks a conversion of `entity` has to update, read before the rename (which makes Logseq
-   * rewrite their links). `direct`: the task itself links `entity` as its parent task or project;
-   * a task's deeper descendants are included as not direct.
-   */
-  private conversionDependents(entity: EntityRecord): Array<{ task: TaskRecord; direct: boolean }> {
-    if (entity.entityType === 'project') {
-      return this.store
-        .getAllTasks()
-        .filter((t) => (t.project ?? '').toLowerCase() === entity.lowerName)
-        .map((task) => ({ task, direct: true }))
-    }
-    return getDescendantTasks(entity.lowerName, this.store.tasksByLower.values()).map((task) => ({
-      task,
-      direct: (task.parentTask ?? '').toLowerCase() === entity.lowerName,
-    }))
+  /** The tasks linking `entity` as their parent task (a Task) or project (a Project). */
+  private tasksLinking(entity: EntityRecord): TaskRecord[] {
+    const link = entity.entityType === 'task' ? 'parentTask' : 'project'
+    return this.store
+      .getAllTasks()
+      .filter((t) => (t[link] ?? '').toLowerCase() === entity.lowerName)
   }
 
-  /** Renames a converting page and confirms it landed; nothing else has been changed yet. */
+  /**
+   * Renames a converting page. Blocks like `TODO [[Projects/(P-1) X]]` become linked TODOs of the
+   * new task by this rename alone: that echo must not set its status.
+   */
   private async renameForConversion(
     existing: EntityRecord,
     newPageName: string,
     epoch: number
   ): Promise<void> {
-    this.suppressEditedTouch(existing.originalName)
+    this.suppressConversionEcho(newPageName)
+    await this.renamePageVerified(existing, newPageName, false, epoch)
+  }
+
+  /** (Re)opens the own-write windows of a converted page: no `edited::` stamp, no TODO sync. */
+  private suppressConversionEcho(newPageName: string): void {
     this.suppressEditedTouch(newPageName)
-    // Blocks like `TODO [[Projects/(P-1) X]]` become linked TODOs of the new task by this rename
-    // alone: that echo must not set its status.
     this.todoSync.suppress(`page:${newPageName.toLowerCase()}`)
-    await this.renamePagePreservingRoute(existing.originalName, newPageName, epoch)
-    this.assertGraph(epoch)
-    await this.verifyRenameLanded(existing, newPageName, false, epoch)
   }
 
   /**
@@ -1780,13 +1784,11 @@ export class EntityMutations {
     }
     await this.store.batch(async () => {
       this.cleanUpRemovedEntityGraphState(existing)
-      this.store.removeLocalEntity(existing.originalName, false)
+      this.store.removeLocalEntity(existing.originalName)
       this.store.markEntityConverted(existing.originalName, newPageName, existing.uuid)
-      if (steps.record) this.store.upsertLocalEntity(steps.record, false)
-      this.store.notify()
+      if (steps.record) this.store.upsertLocalEntity(steps.record)
 
-      this.suppressEditedTouch(newPageName)
-      this.todoSync.suppress(`page:${newPageName.toLowerCase()}`)
+      this.suppressConversionEcho(newPageName)
       await attempt(newPageName, steps.updateBlock1)
       this.assertGraph(epoch)
 
@@ -1810,8 +1812,7 @@ export class EntityMutations {
         newPageName,
         epoch
       )
-      this.suppressEditedTouch(newPageName)
-      this.todoSync.suppress(`page:${newPageName.toLowerCase()}`)
+      this.suppressConversionEcho(newPageName)
     })
     return failedPages
   }
@@ -2357,11 +2358,7 @@ export class EntityMutations {
     const proj = this.store.getProject(projectPageName)
     if (!proj) return
 
-    const linkedTasks = this.store
-      .getAllTasks()
-      .filter((t) => (t.project ?? '').toLowerCase() === proj.lowerName)
-
-    for (const task of linkedTasks) {
+    for (const task of this.tasksLinking(proj)) {
       await this.nestedStep(
         this.applyTaskFields(task.originalName, { project: null }, { syncTodos: false }, epoch)
       )
@@ -2396,11 +2393,7 @@ export class EntityMutations {
     const task = this.store.getTask(taskPageName)
     if (!task) return
 
-    const directSubtasks = this.store
-      .getAllTasks()
-      .filter((t) => (t.parentTask ?? '').toLowerCase() === task.lowerName)
-
-    for (const sub of directSubtasks) {
+    for (const sub of this.tasksLinking(task)) {
       await this.nestedStep(
         this.applyTaskFields(
           sub.originalName,

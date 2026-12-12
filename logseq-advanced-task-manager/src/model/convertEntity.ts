@@ -10,33 +10,33 @@ import type {
   ParsedEntityName,
   PluginSettings,
   ProjectRecord,
-  ProjectStatusCategory,
   StatusCategory,
   TaskRecord,
-  TaskStatusCategory,
 } from './types'
 import { getDefaultStatusName, getStatusList } from './workflows'
 
 /** What a Task or Project can be converted into: the other entity type or a regular page. */
 export type ConversionTarget = EntityType | 'page'
 
-/** The category with the same meaning in the other entity type's workflow. */
-const TASK_TO_PROJECT_CATEGORY: Record<TaskStatusCategory, ProjectStatusCategory> = {
+/** The category with the same meaning in the other entity type's workflow (both directions). */
+const OTHER_TYPE_CATEGORY: Record<StatusCategory, StatusCategory> = {
   backlog: 'backlog',
-  unstarted: 'planned',
-  started: 'active',
-  blocked: 'paused',
   completed: 'completed',
   canceled: 'canceled',
+  unstarted: 'planned',
+  planned: 'unstarted',
+  started: 'active',
+  active: 'started',
+  blocked: 'paused',
+  paused: 'blocked',
 }
 
-const PROJECT_TO_TASK_CATEGORY: Record<ProjectStatusCategory, TaskStatusCategory> = {
-  backlog: 'backlog',
-  planned: 'unstarted',
-  active: 'started',
-  paused: 'blocked',
-  completed: 'completed',
-  canceled: 'canceled',
+/** What a conversion to the other type writes besides moving the dates. */
+export interface ConversionStamps {
+  status: string
+  edited: string
+  /** The status name changed, so `status-changed` is stamped too. */
+  statusChanged: boolean
 }
 
 /**
@@ -59,10 +59,7 @@ export function mapStatusForConversion(
   const fallback = getDefaultStatusName(to, settings)
   const source = getStatusList(from, settings).find((s) => s.name.toLowerCase() === lower)
   if (!source) return fallback
-  const category: StatusCategory =
-    from === 'task'
-      ? TASK_TO_PROJECT_CATEGORY[source.category as TaskStatusCategory]
-      : PROJECT_TO_TASK_CATEGORY[source.category as ProjectStatusCategory]
+  const category = OTHER_TYPE_CATEGORY[source.category]
   const sameCategory = targets.filter((s) => s.category === category)
   return (sameCategory.find((s) => s.name === fallback) ?? sameCategory[0])?.name ?? fallback
 }
@@ -91,7 +88,7 @@ const DATE_KEYS: Record<EntityType, ReadonlyArray<readonly [from: string, to: st
 export function conversionPropertyUpdates(
   raw: Readonly<Record<string, string>>,
   from: EntityType,
-  stamps: { status: string; edited: string; statusChanged: boolean }
+  stamps: ConversionStamps
 ): Record<string, string | null> {
   const updates: Record<string, string | null> = {
     status: stamps.status,
@@ -114,42 +111,33 @@ export function conversionPropertyUpdates(
 export function convertedRecord(
   source: EntityRecord,
   parsed: ParsedEntityName,
-  stamps: { status: string; edited: string; statusChanged: boolean }
+  stamps: ConversionStamps
 ): EntityRecord {
-  const shared = {
-    uuid: source.uuid,
-    originalName: parsed.originalName,
-    lowerName: parsed.lowerName,
-    ticketId: parsed.ticketId,
-    numericId: parsed.numericId,
-    title: parsed.title,
+  const changed = {
+    ...parsed,
     status: stamps.status,
-    priority: source.priority,
-    labels: source.labels,
-    createdAt: source.createdAt,
     editedAt: stamps.edited,
     statusChangedAt: stamps.statusChanged ? stamps.edited : source.statusChangedAt,
     order: null,
-    rawBlock1Content: source.rawBlock1Content,
-    hasPropertiesBlock: source.hasPropertiesBlock,
-    statusHistory: source.statusHistory,
-    customProperties: source.customProperties,
-    clones: source.clones,
   }
   if (source.entityType === 'task') {
+    const { project, parentTask, scheduled, due, ...shared } = source
     return {
       ...shared,
+      ...changed,
       entityType: 'project',
-      startDate: source.scheduled,
-      targetDate: source.due,
+      startDate: scheduled,
+      targetDate: due,
     } satisfies ProjectRecord
   }
+  const { startDate, targetDate, ...shared } = source
   return {
     ...shared,
+    ...changed,
     entityType: 'task',
     project: null,
     parentTask: null,
-    scheduled: source.startDate,
-    due: source.targetDate,
+    scheduled: startDate,
+    due: targetDate,
   } satisfies TaskRecord
 }

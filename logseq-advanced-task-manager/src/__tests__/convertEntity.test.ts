@@ -5,12 +5,11 @@ import { TodoSyncManager } from '../data/todoSync'
 import { isPossiblyStaleEntityName, resolveStaleEntityTarget } from '../host/staleEntityRedirect'
 import { conversionPropertyUpdates, mapStatusForConversion } from '../model/convertEntity'
 import { parseBlock1Meta } from '../model/latmBlock1'
-import { parseBlock1PropertyFields, parseProjectProperties, parseRawProperties, parseTaskProperties } from '../model/properties'
+import { parseRawProperties } from '../model/properties'
 import { createDefaultFilterState } from '../model/query'
 import { projectViewSortKey, taskViewSortKey } from '../model/graphState'
 import type { PluginSettings, SavedView, StatusDefinition } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
-import { createProjectRecord, createTaskRecord } from './helpers/factories'
 import { answerEmptinessQueries, createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
 
 /** U-22: converting Tasks and Projects into each other or into regular pages. */
@@ -116,23 +115,7 @@ describe('EntityMutations.convertEntity', () => {
 
     const store = new TaskManagerStore()
     store.updateSettings({})
-    for (const page of pages) {
-      const id = /\((T|P)-(\d+)\) (.*)$/.exec(page.name)
-      if (!id) continue
-      const raw = page.blocks![0]
-      const shared = {
-        uuid: fake.inspect.page(page.name)!.uuid, numericId: Number(id[2]), title: id[3], originalName: page.name,
-        rawBlock1Content: raw, hasPropertiesBlock: true, statusHistory: parseBlock1Meta(raw).history,
-        ...parseBlock1PropertyFields(raw), order: parseBlock1Meta(raw).order,
-      }
-      const withStatus = <T extends { status: string | null }>(f: T) => ({ ...f, status: f.status! })
-      store.upsertLocalEntity(
-        id[1] === 'T'
-          ? createTaskRecord({ ...shared, ...withStatus(parseTaskProperties(raw)) })
-          : createProjectRecord({ ...shared, ...withStatus(parseProjectProperties(raw)) }),
-        false
-      )
-    }
+    await store.refreshPages(pages.map((page) => page.name))
     store.hasHydratedGraph = true
     const view: SavedView = {
       id: 'v1', name: 'V', preset: 'all', viewMode: 'list', showSubtasks: false, showClosedSubtasks: false,

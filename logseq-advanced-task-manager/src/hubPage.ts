@@ -1,3 +1,5 @@
+import type { HubPane } from './model/types'
+
 /**
  * The Tasks Hub UI is mounted on this dedicated leaf page, not on `[[Tasks]]`.
  *
@@ -10,3 +12,21 @@
 export const TASKS_HUB_PAGE_NAME = 'Tasks Hub'
 /** Lowercased form, compared against `page.name` / trimmed lowercased `originalName`. */
 export const TASKS_HUB_PAGE_LOWER = 'tasks hub'
+
+/** The Hub panes a namespace page redirects to. */
+export type RedirectHubPane = Extract<HubPane, 'tasks' | 'projects'>
+
+/**
+ * Lowercased names of the namespace parent pages, each with the Hub pane it redirects to
+ * (`host/projectsRedirect.ts`). The single place to change if the namespace page names change.
+ */
+export const NAMESPACE_PAGE_PANES: ReadonlyMap<string, RedirectHubPane> = new Map([
+  ['tasks', 'tasks'],
+  ['projects', 'projects'],
+])
+
+/** Whether `pageName` is a page the plugin owns or redirects, so no note can live there. */
+export function isReservedPageName(pageName: string): boolean {
+  const lower = pageName.trim().toLowerCase()
+  return lower === TASKS_HUB_PAGE_LOWER || NAMESPACE_PAGE_PANES.has(lower)
+}

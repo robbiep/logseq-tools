@@ -14,12 +14,24 @@ import { parseEntityPageName } from '../model/naming'
  * of a Task/Project converted this session (U-22) redirects the same way, to the page it became.
  */
 export interface StaleEntityRedirectDeps {
-  store: Pick<
-    TaskManagerStore,
-    'getConvertedPage' | 'getLiveEntity' | 'hasHydratedGraph' | 'graphEpoch'
-  >
+  store: StaleNameStore & Pick<TaskManagerStore, 'hasHydratedGraph' | 'graphEpoch'>
   /** `EntityMutations.isRenaming`: the route/store disagree by design while a rename runs. */
   isRenaming: (ticketId: string) => boolean
+}
+
+type StaleNameStore = Pick<TaskManagerStore, 'getConvertedPage' | 'getLiveEntity'>
+
+/** The different page a Task/Project name stands for now; `uuid` is set only for a converted one. */
+function staleNameTarget(
+  pageName: string,
+  store: StaleNameStore
+): { pageName: string; uuid?: string } | null {
+  const parsed = parseEntityPageName(pageName)
+  if (!parsed) return null
+  const converted = store.getConvertedPage(pageName)
+  if (converted) return converted
+  const live = store.getLiveEntity(pageName)
+  return live && live.lowerName !== parsed.lowerName ? { pageName: live.originalName } : null
 }
 
 /**
@@ -27,15 +39,8 @@ export interface StaleEntityRedirectDeps {
  * (`store.getConvertedPage`, `store.getLiveEntity`). Synchronous pre-check: `false` means open
  * `pageName` as is.
  */
-export function isPossiblyStaleEntityName(
-  pageName: string,
-  store: Pick<TaskManagerStore, 'getConvertedPage' | 'getLiveEntity'>
-): boolean {
-  const parsed = parseEntityPageName(pageName)
-  if (!parsed) return false
-  if (store.getConvertedPage(pageName)) return true
-  const live = store.getLiveEntity(pageName)
-  return Boolean(live && live.lowerName !== parsed.lowerName)
+export function isPossiblyStaleEntityName(pageName: string, store: StaleNameStore): boolean {
+  return staleNameTarget(pageName, store) !== null
 }
 
 /**
@@ -55,19 +60,18 @@ export async function resolveStaleEntityTarget(
 ): Promise<string | null> {
   const parsed = parseEntityPageName(pageName)
   if (!parsed || !deps.store.hasHydratedGraph) return null
-  if (!isPossiblyStaleEntityName(pageName, deps.store)) return null
-  const converted = deps.store.getConvertedPage(pageName)
-  const liveName = converted?.pageName ?? deps.store.getLiveEntity(pageName)!.originalName
-  let targetName = liveName
+  const live = staleNameTarget(pageName, deps.store)
+  if (!live) return null
   if (deps.isRenaming(parsed.ticketId)) return null
   const epoch = deps.store.graphEpoch
+  let targetName = live.pageName
 
   try {
     const stale = await logseq.Editor.getPage(pageName)
     if (stale && !(await isPageConfirmedEmpty(stale.uuid, parsed.lowerName))) return null
-    const target = await logseq.Editor.getPage(converted?.uuid ?? liveName)
+    const target = await logseq.Editor.getPage(live.uuid ?? live.pageName)
     if (!target) return null
-    if (converted) targetName = target.originalName || target.name || liveName
+    if (live.uuid) targetName = target.originalName || target.name || targetName
   } catch {
     return null
   }

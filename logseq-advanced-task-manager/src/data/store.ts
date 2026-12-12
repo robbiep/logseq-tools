@@ -712,16 +712,13 @@ export class TaskManagerStore {
 
   /**
    * The page the Task/Project named `oldName` was converted into, or `null` when it wasn't or a
-   * real entity is cached under that name again. `pageName` is the cached entity's current name,
-   * or the name at conversion for a regular page, which `uuid` finds if it was renamed since.
+   * real entity is cached under that name again. `pageName` is the name at conversion; `uuid`
+   * finds the page if it was renamed or converted since.
    */
   public getConvertedPage(oldName: string): { pageName: string; uuid?: string } | null {
-    const converted = this.convertedPages.get(oldName.trim().toLowerCase())
-    if (!converted) return null
     const held = this.getEntityByPageName(oldName)
     if (held && !isBareStubRecord(held)) return null
-    const entity = this.getEntityByUuid(converted.uuid)
-    return entity ? { ...converted, pageName: entity.originalName } : converted
+    return this.convertedPages.get(oldName.trim().toLowerCase()) ?? null
   }
 
   /**
