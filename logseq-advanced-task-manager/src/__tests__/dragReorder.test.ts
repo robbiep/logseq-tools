@@ -414,4 +414,55 @@ describe('bindDragReorder', () => {
     render()
     expect(handleOf('B').getAttribute('aria-pressed')).toBe('true')
   })
+
+  describe('handle clicks (U-21)', () => {
+    const click = (k: string) =>
+      handleOf(k).dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+
+    it('reports a press released within the drag threshold', () => {
+      const onHandleClick = vi.fn()
+      render({ onHandleClick })
+      const handle = handleOf('B')
+      handle.dispatchEvent(pointer('pointerdown', 5, 35))
+      document.dispatchEvent(pointer('pointermove', 5 + DRAG_THRESHOLD_PX - 1, 35))
+      document.dispatchEvent(pointer('pointerup', 5 + DRAG_THRESHOLD_PX - 1, 35))
+      click('B')
+      expect(onHandleClick.mock.calls).toEqual([['B', handle]])
+      expect(commits).toEqual([])
+    })
+
+    it('ignores the click that ends a drag, even one canceled with Escape', async () => {
+      const onHandleClick = vi.fn()
+      render({ onHandleClick })
+      handleOf('B').dispatchEvent(pointer('pointerdown', 5, 35))
+      document.dispatchEvent(pointer('pointermove', 5, 80))
+      document.dispatchEvent(pointer('pointerup', 5, 80))
+      click('B')
+      expect(commits).toHaveLength(1)
+
+      handleOf('B').dispatchEvent(pointer('pointerdown', 5, 35))
+      document.dispatchEvent(pointer('pointermove', 5, 80))
+      key(document, 'Escape')
+      // The button is released (and the click fires) well after the cancel.
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      document.dispatchEvent(pointer('pointerup', 5, 35))
+      click('B')
+      expect(commits).toHaveLength(1)
+      expect(onHandleClick).not.toHaveBeenCalled()
+
+      handleOf('B').dispatchEvent(pointer('pointerdown', 5, 35))
+      document.dispatchEvent(pointer('pointerup', 5, 35))
+      click('B')
+      expect(onHandleClick).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not fire for a keyboard grab or for clicks elsewhere on the item', () => {
+      const onHandleClick = vi.fn()
+      render({ onHandleClick })
+      key(handleOf('B'), ' ')
+      key(handleOf('B'), 'Enter')
+      itemEl('B').querySelector<HTMLElement>('.inner-btn')!.click()
+      expect(onHandleClick).not.toHaveBeenCalled()
+    })
+  })
 })

@@ -21,7 +21,7 @@ import { createUiIcon } from './icons'
  *   announcements and refocus of the moved item after the re-render its commit causes (the
  *   grab survives re-renders per document and `scope`, see `flushPendingKeyboardGrabFocus`);
  * - delegated handle `mousedown`/`click` swallowing (keeps Logseq's outliner and row
- *   click-to-select out), `focusin` reveal and `focusout` grab release, and full cleanup.
+ *   click-to-select out), handle clicks without a drag (`onHandleClick`), `focusin` reveal and `focusout` grab release, and full cleanup.
  *
  * Lists supply a `DragAdapter` with their items and drop semantics only. Shared behavior
  * (threshold, auto-scroll speed, Escape handling, ghost cap, ...) is changed here alone.
@@ -137,6 +137,11 @@ export interface DragReorderOptions {
   itemDragIgnoreSelector?: string
   /** Attributes stripped from ghost clones (and their descendants), e.g. ids and lookup tags. */
   ghostStripAttrs?: readonly string[]
+  /**
+   * A press on the handle of `key` released without passing the drag threshold (U-21: opens the
+   * context menu). Never called for a drag, dropped or canceled, nor for keyboard grabs.
+   */
+  onHandleClick?: (key: string, handle: HTMLElement) => void
   /** Called right before a keyboard-grab refocus at bind time (e.g. cancel a scroll anchor). */
   beforeRefocus?: () => void
 }
@@ -297,6 +302,11 @@ export function bindDragReorder<TDrop>(
   /** Cancels the pointer session in progress (pressed or dragging), silently. */
   let cancelSession: (() => void) | null = null
   let preserveGrab = false
+  /**
+   * The latest press became a drag: the click ending it is not a handle click. Kept until the
+   * next press, as a drag canceled with Escape only gets its click once the button is released.
+   */
+  let lastPressDragged = false
 
   // ---------------------------------------------------------------------------------------
   // Announcements: one polite live region per binding, first child of the container.
@@ -522,6 +532,7 @@ export function bindDragReorder<TDrop>(
     /** Lifts the dragged items: ghost overlay, drop line, source classes, auto-scroll. */
     const beginDrag = () => {
       dragging = true
+      lastPressDragged = true
       moved = adapter.movedKeys(pressed.key)
       const movedSet = new Set(moved)
       items = adapter.items()
@@ -813,7 +824,14 @@ export function bindDragReorder<TDrop>(
     e.stopPropagation()
   }
 
+  const onClick = (e: MouseEvent) => {
+    onSwallow(e)
+    const item = handleItemFor(asHostElement(e.target))
+    if (item?.handle && !lastPressDragged) opts.onHandleClick?.(item.key, item.handle)
+  }
+
   const onPointerDown = (e: PointerEvent) => {
+    if (!cancelSession) lastPressDragged = false
     const target = asHostElement(e.target)
     const item = target ? adapter.itemFor(target) : null
     if (!target || !item) return
@@ -849,7 +867,7 @@ export function bindDragReorder<TDrop>(
   }
 
   container.addEventListener('mousedown', onSwallow)
-  container.addEventListener('click', onSwallow)
+  container.addEventListener('click', onClick)
   container.addEventListener('pointerdown', onPointerDown)
   container.addEventListener('keydown', onKeyDown)
   container.addEventListener('focusout', onFocusOut)
@@ -894,7 +912,7 @@ export function bindDragReorder<TDrop>(
         announceTimer = null
       }
       container.removeEventListener('mousedown', onSwallow)
-      container.removeEventListener('click', onSwallow)
+      container.removeEventListener('click', onClick)
       container.removeEventListener('pointerdown', onPointerDown)
       container.removeEventListener('keydown', onKeyDown)
       container.removeEventListener('focusout', onFocusOut)

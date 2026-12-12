@@ -3021,6 +3021,7 @@ function renderProjectsPane(
       projectTableCleanups.set(target, cleanups)
       cleanups.push(
         bindProjectReorder({
+          ctx,
           container: target,
           projects: items,
           layout: state.projectViewMode === 'grid' ? 'grid' : 'rows',

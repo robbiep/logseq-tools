@@ -561,6 +561,28 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   background: var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
+.latm-context-menu {
+  min-width: 210px;
+}
+
+/* The property list scrolls on its own, under its back row. */
+.latm-context-menu-section {
+  max-height: min(420px, 55vh);
+}
+
+.latm-context-menu-section + .latm-context-menu-section {
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-context-menu .latm-popover-item {
+  font-size: 14px;
+}
+
+.latm-context-menu .latm-popover-item:focus-visible {
+  outline: none;
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+}
+
 .latm-popover-section-label {
   padding: 5px 10px 2px;
   font-size: 10.5px;
@@ -937,11 +959,6 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 .latm-icon-btn:hover {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
   color: var(--ls-primary-text-color, inherit);
-}
-
-.latm-icon-btn-danger:hover {
-  background: rgba(239, 68, 68, 0.12);
-  color: #ef4444;
 }
 
 .latm-title-row {
@@ -2612,7 +2629,7 @@ body.latm-dragging-active,
   opacity: 0.85;
 }
 
-.latm-drag-handle:is(:hover, :focus-visible) {
+.latm-drag-handle:is(:hover, :focus-visible, [data-latm-menu-open]) {
   opacity: 1;
   outline: none;
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
@@ -2633,7 +2650,7 @@ body.latm-dragging-active,
 .latm-proj-row:hover .latm-proj-drag-handle,
 .latm-proj-list-row:hover .latm-proj-drag-handle,
 .latm-proj-card:hover .latm-proj-drag-handle,
-.latm-proj-drag-handle:focus-visible {
+.latm-proj-drag-handle:is(:focus-visible, [data-latm-menu-open]) {
   opacity: 0.85;
 }
 

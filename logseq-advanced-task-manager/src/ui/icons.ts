@@ -383,6 +383,7 @@ export type UiIconName =
   | 'close'
   | 'inbox'
   | 'externalLink'
+  | 'link'
   | 'check'
   | 'subtask'
   | 'pencil'
@@ -503,6 +504,14 @@ export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVG
       break
     case 'externalLink':
       addPath(doc, svg, 'M9.5 3H13V6.5M13 3L7.5 8.5M11.5 9.5V13H3V4.5H6.5', common)
+      break
+    case 'link':
+      addPath(
+        doc,
+        svg,
+        'M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7L8 4.3M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l1-1',
+        common
+      )
       break
     case 'check':
       addPath(doc, svg, 'M3.5 8.5L6.5 11.5L12.5 4.5', common)

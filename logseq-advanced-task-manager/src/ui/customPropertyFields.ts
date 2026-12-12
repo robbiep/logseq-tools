@@ -66,6 +66,15 @@ export const CUSTOM_PROPERTY_TYPE_ICONS: Record<CustomPropertyDef['type'], UiIco
   'page-link': 'externalLink',
 }
 
+/** The checked / empty box of a checkbox property (its control carries `aria-checked`). */
+export function createCheckboxBox(doc: Document, checked: boolean): HTMLSpanElement {
+  const box = doc.createElement('span')
+  box.className = `latm-cprop-checkbox${checked ? ' latm-cprop-checkbox-checked' : ''}`
+  box.setAttribute('aria-hidden', 'true')
+  if (checked) box.appendChild(createUiIcon(doc, 'check', 10))
+  return box
+}
+
 /**
  * The custom property pills of `entity`, as a meta bar row, or `null` when no definition
  * applies to its type.
@@ -94,13 +103,9 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
       pill.className = 'latm-meta-pill latm-cprop-checkbox-pill forbid-edit'
       pill.setAttribute('role', 'checkbox')
       pill.setAttribute('aria-checked', String(checked))
-      const box = doc.createElement('span')
-      box.className = `latm-cprop-checkbox ${checked ? 'latm-cprop-checkbox-checked' : ''}`.trim()
-      box.setAttribute('aria-hidden', 'true')
-      if (checked) box.appendChild(createUiIcon(doc, 'check', 10))
       // `<Label>: [ ]`
       lbl.textContent = `${def.label}:`
-      pill.append(lbl, box)
+      pill.append(lbl, createCheckboxBox(doc, checked))
     } else {
       const display = formatCustomPropertyDisplay(def, raw, { dateFormat: store.dateFormat })
       pill.className = `latm-meta-pill ${display ? '' : 'latm-meta-pill-muted'} forbid-edit`

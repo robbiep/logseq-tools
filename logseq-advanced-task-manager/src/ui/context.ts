@@ -45,8 +45,12 @@ export interface UiContext {
   ) => void
   openPromoteModalForBlock: (blockUuid: string, initialContent?: string) => Promise<void>
   openPromoteModalForItem: (item: LegacyTodoItem) => void
-  openConfirmDeleteTask: (task: TaskRecord) => void
-  openConfirmDeleteProject: (project: ProjectRecord) => void
+  /**
+   * Delete confirmation modals. Confirming opens the Tasks Hub (the deleted page was open),
+   * unless `keepRoute`: deleted from a list (U-21), so the open page stays.
+   */
+  openConfirmDeleteTask: (task: TaskRecord, opts?: { keepRoute?: boolean }) => void
+  openConfirmDeleteProject: (project: ProjectRecord, opts?: { keepRoute?: boolean }) => void
   openSettingsDrawer: () => void
   /** Applies status renames/deletes to the filters mounted Hubs are currently showing. */
   rewriteLiveHubStatusFilters?: (

@@ -1,4 +1,5 @@
 import type { ProjectRecord } from '../model/types'
+import type { UiContext } from './context'
 import {
   bindDragReorder,
   createDragHandle,
@@ -6,13 +7,15 @@ import {
   type DragItem,
   type DragRect,
 } from './dragReorder'
+import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContextMenu'
 
 /**
  * Projects pane drag adapter (F1.4, on the shared F1.7 engine `bindDragReorder`): one binding
  * per layout container, the pane body or one group body, so a drop never leaves its group.
  * Items carry `data-latm-project-ticket` (keys are ticket IDs); drops go to `onReorder`
  * (`handleProjectListReorder`). Pointer: before/after by vertical midpoint (rows) or, in the
- * card grid, horizontal midpoint. Keyboard: every arrow moves the project one slot.
+ * card grid, horizontal midpoint. Keyboard: every arrow moves the project one slot. A click on a
+ * handle opens the project's context menu (U-21).
  */
 
 export interface ProjectReorderRequest {
@@ -40,13 +43,14 @@ export function createProjectDragHandle(doc: Document, proj: ProjectRecord): HTM
     attr: HANDLE_ATTR,
     ticketId: proj.ticketId,
     label: proj.title,
-    title: 'Drag to reorder (or Space/Enter + Arrow keys)',
+    title: 'Click for actions, drag to reorder (or Space/Enter + Arrow keys)',
     className: 'latm-proj-drag-handle',
   })
 }
 
 /** Binds drag reordering on `container`; returns a cleanup that also cancels a drag in progress. */
 export function bindProjectReorder(opts: {
+  ctx: UiContext
   container: HTMLElement
   /** The container's projects, in display order. */
   projects: readonly ProjectRecord[]
@@ -131,6 +135,13 @@ export function bindProjectReorder(opts: {
     scope: 'project',
     keyboardHelp: 'Use the arrow keys to move, Space or Enter to drop, Escape to cancel.',
     ghostStripAttrs: ['id', ITEM_ATTR, HANDLE_ATTR, 'data-latm-project-select'],
+    onHandleClick: (key, handle) => {
+      const project = projects[indexById.get(key) ?? -1]
+      if (project) openEntityContextMenu(opts.ctx, project, handle)
+    },
   })
-  return () => binding.destroy()
+  return () => {
+    closeEntityContextMenuIn(container)
+    binding.destroy()
+  }
 }
