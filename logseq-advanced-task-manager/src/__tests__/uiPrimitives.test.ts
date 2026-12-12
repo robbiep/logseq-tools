@@ -252,6 +252,37 @@ describe('SelectionController', () => {
     ctrl.destroy()
   })
 
+  it("forwards a destroyed controller's clear() to the live controller of the same selection", () => {
+    const stale = create()
+    rows[0].chk.click()
+    rows[1].chk.click()
+    // A re-render binds a fresh controller to the same Set; the old one is destroyed.
+    const staleOnChange = onChange
+    onChange = vi.fn<() => void>()
+    stale.destroy()
+    const live = create()
+    expect(root.classList.contains('latm-has-selection')).toBe(true)
+    staleOnChange.mockClear()
+
+    stale.clear()
+
+    expect(selected.size).toBe(0)
+    expect(anchor.current).toBeNull()
+    expect(root.classList.contains('latm-has-selection')).toBe(false)
+    expect(rows[0].chk.checked).toBe(false)
+    expect(onChange).toHaveBeenCalled()
+    expect(staleOnChange).not.toHaveBeenCalled()
+    expect(live).toBe(ctrl)
+  })
+
+  it('still clears the Set from a destroyed controller with no live successor', () => {
+    const only = create()
+    rows[2].chk.click()
+    only.destroy()
+    only.clear()
+    expect(selected.size).toBe(0)
+  })
+
   it('toggles single items and syncs checkbox, item class, root class and onChange', () => {
     create()
     onChange.mockClear()
