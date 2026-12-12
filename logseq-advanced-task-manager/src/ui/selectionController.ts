@@ -72,6 +72,13 @@ interface SelectionGroup {
 }
 
 const controllersByOwner = new WeakMap<object, SelectionController>()
+/**
+ * The newest controller for each caller-owned `selected` Set. Callers keep that Set across
+ * re-renders and build a fresh controller per render, so an async action started from an older
+ * render (e.g. a bulk Clone whose created pages re-render the list before it resolves) may still
+ * hold a destroyed controller; its `clear()` is forwarded here (see `clear`).
+ */
+const liveControllerBySelection = new WeakMap<Set<string>, SelectionController>()
 
 /**
  * Binds `controller` to `owner` (e.g. a Hub or list container), destroying the controller bound
@@ -104,6 +111,7 @@ export class SelectionController {
     this.opts = opts
     this.doc = opts.doc
     this.win = (opts.doc.defaultView || window) as Window
+    liveControllerBySelection.set(opts.selected, this)
     this.attachEscapeListener()
     if (opts.dismissOnOutsideClick) this.attachOutsideClickListener()
   }
@@ -283,7 +291,18 @@ export class SelectionController {
     return true
   }
 
+  /**
+   * Clears the selection and syncs the DOM. On a destroyed controller this clears through the
+   * live controller of the same `selected` Set, so the bulk bar and row state that are on screen
+   * update; clearing only the Set would leave them showing while the live controller's Escape and
+   * outside-click handlers ignore the now-empty selection.
+   */
   clear(): void {
+    const live = liveControllerBySelection.get(this.opts.selected)
+    if (this.destroyed && live && live !== this) {
+      live.clear()
+      return
+    }
     this.opts.selected.clear()
     this.opts.anchor.current = null
     this.sync()
@@ -317,6 +336,9 @@ export class SelectionController {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
+    if (liveControllerBySelection.get(this.opts.selected) === this) {
+      liveControllerBySelection.delete(this.opts.selected)
+    }
     this.sweepCleanup?.()
     for (const fn of this.cleanups.splice(0)) {
       try {

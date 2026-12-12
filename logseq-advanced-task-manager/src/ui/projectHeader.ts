@@ -1,6 +1,5 @@
 import {
   formatShortDateDisplay,
-  formatShortTimestampDisplay,
   isDateOverdue,
 } from '../model/dates'
 import { DEFAULT_VIEW_SORT, projectViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
@@ -33,6 +32,7 @@ import {
   renderGroupedList,
 } from './groupedList'
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
+import { createTimestampsRow } from './timestampsRow'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createHeaderLabelChips, createMetaPill } from './metaPill'
@@ -397,35 +397,8 @@ export function renderProjectHeader(
   if (customBar) metaBar.appendChild(customBar)
   card.appendChild(metaBar)
 
-  if (project.createdAt || project.editedAt || project.statusChangedAt) {
-    const tsRow = doc.createElement('div')
-    tsRow.className = 'latm-timestamps-row'
-    if (project.createdAt) {
-      const createdEl = doc.createElement('span')
-      createdEl.className = 'latm-timestamp-item latm-tabular-nums'
-      createdEl.setAttribute('data-latm-timestamp', 'created')
-      createdEl.title = `Created: ${project.createdAt}`
-      createdEl.textContent = `Created: ${formatShortTimestampDisplay(project.createdAt, undefined, store.dateFormat)}`
-      tsRow.appendChild(createdEl)
-    }
-    if (project.editedAt) {
-      const editedEl = doc.createElement('span')
-      editedEl.className = 'latm-timestamp-item latm-tabular-nums'
-      editedEl.setAttribute('data-latm-timestamp', 'edited')
-      editedEl.title = `Edited: ${project.editedAt}`
-      editedEl.textContent = `Edited: ${formatShortTimestampDisplay(project.editedAt, undefined, store.dateFormat)}`
-      tsRow.appendChild(editedEl)
-    }
-    if (project.statusChangedAt) {
-      const statusChangedEl = doc.createElement('span')
-      statusChangedEl.className = 'latm-timestamp-item latm-tabular-nums'
-      statusChangedEl.setAttribute('data-latm-timestamp', 'status-changed')
-      statusChangedEl.title = `Status changed: ${project.statusChangedAt}`
-      statusChangedEl.textContent = `Status changed: ${formatShortTimestampDisplay(project.statusChangedAt, undefined, store.dateFormat)}`
-      tsRow.appendChild(statusChangedEl)
-    }
-    card.appendChild(tsRow)
-  }
+  const tsRow = createTimestampsRow(ctx, project)
+  if (tsRow) card.appendChild(tsRow)
 
   // 4. Embedded Project Tasks View
   const tasksSection = doc.createElement('div')

@@ -70,6 +70,8 @@ export const BUILT_IN_ENTITY_PROPERTY_KEYS: readonly string[] = [
   'created',
   'edited',
   'status-changed',
+  // Clone source (U-19): written once when a Task/Project is cloned, never copied by a clone.
+  'clones',
 ]
 
 /**

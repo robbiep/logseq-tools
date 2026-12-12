@@ -1064,6 +1064,23 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   gap: 4px;
 }
 
+/* U-19: the clone source's ticket ID pill in the timestamps row, a link to the source. */
+.latm-timestamps-row .latm-ticket-pill {
+  font-size: 10.5px;
+  padding: 0 6px;
+}
+
+.latm-ticket-pill-link {
+  cursor: pointer;
+  user-select: none;
+}
+
+.latm-ticket-pill-link:hover,
+.latm-ticket-pill-link:focus-visible {
+  color: var(--ls-link-text-color, #3b82f6);
+  border-color: currentColor;
+}
+
 /* ---------- Status Change History (above Linked References) ---------- */
 [data-latm-mount="status-history"] {
   user-select: none;
@@ -4870,7 +4887,7 @@ body.latm-dragging-active,
 
 .latm-cprop-checkbox-checked {
   background: var(--ls-link-text-color, #2563eb);
-  border-color: var(--ls-link-text-color, #2563eb);
+  border-color: var(--ls-link-text-color, #3b82f6);
   color: #fff;
 }
 

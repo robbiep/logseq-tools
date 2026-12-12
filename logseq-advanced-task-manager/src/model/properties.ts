@@ -161,17 +161,31 @@ export function parseCustomPropertyRawValues(
   block1Content: string | null | undefined,
   fallbackProps?: Record<string, unknown> | null
 ): Record<string, string> {
+  return parseBlock1PropertyFields(block1Content, fallbackProps).customProperties
+}
+
+/**
+ * The record fields read from Block 1's property lines with ONE parse (hydration runs this per
+ * entity): `customProperties` (see `parseCustomPropertyRawValues`) and `clones`, the page a
+ * cloned Task/Project was cloned from (U-19, `clones:: [[<source page>]]` as a bare page name,
+ * first link; `null` when absent). Same sources as `parseCustomPropertyRawValues`: Block 1 when
+ * read (a prose Block 1 has neither), else Logseq's page properties.
+ */
+export function parseBlock1PropertyFields(
+  block1Content: string | null | undefined,
+  fallbackProps?: Record<string, unknown> | null
+): { customProperties: Record<string, string>; clones: string | null } {
   if (typeof block1Content === 'string') {
-    return isPropertiesBlock(block1Content)
-      ? pickCustomPropertyRawValues(parseRawProperties(block1Content))
-      : {}
+    const raw = isPropertiesBlock(block1Content) ? parseRawProperties(block1Content) : {}
+    return { customProperties: pickCustomPropertyRawValues(raw), clones: parsePageLinkValue(raw['clones']) }
   }
+  const props = normalizePropertyObject(fallbackProps)
   const raw: Record<string, string> = {}
-  for (const [key, value] of Object.entries(normalizePropertyObject(fallbackProps))) {
+  for (const [key, value] of Object.entries(props)) {
     if (value === null || value === undefined) continue
     raw[key] = Array.isArray(value) ? value.map((v) => String(v)).join(', ') : String(value)
   }
-  return pickCustomPropertyRawValues(raw)
+  return { customProperties: pickCustomPropertyRawValues(raw), clones: parsePageLinkValue(props['clones']) }
 }
 
 export interface ParsedProjectFields {
@@ -383,15 +397,19 @@ export function replacePageLinkListTarget(
 /**
  * The entity-record fields derived from Block 1's content. Spread into a record whenever its
  * Block 1 is (re)written or re-read, so the content, its properties-block flag, the status
- * history from its `latm` comment and the custom property values never disagree.
+ * history from its `latm` comment, the custom property values and the `clones::` source never
+ * disagree.
  */
 export function block1RecordFields(
   content: string
-): Pick<EntityRecord, 'rawBlock1Content' | 'hasPropertiesBlock' | 'statusHistory' | 'customProperties'> {
+): Pick<
+  EntityRecord,
+  'rawBlock1Content' | 'hasPropertiesBlock' | 'statusHistory' | 'customProperties' | 'clones'
+> {
   return {
     rawBlock1Content: content,
     hasPropertiesBlock: isPropertiesBlock(content),
     statusHistory: parseBlock1Meta(content).history,
-    customProperties: parseCustomPropertyRawValues(content),
+    ...parseBlock1PropertyFields(content),
   }
 }

@@ -2194,6 +2194,46 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(order.slice(-7)).toEqual(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-7'])
   })
 
+  it.each(['tasks', 'projects'] as const)(
+    'dismisses the %s bulk bar after Clone even when the Hub re-renders while cloning (U-19)',
+    async (pane) => {
+      state.filter.groupBy = 'none'
+      if (pane === 'projects') {
+        state.activePane = 'projects'
+        state.projectPreset = 'all'
+      }
+      renderTasksHub(container, ctx, state)
+      const bulkBar = () => container.querySelector('[data-latm-bulk-bar="true"]')
+      const rowSelector = pane === 'tasks' ? '[data-latm-row-select]' : '[data-latm-project-select]'
+      const [chkA, chkB] = Array.from(container.querySelectorAll(rowSelector)) as HTMLInputElement[]
+      chkA.click()
+      chkB.click()
+      expect(bulkBar()?.textContent).toContain('2 selected')
+
+      // Creating the clones notifies the store, which re-renders the Hub mid-operation and
+      // replaces the selection controller the Clone button was bound to.
+      const clone = pane === 'tasks' ? ctx.mutations.bulkCloneTasks : ctx.mutations.bulkCloneProjects
+      vi.mocked(clone).mockImplementation(async () => {
+        renderTasksHub(container, ctx, state)
+        return []
+      })
+      ;(bulkBar()!.querySelector('[data-latm-bulk-action="clone"]') as HTMLButtonElement).click()
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(clone).toHaveBeenCalledTimes(1)
+      expect(bulkBar()).toBeNull()
+      expect(container.querySelector('.latm-has-selection')).toBeNull()
+
+      // Selecting again still works and Escape dismisses it.
+      ;(container.querySelector(rowSelector) as HTMLInputElement).click()
+      expect(bulkBar()?.textContent).toContain('1 selected')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      expect(bulkBar()).toBeNull()
+    }
+  )
+
   it('supports checkbox multi-select, Shift+Click range, group select-all, Escape clear, and Bulk Action Bar', async () => {
     state.filter.groupBy = 'none'
     renderTasksHub(container, ctx, state)
@@ -2213,7 +2253,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const taskActions = Array.from(
       container.querySelectorAll('[data-latm-bulk-bar="true"] [data-latm-bulk-action], [data-latm-bulk-bar="true"] .latm-bulk-sep')
     ).map((el) => el.getAttribute('data-latm-bulk-action') ?? 'sep')
-    expect(taskActions.slice(-3)).toEqual(['sep', 'duplicate', 'delete'])
+    expect(taskActions.slice(-3)).toEqual(['sep', 'clone', 'delete'])
 
     // Bulk priority update
     const bulkPrioBtn = container.querySelector(
@@ -2364,7 +2404,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       const actions = Array.from(bulkBar()!.querySelectorAll('[data-latm-bulk-action]')).map((el) =>
         el.getAttribute('data-latm-bulk-action')
       )
-      expect(actions).toEqual(['status', 'priority', 'start', 'target', 'labels', 'duplicate', 'delete'])
+      expect(actions).toEqual(['status', 'priority', 'start', 'target', 'labels', 'clone', 'delete'])
 
       const projByTicket = new Map(
         ctx.store.getAllProjects().map((p) => [p.ticketId, p.originalName])
@@ -2444,7 +2484,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const actions = Array.from(
       container.querySelectorAll('[data-latm-bulk-bar="true"] [data-latm-bulk-action], [data-latm-bulk-bar="true"] .latm-bulk-sep')
     ).map((el) => el.getAttribute('data-latm-bulk-action') ?? 'sep')
-    expect(actions.slice(-3)).toEqual(['sep', 'duplicate', 'delete'])
+    expect(actions.slice(-3)).toEqual(['sep', 'clone', 'delete'])
 
     // Bulk delete goes through the confirm modal.
     ; (container.querySelector('[data-latm-bulk-action="delete"]') as HTMLButtonElement).click()
