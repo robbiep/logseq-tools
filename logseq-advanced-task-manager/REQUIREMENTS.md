@@ -150,6 +150,7 @@ status-changed:: Nov 26th, 2026 09:14
   - **Task → Project / Project → Task:** Next unused ID of the target type. `status` maps by name, else by matching category (`unstarted`/`planned`, `started`/`active`, `blocked`/`paused`, the others by name), else to the default; `scheduled` ↔ `start-date`, `due` ↔ `target-date`; `project` and `parent-task` are removed; `edited` (and `status-changed` when the status name changed) is stamped; everything else in Block 1 is kept, except the manual rank.
   - **Children:** A converted task's direct subtasks join the new project without a parent, and deeper ones join it keeping theirs. A converted project's top-level tasks become subtasks of the new task, nested ones keep their parent, and all have `project` cleared.
   - **To Page:** Named `<Title>`; Block 1 loses only its `latm` comment; subtasks / project tasks are detached. Refused with an error when a non-empty page (or a plugin page such as `[[Tasks]]`) has that name.
+  - **Page → Task / Project:** From Logseq's own page menu (Section 6.5). Next unused ID, titled with the page name. Existing properties are kept; a status known to either workflow and the other type's dates are mapped as above, otherwise the default status is set. `edited` and `status-changed` are stamped, and `created` when missing. Refused for journals, `Contents`, plugin pages and pages with namespace children (Logseq would rename those into duplicate ticket IDs).
 - **Edited links & duplicate ticket IDs (`TicketReconciler`):** When a changed block links to a ticket ID that already belongs to another page (e.g. the user edits `[[Tasks/(T-42) Call dad]]` into `[[Tasks/(T-42) Call mom]]`), handling is deferred until the user leaves the block editor, then:
   - If the new name is an empty stub page, the edit is treated as a rename of the existing entity (auto-rename).
   - If the existing page no longer exists (renamed outside the plugin), the store follows the external rename.
@@ -468,6 +469,7 @@ When the user navigates to any Project page:
   - `/New Task` — opens the Create Task modal; on confirm, creates the Task page and inserts `[[Tasks/(T-N) <Title>]]` into the active block at the cursor. *(Currently appended to the end of the block — see Known Discrepancies.)*
   - `/New Project` — opens the Create Project modal; on confirm, creates the Project page and inserts `[[Projects/(P-N) <Title>]]` at the cursor. *(Same caveat.)*
   - `/Promote to Task` — opens the Promote to Task dialog for the current block.
+- **Logseq page menu (`...`):** **Convert to Task** and **Convert to Project** (Section 3.4) for the open page. Shown on every page; on a Task/Project page they convert that entity, or report that it already is one.
 - **Command Palette Commands:**
   - `Advanced Task Manager: Open Tasks Hub`
   - `Advanced Task Manager: New Task` (also inserts the link into the current block if one is being edited; otherwise just creates the Task)

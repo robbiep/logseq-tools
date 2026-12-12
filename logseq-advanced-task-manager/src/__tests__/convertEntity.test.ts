@@ -9,7 +9,7 @@ import { parseRawProperties } from '../model/properties'
 import { createDefaultFilterState } from '../model/query'
 import { projectViewSortKey, taskViewSortKey } from '../model/graphState'
 import type { PluginSettings, SavedView, StatusDefinition } from '../model/types'
-import { DEFAULT_SETTINGS } from '../model/workflows'
+import { DEFAULT_SETTINGS, getDefaultStatusName } from '../model/workflows'
 import { answerEmptinessQueries, createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
 
 /** U-22: converting Tasks and Projects into each other or into regular pages. */
@@ -80,7 +80,7 @@ describe('EntityMutations.convertEntity', () => {
    * T-9 Root > T-1 Alpha (P-1) > T-2 Child > T-3 Grandchild, T-4 Clone of T-1, all but T-9 and T-4
    * in P-1. The rename also rewrites `[[links]]`, as Logseq OG's does.
    */
-  async function setup(extra: Array<{ name: string; blocks?: string[] }> = []) {
+  async function setup(extra: Array<{ name: string; blocks?: string[]; journal?: boolean }> = []) {
     const pages = [
       { name: 'Tasks', blocks: [''] },
       { name: PROJECT, blocks: [PROJECT_BLOCK1, 'Project note'] },
@@ -354,5 +354,93 @@ describe('EntityMutations.convertEntity', () => {
     expect(await mutations.deleteEmptyStalePage(TASK)).toBe(true)
     expect(store.getTask(TASK)).toBeNull()
     expect(fake.inspect.page(TASK)).toBeNull()
+  })
+
+  describe('convertPageToEntity', () => {
+    it.each([
+      ['task', 'Tasks/(T-10) Some Page'],
+      ['project', 'Projects/(P-2) Some Page'],
+    ] as const)('turns a page of notes into a %s, keeping uuid, notes and links', async (type, NEW) => {
+      const { fake, store, mutations, props } = await setup([
+        { name: 'Some Page', blocks: ['About some page', 'Second'] },
+        { name: 'Linker', blocks: ['See [[Some Page]]'] },
+      ])
+      const { uuid } = fake.inspect.page('Some Page')!
+      // Logseq OG's rename adds this line when the first block mentions the old name.
+      const rename = fake.Editor.renamePage.getMockImplementation()!
+      fake.Editor.renamePage.mockImplementationOnce(async (from: string, to: string) => {
+        await rename(from, to)
+        await fake.Editor.updateBlock(fake.inspect.blocks(to)[0].uuid, `About some page\ntitle:: ${to}`)
+      })
+
+      const res = await mutations.convertPageToEntity('some page', type)
+
+      expect(res).toEqual({ newPageName: NEW, ticketId: NEW.slice(NEW.indexOf('(') + 1, NEW.indexOf(')')), failedPages: [] })
+      expect(fake.inspect.page(NEW)!.uuid).toBe(uuid)
+      expect(fake.inspect.contents(NEW).slice(1)).toEqual(['About some page', 'Second'])
+      expect(fake.inspect.contents('Linker')[0]).toBe(`See [[${NEW}]]`)
+      const p = props(NEW)
+      const status = getDefaultStatusName(type, store.settings)
+      expect(p.status).toBe(status)
+      expect(p.created).toBe(p.edited)
+      expect(p['status-changed']).toBe(p.edited)
+      expect(parseBlock1Meta(fake.inspect.contents(NEW)[0]).history).toEqual([{ at: p.edited, from: null, to: status }])
+      expect(store.getLiveEntity(NEW)).toMatchObject({ uuid, entityType: type, title: 'Some Page', status })
+    })
+
+    it('keeps properties in one Block 1 and adds a bullet to type in', async () => {
+      const { fake, mutations, props } = await setup([
+        { name: 'A/B', blocks: ['client:: [[Acme]]\ncreated:: earlier\nstatus:: draft'] },
+      ])
+      const { newPageName } = await mutations.convertPageToEntity('a/b', 'task')
+      expect(newPageName).toBe('Tasks/(T-10) A B')
+      expect(props(newPageName)).toMatchObject({ client: '[[Acme]]', created: 'earlier' })
+      expect(props(newPageName).status).not.toBe('draft')
+      expect(fake.inspect.contents(newPageName)).toHaveLength(2)
+      expect(fake.inspect.contents(newPageName)[1]).toBe('')
+    })
+
+    it('restores status and dates of a page that was a Task, under a new ID', async () => {
+      const { mutations, props, store } = await setup()
+      await mutations.convertEntity(TASK, 'page')
+      const back = await mutations.convertPageToEntity('alpha', 'task')
+      expect(back.ticketId).toBe('T-10')
+      expect(props(back.newPageName)).toMatchObject({
+        status: 'In Progress', scheduled: '[[Dec 5th, 2026]]', due: '[[Dec 9th, 2026]]', created: 'Dec 1st, 2026 09:00',
+      })
+      expect(store.getTask(back.newPageName)).toMatchObject({ scheduled: 'Dec 5th, 2026', order: null })
+
+      await mutations.convertEntity(back.newPageName, 'page')
+      const project = await mutations.convertPageToEntity('alpha', 'project')
+      expect(props(project.newPageName)).toMatchObject({ status: 'Active', 'start-date': '[[Dec 5th, 2026]]' })
+    })
+
+    it.each([
+      ['Missing', 'no longer exists'],
+      [TASK, 'already is a Task or Project'],
+      ['Tasks', 'needs the page'],
+      ['Contents', 'needs the page'],
+      ['Dec 5th, 2026', 'journal'],
+      ['Parent', 'below it'],
+    ])('refuses %s without renaming anything', async (name, message) => {
+      const { fake, mutations } = await setup([
+        { name: 'Contents', blocks: ['x'] },
+        { name: 'Dec 5th, 2026', blocks: ['x'], journal: true },
+        { name: 'Parent', blocks: ['x'] },
+        { name: 'Parent/Child', blocks: ['x'] },
+      ])
+      await expect(mutations.convertPageToEntity(name, 'task')).rejects.toThrow(message)
+      expect(fake.Editor.renamePage).not.toHaveBeenCalled()
+      expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+    })
+
+    it('reports the page when its Block 1 cannot be written after the rename', async () => {
+      const { fake, mutations } = await setup([{ name: 'Some Page', blocks: ['Note'] }])
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fake.Editor.prependBlockInPage.mockRejectedValueOnce(new Error('boom'))
+      const res = await mutations.convertPageToEntity('Some Page', 'task')
+      expect(res.failedPages).toEqual(['Tasks/(T-10) Some Page'])
+      expect(fake.inspect.contents(res.newPageName)).toEqual(['Note'])
+    })
   })
 })

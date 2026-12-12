@@ -376,6 +376,11 @@ export function createMockMutations(
         ticketId: null,
         failedPages: [],
       }),
+      convertPageToEntity: async (pageName) => ({
+        newPageName: pageName,
+        ticketId: null,
+        failedPages: [],
+      }),
       renamePagePreservingRoute: noop,
       repairReferencesAfterRename: noop,
       deleteProject: noop,

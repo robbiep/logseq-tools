@@ -27,6 +27,7 @@ import type { CustomPropertyDef, EntityRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
+import { convertEntity } from './conversion'
 import { createCheckboxBox, CUSTOM_PROPERTY_TYPE_ICONS, openCustomPropertyEditor } from './customPropertyFields'
 import {
   type EntityDateField,
@@ -145,20 +146,6 @@ function cloneEntity(ctx: UiContext, entity: EntityRecord): void {
       // Nothing created: the source is gone, or a graph switch stopped it (reported there).
       if (copy) ctx.showToast(`Cloned ${entity.ticketId} as ${copy.ticketId}`, 'info')
     })
-  )
-}
-
-/** Converts one entity in place (U-22). On its own page Logseq's rename moves the route along. */
-function convertEntity(ctx: UiContext, entity: EntityRecord, target: ConversionTarget): void {
-  reportFailure(
-    ctx,
-    ctx.mutations
-      .convertEntity(entity.originalName, target)
-      .then(({ newPageName, ticketId, failedPages }) => {
-        const done = `Converted ${entity.ticketId} to ${ticketId ?? `page "${newPageName}"`}`
-        if (failedPages.length === 0) ctx.showToast(done, 'success')
-        else ctx.showToast(`${done}, but could not update: ${failedPages.join(', ')}`, 'warning')
-      })
   )
 }
 

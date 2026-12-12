@@ -324,6 +324,13 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     getAllPages: vi.fn(async (): Promise<PageEntity[]> =>
       Array.from(pages.values(), pageSnapshot)
     ),
+    /** Every page below `namespace`, at any depth. */
+    getPagesFromNamespace: vi.fn(async (namespace: string): Promise<PageEntity[]> => {
+      const prefix = `${namespace.toLowerCase()}/`
+      return Array.from(pages.values())
+        .filter((page) => page.originalName.toLowerCase().startsWith(prefix))
+        .map(pageSnapshot)
+    }),
     getCurrentPage: vi.fn(async (): Promise<PageEntity | null> => {
       const page = findPage(state.currentPage)
       return page ? pageSnapshot(page) : null
