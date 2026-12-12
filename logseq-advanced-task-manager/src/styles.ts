@@ -4811,6 +4811,29 @@ body.latm-dragging-active,
   display: contents;
 }
 
+/* Link pill (U-24): a "Label:" edit button and the link side by side in one pill. */
+.latm-cprop-link-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.latm-meta-pill a.latm-cprop-link {
+  color: var(--ls-link-text-color, #2563eb);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.latm-meta-pill a.latm-cprop-link:hover {
+  text-decoration: underline;
+}
+
 .latm-cprop-popover {
   min-width: 240px;
   max-width: 320px;

@@ -3559,24 +3559,9 @@ function renderProjectsTable(
     row.className = 'latm-proj-row forbid-edit'
     row.setAttribute('data-latm-project-ticket', proj.ticketId)
 
-    // Col 1: P-N + Status icon + Title
+    // Col 1: P-N + Title (status is shown only in the Status column)
     const nameCol = doc.createElement('div')
     nameCol.className = 'latm-proj-col-name'
-
-    const statusIconBtn = doc.createElement('button')
-    statusIconBtn.type = 'button'
-    statusIconBtn.className = 'latm-pill-status-btn forbid-edit'
-    statusIconBtn.title = `Status: ${st.name}`
-    statusIconBtn.appendChild(createStatusIcon(doc, st.icon, st.color, 14))
-    statusIconBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    statusIconBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openEntityStatusDialog(ctx, proj, statusIconBtn)
-    })
 
     const ticket = createTicketColumn(doc, proj.ticketId)
 
@@ -3594,7 +3579,7 @@ function renderProjectsTable(
 
     nameCol.appendChild(createProjectDragHandle(doc, proj))
     if (selection) nameCol.appendChild(selection.registerItem(proj, row))
-    nameCol.append(ticket, statusIconBtn, titleArea)
+    nameCol.append(ticket, titleArea)
 
     // Col 2: Status pill
     const statusCol = doc.createElement('div')

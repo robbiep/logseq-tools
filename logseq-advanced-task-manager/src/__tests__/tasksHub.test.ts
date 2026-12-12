@@ -3217,7 +3217,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(container.querySelectorAll('.latm-proj-group .latm-proj-card').length).toBe(3)
   })
 
-  it('orders ticket number, status, and title as <Ticket Number> <Status> <Title> across Hub views', () => {
+  it('orders ticket number, status, and title as <Ticket Number> <Status> <Title> across Hub views (Projects table: status column only)', () => {
     state.activePane = 'tasks'
     state.taskViewMode = 'list'
     state.filter.groupBy = 'project'
@@ -3247,7 +3247,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       groupClasses.indexOf('latm-group-title-btn')
     )
 
-    // Projects table view: ticket column, status, title area
+    // Projects table view: ticket column, title area; status only in the Status column
     state.activePane = 'projects'
     state.projectViewMode = 'table'
     renderTasksHub(container, ctx, state)
@@ -3255,7 +3255,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projTableCol).toBeTruthy()
     expect(
       Array.from(projTableCol.children).map((el) => el.className.split(' ')[0])
-    ).toEqual(['latm-drag-handle', 'latm-row-select', 'latm-task-row-ticket-col', 'latm-pill-status-btn', 'latm-row-title-area'])
+    ).toEqual(['latm-drag-handle', 'latm-row-select', 'latm-task-row-ticket-col', 'latm-row-title-area'])
+    const projTableRow = projTableCol.closest('.latm-proj-row') as HTMLElement
+    expect(projTableRow.querySelector('.latm-pill-status-btn')).toBeNull()
+    expect(projTableRow.querySelector('.latm-proj-col-status .latm-proj-status-pill')).toBeTruthy()
     expect(projTableCol.querySelector('.latm-task-row-ticket-col .latm-task-row-ticket')).toBeTruthy()
     expect(projTableCol.querySelector('.latm-row-title-area .latm-proj-title')).toBeTruthy()
 
