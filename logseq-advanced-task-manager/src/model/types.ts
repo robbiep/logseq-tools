@@ -1,4 +1,5 @@
 import type { StatusTransition } from './statusHistory'
+import type { LinkValue } from './linkValue'
 
 export type EntityType = 'task' | 'project'
 
@@ -162,6 +163,7 @@ export type CustomPropertyType =
   | 'date'
   | 'checkbox'
   | 'page-link'
+  | 'link'
 
 export type CustomPropertyAppliesTo = EntityType | 'both'
 
@@ -205,7 +207,7 @@ export interface CustomPropertyNodeFilter {
 }
 
 /** A custom property value as read from Markdown (`readCustomPropertyValue`). */
-export type CustomPropertyValue = string | number | boolean | string[] | null
+export type CustomPropertyValue = string | number | boolean | string[] | LinkValue | null
 
 /**
  * Custom property filters, keyed by property key: each list holds filter tokens OR-ed

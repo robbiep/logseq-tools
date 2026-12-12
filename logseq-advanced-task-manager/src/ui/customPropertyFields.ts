@@ -4,6 +4,8 @@
  * `<Label>: <value>` (muted `<Label>` when empty), with a type-appropriate editor:
  *
  * - `text` / `number`: a small input popover (Enter saves, empty clears, Esc cancels);
+ * - `link`: a URL + optional title popover (same Save / Clear). Its pill holds a real `<a>` next to
+ *   the `<Label>:` edit button: the link opens the URL, anywhere else on the pill opens the editor;
  * - `page-link` (shown as "Node"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
  *   shared page autocomplete (`PageAutocompleteController` in `'whole-value'` mode: similar pages
  *   and a "Create page:" entry); choosing a page saves it immediately, Enter on an empty input
@@ -37,6 +39,7 @@ import {
   setCustomPropertyOptionColor,
   splitPageLinkValue,
 } from '../model/customProperties'
+import { formatLinkMarkdown, getLinkHref, linkDisplayText, linkPillText, parseLinkValue } from '../model/linkValue'
 import { parseEntityPageName, stripWikiLink } from '../model/naming'
 import type { CustomPropertyDef, CustomPropertyValue, EntityRecord, GraphState } from '../model/types'
 import { getLabelColor } from '../model/workflows'
@@ -44,6 +47,7 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { createUiIcon, type UiIconName } from './icons'
+import { truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createRemovableChip } from './chips'
 import { createBasePopover, openOptionPicker } from './pickers'
@@ -64,6 +68,7 @@ export const CUSTOM_PROPERTY_TYPE_ICONS: Record<CustomPropertyDef['type'], UiIco
   date: 'calendar',
   checkbox: 'check',
   'page-link': 'externalLink',
+  link: 'link',
 }
 
 /** The checked / empty box of a checkbox property (its control carries `aria-checked`). */
@@ -90,6 +95,11 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
 
   for (const def of defs) {
     const raw = entity.customProperties[def.key] ?? null
+    const linkPill = def.type === 'link' ? createLinkPill(ctx, entity, def, raw) : null
+    if (linkPill) {
+      bar.appendChild(linkPill)
+      continue
+    }
     const pill = doc.createElement('button')
     pill.type = 'button'
     pill.setAttribute('data-latm-cprop-pill', def.key)
@@ -105,7 +115,9 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
       lbl.textContent = `${def.label}:`
       pill.append(lbl, createCheckboxBox(doc, checked))
     } else {
-      const display = formatCustomPropertyDisplay(def, raw, { dateFormat: store.dateFormat })
+      const full = formatCustomPropertyDisplay(def, raw, { dateFormat: store.dateFormat })
+      // Only a link whose URL can't be opened gets here with a value (see `createLinkPill`).
+      const display = def.type === 'link' ? truncateHeaderText(full) : full
       pill.className = `latm-meta-pill ${display ? '' : 'latm-meta-pill-muted'} forbid-edit`
       pill.appendChild(createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS[def.type], 12))
       lbl.textContent = display ? `${def.label}: ${display}` : def.label
@@ -120,6 +132,56 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
     bar.appendChild(pill)
   }
   return bar
+}
+
+/**
+ * The pill of a `link` with a URL that is safe to open: `<icon> <Label>: <link>`, the link text
+ * (title, else URL without `https://www.`) cut to 20 characters. A `<span>`, as a link can't be nested in a button: the
+ * `<a>` opens the URL and keeps its clicks to itself, the rest (and the inner `<Label>:` button,
+ * for the keyboard) opens the editor. `null` when empty or unsafe: shown as an ordinary pill.
+ */
+function createLinkPill(
+  ctx: UiContext,
+  entity: EntityRecord,
+  def: CustomPropertyDef,
+  raw: string | null
+): HTMLSpanElement | null {
+  const { doc } = ctx
+  const link = parseLinkValue(raw)
+  const href = link && getLinkHref(link.url)
+  if (!link || !href) return null
+
+  const pill = doc.createElement('span')
+  pill.className = 'latm-meta-pill latm-cprop-link-pill forbid-edit'
+  pill.setAttribute('data-latm-cprop-pill', def.key)
+
+  const edit = doc.createElement('button')
+  edit.type = 'button'
+  edit.className = 'latm-cprop-link-edit forbid-edit'
+  edit.title = `Edit ${def.label} (${def.key}::)`
+  edit.setAttribute('aria-label', `Edit ${def.label}`)
+  const lbl = doc.createElement('span')
+  lbl.textContent = `${def.label}:`
+  edit.append(createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS.link, 12), lbl)
+
+  // Opened by the host like Logseq's own external links (Electron: in the default browser).
+  const a = doc.createElement('a')
+  a.className = 'latm-cprop-link forbid-edit'
+  a.href = href
+  a.target = '_blank'
+  a.rel = 'noopener noreferrer'
+  a.textContent = truncateHeaderText(linkPillText(link))
+  a.title = link.title ? `${link.title}\n${href}` : href
+  stopEvents(a, ['mousedown', 'click'])
+
+  pill.append(edit, a)
+  pill.addEventListener('mousedown', (e) => e.stopPropagation())
+  pill.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openCustomPropertyEditor(ctx, entity, def, pill)
+  })
+  return pill
 }
 
 /** How many recently updated pages an empty Node input suggests. */
@@ -167,6 +229,9 @@ export function openCustomPropertyEditor(
       return
     case 'page-link':
       openNodePopover(ctx, entity, def, anchor, actionsFor)
+      return
+    case 'link':
+      openLinkPopover(ctx, entity, def, anchor, actionsFor)
       return
     default:
       openValuePopover(ctx, entity, def, anchor, actionsFor)
@@ -228,11 +293,17 @@ function createInputError(doc: Document): { el: HTMLDivElement; show: (msg: stri
 /**
  * Wires an editor input: typing hides the error, `Enter` submits (after the page autocomplete,
  * if any, had its turn), and the input is focused with its text selected once the popover is
- * shown. `afterFocus` runs right after that focus.
+ * shown (unless `focus` is false). `afterFocus` runs right after that focus.
  */
 function wireEditorInput(
   input: HTMLInputElement,
-  opts: { hideError: () => void; submit: () => void; ac?: () => PageAutocompleteController | null; afterFocus?: () => void }
+  opts: {
+    hideError: () => void
+    submit: () => void
+    ac?: () => PageAutocompleteController | null
+    focus?: boolean
+    afterFocus?: () => void
+  }
 ): void {
   stopEvents(input, ['mousedown', 'mouseup', 'click'])
   input.addEventListener('input', opts.hideError)
@@ -244,6 +315,7 @@ function wireEditorInput(
       opts.submit()
     }
   })
+  if (opts.focus === false) return
   setTimeout(() => {
     try {
       input.focus({ preventScroll: true })
@@ -253,6 +325,26 @@ function wireEditorInput(
     }
     opts.afterFocus?.()
   }, 0)
+}
+
+/** The Clear / Save button row of the input popovers. */
+function createClearSaveRow(doc: Document, onClear: () => void, onSave: () => void): HTMLDivElement {
+  const row = doc.createElement('div')
+  row.className = 'latm-popover-actions'
+  const add = (text: string, className: string, run: () => void) => {
+    const btn = doc.createElement('button')
+    btn.type = 'button'
+    btn.className = className
+    btn.textContent = text
+    btn.addEventListener('click', (e) => {
+      e.preventDefault()
+      run()
+    })
+    row.appendChild(btn)
+  }
+  add('Clear', 'latm-btn forbid-edit', onClear)
+  add('Save', 'latm-btn latm-btn-primary forbid-edit', onSave)
+  return row
 }
 
 /** `text` / `number` input popover with Clear / Save; the current value's filter button in the title row. */
@@ -280,20 +372,6 @@ function openValuePopover(
   input.placeholder = def.type === 'number' ? 'Number' : 'Value'
   const error = createInputError(doc)
 
-  const actions = doc.createElement('div')
-  actions.className = 'latm-popover-actions'
-  const clearBtn = doc.createElement('button')
-  clearBtn.type = 'button'
-  clearBtn.className = 'latm-btn forbid-edit'
-  clearBtn.textContent = 'Clear'
-  const saveBtn = doc.createElement('button')
-  saveBtn.type = 'button'
-  saveBtn.className = 'latm-btn latm-btn-primary forbid-edit'
-  saveBtn.textContent = 'Save'
-  actions.append(clearBtn, saveBtn)
-  body.append(input, error.el, actions)
-  pop.appendChild(body)
-
   const submit = () => {
     const value = input.value.trim()
     if (value && serializeCustomPropertyValue(def, value) === null) {
@@ -304,16 +382,68 @@ function openValuePopover(
     close()
     save(ctx, entity, def, value || null)
   }
-  clearBtn.addEventListener('click', (e) => {
-    e.preventDefault()
+  const clear = () => {
     close()
     save(ctx, entity, def, null)
-  })
-  saveBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    submit()
-  })
+  }
+  body.append(input, error.el, createClearSaveRow(doc, clear, submit))
+  pop.appendChild(body)
   wireEditorInput(input, { hideError: error.hide, submit })
+}
+
+/**
+ * `link` popover: URL and optional title inputs (Enter in either saves) with Clear / Save. A URL
+ * that can't be opened safely is refused inline; an empty form clears the property.
+ */
+function openLinkPopover(
+  ctx: UiContext,
+  entity: EntityRecord,
+  def: CustomPropertyDef,
+  anchor: AnchorRect,
+  actionsFor: ValueActions
+): void {
+  const { doc } = ctx
+  const current = parseLinkValue(entity.customProperties[def.key])
+  const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) =>
+    createPropertyActionBar(doc, def.label, current ? actionsFor(linkDisplayText(current)) : null, closePop)
+  )
+
+  const createInput = (attr: string, placeholder: string, value: string) => {
+    const input = doc.createElement('input')
+    input.type = 'text'
+    input.className = 'latm-input forbid-edit'
+    input.setAttribute(attr, def.key)
+    input.placeholder = placeholder
+    input.setAttribute('aria-label', placeholder)
+    input.value = value
+    return input
+  }
+  const urlInput = createInput('data-latm-cprop-input', 'URL', current?.url ?? '')
+  urlInput.inputMode = 'url'
+  const titleInput = createInput('data-latm-cprop-link-title', 'Title (optional)', current?.title ?? '')
+  const error = createInputError(doc)
+
+  const submit = () => {
+    const url = urlInput.value.trim()
+    const title = titleInput.value.trim() || null
+    if ((url || title) && formatLinkMarkdown({ url, title }) === null) {
+      error.show(url ? 'Enter a valid web (http, https) or mailto link.' : 'Enter a URL.')
+      urlInput.focus()
+      return
+    }
+    close()
+    save(ctx, entity, def, url ? { url, title } : null)
+  }
+  const clear = () => {
+    close()
+    save(ctx, entity, def, null)
+  }
+  const body = doc.createElement('div')
+  body.className = 'latm-rename-popover-body'
+  body.append(urlInput, titleInput, error.el, createClearSaveRow(doc, clear, submit))
+  pop.appendChild(body)
+  wireEditorInput(urlInput, { hideError: error.hide, submit })
+  wireEditorInput(titleInput, { hideError: error.hide, submit, focus: false })
 }
 
 /**

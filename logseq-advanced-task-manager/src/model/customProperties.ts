@@ -15,6 +15,7 @@
  * | `checkbox`     | `billable:: true`            | `true` (`false` / `yes` / `no` too) |
  * | `page-link`    | `owner:: [[Jane Doe]]`       | `'Jane Doe'`                        |
  * | `page-link` +`multiple` | `owners:: [[Jane]], [[Ann]]` | `['Jane', 'Ann']`        |
+ * | `link`         | `docs:: [Spec](https://x.io)` | `{ url, title }` (`linkValue.ts`)  |
  *
  * Entity records keep the RAW values of every non-reserved Block 1 property
  * (`record.customProperties`, from `parseCustomPropertyRawValues`), independent of the
@@ -25,6 +26,7 @@
  */
 
 import { formatJournalDateLink, formatShortDateDisplay, parsePlaintextDate, startOfLocalDay } from './dates'
+import { formatLinkMarkdown, linkDisplayText, parseLinkValue } from './linkValue'
 import {
   camelToKebabKey,
   NATURAL_COLLATOR,
@@ -52,6 +54,7 @@ export const CUSTOM_PROPERTY_TYPES: ReadonlyArray<{ type: CustomPropertyType; la
   { type: 'date', label: 'Date' },
   { type: 'checkbox', label: 'Checkbox' },
   { type: 'page-link', label: 'Node' },
+  { type: 'link', label: 'Link' },
 ]
 
 const VALID_TYPES = new Set<string>(CUSTOM_PROPERTY_TYPES.map((t) => t.type))
@@ -484,7 +487,15 @@ export function readCustomPropertyValue(
       if (TRUE_RE.test(raw.trim())) return true
       if (FALSE_RE.test(raw.trim())) return false
       return null
+    case 'link':
+      return parseLinkValue(raw)
   }
+}
+
+/** The text(s) a value is shown, filtered and sorted by (a link: its title, else its URL). */
+function valueTexts(value: NonNullable<CustomPropertyValue>): string[] {
+  if (Array.isArray(value)) return value
+  return [typeof value === 'object' ? linkDisplayText(value) : String(value)]
 }
 
 /** The configured spelling of an option (case-insensitive match), else `value` as given. */
@@ -504,7 +515,8 @@ export interface SerializeCustomPropertyOptions {
  * Strings are accepted for every type (e.g. user input): `number` parses them, `date` reads
  * natural language/journal dates via `parsePlaintextDate` and writes a `[[journal]]` link
  * (an unreadable date is `null`, never a stray page link),
- * `checkbox` accepts `true`/`false`-like words. Line breaks are folded to spaces.
+ * `checkbox` accepts `true`/`false`-like words, `link` a URL or `[title](url)` (an unsafe or
+ * malformed URL is `null`). Line breaks are folded to spaces.
  */
 export function serializeCustomPropertyValue(
   def: Pick<CustomPropertyDef, 'type' | 'options' | 'multiple'>,
@@ -559,6 +571,10 @@ export function serializeCustomPropertyValue(
       const kept = def.multiple ? unique : unique.slice(0, 1)
       return kept.length > 0 ? kept.map((p) => toWikiLink(p)).join(', ') : null
     }
+    case 'link': {
+      const link = typeof value === 'object' && !Array.isArray(value) ? value : parseLinkValue(String(value))
+      return link && formatLinkMarkdown(link)
+    }
   }
 }
 
@@ -575,8 +591,7 @@ export function formatCustomPropertyDisplay(
   }
   if (def.type === 'date') return formatShortDateDisplay(String(value), opts.today, opts.dateFormat)
   if (def.type === 'checkbox') return value === true ? 'Yes' : 'No'
-  if (Array.isArray(value)) return value.join(', ')
-  return String(value)
+  return valueTexts(value).join(', ')
 }
 
 // =============================================================================
@@ -723,7 +738,8 @@ function dayDelta(raw: string, today: Date, dateFormat: string | undefined): num
 
 /**
  * Whether a raw value matches ANY of `tokens` for `def`. Value tokens compare
- * case-insensitively (`number` numerically, `multi-select` and multiple Nodes by any of their values).
+ * case-insensitively (`number` numerically, `multi-select` and multiple Nodes by any of their
+ * values, `link` by its title, else its URL).
  */
 export function matchesCustomPropertyFilter(
   def: CustomPropertyDef,
@@ -762,11 +778,7 @@ export function matchesCustomPropertyFilter(
         break
       }
       default:
-        if (Array.isArray(value)) {
-          if (value.some((v) => v.toLowerCase() === token.toLowerCase())) return true
-          break
-        }
-        if (String(value).toLowerCase() === token.toLowerCase()) return true
+        if (value !== null && valueTexts(value).some((v) => v.toLowerCase() === token.toLowerCase())) return true
     }
   }
   return false
@@ -825,7 +837,7 @@ export function getCustomPropertyFilterChoices(
   for (const entity of entities) {
     const value = readCustomPropertyValue(def, entity.customProperties[def.key])
     if (value === null) continue
-    for (const v of Array.isArray(value) ? value : [String(value)]) {
+    for (const v of valueTexts(value)) {
       if (!seen.has(v.toLowerCase())) seen.set(v.toLowerCase(), v)
     }
   }
@@ -898,7 +910,7 @@ export interface CustomPropertySortKey {
 /**
  * Sort key of a raw value: numbers and dates (day precision) by value, checkboxes unchecked
  * before checked, select types by option order (values that are not options after them, by
- * name; multi-select by its first value), text and page links by name.
+ * name; multi-select by its first value), text and page links by name, links by title or URL.
  */
 export function customPropertySortKey(
   def: CustomPropertyDef,
@@ -928,7 +940,7 @@ export function customPropertySortKey(
       }
     }
     default:
-      return { num: 0, str: Array.isArray(value) ? value.join(', ') : String(value) }
+      return { num: 0, str: valueTexts(value).join(', ') }
   }
 }
 

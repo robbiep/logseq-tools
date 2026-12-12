@@ -166,7 +166,7 @@ export function createHeaderPropertyActions(
     },
     /**
      * One value of a custom property (F1.2): the filter (a `customFilters` value token) for
-     * text, number, select, multi-select and Node values; the arrow for values that are pages
+     * text, number, link, select, multi-select and Node values; the arrow for values that are pages
      * (select / multi-select options, Node pages). Dates use the date picker's own arrow
      * (`onOpenDatePage`) and checkboxes have no dialog, so both get null.
      */
