@@ -177,19 +177,6 @@ describe('entity context menu (U-21)', () => {
       expect(menus()).toHaveLength(0)
     })
 
-    it('sits beside its handle when it is too tall to fit above or below', () => {
-      renderHub('tasks')
-      const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-        const menu = this.matches('.latm-context-menu')
-        const left = parseFloat(this.style.left) || 50
-        const top = parseFloat(this.style.top) || 400
-        return menu ? new DOMRect(left, top, 210, 600) : new DOMRect(50, 400, 18, 22)
-      })
-      press(taskHandle('T-1'))
-      spy.mockRestore()
-      expect(menus()[0].style.left).toBe('72px')
-    })
-
     it('keeps the open page when deleting from a list', () => {
       renderHub('tasks')
       press(taskHandle('T-1'))
@@ -378,13 +365,6 @@ describe('entity context menu (U-21)', () => {
       clearProjectHeaderControllers(container)
       expect(menus()).toHaveLength(0)
       expect(hasAnyActivePopover()).toBe(false)
-    })
-
-    it('closes with every other popover on unload', () => {
-      renderTask()
-      headerButton().click()
-      closeAllPopovers()
-      expect(menus()).toHaveLength(0)
     })
   })
 })

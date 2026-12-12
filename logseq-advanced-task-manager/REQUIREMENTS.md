@@ -360,7 +360,7 @@ When the user navigates to any Task page in the main viewport:
      - `Tasks` clickable breadcrumb (opens `[[Tasks Hub]]` on the Tasks pane; `Shift+Click` opens it in the right sidebar).
      - **Project breadcrumb** (if assigned — opens the Project page) and **Parent Task breadcrumb** (if this task is a subtask); `Shift+Click` opens either in the right sidebar.
      - Distinct **`T-42`** ticket chip (clicking copies `[[Tasks/(T-42) Call dad]]` to the clipboard with toast feedback).
-     - **`...`** button opening the Task context menu: **Show / Hide raw properties**, **Copy page reference** (copies `[[Tasks/(T-42) Call dad]]`), **Clone**, and **Delete** (opens the Delete Task confirmation). Clicking a Task's drag handle in any list without dragging opens the same menu with **Edit properties ›** instead of the raw properties toggle: it switches the menu to every editable built-in property plus the custom properties that apply to Tasks, each opening its existing dialog (checkboxes toggle directly).
+     - **`...`** button opening the **context menu**, shared by Tasks and Projects: **Show / Hide raw properties**, **Copy page reference** (copies `[[Tasks/(T-42) Call dad]]`), **Clone**, and **Delete** (opens the delete confirmation). Clicking a drag handle in any list without dragging opens the same menu with **Edit properties ›** instead of the raw properties toggle: a submenu of every editable built-in property plus the custom properties that apply, each opening its existing dialog (checkboxes toggle directly).
   2. **Editable Title Row:**
      - Displays **only** the human title (`Call dad`) in large page-title typography — no `Tasks/(T-42)` prefix; `[[Page]]` links in the title are clickable.
      - Clicking edits inline (with `[[` page autocomplete); `Enter` or `blur` sanitizes and renames to `Tasks/(T-42) <NewTitle>`; `Escape` reverts.
@@ -390,7 +390,7 @@ When the user navigates to any Project page:
      - `Projects` breadcrumb (opens the Hub's **Projects** pane; `Shift+Click` opens it in the right sidebar).
      - Distinct **`P-5`** ticket chip (click to copy `[[Projects/(P-5) Q4 Launch]]`).
      - Completion progress bar & count (e.g., `4 / 7 tasks completed`, Section 4.1).
-     - **`...`** button opening the Project context menu: **Show / Hide raw properties**, **Copy page reference** (copies `[[Projects/(P-5) Q4 Launch]]`), **Clone**, and **Delete** (opens the Delete Project confirmation). Clicking a Project's drag handle in any list without dragging opens the same menu with **Edit properties ›** instead of the raw properties toggle: it switches the menu to every editable built-in property plus the custom properties that apply to Projects, each opening its existing dialog (checkboxes toggle directly).
+     - **`...`** button opening the context menu (Section 6.2).
   2. **Editable Title Row:**
      - Displays **only** `"Q4 Launch"`; editing renames to `Projects/(P-5) <NewTitle>` and repairs `project::` links on child tasks.
   3. **Interactive Metadata Bar:**

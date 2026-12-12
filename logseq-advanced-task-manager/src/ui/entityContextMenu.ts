@@ -40,7 +40,6 @@ import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { closeAllPopovers } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
-import { createHeaderPropertyActions } from './propertyActions'
 
 export interface EntityContextMenuOptions {
   /**
@@ -121,7 +120,6 @@ function customPropertyItem(
   def: CustomPropertyDef,
   anchor: HTMLElement
 ): MenuItem {
-  const actions = createHeaderPropertyActions(ctx, entity.entityType === 'task' ? 'tasks' : 'projects')
   return {
     id: `prop:${def.key}`,
     label: def.label,
@@ -130,7 +128,7 @@ function customPropertyItem(
       def.type === 'checkbox'
         ? readCustomPropertyValue(def, entity.customProperties[def.key] ?? null) === true
         : undefined,
-    run: (e) => openCustomPropertyEditor(ctx, e, def, anchor, (value) => actions.custom(def, value)),
+    run: (e) => openCustomPropertyEditor(ctx, e, def, anchor),
   }
 }
 
@@ -214,23 +212,6 @@ export function openEntityContextMenu(
     return btn
   }
 
-  const place = () => {
-    reposition()
-    // Too tall to fit above or below: the clamped menu covers its trigger, where a second click
-    // would choose an entry. Put it beside the trigger instead.
-    const menuRect = pop.getBoundingClientRect()
-    const anchorRect = anchor.getBoundingClientRect()
-    const beside = anchorRect.right + 4
-    const viewportWidth = (doc.defaultView ?? window).innerWidth
-    if (
-      menuRect.top < anchorRect.bottom &&
-      menuRect.bottom > anchorRect.top &&
-      beside + menuRect.width <= viewportWidth - 10
-    ) {
-      pop.style.left = `${beside}px`
-    }
-  }
-
   /** Replaces the menu's content with `sections` (divider between each), focusing one entry. */
   const showView = (sections: MenuItem[][], focusIndex = 0) => {
     buttons = []
@@ -246,7 +227,7 @@ export function openEntityContextMenu(
       }
       pop.appendChild(section)
     }
-    place()
+    reposition()
     buttons[focusIndex].focus({ preventScroll: true })
   }
 

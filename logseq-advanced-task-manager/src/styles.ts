@@ -565,11 +565,6 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   min-width: 210px;
 }
 
-/* The property list scrolls on its own, under its back row. */
-.latm-context-menu-section {
-  max-height: min(420px, 55vh);
-}
-
 .latm-context-menu-section + .latm-context-menu-section {
   border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
