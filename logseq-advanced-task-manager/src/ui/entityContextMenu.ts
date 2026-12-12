@@ -5,13 +5,13 @@
  *   `onHandleClick` (`groupedList.ts` for task lists, `projectReorder.ts` for the Projects pane);
  * - the `...` button of the Task / Project page headers (`createEntityMenuButton`).
  *
- * Both share Copy page reference, Clone and Delete. Only lists offer "Edit properties", which
+ * Both share Copy page reference, Clone, the conversions (U-22) and Delete. Only lists offer "Edit properties", which
  * swaps the menu's content for the property list (a page header already shows every property as
  * a pill); only page headers offer the raw properties toggle.
  *
  * Every entry delegates to what the rest of the UI uses: the single-entity property dialogs
  * (`entityPropertyDialogs.ts`, `openCustomPropertyEditor`), `toggleRawPropsForPage`, the U-19
- * clone mutations and the delete confirmation modals. Entries act on the record as cached when
+ * clone and U-22 conversion mutations and the delete confirmation modals. Entries act on the record as cached when
  * they are chosen, not the one the trigger was rendered with.
  *
  * The menu is a `createBasePopover` (registered under `POPOVER_KEYS.picker`), so it is a
@@ -21,6 +21,7 @@
  */
 
 import { getCustomPropertyDefsFor, readCustomPropertyValue } from '../model/customProperties'
+import type { ConversionTarget } from '../model/convertEntity'
 import { toWikiLink } from '../model/naming'
 import type { CustomPropertyDef, EntityRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
@@ -36,7 +37,7 @@ import {
   openEntityStatusDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
-import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { closeAllPopovers } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
@@ -144,6 +145,20 @@ function cloneEntity(ctx: UiContext, entity: EntityRecord): void {
       // Nothing created: the source is gone, or a graph switch stopped it (reported there).
       if (copy) ctx.showToast(`Cloned ${entity.ticketId} as ${copy.ticketId}`, 'info')
     })
+  )
+}
+
+/** Converts one entity in place (U-22). On its own page Logseq's rename moves the route along. */
+function convertEntity(ctx: UiContext, entity: EntityRecord, target: ConversionTarget): void {
+  reportFailure(
+    ctx,
+    ctx.mutations
+      .convertEntity(entity.originalName, target)
+      .then(({ newPageName, ticketId, failedPages }) => {
+        const done = `Converted ${entity.ticketId} to ${ticketId ?? `page "${newPageName}"`}`
+        if (failedPages.length === 0) ctx.showToast(done, 'success')
+        else ctx.showToast(`${done}, but could not update: ${failedPages.join(', ')}`, 'warning')
+      })
   )
 }
 
@@ -285,6 +300,18 @@ export function openEntityContextMenu(
         run: (e) => cloneEntity(ctx, e),
       }
     )
+    const convertTo = (target: ConversionTarget, label: string, icon: UiIconName): MenuItem => ({
+      id: `convert-${target}`,
+      label: `Convert to ${label}`,
+      icon: createUiIcon(doc, icon, 14),
+      run: (e) => convertEntity(ctx, e, target),
+    })
+    const convert = [
+      entity.entityType === 'task'
+        ? convertTo('project', 'Project', 'project')
+        : convertTo('task', 'Task', 'tasks'),
+      convertTo('page', 'Page', 'text'),
+    ]
     const deleteItem: MenuItem = {
       id: 'delete',
       label: 'Delete',
@@ -297,7 +324,7 @@ export function openEntityContextMenu(
         else ctx.openConfirmDeleteProject(e, deleteOpts)
       },
     }
-    showView([main, [deleteItem]])
+    showView([main, convert, [deleteItem]])
   }
 
   pop.addEventListener('keydown', (e) => {

@@ -10,24 +10,30 @@ import { parseEntityPageName } from '../model/naming'
  * breadcrumb, title link or Back-history entry would resurrect the old page. Both `openPage`
  * (before navigating) and the route-change handler (after Back/Forward or a native link) ask this
  * for the live name to go to instead; `main.ts` then deletes the empty old-name page Logseq may
- * have created (`EntityMutations.deleteEmptyStalePage`) once the route has moved off it.
+ * have created (`EntityMutations.deleteEmptyStalePage`) once the route has moved off it. The name
+ * of a Task/Project converted this session (U-22) redirects the same way, to the page it became.
  */
 export interface StaleEntityRedirectDeps {
-  store: Pick<TaskManagerStore, 'getLiveEntity' | 'hasHydratedGraph' | 'graphEpoch'>
+  store: Pick<
+    TaskManagerStore,
+    'getConvertedPage' | 'getLiveEntity' | 'hasHydratedGraph' | 'graphEpoch'
+  >
   /** `EntityMutations.isRenaming`: the route/store disagree by design while a rename runs. */
   isRenaming: (ticketId: string) => boolean
 }
 
 /**
  * Whether `pageName` is a Task/Project name that the store resolves to a different, live page
- * (`store.getLiveEntity`). Synchronous pre-check: `false` means open `pageName` as is.
+ * (`store.getConvertedPage`, `store.getLiveEntity`). Synchronous pre-check: `false` means open
+ * `pageName` as is.
  */
 export function isPossiblyStaleEntityName(
   pageName: string,
-  store: Pick<TaskManagerStore, 'getLiveEntity'>
+  store: Pick<TaskManagerStore, 'getConvertedPage' | 'getLiveEntity'>
 ): boolean {
   const parsed = parseEntityPageName(pageName)
   if (!parsed) return false
+  if (store.getConvertedPage(pageName)) return true
   const live = store.getLiveEntity(pageName)
   return Boolean(live && live.lowerName !== parsed.lowerName)
 }
@@ -50,21 +56,24 @@ export async function resolveStaleEntityTarget(
   const parsed = parseEntityPageName(pageName)
   if (!parsed || !deps.store.hasHydratedGraph) return null
   if (!isPossiblyStaleEntityName(pageName, deps.store)) return null
-  const live = deps.store.getLiveEntity(pageName)!
+  const converted = deps.store.getConvertedPage(pageName)
+  const liveName = converted?.pageName ?? deps.store.getLiveEntity(pageName)!.originalName
+  let targetName = liveName
   if (deps.isRenaming(parsed.ticketId)) return null
   const epoch = deps.store.graphEpoch
 
   try {
     const stale = await logseq.Editor.getPage(pageName)
     if (stale && !(await isPageConfirmedEmpty(stale.uuid, parsed.lowerName))) return null
-    const target = await logseq.Editor.getPage(live.originalName)
+    const target = await logseq.Editor.getPage(converted?.uuid ?? liveName)
     if (!target) return null
+    if (converted) targetName = target.originalName || target.name || liveName
   } catch {
     return null
   }
   // A rename may have started, or the graph changed, while the lookups ran.
   if (deps.store.graphEpoch !== epoch || deps.isRenaming(parsed.ticketId)) return null
-  return live.originalName
+  return targetName
 }
 
 /**

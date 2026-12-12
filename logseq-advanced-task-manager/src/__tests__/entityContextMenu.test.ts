@@ -123,7 +123,9 @@ describe('entity context menu (U-21)', () => {
       press(taskHandle('T-1'))
       expect(menus()).toHaveLength(1)
       expect(menus()[0].getAttribute('aria-label')).toBe('T-1 actions')
-      expect(itemIds()).toEqual(['edit-properties', 'copy-reference', 'clone', 'delete'])
+      expect(itemIds()).toEqual([
+        'edit-properties', 'copy-reference', 'clone', 'convert-project', 'convert-page', 'delete',
+      ])
       openProperties()
       expect(itemIds()).toEqual([
         'back', 'status', 'priority', 'project', 'scheduled', 'due', 'labels',
@@ -135,7 +137,9 @@ describe('entity context menu (U-21)', () => {
       state.projectViewMode = mode
       renderHub('projects')
       press(projectHandle('P-1'))
-      expect(itemIds()).toEqual(['edit-properties', 'copy-reference', 'clone', 'delete'])
+      expect(itemIds()).toEqual([
+        'edit-properties', 'copy-reference', 'clone', 'convert-task', 'convert-page', 'delete',
+      ])
       openProperties()
       expect(itemIds()).toEqual([
         'back', 'status', 'priority', 'startDate', 'targetDate', 'labels', 'prop:sponsor',
@@ -264,14 +268,65 @@ describe('entity context menu (U-21)', () => {
       expect(ctx.mutations.bulkCloneProjects).toHaveBeenCalledWith([project.originalName])
     })
 
-    it('offers no property editing on page headers, which show every property as a pill', () => {
-      const ids = ['raw-props', 'copy-reference', 'clone', 'delete']
+    it.each([
+      ['task', 'project', 'Convert to Project', 'P-3', 'Converted T-1 to P-3'],
+      ['task', 'page', 'Convert to Page', null, 'Converted T-1 to page "New"'],
+      ['project', 'task', 'Convert to Task', 'T-9', 'Converted P-1 to T-9'],
+      ['project', 'page', 'Convert to Page', null, 'Converted P-1 to page "New"'],
+    ] as const)('converts a %s to a %s from the handle and the header (U-22)', async (from, to, label, ticketId, toast) => {
+      const convert = vi.mocked(ctx.mutations.convertEntity)
+      convert.mockResolvedValue({ newPageName: 'New', ticketId, failedPages: [] })
+      const source = from === 'task' ? task : project
+      const fromHandle = () => {
+        renderHub(from === 'task' ? 'tasks' : 'projects')
+        press(from === 'task' ? taskHandle('T-1') : projectHandle('P-1'))
+      }
+      const fromHeader = () => {
+        if (from === 'task') renderTask()
+        else renderProject()
+        headerButton().click()
+      }
+      for (const open of [fromHandle, fromHeader]) {
+        convert.mockClear()
+        vi.mocked(ctx.showToast).mockClear()
+        open()
+        expect(item(`convert-${to}`).textContent).toBe(label)
+        item(`convert-${to}`).click()
+        expect(menus()).toHaveLength(0)
+        expect(convert).toHaveBeenCalledExactlyOnceWith(source.originalName, to)
+        await nextTick()
+        expect(ctx.showToast).toHaveBeenCalledExactlyOnceWith(toast, 'success')
+      }
+    })
+
+    it('reports a failed and an incomplete conversion', async () => {
+      const convert = vi.mocked(ctx.mutations.convertEntity)
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      convert.mockRejectedValueOnce(new Error('A page named "Alpha" already exists.'))
       renderTask()
       headerButton().click()
-      expect(itemIds()).toEqual(ids)
+      item('convert-page').click()
+      await nextTick()
+      expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('already exists'), 'error')
+
+      convert.mockResolvedValueOnce({ newPageName: 'X', ticketId: 'P-3', failedPages: ['Tasks/(T-3) Child'] })
+      headerButton().click()
+      item('convert-project').click()
+      await nextTick()
+      expect(ctx.showToast).toHaveBeenLastCalledWith(
+        'Converted T-1 to P-3, but could not update: Tasks/(T-3) Child', 'warning'
+      )
+    })
+
+    it('offers no property editing on page headers, which show every property as a pill', () => {
+      const ids = (other: string) =>
+        ['raw-props', 'copy-reference', 'clone', `convert-${other}`, 'convert-page', 'delete']
+      renderTask()
+      headerButton().click()
+      expect(itemIds()).toEqual(ids('project'))
       renderProject()
       headerButton().click()
-      expect(itemIds()).toEqual(ids)
+      expect(itemIds()).toEqual(ids('task'))
     })
 
     it('copies the page reference under its current name, from both triggers', () => {
