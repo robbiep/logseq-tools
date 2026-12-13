@@ -518,6 +518,7 @@ export class TaskManagerStore {
       defaultHubGroupBy: src.defaultHubGroupBy,
       showCompletedByDefault: src.showCompletedByDefault,
       enableLinkedTodoSync: src.enableLinkedTodoSync,
+      customPropertiesLayout: src.customPropertiesLayout,
     }
     this.settings = buildMergedSettings(this.rawLocalSettings, this.graphState)
     this.rebuildLabels()

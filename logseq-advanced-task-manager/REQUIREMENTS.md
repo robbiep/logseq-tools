@@ -236,6 +236,7 @@ Exposed in `logseq.useSettingsSchema` (keys and defaults are a plugin contract):
 - `defaultHubGroupBy`: `'project' | 'status' | 'statusGroup' | 'priority' | 'none'` (default `'project'`) — grouping used when the Hub Tasks pane opens with no persisted view state. *(Currently the Hub starts grouped by `Status` regardless, and this setting is only used as a fallback when sanitizing persisted views — see Known Discrepancies.)*
 - `showCompletedByDefault`: `boolean` (default `false`) — initial **Show Completed** state of the embedded task list on Project pages, and whether closed Projects appear as group headers in the Hub Tasks pane outside the `Closed`/`All` tabs. Task visibility in the Hub itself is governed by the status-group tabs.
 - `enableLinkedTodoSync`: `boolean` (default `true`) — toggles 2-way marker sync on blocks like `TODO [[Tasks/(T-42) ...]]`.
+- `customPropertiesLayout`: `'Wrap' | 'Vertical'` (default `'Wrap'`) — arrangement of custom properties on Task/Project page headers (main view and right sidebar): inline with the built-in properties, or stacked one per line below them. Built-in properties always wrap horizontally.
 
 ### 4.3 Graph-Scoped State (`[[Tasks]]` metadata comment)
 Persisted on the `[[Tasks]]` page (`pages/Tasks.md`) as a single-line HTML comment block: `<!-- latm-state: {"v":1,...} -->`. Fields:

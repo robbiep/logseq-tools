@@ -4867,6 +4867,23 @@ body.latm-dragging-active,
   display: contents;
 }
 
+/* customPropertiesLayout "Vertical" (U-26): a full-width flex line below the built-in pills. */
+.latm-cprop-bar-column {
+  display: flex;
+  flex: 0 0 100%;
+  flex-flow: column nowrap;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+/* Long values wrap inside their pill instead of overflowing the header. */
+.latm-cprop-bar-column > .latm-meta-pill {
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
 /* Link pill (U-24): a "Label:" edit button and the link side by side in one pill. */
 .latm-cprop-link-edit {
   display: inline-flex;

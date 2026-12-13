@@ -275,6 +275,13 @@ export interface GraphState {
   nextProjectId?: number
 }
 
+/**
+ * How Task/Project page headers arrange custom properties: `Wrap` = inline with the built-in
+ * pills, wrapping with them; `Vertical` = one per line
+ * below them. The values double as the option text in Logseq's plugin settings.
+ */
+export type CustomPropertiesLayout = 'Wrap' | 'Vertical'
+
 export interface PluginSettings {
   taskStatusGroups: StatusGroupDefinition[]
   projectStatusGroups: StatusGroupDefinition[]
@@ -285,6 +292,7 @@ export interface PluginSettings {
   defaultHubGroupBy: HubGroupBy
   showCompletedByDefault: boolean
   enableLinkedTodoSync: boolean
+  customPropertiesLayout: CustomPropertiesLayout
   savedViews: SavedView[]
   projectSavedViews: ProjectSavedView[]
   viewSorts: Record<string, ViewSortConfig>
