@@ -152,6 +152,26 @@ export function resolveProjectFilterKey(
   )
 }
 
+/** Whether `task` belongs to the project `projectTicketId`, also under a stale `project::` name. */
+export function isTaskInProject(
+  task: TaskRecord,
+  projectTicketId: string,
+  projectsByLower?: ReadonlyMap<string, ProjectRecord>
+): boolean {
+  return resolveProjectFilterKey(task.project, projectsByLower) === projectTicketId
+}
+
+/** How many of `tasks` (subtasks included) belong to the project `projectTicketId`; see `isTaskInProject`. */
+export function countProjectTasks(
+  tasks: Iterable<TaskRecord>,
+  projectTicketId: string,
+  projectsByLower?: ReadonlyMap<string, ProjectRecord>
+): number {
+  let count = 0
+  for (const task of tasks) if (isTaskInProject(task, projectTicketId, projectsByLower)) count++
+  return count
+}
+
 /**
  * Tasks that can be linked to a project from its page (U-25): every task not already in it,
  * matched by ticket ID so a stale `project::` name still counts as assigned. Open tasks come
@@ -166,7 +186,7 @@ export function getLinkableTasks(
   const open: TaskRecord[] = []
   const closed: TaskRecord[] = []
   for (const task of tasks) {
-    if (resolveProjectFilterKey(task.project, projectsByLower) === projectTicketId) continue
+    if (isTaskInProject(task, projectTicketId, projectsByLower)) continue
     const def = resolveStatusDefinition('task', task.status, settings)
     ;(isStatusClosed('task', def, settings) ? closed : open).push(task)
   }

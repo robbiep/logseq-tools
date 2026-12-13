@@ -11,7 +11,7 @@ import {
   UNCLOSED_WIKILINK_CANCEL_MESSAGE,
   UNCLOSED_WIKILINK_WARNING_MESSAGE,
 } from '../model/naming'
-import { createDefaultFilterState, filterTasks } from '../model/query'
+import { countProjectTasks, createDefaultFilterState, filterTasks } from '../model/query'
 import type { HubGroupBy, ProjectRecord, SortDirection, TaskSortBy } from '../model/types'
 import {
   getLabelColor,
@@ -87,7 +87,7 @@ export interface ProjectViewState {
   sortBy: TaskSortBy
   sortDir: SortDirection
   showCompleted: boolean
-  /** Session-only (per page, not persisted): hides the toolbar and list, leaving the "Tasks" header (U-2-1). */
+  /** Session-only (per page, not persisted): hides the toolbar and list, leaving the tasks header (U-2-1). */
   tasksCollapsed?: boolean
   collapsedGroups: Set<string>
   expandedSubtasks: Set<string>
@@ -391,23 +391,31 @@ export function renderProjectHeader(
   const tasksSection = doc.createElement('div')
   tasksSection.className = 'latm-subtasks-card'
 
-  // Dropdown toggle: collapsing hides search/group/sort/show-completed/add and the list itself.
+  // Header row: the show/hide toggle, and the Add Task split button, which stays available while
+  // collapsed (U-27). They are siblings, so using the button never toggles the section.
   const tasksHeader = doc.createElement('div')
-  tasksHeader.className = 'latm-subtasks-header forbid-edit'
-  tasksHeader.setAttribute('role', 'button')
-  tasksHeader.setAttribute('aria-expanded', String(!viewState.tasksCollapsed))
-  tasksHeader.setAttribute('data-latm-project-tasks-toggle', 'true')
-  tasksHeader.appendChild(
+  tasksHeader.className = 'latm-subtasks-header latm-project-tasks-header forbid-edit'
+
+  // Dropdown toggle: collapsing hides search/group/sort/show-completed and the list itself.
+  const tasksToggle = doc.createElement('div')
+  tasksToggle.className = 'latm-project-tasks-toggle'
+  tasksToggle.setAttribute('role', 'button')
+  tasksToggle.setAttribute('aria-expanded', String(!viewState.tasksCollapsed))
+  tasksToggle.setAttribute('data-latm-project-tasks-toggle', 'true')
+  tasksToggle.appendChild(
     createUiIcon(doc, viewState.tasksCollapsed ? 'chevronRight' : 'chevronDown', 13)
   )
   const tasksTitle = doc.createElement('span')
-  tasksTitle.textContent = viewState.tasksCollapsed ? 'Show Tasks' : 'Hide Tasks'
-  tasksHeader.appendChild(tasksTitle)
-  tasksHeader.addEventListener('mousedown', (e) => {
+  // Every assigned task and subtask, whatever the list filters hide. Matched by ticket ID like the
+  // list itself, so tasks still holding a stale project name count too.
+  const taskCount = countProjectTasks(allTasks, project.ticketId, store.projectsByLower)
+  tasksTitle.textContent = `${viewState.tasksCollapsed ? 'Show' : 'Hide'} Tasks (${taskCount})`
+  tasksToggle.appendChild(tasksTitle)
+  tasksToggle.addEventListener('mousedown', (e) => {
     e.preventDefault()
     e.stopPropagation()
   })
-  tasksHeader.addEventListener('click', (e) => {
+  tasksToggle.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
     viewState.tasksCollapsed = !viewState.tasksCollapsed
@@ -422,6 +430,56 @@ export function renderProjectHeader(
     // This closure's `project` may predate a rename or field edit: render the record as cached now.
     renderProjectHeader(container, ctx, latestEntity(ctx, project), viewState)
   })
+  tasksHeader.appendChild(tasksToggle)
+
+  const addTaskBtn = doc.createElement('button')
+  addTaskBtn.type = 'button'
+  addTaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
+  addTaskBtn.appendChild(createUiIcon(doc, 'plus', 13))
+  const addTxt = doc.createElement('span')
+  addTxt.textContent = 'Add Task'
+  addTaskBtn.appendChild(addTxt)
+  addTaskBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    ctx.openCreateTaskModal({ project: project.originalName })
+  })
+
+  // Split button (U-25): the chevron links an existing task instead of opening the modal.
+  const linkTaskBtn = doc.createElement('button')
+  linkTaskBtn.type = 'button'
+  linkTaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
+  linkTaskBtn.setAttribute('data-latm-link-task-btn', 'true')
+  linkTaskBtn.setAttribute('aria-haspopup', 'dialog')
+  linkTaskBtn.setAttribute('aria-label', 'Add existing task')
+  linkTaskBtn.title = 'Add existing task'
+  linkTaskBtn.appendChild(createUiIcon(doc, 'chevronDown', 13))
+
+  const addTaskSplit = doc.createElement('div')
+  addTaskSplit.className = 'latm-split-btn'
+  addTaskSplit.append(addTaskBtn, linkTaskBtn)
+  linkTaskBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (doc.querySelector(`[data-latm-mount="${TASK_LINK_PICKER_MOUNT}"]`)) {
+      closeActivePicker()
+      return
+    }
+    openTaskLinkPicker(doc, toAnchorRect(addTaskSplit), {
+      tasks: store.getAllTasks(),
+      project,
+      projectsByLower: store.projectsByLower,
+      settings: store.settings,
+      onSelect: (task) => {
+        // The task may have been renamed while the popover was open; the mutation itself
+        // resolves a renamed project.
+        const { originalName } = latestEntity(ctx, task)
+        reportFailure(ctx, mutations.updateTaskFields(originalName, { project: project.originalName }))
+      },
+      onCreateNewTask: (title) => void createTaskInline(ctx, title, project.originalName),
+    })
+  })
+  tasksHeader.appendChild(addTaskSplit)
   tasksSection.appendChild(tasksHeader)
 
   const toolbar = doc.createElement('div')
@@ -474,55 +532,7 @@ export function renderProjectHeader(
     sortBtn.classList.toggle('latm-toggle-pill-active', viewState.sortBy !== 'custom')
   }
 
-  const addTaskBtn = doc.createElement('button')
-  addTaskBtn.type = 'button'
-  addTaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
-  addTaskBtn.appendChild(createUiIcon(doc, 'plus', 13))
-  const addTxt = doc.createElement('span')
-  addTxt.textContent = 'Add Task'
-  addTaskBtn.appendChild(addTxt)
-  addTaskBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    ctx.openCreateTaskModal({ project: project.originalName })
-  })
-
-  // Split button (U-25): the chevron links an existing task instead of opening the modal.
-  const linkTaskBtn = doc.createElement('button')
-  linkTaskBtn.type = 'button'
-  linkTaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
-  linkTaskBtn.setAttribute('data-latm-link-task-btn', 'true')
-  linkTaskBtn.setAttribute('aria-haspopup', 'dialog')
-  linkTaskBtn.setAttribute('aria-label', 'Add existing task')
-  linkTaskBtn.title = 'Add existing task'
-  linkTaskBtn.appendChild(createUiIcon(doc, 'chevronDown', 13))
-
-  const addTaskSplit = doc.createElement('div')
-  addTaskSplit.className = 'latm-split-btn'
-  addTaskSplit.append(addTaskBtn, linkTaskBtn)
-  linkTaskBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (doc.querySelector(`[data-latm-mount="${TASK_LINK_PICKER_MOUNT}"]`)) {
-      closeActivePicker()
-      return
-    }
-    openTaskLinkPicker(doc, toAnchorRect(addTaskSplit), {
-      tasks: store.getAllTasks(),
-      project,
-      projectsByLower: store.projectsByLower,
-      settings: store.settings,
-      onSelect: (task) => {
-        // The task may have been renamed while the popover was open; the mutation itself
-        // resolves a renamed project.
-        const { originalName } = latestEntity(ctx, task)
-        reportFailure(ctx, mutations.updateTaskFields(originalName, { project: project.originalName }))
-      },
-      onCreateNewTask: (title) => void createTaskInline(ctx, title, project.originalName),
-    })
-  })
-
-  toolbar.append(searchBox, groupSel, sortBtn, showDoneBtn, addTaskSplit)
+  toolbar.append(searchBox, groupSel, sortBtn, showDoneBtn)
   tasksSection.appendChild(toolbar)
 
   const listWrap = doc.createElement('div')

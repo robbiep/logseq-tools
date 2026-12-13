@@ -1209,6 +1209,20 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   user-select: none;
 }
 
+/* Project page: the toggle fills the row, right-justifying the Add Task split button (U-27). */
+.latm-project-tasks-header {
+  cursor: default;
+}
+
+.latm-project-tasks-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+}
+
 .latm-project-tasks-toolbar {
   margin-top: 10px;
 }
