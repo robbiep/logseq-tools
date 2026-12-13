@@ -1934,6 +1934,26 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
     expect(mainHeader.textContent).toContain('Call mom')
   })
 
+  it('applies a custom properties layout change to mounted main and sidebar headers (U-26)', async () => {
+    store.updateGraphState(
+      { customProperties: [{ key: 'phase', label: 'Phase', type: 'text', appliesTo: 'both' }] },
+      { persist: false }
+    )
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    document.querySelector('#main-content-container .ls-page-title .title')!.textContent = task.originalName
+    sidebarList().prepend(buildSidebarPageItem(task.originalName))
+    sidebarList().prepend(buildSidebarPageItem(project.originalName, 'sidebar-panel-content-1'))
+    await manager.sync()
+
+    const columns = () => document.querySelectorAll('.latm-cprop-bar-column').length
+    expect(document.querySelectorAll('.latm-cprop-bar').length).toBe(3)
+    expect(columns()).toBe(0)
+    store.updateSettings({ customPropertiesLayout: 'Vertical' })
+    expect(columns()).toBe(3)
+    store.updateSettings({ customPropertiesLayout: 'Wrap' })
+    expect(columns()).toBe(0)
+  })
+
   it('keeps sidebar UI state separate from the main view of the same Task', async () => {
     currentPage = { originalName: task.originalName, name: task.lowerName }
     const mainPage = document.querySelector('#main-content-container .page') as HTMLElement

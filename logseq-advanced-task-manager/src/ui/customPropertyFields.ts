@@ -81,8 +81,10 @@ export function createCheckboxBox(doc: Document, checked: boolean): HTMLSpanElem
 }
 
 /**
- * The custom property pills of `entity`, as a meta bar row, or `null` when no definition
- * applies to its type.
+ * The custom property pills of `entity`, to append to the header's meta bar, or `null` when no
+ * definition applies to its type. Laid out per `settings.customPropertiesLayout` (U-26): `Wrap`
+ * lets the pills flow and wrap inline with the built-in ones (U-16); `Vertical` adds
+ * `latm-cprop-bar-column`, a full-width row below them with one pill per line.
  */
 export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord): HTMLDivElement | null {
   const { doc, store } = ctx
@@ -90,7 +92,8 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
   if (defs.length === 0) return null
 
   const bar = doc.createElement('div')
-  bar.className = 'latm-meta-bar latm-cprop-bar'
+  const column = store.settings.customPropertiesLayout === 'Vertical'
+  bar.className = `latm-meta-bar latm-cprop-bar${column ? ' latm-cprop-bar-column' : ''}`
   bar.setAttribute('data-latm-custom-properties', 'true')
 
   for (const def of defs) {

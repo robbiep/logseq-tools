@@ -1,6 +1,7 @@
 import type {
   EntityType,
   GraphState,
+  CustomPropertiesLayout,
   HubGroupBy,
   StatusDefinition,
   StatusGroupId,
@@ -102,6 +103,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: HubGroupBy
     showCompletedByDefault: boolean
     enableLinkedTodoSync: boolean
+    customPropertiesLayout: CustomPropertiesLayout
     customProperties: CustomPropertyDraft[]
   } = {
     taskStatuses: toDraftList(initialTaskStatuses),
@@ -110,6 +112,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: store.settings.defaultHubGroupBy,
     showCompletedByDefault: store.settings.showCompletedByDefault,
     enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
+    customPropertiesLayout: store.settings.customPropertiesLayout,
     customProperties: toCustomPropertyDrafts(store.settings.customProperties),
   }
   const initialCustomPropertiesJson = JSON.stringify(store.settings.customProperties)
@@ -846,31 +849,63 @@ export function openSettingsDrawer(ctx: UiContext): void {
       )
     )
 
-    const groupField = doc.createElement('div')
-    groupField.className = 'latm-form-field'
-    const gl = doc.createElement('label')
-    gl.className = 'latm-form-label'
-    gl.textContent = 'Default Tasks Hub Grouping'
-    const gSel = doc.createElement('select')
-    gSel.className = 'latm-input forbid-edit'
-    for (const [val, label] of [
-      ['project', 'Project'],
-      ['status', 'Status'],
-      ['statusGroup', 'Status Group'],
-      ['priority', 'Priority'],
-      ['none', 'None'],
-    ] as const) {
-      const opt = doc.createElement('option')
-      opt.value = val
-      opt.textContent = label
-      if (draft.defaultHubGroupBy === val) opt.selected = true
-      gSel.appendChild(opt)
+    const makeSelect = <T extends string>(
+      key: string,
+      label: string,
+      choices: ReadonlyArray<readonly [T, string]>,
+      current: T,
+      onChange: (v: T) => void
+    ) => {
+      const field = doc.createElement('div')
+      field.className = 'latm-form-field'
+      const lbl = doc.createElement('label')
+      lbl.className = 'latm-form-label'
+      lbl.textContent = label
+      const sel = doc.createElement('select')
+      sel.className = 'latm-input forbid-edit'
+      sel.setAttribute('data-latm-setting', key)
+      sel.setAttribute('aria-label', label)
+      for (const [val, text] of choices) {
+        const opt = doc.createElement('option')
+        opt.value = val
+        opt.textContent = text
+        if (current === val) opt.selected = true
+        sel.appendChild(opt)
+      }
+      sel.addEventListener('change', () => onChange(sel.value as T))
+      field.append(lbl, sel)
+      return field
     }
-    gSel.addEventListener('change', () => {
-      draft.defaultHubGroupBy = gSel.value as HubGroupBy
-    })
-    groupField.append(gl, gSel)
-    prefs.appendChild(groupField)
+
+    prefs.append(
+      makeSelect<HubGroupBy>(
+        'defaultHubGroupBy',
+        'Default Tasks Hub Grouping',
+        [
+          ['project', 'Project'],
+          ['status', 'Status'],
+          ['statusGroup', 'Status Group'],
+          ['priority', 'Priority'],
+          ['none', 'None'],
+        ],
+        draft.defaultHubGroupBy,
+        (v) => {
+          draft.defaultHubGroupBy = v
+        }
+      ),
+      makeSelect<CustomPropertiesLayout>(
+        'customPropertiesLayout',
+        'Custom properties layout',
+        [
+          ['Wrap', 'Wrap'],
+          ['Vertical', 'Vertical'],
+        ],
+        draft.customPropertiesLayout,
+        (v) => {
+          draft.customPropertiesLayout = v
+        }
+      )
+    )
     body.appendChild(prefs)
 
     const globalErr = doc.createElement('div')
@@ -905,6 +940,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
       draft.defaultHubGroupBy = DEFAULT_SETTINGS.defaultHubGroupBy
       draft.showCompletedByDefault = DEFAULT_SETTINGS.showCompletedByDefault
       draft.enableLinkedTodoSync = DEFAULT_SETTINGS.enableLinkedTodoSync
+      draft.customPropertiesLayout = DEFAULT_SETTINGS.customPropertiesLayout
       renderBody()
     })
 
@@ -999,6 +1035,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
         defaultHubGroupBy: draft.defaultHubGroupBy,
         showCompletedByDefault: draft.showCompletedByDefault,
         enableLinkedTodoSync: draft.enableLinkedTodoSync,
+        customPropertiesLayout: draft.customPropertiesLayout,
       }
 
       if (typeof logseq !== 'undefined' && typeof logseq.updateSettings === 'function') {

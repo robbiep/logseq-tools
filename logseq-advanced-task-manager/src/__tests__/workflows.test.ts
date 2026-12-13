@@ -86,7 +86,11 @@ describe('workflows', () => {
       defaultHubGroupBy: 'statusGroup',
       showCompletedByDefault: true,
       enableLinkedTodoSync: false,
+      customPropertiesLayout: 'Vertical',
     })
+    expect(parsed.customPropertiesLayout).toBe('Vertical')
+    expect(parseSettings({}).customPropertiesLayout).toBe('Wrap')
+    expect(parseSettings({ customPropertiesLayout: 'grid' }).customPropertiesLayout).toBe('Wrap')
 
     // Status groups remain fixed
     expect(parsed.taskStatusGroups.map((g) => g.id)).toEqual(['active', 'backlog', 'closed'])

@@ -376,8 +376,7 @@ export function renderProjectHeader(
   metaBar.appendChild(labelsPill)
 
   // Custom properties (F1.2): one editable pill per definition that applies to projects. The
-  // bar nests inside the meta bar (`display: contents`), so custom pills flow and wrap
-  // inline with the standard ones instead of starting a new line (U-16).
+  // bar nests inside the meta bar, inline with the standard pills or as a column below them.
   const customBar = renderCustomPropertiesBar(ctx, project)
   if (customBar) metaBar.appendChild(customBar)
   card.appendChild(metaBar)

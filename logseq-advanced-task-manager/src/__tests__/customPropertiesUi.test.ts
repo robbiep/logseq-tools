@@ -247,6 +247,60 @@ describe('custom properties UI', () => {
     })
   })
 
+  describe('header layout setting (U-26)', () => {
+    const renderTask = () =>
+      renderTaskHeader(container, ctx, tasks[0], { subtasksCollapsed: false, expandedSubtasks: new Set() })
+    const bar = () => container.querySelector('[data-latm-custom-properties]')
+
+    it('keeps pills inline by default and stacks them after the built-in ones in Vertical mode', () => {
+      renderTask()
+      expect(bar()!.classList.contains('latm-cprop-bar-column')).toBe(false)
+
+      ctx.store.updateSettings({ customPropertiesLayout: 'Vertical' })
+      renderTask()
+      expect(bar()!.classList.contains('latm-cprop-bar-column')).toBe(true)
+      // Last in the meta bar, whose built-in pills stay its direct children.
+      const metaBar = bar()!.parentElement!
+      expect(metaBar.classList.contains('latm-cprop-bar-column')).toBe(false)
+      expect(metaBar.lastElementChild).toBe(bar())
+      expect(metaBar.querySelectorAll(':scope > .latm-meta-pill').length).toBeGreaterThan(0)
+
+      // Pills keep their editors.
+      ;(bar()!.querySelector('[data-latm-cprop-pill="billable"]') as HTMLButtonElement).click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(tasks[0], 'billable', true)
+    })
+
+    it('renders no bar in Vertical mode when no definition applies', () => {
+      ctx.store.updateSettings({ customPropertiesLayout: 'Vertical' })
+      ctx.store.updateGraphState(
+        { customProperties: DEFS.filter((d) => d.appliesTo === 'project') },
+        { persist: false }
+      )
+      renderTask()
+      expect(bar()).toBeNull()
+    })
+
+    it('is saved from the Settings drawer, and Reset Defaults restores the inline layout', () => {
+      const select = () =>
+        document.querySelector('[data-latm-setting="customPropertiesLayout"]') as HTMLSelectElement
+      openSettingsDrawer(ctx)
+      expect(select().value).toBe('Wrap')
+      select().value = 'Vertical'
+      select().dispatchEvent(new Event('change'))
+      ;(document.querySelector('[data-latm-save-settings]') as HTMLButtonElement).click()
+      expect(ctx.store.settings.customPropertiesLayout).toBe('Vertical')
+
+      closeActiveSettingsDrawer()
+      openSettingsDrawer(ctx)
+      expect(select().value).toBe('Vertical')
+      const reset = Array.from(document.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Reset Defaults'
+      )!
+      reset.click()
+      expect(select().value).toBe('Wrap')
+    })
+  })
+
   describe('Node (page-link) editor', () => {
     it('suggests pages from bare text and saves the chosen page without typing [[', async () => {
       const searchPages = vi.fn(async (q: string, _opts?: unknown) => [

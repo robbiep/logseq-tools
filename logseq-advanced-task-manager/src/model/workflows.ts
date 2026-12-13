@@ -436,6 +436,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   defaultHubGroupBy: 'project',
   showCompletedByDefault: false,
   enableLinkedTodoSync: true,
+  customPropertiesLayout: 'Wrap',
   savedViews: [],
   projectSavedViews: [],
   customProperties: [],
@@ -813,6 +814,7 @@ export function parseSettings(raw: Record<string, unknown> | undefined | null): 
     defaultHubGroupBy,
     showCompletedByDefault: src.showCompletedByDefault === true,
     enableLinkedTodoSync: src.enableLinkedTodoSync !== false,
+    customPropertiesLayout: src.customPropertiesLayout === 'Vertical' ? 'Vertical' : 'Wrap',
     savedViews: sanitizeSavedViews(src.savedViews, defaultHubGroupBy),
     projectSavedViews: sanitizeProjectSavedViews(src.projectSavedViews),
     viewSorts: sanitizeViewSortsMap(src.viewSorts),
@@ -835,6 +837,7 @@ export function buildMergedSettings(
     defaultHubGroupBy: base.defaultHubGroupBy,
     showCompletedByDefault: base.showCompletedByDefault,
     enableLinkedTodoSync: base.enableLinkedTodoSync,
+    customPropertiesLayout: base.customPropertiesLayout,
   }
   if (!graphState) {
     return parseSettings(localOnly)
