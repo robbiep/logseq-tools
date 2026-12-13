@@ -2188,6 +2188,21 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     expect(mainHeader()).not.toBeNull()
     change()
     expect(mainHeader()).toBeNull()
+    expect(document.querySelector('#main-content-container .page')!.className).not.toContain('latm-')
+  })
+
+  it('swaps the open header for the new type when the page was converted (U-22)', async () => {
+    await manager.sync()
+    const AS_TASK = 'Tasks/(T-3) Q4 Launch'
+    // Logseq's rename redirect lands before the store's change is notified.
+    window.location.hash = `#/page/${encodeURIComponent(AS_TASK)}`
+    setMainTitle(AS_TASK)
+    store.removeLocalEntity(OLD, false)
+    store.upsertLocalEntity(createTaskRecord({ numericId: 3, title: 'Q4 Launch', uuid: 'page-p5' }))
+    expect(mainHeader()).toBeNull()
+    expect(document.querySelectorAll('[data-latm-mount="task-header"]')).toHaveLength(1)
+    expect(document.documentElement.classList.contains('latm-entity-route-pending')).toBe(false)
+    window.location.hash = ''
   })
 
   it('keeps a Right Sidebar Project header mounted across a rename', async () => {

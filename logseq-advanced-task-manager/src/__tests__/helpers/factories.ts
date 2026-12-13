@@ -371,6 +371,8 @@ export function createMockMutations(
         )
         return { newPageName, titleChanged: false, renamed: newPageName !== oldPageName }
       },
+      convertEntity: async (name) => ({ newPageName: name, ticketId: null, failedPages: [] }),
+      convertPageToEntity: async (name) => ({ newPageName: name, ticketId: null, failedPages: [] }),
       renamePagePreservingRoute: noop,
       repairReferencesAfterRename: noop,
       deleteProject: noop,
