@@ -152,6 +152,44 @@ export function resolveProjectFilterKey(
   )
 }
 
+/**
+ * Tasks that can be linked to a project from its page (U-25): every task not already in it,
+ * matched by ticket ID so a stale `project::` name still counts as assigned. Open tasks come
+ * first, then newest ticket first.
+ */
+export function getLinkableTasks(
+  tasks: Iterable<TaskRecord>,
+  projectTicketId: string,
+  settings: PluginSettings,
+  projectsByLower?: ReadonlyMap<string, ProjectRecord>
+): TaskRecord[] {
+  const open: TaskRecord[] = []
+  const closed: TaskRecord[] = []
+  for (const task of tasks) {
+    if (resolveProjectFilterKey(task.project, projectsByLower) === projectTicketId) continue
+    const def = resolveStatusDefinition('task', task.status, settings)
+    ;(isStatusClosed('task', def, settings) ? closed : open).push(task)
+  }
+  const newestFirst = (a: TaskRecord, b: TaskRecord) => b.numericId - a.numericId
+  return [...open.sort(newestFirst), ...closed.sort(newestFirst)]
+}
+
+/**
+ * `tasks` whose ticket ID or title contains `query` (case-insensitive), in the given order
+ * except that an exact ticket ID match leads (`T-1` before `T-19`).
+ */
+export function matchLinkableTasks(tasks: readonly TaskRecord[], query: string): TaskRecord[] {
+  const q = query.trim().toLowerCase()
+  const exact: TaskRecord[] = []
+  const partial: TaskRecord[] = []
+  for (const task of tasks) {
+    const ticketId = task.ticketId.toLowerCase()
+    if (q && ticketId === q) exact.push(task)
+    else if (ticketId.includes(q) || task.title.toLowerCase().includes(q)) partial.push(task)
+  }
+  return [...exact, ...partial]
+}
+
 /** Lowercased set of `filter.projects` keys (project ticket IDs and `'__unassigned__'`). */
 function buildProjectFilterSet(projects: readonly string[]): Set<string> {
   return new Set(projects.map((p) => p.trim().toLowerCase()).filter(Boolean))

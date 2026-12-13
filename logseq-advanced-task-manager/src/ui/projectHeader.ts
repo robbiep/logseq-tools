@@ -39,6 +39,7 @@ import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createHeaderLabelChips, createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
+import { closeActivePicker } from './pickers'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   keepPopoverScroll,
@@ -55,7 +56,9 @@ import {
   TASK_SORT_OPTIONS,
   withCustomPropertySortOptions,
 } from './sortUi'
+import { createTaskInline, openTaskLinkPicker, TASK_LINK_PICKER_MOUNT } from './taskLinkPicker'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
+import { reportFailure } from '../reportFailure'
 import { beginTitleEdit, findOpenTitleEdit } from './titleEditGuard'
 
 const projectHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
@@ -485,7 +488,42 @@ export function renderProjectHeader(
     ctx.openCreateTaskModal({ project: project.originalName })
   })
 
-  toolbar.append(searchBox, groupSel, sortBtn, showDoneBtn, addTaskBtn)
+  // Split button (U-25): the chevron links an existing task instead of opening the modal.
+  const linkTaskBtn = doc.createElement('button')
+  linkTaskBtn.type = 'button'
+  linkTaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
+  linkTaskBtn.setAttribute('data-latm-link-task-btn', 'true')
+  linkTaskBtn.setAttribute('aria-haspopup', 'dialog')
+  linkTaskBtn.setAttribute('aria-label', 'Add existing task')
+  linkTaskBtn.title = 'Add existing task'
+  linkTaskBtn.appendChild(createUiIcon(doc, 'chevronDown', 13))
+
+  const addTaskSplit = doc.createElement('div')
+  addTaskSplit.className = 'latm-split-btn'
+  addTaskSplit.append(addTaskBtn, linkTaskBtn)
+  linkTaskBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (doc.querySelector(`[data-latm-mount="${TASK_LINK_PICKER_MOUNT}"]`)) {
+      closeActivePicker()
+      return
+    }
+    openTaskLinkPicker(doc, toAnchorRect(addTaskSplit), {
+      tasks: store.getAllTasks(),
+      project,
+      projectsByLower: store.projectsByLower,
+      settings: store.settings,
+      onSelect: (task) => {
+        // The task may have been renamed while the popover was open; the mutation itself
+        // resolves a renamed project.
+        const { originalName } = latestEntity(ctx, task)
+        reportFailure(ctx, mutations.updateTaskFields(originalName, { project: project.originalName }))
+      },
+      onCreateNewTask: (title) => void createTaskInline(ctx, title, project.originalName),
+    })
+  })
+
+  toolbar.append(searchBox, groupSel, sortBtn, showDoneBtn, addTaskSplit)
   tasksSection.appendChild(toolbar)
 
   const listWrap = doc.createElement('div')

@@ -403,7 +403,9 @@ When the user navigates to any Project page:
   4. **Embedded Project Tasks View:**
      - Uses the same **Grouped List** component as `[[Tasks]]`, pre-filtered to tasks belonging to this Project.
      - A header with a chevron, reading **Hide Tasks** when open and **Show Tasks** when closed, toggles the section open/closed (expanded by default); collapsing hides the toolbar controls and the list. The state is per page for the session (not persisted).
-     - Controls: search box (`Filter project tasks...`), grouping select (`Status` default, `Status Group`, `Priority`, `None`), **Show Completed** toggle (initially `showCompletedByDefault`), a sort popover, and an **Add Task** button pre-assigned to this Project.
+     - Controls: search box (`Filter project tasks...`), grouping select (`Status` default, `Status Group`, `Priority`, `None`), **Show Completed** toggle (initially `showCompletedByDefault`), a sort popover, and an **Add Task** split button:
+       - **Add Task** opens the Create Task modal pre-assigned to this Project.
+       - The chevron opens a task picker: search by ticket ID or title over every task not already in this Project (open tasks first, then newest), each row showing its status icon, `[T-N] <Title>` and, if it belongs to another Project, that Project. Picking a task sets its `project::` to this Project (reassigning it, and its subtasks, if needed). A bottom row creates a new task in this Project from the typed text unless a task with exactly that title or ticket ID exists.
      - Supports drag-and-drop between groups and manual reordering (persisted under `viewSorts["project:<P-N>"]`), multi-select with a bulk-edit bar, and inline quick-add.
 - **Body below header:** Standard Logseq outliner blocks (project specs, meeting notes, links), then the Status Change History section, then native Linked References.
 
@@ -652,6 +654,7 @@ npm run check   # typecheck, lint, test, build
 - [ ] Create a Project with 0 tasks and a standalone Task with no Project → both appear properly in `[[Tasks]]` grouped by Project.
 - [ ] Open a Task page (`[[Tasks/(T-1) ...]]`) → custom header hides raw title bar, separates `[T-1]` from editable `"Write tests"` title; editing the title renames the page and updates links across the graph.
 - [ ] Open a Project page (`[[Projects/(P-1) ...]]`) → custom header, progress bar, and embedded project task list render above freeform project notes.
+- [ ] On a Project page, click the chevron next to **Add Task** → pick an existing task → it joins the task list and the progress bar updates.
 - [ ] Link `[[Tasks/(T-1) ...]]` and `[[Projects/(P-1) ...]]` inside a Daily Journal → render as shaded pills `<status indicator> [T-1] ...` and `<status indicator> [P-1] ...`; clicking `<status indicator>` opens status picker and updates status live across all visible instances; `Shift+Click` opens in right sidebar.
 - [ ] Right-click a native `TODO` block with nested child bullets → `"Promote to Task"` dialog opens pre-filled → confirming creates the Task page, moves child bullets into the Task page, and replaces the journal line with the interactive Task pill.
 - [ ] Write `TODO [[Tasks/(T-1) ...]]` → toggling the `TODO` checkbox updates the Task page's status, and changing the Task page's status updates the `TODO` marker without looping.

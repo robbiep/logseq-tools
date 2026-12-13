@@ -561,6 +561,42 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   background: var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
+/* U-25: Project page task-linking popover (ui/taskLinkPicker.ts). */
+.latm-task-link-picker {
+  width: 380px;
+  max-width: calc(100vw - 20px);
+}
+
+/* Long lists scroll: rows keep their height instead of shrinking to fit. */
+.latm-task-link-picker .latm-popover-item {
+  flex-shrink: 0;
+}
+
+.latm-task-link-project {
+  flex-shrink: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-task-link-empty {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-task-link-create {
+  padding: 4px;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-task-link-create[hidden] {
+  display: none;
+}
+
 .latm-context-menu {
   min-width: 210px;
 }
@@ -1854,6 +1890,26 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 .latm-btn-primary:hover {
   opacity: 0.92;
   background: var(--ls-link-text-color, #3b82f6);
+}
+
+/* Two joined buttons: a main action and a chevron (U-25 Project page "Add Task"). */
+.latm-split-btn {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+
+.latm-split-btn > .latm-btn:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.latm-split-btn > .latm-btn:last-child {
+  padding-left: 5px;
+  padding-right: 5px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  border-left-color: rgba(255, 255, 255, 0.4);
 }
 
 .latm-btn-danger {
