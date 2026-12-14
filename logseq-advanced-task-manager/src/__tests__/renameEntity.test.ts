@@ -335,7 +335,7 @@ describe('EntityMutations.renameEntity hardening', () => {
     expect(forced).toEqual([['stale-props', `status:: Todo\nowner:: [[${RENAMED}]]`, { 'force?': true }]])
   })
 
-  describe('custom Node property links (DT-5)', () => {
+  describe('custom Page link property links (DT-5)', () => {
     const OTHER_PROJECT = 'Projects/(P-2) Other'
     const BOTH = 'Tasks/(T-3) Both'
     const NODE_DEFS: CustomPropertyDef[] = [
@@ -343,7 +343,7 @@ describe('EntityMutations.renameEntity hardening', () => {
       { key: 'related', label: 'Related', type: 'page-link', appliesTo: 'both', multiple: true },
     ]
 
-    it('re-points single and multi-value Node links on Tasks and Projects in one write each', async () => {
+    it('re-points single and multi-value page links on Tasks and Projects in one write each', async () => {
       const { fake, store, mutations } = await setup({
         pages: [
           {
@@ -380,7 +380,7 @@ describe('EntityMutations.renameEntity hardening', () => {
       expect(store.getTask(CHILD)!.project).toBe(RENAMED)
     })
 
-    it('re-points Node links to a renamed task', async () => {
+    it('re-points page links to a renamed task', async () => {
       const { fake, store, mutations } = await setup({
         pages: [
           {
@@ -452,7 +452,7 @@ describe('EntityMutations.renameEntity hardening', () => {
       expect(store.getTask(CHILD)!.project).toBe(RENAMED)
     })
 
-    it('M-12: updates cached Node values when Logseq already rewrote Block 1', async () => {
+    it('M-12: updates cached Page link values when Logseq already rewrote Block 1', async () => {
       const { fake, store, mutations } = await setup({
         pages: [
           {

@@ -6,10 +6,10 @@
  * - `text` / `number`: a small input popover (Enter saves, empty clears, Esc cancels);
  * - `link`: a URL + optional title popover (same Save / Clear). Its pill holds a real `<a>` next to
  *   the `<Label>:` edit button: the link opens the URL, anywhere else on the pill opens the editor;
- * - `page-link` (shown as "Node"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
+ * - `page-link` (shown as "Page"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
  *   shared page autocomplete (`PageAutocompleteController` in `'whole-value'` mode: similar pages
  *   and a "Create page:" entry); choosing a page saves it immediately, Enter on an empty input
- *   clears it; the value is stored as `key:: [[Page]]`. A `multiple` Node lists its pages as
+ *   clears it; the value is stored as `key:: [[Page]]`. A `multiple` Page link lists its pages as
  *   removable chips above the input: choosing a page adds it (`key:: [[A]], [[B]]`) and keeps
  *   the popover open, × removes one, each change is written at once;
  * - `select` / `multi-select`: the shared option picker (`openOptionPicker`, U-18-1) in single /
@@ -20,9 +20,9 @@
  * - `checkbox`: the pill shows `<Label>: [ ]` (box checked or empty) and toggles on click.
  *
  * On the headers each dialog also gets the F1.6 filter / open-page buttons for its value(s)
- * (`createHeaderPropertyActions(...).custom`): a single Node on a current-value row under the
+ * (`createHeaderPropertyActions(...).custom`): a single Page link on a current-value row under the
  * title, text/number in the title row, select / multi-select
- * values on their Selected rows, multiple-Node chips on each held value; dates get the date
+ * values on their Selected rows, multiple Page link chips on each held value; dates get the date
  * picker's journal-page arrow.
  *
  * Every change is one `EntityMutations.updateCustomProperty` call (one Block 1 write that also
@@ -187,7 +187,7 @@ function createLinkPill(
   return pill
 }
 
-/** How many recently updated pages an empty Node input suggests. */
+/** How many recently updated pages an empty Page link input suggests. */
 const RECENT_NODE_SUGGESTIONS = 5
 
 function save(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef, value: CustomPropertyValue): void {
@@ -450,9 +450,9 @@ function openLinkPopover(
 }
 
 /**
- * `page-link` (Node) picker: search field with its page results inline (no Save/Clear).
+ * `page-link` picker: search field with its page results inline (no Save/Clear).
  * Choosing a page (click or Enter) saves it at once; Enter on an empty input clears a single
- * Node. A `multiple` Node lists its pages as removable chips above the search.
+ * Page link. A `multiple` Page link lists its pages as removable chips above the search.
  */
 function openNodePopover(
   ctx: UiContext,
@@ -467,7 +467,7 @@ function openNodePopover(
   let ac: PageAutocompleteController | null = null
   /** Set once the popover is dismissed: a page check still in flight must not save then. */
   let closed = false
-  // A single Node: its page on a current-value row under the title, with filter / open (F1.6).
+  // A single Page link: its page on a current-value row under the title, with filter / open (F1.6).
   const singlePage = multi ? null : String(readCustomPropertyValue(def, raw) ?? '') || null
   const { pop, close, reposition } = createCustomPopover(
     doc,
@@ -541,10 +541,10 @@ function openNodePopover(
       input,
       // Before typing: the 5 most recently updated pages the filter allows (Logseq's page
       // `updatedAt`, not the plugin's `edited::`).
-      // Pages a multiple Node already holds are not suggested again.
+      // Pages a multiple Page link already holds are not suggested again.
       searchPages: async (q) => {
         const found = await searchPages(q, {
-          nodeFilter: def.nodeFilter,
+          pageFilter: def.pageFilter,
           ...(q ? {} : { limit: RECENT_NODE_SUGGESTIONS + pages.length }),
         })
         const held = new Set(pages.map((p) => p.toLowerCase()))
@@ -558,7 +558,7 @@ function openNodePopover(
     })
   }
 
-  /** Saves a checked page: replaces a single value (and closes), or adds to a multiple Node. */
+  /** Saves a checked page: replaces a single value (and closes), or adds to a multiple Page link. */
   const accept = (value: string) => {
     if (!multi) {
       close()
@@ -585,18 +585,18 @@ function openNodePopover(
       return
     }
     // The pages the save will actually link: `serializeCustomPropertyValue` drops a leading `#`
-    // and splits comma lists (`[[A]], [[B]]`), keeping only the first for a single Node.
+    // and splits comma lists (`[[A]], [[B]]`), keeping only the first for a single Page link.
     const candidates = splitPageLinkValue(typed)
     const pagesToCheck = multi ? candidates : candidates.slice(0, 1)
-    if (value && (def.nodeFilter || pagesToCheck.some((p) => parseEntityPageName(p)))) {
-      // A filtered Node may only link a page that matches the filter; a missing page is
-      // created with the matching tag/property first. Any Node is refused a missing
+    if (value && (def.pageFilter || pagesToCheck.some((p) => parseEntityPageName(p)))) {
+      // A filtered Page link may only link a page that matches the filter; a missing page is
+      // created with the matching tag/property first. Any Page link is refused a missing
       // Task/Project name whose ticket ID already exists (DT-5).
       if (checking) return
       checking = true
       const check = async (): Promise<string | null> => {
         for (const page of pagesToCheck) {
-          const mismatch = await ctx.mutations.prepareNodePage(page, def.nodeFilter)
+          const mismatch = await ctx.mutations.prepareNodePage(page, def.pageFilter)
           if (mismatch) return mismatch
         }
         return null
@@ -624,7 +624,7 @@ function openNodePopover(
       )
       return
     }
-    // Enter on an empty input: clears a single Node; a multiple Node is just closed.
+    // Enter on an empty input: clears a single Page link; a multiple Page link is just closed.
     if (multi && !value) {
       close()
       return

@@ -38,7 +38,7 @@ import type {
   CustomPropertyAppliesTo,
   CustomPropertyDef,
   CustomPropertyFilters,
-  CustomPropertyNodeFilter,
+  CustomPropertyPageFilter,
   CustomPropertyOption,
   CustomPropertySortBy,
   CustomPropertyType,
@@ -53,8 +53,8 @@ export const CUSTOM_PROPERTY_TYPES: ReadonlyArray<{ type: CustomPropertyType; la
   { type: 'multi-select', label: 'Multi-select' },
   { type: 'date', label: 'Date' },
   { type: 'checkbox', label: 'Checkbox' },
-  { type: 'page-link', label: 'Node' },
-  { type: 'link', label: 'Link' },
+  { type: 'page-link', label: 'Page' },
+  { type: 'link', label: 'URL' },
 ]
 
 const VALID_TYPES = new Set<string>(CUSTOM_PROPERTY_TYPES.map((t) => t.type))
@@ -265,8 +265,9 @@ export function sanitizeCustomPropertyDefs(raw: unknown): CustomPropertyDef[] {
     const def: CustomPropertyDef = { key, label, type, appliesTo: normalizeAppliesTo(rec.appliesTo) }
     if (hasOptions(type)) def.options = sanitizeCustomPropertyOptions(rec.options)
     if (type === 'page-link') {
-      const nodeFilter = sanitizeCustomPropertyNodeFilter(rec.nodeFilter)
-      if (nodeFilter) def.nodeFilter = nodeFilter
+      // `nodeFilter` is the pre-U-28 key; still read so older graphs load without migration.
+      const pageFilter = sanitizeCustomPropertyPageFilter(rec.pageFilter ?? rec.nodeFilter)
+      if (pageFilter) def.pageFilter = pageFilter
       if (rec.multiple === true) def.multiple = true
     }
     out.push(def)
@@ -277,12 +278,12 @@ export function sanitizeCustomPropertyDefs(raw: unknown): CustomPropertyDef[] {
 export function cloneCustomPropertyDef(def: CustomPropertyDef): CustomPropertyDef {
   const out: CustomPropertyDef = { ...def }
   if (def.options) out.options = def.options.map((o) => ({ ...o }))
-  if (def.nodeFilter) out.nodeFilter = { ...def.nodeFilter, values: [...def.nodeFilter.values] }
+  if (def.pageFilter) out.pageFilter = { ...def.pageFilter, values: [...def.pageFilter.values] }
   return out
 }
 
 // =============================================================================
-// Node (page-link) page filters
+// Page link (`page-link`) page filters
 // =============================================================================
 
 export const MAX_NODE_FILTER_VALUES = 20
@@ -291,7 +292,7 @@ export const MAX_NODE_FILTER_VALUES = 20
  * A tag or property value as typed in Settings or read from a page: `#Tag`, `[[Tag]]`,
  * `#[[Tag]]` and `Tag` all give `Tag`.
  */
-export function normalizeNodeFilterValue(raw: unknown): string | null {
+export function normalizePageFilterValue(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const value = stripWikiLink(raw.trim().replace(/^#/, '').trim()).replace(/\s+/g, ' ').trim()
   return value || null
@@ -311,10 +312,10 @@ export function normalizePagePropertyKey(raw: unknown): string | null {
 }
 
 /**
- * Sanitizes a stored Node filter: `undefined` unless it has a kind, (for `property`) a key and
+ * Sanitizes a stored Page link filter: `undefined` unless it has a kind, (for `property`) a key and
  * at least one value. Values are de-duplicated case-insensitively; `is` keeps only the first.
  */
-export function sanitizeCustomPropertyNodeFilter(raw: unknown): CustomPropertyNodeFilter | undefined {
+export function sanitizeCustomPropertyPageFilter(raw: unknown): CustomPropertyPageFilter | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const rec = raw as Record<string, unknown>
   const kind = rec.kind === 'tag' || rec.kind === 'property' ? rec.kind : null
@@ -322,12 +323,12 @@ export function sanitizeCustomPropertyNodeFilter(raw: unknown): CustomPropertyNo
   const operator = rec.operator === 'one-of' ? 'one-of' : 'is'
   const values: string[] = []
   for (const v of Array.isArray(rec.values) ? rec.values : []) {
-    const value = normalizeNodeFilterValue(v)
+    const value = normalizePageFilterValue(v)
     if (value && !values.some((x) => x.toLowerCase() === value.toLowerCase())) values.push(value)
     if (values.length >= MAX_NODE_FILTER_VALUES) break
   }
   if (values.length === 0) return undefined
-  const out: CustomPropertyNodeFilter = {
+  const out: CustomPropertyPageFilter = {
     kind,
     operator,
     values: operator === 'is' ? values.slice(0, 1) : values,
@@ -344,7 +345,7 @@ function pagePropertyValues(raw: unknown): string[] {
   const items = Array.isArray(raw) ? raw : raw === null || raw === undefined ? [] : String(raw).split(',')
   const out: string[] = []
   for (const item of items) {
-    const value = normalizeNodeFilterValue(String(item))
+    const value = normalizePageFilterValue(String(item))
     if (value) out.push(value.toLowerCase())
   }
   return out
@@ -355,8 +356,8 @@ function pagePropertyValues(raw: unknown): string[] {
  * passes `filter`: its `tags` (tag filter) or `filter.property` values include the value
  * (`is`) or any of the values (`one-of`), case-insensitively, `#`/`[[ ]]` ignored.
  */
-export function matchesNodeFilter(
-  filter: CustomPropertyNodeFilter | undefined,
+export function matchesPageFilter(
+  filter: CustomPropertyPageFilter | undefined,
   pageProperties: Readonly<Record<string, unknown>> | undefined
 ): boolean {
   if (!filter) return true
@@ -419,7 +420,7 @@ function splitListValue(raw: string): string[] {
 }
 
 /**
- * Page names in a Node value: each balanced top-level `[[Page]]` (commas and nested `[[links]]`
+ * Page names in a Page link value: each balanced top-level `[[Page]]` (commas and nested `[[links]]`
  * inside allowed), then any plain comma-separated names outside links; `#` dropped,
  * case-insensitively unique.
  */
@@ -474,7 +475,7 @@ export function readCustomPropertyValue(
     case 'date':
       return stripWikiLink(raw) || null
     case 'page-link': {
-      // A single Node shows the first page of a hand-written list.
+      // A single Page link shows the first page of a hand-written list.
       const pages = splitPageLinkValue(raw)
       if (def.multiple) return pages.length > 0 ? pages : null
       return pages[0] ?? null
@@ -738,7 +739,7 @@ function dayDelta(raw: string, today: Date, dateFormat: string | undefined): num
 
 /**
  * Whether a raw value matches ANY of `tokens` for `def`. Value tokens compare
- * case-insensitively (`number` numerically, `multi-select` and multiple Nodes by any of their
+ * case-insensitively (`number` numerically, `multi-select` and multiple Page links by any of their
  * values, `link` by its title, else its URL).
  */
 export function matchesCustomPropertyFilter(
@@ -1041,22 +1042,22 @@ function formatTag(value: string): string {
 }
 
 /**
- * The page property a page created as a Node value gets so it matches `filter` (the first
+ * The page property a page created as a Page link value gets so it matches `filter` (the first
  * value for `one-of`): `tags:: #Person` (`#[[Big Co]]` with spaces) or `quarter:: [[2026-Q4]]`.
  */
-export function nodeFilterPagePropertyLine(filter: CustomPropertyNodeFilter): { key: string; value: string } | null {
+export function pageFilterPagePropertyLine(filter: CustomPropertyPageFilter): { key: string; value: string } | null {
   const first = filter.values[0]
   if (!first) return null
   if (filter.kind === 'tag') return { key: 'tags', value: formatTag(first) }
   return filter.property ? { key: filter.property, value: toWikiLink(first) } : null
 }
 
-/** "Node [[Page]] does not match tag #Person" (or `any of tags`, or the property form). */
-export function describeNodeFilterMismatch(pageName: string, filter: CustomPropertyNodeFilter): string {
+/** "Page [[Page]] does not match tag #Person" (or `any of tags`, or the property form). */
+export function describePageFilterMismatch(pageName: string, filter: CustomPropertyPageFilter): string {
   const many = filter.operator === 'one-of' && filter.values.length > 1
   const what =
     filter.kind === 'tag'
       ? `${many ? 'any of tags' : 'tag'} ${filter.values.map(formatTag).join(', ')}`
       : `${many ? 'any of' : 'property'} ${filter.property}:: ${filter.values.join(many ? ' / ' : '')}`
-  return `Node ${toWikiLink(pageName)} does not match ${what}`
+  return `Page ${toWikiLink(pageName)} does not match ${what}`
 }

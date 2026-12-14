@@ -16,7 +16,7 @@ export interface PageAutocompleteOptions {
   /**
    * `'wikilink'` (default): suggest only inside an unclosed `[[...` and insert `[[Page]]`.
    * `'whole-value'`: the whole input is the page query (no `[[` needed) and choosing a
-   * result replaces it with the bare page name; used by single-page fields (custom `Node` properties).
+   * result replaces it with the bare page name; used by single-page fields (custom `Page link` properties).
    */
   mode?: 'wikilink' | 'whole-value'
   /**

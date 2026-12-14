@@ -12,14 +12,14 @@ import {
   countActiveCustomPropertyFilters,
   CUSTOM_FILTER_ANY,
   CUSTOM_FILTER_EMPTY,
-  describeNodeFilterMismatch,
+  describePageFilterMismatch,
   formatCustomPropertyDisplay,
   getCustomPropertyFilterChoices,
   isReservedPropertyKey,
   MAX_CUSTOM_PROPERTY_OPTIONS,
   matchesCustomPropertyFilter,
-  matchesNodeFilter,
-  nodeFilterPagePropertyLine,
+  matchesPageFilter,
+  pageFilterPagePropertyLine,
   normalizeCustomPropertyKey,
   parseCustomPropertySortBy,
   readCustomPropertyValue,
@@ -27,7 +27,7 @@ import {
   sameCustomPropertyFilters,
   sanitizeCustomPropertyDefs,
   sanitizeCustomPropertyFilters,
-  sanitizeCustomPropertyNodeFilter,
+  sanitizeCustomPropertyPageFilter,
   serializeCustomPropertyValue,
   splitPageLinkValue,
   validateCustomPropertyKey,
@@ -598,42 +598,48 @@ describe('EntityMutations.renameCustomPropertyKeys', () => {
   })
 })
 
-describe('Node property page filters', () => {
+describe('Page link property page filters', () => {
   it('sanitizes filters: strips # and [[ ]], keeps one value for "is", needs a key for property filters', () => {
-    expect(sanitizeCustomPropertyNodeFilter({ kind: 'tag', operator: 'is', values: ['#Client', 'Other'] })).toEqual({
+    expect(sanitizeCustomPropertyPageFilter({ kind: 'tag', operator: 'is', values: ['#Client', 'Other'] })).toEqual({
       kind: 'tag',
       operator: 'is',
       values: ['Client'],
     })
     expect(
-      sanitizeCustomPropertyNodeFilter({ kind: 'tag', operator: 'one-of', values: ['#[[Big Co]]', 'client', 'Client'] })
+      sanitizeCustomPropertyPageFilter({ kind: 'tag', operator: 'one-of', values: ['#[[Big Co]]', 'client', 'Client'] })
     ).toEqual({ kind: 'tag', operator: 'one-of', values: ['Big Co', 'client'] })
-    expect(sanitizeCustomPropertyNodeFilter({ kind: 'property', operator: 'is', values: ['x'] })).toBeUndefined()
-    expect(sanitizeCustomPropertyNodeFilter({ kind: 'property', property: 'pageType', operator: 'is', values: ['[[Org]]'] })).toEqual({
+    expect(sanitizeCustomPropertyPageFilter({ kind: 'property', operator: 'is', values: ['x'] })).toBeUndefined()
+    expect(sanitizeCustomPropertyPageFilter({ kind: 'property', property: 'pageType', operator: 'is', values: ['[[Org]]'] })).toEqual({
       kind: 'property',
       property: 'page-type',
       operator: 'is',
       values: ['Org'],
     })
-    expect(sanitizeCustomPropertyNodeFilter({ kind: 'tag', operator: 'is', values: [] })).toBeUndefined()
-    // Kept only on Node definitions.
+    expect(sanitizeCustomPropertyPageFilter({ kind: 'tag', operator: 'is', values: [] })).toBeUndefined()
+    // Kept only on Page link definitions.
     const defs = sanitizeCustomPropertyDefs([
-      { key: 'owner', label: 'Owner', type: 'page-link', nodeFilter: { kind: 'tag', operator: 'is', values: ['Person'] } },
-      { key: 'note', label: 'Note', type: 'text', nodeFilter: { kind: 'tag', operator: 'is', values: ['Person'] } },
+      { key: 'owner', label: 'Owner', type: 'page-link', pageFilter: { kind: 'tag', operator: 'is', values: ['Person'] } },
+      { key: 'note', label: 'Note', type: 'text', pageFilter: { kind: 'tag', operator: 'is', values: ['Person'] } },
     ])
-    expect(defs[0].nodeFilter).toEqual({ kind: 'tag', operator: 'is', values: ['Person'] })
-    expect(defs[1].nodeFilter).toBeUndefined()
+    expect(defs[0].pageFilter).toEqual({ kind: 'tag', operator: 'is', values: ['Person'] })
+    expect(defs[1].pageFilter).toBeUndefined()
+    // Pre-U-28 graphs stored the filter as `nodeFilter`; it still loads (and saves back as `pageFilter`).
+    const legacy = sanitizeCustomPropertyDefs([
+      { key: 'owner', label: 'Owner', type: 'page-link', nodeFilter: { kind: 'tag', operator: 'is', values: ['Person'] } },
+    ])
+    expect(legacy[0].pageFilter).toEqual({ kind: 'tag', operator: 'is', values: ['Person'] })
+    expect(legacy[0]).not.toHaveProperty('nodeFilter')
   })
 
   it('matches page tags and properties (is / one of), case-insensitively', () => {
     const tagged = { tags: ['client', 'vip'], type: '[[Org]]' }
-    expect(matchesNodeFilter({ kind: 'tag', operator: 'is', values: ['Client'] }, tagged)).toBe(true)
-    expect(matchesNodeFilter({ kind: 'tag', operator: 'one-of', values: ['Person', 'VIP'] }, tagged)).toBe(true)
-    expect(matchesNodeFilter({ kind: 'tag', operator: 'is', values: ['Person'] }, tagged)).toBe(false)
-    expect(matchesNodeFilter({ kind: 'property', property: 'type', operator: 'is', values: ['org'] }, tagged)).toBe(true)
-    expect(matchesNodeFilter({ kind: 'property', property: 'type', operator: 'is', values: ['Person'] }, { type: 'Org, Person' })).toBe(true)
-    expect(matchesNodeFilter({ kind: 'property', property: 'kind', operator: 'is', values: ['org'] }, tagged)).toBe(false)
-    expect(matchesNodeFilter(undefined, undefined)).toBe(true)
+    expect(matchesPageFilter({ kind: 'tag', operator: 'is', values: ['Client'] }, tagged)).toBe(true)
+    expect(matchesPageFilter({ kind: 'tag', operator: 'one-of', values: ['Person', 'VIP'] }, tagged)).toBe(true)
+    expect(matchesPageFilter({ kind: 'tag', operator: 'is', values: ['Person'] }, tagged)).toBe(false)
+    expect(matchesPageFilter({ kind: 'property', property: 'type', operator: 'is', values: ['org'] }, tagged)).toBe(true)
+    expect(matchesPageFilter({ kind: 'property', property: 'type', operator: 'is', values: ['Person'] }, { type: 'Org, Person' })).toBe(true)
+    expect(matchesPageFilter({ kind: 'property', property: 'kind', operator: 'is', values: ['org'] }, tagged)).toBe(false)
+    expect(matchesPageFilter(undefined, undefined)).toBe(true)
   })
 
   it('limits page search to matching pages', async () => {
@@ -643,10 +649,10 @@ describe('Node property page filters', () => {
       { originalName: 'Ada', properties: {} },
     ])
     const tagFilter = { kind: 'tag' as const, operator: 'is' as const, values: ['Client'] }
-    expect((await index.search('ac', { nodeFilter: tagFilter })).map((r) => r.name)).toEqual(['Acme', 'ac'])
-    expect(await index.search('Ada', { nodeFilter: tagFilter })).toEqual([{ name: 'Ada', isNew: true }])
+    expect((await index.search('ac', { pageFilter: tagFilter })).map((r) => r.name)).toEqual(['Acme', 'ac'])
+    expect(await index.search('Ada', { pageFilter: tagFilter })).toEqual([{ name: 'Ada', isNew: true }])
     const propFilter = { kind: 'property' as const, property: 'page-type', operator: 'one-of' as const, values: ['vendor'] }
-    expect((await index.search('a', { nodeFilter: propFilter })).map((r) => r.name)).toEqual(['Acorn', 'a'])
+    expect((await index.search('a', { pageFilter: propFilter })).map((r) => r.name)).toEqual(['Acorn', 'a'])
     expect(await index.listPropertyKeys()).toEqual(['page-type', 'tags'])
   })
 
@@ -658,25 +664,25 @@ describe('Node property page filters', () => {
     }))
     const index = new PageIndex(async () => pages)
     const filter = { kind: 'tag' as const, operator: 'is' as const, values: ['Person'] }
-    const recent = await index.search('', { nodeFilter: filter, limit: 5 })
+    const recent = await index.search('', { pageFilter: filter, limit: 5 })
     expect(recent.map((r) => r.name)).toEqual(['Person 6', 'Person 5', 'Person 4', 'Person 3', 'Person 2'])
     expect(recent.some((r) => r.isNew)).toBe(false)
   })
 })
 
-describe('Node pages created or checked against the filter', () => {
+describe('Page link pages created or checked against the filter', () => {
   const tag = { kind: 'tag' as const, operator: 'is' as const, values: ['Person'] }
   const quarter = { kind: 'property' as const, property: 'quarter', operator: 'is' as const, values: ['2026-Q4'] }
 
   it('formats the new-page property and the mismatch message', () => {
-    expect(nodeFilterPagePropertyLine(tag)).toEqual({ key: 'tags', value: '#Person' })
-    expect(nodeFilterPagePropertyLine({ ...tag, values: ['Big Co'] })).toEqual({ key: 'tags', value: '#[[Big Co]]' })
-    expect(nodeFilterPagePropertyLine(quarter)).toEqual({ key: 'quarter', value: '[[2026-Q4]]' })
-    expect(describeNodeFilterMismatch('SomePage', tag)).toBe('Node [[SomePage]] does not match tag #Person')
-    expect(describeNodeFilterMismatch('SomePage', { ...tag, operator: 'one-of', values: ['Person', 'Team'] })).toBe(
-      'Node [[SomePage]] does not match any of tags #Person, #Team'
+    expect(pageFilterPagePropertyLine(tag)).toEqual({ key: 'tags', value: '#Person' })
+    expect(pageFilterPagePropertyLine({ ...tag, values: ['Big Co'] })).toEqual({ key: 'tags', value: '#[[Big Co]]' })
+    expect(pageFilterPagePropertyLine(quarter)).toEqual({ key: 'quarter', value: '[[2026-Q4]]' })
+    expect(describePageFilterMismatch('SomePage', tag)).toBe('Page [[SomePage]] does not match tag #Person')
+    expect(describePageFilterMismatch('SomePage', { ...tag, operator: 'one-of', values: ['Person', 'Team'] })).toBe(
+      'Page [[SomePage]] does not match any of tags #Person, #Team'
     )
-    expect(describeNodeFilterMismatch('SomePage', quarter)).toBe('Node [[SomePage]] does not match property quarter:: 2026-Q4')
+    expect(describePageFilterMismatch('SomePage', quarter)).toBe('Page [[SomePage]] does not match property quarter:: 2026-Q4')
   })
 
   describe('EntityMutations.prepareNodePage', () => {
@@ -709,7 +715,7 @@ describe('Node pages created or checked against the filter', () => {
     it('accepts a matching existing page and refuses one that lacks the tag, writing nothing', async () => {
       expect(await mutations.prepareNodePage('ada', tag)).toBeNull()
       fake.Editor.createPage.mockClear()
-      expect(await mutations.prepareNodePage('SomePage', tag)).toBe('Node [[SomePage]] does not match tag #Person')
+      expect(await mutations.prepareNodePage('SomePage', tag)).toBe('Page [[SomePage]] does not match tag #Person')
       expect(fake.Editor.createPage).not.toHaveBeenCalled()
       expect(fake.inspect.contents('SomePage')).toEqual(['hello'])
       // Without a filter nothing is checked or created.
@@ -729,7 +735,7 @@ describe('Node pages created or checked against the filter', () => {
       expect(fake.inspect.contents('Projects/(P-4) New')[0]).toBe('tags:: #Person')
     })
 
-    it('refuses it for an unfiltered Node too, creating nothing else (DT-5)', async () => {
+    it('refuses it for an unfiltered Page link too, creating nothing else (DT-5)', async () => {
       fake.Editor.createPage.mockClear()
       expect(await mutations.prepareNodePage('Tasks/(T-4) Old title', undefined)).toBe(
         'T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.'
@@ -769,7 +775,7 @@ describe('Node pages created or checked against the filter', () => {
   })
 })
 
-describe('multiple-page Node properties', () => {
+describe('multiple-page Page link properties', () => {
   const single: CustomPropertyDef = { key: 'owner', label: 'Owner', type: 'page-link', appliesTo: 'both' }
   const multi: CustomPropertyDef = { ...single, key: 'owners', multiple: true }
 
@@ -794,7 +800,7 @@ describe('multiple-page Node properties', () => {
     expect(formatCustomPropertyDisplay(multi, '[[Jane]], [[Ann]]')).toBe('Jane, Ann')
   })
 
-  it('writes a list of links for multiple Nodes and the first page for single ones', () => {
+  it('writes a list of links for multiple Page links and the first page for single ones', () => {
     expect(serializeCustomPropertyValue(multi, ['Jane', '[[Ann]]', 'jane'])).toBe('[[Jane]], [[Ann]]')
     expect(serializeCustomPropertyValue(single, ['Jane', 'Ann'])).toBe('[[Jane]]')
     expect(serializeCustomPropertyValue(multi, [])).toBeNull()

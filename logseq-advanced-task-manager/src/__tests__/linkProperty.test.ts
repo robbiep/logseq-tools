@@ -306,7 +306,7 @@ describe('link property UI', () => {
     const select = Array.from(drawer().querySelectorAll('select')).find((s) =>
       Array.from(s.options).some((o) => o.value === 'link')
     )!
-    expect(Array.from(select.options).find((o) => o.value === 'link')!.text).toBe('Link')
+    expect(Array.from(select.options).find((o) => o.value === 'link')!.text).toBe('URL')
     select.value = 'link'
     select.dispatchEvent(new Event('change'))
     ;(drawer().querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement).click()

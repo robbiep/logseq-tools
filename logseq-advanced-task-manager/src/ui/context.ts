@@ -17,7 +17,7 @@ export interface UiContext {
   store: TaskManagerStore
   mutations: EntityMutations
   todoSync: TodoSyncManager
-  /** Page suggestions; `opts.nodeFilter` limits them to the pages a Node property allows. */
+  /** Page suggestions; `opts.pageFilter` limits them to the pages a Page link property allows. */
   searchPages?: (query: string, opts?: PageSearchOptions) => Promise<PageSearchResult[]>
   /** Every page property key in the graph (Settings: Node filter property picker). */
   listPagePropertyKeys?: () => Promise<string[]>

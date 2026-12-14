@@ -356,11 +356,11 @@ export function replacePropertyLinkTarget(
 }
 
 /**
- * Re-points the links of a page-link (`Node`) property from `oldPageName` to `newPageName`
+ * Re-points the links of a page-link (`Page link`) property from `oldPageName` to `newPageName`
  * (DT-5), on the `propertyKey::` line of Block 1 content. Handles single and multi-link values
  * (`[[A]], [[B]]`, `#[[A]]`): only a `[[...]]` whose target equals `oldPageName` (ignoring case)
  * is rewritten, in place, so the other links, their order and separators are kept. A bare value
- * that is entirely `oldPageName` (a hand-written single Node) becomes `[[newPageName]]`; bare
+ * that is entirely `oldPageName` (a hand-written single Page link) becomes `[[newPageName]]`; bare
  * names inside a comma list are left alone, since a title may itself contain a comma.
  */
 export function replacePageLinkListTarget(

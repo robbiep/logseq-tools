@@ -301,7 +301,7 @@ describe('custom properties UI', () => {
     })
   })
 
-  describe('Node (page-link) editor', () => {
+  describe('Page link (`page-link`) editor', () => {
     it('suggests pages from bare text and saves the chosen page without typing [[', async () => {
       const searchPages = vi.fn(async (q: string, _opts?: unknown) => [
         { name: 'Acme Corp' },
@@ -327,7 +327,7 @@ describe('custom properties UI', () => {
       await vi.waitFor(() => {
         expect(document.querySelector('[data-latm-mount="page-autocomplete"]')).toBeTruthy()
       })
-      expect(searchPages).toHaveBeenCalledWith('Acm', { nodeFilter: undefined })
+      expect(searchPages).toHaveBeenCalledWith('Acm', { pageFilter: undefined })
       const dd = document.querySelector('[data-latm-mount="page-autocomplete"]')!
       expect(dd.textContent).toContain('Create page: Acm')
       // No Save/Clear row: picking a page with Enter saves it at once and closes the popover.
@@ -339,7 +339,7 @@ describe('custom properties UI', () => {
     })
   })
 
-  describe('Node recent suggestions', () => {
+  describe('Page link recent suggestions', () => {
     it('suggests the 5 most recently updated pages before typing, without preselecting one', async () => {
       const searchPages = vi.fn(async (q: string, _opts?: unknown) =>
         q ? [{ name: q, isNew: true }] : [{ name: 'Recent A' }, { name: 'Recent B' }]
@@ -358,7 +358,7 @@ describe('custom properties UI', () => {
       await vi.waitFor(() => {
         expect(document.querySelector('[data-latm-mount="page-autocomplete"]')).toBeTruthy()
       })
-      expect(searchPages).toHaveBeenCalledWith('', { nodeFilter: undefined, limit: 5 })
+      expect(searchPages).toHaveBeenCalledWith('', { pageFilter: undefined, limit: 5 })
       const dd = document.querySelector('[data-latm-mount="page-autocomplete"]')!
       // One dialog: the results are embedded below the search field, not a floating layer.
       const nodePop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
@@ -384,14 +384,14 @@ describe('custom properties UI', () => {
     })
   })
 
-  describe('filtered Node editor', () => {
+  describe('filtered Page link editor', () => {
     it('checks the page against the filter before saving and shows the mismatch', async () => {
       const filtered = DEFS.map((d) =>
-        d.key === 'client' ? { ...d, nodeFilter: { kind: 'tag' as const, operator: 'is' as const, values: ['Person'] } } : d
+        d.key === 'client' ? { ...d, pageFilter: { kind: 'tag' as const, operator: 'is' as const, values: ['Person'] } } : d
       )
       ctx.store.updateGraphState({ customProperties: filtered }, { persist: false })
       const prepare = ctx.mutations.prepareNodePage as unknown as ReturnType<typeof vi.fn>
-      prepare.mockResolvedValueOnce('Node [[SomePage]] does not match tag #Person')
+      prepare.mockResolvedValueOnce('Page [[SomePage]] does not match tag #Person')
       renderProjectHeader(container, ctx, project, {
         search: '',
         groupBy: 'status',
@@ -407,7 +407,7 @@ describe('custom properties UI', () => {
       input.value = 'SomePage'
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       await vi.waitFor(() => {
-        expect(pop.querySelector('.latm-rename-error')!.textContent).toBe('Node [[SomePage]] does not match tag #Person')
+        expect(pop.querySelector('.latm-rename-error')!.textContent).toBe('Page [[SomePage]] does not match tag #Person')
       })
       expect(prepare).toHaveBeenCalledWith('SomePage', { kind: 'tag', operator: 'is', values: ['Person'] })
       expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
@@ -422,7 +422,7 @@ describe('custom properties UI', () => {
     })
   })
 
-  describe('unfiltered Node editor (DT-5)', () => {
+  describe('unfiltered Page link editor (DT-5)', () => {
     it('refuses a stale Task name whose ticket already exists, and saves plain pages unchecked', async () => {
       const prepare = ctx.mutations.prepareNodePage as unknown as ReturnType<typeof vi.fn>
       prepare.mockResolvedValueOnce('T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.')
@@ -458,7 +458,7 @@ describe('custom properties UI', () => {
     })
   })
 
-  describe('Node editor page checks (M-11)', () => {
+  describe('Page link editor page checks (M-11)', () => {
     const openClientEditor = () => {
       renderProjectHeader(container, ctx, project, {
         search: '',
@@ -508,7 +508,7 @@ describe('custom properties UI', () => {
     })
   })
 
-  describe('multiple-page Node editor', () => {
+  describe('multiple-page Page link editor', () => {
     it('adds pages as chips, writes each change and stays open', async () => {
       const defs = DEFS.map((d) => (d.key === 'client' ? { ...d, multiple: true as const } : d))
       ctx.store.updateGraphState({ customProperties: defs }, { persist: false })
@@ -589,7 +589,7 @@ describe('custom properties UI', () => {
       })
     })
 
-    it('configures a Node page filter by tag or by page property', async () => {
+    it('configures a Page link page filter by tag or by page property', async () => {
       ctx = createMockUiContext({
         store: ctx.store,
         listPagePropertyKeys: async () => ['company-type', 'tags'],
@@ -632,7 +632,7 @@ describe('custom properties UI', () => {
       multiBox.dispatchEvent(new Event('change'))
       saveBtn.click()
       expect(ctx.store.settings.customProperties.find((d) => d.key === 'client')!.multiple).toBe(true)
-      expect(ctx.store.settings.customProperties.find((d) => d.key === 'client')!.nodeFilter).toEqual({
+      expect(ctx.store.settings.customProperties.find((d) => d.key === 'client')!.pageFilter).toEqual({
         kind: 'property',
         property: 'company-type',
         operator: 'one-of',
