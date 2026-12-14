@@ -6,7 +6,7 @@
  * - `text` / `number`: a small input popover (Enter saves, empty clears, Esc cancels);
  * - `link`: a URL + optional title popover (same Save / Clear). Its pill holds a real `<a>` next to
  *   the `<Label>:` edit button: the link opens the URL, anywhere else on the pill opens the editor;
- * - `page-link` (shown as "Page link"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
+ * - `page-link` (shown as "Page"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
  *   shared page autocomplete (`PageAutocompleteController` in `'whole-value'` mode: similar pages
  *   and a "Create page:" entry); choosing a page saves it immediately, Enter on an empty input
  *   clears it; the value is stored as `key:: [[Page]]`. A `multiple` Page link lists its pages as

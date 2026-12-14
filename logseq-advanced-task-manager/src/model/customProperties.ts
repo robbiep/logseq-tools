@@ -53,8 +53,8 @@ export const CUSTOM_PROPERTY_TYPES: ReadonlyArray<{ type: CustomPropertyType; la
   { type: 'multi-select', label: 'Multi-select' },
   { type: 'date', label: 'Date' },
   { type: 'checkbox', label: 'Checkbox' },
-  { type: 'page-link', label: 'Page link' },
-  { type: 'link', label: 'Link' },
+  { type: 'page-link', label: 'Page' },
+  { type: 'link', label: 'URL' },
 ]
 
 const VALID_TYPES = new Set<string>(CUSTOM_PROPERTY_TYPES.map((t) => t.type))
