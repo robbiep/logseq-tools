@@ -447,8 +447,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   padding-right: 4px;
 }
 
-.latm-popover-item-row > .latm-popover-item,
-.latm-popover-item-row > .latm-label-picker-row {
+.latm-popover-item-row > .latm-popover-item {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -622,13 +621,6 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   letter-spacing: 0.05em;
   color: var(--ls-secondary-text-color, #64748b);
   user-select: none;
-}
-
-.latm-label-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  flex-shrink: 0;
 }
 
 /* ---------- Option picker Selected section (U-17; labels + custom select / multi-select, U-18-1) ---------- */
@@ -4103,53 +4095,136 @@ body.latm-dragging-active,
 }
 
 /* ---------- Label colors (F1.3): labels picker rows + Settings section ---------- */
-/* Color dot button + label toggle; fills its row like a bare item so long labels truncate. */
-.latm-label-picker-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-
-.latm-label-picker-row .latm-popover-item {
-  flex: 1;
-  min-width: 0;
-}
-
-.latm-label-color-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  margin-left: 4px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-}
-
-.latm-label-color-btn:hover,
-.latm-label-color-btn[aria-expanded='true'] {
-  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
-}
-
-.latm-label-color-btn .latm-label-dot,
-.latm-label-color-btn .latm-dot {
-  width: 11px;
-  height: 11px;
-}
-
 .latm-label-color-palette {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 2px 6px 6px;
-  padding: 8px;
-  border-radius: 8px;
-  background: var(--ls-secondary-background-color, rgba(148, 163, 184, 0.08));
+}
+
+/* ---------- Option picker chips + edit menu (U-29) ---------- */
+/* The value as a colored chip; long values truncate inside it. */
+.latm-option-item {
+  min-width: 0;
+}
+
+.latm-option-chip {
+  max-width: 100%;
+  min-width: 0;
+  cursor: inherit;
+}
+
+.latm-option-edit-btn {
+  flex-shrink: 0;
+}
+
+/* Unselected rows: the edit button shows on row hover / keyboard focus (or while its menu is open). */
+.latm-option-row .latm-option-edit-btn {
+  opacity: 0;
+}
+
+.latm-option-row:hover .latm-option-edit-btn,
+.latm-option-row:focus-within .latm-option-edit-btn,
+.latm-option-row .latm-option-edit-btn[aria-expanded='true'] {
+  opacity: 1;
+}
+
+.latm-option-edit-menu {
+  width: 248px;
+  padding: 2px 0 4px;
+  font-size: 13px;
+}
+
+.latm-option-edit-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+/* Section titles: compact, no rule under them (the menu is small). */
+.latm-option-edit-section > .latm-popover-header {
+  padding: 8px 0 0;
+  border-bottom: none;
+}
+
+.latm-option-edit-menu > .latm-popover-header {
+  padding: 8px 10px 0;
+  border-bottom: none;
+}
+
+/* One rule between consecutive sections (below Name, above Delete). */
+.latm-option-edit-section + .latm-option-edit-section {
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-option-edit-rename-section {
+  padding-bottom: 10px;
+}
+
+.latm-option-edit-rename-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.latm-option-edit-rename-row .latm-option-edit-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+
+.latm-option-edit-rename-row .latm-btn {
+  flex-shrink: 0;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.latm-option-edit-error {
+  font-size: 11.5px;
+  color: var(--ls-error-text-color, #dc2626);
+}
+
+.latm-option-edit-delete-section {
+  padding: 4px 4px 0;
+}
+
+.latm-option-edit-delete-section .latm-option-edit-note {
+  padding: 0 6px 4px;
+}
+
+.latm-option-edit-delete {
+  gap: 6px;
+  padding: 6px 6px;
+  font-size: 13px;
+  color: var(--ls-error-text-color, #dc2626);
+}
+
+.latm-option-edit-delete:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.latm-option-edit-note {
+  font-size: 12px;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-option-edit-message {
+  font-size: 12px;
+  color: var(--ls-primary-text-color, #1e293b);
+  line-height: 1.4;
+}
+
+.latm-option-edit-confirm {
+  padding-top: 6px;
+}
+
+.latm-option-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 .latm-label-color-swatches {

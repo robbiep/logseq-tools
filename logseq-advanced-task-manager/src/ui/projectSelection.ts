@@ -5,6 +5,7 @@ import { openDatePicker } from './datePicker'
 import { createUiIcon } from './icons'
 import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
+import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import {
@@ -203,6 +204,12 @@ export function createProjectSelectionController(opts: {
         availableLabels: Array.from(store.allLabels),
         labelColors: settings.labelColors,
         onLabelColorChange: labelColorSaver(ctx),
+        // A rename/delete already rewrote every project: only follow it here.
+        edit: labelEditHandlers(ctx, {
+          onSelectionEdited: (next) => {
+            prevSelected = new Set(next.map((l) => l.toLowerCase()))
+          },
+        }),
         onChange: (nextLabels) => {
           const nextLowerMap = new Map<string, string>()
           for (const l of nextLabels) nextLowerMap.set(l.toLowerCase(), l)

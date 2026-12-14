@@ -94,7 +94,7 @@ describe('select option colors (F1.3)', () => {
   })
 })
 
-describe('labels picker color control (F1.3)', () => {
+describe('labels picker color control (F1.3, edit menu U-29)', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
   })
@@ -104,18 +104,21 @@ describe('labels picker color control (F1.3)', () => {
   })
 
   const colorBtn = (label: string) =>
-    document.querySelector<HTMLButtonElement>(`[data-latm-label-color-btn="${label}"]`)!
+    document.querySelector<HTMLButtonElement>(`[data-latm-option-edit="${label}"]`)!
+  const chip = (label: string) =>
+    document.querySelector<HTMLElement>(`[title="${label}"] .latm-option-chip`)!
   const palette = () => document.querySelector<HTMLElement>('[data-latm-label-color-palette]')
 
-  it('has no color control without onLabelColorChange (dot stays inside the row)', () => {
+  it('has no edit button without onLabelColorChange or edit (the label is a colored chip)', () => {
     openLabelsPicker(document, ANCHOR, {
       selectedLabels: [],
       availableLabels: ['Bug'],
       labelColors: {},
       onChange: vi.fn(),
     })
-    expect(document.querySelector('[data-latm-label-color-btn]')).toBeNull()
-    expect(document.querySelector('.latm-popover-item .latm-label-dot')).not.toBeNull()
+    expect(document.querySelector('[data-latm-option-edit]')).toBeNull()
+    expect(chip('Bug').classList.contains('latm-label-chip')).toBe(true)
+    expect(chip('Bug').style.color).toBe(toCssColor(getDefaultLabelColor('Bug')))
   })
 
   it('picks a swatch without closing the picker or toggling the label', () => {
@@ -139,22 +142,20 @@ describe('labels picker color control (F1.3)', () => {
     expect(onLabelColorChange).toHaveBeenLastCalledWith('Bug', swatch)
     expect(onChange).not.toHaveBeenCalled()
     expect(hasActivePicker()).toBe(true)
-    // The picker recolors its own dot at once and keeps the palette open on the active swatch.
-    expect(colorBtn('Bug').querySelector<HTMLElement>('.latm-label-dot')!.style.backgroundColor).toBe(
-      toCssColor(swatch)
-    )
+    // The picker recolors its own chip at once and keeps the palette open on the active swatch.
+    expect(chip('Bug').style.color).toBe(toCssColor(swatch))
     expect(
       palette()!.querySelector(`[data-swatch-color="${swatch}"]`)!.classList.contains(
         'latm-color-swatch-active'
       )
     ).toBe(true)
 
-    // The label toggle still works next to the color button.
-    document.querySelector<HTMLButtonElement>('.latm-label-picker-row .latm-popover-item')!.click()
+    // The label toggle still works next to the edit button.
+    document.querySelector<HTMLButtonElement>('.latm-option-row .latm-popover-item')!.click()
     expect(onChange).toHaveBeenCalledWith(['Bug'])
   })
 
-  it('applies a custom color on change and collapses the palette from the dot button', () => {
+  it('applies a custom color on change and closes the menu from its edit button', () => {
     const onLabelColorChange = vi.fn()
     openLabelsPicker(document, ANCHOR, {
       selectedLabels: ['UI'],

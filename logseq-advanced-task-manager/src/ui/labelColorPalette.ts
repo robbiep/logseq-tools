@@ -1,7 +1,5 @@
 import type { GraphState } from '../model/types'
 import {
-  getLabelColor,
-  hasLabelColorOverride,
   normalizeHexColor,
   setLabelColorOverride,
   STATUS_COLOR_PALETTE,
@@ -13,12 +11,11 @@ import { stopEvents } from './popoverPosition'
 export type LabelColorChangeHandler = (label: string, color: string | null) => void
 
 /**
- * Inline color editor (F1.3) shared by the labels picker and the custom `select` /
- * `multi-select` option dialogs: the `STATUS_COLOR_PALETTE` swatches on one row, then the
+ * Color editor (F1.3) of the option picker's edit menu (U-29, `ui/optionEditMenu.ts`), for
+ * labels and custom `select` / `multi-select` options: the `STATUS_COLOR_PALETTE` swatches on one row, then the
  * native custom-color input and a hex text field.
  *
- * It is a plain element, not a popover: dialogs show it inside their own popover so picking a
- * color never closes them (a second popover would be an "outside click" for the dialog). The
+ * It is a plain element, not a popover: the edit menu shows it inside its own overlay. The
  * custom input reports on `change` (dialog committed), not on every `input` tick, so dragging
  * through the native picker does not queue a `[[Tasks]]` write per frame.
  *
@@ -102,55 +99,6 @@ export function createColorPalette(
 
   wrap.append(swatches, customRow)
   return wrap
-}
-
-/** `createColorPalette` for a label, reading and reporting through `labelColors`. */
-export function createLabelColorPalette(
-  doc: Document,
-  opts: {
-    label: string
-    labelColors: Record<string, string>
-    onChange: LabelColorChangeHandler
-  }
-): HTMLDivElement {
-  const { label, labelColors } = opts
-  return createColorPalette(doc, {
-    name: label,
-    current: getLabelColor(label, labelColors),
-    custom: hasLabelColorOverride(label, labelColors),
-    onPick: (hex) => opts.onChange(label, hex),
-  })
-}
-
-/**
- * Wraps a `createDotPickerItem` button in `[color dot button][item]` (a button can't nest):
- * the item's dot (`dotSelector`) moves into the color button, which calls `onToggle` to
- * expand/collapse the caller's inline `createColorPalette`. The row fills and truncates like a
- * bare item inside `.latm-popover-item-row`.
- */
-export function wrapWithColorButton(
-  doc: Document,
-  item: HTMLElement,
-  opts: { name: string; dotSelector: string; expanded: boolean; onToggle: () => void }
-): HTMLDivElement {
-  const colorBtn = doc.createElement('button')
-  colorBtn.type = 'button'
-  colorBtn.className = 'latm-label-color-btn forbid-edit'
-  colorBtn.setAttribute('data-latm-label-color-btn', opts.name)
-  colorBtn.setAttribute('aria-label', `Change color of ${opts.name}`)
-  colorBtn.setAttribute('aria-expanded', String(opts.expanded))
-  colorBtn.title = 'Change color'
-  const dot = item.querySelector(opts.dotSelector)
-  if (dot) colorBtn.appendChild(dot)
-  colorBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    opts.onToggle()
-  })
-  const row = doc.createElement('div')
-  row.className = 'latm-label-picker-row'
-  row.append(colorBtn, item)
-  return row
 }
 
 /**

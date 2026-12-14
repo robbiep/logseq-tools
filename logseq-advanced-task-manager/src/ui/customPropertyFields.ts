@@ -34,6 +34,7 @@ import {
   addCustomPropertyOption,
   formatCustomPropertyDisplay,
   getCustomPropertyDefsFor,
+  readCustomPropertyOptionValues,
   readCustomPropertyValue,
   serializeCustomPropertyValue,
   setCustomPropertyOptionColor,
@@ -51,6 +52,7 @@ import { truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createRemovableChip } from './chips'
 import { createBasePopover, openOptionPicker } from './pickers'
+import { customOptionEditHandlers } from './optionEditActions'
 import {
   createHeaderPropertyActions,
   createPropertyActionBar,
@@ -651,9 +653,11 @@ function openNodePopover(
  * case) offers `Create "<value>"` (U-18-2): `Enter` or a click adds the sanitized value to the
  * definition's options (`addCustomPropertyOption`, `[[Tasks]]` `latm-state` `customProperties`,
  * capped at `MAX_CUSTOM_PROPERTY_OPTIONS`) and then selects it on the entity (Block 1 write).
- * Configured options get the color control (F1.3, saved into the definition), new ones at once;
- * hand-typed values that are not options stay shown and removable, without one (their color
- * isn't stored).
+ * Configured options get the edit menu's Color section (F1.3, saved into the definition), new
+ * ones at once; hand-typed values that are not options stay shown and removable, without one
+ * (their color isn't stored). Every value gets Rename / Delete (U-29, `customOptionEditHandlers`:
+ * graph-wide; a configured option is renamed/removed in the definition too, and the last
+ * configured option can't be deleted).
  */
 function openOptionsPopover(
   ctx: UiContext,
@@ -675,7 +679,7 @@ function openOptionsPopover(
     mode: multi ? 'multi' : 'single',
     name: def.label,
     placeholder: `Filter or create ${def.label.toLowerCase()}...`,
-    selected: optionValues(def, entity.customProperties[def.key]),
+    selected: readCustomPropertyOptionValues(def, entity.customProperties[def.key]),
     options: configured.map((o) => o.value),
     onChange: (next) => save(ctx, entity, def, multi ? (next.length > 0 ? next : null) : (next[0] ?? null)),
     allowCreate: true,
@@ -685,7 +689,7 @@ function openOptionsPopover(
       read: () => {
         const current =
           entity.entityType === 'task' ? store.getTask(entity.originalName) : store.getProject(entity.originalName)
-        return current ? optionValues(def, current.customProperties[def.key]) : null
+        return current ? readCustomPropertyOptionValues(def, current.customProperties[def.key]) : null
       },
       subscribe: (listener) => store.subscribe(listener),
     },
@@ -694,17 +698,12 @@ function openOptionsPopover(
     hasCustomColor: (value) => findOption(value)?.color !== undefined,
     onColorChange: (value, hex) => saveOptionColor(ctx, def.key, value, hex),
     canEditColor: (value) => findOption(value) !== undefined,
+    edit: customOptionEditHandlers(ctx, def),
     order: 'given',
     optionAttr: 'data-latm-cprop-option',
     popoverClass: 'latm-cprop-popover',
     mount: 'custom-property-popover',
   })
-}
-
-/** The values a select / multi-select raw property value holds (`[]` when empty). */
-function optionValues(def: CustomPropertyDef, raw: string | null | undefined): string[] {
-  const value = readCustomPropertyValue(def, raw)
-  return value === null ? [] : Array.isArray(value) ? value : [String(value)]
 }
 
 /**

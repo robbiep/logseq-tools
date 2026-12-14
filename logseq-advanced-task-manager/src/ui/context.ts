@@ -4,9 +4,11 @@ import type { TaskManagerStore } from '../data/store'
 import type { TodoSyncManager } from '../data/todoSync'
 import type { PageSearchOptions, PageSearchResult } from '../model/pageIndex'
 import type {
+  FilterState,
   GraphState,
   HubPane,
   LegacyTodoItem,
+  ProjectFilterState,
   ProjectRecord,
   TaskRecord,
 } from '../model/types'
@@ -61,6 +63,14 @@ export interface UiContext {
   rewriteLiveHubCustomPropertyKeys?: (
     taskRenames: ReadonlyMap<string, string>,
     projectRenames: ReadonlyMap<string, string>
+  ) => void
+  /**
+   * Rewrites the filters mounted Hubs are showing (`task` / `project` return their filter itself
+   * when unchanged), e.g. a label / custom option rename or delete (U-29).
+   */
+  rewriteLiveHubFilters?: (
+    task: (filter: FilterState) => FilterState,
+    project: (filter: ProjectFilterState) => ProjectFilterState
   ) => void
   saveGraphState?: (
     patch: Partial<GraphState>,

@@ -111,19 +111,19 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     const { ctx, container, openHubTempView } = mountTask({ labels: ['QA'] })
     ;(ctx.store.allLabels as Set<string>).add('Security')
     container.querySelector<HTMLElement>('.latm-label-chip')!.click()
-    const rows = document.querySelectorAll<HTMLElement>('.latm-popover-item-row')
+    const rows = document.querySelectorAll<HTMLElement>('.latm-labels-selected-row')
     expect(rows).toHaveLength(1)
     const row = rows[0]
     const security = Array.from(document.querySelectorAll<HTMLElement>('.latm-popover-item')).find(
       (el) => el.textContent?.includes('Security')
     )!
-    expect(security.closest('.latm-popover-item-row')).toBeNull()
+    expect(security.closest('.latm-labels-selected-row')).toBeNull()
     expect(row.textContent).toContain('QA')
     action('filter', row)!.click()
     expect(openHubTempView).toHaveBeenCalledWith({ pane: 'tasks', property: 'label', value: 'QA' })
 
     container.querySelector<HTMLElement>('.latm-label-chip')!.click()
-    action('open', document.querySelector('.latm-popover-item-row')!)!.click()
+    action('open', document.querySelector('.latm-labels-selected-row')!)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('QA', false)
   })
 
@@ -239,7 +239,7 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
   it('multi-select: buttons on selected options only', () => {
     const { openHubTempView, open } = mount({ areas: 'UI' })
     open('areas')
-    const rows = document.querySelectorAll<HTMLElement>('.latm-popover-item-row')
+    const rows = document.querySelectorAll<HTMLElement>('.latm-labels-selected-row')
     expect(rows).toHaveLength(1)
     expect(rows[0].textContent).toContain('UI')
     action('filter', rows[0])!.click()

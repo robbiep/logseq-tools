@@ -97,8 +97,9 @@ export function formatSortChipLabel(
   return `${label} ${sortDir === 'desc' ? '↓' : '↑'}`
 }
 
+/** Saves a `[[Tasks]]` graph-state patch through `ctx.saveGraphState` (Hub hook) or the store. */
 export function persistGraphStatePatch(
-  ctx: UiContext,
+  ctx: Pick<UiContext, 'store' | 'saveGraphState'>,
   patch: Partial<GraphState>,
   opts?: { persist?: boolean; notify?: boolean }
 ): void {

@@ -202,8 +202,8 @@ describe('custom properties UI', () => {
       renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
       ;(container.querySelector('[data-latm-cprop-pill="phase"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
-      ;(pop.querySelector('[data-latm-label-color-btn="Beta"]') as HTMLButtonElement).click()
-      const palette = pop.querySelector('[data-latm-label-color-palette="Beta"]')!
+      ;(pop.querySelector('[data-latm-option-edit="Beta"]') as HTMLButtonElement).click()
+      const palette = document.querySelector('[data-latm-label-color-palette="Beta"]')!
       ;(palette.querySelector('[data-swatch-color="#22c55e"]') as HTMLButtonElement).click()
 
       expect(ctx.store.settings.customProperties.find((d) => d.key === 'phase')!.options).toEqual([
@@ -213,7 +213,7 @@ describe('custom properties UI', () => {
       expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
       expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBe(pop)
       expect(
-        pop.querySelector('[data-latm-label-color-palette="Beta"] [data-swatch-color="#22c55e"]')!
+        document.querySelector('[data-latm-label-color-palette="Beta"] [data-swatch-color="#22c55e"]')!
           .classList.contains('latm-color-swatch-active')
       ).toBe(true)
     })

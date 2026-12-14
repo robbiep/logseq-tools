@@ -6,11 +6,7 @@ import {
   PRIORITY_ORDER,
   resolveStatusDefinition,
 } from '../model/workflows'
-import {
-  createColorPalette,
-  type LabelColorChangeHandler,
-  wrapWithColorButton,
-} from './labelColorPalette'
+import type { LabelColorChangeHandler } from './labelColorPalette'
 import type { UiContext } from './context'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
@@ -20,7 +16,9 @@ import {
 } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { bindScrollShadows } from './scrollShadows'
-import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import { openOptionEditMenu, type OptionUsage } from './optionEditMenu'
+import { applyOptionChangeToList, validateOptionRename } from '../model/optionEdits'
+import { closePopover, hasOpenChildPopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export function hasActivePicker(): boolean {
   return isPopoverOpen(POPOVER_KEYS.picker)
@@ -37,11 +35,19 @@ export interface BasePopoverOptions {
   header?: string
   /** Mousedowns inside elements matching this selector do not close the popover (e.g. a page autocomplete dropdown it opened). */
   keepOpenOnSelector?: string
+  /** `popoverManager` key (default `POPOVER_KEYS.picker`); opening replaces the popover there. */
+  key?: string
+  /**
+   * Key of the popover this one is a child of (`registerActivePopover`'s `parent`). Every base
+   * popover leaves `Esc` and outside mousedowns to an open child (`hasOpenChildPopover`).
+   */
+  parent?: string
 }
 
 /**
- * Shared picker popover shell: closes any other open picker, stops click propagation, closes on
- * outside mousedown / `Esc` once `attachGlobalListeners` runs, and registers under `POPOVER_KEYS.picker`.
+ * Shared picker popover shell: replaces the popover open under its key (`options.key`, default
+ * `POPOVER_KEYS.picker`), stops click propagation, closes on outside mousedown / `Esc` once
+ * `attachGlobalListeners` runs (both left to an open child popover), and registers under its key.
  * It is positioned immediately; call `reposition()` after filling it if its size changed.
  */
 export function createBasePopover(
@@ -58,7 +64,8 @@ export function createBasePopover(
   /** Registers `fn` to run once when the popover closes (any way: outside click, Esc, replaced). */
   onClose: (fn: () => void) => void
 } {
-  closeActivePicker()
+  const key = options.key ?? POPOVER_KEYS.picker
+  closePopover(key)
 
   const pop = doc.createElement('div')
   pop.className = `latm-popover ${extraClass} forbid-edit`.trim()
@@ -93,12 +100,14 @@ export function createBasePopover(
 
   const attachGlobalListeners = (onEscape?: () => void) => {
     const onOutside = (e: MouseEvent) => {
+      if (hasOpenChildPopover(key)) return
       const target = e.target as HTMLElement | null
       if (options.keepOpenOnSelector && target?.closest?.(options.keepOpenOnSelector)) return
       if (!pop.contains(e.target as Node)) close()
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (hasOpenChildPopover(key)) return
         e.preventDefault()
         e.stopPropagation()
         onEscape?.()
@@ -127,39 +136,28 @@ export function createBasePopover(
   }
   reposition()
   pop.style.visibility = 'visible'
-  unregisterPopover = registerActivePopover(POPOVER_KEYS.picker, close)
+  unregisterPopover = registerActivePopover(key, close, { parent: options.parent })
 
   return { pop, close, reposition, attachGlobalListeners, onClose }
 }
 
 /**
- * A picker list row with a color dot, its label and, when `selected`, a check mark (labels
- * picker, custom select / multi-select editors). The caller adds the click handler.
+ * An option picker row (labels picker, custom select / multi-select editors, U-29): the value as
+ * a colored `latm-label-chip` (tinted background, colored text). The caller adds the click handler.
  */
-export function createDotPickerItem(
-  doc: Document,
-  opts: { label: string; selected: boolean; dotColor: string; dotClass: string }
-): HTMLButtonElement {
+export function createChipPickerItem(doc: Document, opts: { label: string; color: string }): HTMLButtonElement {
   const btn = doc.createElement('button')
   btn.type = 'button'
-  btn.className = 'latm-popover-item forbid-edit'
-  if (opts.selected) btn.classList.add('latm-popover-item-selected')
-
-  const dot = doc.createElement('span')
-  dot.className = opts.dotClass
-  dot.style.backgroundColor = opts.dotColor
-
+  btn.className = 'latm-popover-item latm-option-item forbid-edit'
+  const chip = doc.createElement('span')
+  chip.className = 'latm-label-chip latm-option-chip'
+  chip.style.backgroundColor = `${opts.color}20`
+  chip.style.color = opts.color
   const txt = doc.createElement('span')
   txt.className = 'latm-popover-item-label'
   txt.textContent = opts.label
-  btn.append(dot, txt)
-
-  if (opts.selected) {
-    const ck = doc.createElement('span')
-    ck.className = 'latm-popover-item-check'
-    ck.appendChild(createUiIcon(doc, 'check', 13))
-    btn.appendChild(ck)
-  }
+  chip.appendChild(txt)
+  btn.appendChild(chip)
   return btn
 }
 
@@ -481,6 +479,36 @@ export function allocateOptionPickerRows(
   return { selected, unselected }
 }
 
+/**
+ * Graph-wide rename / delete of one value from the option picker's edit menu (U-29). The picker
+ * updates its own lists at once (optimistically) and leaves the writes, and reporting their
+ * failures, to `rename` / `remove`.
+ */
+export interface OptionEditHandlers {
+  /** Which values get Rename / Delete (default: all). */
+  canEdit?: (value: string) => boolean
+  /** The value a typed name would be written as, or `null` when nothing valid is left. */
+  sanitize: (raw: string) => string | null
+  /**
+   * Values held on Tasks/Projects that the picker may not list (e.g. a custom property's
+   * hand-typed values on other pages); a rename onto one is rejected like one onto a listed value.
+   */
+  valuesInUse?: () => readonly string[]
+  /** Renames `from` to `to` everywhere (validated: not blank, no other value equal ignoring case). */
+  rename: (from: string, to: string) => void
+  /** Tasks / Projects holding `value`, for the delete confirmation. */
+  usage: (value: string) => OptionUsage
+  /** Why `value` can't be deleted (e.g. a property's last option), else `null`. */
+  deleteBlockedReason?: (value: string) => string | null
+  /** Removes `value` everywhere (after the user confirmed). */
+  remove: (value: string) => void
+  /**
+   * The selection after a rename / delete changed it (not a toggle: `onChange` is not called).
+   * For callers that keep their own copy of the selection (create modal, bulk bars).
+   */
+  onSelectionEdited?: (next: string[]) => void
+}
+
 /** `'single'`: at most one value, picking one replaces it. `'multi'`: each click toggles one. */
 export type OptionPickerMode = 'single' | 'multi'
 
@@ -514,14 +542,16 @@ export interface OptionPickerOptions {
   live?: LiveOptionValuesSource
   /** Filter/open buttons on each Selected row (F1.6); null hides them for a value. */
   valueActions?: (value: string) => PropertyDialogActions | null
-  /** Dot color of a value. */
+  /** Chip color of a value. */
   colorOf: (value: string) => string
   /** Whether a value's color was picked by the user (highlights its palette swatch). */
   hasCustomColor?: (value: string) => boolean
-  /** Saves a picked color; enables the per-row color control (F1.3). */
+  /** Saves a picked color; adds the Color section to the edit menu (F1.3, U-29). */
   onColorChange?: (value: string, hex: string) => void
-  /** Which values get the color control when `onColorChange` is set (default: all). */
+  /** Which values get the Color section when `onColorChange` is set (default: all). */
   canEditColor?: (value: string) => boolean
+  /** Rename / Delete sections of the edit menu (U-29); see `OptionEditHandlers`. */
+  edit?: OptionEditHandlers
   /** `'alpha'` (default): both sections A–Z ignoring case. `'given'`: the order of `options`. */
   order?: 'alpha' | 'given'
   /** Attribute set to the value on each option button (e.g. `data-latm-cprop-option`). */
@@ -541,10 +571,18 @@ export interface OptionPickerOptions {
  * (`[data-latm-labels-clear]`), then the selected values with F1.6 actions and a remove `×`
  * (`[data-latm-label-remove]`)), then the unselected list ending in `Create "<query>"`
  * (`[data-latm-label-create]`) when creation is allowed. Each value is in exactly one section, as
- * the same `createDotPickerItem` row, so a toggle moves one identical row. Both sections share
- * `allocateOptionPickerRows`' row budget, keep `scrollTop` across re-renders and show edge
- * shadows (`bindScrollShadows`); the popover is positioned once. (The `latm-labels-*` hooks
- * predate U-18 and are shared by every option picker.)
+ * the same `createChipPickerItem` chip (U-29: a colored `latm-label-chip`, no dot), so a toggle
+ * moves one identical row. Both sections share `allocateOptionPickerRows`' row budget, keep
+ * `scrollTop` across re-renders and show edge shadows (`bindScrollShadows`); the popover is
+ * positioned once. (The `latm-labels-*` hooks predate U-18 and are shared by every option picker.)
+ *
+ * Edit menu (U-29): values with a Color section (`onColorChange` + `canEditColor`) or Rename /
+ * Delete (`edit` + `edit.canEdit`) get an edit (pencil) button `[data-latm-option-edit]`: on
+ * Selected rows next to the remove `×`, on list rows revealed on row hover / keyboard focus. It
+ * opens `openOptionEditMenu` (a floating overlay outside the scroll sections, never clipped);
+ * it is the picker's child popover, so while it is open `Esc` and outside clicks close only the
+ * menu (`hasOpenChildPopover`). A rename / delete updates the picker's lists at once (`applyEdit`) and
+ * hands the graph-wide work to `edit.rename` / `edit.remove`.
  *
  * Values match ignoring case: an opening or live value equal to a known option ignoring case is
  * shown (and written back) as that option. In single mode, picking an unselected value writes
@@ -601,9 +639,11 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   /** Colors picked in this picker, by lowercased value (shown until it closes). */
   const pickedColors = new Map<string, string>()
   const colorOf = (value: string) => pickedColors.get(value.toLowerCase()) ?? opts.colorOf(value)
-  /** Lowercased value whose inline color palette is open; closed whenever the value moves. */
-  let colorEditing: string | null = null
   const onColorChange = opts.onColorChange
+  const canColor = (value: string) => Boolean(onColorChange) && (opts.canEditColor?.(value) ?? true)
+  const canEdit = (value: string) => Boolean(opts.edit) && (opts.edit?.canEdit?.(value) ?? true)
+  /** The open edit menu (U-29): its `close` and the lowercased value it edits. */
+  let editMenu: { close: () => void; lower: string } | null = null
 
   /** A non-focusing `<button>` (see the popover `mousedown` below) running `onClick`. */
   const button = (className: string, attr: [string, string], onClick: () => void) => {
@@ -636,7 +676,6 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   const clearBtn = button('latm-labels-clear-btn', ['data-latm-labels-clear', ''], () => {
     if (selected.size > 0) {
       selected.clear()
-      colorEditing = null
       commit()
     }
     render()
@@ -674,42 +713,122 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     opts.onChange(next)
   }
 
-  /** One option row, identical in both sections (click toggles), plus its open color palette. */
-  const optionRow = (value: string): { row: HTMLElement; palette: HTMLElement | null } => {
-    const item = createDotPickerItem(doc, {
-      label: value,
-      selected: false,
-      dotColor: colorOf(value),
-      dotClass: 'latm-label-dot',
-    })
+  /** One option chip, identical in both sections (click toggles). */
+  const optionItem = (value: string): HTMLButtonElement => {
+    const item = createChipPickerItem(doc, { label: value, color: colorOf(value) })
     item.title = value
     if (opts.optionAttr) item.setAttribute(opts.optionAttr, value)
     item.addEventListener('click', () => toggle(value))
-    if (!onColorChange || (opts.canEditColor && !opts.canEditColor(value))) return { row: item, palette: null }
+    return item
+  }
+
+  /** The row's edit (pencil) button opening the edit menu, or null when nothing is editable. */
+  const editButton = (value: string): HTMLButtonElement | null => {
+    if (!canColor(value) && !canEdit(value)) return null
     const lower = value.toLowerCase()
-    const expanded = colorEditing === lower
-    const row = wrapWithColorButton(doc, item, {
-      name: value,
-      dotSelector: '.latm-label-dot',
-      expanded,
-      onToggle: () => {
-        colorEditing = expanded ? null : lower
-        render()
+    const btn = button('latm-prop-action-btn latm-option-edit-btn', ['data-latm-option-edit', value], () => {
+      if (editMenu?.lower === lower) {
+        editMenu.close()
+        return
+      }
+      openEditMenu(value, btn)
+    })
+    btn.setAttribute('aria-label', `Edit ${value}`)
+    btn.setAttribute('aria-haspopup', 'dialog')
+    btn.setAttribute('aria-expanded', String(editMenu?.lower === lower))
+    btn.title = `Edit ${value}`
+    btn.appendChild(createUiIcon(doc, 'pencil', 12))
+    return btn
+  }
+
+  /** Opens the edit menu (U-29) for `value` at `trigger`, replacing one already open. */
+  const openEditMenu = (value: string, trigger: HTMLElement) => {
+    editMenu?.close()
+    const lower = value.toLowerCase()
+    const edit = opts.edit && canEdit(value) ? opts.edit : null
+    const menu = { lower, close: () => {} }
+    menu.close = openOptionEditMenu(doc, trigger, {
+      value,
+      rename: edit
+        ? {
+            validate: (raw) =>
+              validateOptionRename(
+                value,
+                raw,
+                [...known, ...(edit.valuesInUse?.() ?? [])].filter((v) => v.toLowerCase() !== lower),
+                edit.sanitize
+              ),
+            commit: (to) => {
+              applyEdit(value, to)
+              edit.rename(value, to)
+            },
+          }
+        : undefined,
+      color: canColor(value)
+        ? {
+            current: () => colorOf(value),
+            custom: () => pickedColors.has(lower) || (opts.hasCustomColor?.(value) ?? false),
+            onPick: (hex) => {
+              pickedColors.set(lower, hex)
+              onColorChange?.(value, hex)
+              render()
+            },
+          }
+        : undefined,
+      remove: edit
+        ? {
+            usage: () => edit.usage(value),
+            blockedReason: () => edit.deleteBlockedReason?.(value) ?? null,
+            commit: () => {
+              applyEdit(value, null)
+              edit.remove(value)
+            },
+          }
+        : undefined,
+      onClose: () => {
+        if (editMenu !== menu) return
+        editMenu = null
+        // Re-renders replace the buttons, so reset whichever one shows the menu open now.
+        for (const b of pop.querySelectorAll('[data-latm-option-edit][aria-expanded="true"]')) {
+          b.setAttribute('aria-expanded', 'false')
+        }
+        // Give the search input its focus back (the rename input had it).
+        if (pop.isConnected) input.focus()
       },
     })
-    const palette = expanded
-      ? createColorPalette(doc, {
-          name: value,
-          current: colorOf(value),
-          custom: pickedColors.has(lower) || (opts.hasCustomColor?.(value) ?? false),
-          onPick: (hex) => {
-            pickedColors.set(lower, hex)
-            onColorChange(value, hex)
-            render()
-          },
-        })
-      : null
-    return { row, palette }
+    editMenu = menu
+    trigger.setAttribute('aria-expanded', 'true')
+  }
+  onClose(() => editMenu?.close())
+
+  /**
+   * Applies a rename (`to`) or delete (`to: null`) of `from` to the picker's own lists at once:
+   * known values (a rename keeps the position), the selection and picked colors. Calls
+   * `onSelectionEdited` when the selection changed.
+   */
+  const applyEdit = (from: string, to: string | null) => {
+    const fromLower = from.toLowerCase()
+    // Merging into another known value keeps that value's spelling.
+    const toLower = to?.toLowerCase()
+    const merged = to === null ? undefined : known.find((v) => v.toLowerCase() === toLower && v.toLowerCase() !== fromLower)
+    const change = { from, to: merged ?? to }
+    known.splice(0, known.length, ...applyOptionChangeToList(known, change))
+
+    const before = Array.from(selected)
+    const after = applyOptionChangeToList(before, change)
+    const wasSelected = after !== before
+    if (wasSelected) {
+      selected.clear()
+      for (const v of after) selected.add(v)
+    }
+
+    const keptColor =
+      to !== null && (pickedColors.has(fromLower) || (opts.hasCustomColor?.(from) ?? false)) ? colorOf(from) : null
+    pickedColors.delete(fromLower)
+    if (keptColor !== null && to !== null) pickedColors.set(to.toLowerCase(), keptColor)
+
+    if (wasSelected) opts.edit?.onSelectionEdited?.(Array.from(selected))
+    render()
   }
 
   /** Row height, measured once from a real row (rows are identical in both sections). */
@@ -739,10 +858,11 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       const row = doc.createElement('div')
       row.className = 'latm-popover-item-row latm-labels-selected-row'
       row.setAttribute('data-latm-labels-selected-row', value)
-      const { row: lead, palette } = optionRow(value)
-      row.appendChild(lead)
+      row.appendChild(optionItem(value))
       const actions = createPropertyActionButtons(doc, opts.valueActions?.(value), close)
       if (actions) row.appendChild(actions)
+      const edit = editButton(value)
+      if (edit) row.appendChild(edit)
       const remove = button('latm-prop-action-btn latm-labels-remove-btn', ['data-latm-label-remove', value], () =>
         toggle(value)
       )
@@ -751,12 +871,11 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       remove.appendChild(createUiIcon(doc, 'close', 12))
       row.appendChild(remove)
       nodes.push(row)
-      if (palette) nodes.push(palette)
     }
     selectedBody.replaceChildren(...nodes)
   }
 
-  /** Renders the unselected list; returns its row count (palettes excluded). */
+  /** Renders the unselected list (edit buttons revealed on row hover / focus); returns its row count. */
   const renderList = (): number => {
     const q = input.value.trim()
     const qLower = q.toLowerCase()
@@ -766,9 +885,16 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
 
     const nodes: HTMLElement[] = []
     for (const value of matching) {
-      const { row, palette } = optionRow(value)
+      const item = optionItem(value)
+      const edit = editButton(value)
+      if (!edit) {
+        nodes.push(item)
+        continue
+      }
+      const row = doc.createElement('div')
+      row.className = 'latm-popover-item-row latm-option-row'
+      row.append(item, edit)
       nodes.push(row)
-      if (palette) nodes.push(palette)
     }
 
     const created = q !== '' && findKnown(q) === undefined ? createdValue(q) : null
@@ -813,9 +939,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     render()
   }
 
-  /** Moves `value` to the other section and commits; its palette never follows it. */
+  /** Moves `value` to the other section and commits. */
   const toggle = (value: string) => {
-    if (colorEditing === value.toLowerCase()) colorEditing = null
     if (!selected.has(value)) {
       select(value)
       return
@@ -887,7 +1012,6 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       if (valueSetKey(Array.from(selected)) === key) return
       selected.clear()
       for (const value of fromValues(current)) selected.add(value)
-      colorEditing = null
       render()
     }
     onClose(live.subscribe(syncFromStore))
@@ -904,7 +1028,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
 /**
  * Multi-select labels popover (U-17): `openOptionPicker` in `'multi'` mode, A–Z, with creation
  * (`Enter` selects the label matching ignoring case, else creates it). Every toggle calls
- * `onChange` with the full next list. Labels without `onLabelColorChange` get no color control.
+ * `onChange` with the full next list. Labels without `onLabelColorChange` get no Color section,
+ * without `edit` no Rename / Delete (and no edit button when neither is given).
  */
 export function openLabelsPicker(
   doc: Document,
@@ -917,8 +1042,10 @@ export function openLabelsPicker(
     live?: LiveLabelsSource
     /** Filter/open buttons on each label row of the Selected section (F1.6); null hides them for a label. */
     labelActions?: (label: string) => PropertyDialogActions | null
-    /** Sets (`color`) or resets (`null`) a label's color; enables the per-row color control (F1.3). */
+    /** Sets (`color`) or resets (`null`) a label's color; adds the edit menu's Color section (F1.3). */
     onLabelColorChange?: LabelColorChangeHandler
+    /** Graph-wide Rename / Delete in the edit menu (U-29, `labelEditHandlers`). */
+    edit?: OptionEditHandlers
   }
 ): () => void {
   const { labelColors } = opts
@@ -935,6 +1062,7 @@ export function openLabelsPicker(
     colorOf: (label) => getLabelColor(label, labelColors),
     hasCustomColor: (label) => hasLabelColorOverride(label, labelColors),
     onColorChange: opts.onLabelColorChange,
+    edit: opts.edit,
     popoverClass: 'latm-labels-popover',
   })
 }

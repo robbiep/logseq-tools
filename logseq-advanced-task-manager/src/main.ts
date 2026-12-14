@@ -308,6 +308,9 @@ async function main(): Promise<void> {
     rewriteLiveHubCustomPropertyKeys: (taskRenames, projectRenames) => {
       pageViews.rewriteHubCustomPropertyKeys(taskRenames, projectRenames)
     },
+    rewriteLiveHubFilters: (task, project) => {
+      pageViews.rewriteHubFilters(task, project)
+    },
     saveGraphState: (patch, opts) => store.updateGraphState(patch, opts),
     openTicketConflictModal: (conflict: LiveTicketConflict) => {
       openTicketConflictModal(ctx, reconciler, conflict)
