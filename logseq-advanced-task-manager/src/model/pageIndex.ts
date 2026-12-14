@@ -1,5 +1,5 @@
 import { normalizePropertyObject } from './properties'
-import type { CustomPropertyNodeFilter } from './types'
+import type { CustomPropertyPageFilter } from './types'
 
 export interface RawPageEntity {
   originalName?: string
@@ -15,13 +15,13 @@ export interface PageCandidate {
   aliases: string[]
   isJournal: boolean
   updatedAt: number
-  /** Page properties with kebab-case keys (Logseq reports camelCase), for Node filters. */
+  /** Page properties with kebab-case keys (Logseq reports camelCase), for Page link filters. */
   properties: Record<string, unknown>
 }
 
 export interface PageSearchOptions {
-  /** Node property page filter (`CustomPropertyNodeFilter`). */
-  nodeFilter?: CustomPropertyNodeFilter
+  /** Page link property page filter (`CustomPropertyPageFilter`). */
+  pageFilter?: CustomPropertyPageFilter
   /** Max results (default 12). An empty query lists pages by Logseq's own `updatedAt`. */
   limit?: number
 }
@@ -240,7 +240,7 @@ function scoreCandidate(
  * Rank page candidates against a query string and include a "New page" entry
  * when no exact match exists. With `include`, only matching candidates are suggested; a
  * name that is an existing page `include` rejects still gets the "New page" entry, so choosing
- * it can report why it can't be used (Node filters, `EntityMutations.prepareNodePage`).
+ * it can report why it can't be used (Page link filters, `EntityMutations.prepareNodePage`).
  */
 export function rankPageMatches(
   allCandidates: PageCandidate[],

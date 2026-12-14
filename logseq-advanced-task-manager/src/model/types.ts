@@ -187,18 +187,18 @@ export interface CustomPropertyDef {
   appliesTo: CustomPropertyAppliesTo
   /** Choices of `select` / `multi-select` properties (absent for other types). */
   options?: CustomPropertyOption[]
-  /** `page-link` (Node) only: limits the pages its editor suggests (absent = any page). */
-  nodeFilter?: CustomPropertyNodeFilter
-  /** `page-link` (Node) only: holds several pages (`key:: [[A]], [[B]]`) instead of one. */
+  /** `page-link` only: limits the pages its editor suggests (absent = any page). */
+  pageFilter?: CustomPropertyPageFilter
+  /** `page-link` only: holds several pages (`key:: [[A]], [[B]]`) instead of one. */
   multiple?: true
 }
 
 /**
- * Which pages a Node property suggests: pages tagged with (`kind: 'tag'`, page `tags::`) or
+ * Which pages a Page link property suggests: pages tagged with (`kind: 'tag'`, page `tags::`) or
  * whose page property `property` has (`kind: 'property'`) the value (`is`, exactly one value)
  * or any of the values (`one-of`). Tags are stored without `#`; tags/values need not exist yet.
  */
-export interface CustomPropertyNodeFilter {
+export interface CustomPropertyPageFilter {
   kind: 'tag' | 'property'
   /** Page property key (kebab-case) when `kind` is `property`. */
   property?: string

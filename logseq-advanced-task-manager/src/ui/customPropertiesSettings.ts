@@ -17,7 +17,7 @@ import {
   hasOptions,
   isReservedPropertyKey,
   MAX_NODE_FILTER_VALUES,
-  normalizeNodeFilterValue,
+  normalizePageFilterValue,
   normalizePagePropertyKey,
   MAX_CUSTOM_PROPERTY_LABEL_CHARS,
   MAX_CUSTOM_PROPERTY_OPTIONS,
@@ -29,7 +29,7 @@ import {
 import type {
   CustomPropertyAppliesTo,
   CustomPropertyDef,
-  CustomPropertyNodeFilter,
+  CustomPropertyPageFilter,
   CustomPropertyType,
 } from '../model/types'
 import { getLabelColor, LABEL_COLOR_PALETTE } from '../model/workflows'
@@ -63,7 +63,7 @@ export function customPropertyDraftsToDefs(drafts: readonly CustomPropertyDraft[
       type: d.type,
       appliesTo: d.appliesTo,
       ...(hasOptions(d.type) ? { options: d.options ?? [] } : {}),
-      ...(d.type === 'page-link' && d.nodeFilter ? { nodeFilter: d.nodeFilter } : {}),
+      ...(d.type === 'page-link' && d.pageFilter ? { pageFilter: d.pageFilter } : {}),
       ...(d.type === 'page-link' && d.multiple ? { multiple: true } : {}),
     }))
   )
@@ -119,7 +119,7 @@ export function validateCustomPropertyDrafts(
       errorsByIndex.set(i, 'Add at least one option.')
       return
     }
-    const nf = d.type === 'page-link' ? d.nodeFilter : undefined
+    const nf = d.type === 'page-link' ? d.pageFilter : undefined
     if (nf?.kind === 'property' && !normalizePagePropertyKey(nf.property)) {
       errorsByIndex.set(i, 'Choose a page property to filter by.')
     } else if (nf && nf.values.length === 0) {
@@ -168,7 +168,7 @@ export function renderCustomPropertiesSettings(
   onChange: () => void,
   opts: { listPagePropertyKeys?: () => Promise<string[]> } = {}
 ): HTMLDivElement {
-  // Page property keys for the Node filter picker, loaded once per Settings drawer.
+  // Page property keys for the Page link filter picker, loaded once per Settings drawer.
   let propertyKeys: Promise<string[]> | null = null
   const loadPropertyKeys = () =>
     (propertyKeys ??= (opts.listPagePropertyKeys?.() ?? Promise.resolve([])).catch(() => []))
@@ -272,7 +272,7 @@ export function renderCustomPropertiesSettings(
       if (hasOptions(draft.type)) draft.options = draft.options ?? []
       else delete draft.options
       if (draft.type !== 'page-link') {
-        delete draft.nodeFilter
+        delete draft.pageFilter
         delete draft.multiple
       }
       render()
@@ -337,7 +337,7 @@ export function renderCustomPropertiesSettings(
     })
 
     if (hasOptions(draft.type)) card.appendChild(renderOptions(draft))
-    if (draft.type === 'page-link') card.appendChild(renderNodeFilter(draft, index))
+    if (draft.type === 'page-link') card.appendChild(renderPageFilter(draft, index))
 
     const err = doc.createElement('div')
     err.className = 'latm-form-error'
@@ -348,16 +348,16 @@ export function renderCustomPropertiesSettings(
   }
 
   /**
-   * Node filter: "Suggest any page / pages with tag / pages with property", then `is` /
+   * Page link filter: "Suggest any page / pages with tag / pages with property", then `is` /
    * `is one of` and the tag(s) or value(s) as removable chips (`#Tag` and `Tag` both accepted;
    * nothing has to exist yet). The property input suggests the graph's page property keys and
    * accepts new ones.
    */
-  const renderNodeFilter = (draft: CustomPropertyDraft, index: number): HTMLDivElement => {
+  const renderPageFilter = (draft: CustomPropertyDraft, index: number): HTMLDivElement => {
     const wrap = doc.createElement('div')
-    wrap.className = 'latm-cprop-node-filter'
-    wrap.setAttribute('data-latm-cprop-node-filter', 'true')
-    const nf = draft.nodeFilter
+    wrap.className = 'latm-cprop-page-filter'
+    wrap.setAttribute('data-latm-cprop-page-filter', 'true')
+    const nf = draft.pageFilter
 
     const row = doc.createElement('div')
     row.className = 'latm-cprop-row'
@@ -375,11 +375,11 @@ export function renderCustomPropertiesSettings(
     kindSel.addEventListener('change', () => {
       const kind = kindSel.value
       if (kind === 'tag' || kind === 'property') {
-        const next: CustomPropertyNodeFilter = { kind, operator: nf?.operator ?? 'is', values: [] }
+        const next: CustomPropertyPageFilter = { kind, operator: nf?.operator ?? 'is', values: [] }
         if (kind === 'property') next.property = ''
-        draft.nodeFilter = next
+        draft.pageFilter = next
       } else {
-        delete draft.nodeFilter
+        delete draft.pageFilter
       }
       render()
       onChange()
@@ -473,7 +473,7 @@ export function renderCustomPropertiesSettings(
           placeholder: nf.kind === 'tag' ? 'Add tag (#Tag or Tag), press Enter' : 'Add value, press Enter',
           attr,
           onAdd: (raw) => {
-            const value = normalizeNodeFilterValue(raw)
+            const value = normalizePageFilterValue(raw)
             if (!value || nf.values.some((v) => v.toLowerCase() === value.toLowerCase())) return false
             nf.values.push(value)
             render()

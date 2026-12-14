@@ -2,11 +2,11 @@ import type { BlockEntity, IBatchBlock, PageEntity } from '@logseq/libs/dist/LSP
 import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
 import {
   customPropertyKeyRenameMaps,
-  describeNodeFilterMismatch,
+  describePageFilterMismatch,
   findCustomPropertyDef,
   getCustomPropertyDefsFor,
-  matchesNodeFilter,
-  nodeFilterPagePropertyLine,
+  matchesPageFilter,
+  pageFilterPagePropertyLine,
   BUILT_IN_ENTITY_PROPERTY_KEYS,
   serializeCustomPropertyValue,
   splitPageLinkValue,
@@ -41,7 +41,7 @@ import {
   serializeProperties,
 } from '../model/properties'
 import type {
-  CustomPropertyNodeFilter,
+  CustomPropertyPageFilter,
   CustomPropertyValue,
   EntityRecord,
   EntityType,
@@ -1876,7 +1876,7 @@ export class EntityMutations {
         )
       }
 
-      // What still links the old name: `clones::`, Node properties and stale property anchors.
+      // What still links the old name: `clones::`, Page link properties and stale property anchors.
       await this.repairReferencesAfterRename(steps.linkType, source.originalName, newPageName, epoch)
       this.suppressConversionEcho(newPageName)
     })
@@ -2201,7 +2201,7 @@ export class EntityMutations {
   /**
    * Re-points links to a renamed Task/Project page, in case Logseq OG did not rewrite the
    * wiki-links inside page properties: `project::` (project renamed) / `parent-task::` (task
-   * renamed) on child tasks, every clone's `clones::` (U-19), and every custom `Node`
+   * renamed) on child tasks, every clone's `clones::` (U-19), and every custom `Page link`
    * (`page-link`) property on Tasks and Projects whose raw value links `oldPageName` (DT-5;
    * single or multi-link, see `replacePageLinkListTarget`). A stale link would make Logseq re-create the old page on the
    * next re-parse. Each affected page gets at most ONE Block 1 write (no `edited::` stamp), and
@@ -2251,7 +2251,7 @@ export class EntityMutations {
           target(entity).nodeKeys.push(def.key)
         }
       }
-      // A clone's `clones:: [[<source>]]` (U-19) follows its source's rename like a Node link.
+      // A clone's `clones:: [[<source>]]` (U-19) follows its source's rename like a Page link link.
       if ((entity.clones ?? '').toLowerCase() === oldLower) target(entity).nodeKeys.push('clones')
     }
 
@@ -2273,7 +2273,7 @@ export class EntityMutations {
         const live = this.liveRecord(entity)
         if (!live) continue
         // Also when Logseq OG's `renamePage` already rewrote Block 1 (`written: false`): the
-        // cached custom Node values and raw Block 1 must follow the content on disk (M-12).
+        // cached custom Page link values and raw Block 1 must follow the content on disk (M-12).
         let next: EntityRecord =
           repaired === null || repaired.content === live.rawBlock1Content
             ? live
@@ -2299,7 +2299,7 @@ export class EntityMutations {
 
   /**
    * Logseq OG renders a property whose value is a page link (`owner:: [[...]]`, `project::`,
-   * any Node) from the block's `:block/properties-text-values`, which its `renamePage` does not
+   * any Page link) from the block's `:block/properties-text-values`, which its `renamePage` does not
    * rewrite (it updates `:block/content` and `:block/properties` only). Every properties block
    * that links the renamed page therefore keeps rendering an anchor with the OLD name, in page
    * properties and linked references alike, until the block is re-parsed; following it (or a
@@ -2599,25 +2599,25 @@ export class EntityMutations {
   }
 
   /**
-   * Checks the page a Node property is about to link against the property's page filter:
+   * Checks the page a Page link property is about to link against the property's page filter:
    * an existing page must match it (otherwise resolves the error message, e.g.
-   * `Node [[Ada]] does not match tag #Person`, and nothing is written); a missing page is
+   * `Page [[Ada]] does not match tag #Person`, and nothing is written); a missing page is
    * created with the matching property as its Block 1 (`tags:: #Person`,
    * `quarter:: [[2026-Q4]]`). Resolves `null` when the value can be saved.
    * A missing `Tasks/(T-N) ...` / `Projects/(P-N) ...` name whose ticket ID an entity of that
    * type already holds (a stale or mistyped title) is refused with an error instead (DT-5),
-   * for filtered and unfiltered Nodes alike: linking it would make a second page with that
+   * for filtered and unfiltered Page links alike: linking it would make a second page with that
    * ticket ID (or read as an inline rename of the entity). Without a filter nothing else is
    * checked or created.
    */
   public async prepareNodePage(
     pageName: string,
-    filter: CustomPropertyNodeFilter | undefined
+    filter: CustomPropertyPageFilter | undefined
   ): Promise<string | null> {
     const name = pageName.trim()
     if (!name) return null
     const parsed = parseEntityPageName(name)
-    // Unfiltered Nodes are only checked for the ticket ID guard below.
+    // Unfiltered Page links are only checked for the ticket ID guard below.
     if (!filter && !parsed) return null
     const epoch = this.store.graphEpoch
     const existing = await logseq.Editor.getPage(name)
@@ -2638,11 +2638,11 @@ export class EntityMutations {
     if (existing) {
       if (!filter) return null
       const props = normalizePropertyObject(existing.properties as Record<string, unknown> | undefined)
-      return matchesNodeFilter(filter, props) ? null : describeNodeFilterMismatch(existing.originalName ?? name, filter)
+      return matchesPageFilter(filter, props) ? null : describePageFilterMismatch(existing.originalName ?? name, filter)
     }
     // Without a filter there is nothing to seed: Logseq creates the page when the link is saved.
     if (!filter) return null
-    const line = nodeFilterPagePropertyLine(filter)
+    const line = pageFilterPagePropertyLine(filter)
     this.assertGraph(epoch)
     const page = await logseq.Editor.createPage(name, {}, { redirect: false, createFirstBlock: true })
     this.assertGraphAfterWrite(epoch)
@@ -3115,7 +3115,7 @@ export class EntityMutations {
 
   /**
    * One Block 1 write re-pointing `linkKey::` (`project` / `parent-task`, single link) and the
-   * `nodeKeys` Node properties from `oldPageName` to `newPageName`. Resolves Block 1's content
+   * `nodeKeys` Page link properties from `oldPageName` to `newPageName`. Resolves Block 1's content
    * after the repair (`written: false` when nothing needed changing, e.g. Logseq OG's
    * `renamePage` already rewrote it) and its uuid, or `null` when there is no properties block.
    */

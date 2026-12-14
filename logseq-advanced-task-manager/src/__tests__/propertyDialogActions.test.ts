@@ -259,7 +259,7 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
     )
   })
 
-  it('Node: current page row opens the page', () => {
+  it('Page link: current page row opens the page', () => {
     const { ctx, open } = mount({ client: '[[Acme]]' })
     open('client')
     expect(document.querySelector('[data-latm-prop-current]')!.textContent).toBe('Acme')

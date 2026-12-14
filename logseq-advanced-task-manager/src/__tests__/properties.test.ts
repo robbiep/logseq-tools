@@ -99,7 +99,7 @@ describe('properties', () => {
   })
 })
 
-describe('replacePageLinkListTarget (DT-5 Node links)', () => {
+describe('replacePageLinkListTarget (DT-5 page links)', () => {
   const OLD = 'Tasks/(T-1) Alpha'
   const NEW = 'Tasks/(T-1) Beta'
 

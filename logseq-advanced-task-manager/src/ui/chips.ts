@@ -1,6 +1,6 @@
 /**
  * Removable chips and the "type, then Enter to add" input that goes with them, shared by the
- * Custom Properties Settings tab (select options, Node filter values) and the multiple-Node
+ * Custom Properties Settings tab (select options, Page link filter values) and the multiple Page link
  * header editor (its pages). Styled by `.latm-cprop-option-chip` / `.latm-cprop-option-input`.
  */
 

@@ -4962,7 +4962,7 @@ body.latm-dragging-active,
   font-size: 12px;
 }
 
-/* Node editor: one picker popover (like the project picker) with inline page results. */
+/* Page link editor: one picker popover (like the project picker) with inline page results. */
 .latm-cprop-popover.latm-cprop-node-popover {
   width: 300px;
   max-width: calc(100vw - 24px);
@@ -5020,7 +5020,7 @@ body.latm-dragging-active,
   white-space: nowrap;
 }
 
-.latm-cprop-node-filter {
+.latm-cprop-page-filter {
   display: flex;
   flex-direction: column;
   gap: 6px;
