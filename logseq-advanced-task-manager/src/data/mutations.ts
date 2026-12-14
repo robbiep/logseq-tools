@@ -26,6 +26,7 @@ import {
   findTopLevelWikiLinks,
   formatEntityPageName,
   formatTicketId,
+  hasEntityPageName,
   parseEntityPageName,
   replaceTopLevelWikiLinks,
   sanitizeTitleForPageName,
@@ -157,7 +158,6 @@ export interface OptionRewriteResult {
 }
 
 /** Progress of one bulk operation, emitted on start, after each item, and once when done. */
-
 export interface BulkProgressEvent {
   /** Unique per bulk operation; several can run at once (e.g. quick label toggles). */
   id: number
@@ -2804,7 +2804,7 @@ export class EntityMutations {
   ): Promise<OptionRewriteResult> {
     const result: OptionRewriteResult = { updatedCount: 0, failedPages: [] }
     const names = [...this.store.getAllTasks(), ...this.store.getAllProjects()]
-      .filter((e) => parseEntityPageName(e.originalName)?.entityType === e.entityType && plan(e) !== null)
+      .filter((e) => hasEntityPageName(e) && plan(e) !== null)
       .map((e) => e.originalName)
     if (names.length === 0) return result
     await this.runBulk(names, ENTITIES_UPDATED, async (pageName, epoch) => {

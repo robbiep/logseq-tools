@@ -83,8 +83,9 @@ export function listHasValue(values: readonly string[], value: string): boolean 
 }
 
 /**
- * `labelColors` after a label rename (the old override moves to the new name, unless the new
- * name already has one) or delete (its override is dropped). Returns `map` when unchanged.
+ * `labelColors` after a label rename (the old override moves to the new name, replacing a stale
+ * override left there by a label no longer in use, since a rename onto a label in use is
+ * rejected) or delete (its override is dropped). Returns `map` when unchanged.
  */
 export function applyOptionChangeToLabelColors(
   map: Record<string, string>,
@@ -95,11 +96,7 @@ export function applyOptionChangeToLabelColors(
   const color = map[fromKey]
   // Drop the old override first (all case variants), then re-add it under the new name.
   const without = setLabelColorOverride(map, change.from, null)
-  if (change.to === null) return without
-  if (change.to.toLowerCase() !== change.from.toLowerCase() && findLabelColorKey(change.to, without) !== null) {
-    return without
-  }
-  return setLabelColorOverride(without, change.to, color)
+  return change.to === null ? without : setLabelColorOverride(without, change.to, color)
 }
 
 /** Which filter field a change rewrites: labels, or one custom property's tokens. */

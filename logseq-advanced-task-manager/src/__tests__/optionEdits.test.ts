@@ -15,7 +15,7 @@ import {
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { CustomPropertyDef, HubViewState, ProjectSavedView, SavedView } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
-import { applyCustomOptionChange, applyLabelChange, labelEditHandlers } from '../ui/optionEditActions'
+import { applyCustomOptionChange, applyLabelChange, customOptionEditHandlers, labelEditHandlers } from '../ui/optionEditActions'
 import { describeOptionUsage } from '../ui/optionEditMenu'
 import { closeActivePicker, hasActivePicker, openLabelsPicker, type OptionEditHandlers } from '../ui/pickers'
 import { createMockUiContext } from './helpers/factories'
@@ -89,6 +89,10 @@ describe('option edit model (U-29)', () => {
     expect(applyOptionChangeToLabelColors(map, { from: 'Bug', to: 'Defect' })).toEqual({ Defect: '#111111', UI: '#222222' })
     expect(applyOptionChangeToLabelColors(map, { from: 'Bug', to: null })).toEqual({ UI: '#222222' })
     expect(applyOptionChangeToLabelColors(map, { from: 'Docs', to: 'X' })).toBe(map)
+    // A stale override for the new name (no label holds it) is replaced by the moved color.
+    expect(applyOptionChangeToLabelColors({ bug: '#111111', defect: '#333333' }, { from: 'Bug', to: 'Defect' })).toEqual({
+      Defect: '#111111',
+    })
   })
 
   it('rewrites custom filter tokens, keeping special tokens and dropping empty keys', () => {
@@ -418,6 +422,20 @@ describe('graph-wide rename / delete (U-29)', () => {
     await applyCustomOptionChange(ctx, 'areas', { from: 'legacy', to: 'Old' })
     expect(block1(T2)).toMatch(/^areas:: Old$/m)
     expect(store.settings.customProperties[0].options!.map((o) => o.value)).toEqual(['UI', 'API', 'Docs'])
+  })
+
+  it('counts hand-typed values on any page as taken for a rename', async () => {
+    const ctx = createMockUiContext({ store, mutations })
+    await mutations.updateCustomProperty(store.getTask(T2)!, 'areas', ['Legacy'])
+    expect(customOptionEditHandlers(ctx, AREAS).valuesInUse!()).toContain('Legacy')
+  })
+
+  it('re-renders mounted Hubs even when nothing is saved', async () => {
+    const ctx = createMockUiContext({ store, mutations, rewriteLiveHubFilters: vi.fn() })
+    const notify = vi.spyOn(store, 'notify')
+    await applyLabelChange(ctx, { from: 'Unused', to: 'Other' })
+    expect(ctx.rewriteLiveHubFilters).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalled()
   })
 
   it('aborts once the graph changes mid-way', async () => {

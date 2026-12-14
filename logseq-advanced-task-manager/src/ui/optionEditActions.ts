@@ -10,6 +10,10 @@
  * 3. the graph-wide Block 1 rewrite (`EntityMutations.rewriteLabelOnEntities` /
  *    `rewriteCustomOptionOnEntities`: one write per affected page, graph-epoch guarded), then a
  *    toast with the count (or the failed pages).
+ * Step 1 lands before step 3 so pickers, pills and Hubs show the edit at once. If step 3 stops
+ * early (graph switch) or some pages fail, those pages keep the old value while the state uses
+ * the new one; the warning toast lists them, and the old value can still be renamed or deleted
+ * there like any hand-typed value.
  * A custom property's last configured option can't be deleted (Settings requires one):
  * `deleteBlockedReason` says so. Hand-typed values that are not configured options are renamed
  * or removed on pages and filters only.
@@ -28,6 +32,7 @@ import {
 } from '../model/optionEdits'
 import type { CustomPropertyDef, EntityRecord, GraphState } from '../model/types'
 import type { OptionRewriteResult } from '../data/mutations'
+import { hasEntityPageName } from '../model/naming'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import type { OptionUsage } from './optionEditMenu'
@@ -39,11 +44,10 @@ export type OptionEditContext = Pick<
   'store' | 'mutations' | 'showToast' | 'saveGraphState' | 'rewriteLiveHubFilters'
 >
 
+/** Tasks / Projects for which `holds` is true, counting the records the page rewrite writes. */
 function countUsage(ctx: OptionEditContext, holds: (entity: EntityRecord) => boolean): OptionUsage {
-  return {
-    tasks: ctx.store.getAllTasks().filter(holds).length,
-    projects: ctx.store.getAllProjects().filter(holds).length,
-  }
+  const count = (records: readonly EntityRecord[]) => records.filter((e) => hasEntityPageName(e) && holds(e)).length
+  return { tasks: count(ctx.store.getAllTasks()), projects: count(ctx.store.getAllProjects()) }
 }
 
 /** Toast for a finished page rewrite: counts, or the pages that failed. */
@@ -79,6 +83,8 @@ function applyStateChange(
     (f) => applyOptionChangeToFilter(f, 'project', target, change)
   )
   if (Object.keys(patch).length > 0) persistGraphStatePatch(ctx, patch)
+  // Nothing saved: still re-render mounted Hubs, whose live filters may have changed.
+  else ctx.store.notify()
 }
 
 /** Renames (`to`) or deletes (`to: null`) a label across the graph (see the file header). */
@@ -124,21 +130,28 @@ export function labelEditHandlers(
   }
 }
 
-
 /** The option picker's `edit` handlers for custom property `def`'s options (and hand-typed values). */
 export function customOptionEditHandlers(ctx: OptionEditContext, def: Pick<CustomPropertyDef, 'key'>): OptionEditHandlers {
   const { key } = def
+  /** The values `entity` holds for `key` (definitions resolved once per call, per entity type). */
+  const valueReader = () => {
+    const defs = ctx.store.settings.customProperties
+    const defFor = { task: findCustomPropertyDef(defs, key, 'task'), project: findCustomPropertyDef(defs, key, 'project') }
+    return (e: EntityRecord): string[] => {
+      const d = defFor[e.entityType]
+      return d ? readCustomPropertyOptionValues(d, e.customProperties[key]) : []
+    }
+  }
   return {
     sanitize: sanitizeCustomPropertyOptionValue,
+    valuesInUse: () => {
+      const read = valueReader()
+      return [...ctx.store.getAllTasks(), ...ctx.store.getAllProjects()].flatMap(read)
+    },
     rename: (from, to) => reportFailure(ctx, applyCustomOptionChange(ctx, key, { from, to }), 'Rename failed'),
     usage: (value) => {
-      // Resolve the definition once per entity type, not per entity.
-      const defs = ctx.store.settings.customProperties
-      const defFor = { task: findCustomPropertyDef(defs, key, 'task'), project: findCustomPropertyDef(defs, key, 'project') }
-      return countUsage(ctx, (e) => {
-        const d = defFor[e.entityType]
-        return !!d && listHasValue(readCustomPropertyOptionValues(d, e.customProperties[key]), value)
-      })
+      const read = valueReader()
+      return countUsage(ctx, (e) => listHasValue(read(e), value))
     },
     deleteBlockedReason: (value) =>
       applyOptionChangeToDefs(ctx.store.settings.customProperties, key, { from: value, to: null }) === null

@@ -82,6 +82,14 @@ export function replaceTopLevelWikiLinks(
   return out + content.slice(pos)
 }
 
+/**
+ * Whether a cached record's page name parses as its own entity type. Graph-wide rewrites (and
+ * their counts) skip records that don't (malformed names).
+ */
+export function hasEntityPageName(entity: { originalName: string; entityType: EntityType }): boolean {
+  return parseEntityPageName(entity.originalName)?.entityType === entity.entityType
+}
+
 export function parseEntityPageName(pageName: string | undefined | null): ParsedEntityName | null {
   if (!pageName || typeof pageName !== 'string') return null
   const trimmed = pageName.trim()

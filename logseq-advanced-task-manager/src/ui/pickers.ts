@@ -489,6 +489,11 @@ export interface OptionEditHandlers {
   canEdit?: (value: string) => boolean
   /** The value a typed name would be written as, or `null` when nothing valid is left. */
   sanitize: (raw: string) => string | null
+  /**
+   * Values held on Tasks/Projects that the picker may not list (e.g. a custom property's
+   * hand-typed values on other pages); a rename onto one is rejected like one onto a listed value.
+   */
+  valuesInUse?: () => readonly string[]
   /** Renames `from` to `to` everywhere (validated: not blank, no other value equal ignoring case). */
   rename: (from: string, to: string) => void
   /** Tasks / Projects holding `value`, for the delete confirmation. */
@@ -750,7 +755,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
               validateOptionRename(
                 value,
                 raw,
-                known.filter((v) => v.toLowerCase() !== lower),
+                [...known, ...(edit.valuesInUse?.() ?? [])].filter((v) => v.toLowerCase() !== lower),
                 edit.sanitize
               ),
             commit: (to) => {
