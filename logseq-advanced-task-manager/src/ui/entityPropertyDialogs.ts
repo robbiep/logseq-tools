@@ -1,4 +1,5 @@
 import { resolveStatusDefinition } from '../model/workflows'
+import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
 import type { EntityRecord, ProjectRecord, TaskRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
@@ -147,6 +148,7 @@ export function openEntityLabelsDialog(ctx: DialogContext, entity: Entity, ancho
     availableLabels: Array.from(ctx.store.allLabels),
     labelColors: ctx.store.settings.labelColors,
     onLabelColorChange: labelColorSaver(ctx),
+    edit: labelEditHandlers(ctx),
     labelActions: createHeaderPropertyActions(ctx, paneOf(entity)).label,
     onChange: (labels) => updateEntity(ctx, entity, { labels }),
   })

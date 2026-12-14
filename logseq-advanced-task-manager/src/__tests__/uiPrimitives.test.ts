@@ -6,7 +6,9 @@ import { STYLES } from '../styles'
 import {
   closeAllPopovers,
   closePopover,
+  closeTopPopovers,
   hasAnyActivePopover,
+  hasOpenChildPopover,
   isPopoverOpen,
   POPOVER_KEYS,
   registerActivePopover,
@@ -87,6 +89,24 @@ describe('popoverManager', () => {
     registerActivePopover('k', close)
     expect(close).not.toHaveBeenCalled()
     expect(isPopoverOpen('k')).toBe(true)
+  })
+
+  it('child popovers: tracked per parent, and closeTopPopovers closes only them', () => {
+    const closeParent = vi.fn(() => closePopover('parent'))
+    const closeChild = vi.fn()
+    registerActivePopover('parent', closeParent)
+    expect(hasOpenChildPopover('parent')).toBe(false)
+    registerActivePopover('child', closeChild, { parent: 'parent' })
+    expect(hasOpenChildPopover('parent')).toBe(true)
+
+    closeTopPopovers()
+    expect(closeChild).toHaveBeenCalledTimes(1)
+    expect(closeParent).not.toHaveBeenCalled()
+    expect(hasOpenChildPopover('parent')).toBe(false)
+
+    closeTopPopovers()
+    expect(closeParent).toHaveBeenCalled()
+    expect(isPopoverOpen('parent')).toBe(false)
   })
 
   it('hasAnyActivePopover honors excludeKeys', () => {

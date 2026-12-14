@@ -1059,6 +1059,49 @@ export function rewriteHubViewStateForStatusChanges(
   return { changed: true, hubViewState: { ...hubViewState, tasks, projects } }
 }
 
+/** The saved views and persisted Hub view a graph-wide rename / delete rewrites (see `mapViewStateFilters`). */
+export interface FilterViewState {
+  savedViews: readonly SavedView[]
+  projectSavedViews: readonly ProjectSavedView[]
+  hubViewState?: HubViewState
+}
+
+/**
+ * Applies `task` to every Task filter (saved views, Hub tasks pane) and `project` to every
+ * Project filter (project saved views, Hub projects pane). Each function returns its filter
+ * itself when unchanged; only the fields that changed are returned, as new objects.
+ */
+export function mapViewStateFilters(
+  state: FilterViewState,
+  task: (filter: FilterState) => FilterState,
+  project: (filter: ProjectFilterState) => ProjectFilterState
+): { savedViews?: SavedView[]; projectSavedViews?: ProjectSavedView[]; hubViewState?: HubViewState } {
+  const out: ReturnType<typeof mapViewStateFilters> = {}
+  const mapViews = <V extends { filter: F }, F>(views: readonly V[], fn: (filter: F) => F): V[] | undefined => {
+    let changed = false
+    const next = views.map((v) => {
+      const filter = fn(v.filter)
+      if (filter === v.filter) return v
+      changed = true
+      return { ...v, filter }
+    })
+    return changed ? next : undefined
+  }
+  const savedViews = mapViews(state.savedViews, task)
+  if (savedViews) out.savedViews = savedViews
+  const projectSavedViews = mapViews(state.projectSavedViews, project)
+  if (projectSavedViews) out.projectSavedViews = projectSavedViews
+  const hub = state.hubViewState
+  if (hub) {
+    const tf = task(hub.tasks.filter)
+    const pf = project(hub.projects.filter)
+    if (tf !== hub.tasks.filter || pf !== hub.projects.filter) {
+      out.hubViewState = { ...hub, tasks: { ...hub.tasks, filter: tf }, projects: { ...hub.projects, filter: pf } }
+    }
+  }
+  return out
+}
+
 /**
  * Custom property key renames (Settings) applied to the saved filter/sort state that names
  * keys: `customFilters` and `prop:<key>` sorts of saved views, the persisted Hub view, and
@@ -1066,39 +1109,15 @@ export function rewriteHubViewStateForStatusChanges(
  * definition applies to that entity type. Returns only the fields that changed.
  */
 export function rewriteViewStateForCustomPropertyKeyRenames(
-  state: {
-    savedViews: readonly SavedView[]
-    projectSavedViews: readonly ProjectSavedView[]
-    viewSorts: Readonly<Record<string, ViewSortConfig>>
-    hubViewState?: HubViewState
-  },
+  state: FilterViewState & { viewSorts: Readonly<Record<string, ViewSortConfig>> },
   taskRenames: CustomPropertyKeyRenames,
   projectRenames: CustomPropertyKeyRenames
-): {
-  savedViews?: SavedView[]
-  projectSavedViews?: ProjectSavedView[]
-  viewSorts?: Record<string, ViewSortConfig>
-  hubViewState?: HubViewState
-} {
-  const out: ReturnType<typeof rewriteViewStateForCustomPropertyKeyRenames> = {}
-  const mapViews = <V extends { filter: FilterState | ProjectFilterState }>(
-    views: readonly V[],
-    renames: CustomPropertyKeyRenames
-  ): V[] | undefined => {
-    let changed = false
-    const next = views.map((v) => {
-      const filter = renameCustomPropertyKeysInFilter(v.filter, renames)
-      if (filter === v.filter) return v
-      changed = true
-      return { ...v, filter }
-    })
-    return changed ? next : undefined
-  }
-  const savedViews = mapViews(state.savedViews, taskRenames)
-  if (savedViews) out.savedViews = savedViews
-  const projectSavedViews = mapViews(state.projectSavedViews, projectRenames)
-  if (projectSavedViews) out.projectSavedViews = projectSavedViews
-
+): ReturnType<typeof mapViewStateFilters> & { viewSorts?: Record<string, ViewSortConfig> } {
+  const out: ReturnType<typeof rewriteViewStateForCustomPropertyKeyRenames> = mapViewStateFilters(
+    state,
+    (f) => renameCustomPropertyKeysInFilter(f, taskRenames),
+    (f) => renameCustomPropertyKeysInFilter(f, projectRenames)
+  )
   let sortsChanged = false
   const viewSorts: Record<string, ViewSortConfig> = {}
   for (const [k, cfg] of Object.entries(state.viewSorts)) {
@@ -1107,18 +1126,5 @@ export function rewriteViewStateForCustomPropertyKeyRenames(
     viewSorts[k] = sortBy === cfg.sortBy ? cfg : { ...cfg, sortBy }
   }
   if (sortsChanged) out.viewSorts = viewSorts
-
-  const hub = state.hubViewState
-  if (hub) {
-    const tf = renameCustomPropertyKeysInFilter(hub.tasks.filter, taskRenames)
-    const pf = renameCustomPropertyKeysInFilter(hub.projects.filter, projectRenames)
-    if (tf !== hub.tasks.filter || pf !== hub.projects.filter) {
-      out.hubViewState = {
-        ...hub,
-        tasks: { ...hub.tasks, filter: tf },
-        projects: { ...hub.projects, filter: pf },
-      }
-    }
-  }
   return out
 }

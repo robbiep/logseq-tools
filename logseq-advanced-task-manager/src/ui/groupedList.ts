@@ -1,3 +1,4 @@
+import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
 import {
   formatShortDateDisplay,
@@ -671,6 +672,12 @@ export function renderGroupedList(
           availableLabels: Array.from(store.allLabels),
           labelColors: settings.labelColors,
           onLabelColorChange: labelColorSaver(ctx),
+          // A rename/delete already rewrote every task: only follow it here.
+          edit: labelEditHandlers(ctx, {
+            onSelectionEdited: (next) => {
+              prevSelected = new Set(next.map((l) => l.toLowerCase()))
+            },
+          }),
           onChange: (nextLabels) => {
             const nextLowerMap = new Map<string, string>()
             for (const l of nextLabels) {

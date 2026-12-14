@@ -32,8 +32,9 @@ import {
   openPriorityPicker,
   openProjectPicker,
 } from './pickers'
+import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
-import { closeAllPopovers, hasAnyActivePopover } from './popoverManager'
+import { closeAllPopovers, closeTopPopovers, hasAnyActivePopover } from './popoverManager'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { openStatusPopover } from './statusPopover'
 
@@ -105,9 +106,12 @@ function createModalShell(
       e.preventDefault()
       e.stopPropagation()
       // Any open popover (picker, date/status/icon picker, `[[Page]]` autocomplete, ...)
-      // takes the Escape first; the modal closes on the next one.
+      // takes the Escape first, a child popover (the option edit menu) before its parent; the
+      // modal closes on the next one. Immediate: the popovers' own Esc listeners (same
+      // document, added later) must not close a parent too.
       if (hasAnyActivePopover()) {
-        closeAllPopovers()
+        e.stopImmediatePropagation()
+        closeTopPopovers()
         return
       }
       close()
@@ -460,6 +464,12 @@ export function openCreateTaskModal(
       availableLabels: Array.from(store.allLabels ?? []),
       labelColors: store.settings.labelColors,
       onLabelColorChange: labelColorSaver(ctx),
+      edit: labelEditHandlers(ctx, {
+        onSelectionEdited: (next) => {
+          selectedLabels = next
+          renderLabelsField()
+        },
+      }),
       onChange: (next) => {
         selectedLabels = next
         renderLabelsField()

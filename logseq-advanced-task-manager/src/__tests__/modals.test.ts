@@ -298,6 +298,22 @@ describe('openCreateTaskModal interactive property pickers', () => {
     expect(createTaskSpy.mock.calls[0][0].due).toBe(tomorrowLink)
   })
 
+  it('Escape closes the labels edit menu (U-29) first, then the picker, then the modal', () => {
+    openCreateTaskModal(ctx)
+    const labelsField = document.querySelector('[data-latm-field="labels"]') as HTMLElement
+    ;(labelsField.querySelector('button') as HTMLButtonElement).click()
+    ;(document.querySelector('[data-latm-option-edit="backend"]') as HTMLButtonElement).click()
+    const esc = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(document.querySelector('[data-latm-option-edit-menu]')).not.toBeNull()
+    esc()
+    expect(document.querySelector('[data-latm-option-edit-menu]')).toBeNull()
+    expect(document.querySelector('[data-latm-mount="picker-popover"]')).not.toBeNull()
+    expect(document.querySelector('.latm-modal')).not.toBeNull()
+    esc()
+    expect(document.querySelector('[data-latm-mount="picker-popover"]')).toBeNull()
+    expect(document.querySelector('.latm-modal')).not.toBeNull()
+  })
+
   it('opens labels picker, toggles existing and creates new labels live, and submits array', async () => {
     openCreateTaskModal(ctx)
     setTitle('Labels task')

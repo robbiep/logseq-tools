@@ -153,7 +153,8 @@ export function validateCustomPropertyKey(
   return { key, error: null }
 }
 
-function sanitizeOptionValue(raw: unknown): string | null {
+/** An option value as written to Markdown: commas and line breaks collapsed, `[[...]]` stripped, trimmed (`null` when nothing is left). */
+export function sanitizeCustomPropertyOptionValue(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   // Commas separate multi-select values; line breaks would end the property line.
   const value = stripWikiLink(raw.replace(/[\r\n,]+/g, ' ').replace(/\s+/g, ' ').trim())
@@ -193,7 +194,7 @@ export function sanitizeCustomPropertyOptions(raw: unknown): CustomPropertyOptio
     const src = typeof item === 'string' ? { value: item } : item
     if (!src || typeof src !== 'object' || Array.isArray(src)) continue
     const rec = src as Record<string, unknown>
-    const value = sanitizeOptionValue(rec.value)
+    const value = sanitizeCustomPropertyOptionValue(rec.value)
     if (!value || seen.has(value.toLowerCase())) continue
     seen.add(value.toLowerCase())
     const color = typeof rec.color === 'string' && COLOR_RE.test(rec.color.trim()) ? rec.color.trim() : null
@@ -221,7 +222,7 @@ export function addCustomPropertyOption(
   const di = defs.findIndex((d) => d.key === key)
   const def = defs[di]
   if (!def || !hasOptions(def.type)) return null
-  const value = sanitizeOptionValue(raw)
+  const value = sanitizeCustomPropertyOptionValue(raw)
   if (!value) return null
   const options = def.options ?? []
   const lower = value.toLowerCase()
@@ -457,6 +458,12 @@ function parseNumber(raw: string): number | null {
   return Number.isFinite(n) ? n : null
 }
 
+/** The select / multi-select values a raw Block 1 value holds (`[]` when empty). */
+export function readCustomPropertyOptionValues(def: CustomPropertyDef, raw: string | null | undefined): string[] {
+  const value = readCustomPropertyValue(def, raw)
+  return value === null ? [] : Array.isArray(value) ? value.map(String) : [String(value)]
+}
+
 /**
  * Reads a raw Block 1 value as `def.type` (see the table at the top). `null` when empty or
  * unreadable (e.g. a non-numeric `number`); multi-select returns a non-empty list or `null`.
@@ -536,7 +543,7 @@ export function serializeCustomPropertyValue(
       return n !== null && Number.isFinite(n) ? String(n) : null
     }
     case 'select': {
-      const text = sanitizeOptionValue(String(Array.isArray(value) ? value[0] ?? '' : value))
+      const text = sanitizeCustomPropertyOptionValue(String(Array.isArray(value) ? value[0] ?? '' : value))
       return text ? canonicalOption(def, text) : null
     }
     case 'multi-select': {
@@ -544,7 +551,7 @@ export function serializeCustomPropertyValue(
       const out: string[] = []
       const seen = new Set<string>()
       for (const item of list) {
-        const clean = sanitizeOptionValue(String(item))
+        const clean = sanitizeCustomPropertyOptionValue(String(item))
         if (!clean || seen.has(clean.toLowerCase())) continue
         seen.add(clean.toLowerCase())
         out.push(canonicalOption(def, clean))

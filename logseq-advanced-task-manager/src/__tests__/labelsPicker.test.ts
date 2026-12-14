@@ -229,8 +229,8 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
 
   it('renders Selected rows as the same picker row as the unselected list', () => {
     open(['UI'], ['Bug'], { onLabelColorChange: vi.fn() })
-    const selectedItem = section()!.querySelector<HTMLElement>('.latm-label-picker-row > .latm-popover-item')!
-    const listItem = list().querySelector<HTMLElement>('.latm-label-picker-row > .latm-popover-item')!
+    const selectedItem = section()!.querySelector<HTMLElement>('.latm-option-item')!
+    const listItem = list().querySelector<HTMLElement>('.latm-option-item')!
     expect(selectedItem.className).toBe(listItem.className)
     expect(selectedItem.classList.contains('latm-popover-item-selected')).toBe(false)
     expect(selectedItem.title).toBe('UI')
@@ -282,17 +282,22 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
     expect(body.scrollTop).toBe(12)
   })
 
-  it('expands one color palette at a time and closes it when its label moves', () => {
+  it('opens one edit menu at a time, outside both scroll sections (U-29)', () => {
     open(['Bug'], ['UI'], { onLabelColorChange: vi.fn() })
-    const colorBtn = (label: string) =>
-      document.querySelector<HTMLButtonElement>(`[data-latm-label-color-btn="${label}"]`)!
-    colorBtn('UI').click()
-    expect(list().querySelector('[data-latm-label-color-palette="UI"]')).not.toBeNull()
-    colorBtn('Bug').click()
-    expect(document.querySelectorAll('[data-latm-label-color-palette]')).toHaveLength(1)
-    expect(section()!.querySelector('[data-latm-label-color-palette="Bug"]')).not.toBeNull()
-    removeBtn('Bug').click()
-    expect(document.querySelector('[data-latm-label-color-palette]')).toBeNull()
+    const editBtn = (label: string) =>
+      document.querySelector<HTMLButtonElement>(`[data-latm-option-edit="${label}"]`)!
+    const menus = () => document.querySelectorAll<HTMLElement>('[data-latm-option-edit-menu]')
+    editBtn('UI').click()
+    expect(menus()).toHaveLength(1)
+    expect(menus()[0].getAttribute('data-latm-option-edit-menu')).toBe('UI')
+    expect(document.querySelector('.latm-option-picker')!.contains(menus()[0])).toBe(false)
+    editBtn('Bug').click()
+    expect(menus()).toHaveLength(1)
+    expect(menus()[0].getAttribute('data-latm-option-edit-menu')).toBe('Bug')
+    expect(editBtn('Bug').getAttribute('aria-expanded')).toBe('true')
+    // Its own button closes it again.
+    editBtn('Bug').click()
+    expect(menus()).toHaveLength(0)
   })
 
   it('filters only the unselected list and creates labels into the Selected section', () => {

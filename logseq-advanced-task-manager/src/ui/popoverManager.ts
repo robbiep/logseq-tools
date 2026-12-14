@@ -20,6 +20,8 @@ export const POPOVER_KEYS = {
   pageAutocomplete: 'pageAutocomplete',
   date: 'date',
   picker: 'picker',
+  /** The option picker's edit menu (U-29), a child of an open `picker`. */
+  optionEdit: 'optionEdit',
   hub: 'hub',
   hubSub: 'hubSub',
   projectSort: 'projectSort',
@@ -34,19 +36,27 @@ export interface PopoverFilterOptions {
 const MAX_CLOSE_ALL_PASSES = 10
 
 const activePopovers = new Map<string, () => void>()
+/** Parent key of each key last registered with `parent` (read only for open keys). */
+const parentKeys = new Map<string, string>()
 
 /**
  * Registers `close` as the open popover for `key`, first closing a different popover already
  * registered there. Returns a disposer that removes the registration only while `close` is still
  * the one registered under `key` (call it from the popover's own `close`).
+ *
+ * `parent`: the key of the popover this one belongs to (e.g. the option edit menu in a
+ * `picker`). While a child is open its parent leaves `Esc` and outside clicks to it
+ * (`hasOpenChildPopover`), and a modal's `Esc` closes only the child (`closeTopPopovers`).
  */
-export function registerActivePopover(key: string, close: () => void): () => void {
+export function registerActivePopover(key: string, close: () => void, opts: { parent?: string } = {}): () => void {
   const previous = activePopovers.get(key)
   if (previous && previous !== close) {
     activePopovers.delete(key)
     previous()
   }
   activePopovers.set(key, close)
+  if (opts.parent) parentKeys.set(key, opts.parent)
+  else parentKeys.delete(key)
   return () => {
     if (activePopovers.get(key) === close) activePopovers.delete(key)
   }
@@ -62,6 +72,28 @@ export function closePopover(key: string): void {
 
 export function isPopoverOpen(key: string): boolean {
   return activePopovers.has(key)
+}
+
+/** Whether a popover registered with `parent: key` is open. */
+export function hasOpenChildPopover(key: string): boolean {
+  for (const open of activePopovers.keys()) if (parentKeys.get(open) === key) return true
+  return false
+}
+
+/**
+ * `Esc` for a container holding popovers (a modal): closes the open child popovers (those whose
+ * parent is open) and keeps their parents; with none, closes every popover.
+ */
+export function closeTopPopovers(): void {
+  const children = Array.from(activePopovers.keys()).filter((k) => {
+    const parent = parentKeys.get(k)
+    return parent !== undefined && activePopovers.has(parent)
+  })
+  if (children.length === 0) {
+    closeAllPopovers()
+    return
+  }
+  for (const key of children) closePopover(key)
 }
 
 export function hasAnyActivePopover(opts?: PopoverFilterOptions): boolean {

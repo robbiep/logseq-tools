@@ -1,5 +1,6 @@
 import type { DeletedEntityRef } from '../model/graphState'
 import { renameCustomPropertyKeysInFilter } from '../model/customProperties'
+import type { FilterState, ProjectFilterState } from '../model/types'
 import { sameUuid } from '../data/uuid'
 import { parseEntityPageName } from '../model/naming'
 import { deferRenderWhileTitleEditing } from '../ui/titleEditGuard'
@@ -410,6 +411,17 @@ export class PageViewsManager {
     for (const state of this.liveFilterHolders()) {
       state.filter = renameCustomPropertyKeysInFilter(state.filter, taskRenames)
       state.projectFilter = renameCustomPropertyKeysInFilter(state.projectFilter, projectRenames)
+    }
+  }
+
+  /** Applies `task` / `project` to every mounted Hub's live filters (e.g. U-29 option edits). */
+  public rewriteHubFilters(
+    task: (filter: FilterState) => FilterState,
+    project: (filter: ProjectFilterState) => ProjectFilterState
+  ): void {
+    for (const state of this.liveFilterHolders()) {
+      state.filter = task(state.filter)
+      state.projectFilter = project(state.projectFilter)
     }
   }
 

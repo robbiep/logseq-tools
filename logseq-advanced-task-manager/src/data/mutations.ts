@@ -7,6 +7,7 @@ import {
   getCustomPropertyDefsFor,
   matchesPageFilter,
   pageFilterPagePropertyLine,
+  readCustomPropertyOptionValues,
   BUILT_IN_ENTITY_PROPERTY_KEYS,
   serializeCustomPropertyValue,
   splitPageLinkValue,
@@ -19,6 +20,7 @@ import {
 } from '../model/convertEntity'
 import { buildDeleteCleanupGraphStatePatch, type DeletedEntityRef } from '../model/graphState'
 import { getDescendantTasks, wouldCreateCycle } from '../model/hierarchy'
+import { applyOptionChangeToList, type OptionChange } from '../model/optionEdits'
 import {
   computeNextNumericId,
   findTopLevelWikiLinks,
@@ -148,7 +150,14 @@ export interface CreateProjectInput {
   clones?: string | null
 }
 
+/** Result of a graph-wide option rewrite (U-29): pages written, and pages whose write failed. */
+export interface OptionRewriteResult {
+  updatedCount: number
+  failedPages: string[]
+}
+
 /** Progress of one bulk operation, emitted on start, after each item, and once when done. */
+
 export interface BulkProgressEvent {
   /** Unique per bulk operation; several can run at once (e.g. quick label toggles). */
   id: number
@@ -2737,6 +2746,93 @@ export class EntityMutations {
     return result
   }
 
+  /**
+   * Option edits (U-29): renames (`change.to`) or removes (`to: null`) one label, matched
+   * ignoring case, on every Task and Project page holding it. Each affected page gets ONE
+   * Block 1 write of its `labels::` line computed from the record as it is when that page is
+   * written (other labels, their order and every other property kept; a label already equal to
+   * the new name is not duplicated), with no `edited::` stamp (graph-wide housekeeping, like
+   * status migrations). Aborts with a `GraphChangedError` once the graph changes; a page whose
+   * write fails is reported in `failedPages` and the rest still run.
+   */
+  public async rewriteLabelOnEntities(change: OptionChange): Promise<OptionRewriteResult> {
+    return this.rewriteEntitiesForOptionChange((entity) => {
+      const next = applyOptionChangeToList(entity.labels, change)
+      if (next === entity.labels) return null
+      return {
+        updates: { labels: next.length > 0 ? next.join(', ') : null },
+        fields: { labels: [...next] },
+      }
+    })
+  }
+
+  /**
+   * Option edits (U-29): renames or removes one value of the `select` / `multi-select` custom
+   * property `key` (matched ignoring case, configured option or hand-typed) on every Task and
+   * Project page its definition applies to. Same write rules as `rewriteLabelOnEntities`: one
+   * Block 1 write per page, other values of a multi-select kept in order, no `edited::` stamp.
+   */
+  public async rewriteCustomOptionOnEntities(key: string, change: OptionChange): Promise<OptionRewriteResult> {
+    // Resolved once per entity type (the definitions don't change during the rewrite's planning).
+    const defs = this.store.settings.customProperties
+    const defFor = (type: EntityType) => {
+      const def = findCustomPropertyDef(defs, key, type)
+      return def && (def.type === 'select' || def.type === 'multi-select') ? def : null
+    }
+    const byType = { task: defFor('task'), project: defFor('project') }
+    return this.rewriteEntitiesForOptionChange((entity) => {
+      const def = byType[entity.entityType]
+      if (!def) return null
+      const values = readCustomPropertyOptionValues(def, entity.customProperties[key])
+      const next = applyOptionChangeToList(values, change)
+      if (next === values) return null
+      // `options: undefined`: serialize as typed, so a case-only rename isn't canonicalized back.
+      const raw = serializeCustomPropertyValue(
+        { ...def, options: undefined },
+        def.type === 'multi-select' ? (next.length > 0 ? [...next] : null) : (next[0] ?? null)
+      )
+      return { updates: { [key]: raw }, fields: {} }
+    })
+  }
+
+  /**
+   * Shared loop of the option rewrites: snapshot the pages `plan` would write now, then plan
+   * and write each one again from its record at that point (`null`: nothing to change).
+   */
+  private async rewriteEntitiesForOptionChange(
+    plan: (entity: EntityRecord) => { updates: Block1Updates; fields: Partial<EntityRecord> } | null
+  ): Promise<OptionRewriteResult> {
+    const result: OptionRewriteResult = { updatedCount: 0, failedPages: [] }
+    const names = [...this.store.getAllTasks(), ...this.store.getAllProjects()]
+      .filter((e) => parseEntityPageName(e.originalName)?.entityType === e.entityType && plan(e) !== null)
+      .map((e) => e.originalName)
+    if (names.length === 0) return result
+    await this.runBulk(names, ENTITIES_UPDATED, async (pageName, epoch) => {
+      // Re-read the record now: an earlier write or the user may have changed it meanwhile.
+      const entity = this.store.getEntityByPageName(pageName)
+      if (!entity) return
+      const planned = plan(entity)
+      if (!planned) return
+      try {
+        this.suppressEditedTouch(entity.originalName)
+        if (entity.entityType === 'task') this.todoSync.suppress(`page:${entity.lowerName}`)
+        const nextBlock1 = await this.patchPageBlock1(entity, planned.updates, epoch)
+        this.assertGraph(epoch)
+        const live = this.liveRecord(entity)
+        if (live) {
+          this.store.upsertLocalEntity({ ...live, ...planned.fields, ...block1RecordFields(nextBlock1) } as EntityRecord, false)
+        }
+        result.updatedCount++
+      } catch (err) {
+        if (isGraphChangedError(err)) throw err
+        console.error(`[logseq-advanced-task-manager] failed to update "${entity.originalName}":`, err)
+        result.failedPages.push(entity.originalName)
+      }
+    })
+    if (result.updatedCount > 0) this.store.notify()
+    return result
+  }
+
   public async applyStatusMigrations(
     entityType: EntityType,
     statusMap: ReadonlyMap<string, string>,
@@ -3150,6 +3246,7 @@ const TASKS_UPDATED = { one: 'task', many: 'tasks', verb: 'updated' }
 const TASKS_DELETED = { one: 'task', many: 'tasks', verb: 'deleted' }
 const PROJECTS_UPDATED = { one: 'project', many: 'projects', verb: 'updated' }
 const PROJECTS_DELETED = { one: 'project', many: 'projects', verb: 'deleted' }
+const ENTITIES_UPDATED = { one: 'task or project', many: 'tasks and projects', verb: 'updated' }
 /** Keys never copied from `extraProperties`: plugin-managed fields, identity and per-page keys. */
 const NON_DUPLICABLE_PROPERTY_KEYS: ReadonlySet<string> = new Set([
   ...BUILT_IN_ENTITY_PROPERTY_KEYS,

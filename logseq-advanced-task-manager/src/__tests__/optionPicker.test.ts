@@ -175,15 +175,15 @@ describe('openOptionPicker (U-18-1)', () => {
       onColorChange,
       canEditColor: (v) => v !== 'Legacy',
     })
-    expect(document.querySelector('[data-latm-label-color-btn="Legacy"]')).toBeNull()
-    expect(document.querySelector('[data-latm-label-color-btn="UI"]')).not.toBeNull()
-    document.querySelector<HTMLButtonElement>('[data-latm-label-color-btn="UI"]')!.click()
+    expect(document.querySelector('[data-latm-option-edit="Legacy"]')).toBeNull()
+    expect(document.querySelector('[data-latm-option-edit="UI"]')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('[data-latm-option-edit="UI"]')!.click()
     document
       .querySelector<HTMLButtonElement>('[data-latm-label-color-palette="UI"] [data-swatch-color="#22c55e"]')!
       .click()
     expect(onColorChange).toHaveBeenCalledWith('UI', '#22c55e')
-    const dot = document.querySelector<HTMLElement>('[data-latm-label-color-btn="UI"] .latm-label-dot')!
-    expect(dot.style.backgroundColor).toBe('rgb(34, 197, 94)')
+    const chip = document.querySelector<HTMLElement>('[title="UI"] .latm-option-chip')!
+    expect(chip.style.color).toBe('rgb(34, 197, 94)')
   })
 })
 
@@ -297,7 +297,7 @@ describe('custom select / multi-select dialogs use the option picker (U-18-1)', 
     expect(input().value).toBe('')
     expect(hasActivePicker()).toBe(true)
 
-    document.querySelector<HTMLButtonElement>('[data-latm-label-color-btn="Perf"]')!.click()
+    document.querySelector<HTMLButtonElement>('[data-latm-option-edit="Perf"]')!.click()
     document
       .querySelector<HTMLButtonElement>('[data-latm-label-color-palette="Perf"] [data-swatch-color="#22c55e"]')!
       .click()
@@ -344,13 +344,18 @@ describe('custom select / multi-select dialogs use the option picker (U-18-1)', 
     expect(hasActivePicker()).toBe(true)
   })
 
-  it('keeps hand-typed values shown and removable, without a color control', () => {
+  it('keeps hand-typed values shown and removable, editable without a Color section', () => {
     const { ctx, task, openEditor } = mount({ areas: 'UI, Legacy' })
     openEditor('areas')
     expect(selectedNames()).toEqual(['UI', 'Legacy'])
-    expect(document.querySelector('[data-latm-label-color-btn="Legacy"]')).toBeNull()
-    expect(document.querySelector('[data-latm-label-color-btn="UI"]')).not.toBeNull()
-    expect(document.querySelector('[data-latm-label-color-btn="Docs"]')).not.toBeNull()
+    // Every value gets the edit menu (U-29), but only configured options a Color section.
+    expect(document.querySelector('[data-latm-option-edit="UI"]')).not.toBeNull()
+    expect(document.querySelector('[data-latm-option-edit="Docs"]')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('[data-latm-option-edit="Legacy"]')!.click()
+    expect(document.querySelector('[data-latm-option-edit-menu="Legacy"]')).not.toBeNull()
+    expect(document.querySelector('[data-latm-label-color-palette]')).toBeNull()
+    expect(document.querySelector('[data-latm-option-rename-input]')).not.toBeNull()
+    document.querySelector<HTMLButtonElement>('[data-latm-option-edit="Legacy"]')!.click()
     removeBtn('Legacy').click()
     expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(task, 'areas', ['UI'])
     // Still listed (unselected) so it can be picked again while the dialog is open.
@@ -360,7 +365,7 @@ describe('custom select / multi-select dialogs use the option picker (U-18-1)', 
   it('recolors a configured option from the Selected section (F1.3)', () => {
     const { ctx, openEditor } = mount({ areas: 'UI' })
     openEditor('areas')
-    document.querySelector<HTMLButtonElement>('[data-latm-label-color-btn="UI"]')!.click()
+    document.querySelector<HTMLButtonElement>('[data-latm-option-edit="UI"]')!.click()
     document
       .querySelector<HTMLButtonElement>('[data-latm-label-color-palette="UI"] [data-swatch-color="#22c55e"]')!
       .click()
