@@ -9,6 +9,12 @@ import type {
 } from '../model/types'
 import { customPropertyKeyRenameMaps } from '../model/customProperties'
 import {
+  DEFAULT_NOTIFICATION_SETTINGS,
+  NOTIFICATION_GROUP_SETTING,
+  type NotificationGroup,
+  type NotificationSettings,
+} from '../model/notifications'
+import {
   rewriteHubViewStateForStatusChanges,
   rewriteViewStateForCustomPropertyKeyRenames,
   rewriteProjectSavedViewsForStatusChanges,
@@ -104,6 +110,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     showCompletedByDefault: boolean
     enableLinkedTodoSync: boolean
     customPropertiesLayout: CustomPropertiesLayout
+    notifications: NotificationSettings
     customProperties: CustomPropertyDraft[]
   } = {
     taskStatuses: toDraftList(initialTaskStatuses),
@@ -113,6 +120,11 @@ export function openSettingsDrawer(ctx: UiContext): void {
     showCompletedByDefault: store.settings.showCompletedByDefault,
     enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
     customPropertiesLayout: store.settings.customPropertiesLayout,
+    notifications: {
+      showNotifications: store.settings.showNotifications,
+      showErrorNotifications: store.settings.showErrorNotifications,
+      showInfoNotifications: store.settings.showInfoNotifications,
+    },
     customProperties: toCustomPropertyDrafts(store.settings.customProperties),
   }
   const initialCustomPropertiesJson = JSON.stringify(store.settings.customProperties)
@@ -849,6 +861,49 @@ export function openSettingsDrawer(ctx: UiContext): void {
       )
     )
 
+    /**
+     * Notifications (U-30): a master toggle and one per toast group. While the master is off the
+     * group toggles are disabled but keep their values, which apply again once it is back on.
+     */
+    const renderNotificationSettings = () => {
+      const section = doc.createElement('div')
+      section.className = 'latm-settings-notifications'
+      section.setAttribute('data-latm-settings-section', 'notifications')
+      const heading = doc.createElement('div')
+      heading.className = 'latm-form-label'
+      heading.textContent = 'Notifications'
+      const groups = doc.createElement('div')
+      groups.className = 'latm-settings-notification-groups'
+      const groupLabels: ReadonlyArray<readonly [NotificationGroup, string]> = [
+        ['errors', 'Errors'],
+        ['info', 'Info'],
+      ]
+      const groupInputs: HTMLInputElement[] = []
+      for (const [group, label] of groupLabels) {
+        const key = NOTIFICATION_GROUP_SETTING[group]
+        const row = makeCheckbox(label, draft.notifications[key], (v) => {
+          draft.notifications[key] = v
+        })
+        const input = row.querySelector('input')!
+        input.setAttribute('data-latm-setting', key)
+        groupInputs.push(input)
+        groups.appendChild(row)
+      }
+      const syncGroups = () => {
+        const off = !draft.notifications.showNotifications
+        groups.classList.toggle('latm-settings-notification-groups-disabled', off)
+        for (const input of groupInputs) input.disabled = off
+      }
+      const master = makeCheckbox('Show notifications', draft.notifications.showNotifications, (v) => {
+        draft.notifications.showNotifications = v
+        syncGroups()
+      })
+      master.querySelector('input')!.setAttribute('data-latm-setting', 'showNotifications')
+      syncGroups()
+      section.append(heading, master, groups)
+      return section
+    }
+
     const makeSelect = <T extends string>(
       key: string,
       label: string,
@@ -907,6 +962,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
       )
     )
     body.appendChild(prefs)
+    body.appendChild(renderNotificationSettings())
 
     const globalErr = doc.createElement('div')
     globalErr.className = 'latm-form-error'
@@ -941,6 +997,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
       draft.showCompletedByDefault = DEFAULT_SETTINGS.showCompletedByDefault
       draft.enableLinkedTodoSync = DEFAULT_SETTINGS.enableLinkedTodoSync
       draft.customPropertiesLayout = DEFAULT_SETTINGS.customPropertiesLayout
+      draft.notifications = { ...DEFAULT_NOTIFICATION_SETTINGS }
       renderBody()
     })
 
@@ -1036,6 +1093,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
         showCompletedByDefault: draft.showCompletedByDefault,
         enableLinkedTodoSync: draft.enableLinkedTodoSync,
         customPropertiesLayout: draft.customPropertiesLayout,
+        ...draft.notifications,
       }
 
       if (typeof logseq !== 'undefined' && typeof logseq.updateSettings === 'function') {

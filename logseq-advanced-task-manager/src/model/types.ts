@@ -1,5 +1,6 @@
 import type { StatusTransition } from './statusHistory'
 import type { LinkValue } from './linkValue'
+import type { NotificationSettings } from './notifications'
 
 export type EntityType = 'task' | 'project'
 
@@ -282,7 +283,8 @@ export interface GraphState {
  */
 export type CustomPropertiesLayout = 'Wrap' | 'Vertical'
 
-export interface PluginSettings {
+/** Machine-local toggles (`NotificationSettings`, U-30) are flattened in alongside the rest. */
+export interface PluginSettings extends NotificationSettings {
   taskStatusGroups: StatusGroupDefinition[]
   projectStatusGroups: StatusGroupDefinition[]
   taskStatuses: StatusDefinition[]

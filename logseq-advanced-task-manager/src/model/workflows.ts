@@ -1,4 +1,5 @@
 import { sanitizeCustomPropertyDefs } from './customProperties'
+import { DEFAULT_NOTIFICATION_SETTINGS, parseNotificationSettings } from './notifications'
 import {
   ALL_STATUS_GROUP_TAB,
   type EntityType,
@@ -437,6 +438,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   showCompletedByDefault: false,
   enableLinkedTodoSync: true,
   customPropertiesLayout: 'Wrap',
+  ...DEFAULT_NOTIFICATION_SETTINGS,
   savedViews: [],
   projectSavedViews: [],
   customProperties: [],
@@ -815,6 +817,7 @@ export function parseSettings(raw: Record<string, unknown> | undefined | null): 
     showCompletedByDefault: src.showCompletedByDefault === true,
     enableLinkedTodoSync: src.enableLinkedTodoSync !== false,
     customPropertiesLayout: src.customPropertiesLayout === 'Vertical' ? 'Vertical' : 'Wrap',
+    ...parseNotificationSettings(src),
     savedViews: sanitizeSavedViews(src.savedViews, defaultHubGroupBy),
     projectSavedViews: sanitizeProjectSavedViews(src.projectSavedViews),
     viewSorts: sanitizeViewSortsMap(src.viewSorts),
@@ -838,6 +841,9 @@ export function buildMergedSettings(
     showCompletedByDefault: base.showCompletedByDefault,
     enableLinkedTodoSync: base.enableLinkedTodoSync,
     customPropertiesLayout: base.customPropertiesLayout,
+    showNotifications: base.showNotifications,
+    showErrorNotifications: base.showErrorNotifications,
+    showInfoNotifications: base.showInfoNotifications,
   }
   if (!graphState) {
     return parseSettings(localOnly)

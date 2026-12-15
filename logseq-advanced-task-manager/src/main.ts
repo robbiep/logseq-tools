@@ -26,6 +26,7 @@ import {
   sanitizeTitleForPageName,
   toWikiLink,
 } from './model/naming'
+import { createNotifier } from './model/notifications'
 import type { EntityRecord } from './model/types'
 import { reportFailure, showFailureToast } from './reportFailure'
 import { STYLES } from './styles'
@@ -86,6 +87,36 @@ const SETTINGS_SCHEMA: SettingSchemaDesc[] = [
     title: 'Custom properties layout',
     description:
       'How Task & Project page headers arrange custom properties. Wrap: on the same wrapping lines as the built-in ones. Vertical: one per line below them.',
+  },
+  // Toast notification toggles (U-30, `model/notifications.ts`). Machine-local, all on by default.
+  {
+    key: 'notificationsHeading',
+    type: 'heading',
+    default: null,
+    title: 'Notifications',
+    description: 'Toast messages the plugin shows. Console logging, dialogs and inline form errors are never silenced.',
+  },
+  {
+    key: 'showNotifications',
+    type: 'boolean',
+    default: true,
+    title: 'Show notifications',
+    description: 'Show plugin toast notifications at all. When off, no toast shows, whatever the group settings below say.',
+  },
+  {
+    key: 'showErrorNotifications',
+    type: 'boolean',
+    default: true,
+    title: 'Errors',
+    description: 'Failures, invalid input, conflicts, partial failures and edits stopped by a graph switch.',
+  },
+  {
+    key: 'showInfoNotifications',
+    type: 'boolean',
+    default: true,
+    title: 'Info',
+    description:
+      'Confirmations and informational messages: created, renamed, promoted, cloned, deleted, converted, copied, views and settings saved, adjusted titles, duplicate-link fixes.',
   },
 ]
 
@@ -192,19 +223,22 @@ async function main(): Promise<void> {
       (pane) => pageViews.setHubPane(pane)
     )
 
-  const showToast = (
-    msg: string,
-    status: 'success' | 'info' | 'warning' | 'error' = 'info'
-  ) => {
-    void logseq.UI.showMsg(msg, status)
-  }
+  // The only `logseq.UI.showMsg` call: every toast passes the notification settings check.
+  const showToast = createNotifier(
+    () => store.settings,
+    (msg, status) => {
+      void logseq.UI.showMsg(msg, status)
+    }
+  )
 
   const copyToClipboard = async (text: string) => {
     try {
       await (hostDoc.defaultView?.navigator || navigator).clipboard.writeText(text)
       showToast(`Copied ${text}`, 'success')
     } catch {
-      showToast(text, 'info')
+      // A failure, so a warning (Errors group): still shown with Info toasts off, and the text
+      // in it is the user's only way to copy it by hand.
+      showToast(`Could not copy to clipboard: ${text}`, 'warning')
     }
   }
 

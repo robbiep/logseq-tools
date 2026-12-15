@@ -3618,6 +3618,25 @@ body.latm-dragging-active,
   margin-bottom: 5px;
 }
 
+/* Settings drawer: Notifications (U-30). Group toggles sit under, and are greyed out by, the master. */
+.latm-settings-notifications {
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22));
+  padding-top: 12px;
+  margin-top: 4px;
+}
+
+.latm-settings-notification-groups {
+  padding-left: 24px;
+}
+
+.latm-settings-notification-groups-disabled {
+  opacity: 0.5;
+}
+
+.latm-settings-notification-groups-disabled label {
+  cursor: not-allowed !important;
+}
+
 .latm-input {
   width: 100%;
   box-sizing: border-box;
