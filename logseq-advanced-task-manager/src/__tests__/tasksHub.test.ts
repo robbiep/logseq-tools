@@ -1413,6 +1413,30 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projRow.querySelector('.latm-proj-title')?.textContent).toBe('Ship API v3 Platform')
   })
 
+  it('list view due control: empty shows hover-revealed calendar + "Due"; populated shows date without "Due"', () => {
+    const t1 = ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!
+    ctx.store.upsertLocalEntity({ ...t1, due: '2026-01-05' })
+    renderTasksHub(container, ctx, state)
+
+    const dateBtnFor = (ticket: string) =>
+      container.querySelector(
+        `[data-latm-task-ticket="${ticket}"] [data-latm-row-action="date"]`
+      ) as HTMLButtonElement
+
+    const empty = dateBtnFor('T-4')
+    expect(empty.classList.contains('latm-hover-reveal')).toBe(true)
+    expect(empty.querySelector('svg')).toBeTruthy()
+    expect(empty.textContent).toBe('Due')
+    expect(empty.title).toBe('Set due date')
+
+    const populated = dateBtnFor('T-1')
+    expect(populated.classList.contains('latm-row-date-btn')).toBe(true)
+    expect(populated.classList.contains('latm-hover-reveal')).toBe(false)
+    expect(populated.querySelector('svg')).toBeTruthy()
+    expect(populated.textContent).not.toContain('Due')
+    expect(populated.title).toBe('Due: 2026-01-05')
+  })
+
   it('clicking the assigned project pill opens the project dialog (like the Task page) while keeping unassigned + Project picker', () => {
     renderTasksHub(container, ctx, state)
 
