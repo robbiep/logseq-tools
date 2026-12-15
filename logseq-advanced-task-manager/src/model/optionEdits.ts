@@ -10,7 +10,7 @@
 import { CUSTOM_FILTER_ANY, CUSTOM_FILTER_EMPTY, hasOptions, sanitizeCustomPropertyOptionValue } from './customProperties'
 import type { CustomPropertyDef, CustomPropertyFilters } from './types'
 import { type FilterViewState, mapViewStateFilters } from './views'
-import { findLabelColorKey, setLabelColorOverride } from './workflows'
+import { findLabelColorKey, getDefaultLabelColor, setLabelColorOverride } from './workflows'
 
 /** Rename (`to` set) or delete (`to: null`) of one value. */
 export interface OptionChange {
@@ -83,20 +83,27 @@ export function listHasValue(values: readonly string[], value: string): boolean 
 }
 
 /**
- * `labelColors` after a label rename (the old override moves to the new name, replacing a stale
- * override left there by a label no longer in use, since a rename onto a label in use is
- * rejected) or delete (its override is dropped). Returns `map` when unchanged.
+ * `labelColors` after a label rename or delete (U-33). A rename keeps the label's current color:
+ * its override, or else its default (name-derived) color, which is saved as an override under
+ * the new name unless the new name derives the same color with nothing stale saved there. Either
+ * replaces a stale override left at the new name by a label no longer in use (a rename onto a
+ * label in use is rejected). A delete drops the override. Returns `map` when unchanged.
  */
 export function applyOptionChangeToLabelColors(
   map: Record<string, string>,
   change: OptionChange
 ): Record<string, string> {
   const fromKey = findLabelColorKey(change.from, map)
-  if (fromKey === null) return map
-  const color = map[fromKey]
-  // Drop the old override first (all case variants), then re-add it under the new name.
-  const without = setLabelColorOverride(map, change.from, null)
-  return change.to === null ? without : setLabelColorOverride(without, change.to, color)
+  // Drop the old override first (all case variants), then re-add the color under the new name.
+  const without = fromKey === null ? map : setLabelColorOverride(map, change.from, null)
+  if (change.to === null) return without
+  if (fromKey === null) {
+    const color = getDefaultLabelColor(change.from)
+    const stale = findLabelColorKey(change.to, without) !== null
+    if (!stale && getDefaultLabelColor(change.to) === color) return map
+    return setLabelColorOverride(without, change.to, color)
+  }
+  return setLabelColorOverride(without, change.to, map[fromKey])
 }
 
 /** Which filter field a change rewrites: labels, or one custom property's tokens. */
@@ -158,7 +165,8 @@ export function rewriteViewStateForOptionChange(
 
 /**
  * Definitions with `change` applied to the options of select / multi-select property `key`: a
- * rename keeps the option's position and color (merging into an existing option equal to the
+ * rename keeps the option's position and color (U-33: an option without a saved color gets its
+ * default name-derived color saved when the new name would derive another one; merging into an existing option equal to the
  * new name ignoring case), a delete removes it. Returns:
  * - `defs` itself when the property has no such option (e.g. a hand-typed value);
  * - `null` for a delete that would leave the property without options (Settings requires one),
@@ -183,7 +191,9 @@ export function applyOptionChangeToDefs(
   } else {
     const toLower = change.to.toLowerCase()
     const dup = options.findIndex((o, i) => i !== oi && o.value.toLowerCase() === toLower)
-    options[oi] = { ...options[oi], value: change.to }
+    const kept = options[oi].color ?? getDefaultLabelColor(change.from)
+    const color = options[oi].color ?? (getDefaultLabelColor(change.to) === kept ? undefined : kept)
+    options[oi] = { ...options[oi], value: change.to, ...(color ? { color } : {}) }
     if (dup >= 0) options = options.filter((_, i) => i !== dup)
   }
   return defs.map((d, i) => (i === di ? { ...d, options } : d))
