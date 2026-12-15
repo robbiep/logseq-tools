@@ -17,7 +17,7 @@ import {
 } from '../model/views'
 import { getDefaultStatusGroupTab, normalizeStatusGroupTab } from '../model/workflows'
 import type { UiContext } from '../ui/context'
-import { asHostElement } from '../ui/dom'
+import { asHostElement, isEditableElement } from '../ui/dom'
 import { stopEvents } from '../ui/popoverPosition'
 import {
   clearProjectHeaderControllers,
@@ -1597,8 +1597,7 @@ export class PageViewsManager {
         if (
           el &&
           !rootEl.contains(el) &&
-          (el.closest(EXTERNAL_EDITABLE_CONTEXT_SELECTOR) ||
-            el.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""]'))
+          (el.closest(EXTERNAL_EDITABLE_CONTEXT_SELECTOR) || isEditableElement(el))
         ) {
           return
         }

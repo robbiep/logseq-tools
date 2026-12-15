@@ -16,6 +16,8 @@ import {
 } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { bindScrollShadows } from './scrollShadows'
+import { isEditableElement } from './dom'
+import { WordUndoHistory, type TextState } from './textUndo'
 import { openOptionEditMenu, type OptionUsage } from './optionEditMenu'
 import { applyOptionChangeToList, validateOptionRename } from '../model/optionEdits'
 import { closePopover, hasOpenChildPopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
@@ -536,8 +538,17 @@ export interface OptionPickerOptions {
    * query itself.
    */
   createValue?: (query: string) => string | null
-  /** With `allowCreate`: called with a new value right before the change that selects it. */
+  /**
+   * With `allowCreate`: called with a new value right before the change that selects it, and
+   * again when `Cmd+Shift+Z` redoes that creation (U-34).
+   */
   onCreate?: (value: string) => void
+  /**
+   * With `allowCreate`: called when `Cmd+Z` undoes the creation of `value` in this picker session
+   * (U-34), right after the change that deselects it (e.g. to drop it from a property's saved
+   * options). The picker removes it from its own list either way.
+   */
+  onUndoCreate?: (value: string) => void
   /** Follows changes the picker did not make itself (undo/redo) while open; closes once the entity is gone. */
   live?: LiveOptionValuesSource
   /** Filter/open buttons on each Selected row (F1.6); null hides them for a value. */
@@ -593,7 +604,23 @@ export interface OptionPickerOptions {
  * `Cmd+Z` / `Cmd+Shift+Z` while the picker is open (B2.6): writes are not optimistic, so the
  * picker remembers the lists it committed that the store has not shown yet. A store value
  * matching one of them is its own write landing (later commits stay selected); any other new
- * value is an outside change and replaces the selection. The picker closes once the entity is gone.
+ * value is an outside change and replaces the selection (and drops the session undo history,
+ * see below). The picker closes once the entity is gone.
+ *
+ * Session undo/redo (U-34): every change made in this open picker (select from the list, `×`,
+ * `Clear`, create) is one step. `Cmd+Z` / `Ctrl+Z` reverts the last step through `onChange`, and
+ * `Cmd+Shift+Z` / `Ctrl+Shift+Z` reapplies it; a new change clears the redo steps. Undoing a step
+ * that created a value also removes that value from the list and calls `onUndoCreate`; redoing it
+ * adds it back through `onCreate`. Undo restores a pre-existing value's selection only, so it
+ * stays listed. Typing in the search input is on the same timeline, a word at a time
+ * (`WordUndoHistory`, replacing the input's native per-character undo): `Cmd+Z` reverts the newest
+ * step of either kind and `Cmd+Shift+Z` (or `Cmd+Y`) reapplies the oldest undone one, so filtering
+ * then clicking a row undoes the click first, and erasing the query then undoing brings the text
+ * back before touching the selection. Any new change (a picker step or typing) clears the redo
+ * steps of both. With focus in the search input, on the picker, a non-text control of its edit
+ * menu or `<body>`, the keys never reach Logseq, even with nothing to undo; keys aimed at a field
+ * (e.g. the edit menu's rename input) or elsewhere on the page are left alone. Undo never restores query text cleared by an add. An edit-menu rename / delete
+ * (U-29) is a graph-wide change the picker can't undo, so it drops the session history too.
  */
 export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: OptionPickerOptions): () => void {
   const single = opts.mode === 'single'
@@ -662,6 +689,11 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   input.className = 'latm-popover-search forbid-edit'
   input.placeholder = opts.placeholder
   stopEvents(input, ['keydown', 'keyup', 'input'])
+  /** Orders picker steps and search-input steps on one timeline (U-34). */
+  let seq = 0
+  const stamp = () => ++seq
+  /** The search input's own word-grouped undo/redo (U-34), used instead of the native one. */
+  const queryHistory = new WordUndoHistory('', stamp)
   searchWrap.appendChild(input)
   pop.appendChild(searchWrap)
 
@@ -707,10 +739,76 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   let lastSeenKey = valueSetKey(opts.live?.read() ?? opts.selected)
   let pendingKeys: string[] = []
 
-  const commit = () => {
-    const next = Array.from(selected)
+  /** One undoable change of this picker session (U-34): the selection before/after it, in write order. */
+  interface HistoryStep {
+    before: string[]
+    after: string[]
+    /** The value the step created (added to `known` and passed to `onCreate`), if any. */
+    created: string | null
+    /** Position on the timeline shared with the search input's steps. */
+    seq: number
+  }
+  const undoStack: HistoryStep[] = []
+  const redoStack: HistoryStep[] = []
+  /** The selection last written (or opened with / synced or edited to): the next step's `before`. */
+  let committed = Array.from(selected)
+  /** Forgets the session history from `baseline` (outside change, rename / delete). */
+  const resetHistory = (baseline = Array.from(selected)) => {
+    undoStack.length = 0
+    redoStack.length = 0
+    committed = baseline
+  }
+
+  /** Writes `next` as the selection, remembering it for `live` sync. */
+  const write = (next: string[]) => {
+    committed = next
     if (opts.live) pendingKeys.push(valueSetKey(next))
     opts.onChange(next)
+  }
+
+  /** Writes the current selection as a new undoable step (`created`: the value it created). */
+  const commit = (created: string | null = null) => {
+    const before = committed
+    const next = Array.from(selected)
+    undoStack.push({ before, after: next, created, seq: stamp() })
+    // A new change: no redo of either history applies, and later typing is a new text step.
+    redoStack.length = 0
+    queryHistory.endStep()
+    write(next)
+  }
+
+  /** Replaces the selection with `values` (exact known strings) and writes it, without a new step. */
+  const restore = (values: string[]) => {
+    editMenu?.close()
+    selected.clear()
+    for (const value of values) selected.add(value)
+    write(values.slice())
+  }
+
+  const undo = () => {
+    const step = undoStack.pop()
+    if (!step) return
+    restore(step.before)
+    if (step.created !== null) {
+      const at = known.indexOf(step.created)
+      if (at >= 0) known.splice(at, 1)
+      pickedColors.delete(step.created.toLowerCase())
+      opts.onUndoCreate?.(step.created)
+    }
+    redoStack.push(step)
+    render()
+  }
+
+  const redo = () => {
+    const step = redoStack.pop()
+    if (!step) return
+    if (step.created !== null && findKnown(step.created) === undefined) {
+      known.push(step.created)
+      opts.onCreate?.(step.created)
+    }
+    restore(step.after)
+    undoStack.push(step)
+    render()
   }
 
   /** One option chip, identical in both sections; only the unselected list's chip is clickable (U-31: Selected removes via `×` only). */
@@ -826,6 +924,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     pickedColors.delete(fromLower)
     if (keptColor !== null && to !== null) pickedColors.set(to.toLowerCase(), keptColor)
 
+    // A graph-wide rename / delete is not a picker step and its history no longer applies (U-34).
+    resetHistory()
     if (wasSelected) opts.edit?.onSelectionEdited?.(Array.from(selected))
     render()
   }
@@ -926,16 +1026,16 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   }
 
   /** Selects an unselected value (single mode: replacing the current one, then closing). */
-  const select = (value: string) => {
+  const select = (value: string, created: string | null = null) => {
     if (single) {
       selected.clear()
       selected.add(value)
-      commit()
+      commit(created)
       close()
       return
     }
     selected.add(value)
-    commit()
+    commit(created)
     render()
   }
 
@@ -957,18 +1057,22 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
    */
   const addFromQuery = (query: string) => {
     let value = findKnown(query)
+    let isNew = false
     if (value === undefined) {
       const created = createdValue(query)
       if (created === null) return
       value = findKnown(created)
       if (value === undefined) {
         value = canonical(created)
+        isNew = true
         opts.onCreate?.(value)
       }
     }
     input.value = ''
+    // Cleared query text is never restored by undo (U-34).
+    queryHistory.reset('')
     if (!selected.has(value)) {
-      select(value)
+      select(value, isNew ? value : null)
       return
     }
     if (single) close()
@@ -976,7 +1080,12 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   }
 
   // Typing re-splits the row budget too: the list's row count changes.
-  input.addEventListener('input', render)
+  input.addEventListener('input', () => {
+    queryHistory.record(input.value)
+    // New typing is a new change: the picker's undone steps can't be redone after it.
+    redoStack.length = 0
+    render()
+  })
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
       const q = input.value.trim()
@@ -990,6 +1099,49 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       close()
     }
   })
+
+  // Session undo/redo shortcuts (U-34), caught in the capture phase before Logseq's handlers.
+  const keyTarget: Document | Window = doc.defaultView ?? doc
+  /** Applies one step of the query's word-grouped history and re-filters the list. */
+  const queryUndoRedo = (action: 'undo' | 'redo') => {
+    const current: TextState = {
+      value: input.value,
+      selectionStart: input.selectionStart ?? input.value.length,
+      selectionEnd: input.selectionEnd ?? input.value.length,
+    }
+    const state = action === 'undo' ? queryHistory.undo(current) : queryHistory.redo(current)
+    if (!state) return
+    input.value = state.value
+    input.setSelectionRange(state.selectionStart, state.selectionEnd)
+    render()
+  }
+  const onUndoKey = (e: Event) => {
+    const ke = e as KeyboardEvent
+    const action = optionPickerUndoAction(ke)
+    if (!action) return
+    const target = ke.target as Element | null
+    if (target && target !== input) {
+      const ours =
+        target === doc.body ||
+        target === doc.documentElement ||
+        pop.contains(target) ||
+        target.closest?.('[data-latm-option-edit-menu]') != null
+      // Aimed at a field (e.g. the edit menu's rename input) or something else on the page.
+      if (!ours || isEditableElement(target)) return
+    }
+    ke.preventDefault()
+    ke.stopImmediatePropagation()
+    // One timeline: undo the newest step of either history, redo the oldest undone one.
+    const pickerSeq = (action === 'undo' ? undoStack : redoStack).at(-1)?.seq ?? null
+    const querySeq = action === 'undo' ? queryHistory.undoSeq : queryHistory.redoSeq
+    if (pickerSeq === null && querySeq === null) return
+    const onQuery =
+      pickerSeq === null || (querySeq !== null && (action === 'undo' ? querySeq > pickerSeq : querySeq < pickerSeq))
+    if (onQuery) queryUndoRedo(action)
+    else (action === 'undo' ? undo : redo)()
+  }
+  keyTarget.addEventListener('keydown', onUndoKey, true)
+  onClose(() => keyTarget.removeEventListener('keydown', onUndoKey, true))
 
   if (opts.live) {
     const live = opts.live
@@ -1008,6 +1160,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
         if (pendingKeys.length > 0) return
       } else {
         pendingKeys = []
+        // An outside change: the session's undo history no longer describes the value.
+        resetHistory(fromValues(current))
       }
       if (valueSetKey(Array.from(selected)) === key) return
       selected.clear()
@@ -1023,6 +1177,19 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   attachGlobalListeners()
   setTimeout(() => input.focus(), 0)
   return close
+}
+
+/**
+ * The option picker's session undo/redo shortcut (U-34) a keydown is: `Cmd+Z` / `Ctrl+Z` →
+ * `'undo'`, with `Shift` → `'redo'`, and `Cmd+Y` / `Ctrl+Y` (Logseq's other redo key) →
+ * `'redo'`; `null` for anything else (incl. `Alt` and IME composition).
+ */
+export function optionPickerUndoAction(e: KeyboardEvent): 'undo' | 'redo' | null {
+  if (e.isComposing || e.altKey || !(e.metaKey || e.ctrlKey)) return null
+  const key = e.key.toLowerCase()
+  if (key === 'y') return e.shiftKey ? null : 'redo'
+  if (key !== 'z') return null
+  return e.shiftKey ? 'redo' : 'undo'
 }
 
 /**

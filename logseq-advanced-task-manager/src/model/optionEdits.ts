@@ -161,12 +161,14 @@ export function rewriteViewStateForOptionChange(
  * rename keeps the option's position and color (merging into an existing option equal to the
  * new name ignoring case), a delete removes it. Returns:
  * - `defs` itself when the property has no such option (e.g. a hand-typed value);
- * - `null` for a delete that would leave the property without options (Settings requires one).
+ * - `null` for a delete that would leave the property without options (Settings requires one),
+ *   unless `allowEmpty` (U-34: undoing the creation of a property's first option).
  */
 export function applyOptionChangeToDefs(
   defs: readonly CustomPropertyDef[],
   key: string,
-  change: OptionChange
+  change: OptionChange,
+  { allowEmpty = false }: { allowEmpty?: boolean } = {}
 ): readonly CustomPropertyDef[] | null {
   const di = defs.findIndex((d) => d.key === key)
   const def = defs[di]
@@ -176,7 +178,7 @@ export function applyOptionChangeToDefs(
   if (oi < 0) return defs
   let options = def.options.map((o) => ({ ...o }))
   if (change.to === null) {
-    if (options.length <= 1) return null
+    if (options.length <= 1 && !allowEmpty) return null
     options.splice(oi, 1)
   } else {
     const toLower = change.to.toLowerCase()
