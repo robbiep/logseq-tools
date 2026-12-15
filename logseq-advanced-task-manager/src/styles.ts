@@ -4346,30 +4346,25 @@ body.latm-dragging-active,
   color: var(--ls-secondary-text-color, #64748b);
 }
 
-/* ---------- Left Sidebar Shortcut ---------- */
+/* ---------- Left Sidebar Shortcut ----------
+   Markup mirrors native .nav-header items, so Logseq's own CSS supplies row
+   padding, typography and hover/active states. Only the inline SVG needs
+   sizing to match the native tabler icon glyph. */
 .latm-sidebar-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  margin: 2px 8px;
-  border-radius: 6px;
-  color: var(--ls-primary-text-color, inherit);
-  font-size: 14px;
-  font-weight: 500;
   cursor: pointer;
   user-select: none;
-  transition: background 0.12s ease;
 }
 
-.latm-sidebar-item:hover {
-  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+.latm-sidebar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
-.latm-sidebar-item-active {
-  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.22));
-  color: var(--ls-link-text-color, #3b82f6);
-  font-weight: 600;
+.latm-sidebar-icon svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
 }
 
 /* ---------- [[Page]] Link Autocomplete Popup ---------- */

@@ -1597,7 +1597,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
     const onOpenSpy = vi.fn()
     const shortcut = new SidebarShortcutManager(document, onOpenSpy)
     shortcut.ensureInjected()
-    const btn = document.querySelector('[data-latm-mount="sidebar-tasks"]') as HTMLButtonElement
+    const btn = document.querySelector('[data-latm-mount="sidebar-tasks"] .latm-sidebar-item') as HTMLElement
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: false }))
     expect(onOpenSpy).toHaveBeenLastCalledWith(false)
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
