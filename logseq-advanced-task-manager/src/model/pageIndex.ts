@@ -36,7 +36,7 @@ export interface PageSearchOptions {
   /**
    * Max results (default 12). An empty query lists recently created/modified pages: only
    * `PageCandidate.hasContent` pages that aren't Logseq built-in pages or view names
-   * (`isLogseqReservedName`), newest Logseq
+   * (`isLogseqReservedName`) or the plugin's own pages (`isReservedPageName`), newest Logseq
    * `updatedAt` first (U-42).
    */
   limit?: number
@@ -290,7 +290,9 @@ export function rankPageMatches(
   allCandidates: PageCandidate[],
   query: string,
   limit = 12,
-  include?: (candidate: PageCandidate) => boolean
+  include?: (candidate: PageCandidate) => boolean,
+  /** Empty query only: also leave these out of recents (the plugin's own pages, `PageIndex`). */
+  excludeFromRecents?: (candidate: PageCandidate) => boolean
 ): PageSearchResult[] {
   const candidates = include ? allCandidates.filter(include) : allCandidates
   const trimmed = query.trim()
@@ -300,7 +302,9 @@ export function rankPageMatches(
     // Recents (U-42): only pages the user created or wrote to, never Logseq's reserved pages.
     // Property and link-only pages have no file or blocks, and assigning a property value bumps
     // their `updatedAt`, so without this they crowd out real edits. Journals interleave by recency.
-    const recent = candidates.filter((c) => c.hasContent && !isLogseqReservedName(c.lowerName))
+    const recent = candidates.filter(
+      (c) => c.hasContent && !isLogseqReservedName(c.lowerName) && !excludeFromRecents?.(c)
+    )
     const sorted = recent.sort((a, b) => {
       if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
       return a.name.localeCompare(b.name)

@@ -108,6 +108,18 @@ describe('pageIndex & [[Page]] trigger parsing', () => {
     expect((await index.search('')).map((r) => r.name)).toEqual(['Acme', 'Ada', 'Bob', 'Dee'])
   })
 
+  it('PageIndex recents leave out the plugin\'s own pages, which typed queries still find (U-42)', async () => {
+    const index = new PageIndex(async () => [
+      { originalName: 'Tasks', updatedAt: 900, file: { id: 1 } },
+      { originalName: 'Projects', updatedAt: 800, file: { id: 2 } },
+      { originalName: 'Tasks Hub', updatedAt: 700, file: { id: 3 } },
+      { originalName: 'Tasks/(T-1) Alpha', updatedAt: 600, file: { id: 4 } },
+      { originalName: 'Notes', updatedAt: 500, file: { id: 5 } },
+    ])
+    expect((await index.search('')).map((r) => r.name)).toEqual(['Tasks/(T-1) Alpha', 'Notes'])
+    expect((await index.search('tasks hub'))[0].name).toBe('Tasks Hub')
+  })
+
   it('PageIndex counts pages with blocks as recent and falls back to files if the query fails (U-42)', async () => {
     const pages = [
       { originalName: 'New Idea', name: 'new idea', updatedAt: 500 },

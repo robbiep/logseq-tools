@@ -1,3 +1,4 @@
+import { isReservedPageName } from '../hubPage'
 import { matchesPageFilter } from '../model/customProperties'
 import {
   collectPagePropertyKeys,
@@ -95,7 +96,10 @@ export class PageIndex {
       candidates,
       query,
       opts.limit ?? limit,
-      filter ? (c) => matchesPageFilter(filter, c.properties) : undefined
+      filter ? (c) => matchesPageFilter(filter, c.properties) : undefined,
+      // The plugin's own pages (`Tasks`, `Projects`, `Tasks Hub`) are never recents: `Tasks`
+      // holds the persisted hub state, so its `updatedAt` moves on every state save.
+      (c) => isReservedPageName(c.name)
     )
   }
 
