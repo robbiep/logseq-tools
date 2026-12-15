@@ -1,3 +1,4 @@
+import { PAGE_MENU_CONVERSIONS, PageMenuFilter } from './host/pageMenuFilter'
 import '@logseq/libs'
 import type { SettingSchemaDesc, SimpleCommandKeybinding } from '@logseq/libs/dist/LSPlugin'
 import { DbChangeProcessor, isHistoryTx } from './data/dbChangeProcessor'
@@ -535,15 +536,18 @@ async function main(): Promise<void> {
     await ctx.openPromoteModalForBlock(e.uuid)
   })
 
-  // Logseq's own page `...` menu (see `convertFromPageMenu`).
-  for (const [label, target] of [
-    ['Convert to Task', 'task'],
-    ['Convert to Project', 'project'],
-  ] as const) {
+  // Logseq's own page `...` menu (see `convertFromPageMenu`). Logseq renders these on every page;
+  // `PageMenuFilter` hides the ones that don't apply to the page the menu was opened for (U-38).
+  for (const [label, target] of PAGE_MENU_CONVERSIONS) {
     logseq.App.registerPageMenuItem(label, (e) => {
       if (e?.page) convertFromPageMenu(ctx, e.page, target)
     })
   }
+  const pageMenuFilter = new PageMenuFilter(hostDoc, async (name) => {
+    const page = await logseq.Editor.getPage(name)
+    return page ? { journal: Boolean(page['journal?']), whiteboard: page.type === 'whiteboard' } : null
+  })
+  pageMenuFilter.start()
 
   logseq.App.registerCommandPalette(
     {
@@ -733,6 +737,7 @@ async function main(): Promise<void> {
     offSettings?.()
     unsubscribeStore()
     observer.destroy()
+    pageMenuFilter.destroy()
     inlinePills.destroy()
     clearReferenceEntityProps(hostDoc)
     searchResults.destroy()

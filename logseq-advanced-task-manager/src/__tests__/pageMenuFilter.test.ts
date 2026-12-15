@@ -1,0 +1,76 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  allowedPageMenuTargets,
+  classifyPageForMenu,
+  PAGE_MENU_CONVERSIONS,
+  PageMenuFilter,
+} from '../host/pageMenuFilter'
+
+const shown = (name: string, meta?: { journal: boolean; whiteboard: boolean }) =>
+  [...allowedPageMenuTargets(classifyPageForMenu(name, meta))].sort()
+
+describe('page menu conversion visibility (U-38)', () => {
+  it('offers only the valid conversions per page kind', () => {
+    expect(shown('Tasks/(T-1) Alpha')).toEqual(['page', 'project'])
+    expect(shown('Projects/(P-2) Beta')).toEqual(['page', 'task'])
+    expect(shown('Some Page')).toEqual(['project', 'task'])
+    for (const reserved of ['Tasks Hub', 'tasks', 'Projects', 'Contents', 'card', 'Journals', 'Favorites', 'Flashcards', 'TODO', 'All pages']) expect(shown(reserved)).toEqual([])
+    expect(shown('Dec 5th, 2026', { journal: true, whiteboard: false })).toEqual([])
+    expect(shown('Board', { journal: false, whiteboard: true })).toEqual([])
+  })
+})
+
+describe('PageMenuFilter', () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+    window.location.hash = ''
+  })
+
+  const renderMenu = () => {
+    const menu = document.createElement('div')
+    menu.className = 'dropdown-wrapper'
+    for (const [label] of [...PAGE_MENU_CONVERSIONS, ['Open in default app']]) {
+      const a = document.createElement('a')
+      a.className = 'menu-link'
+      a.textContent = label
+      menu.append(a)
+    }
+    document.body.append(menu)
+  }
+  const visible = () =>
+    [...document.querySelectorAll<HTMLElement>('a.menu-link')]
+      .filter((a) => a.style.display !== 'none')
+      .map((a) => a.textContent)
+
+  it('filters the main-view menu by the route page', () => {
+    window.location.hash = '#/page/' + encodeURIComponent('Tasks/(T-1) Alpha')
+    const filter = new PageMenuFilter(document, vi.fn())
+    filter.noteTrigger(document.body)
+    renderMenu()
+    filter.apply()
+    expect(visible()).toEqual(['Convert to Project', 'Convert to Page', 'Open in default app'])
+  })
+
+  it('filters a Right Sidebar menu by that item page, and hides journals once known', async () => {
+    window.location.hash = '#/page/' + encodeURIComponent('Projects/(P-1) Main')
+    document.body.innerHTML =
+      '<div id="right-sidebar"><div class="sidebar-item"><div class="sidebar-item-header">' +
+      '<span class="page-title">Dec 5th, 2026</span><button id="dots"></button></div></div></div>'
+    const loadMeta = vi.fn().mockResolvedValue({ journal: true, whiteboard: false })
+    const filter = new PageMenuFilter(document, loadMeta)
+    filter.noteTrigger(document.getElementById('dots'))
+    renderMenu()
+    filter.apply()
+    expect(visible()).toEqual(['Convert to Task', 'Convert to Project', 'Open in default app'])
+    await vi.waitFor(() => expect(visible()).toEqual(['Open in default app']))
+    expect(loadMeta).toHaveBeenCalledWith('Dec 5th, 2026')
+  })
+
+  it('hides nothing when the page cannot be determined', () => {
+    const filter = new PageMenuFilter(document, vi.fn())
+    filter.noteTrigger(document.body)
+    renderMenu()
+    filter.apply()
+    expect(visible()).toHaveLength(4)
+  })
+})
