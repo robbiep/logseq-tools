@@ -25,6 +25,12 @@
  * values on their Selected rows, multiple Page link chips on each held value; dates get the date
  * picker's journal-page arrow.
  *
+ * Unmapped properties (U-43): every other non-reserved Block 1 property of the page (no definition
+ * applies to this entity type) follows the configured pills as a Text pill labelled with its key
+ * (`[data-latm-cprop-pill="<key>"][data-latm-cprop-unmapped]`), edited with the Text popover
+ * without the Hub filter button. Its ad-hoc definition (`unmappedTextPropertyDef`) is never
+ * stored, so it shows on that page only; once a definition for the key applies, that wins.
+ *
  * Every change is one `EntityMutations.updateCustomProperty` call (one Block 1 write that also
  * stamps `edited::`). Popovers register under `POPOVER_KEYS.picker`, so opening one closes any
  * other picker, and `closeAllPopovers` (modal `Esc`, unload) closes them.
@@ -34,11 +40,13 @@ import {
   addCustomPropertyOption,
   formatCustomPropertyDisplay,
   getCustomPropertyDefsFor,
+  getUnmappedCustomPropertyKeys,
   readCustomPropertyOptionValues,
   readCustomPropertyValue,
   serializeCustomPropertyValue,
   setCustomPropertyOptionColor,
   splitPageLinkValue,
+  unmappedTextPropertyDef,
 } from '../model/customProperties'
 import { formatLinkMarkdown, getLinkHref, linkDisplayText, linkPillText, parseLinkValue } from '../model/linkValue'
 import { parseEntityPageName, stripWikiLink } from '../model/naming'
@@ -91,21 +99,30 @@ export function createCheckboxBox(doc: Document, checked: boolean): HTMLSpanElem
 
 /**
  * The custom property pills of `entity`, to append to the header's meta bar, or `null` when no
- * definition applies to its type. Laid out per `settings.customPropertiesLayout` (U-26): `Wrap`
- * lets the pills flow and wrap inline with the built-in ones (U-16); `Vertical` adds
- * `latm-cprop-bar-column`, a full-width row below them with one pill per line.
+ * definition applies to its type and it has no unmapped property (U-43). Configured pills come
+ * first (definition order), then unmapped ones as Text (Block 1 order). Laid out per
+ * `settings.customPropertiesLayout` (U-26): `Wrap` lets the pills flow and wrap inline with the
+ * built-in ones (U-16); `Vertical` adds `latm-cprop-bar-column`, a full-width row below them with
+ * one pill per line.
  */
 export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord): HTMLDivElement | null {
   const { doc, store } = ctx
-  const defs = getCustomPropertyDefsFor(store.settings.customProperties, entity.entityType)
-  if (defs.length === 0) return null
+  const defs = store.settings.customProperties
+  const pills: Array<{ def: CustomPropertyDef; unmapped: boolean }> = [
+    ...getCustomPropertyDefsFor(defs, entity.entityType).map((def) => ({ def, unmapped: false })),
+    ...getUnmappedCustomPropertyKeys(defs, entity.entityType, entity.customProperties).map((key) => ({
+      def: unmappedTextPropertyDef(key, entity.entityType),
+      unmapped: true,
+    })),
+  ]
+  if (pills.length === 0) return null
 
   const bar = doc.createElement('div')
   const column = store.settings.customPropertiesLayout === 'Vertical'
   bar.className = `latm-meta-bar latm-cprop-bar${column ? ' latm-cprop-bar-column' : ''}`
   bar.setAttribute('data-latm-custom-properties', 'true')
 
-  for (const def of defs) {
+  for (const { def, unmapped } of pills) {
     const raw = entity.customProperties[def.key] ?? null
     const linkPill = def.type === 'link' ? createLinkPill(ctx, entity, def, raw) : null
     if (linkPill) {
@@ -115,7 +132,8 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
     const pill = doc.createElement('button')
     pill.type = 'button'
     pill.setAttribute('data-latm-cprop-pill', def.key)
-    pill.title = `${def.label} (${def.key}::)`
+    pill.title = unmapped ? `${def.key}:: (not a configured custom property)` : `${def.label} (${def.key}::)`
+    if (unmapped) pill.setAttribute('data-latm-cprop-unmapped', 'true')
     const lbl = doc.createElement('span')
     if (def.type === 'checkbox') {
       // A checkbox shows `<Label>: [ ]` (box checked or empty) instead of "Yes"/"No".
@@ -139,7 +157,7 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
     pill.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openCustomPropertyEditor(ctx, entity, def, pill)
+      openCustomPropertyEditor(ctx, entity, def, pill, { hubFilter: !unmapped })
     })
     bar.appendChild(pill)
   }
@@ -208,17 +226,19 @@ type ValueActions = (value: string) => PropertyDialogActions | null
 
 /**
  * Opens the editor of `def` for `entity`, anchored at `anchorEl`, with the F1.6 filter/open
- * buttons for the current value(s) (dates: the journal-page arrow).
+ * buttons for the current value(s) (dates: the journal-page arrow). `hubFilter: false` (an
+ * unmapped property, U-43, whose ad-hoc definition Hub filters don't know) omits them.
  */
 export function openCustomPropertyEditor(
   ctx: UiContext,
   entity: EntityRecord,
   def: CustomPropertyDef,
-  anchorEl: HTMLElement
+  anchorEl: HTMLElement,
+  opts: { hubFilter?: boolean } = {}
 ): void {
   const { doc, store } = ctx
   const actions = createHeaderPropertyActions(ctx, entity.entityType === 'task' ? 'tasks' : 'projects')
-  const actionsFor: ValueActions = (value) => actions.custom(def, value)
+  const actionsFor: ValueActions = (value) => (opts.hubFilter === false ? null : actions.custom(def, value))
   const raw = entity.customProperties[def.key] ?? null
   const anchor = toAnchorRect(anchorEl)
   switch (def.type) {

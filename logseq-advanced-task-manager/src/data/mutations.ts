@@ -5,12 +5,15 @@ import {
   describePageFilterMismatch,
   findCustomPropertyDef,
   getCustomPropertyDefsFor,
+  getUnmappedCustomPropertyKeys,
+  isReservedPropertyKey,
   matchesPageFilter,
   pageFilterPagePropertyLine,
   readCustomPropertyOptionValues,
   BUILT_IN_ENTITY_PROPERTY_KEYS,
   serializeCustomPropertyValue,
   splitPageLinkValue,
+  unmappedTextPropertyDef,
   type CustomPropertyKeyRename,
 } from '../model/customProperties'
 import {
@@ -1381,7 +1384,10 @@ export class EntityMutations {
 
   /**
    * Adds the Block 1 lines of a custom property patch to `propUpdates`, returning whether any
-   * stored value changes. Throws for a key that has no definition for the entity's type.
+   * stored value changes. A key without a definition for the entity's type is written as Text
+   * when it is an unmapped property this entity's Block 1 already holds (U-43; see
+   * `getUnmappedCustomPropertyKeys`), and clearing one that is already gone is a no-op; any
+   * other key without a definition throws.
    */
   private collectCustomPropertyUpdates(
     existing: EntityRecord,
@@ -1390,7 +1396,16 @@ export class EntityMutations {
   ): boolean {
     let changed = false
     for (const [key, value] of Object.entries(patch)) {
-      const def = findCustomPropertyDef(this.store.settings.customProperties, key, existing.entityType)
+      const defs = this.store.settings.customProperties
+      let def = findCustomPropertyDef(defs, key, existing.entityType)
+      if (!def && !isReservedPropertyKey(key)) {
+        const lower = key.trim().toLowerCase()
+        if (getUnmappedCustomPropertyKeys(defs, existing.entityType, existing.customProperties).includes(lower)) {
+          def = unmappedTextPropertyDef(lower, existing.entityType)
+        } else if (value === null) {
+          continue
+        }
+      }
       if (!def) throw new Error(`"${key}" is not a custom property of this ${existing.entityType}.`)
       const raw = serializeCustomPropertyValue(def, value, { dateFormat: this.store.dateFormat })
       propUpdates[def.key] = raw

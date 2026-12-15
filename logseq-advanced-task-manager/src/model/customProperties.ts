@@ -390,6 +390,32 @@ export function findCustomPropertyDef(
   return (defs ?? []).find((d) => d.key === lower && appliesToEntity(d, entityType)) ?? null
 }
 
+/**
+ * Keys of `values` (a record's raw `customProperties`, in Block 1 order) that no definition
+ * applicable to `entityType` maps (U-43): hand-typed lines, leftovers of a deleted definition or
+ * of a conversion, or keys defined only for the other entity type. Reserved and empty values
+ * are never included. Shown on that page only, as Text (`unmappedTextPropertyDef`).
+ */
+export function getUnmappedCustomPropertyKeys(
+  defs: readonly CustomPropertyDef[] | undefined,
+  entityType: EntityType,
+  values: Readonly<Record<string, string>>
+): string[] {
+  return Object.keys(values).filter(
+    (key) =>
+      !isReservedPropertyKey(key) && values[key].trim() !== '' && !findCustomPropertyDef(defs, key, entityType)
+  )
+}
+
+/**
+ * The ad-hoc Text definition an unmapped Block 1 property (U-43) is shown and edited with. Never
+ * stored in `latm-state`: it exists only while rendering/editing that one page. The label is the
+ * key as Logseq reads it (lower case).
+ */
+export function unmappedTextPropertyDef(key: string, entityType: EntityType): CustomPropertyDef {
+  return { key: key.trim().toLowerCase(), label: key.trim().toLowerCase(), type: 'text', appliesTo: entityType }
+}
+
 // =============================================================================
 // Values
 // =============================================================================

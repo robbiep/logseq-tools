@@ -15,6 +15,7 @@ import {
   describePageFilterMismatch,
   formatCustomPropertyDisplay,
   getCustomPropertyFilterChoices,
+  getUnmappedCustomPropertyKeys,
   isReservedPropertyKey,
   MAX_CUSTOM_PROPERTY_OPTIONS,
   matchesCustomPropertyFilter,
@@ -30,6 +31,7 @@ import {
   sanitizeCustomPropertyPageFilter,
   serializeCustomPropertyValue,
   splitPageLinkValue,
+  unmappedTextPropertyDef,
   validateCustomPropertyKey,
 } from '../model/customProperties'
 import {
@@ -475,6 +477,43 @@ describe('EntityMutations.updateCustomProperty', () => {
     await expect(mutations.updateCustomProperty(store.getTask(TASK)!, 'ghost', 'x')).rejects.toThrow()
   })
 
+  it('edits and clears an unmapped Block 1 property as Text without registering it (U-43)', async () => {
+    const uuid = fake.inspect.blocks(TASK)[0].uuid
+    const block1 = fake.inspect.contents(TASK)[0]
+    await fake.Editor.updateBlock(uuid, block1.replace(/^(status:: .*)$/m, '$1\nOwner:: Jane\nnotes:: hand typed'))
+    store.localWriteConfirmMs = 0
+    await store.refreshPages([TASK])
+    // `owner` is defined for Projects only, `notes` not at all: both unmapped on this Task.
+    expect(getUnmappedCustomPropertyKeys(DEFS, 'task', store.getTask(TASK)!.customProperties)).toEqual([
+      'owner',
+      'notes',
+    ])
+    fake.Editor.updateBlock.mockClear()
+
+    vi.setSystemTime(new Date(2026, 11, 4, 11, 0))
+    await mutations.updateCustomProperty(store.getTask(TASK)!, 'owner', ' Bob\nSmith ')
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
+    let content = fake.inspect.contents(TASK)[0]
+    // Rewritten in place, keeping the hand-typed key's casing.
+    expect(content).toMatch(/^Owner:: Bob Smith$/m)
+    expect(content).toMatch(/^edited:: 2026-12-04 11:00$/m)
+    expect(store.getTask(TASK)!.customProperties.owner).toBe('Bob Smith')
+
+    await mutations.updateCustomProperty(store.getTask(TASK)!, 'notes', null)
+    content = fake.inspect.contents(TASK)[0]
+    expect(content).not.toMatch(/notes::/)
+    expect(store.getTask(TASK)!.customProperties.notes).toBeUndefined()
+    // Clearing one already gone is a no-op; setting a key the page doesn't hold still throws.
+    fake.Editor.updateBlock.mockClear()
+    await mutations.updateCustomProperty(store.getTask(TASK)!, 'notes', null)
+    expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+    await expect(mutations.updateCustomProperty(store.getTask(TASK)!, 'notes', 'again')).rejects.toThrow(
+      /not a custom property of this task/
+    )
+    // Never registered as a definition.
+    expect(store.settings.customProperties.map((d) => d.key)).toEqual(DEFS.map((d) => d.key))
+  })
+
   it('keeps Markdown lines when a definition is deleted', async () => {
     await mutations.updateCustomProperty(store.getTask(TASK)!, 'budget', 7)
     store.updateGraphState({ customProperties: DEFS.filter((d) => d.key !== 'budget') }, { persist: false })
@@ -818,5 +857,23 @@ describe('multiple-page Page link properties', () => {
       { customProperties: { owners: '[[Bob]]' } },
     ]).map((c) => c.token)
     expect(choices).toEqual(['Ann', 'Bob', 'Jane', CUSTOM_FILTER_ANY, CUSTOM_FILTER_EMPTY])
+  })
+})
+
+describe('unmapped Block 1 properties (U-43)', () => {
+  it('lists non-reserved keys with a value that no definition for the entity type maps, in order', () => {
+    const values = { zeta: 'z', budget: '3', owner: 'Ada', size: 'Small', alpha: 'a' }
+    expect(getUnmappedCustomPropertyKeys(DEFS, 'task', values)).toEqual(['zeta', 'owner', 'alpha'])
+    expect(getUnmappedCustomPropertyKeys(DEFS, 'project', values)).toEqual(['zeta', 'size', 'alpha'])
+    expect(getUnmappedCustomPropertyKeys([], 'task', { status: 'Todo', tags: 'x', blank: ' ', k: 'v' })).toEqual(['k'])
+  })
+
+  it('builds a Text definition labelled with the key', () => {
+    expect(unmappedTextPropertyDef('Notes', 'project')).toEqual({
+      key: 'notes',
+      label: 'notes',
+      type: 'text',
+      appliesTo: 'project',
+    })
   })
 })
