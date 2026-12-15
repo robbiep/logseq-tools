@@ -1,6 +1,7 @@
 /**
  * Starts a U-22 conversion and reports its outcome as a toast: from the Task/Project context menu
- * (`ui/entityContextMenu.ts`) and from Logseq's own page `...` menu (registered in `main.ts`).
+ * (`ui/entityContextMenu.ts`) and from Logseq's own page `...` menu (registered in `main.ts`,
+ * filtered per page by `host/pageMenuFilter.ts`).
  */
 
 import type { ConvertEntityResult } from '../data/mutations'
@@ -45,17 +46,26 @@ export function convertEntity(ctx: UiContext, entity: EntityRecord, target: Enti
 }
 
 /**
- * "Convert to Task / Project" in Logseq's page menu. Logseq shows plugin items on every page, so
- * on a Task/Project page this converts the entity like its own context menu, or says that there
- * is nothing to do. `pageName` comes lower-cased from Logseq.
+ * "Convert to Task / Project / Page" in Logseq's page menu (U-38). `host/pageMenuFilter.ts` hides
+ * the items that don't apply to the page, but Logseq shows plugin items on every page and the
+ * filter can't always tell (page not hydrated yet), so this still refuses safely: on a
+ * Task/Project page it converts the entity like its own context menu (`page` asks first, via
+ * `confirmConvertToPage`), or says that there is nothing to do. `pageName` comes lower-cased
+ * from Logseq. Refusals by the mutation (reserved/journal/whiteboard pages, namespace children)
+ * surface as error toasts and change nothing.
  */
-export function convertFromPageMenu(ctx: UiContext, pageName: string, target: EntityType): void {
+export function convertFromPageMenu(ctx: UiContext, pageName: string, target: EntityType | 'page'): void {
   if (!parseEntityPageName(pageName)) {
+    if (target === 'page') {
+      ctx.showToast('This page already is a regular page.', 'info')
+      return
+    }
     reportFailure(ctx, announceConversion(ctx, 'page', ctx.mutations.convertPageToEntity(pageName, target)))
     return
   }
   const entity = ctx.store.getLiveEntity(pageName)
   if (!entity) ctx.showToast('This page is not loaded yet. Try again in a moment.', 'warning')
   else if (entity.entityType === target) ctx.showToast(`${entity.ticketId} already is a ${target}.`, 'info')
+  else if (target === 'page') confirmConvertToPage(ctx, entity)
   else convertEntity(ctx, entity, target)
 }
