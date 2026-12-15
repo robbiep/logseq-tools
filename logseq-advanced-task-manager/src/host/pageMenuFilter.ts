@@ -12,7 +12,7 @@
  * | Task                                                         | Convert to Project, Convert to Page |
  * | Project                                                      | Convert to Task, Convert to Page    |
  * | Regular page                                                 | Convert to Task, Convert to Project |
- * | Reserved (`isReservedPageName`), Logseq view name (`LOGSEQ_VIEW_NAMES`), journal, whiteboard | none |
+ * | Reserved (`isReservedPageName`: plugin pages, Logseq built-in pages and view names), journal, whiteboard | none |
  *
  * Journals and whiteboards are only known after an async `getPage`; until it resolves such a
  * page is treated as regular. Where the page can't be determined (no page route, or a zoomed-in
@@ -21,7 +21,6 @@
  */
 
 import { isReservedPageName } from '../hubPage'
-import { isLogseqReservedName } from '../model/logseqPageNames'
 import { parseEntityPageName } from '../model/naming'
 import { pageNameFromRouteHash } from '../routeHash'
 
@@ -49,7 +48,7 @@ export interface PageMenuPageMeta {
 export function classifyPageForMenu(pageName: string, meta?: PageMenuPageMeta | null): PageMenuPageKind {
   const parsed = parseEntityPageName(pageName)
   if (parsed) return parsed.entityType
-  if (isReservedPageName(pageName) || isLogseqReservedName(pageName)) return 'none'
+  if (isReservedPageName(pageName)) return 'none'
   if (meta?.journal || meta?.whiteboard) return 'none'
   return 'regular'
 }

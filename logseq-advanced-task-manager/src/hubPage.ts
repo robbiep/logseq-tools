@@ -1,4 +1,4 @@
-import { isLogseqBuiltInPageName } from './model/logseqPageNames'
+import { isLogseqReservedPageName } from './model/logseqPageNames'
 import type { HubPane } from './model/types'
 
 /**
@@ -27,12 +27,12 @@ export const NAMESPACE_PAGE_PANES: ReadonlyMap<string, RedirectHubPane> = new Ma
 ])
 
 /**
- * Whether the plugin owns or redirects `pageName`, or it is one of Logseq's built-in pages
- * (`LOGSEQ_BUILT_IN_PAGE_NAMES`, `model/logseqPageNames.ts`). Names of Logseq's views
- * (`LOGSEQ_VIEW_NAMES`) are only hidden from the page menu (`host/pageMenuFilter.ts`), not refused
- * here (U-38). Such pages are never converted, nor used as a conversion target.
+ * Whether the plugin owns or redirects `pageName`, or Logseq gives it its own meaning (a built-in
+ * page or view name, `LOGSEQ_RESERVED_PAGE_NAMES` in `model/logseqPageNames.ts`). Such pages are
+ * never converted, nor used as a conversion target, and the page `...` menu offers no conversion
+ * on them (U-38).
  */
 export function isReservedPageName(pageName: string): boolean {
   const lower = pageName.trim().toLowerCase()
-  return lower === TASKS_HUB_PAGE_LOWER || NAMESPACE_PAGE_PANES.has(lower) || isLogseqBuiltInPageName(lower)
+  return lower === TASKS_HUB_PAGE_LOWER || NAMESPACE_PAGE_PANES.has(lower) || isLogseqReservedPageName(lower)
 }

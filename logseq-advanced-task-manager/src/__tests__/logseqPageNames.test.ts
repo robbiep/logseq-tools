@@ -1,26 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { isReservedPageName } from '../hubPage'
 import { classifyPageForMenu } from '../host/pageMenuFilter'
-import { isLogseqBuiltInPageName, isLogseqReservedName } from '../model/logseqPageNames'
+import { isLogseqReservedPageName } from '../model/logseqPageNames'
 import { normalizePageEntities, rankPageMatches } from '../model/pageIndex'
 
 describe('shared Logseq reserved page names', () => {
   it('matches built-in pages and view names ignoring case and surrounding spaces', () => {
-    expect(isLogseqBuiltInPageName(' Contents ')).toBe(true)
-    expect(isLogseqBuiltInPageName('Favorites')).toBe(false)
-    expect(isLogseqReservedName('Favorites')).toBe(true)
-    expect(isLogseqReservedName('All Pages')).toBe(true)
-    expect(isLogseqReservedName('CARD')).toBe(true)
-    expect(isLogseqReservedName('Meeting Notes')).toBe(false)
+    for (const name of [' Contents ', 'CARD', 'todo', 'Favorites', 'All Pages', 'Search']) {
+      expect(isLogseqReservedPageName(name)).toBe(true)
+    }
+    expect(isLogseqReservedPageName('Meeting Notes')).toBe(false)
   })
 
-  it('keeps each consumer on its own subset', () => {
-    // Conversions refuse built-in pages but accept view names (U-38).
-    expect(isReservedPageName('contents')).toBe(true)
-    expect(isReservedPageName('favorites')).toBe(false)
-    // The page menu and page-search recents leave out both sets (U-38, U-42).
-    expect(classifyPageForMenu('Contents')).toBe('none')
-    expect(classifyPageForMenu('Favorites')).toBe('none')
+  it('applies the same list to conversions, the page menu and recents', () => {
+    for (const name of ['Contents', 'Favorites', 'Search']) {
+      expect(isReservedPageName(name)).toBe(true)
+      expect(classifyPageForMenu(name)).toBe('none')
+    }
     const candidates = normalizePageEntities([
       { originalName: 'Contents', updatedAt: 3, file: { id: 1 } },
       { originalName: 'Journals', updatedAt: 2, file: { id: 2 } },

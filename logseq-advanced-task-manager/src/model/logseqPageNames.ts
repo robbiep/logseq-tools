@@ -1,16 +1,21 @@
 /**
- * Page names Logseq OG gives its own meaning to, shared by every feature that must treat them
- * differently from user pages (U-38 page-menu conversions, U-42 page-search recents). All
- * lowercased; compare with `pageName.trim().toLowerCase()` (or `page.name`).
+ * Page names Logseq OG gives its own meaning to, in one list shared by every feature that must
+ * treat them differently from user pages: conversions refuse them and the page `...` menu offers
+ * none on them (`isReservedPageName`, `hubPage.ts`, U-38), and page-search recents leave them out
+ * (`rankPageMatches`, U-42). Typed page searches still match them. Add new names here, never as a
+ * local list.
  */
 
 /**
- * Logseq OG's built-in pages (`frontend.db.default/built-in-pages-names`: `Contents`, `card`, the
- * task markers and priorities). Logseq creates and touches them itself (`Contents` even has a
- * file in every graph). Converting one would clash with Logseq's own meaning for it
- * (`isReservedPageName`, `hubPage.ts`).
+ * Lowercased. Two kinds, treated alike:
+ * - Logseq OG's built-in pages (`frontend.db.default/built-in-pages-names`): `Contents`, `card`,
+ *   the task markers and priorities. Logseq creates and touches them itself (`Contents` even has
+ *   a file in every graph).
+ * - Names of Logseq's built-in views and sidebar sections. They aren't pages in OG, but a page by
+ *   that name can exist (e.g. created by a link), and would read as the view.
  */
-export const LOGSEQ_BUILT_IN_PAGE_NAMES: ReadonlySet<string> = new Set([
+export const LOGSEQ_RESERVED_PAGE_NAMES: ReadonlySet<string> = new Set([
+  // Built-in pages
   'contents',
   'card',
   'now',
@@ -26,14 +31,7 @@ export const LOGSEQ_BUILT_IN_PAGE_NAMES: ReadonlySet<string> = new Set([
   'a',
   'b',
   'c',
-])
-
-/**
- * Names of Logseq's built-in views and sidebar sections. They aren't pages in OG, but a page by
- * that name can exist (e.g. created by a link). Unlike `LOGSEQ_BUILT_IN_PAGE_NAMES`, a conversion
- * still accepts these names; only the page `...` menu hides its conversions on them.
- */
-export const LOGSEQ_VIEW_NAMES: ReadonlySet<string> = new Set([
+  // View and sidebar section names
   'journals',
   'journal',
   'favorites',
@@ -50,17 +48,7 @@ export const LOGSEQ_VIEW_NAMES: ReadonlySet<string> = new Set([
   'help',
 ])
 
-function lower(pageName: string): string {
-  return pageName.trim().toLowerCase()
-}
-
-/** `pageName` is one of Logseq's built-in pages (`LOGSEQ_BUILT_IN_PAGE_NAMES`). */
-export function isLogseqBuiltInPageName(pageName: string): boolean {
-  return LOGSEQ_BUILT_IN_PAGE_NAMES.has(lower(pageName))
-}
-
-/** `pageName` is a Logseq built-in page or view name (either set): never a user page in menus or recents. */
-export function isLogseqReservedName(pageName: string): boolean {
-  const name = lower(pageName)
-  return LOGSEQ_BUILT_IN_PAGE_NAMES.has(name) || LOGSEQ_VIEW_NAMES.has(name)
+/** `pageName` (any case, surrounding spaces ignored) is in `LOGSEQ_RESERVED_PAGE_NAMES`. */
+export function isLogseqReservedPageName(pageName: string): boolean {
+  return LOGSEQ_RESERVED_PAGE_NAMES.has(pageName.trim().toLowerCase())
 }

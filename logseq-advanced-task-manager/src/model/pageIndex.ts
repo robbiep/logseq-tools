@@ -1,4 +1,4 @@
-import { isLogseqReservedName } from './logseqPageNames'
+import { isLogseqReservedPageName } from './logseqPageNames'
 import { normalizePropertyObject } from './properties'
 import type { CustomPropertyPageFilter, EntityType, StatusIconId } from './types'
 
@@ -35,8 +35,8 @@ export interface PageSearchOptions {
   pageFilter?: CustomPropertyPageFilter
   /**
    * Max results (default 12). An empty query lists recently created/modified pages: only
-   * `PageCandidate.hasContent` pages that aren't Logseq built-in pages or view names
-   * (`isLogseqReservedName`) or the plugin's own pages (`isReservedPageName`), newest Logseq
+   * `PageCandidate.hasContent` pages that aren't Logseq-reserved (`isLogseqReservedPageName`)
+   * or the plugin's own pages (`isReservedPageName`), newest Logseq
    * `updatedAt` first (U-42).
    */
   limit?: number
@@ -303,7 +303,7 @@ export function rankPageMatches(
     // Property and link-only pages have no file or blocks, and assigning a property value bumps
     // their `updatedAt`, so without this they crowd out real edits. Journals interleave by recency.
     const recent = candidates.filter(
-      (c) => c.hasContent && !isLogseqReservedName(c.lowerName) && !excludeFromRecents?.(c)
+      (c) => c.hasContent && !isLogseqReservedPageName(c.lowerName) && !excludeFromRecents?.(c)
     )
     const sorted = recent.sort((a, b) => {
       if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
