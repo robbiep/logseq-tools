@@ -93,6 +93,20 @@ describe('EntityMutations creation lock', () => {
     expect(store.getTask('Tasks/(T-3) C')?.ticketId).toBe('T-3')
   })
 
+  it('U-38: puts Block 1 above a non-blank first block Logseq created with the page', async () => {
+    const { fake, mutations } = await setup([NOTE_PAGE])
+    const create = fake.Editor.createPage.getMockImplementation()!
+    fake.Editor.createPage.mockImplementationOnce(async (...args: Parameters<typeof create>) => {
+      const page = await create(...args)
+      await fake.Editor.updateBlock(fake.inspect.blocks(args[0])[0].uuid, 'stray text')
+      return page
+    })
+    const { task } = await mutations.createTask({ title: 'A' })
+    const contents = fake.inspect.contents(task.originalName)
+    expect(contents[0]).toMatch(/^status:: /)
+    expect(contents[1]).toBe('stray text')
+  })
+
   it('gives concurrent createProject calls distinct sequential IDs', async () => {
     const { fake, store, mutations } = await setup([NOTE_PAGE])
     slowCreatePage(fake)

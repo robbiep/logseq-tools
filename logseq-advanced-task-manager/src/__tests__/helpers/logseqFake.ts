@@ -11,6 +11,7 @@
  *   prefix query of ID allocation (`liveEntityNameRows`), answered from the fake's pages.
  * - Page `properties` come from the seed / `createPage` argument only; they are NOT re-derived
  *   from Block 1 content after `updateBlock`.
+ * - `prependBlockInPage(<page uuid>)` appends, as Logseq OG does (see `patchPageBlock1`).
  * - `insertBlock`/`insertBatchBlock`/`moveBlock` with `sibling: false` / `children: true` place the
  *   block as the target's last child (first child when `before: true`).
  *
@@ -429,9 +430,12 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
         content: string,
         opts: { properties?: Record<string, unknown> } = {}
       ): Promise<BlockEntity | null> => {
+        // Like Logseq OG: a page UUID is taken for a block, so the new block becomes the page's
+        // LAST child (only first on an empty page). Only a page name prepends.
+        const byUuid = typeof page === 'string' && findPage(page)?.uuid === page
         const created = insertNear(page, [{ content, properties: opts.properties }], {
           isPageBlock: true,
-          before: true,
+          before: !byUuid,
         })
         return created ? blockSnapshot(created[0], false) : null
       }
