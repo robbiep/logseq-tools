@@ -12,7 +12,7 @@
  * | Task                                                         | Convert to Project, Convert to Page |
  * | Project                                                      | Convert to Task, Convert to Page    |
  * | Regular page                                                 | Convert to Task, Convert to Project |
- * | Reserved (`isReservedPageName`), Logseq view name, journal, whiteboard | none                      |
+ * | Reserved (`isReservedPageName`), Logseq view name (`LOGSEQ_VIEW_NAMES`), journal, whiteboard | none |
  *
  * Journals and whiteboards are only known after an async `getPage`; until it resolves such a
  * page is treated as regular. Where the page can't be determined (no page route, or a zoomed-in
@@ -21,6 +21,7 @@
  */
 
 import { isReservedPageName } from '../hubPage'
+import { isLogseqReservedName } from '../model/logseqPageNames'
 import { parseEntityPageName } from '../model/naming'
 import { pageNameFromRouteHash } from '../routeHash'
 
@@ -32,28 +33,6 @@ export const PAGE_MENU_CONVERSIONS: ReadonlyArray<readonly [label: string, targe
   ['Convert to Project', 'project'],
   ['Convert to Page', 'page'],
 ]
-
-/**
- * Lowercased names of Logseq's built-in views and sidebar sections. They aren't pages in OG,
- * but a page by that name can exist (e.g. created by a link); the menu offers no conversion on
- * one. Unlike `isReservedPageName`, the conversion itself still accepts these names.
- */
-export const LOGSEQ_VIEW_NAMES: ReadonlySet<string> = new Set([
-  'journals',
-  'journal',
-  'favorites',
-  'cards',
-  'flashcards',
-  'recent',
-  'all pages',
-  'all-pages',
-  'graph view',
-  'whiteboards',
-  'settings',
-  'plugins',
-  'search',
-  'help',
-])
 
 export type PageMenuPageKind = 'task' | 'project' | 'regular' | 'none'
 
@@ -70,7 +49,7 @@ export interface PageMenuPageMeta {
 export function classifyPageForMenu(pageName: string, meta?: PageMenuPageMeta | null): PageMenuPageKind {
   const parsed = parseEntityPageName(pageName)
   if (parsed) return parsed.entityType
-  if (isReservedPageName(pageName) || LOGSEQ_VIEW_NAMES.has(pageName.trim().toLowerCase())) return 'none'
+  if (isReservedPageName(pageName) || isLogseqReservedName(pageName)) return 'none'
   if (meta?.journal || meta?.whiteboard) return 'none'
   return 'regular'
 }

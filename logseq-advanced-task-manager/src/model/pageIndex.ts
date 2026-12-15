@@ -1,3 +1,4 @@
+import { isLogseqReservedName } from './logseqPageNames'
 import { normalizePropertyObject } from './properties'
 import type { CustomPropertyPageFilter, EntityType, StatusIconId } from './types'
 
@@ -34,7 +35,8 @@ export interface PageSearchOptions {
   pageFilter?: CustomPropertyPageFilter
   /**
    * Max results (default 12). An empty query lists recently created/modified pages: only
-   * `PageCandidate.hasContent` pages that aren't `RESERVED_PAGE_NAMES`, newest Logseq
+   * `PageCandidate.hasContent` pages that aren't Logseq built-in pages or view names
+   * (`isLogseqReservedName`), newest Logseq
    * `updatedAt` first (U-42).
    */
   limit?: number
@@ -189,30 +191,6 @@ function extractAliases(properties?: Record<string, unknown>): string[] {
 }
 
 /**
- * Logseq OG's built-in pages (its `built-in-pages-names`: task markers, priorities, `contents`,
- * `card`) plus `favorites`, lower-case. Logseq creates and touches them itself (`contents` even has
- * a file in every new graph), so they never count as recent pages; typed queries still match them.
- */
-export const RESERVED_PAGE_NAMES: ReadonlySet<string> = new Set([
-  'contents',
-  'card',
-  'favorites',
-  'now',
-  'later',
-  'todo',
-  'doing',
-  'done',
-  'canceled',
-  'cancelled',
-  'in-progress',
-  'wait',
-  'waiting',
-  'a',
-  'b',
-  'c',
-])
-
-/**
  * Normalize Logseq PageEntity objects into deduplicated searchable candidates.
  * `pagesWithBlocks`: lower-case names of pages that own at least one block (`hasContent`).
  */
@@ -322,7 +300,7 @@ export function rankPageMatches(
     // Recents (U-42): only pages the user created or wrote to, never Logseq's reserved pages.
     // Property and link-only pages have no file or blocks, and assigning a property value bumps
     // their `updatedAt`, so without this they crowd out real edits. Journals interleave by recency.
-    const recent = candidates.filter((c) => c.hasContent && !RESERVED_PAGE_NAMES.has(c.lowerName))
+    const recent = candidates.filter((c) => c.hasContent && !isLogseqReservedName(c.lowerName))
     const sorted = recent.sort((a, b) => {
       if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
       return a.name.localeCompare(b.name)

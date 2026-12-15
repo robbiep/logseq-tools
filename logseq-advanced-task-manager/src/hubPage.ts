@@ -1,3 +1,4 @@
+import { isLogseqBuiltInPageName } from './model/logseqPageNames'
 import type { HubPane } from './model/types'
 
 /**
@@ -26,34 +27,12 @@ export const NAMESPACE_PAGE_PANES: ReadonlyMap<string, RedirectHubPane> = new Ma
 ])
 
 /**
- * Lowercased names of Logseq OG's built-in pages (`frontend.db.default/built-in-pages-names`:
- * `Contents`, `card`, the task markers and priorities). Converting one would clash with Logseq's
- * own meaning for it. Names of Logseq's views (Journals, Favorites, ...) are not pages in OG and
- * are only hidden from the page menu (`host/pageMenuFilter.ts`), not refused here (U-38).
- */
-export const LOGSEQ_BUILT_IN_PAGE_NAMES: ReadonlySet<string> = new Set([
-  'contents',
-  'card',
-  'now',
-  'later',
-  'todo',
-  'doing',
-  'done',
-  'canceled',
-  'cancelled',
-  'in-progress',
-  'wait',
-  'waiting',
-  'a',
-  'b',
-  'c',
-])
-
-/**
  * Whether the plugin owns or redirects `pageName`, or it is one of Logseq's built-in pages
- * (`LOGSEQ_BUILT_IN_PAGE_NAMES`). Such pages are never converted, nor used as a conversion target.
+ * (`LOGSEQ_BUILT_IN_PAGE_NAMES`, `model/logseqPageNames.ts`). Names of Logseq's views
+ * (`LOGSEQ_VIEW_NAMES`) are only hidden from the page menu (`host/pageMenuFilter.ts`), not refused
+ * here (U-38). Such pages are never converted, nor used as a conversion target.
  */
 export function isReservedPageName(pageName: string): boolean {
   const lower = pageName.trim().toLowerCase()
-  return lower === TASKS_HUB_PAGE_LOWER || NAMESPACE_PAGE_PANES.has(lower) || LOGSEQ_BUILT_IN_PAGE_NAMES.has(lower)
+  return lower === TASKS_HUB_PAGE_LOWER || NAMESPACE_PAGE_PANES.has(lower) || isLogseqBuiltInPageName(lower)
 }
