@@ -133,6 +133,7 @@ Machine-local behavior preferences remain in Logseq's Plugin Settings (and the *
 ## Manual Logseq OG Smoke-Test Checklist
 
 - [ ] Load unpacked plugin in Logseq OG (`Settings → Advanced → Developer mode` → `Plugins → Load unpacked plugin`).
+- [ ] The left-sidebar **Tasks** item lines up with *Journals*, *Flashcards*, *Graph view* and *All pages* (same icon column, label column, row height, font and hover/active highlight) in light and dark themes.
 - [ ] Click **"Tasks"** in left sidebar → `[[Tasks Hub]]` renders cleanly in both light and dark themes, with no hierarchy/linked-references stall on a large graph and no flash of the native page (title / empty block) before the Hub appears.
 - [ ] Open a Task page and click its `Tasks` breadcrumb → lands on `[[Tasks Hub]]`; Back returns to the Task.
 - [ ] Open `[[Tasks]]` and `[[Projects]]` (Cmd+K, a link, or reload the plugin while on them) → each lands on `[[Tasks Hub]]` on its own pane (Tasks / Projects) with that pane's last view, while `[[Tasks Hub]]` itself reopens the last-active pane; Back does not bounce through them, and `Tasks/(T-1) ...` / `Projects/(P-1) ...` pages still open normally.
