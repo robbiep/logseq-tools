@@ -474,7 +474,12 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   gap: 8px;
   min-width: 0;
   flex: 1 1 auto;
-  font-size: 13px;
+  /* U-37: same size as the option items in the dialog body (.latm-popover-item) and the
+     same weight as the selected one (.latm-popover-item-selected). */
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
   color: var(--ls-primary-text-color, #0f172a);
 }
 
