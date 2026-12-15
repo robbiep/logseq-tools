@@ -14,7 +14,7 @@ import {
 } from '../model/optionEdits'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { CustomPropertyDef, HubViewState, ProjectSavedView, SavedView } from '../model/types'
-import { DEFAULT_SETTINGS } from '../model/workflows'
+import { DEFAULT_SETTINGS, getDefaultLabelColor } from '../model/workflows'
 import { applyCustomOptionChange, applyLabelChange, customOptionEditHandlers, labelEditHandlers } from '../ui/optionEditActions'
 import { describeOptionUsage } from '../ui/optionEditMenu'
 import { closeActivePicker, hasActivePicker, openLabelsPicker, type OptionEditHandlers } from '../ui/pickers'
@@ -88,11 +88,36 @@ describe('option edit model (U-29)', () => {
     const map = { bug: '#111111', UI: '#222222' }
     expect(applyOptionChangeToLabelColors(map, { from: 'Bug', to: 'Defect' })).toEqual({ Defect: '#111111', UI: '#222222' })
     expect(applyOptionChangeToLabelColors(map, { from: 'Bug', to: null })).toEqual({ UI: '#222222' })
-    expect(applyOptionChangeToLabelColors(map, { from: 'Docs', to: 'X' })).toBe(map)
     // A stale override for the new name (no label holds it) is replaced by the moved color.
     expect(applyOptionChangeToLabelColors({ bug: '#111111', defect: '#333333' }, { from: 'Bug', to: 'Defect' })).toEqual({
       Defect: '#111111',
     })
+  })
+
+  it('keeps a default label color across renames (U-33)', () => {
+    const map = { UI: '#222222' }
+    const docs = getDefaultLabelColor('Docs')
+    expect(getDefaultLabelColor('Manual')).not.toBe(docs)
+    // A default color is saved under the new name; a second rename carries it on.
+    const once = applyOptionChangeToLabelColors(map, { from: 'Docs', to: 'Manual' })
+    expect(once).toEqual({ UI: '#222222', Manual: docs })
+    expect(applyOptionChangeToLabelColors(once, { from: 'Manual', to: 'Guide' })).toEqual({ UI: '#222222', Guide: docs })
+    // Case-only: the new name derives the same color, so nothing is saved.
+    expect(applyOptionChangeToLabelColors(map, { from: 'Docs', to: 'DOCS' })).toBe(map)
+    // A stale override at the new name is replaced by the current (default) color.
+    expect(applyOptionChangeToLabelColors({ manual: '#333333' }, { from: 'Docs', to: 'Manual' })).toEqual({ Manual: docs })
+    expect(applyOptionChangeToLabelColors({ docs: '#333333' }, { from: 'Docs', to: 'DOCS' })).toEqual({ DOCS: '#333333' })
+  })
+
+  it('keeps a default option color when renaming an option without a saved color (U-33)', () => {
+    const api = getDefaultLabelColor('API')
+    expect(getDefaultLabelColor('Backend')).not.toBe(api)
+    const once = applyOptionChangeToDefs([AREAS], 'areas', { from: 'API', to: 'Backend' })!
+    expect(once[0].options![1]).toEqual({ value: 'Backend', color: api })
+    const twice = applyOptionChangeToDefs(once, 'areas', { from: 'Backend', to: 'Server' })!
+    expect(twice[0].options![1]).toEqual({ value: 'Server', color: api })
+    // Case-only: same derived color, nothing saved.
+    expect(applyOptionChangeToDefs([AREAS], 'areas', { from: 'API', to: 'api' })![0].options![1]).toEqual({ value: 'api' })
   })
 
   it('rewrites custom filter tokens, keeping special tokens and dropping empty keys', () => {
@@ -289,6 +314,27 @@ describe('option picker chips + edit menu (U-29)', () => {
     expect(hasActivePicker()).toBe(true)
   })
 
+  const chipColor = (v: string) => item(v).querySelector<HTMLElement>('.latm-option-chip')!.style.color
+  const rename = (from: string, to: string) => {
+    if (menu()?.getAttribute('data-latm-option-edit-menu') !== from) editBtn(from).click()
+    menu()!.querySelector<HTMLInputElement>('[data-latm-option-rename-input]')!.value = to
+    menu()!.querySelector<HTMLButtonElement>('[data-latm-option-rename-save]')!.click()
+  }
+
+  it('keeps the default and picked colors across renames in the open picker (U-33)', () => {
+    open(['Docs'], ['Bug'])
+    const docs = chipColor('Docs')
+    rename('Docs', 'Manual')
+    expect(chipColor('Manual')).toBe(docs)
+    rename('Manual', 'Guide')
+    expect(chipColor('Guide')).toBe(docs)
+    // A color picked earlier in this session is kept too.
+    editBtn('Bug').click()
+    menu()!.querySelector<HTMLButtonElement>('[data-swatch-color="#22c55e"]')!.click()
+    rename('Bug', 'Defect')
+    expect(chipColor('Defect')).toBe('rgb(34, 197, 94)')
+  })
+
   it('confirms a delete with the usage count before removing', () => {
     const { handlers } = open(['UI'], ['Bug'])
     editBtn('Bug').click()
@@ -377,6 +423,12 @@ describe('graph-wide rename / delete (U-29)', () => {
     const [liveTask] = vi.mocked(ctx.rewriteLiveHubFilters!).mock.calls[0]
     expect(liveTask({ ...createDefaultFilterState(DEFAULT_SETTINGS), labels: ['bug'] }).labels).toEqual(['Defect'])
     expect(ctx.showToast).toHaveBeenCalledWith('Renamed "Bug" to "Defect" on 2 tasks/projects', 'success')
+  })
+
+  it('saves a default label color under the new name on rename (U-33)', async () => {
+    const ctx = createMockUiContext({ store, mutations })
+    await applyLabelChange(ctx, { from: 'Docs', to: 'Manual' })
+    expect(store.settings.labelColors).toEqual({ bug: '#111111', Manual: getDefaultLabelColor('Docs') })
   })
 
   it('deletes a label everywhere after confirmation counts its holders', async () => {

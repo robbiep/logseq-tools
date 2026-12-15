@@ -920,10 +920,12 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       for (const v of after) selected.add(v)
     }
 
-    const keptColor =
-      to !== null && (pickedColors.has(fromLower) || (opts.hasCustomColor?.(from) ?? false)) ? colorOf(from) : null
+    // A rename keeps the current color, custom or default (U-33): remember it under the new
+    // name unless the new name already resolves to it (e.g. a case-only rename of a default).
+    const keptColor = to !== null ? colorOf(from) : null
     pickedColors.delete(fromLower)
-    if (keptColor !== null && to !== null) pickedColors.set(to.toLowerCase(), keptColor)
+    if (to !== null) pickedColors.delete(to.toLowerCase())
+    if (keptColor !== null && to !== null && opts.colorOf(to) !== keptColor) pickedColors.set(to.toLowerCase(), keptColor)
 
     // A graph-wide rename / delete is not a picker step and its history no longer applies (U-28).
     resetHistory()
