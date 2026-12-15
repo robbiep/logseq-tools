@@ -27,12 +27,14 @@ import {
   toWikiLink,
 } from './model/naming'
 import { createNotifier } from './model/notifications'
+import type { PageSearchOptions, PageSearchResult } from './model/pageIndex'
 import type { EntityRecord } from './model/types'
 import { reportFailure, showFailureToast } from './reportFailure'
 import { STYLES } from './styles'
 import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
+import { annotateEntitySearchResults } from './ui/pageAutocomplete'
 import {
   closeActiveModal,
   openConfirmDeleteModal,
@@ -245,13 +247,23 @@ async function main(): Promise<void> {
   let pageViews: PageViewsManager
   let hydration: GraphHydrationController
   const pageIndex = new PageIndex(() => logseq.Editor.getAllPages())
+  // Every `PageAutocompleteController` searches through this: Task/Project results carry their
+  // ticket, title and status so they render as pills without the namespace (U-36).
+  const searchPagesForAutocomplete = async (
+    query: string,
+    opts?: PageSearchOptions
+  ): Promise<PageSearchResult[]> =>
+    annotateEntitySearchResults(await pageIndex.search(query, opts), {
+      getEntity: (pageName) => store.getEntityByPageName(pageName),
+      getSettings: () => store.settings,
+    })
 
   const ctx: UiContext = {
     doc: hostDoc,
     store,
     mutations,
     todoSync,
-    searchPages: (query, opts) => pageIndex.search(query, opts),
+    searchPages: searchPagesForAutocomplete,
     listPagePropertyKeys: () => pageIndex.listPropertyKeys(),
     openPage,
     openTasksHub: (pane = 'tasks', shiftKey = false) => {
@@ -408,7 +420,7 @@ async function main(): Promise<void> {
     getDateFormat: () => store.dateFormat,
     updateStatus: updateEntityStatus,
     renameEntity: (entity, nextTitle) => renameEntityFromUi(entity, nextTitle),
-    searchPages: (query) => pageIndex.search(query),
+    searchPages: (query) => searchPagesForAutocomplete(query),
     openPage,
   })
 

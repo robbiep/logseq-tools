@@ -4445,6 +4445,16 @@ body.latm-dragging-active,
   padding: 0 1px;
 }
 
+/* U-36: Task/Project results as [status icon] [T-N pill] Title (display-only icon). */
+.latm-page-ac-title.latm-page-ac-entity {
+  display: flex;
+  overflow: hidden;
+}
+
+.latm-page-ac-entity .latm-search-title {
+  min-width: 0;
+}
+
 .latm-page-ac-new-prefix {
   color: var(--ls-link-text-color, #3b82f6);
   font-weight: 500;
