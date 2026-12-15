@@ -1,3 +1,4 @@
+import { isLogseqReservedPageName } from './logseqPageNames'
 import { normalizePropertyObject } from './properties'
 import type { CustomPropertyPageFilter, EntityType, StatusIconId } from './types'
 
@@ -7,6 +8,8 @@ export interface RawPageEntity {
   'journal?'?: boolean
   properties?: Record<string, unknown>
   updatedAt?: number
+  /** Logseq OG sets `file` (`:block/file`) only once a page has a Markdown file on disk. */
+  file?: unknown
 }
 
 export interface PageCandidate {
@@ -15,6 +18,14 @@ export interface PageCandidate {
   aliases: string[]
   isJournal: boolean
   updatedAt: number
+  /**
+   * The user created or wrote to the page (U-42): it has a file on disk, or at least one block
+   * (a page created with "New page"/"Create page:" has an empty first block before its file is
+   * saved). Pages Logseq only created implicitly (built-ins such as `card`/`favorites`,
+   * property-name and property-value pages, link targets) have neither, and their `updatedAt`
+   * moves when they are referenced, not edited.
+   */
+  hasContent: boolean
   /** Page properties with kebab-case keys (Logseq reports camelCase), for Page link filters. */
   properties: Record<string, unknown>
 }
@@ -22,7 +33,12 @@ export interface PageCandidate {
 export interface PageSearchOptions {
   /** Page link property page filter (`CustomPropertyPageFilter`). */
   pageFilter?: CustomPropertyPageFilter
-  /** Max results (default 12). An empty query lists pages by Logseq's own `updatedAt`. */
+  /**
+   * Max results (default 12). An empty query lists recently created/modified pages: only
+   * `PageCandidate.hasContent` pages that aren't Logseq-reserved (`isLogseqReservedPageName`)
+   * or the plugin's own pages (`isReservedPageName`), newest Logseq
+   * `updatedAt` first (U-42).
+   */
   limit?: number
 }
 
@@ -176,9 +192,11 @@ function extractAliases(properties?: Record<string, unknown>): string[] {
 
 /**
  * Normalize Logseq PageEntity objects into deduplicated searchable candidates.
+ * `pagesWithBlocks`: lower-case names of pages that own at least one block (`hasContent`).
  */
 export function normalizePageEntities(
-  pages: RawPageEntity[] | null | undefined
+  pages: RawPageEntity[] | null | undefined,
+  pagesWithBlocks?: ReadonlySet<string>
 ): PageCandidate[] {
   if (!Array.isArray(pages)) return []
   const seen = new Set<string>()
@@ -198,6 +216,13 @@ export function normalizePageEntities(
       aliases: extractAliases(page.properties),
       isJournal: Boolean(page['journal?']),
       updatedAt: typeof page.updatedAt === 'number' ? page.updatedAt : 0,
+      hasContent:
+        page.file != null ||
+        Boolean(
+          pagesWithBlocks &&
+            (pagesWithBlocks.has(lowerName) ||
+              pagesWithBlocks.has(String(page.name ?? '').toLowerCase()))
+        ),
       properties: normalizePropertyObject(page.properties),
     })
   }
@@ -265,15 +290,22 @@ export function rankPageMatches(
   allCandidates: PageCandidate[],
   query: string,
   limit = 12,
-  include?: (candidate: PageCandidate) => boolean
+  include?: (candidate: PageCandidate) => boolean,
+  /** Empty query only: also leave these out of recents (the plugin's own pages, `PageIndex`). */
+  excludeFromRecents?: (candidate: PageCandidate) => boolean
 ): PageSearchResult[] {
   const candidates = include ? allCandidates.filter(include) : allCandidates
   const trimmed = query.trim()
   const lowerQuery = trimmed.toLowerCase()
 
   if (!lowerQuery) {
-    const sorted = [...candidates].sort((a, b) => {
-      if (a.isJournal !== b.isJournal) return a.isJournal ? 1 : -1
+    // Recents (U-42): only pages the user created or wrote to, never Logseq's reserved pages.
+    // Property and link-only pages have no file or blocks, and assigning a property value bumps
+    // their `updatedAt`, so without this they crowd out real edits. Journals interleave by recency.
+    const recent = candidates.filter(
+      (c) => c.hasContent && !isLogseqReservedPageName(c.lowerName) && !excludeFromRecents?.(c)
+    )
+    const sorted = recent.sort((a, b) => {
       if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
       return a.name.localeCompare(b.name)
     })

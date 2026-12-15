@@ -312,6 +312,7 @@ describe('EntityMutations.convertEntity', () => {
 
   it.each([
     ['Contents', 'reserved'],
+    ['Search', 'reserved'],
     ['Tasks Hub', 'reserved'],
     ['Projects', 'reserved'],
     ['Today', 'journal page'],
@@ -419,12 +420,14 @@ describe('EntityMutations.convertEntity', () => {
       [TASK, 'already is a Task or Project'],
       ['Tasks', 'needs the page'],
       ['Contents', 'needs the page'],
+      ['Favorites', 'needs the page'],
       ['Dec 5th, 2026', 'journal'],
       ['Parent', 'below it'],
       ['Board', 'whiteboard'],
     ])('refuses %s without renaming anything', async (name, message) => {
       const { fake, mutations } = await setup([
         { name: 'Contents', blocks: ['x'] },
+        { name: 'Favorites', blocks: ['x'] },
         { name: 'Dec 5th, 2026', blocks: ['x'], journal: true },
         { name: 'Parent', blocks: ['x'] },
         { name: 'Board', blocks: ['x'], type: 'whiteboard' },
@@ -444,10 +447,10 @@ describe('EntityMutations.convertEntity', () => {
       expect(fake.inspect.contents(res.newPageName)).toEqual(['Note'])
     })
 
-    it('still converts pages named like a Logseq view (not a built-in page)', async () => {
-      const { mutations } = await setup([{ name: 'Help', blocks: ['Note'] }])
-      const res = await mutations.convertPageToEntity('Help', 'task')
-      expect(res.newPageName).toBe('Tasks/(T-10) Help')
+    it('refuses pages named like a Logseq view, as it does built-in pages (U-42)', async () => {
+      const { fake, mutations } = await setup([{ name: 'Help', blocks: ['Note'] }])
+      await expect(mutations.convertPageToEntity('Help', 'task')).rejects.toThrow('needs the page')
+      expect(fake.Editor.renamePage).not.toHaveBeenCalled()
     })
 
     it('reports the page when its Block 1 cannot be written after the rename', async () => {
