@@ -435,6 +435,21 @@ describe('EntityMutations.convertEntity', () => {
       expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
     })
 
+    it('reports the page when Logseq returns no block for Block 1', async () => {
+      const { fake, mutations } = await setup([{ name: 'Some Page', blocks: ['Note'] }])
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      fake.Editor.insertBlock.mockResolvedValueOnce(null)
+      const res = await mutations.convertPageToEntity('Some Page', 'task')
+      expect(res.failedPages).toEqual(['Tasks/(T-10) Some Page'])
+      expect(fake.inspect.contents(res.newPageName)).toEqual(['Note'])
+    })
+
+    it('still converts pages named like a Logseq view (not a built-in page)', async () => {
+      const { mutations } = await setup([{ name: 'Help', blocks: ['Note'] }])
+      const res = await mutations.convertPageToEntity('Help', 'task')
+      expect(res.newPageName).toBe('Tasks/(T-10) Help')
+    })
+
     it('reports the page when its Block 1 cannot be written after the rename', async () => {
       const { fake, store, mutations } = await setup([{ name: 'Some Page', blocks: ['Note'] }])
       vi.spyOn(console, 'error').mockImplementation(() => {})

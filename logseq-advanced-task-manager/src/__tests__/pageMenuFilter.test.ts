@@ -66,6 +66,59 @@ describe('PageMenuFilter', () => {
     expect(loadMeta).toHaveBeenCalledWith('Dec 5th, 2026')
   })
 
+  it('keeps the remembered page while an item in the open menu is clicked', () => {
+    window.location.hash = '#/page/' + encodeURIComponent('Tasks/(T-1) Alpha')
+    const filter = new PageMenuFilter(document, vi.fn())
+    filter.noteTrigger(document.body)
+    renderMenu()
+    window.location.hash = '#/page/other'
+    filter.noteTrigger(document.querySelector('a.menu-link'))
+    filter.apply()
+    expect(visible()).toEqual(['Convert to Project', 'Convert to Page', 'Open in default app'])
+  })
+
+  it('hides nothing on a zoomed-in block (block UUID route)', () => {
+    window.location.hash = '#/page/6571f0a2-1b2c-4d5e-8f90-123456789abc'
+    const filter = new PageMenuFilter(document, vi.fn())
+    filter.noteTrigger(document.body)
+    renderMenu()
+    filter.apply()
+    expect(visible()).toHaveLength(4)
+  })
+
+  it('leaves links outside dropdown menus (e.g. autocomplete rows) alone', () => {
+    window.location.hash = '#/page/' + encodeURIComponent('Tasks/(T-1) Alpha')
+    document.body.innerHTML = '<div id="ui__ac"><a class="menu-link">Convert to Task</a></div>'
+    const filter = new PageMenuFilter(document, vi.fn())
+    filter.noteTrigger(document.body)
+    filter.apply()
+    expect(visible()).toEqual(['Convert to Task'])
+  })
+
+  it('filters a dropdown as soon as it is added, once started', async () => {
+    window.location.hash = '#/page/' + encodeURIComponent('Projects/(P-1) Main')
+    const filter = new PageMenuFilter(document, vi.fn())
+    filter.start()
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    renderMenu()
+    await vi.waitFor(() => expect(visible()).toEqual(['Convert to Task', 'Convert to Page', 'Open in default app']))
+    filter.destroy()
+  })
+
+  it('drops journal flags loaded before a graph switch', async () => {
+    window.location.hash = '#/page/' + encodeURIComponent('Dec 5th, 2026')
+    let resolve!: (m: { journal: boolean; whiteboard: boolean }) => void
+    const filter = new PageMenuFilter(document, () => new Promise((r) => (resolve = r)))
+    filter.noteTrigger(document.body)
+    filter.reset()
+    resolve({ journal: true, whiteboard: false })
+    await Promise.resolve()
+    filter.noteTrigger(document.body)
+    renderMenu()
+    filter.apply()
+    expect(visible()).toEqual(['Convert to Task', 'Convert to Project', 'Open in default app'])
+  })
+
   it('hides nothing when the page cannot be determined', () => {
     const filter = new PageMenuFilter(document, vi.fn())
     filter.noteTrigger(document.body)

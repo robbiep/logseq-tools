@@ -1,4 +1,3 @@
-import { PAGE_MENU_CONVERSIONS, PageMenuFilter } from './host/pageMenuFilter'
 import '@logseq/libs'
 import type { SettingSchemaDesc, SimpleCommandKeybinding } from '@logseq/libs/dist/LSPlugin'
 import { DbChangeProcessor, isHistoryTx } from './data/dbChangeProcessor'
@@ -9,6 +8,7 @@ import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
 import { TaskManagerStore } from './data/store'
 import { TodoSyncManager } from './data/todoSync'
 import { InlinePillsManager } from './host/inlinePills'
+import { PAGE_MENU_CONVERSIONS, PageMenuFilter } from './host/pageMenuFilter'
 import { clearReferenceEntityProps } from './host/referenceProps'
 import { HostDomObserver } from './host/observer'
 import { PageViewsManager } from './host/pageViews'
@@ -630,6 +630,7 @@ async function main(): Promise<void> {
     routeSeq++
     reconciler.resetForGraphChange()
     mutations.resetForGraphChange()
+    pageMenuFilter.reset()
   }
 
   /** Deletes the empty pages left at stale names the route has since moved off (DT-4). */

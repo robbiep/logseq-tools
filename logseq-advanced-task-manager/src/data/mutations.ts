@@ -2942,7 +2942,10 @@ export class EntityMutations {
         await logseq.Editor.updateBlock(first.uuid, block1Content)
         return
       }
+      await this.insertBlock1Above(pageUuid, first.uuid, block1Content, pageUuid, epoch)
+      return
     }
+    // Empty page: here `prependBlockInPage` does land first.
     await logseq.Editor.prependBlockInPage(pageUuid, block1Content)
   }
 
@@ -3106,22 +3109,33 @@ export class EntityMutations {
 
     // First block holds user-authored prose (manually created Task/Project page):
     // prepend a dedicated properties Block 1 above it so zero user text is lost.
-    // Not `prependBlockInPage(pageUuid)`: Logseq OG treats a uuid argument as a block and appends
-    // the new block as the page's LAST child, below the prose (it only lands first on an empty
-    // page, as in the branches above). Insert before the first block instead, then make sure it
-    // really is first.
     const next = patchPropertiesContent('', nextUpdates(''), nextMeta(''))
-    if (next) {
-      const inserted = await logseq.Editor.insertBlock(first.uuid, next, { before: true, sibling: true })
-      this.assertGraph(epoch)
-      if (!inserted?.uuid) throw new Error(`Block 1 of "${entity.originalName}" could not be written.`)
-      const after = await logseq.Editor.getPageBlocksTree(pageUuid)
-      this.assertGraph(epoch)
-      if (after?.[0]?.uuid !== inserted.uuid) {
-        await logseq.Editor.moveBlock(inserted.uuid, first.uuid, { before: true, children: false })
-      }
-    }
+    if (next) await this.insertBlock1Above(pageUuid, first.uuid, next, entity.originalName, epoch)
     return next
+  }
+
+  /**
+   * Inserts `content` as the page's new first block, above `firstUuid` (the current first block).
+   * Not `prependBlockInPage(pageUuid)`: Logseq OG treats a uuid argument as a block and appends
+   * the new block as the page's LAST child, below existing notes (it only lands first on an empty
+   * page). Inserts before the first block instead, then moves it up if it didn't land first.
+   */
+  private async insertBlock1Above(
+    pageUuid: string,
+    firstUuid: string,
+    content: string,
+    pageName: string,
+    epoch: number
+  ): Promise<void> {
+    const inserted = await logseq.Editor.insertBlock(firstUuid, content, { before: true, sibling: true })
+    this.assertGraph(epoch)
+    if (!inserted?.uuid) throw new Error(`Block 1 of "${pageName}" could not be written.`)
+    const after = await logseq.Editor.getPageBlocksTree(pageUuid)
+    this.assertGraph(epoch)
+    if (after?.[0]?.uuid !== inserted.uuid) {
+      await logseq.Editor.moveBlock(inserted.uuid, firstUuid, { before: true, children: false })
+      this.assertGraph(epoch)
+    }
   }
 
   /**
