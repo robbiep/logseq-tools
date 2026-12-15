@@ -2914,6 +2914,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(STYLES).toMatch(/\.latm-quick-add-row\s*\{[^}]*gap:\s*7px;[^}]*padding:\s*7px 16px 7px 37px;[^}]*font-size:\s*16px;/s)
     expect(STYLES).toMatch(/\.latm-quick-add-icon\s*\{[^}]*width:\s*18px;[^}]*height:\s*22px;[^}]*padding:\s*0;/s)
     expect(STYLES).toMatch(/\.latm-quick-add-input\s*\{[^}]*height:\s*22px;[^}]*padding:\s*0 !important;[^}]*font-size:\s*16px;[^}]*line-height:\s*22px;/s)
+    // U-32: typed text is fully opaque; only the placeholder is faded to 35%.
+    expect(STYLES).not.toMatch(/\.latm-quick-add-input\s*\{[^}]*opacity/s)
+    expect(STYLES).toMatch(/\.latm-quick-add-input::placeholder\s*\{[^}]*opacity:\s*35%;/s)
 
     // 2. Clicking the + button on the group "Add task to..." row opens the New Task modal with group defaults
     const inProgPlus = container.querySelector(
