@@ -1341,12 +1341,12 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   font-size: 16px;
   line-height: 22px;
   outline: none;
-  opacity: 35%;
 }
 
+/* Only the empty-state placeholder is faded; typed text stays fully opaque. */
 .latm-quick-add-input::placeholder {
   color: var(--ls-secondary-text-color, #94a3b8);
-  opacity: 0.75;
+  opacity: 35%;
 }
 
 /* ---------- Tasks Hub (Linear Classic) ---------- */
