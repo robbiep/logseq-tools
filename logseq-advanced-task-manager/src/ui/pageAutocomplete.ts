@@ -1,9 +1,14 @@
+import { parseEntityPageName } from '../model/naming'
 import {
   detectPageLinkTrigger,
   formatPageLinkInsertion,
   type PageLinkTrigger,
+  type PageSearchEntityDisplay,
   type PageSearchResult,
 } from '../model/pageIndex'
+import type { EntityRecord, PluginSettings } from '../model/types'
+import { isStatusClosed, resolveStatusDefinition } from '../model/workflows'
+import { createStatusIcon, createUiIcon } from './icons'
 import { positionAnchoredElement, toAnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
@@ -32,6 +37,44 @@ export interface PageAutocompleteOptions {
    * closed by outside clicks (the host popover owns that).
    */
   inlineContainer?: HTMLElement
+}
+
+export interface EntitySearchDisplayApi {
+  getEntity: (pageName: string) => EntityRecord | null
+  getSettings: () => PluginSettings
+}
+
+/**
+ * U-36: attaches `entity` display data to every existing (non-"Create page:") result whose name
+ * parses as a Task/Project page, like the Cmd+K rendering in `host/searchResults.ts`: ticket and
+ * title from the cached entity (falling back to the parsed name) and its resolved status. Other
+ * results are returned unchanged; `name` is never touched, so selection still inserts the full
+ * canonical page name.
+ */
+export function annotateEntitySearchResults(
+  results: PageSearchResult[],
+  api: EntitySearchDisplayApi
+): PageSearchResult[] {
+  let settings: PluginSettings | null = null
+  return results.map((result) => {
+    if (result.isNew) return result
+    const parsed = parseEntityPageName(result.name)
+    if (!parsed) return result
+    settings ??= api.getSettings()
+    const entity = api.getEntity(parsed.lowerName)
+    const entityType = entity?.entityType ?? parsed.entityType
+    const statusDef = resolveStatusDefinition(entityType, entity?.status ?? '', settings)
+    const display: PageSearchEntityDisplay = {
+      entityType,
+      ticketId: entity?.ticketId ?? parsed.ticketId,
+      title: entity?.title || parsed.title || parsed.originalName,
+      statusName: statusDef.name,
+      statusIcon: statusDef.icon,
+      statusColor: statusDef.color,
+      closed: isStatusClosed(entityType, statusDef, settings),
+    }
+    return { ...result, entity: display }
+  })
 }
 
 const IGNORED_KEYUP_KEYS = new Set(['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab'])
@@ -257,6 +300,8 @@ export class PageAutocompleteController {
         prefix.textContent = 'Create page: '
         titleEl.appendChild(prefix)
         titleEl.appendChild(this.doc.createTextNode(item.name))
+      } else if (item.entity) {
+        this.appendEntityTitle(titleEl, item.entity, queryText)
       } else {
         this.appendHighlightedText(titleEl, item.name, queryText)
       }
@@ -302,6 +347,49 @@ export class PageAutocompleteController {
 
     this.dropdownEl.appendChild(list)
     if (!this.inlineContainer) this.positionDropdown()
+  }
+
+  /**
+   * U-36: a Task/Project result as `[status icon] [project icon] [T-N pill] Title`, without the
+   * `Tasks/` / `Projects/` namespace. The status icon is a plain display-only span (no listeners,
+   * no status popover): a click on it reaches the row button and selects the result.
+   */
+  private appendEntityTitle(
+    titleEl: HTMLElement,
+    entity: PageSearchEntityDisplay,
+    query: string
+  ): void {
+    titleEl.classList.add(
+      'latm-page-ac-entity',
+      'latm-search-result',
+      entity.entityType === 'project' ? 'latm-search-result-project' : 'latm-search-result-task'
+    )
+    titleEl.classList.toggle('latm-search-result-completed', entity.closed)
+
+    const statusWrap = this.doc.createElement('span')
+    statusWrap.className = 'latm-search-status-icon latm-page-ac-status'
+    statusWrap.title = entity.statusName
+    statusWrap.appendChild(
+      createStatusIcon(this.doc, entity.statusIcon, entity.statusColor, 14)
+    )
+    titleEl.appendChild(statusWrap)
+
+    if (entity.entityType === 'project') {
+      const projIcon = this.doc.createElement('span')
+      projIcon.className = 'latm-pill-project-icon'
+      projIcon.appendChild(createUiIcon(this.doc, 'project', 12))
+      titleEl.appendChild(projIcon)
+    }
+
+    const ticket = this.doc.createElement('span')
+    ticket.className = 'latm-pill-ticket'
+    this.appendHighlightedText(ticket, entity.ticketId, query)
+    titleEl.appendChild(ticket)
+
+    const title = this.doc.createElement('span')
+    title.className = 'latm-search-title'
+    this.appendHighlightedText(title, entity.title, query)
+    titleEl.appendChild(title)
   }
 
   private appendHighlightedText(parent: HTMLElement, text: string, query: string): void {

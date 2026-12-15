@@ -6,12 +6,23 @@ import {
   normalizePageEntities,
   parseTitleSegments,
   rankPageMatches,
+  type PageSearchResult,
 } from '../model/pageIndex'
 import type { UiContext } from '../ui/context'
 import { closeActiveModal, openCreateProjectModal, openCreateTaskModal } from '../ui/modals'
-import { closeActivePageAutocomplete } from '../ui/pageAutocomplete'
+import {
+  annotateEntitySearchResults,
+  closeActivePageAutocomplete,
+  PageAutocompleteController,
+} from '../ui/pageAutocomplete'
 import { appendRichTitle } from '../ui/richTitle'
-import { createMockMutations, createMockStore, createMockUiContext } from './helpers/factories'
+import {
+  createMockMutations,
+  createMockStore,
+  createMockUiContext,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
 
 describe('pageIndex & [[Page]] trigger parsing', () => {
   it('detects unclosed [[ triggers accurately and consumes trailing ]]', () => {
@@ -295,5 +306,124 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
 
     links[0].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     expect(openPageSpy).toHaveBeenCalledWith('Alice', true)
+  })
+})
+
+describe('U-36: Task/Project results in the page autocomplete', () => {
+  const TASK = 'Tasks/(T-1) Task 1'
+  const PROJECT = 'Projects/(P-2) Launch Plan'
+  const store = createMockStore({
+    tasks: [createTaskRecord({ numericId: 1, title: 'Task 1', status: 'In Progress' })],
+    projects: [createProjectRecord({ numericId: 2, title: 'Launch Plan', status: 'Canceled' })],
+  })
+  const api = {
+    getEntity: (name: string) => store.getEntityByPageName(name),
+    getSettings: () => store.settings,
+  }
+  const baseResults = (): PageSearchResult[] => [
+    { name: TASK },
+    { name: PROJECT },
+    { name: 'Alice' },
+    { name: 'Tasks/(T-9) Draft', isNew: true },
+  ]
+
+  afterEach(() => {
+    closeActivePageAutocomplete()
+    document.body.innerHTML = ''
+  })
+
+  it('annotates existing Task/Project results only, keeping the canonical name', () => {
+    const [task, project, plain, created] = annotateEntitySearchResults(baseResults(), api)
+    expect(task.name).toBe(TASK)
+    expect(task.entity).toMatchObject({
+      entityType: 'task',
+      ticketId: 'T-1',
+      title: 'Task 1',
+      statusName: 'In Progress',
+      closed: false,
+    })
+    expect(project.name).toBe(PROJECT)
+    expect(project.entity).toMatchObject({
+      entityType: 'project',
+      ticketId: 'P-2',
+      title: 'Launch Plan',
+      statusName: 'Canceled',
+      closed: true,
+    })
+    expect(plain).toEqual({ name: 'Alice' })
+    expect(created).toEqual({ name: 'Tasks/(T-9) Draft', isNew: true })
+  })
+
+  const mount = (mode: 'wikilink' | 'whole-value', results: PageSearchResult[]) => {
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    const onApplied = vi.fn()
+    const ac = new PageAutocompleteController({
+      doc: document,
+      input,
+      mode,
+      searchPages: async () => annotateEntitySearchResults(results, api),
+      onApplied,
+    })
+    return { input, ac, onApplied }
+  }
+
+  const items = () => Array.from(document.querySelectorAll<HTMLElement>('.latm-page-ac-item'))
+
+  it('renders a ticket pill, a display-only status icon and the title without the namespace', async () => {
+    const { input, ac } = mount('whole-value', baseResults())
+    input.value = 'task'
+    input.dispatchEvent(new Event('input'))
+    await vi.waitFor(() => expect(items()).toHaveLength(4))
+
+    const [task, project, plain, created] = items()
+    expect(task.textContent).toBe('T-1Task 1')
+    expect(task.querySelector('.latm-pill-ticket')?.textContent).toBe('T-1')
+    const icon = task.querySelector('.latm-page-ac-status')
+    expect(icon?.getAttribute('title')).toBe('In Progress')
+    expect(icon?.querySelector('svg')).not.toBeNull()
+    // Display-only: a plain span, not a button or other control.
+    expect(task.querySelector('.latm-page-ac-title button, [role="button"]')).toBeNull()
+    // The query is highlighted in the shown title, not in a hidden namespace.
+    expect(task.querySelector('.latm-search-title mark')?.textContent).toBe('Task')
+
+    expect(project.textContent).toBe('P-2Launch Plan')
+    expect(project.querySelector('.latm-pill-project-icon')).not.toBeNull()
+    expect(project.querySelector('.latm-search-result-completed')).not.toBeNull()
+    expect(project.textContent).not.toContain('Projects/')
+
+    // Other pages and "Create page:" entries keep their existing rendering.
+    expect(plain.querySelector('.latm-pill-ticket, .latm-page-ac-status')).toBeNull()
+    expect(plain.textContent).toBe('Alice')
+    expect(created.querySelector('.latm-pill-ticket, .latm-page-ac-status')).toBeNull()
+    expect(created.textContent).toContain('Create page: Tasks/(T-9) Draft')
+    ac.destroy()
+  })
+
+  it('clicking the status icon selects the result and saves the full page name', async () => {
+    const { input, ac, onApplied } = mount('whole-value', baseResults())
+    input.value = 'launch'
+    input.dispatchEvent(new Event('input'))
+    await vi.waitFor(() => expect(items().length).toBeGreaterThan(0))
+
+    const icon = items()[1].querySelector('.latm-page-ac-status') as HTMLElement
+    icon.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(input.value).toBe(PROJECT)
+    expect(onApplied).toHaveBeenCalledWith(PROJECT)
+    expect(document.querySelector('[data-latm-mount="page-autocomplete"]')).toBeNull()
+    ac.destroy()
+  })
+
+  it('keyboard selection in wiki-link mode inserts the canonical [[Tasks/...]] link', async () => {
+    const { input, ac } = mount('wikilink', baseResults())
+    input.value = 'See [[task'
+    input.setSelectionRange(10, 10)
+    input.dispatchEvent(new Event('input'))
+    await vi.waitFor(() => expect(items().length).toBeGreaterThan(0))
+
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })
+    expect(ac.handleKeyDown(enter)).toBe(true)
+    expect(input.value).toBe(`See [[${TASK}]]`)
+    ac.destroy()
   })
 })

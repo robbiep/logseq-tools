@@ -1,5 +1,5 @@
 import { normalizePropertyObject } from './properties'
-import type { CustomPropertyPageFilter } from './types'
+import type { CustomPropertyPageFilter, EntityType, StatusIconId } from './types'
 
 export interface RawPageEntity {
   originalName?: string
@@ -26,11 +26,30 @@ export interface PageSearchOptions {
   limit?: number
 }
 
+/**
+ * U-36: how a `Tasks/(T-N) …` / `Projects/(P-N) …` result is shown in the plugin's page
+ * autocomplete (ticket pill, display-only status icon, title without the namespace). Attached by
+ * `annotateEntitySearchResults` (`ui/pageAutocomplete.ts`) where `searchPages` is wired; the
+ * result's `name` stays the full canonical page name that selection inserts.
+ */
+export interface PageSearchEntityDisplay {
+  entityType: EntityType
+  ticketId: string
+  title: string
+  statusName: string
+  statusIcon: StatusIconId
+  statusColor: string
+  /** The status is a closed (done/canceled) one: the row is dimmed and struck through. */
+  closed: boolean
+}
+
 export interface PageSearchResult {
   name: string
   matchedAlias?: string
   isJournal?: boolean
   isNew?: boolean
+  /** Present on existing Task/Project pages (U-36); never on "Create page:" entries. */
+  entity?: PageSearchEntityDisplay
 }
 
 export interface PageLinkTrigger {
