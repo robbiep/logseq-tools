@@ -243,7 +243,12 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
     expect(checked()).toEqual(['Bug', 'UI'])
     expect(listNames()).toEqual(['Ops'])
 
-    clickLabel('UI') // the Selected row itself deselects
+    onChange.mockClear()
+    clickLabel('UI') // U-31: the Selected chip itself does nothing
+    expect(onChange).not.toHaveBeenCalled()
+    expect(checked()).toEqual(['Bug', 'UI'])
+
+    removeBtn('UI').click()
     expect(onChange).toHaveBeenLastCalledWith(['Bug'])
     expect(checked()).toEqual(['Bug'])
     expect(listNames()).toEqual(['Ops', 'UI'])

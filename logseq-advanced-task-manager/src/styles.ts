@@ -669,6 +669,11 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   box-sizing: border-box;
 }
 
+.latm-labels-selected-row > .latm-popover-item {
+  cursor: default;
+  background: transparent;
+}
+
 .latm-labels-selected-body {
   overflow-y: auto;
   padding: 0 4px 4px;

@@ -586,7 +586,7 @@ export interface OptionPickerOptions {
  *
  * Values match ignoring case: an opening or live value equal to a known option ignoring case is
  * shown (and written back) as that option. In single mode, picking an unselected value writes
- * `[value]` and closes the picker; the Selected row, `×` and `Clear` write `[]` and keep it open.
+ * `[value]` and closes the picker; the Selected row's `×` and `Clear` write `[]` and keep it open.
  * In multi mode every toggle writes the full list and keeps it open.
  *
  * With `live`, the selection follows changes the picker did not make itself, e.g. a Logseq
@@ -713,12 +713,11 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     opts.onChange(next)
   }
 
-  /** One option chip, identical in both sections (click toggles). */
+  /** One option chip, identical in both sections; only the unselected list's chip is clickable (U-31: Selected removes via `×` only). */
   const optionItem = (value: string): HTMLButtonElement => {
     const item = createChipPickerItem(doc, { label: value, color: colorOf(value) })
     item.title = value
     if (opts.optionAttr) item.setAttribute(opts.optionAttr, value)
-    item.addEventListener('click', () => toggle(value))
     return item
   }
 
@@ -886,6 +885,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     const nodes: HTMLElement[] = []
     for (const value of matching) {
       const item = optionItem(value)
+      item.addEventListener('click', () => toggle(value))
       const edit = editButton(value)
       if (!edit) {
         nodes.push(item)
