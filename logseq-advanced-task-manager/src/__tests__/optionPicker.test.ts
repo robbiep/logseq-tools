@@ -1,46 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_CUSTOM_PROPERTY_OPTIONS } from '../model/customProperties'
 import type { CustomPropertyDef } from '../model/types'
-import { closeActivePicker, hasActivePicker, openOptionPicker, type OptionPickerOptions } from '../ui/pickers'
+import { closeActivePicker, hasActivePicker } from '../ui/pickers'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
-
-const ANCHOR = { top: 0, left: 0, bottom: 10, right: 10, width: 10, height: 10 }
-
-const pop = () => document.querySelector<HTMLElement>('.latm-option-picker')
-const section = () => document.querySelector<HTMLElement>('[data-latm-labels-selected]')
-const list = () => pop()!.querySelector<HTMLElement>('.latm-popover-list')!
-const input = () => pop()!.querySelector<HTMLInputElement>('.latm-popover-search')!
-const names = (root: ParentNode | null) =>
-  root ? Array.from(root.querySelectorAll('.latm-popover-item-label')).map((el) => el.textContent) : []
-const selectedNames = () => names(section())
-const listNames = () => names(list())
-const clickValue = (name: string) =>
-  Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-popover-item'))
-    .find((b) => b.querySelector('.latm-popover-item-label')?.textContent === name)!
-    .click()
-const removeBtn = (value: string) =>
-  document.querySelector<HTMLButtonElement>(`[data-latm-label-remove="${value}"]`)!
-const type = (value: string) => {
-  input().value = value
-  input().dispatchEvent(new Event('input'))
-}
-const pressEnter = () => input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
-
-function open(extra: Partial<OptionPickerOptions> = {}) {
-  const onChange = vi.fn()
-  openOptionPicker(document, ANCHOR, {
-    mode: 'multi',
-    name: 'Areas',
-    placeholder: 'Filter...',
-    selected: [],
-    options: ['UI', 'API', 'Docs'],
-    onChange,
-    colorOf: () => '#64748b',
-    ...extra,
-  })
-  return onChange
-}
+import {
+  clickValue,
+  input,
+  list,
+  listNames,
+  openTestPicker as open,
+  pressEnter,
+  removeBtn,
+  section,
+  selectedNames,
+  type,
+} from './helpers/optionPicker'
 
 describe('openOptionPicker (U-18-1)', () => {
   beforeEach(() => {

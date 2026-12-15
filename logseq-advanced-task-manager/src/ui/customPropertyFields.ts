@@ -42,7 +42,12 @@ import {
 } from '../model/customProperties'
 import { formatLinkMarkdown, getLinkHref, linkDisplayText, linkPillText, parseLinkValue } from '../model/linkValue'
 import { parseEntityPageName, stripWikiLink } from '../model/naming'
-import type { CustomPropertyDef, CustomPropertyValue, EntityRecord, GraphState } from '../model/types'
+import type {
+  CustomPropertyDef,
+  CustomPropertyOption,
+  CustomPropertyValue,
+  EntityRecord,
+} from '../model/types'
 import { getLabelColor } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
@@ -53,6 +58,8 @@ import { PageAutocompleteController } from './pageAutocomplete'
 import { createRemovableChip } from './chips'
 import { createBasePopover, openOptionPicker } from './pickers'
 import { customOptionEditHandlers } from './optionEditActions'
+import { applyOptionChangeToDefs } from '../model/optionEdits'
+import { persistGraphStatePatch } from './sortUi'
 import {
   createHeaderPropertyActions,
   createPropertyActionBar,
@@ -657,7 +664,9 @@ function openNodePopover(
  * ones at once; hand-typed values that are not options stay shown and removable, without one
  * (their color isn't stored). Every value gets Rename / Delete (U-29, `customOptionEditHandlers`:
  * graph-wide; a configured option is renamed/removed in the definition too, and the last
- * configured option can't be deleted).
+ * configured option can't be deleted). `Cmd+Z` of a creation in the open dialog (U-28) deselects
+ * the value and removes the option from the definition again; `Cmd+Shift+Z` re-adds it with the
+ * color it had.
  */
 function openOptionsPopover(
   ctx: UiContext,
@@ -675,6 +684,11 @@ function openOptionsPopover(
     const current = store.settings.customProperties.find((d) => d.key === def.key) ?? def
     return current.options?.find((o) => o.value.toLowerCase() === lower)
   }
+  /**
+   * Options removed by undoing their creation (U-28), by lowercased value, so redo keeps their
+   * color (as does re-creating the same value by hand while this dialog is open).
+   */
+  const undoneOptions = new Map<string, CustomPropertyOption>()
   openOptionPicker(doc, anchor, {
     mode: multi ? 'multi' : 'single',
     name: def.label,
@@ -684,7 +698,11 @@ function openOptionsPopover(
     onChange: (next) => save(ctx, entity, def, multi ? (next.length > 0 ? next : null) : (next[0] ?? null)),
     allowCreate: true,
     createValue: (query) => addCustomPropertyOption(store.settings.customProperties, def.key, query)?.value ?? null,
-    onCreate: (value) => saveNewOption(ctx, def.key, value),
+    onCreate: (value) => saveNewOption(ctx, def.key, value, undoneOptions.get(value.toLowerCase())?.color),
+    onUndoCreate: (value) => {
+      const removed = removeOption(ctx, def.key, value)
+      if (removed) undoneOptions.set(value.toLowerCase(), removed)
+    },
     live: {
       read: () => {
         const current =
@@ -714,9 +732,7 @@ function saveOptionColor(ctx: UiContext, key: string, value: string, color: stri
   const current = ctx.store.settings.customProperties
   const next = setCustomPropertyOptionColor(current, key, value, color)
   if (next === current) return
-  const patch: Partial<GraphState> = { customProperties: [...next] }
-  if (ctx.saveGraphState) ctx.saveGraphState(patch)
-  else ctx.store.updateGraphState(patch)
+  persistGraphStatePatch(ctx, { customProperties: [...next] })
 }
 
 /**
@@ -724,13 +740,27 @@ function saveOptionColor(ctx: UiContext, key: string, value: string, color: stri
  * notifying the store so Settings and every other dialog list it. Nothing is written when it
  * is already an option or can't be added (see `addCustomPropertyOption`).
  */
-function saveNewOption(ctx: UiContext, key: string, value: string): void {
+function saveNewOption(ctx: UiContext, key: string, value: string, color?: string): void {
   const current = ctx.store.settings.customProperties
-  const next = addCustomPropertyOption(current, key, value)?.defs
+  let next = addCustomPropertyOption(current, key, value)?.defs
   if (!next || next === current) return
-  const patch: Partial<GraphState> = { customProperties: [...next] }
-  if (ctx.saveGraphState) ctx.saveGraphState(patch)
-  else ctx.store.updateGraphState(patch)
+  if (color) next = setCustomPropertyOptionColor(next, key, value, color)
+  persistGraphStatePatch(ctx, { customProperties: [...next] })
+}
+
+/**
+ * Removes option `value` from property `key` (`[[Tasks]]` `latm-state` `customProperties`) when
+ * the dialog undoes its creation (U-28), even if it was the last one (as before it was created).
+ * Returns the removed option, or `null` if it is gone.
+ */
+function removeOption(ctx: UiContext, key: string, value: string): CustomPropertyOption | null {
+  const defs = ctx.store.settings.customProperties
+  const lower = value.toLowerCase()
+  const removed = defs.find((d) => d.key === key)?.options?.find((o) => o.value.toLowerCase() === lower)
+  const next = applyOptionChangeToDefs(defs, key, { from: value, to: null }, { allowEmpty: true })
+  if (!removed || !next || next === defs) return null
+  persistGraphStatePatch(ctx, { customProperties: [...next] })
+  return { ...removed }
 }
 
 /** The label of a current-value row (`createPropertyActionBar`'s `current`). */
