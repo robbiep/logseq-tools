@@ -2,10 +2,10 @@ import { isGraphChangedError } from './data/graphChanged'
 import type { UiContext } from './ui/context'
 
 /** Logseq's RPC bridge can reject with strings or plain objects, not only `Error`s. */
-function describeError(err: unknown): string {
+function describeError(err: unknown, fallback = 'Unknown error'): string {
   if (typeof err === 'string' && err) return err
   const message = (err as { message?: unknown } | null | undefined)?.message
-  return typeof message === 'string' && message ? message : 'Unknown error'
+  return typeof message === 'string' && message ? message : fallback
 }
 
 /**
@@ -25,6 +25,25 @@ export function showFailureToast(
   }
   console.error(`[logseq-advanced-task-manager] ${label}:`, err)
   ctx.showToast(`${label}: ${describeError(err)}`, 'error')
+}
+
+/**
+ * Shows a caught error's own message (already user-facing, e.g. a rename conflict) as an error
+ * toast, without `showFailureToast`'s label prefix; `fallback` when it has none. Like
+ * `showFailureToast`, a `GraphChangedError` is shown as a warning (and logged with
+ * `console.warn`, by `showFailureToast`); any other error is logged with `console.error`.
+ */
+export function showErrorMessageToast(
+  ctx: Pick<UiContext, 'showToast'>,
+  err: unknown,
+  fallback = 'Update failed'
+): void {
+  if (isGraphChangedError(err)) {
+    showFailureToast(ctx, err)
+    return
+  }
+  console.error('[logseq-advanced-task-manager]', err)
+  ctx.showToast(describeError(err, fallback), 'error')
 }
 
 /**

@@ -21,6 +21,7 @@ import { WordUndoHistory, type TextState } from './textUndo'
 import { openOptionEditMenu, type OptionUsage } from './optionEditMenu'
 import { applyOptionChangeToList, validateOptionRename } from '../model/optionEdits'
 import { closePopover, hasOpenChildPopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import { showErrorMessageToast } from '../reportFailure'
 
 export function hasActivePicker(): boolean {
   return isPopoverOpen(POPOVER_KEYS.picker)
@@ -251,7 +252,7 @@ export async function createProjectInline(
     }
     return res.project
   } catch (err) {
-    ctx.showToast((err as Error).message, 'error')
+    showErrorMessageToast(ctx, err)
     return null
   }
 }

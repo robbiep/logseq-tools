@@ -34,7 +34,7 @@ import {
   resolveStatusDefinition,
   resolveStatusGroup,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
+import { reportFailure, showFailureToast } from '../reportFailure'
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
@@ -75,6 +75,7 @@ import {
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import { appendRichTitle } from './richTitle'
 import { openStatusPopover } from './statusPopover'
+import { sanitizeTitleForPageName } from '../model/naming'
 
 const groupedListControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
 const groupedListCleanups = new WeakMap<HTMLElement, Array<() => void>>()
@@ -1244,6 +1245,11 @@ export function renderGroupedList(
           e.preventDefault()
           const rawTitle = quickInput.value.trim()
           if (!rawTitle) return
+          // Invalid input is a warning, not a failed create (`createTask` would throw for it).
+          if (!sanitizeTitleForPageName(rawTitle).sanitized) {
+            ctx.showToast('Please enter a valid task title.', 'warning')
+            return
+          }
           try {
             const defaults = getGroupDefaults(
               group,
@@ -1262,7 +1268,7 @@ export function renderGroupedList(
               ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
             }
           } catch (err) {
-            ctx.showToast((err as Error).message, 'warning')
+            showFailureToast(ctx, err, 'Could not create task')
           } finally {
             quickInput.disabled = false
           }
@@ -2187,6 +2193,10 @@ function renderTaskRowAndSubtasks(
         e.preventDefault()
         const rawTitle = addSubInput.value.trim()
         if (!rawTitle) return
+        if (!sanitizeTitleForPageName(rawTitle).sanitized) {
+          ctx.showToast('Please enter a valid task title.', 'warning')
+          return
+        }
         try {
           addSubInput.disabled = true
           const parent = store.getTask(task.lowerName) ?? task
@@ -2201,7 +2211,7 @@ function renderTaskRowAndSubtasks(
             ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
           }
         } catch (err) {
-          ctx.showToast((err as Error).message, 'warning')
+          showFailureToast(ctx, err, 'Could not create task')
         } finally {
           addSubInput.disabled = false
         }

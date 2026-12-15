@@ -519,6 +519,9 @@ export class TaskManagerStore {
       showCompletedByDefault: src.showCompletedByDefault,
       enableLinkedTodoSync: src.enableLinkedTodoSync,
       customPropertiesLayout: src.customPropertiesLayout,
+      showNotifications: src.showNotifications,
+      showErrorNotifications: src.showErrorNotifications,
+      showInfoNotifications: src.showInfoNotifications,
     }
     this.settings = buildMergedSettings(this.rawLocalSettings, this.graphState)
     this.rebuildLabels()

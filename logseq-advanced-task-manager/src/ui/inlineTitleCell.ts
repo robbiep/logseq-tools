@@ -13,6 +13,7 @@ import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { beginTitleEdit } from './titleEditGuard'
+import { showErrorMessageToast } from '../reportFailure'
 
 export interface InlineTitleAreaOptions {
   doc: Document
@@ -158,7 +159,7 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
         }
         renderDisplay()
       } catch (err) {
-        ctx.showToast((err as Error).message, 'error')
+        showErrorMessageToast(ctx, err)
         renderDisplay()
       } finally {
         // End the edit only once the rename settles (DT-4): renders held back while it was open
