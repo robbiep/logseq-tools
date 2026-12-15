@@ -3106,9 +3106,20 @@ export class EntityMutations {
 
     // First block holds user-authored prose (manually created Task/Project page):
     // prepend a dedicated properties Block 1 above it so zero user text is lost.
+    // Not `prependBlockInPage(pageUuid)`: Logseq OG treats a uuid argument as a block and appends
+    // the new block as the page's LAST child, below the prose (it only lands first on an empty
+    // page, as in the branches above). Insert before the first block instead, then make sure it
+    // really is first.
     const next = patchPropertiesContent('', nextUpdates(''), nextMeta(''))
     if (next) {
-      await logseq.Editor.prependBlockInPage(pageUuid, next)
+      const inserted = await logseq.Editor.insertBlock(first.uuid, next, { before: true, sibling: true })
+      this.assertGraph(epoch)
+      if (!inserted?.uuid) throw new Error(`Block 1 of "${entity.originalName}" could not be written.`)
+      const after = await logseq.Editor.getPageBlocksTree(pageUuid)
+      this.assertGraph(epoch)
+      if (after?.[0]?.uuid !== inserted.uuid) {
+        await logseq.Editor.moveBlock(inserted.uuid, first.uuid, { before: true, children: false })
+      }
     }
     return next
   }
