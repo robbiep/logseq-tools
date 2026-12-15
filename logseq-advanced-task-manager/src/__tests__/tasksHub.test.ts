@@ -1463,6 +1463,62 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(STYLES).not.toContain('latm-row-proj-edit-btn')
   })
 
+  it('shows the project resolved status icon on task rows (List + Table) and in the Projects table status column', () => {
+    const iconOf = (el: Element | null) => {
+      const svg = el?.querySelector('svg[data-latm-icon]')
+      return {
+        icon: svg?.getAttribute('data-latm-icon') ?? null,
+        color: svg?.querySelector('[stroke]')?.getAttribute('stroke') ?? null,
+      }
+    }
+    const projLink = () =>
+      container.querySelector('[data-latm-task-ticket="T-1"] .latm-row-proj-link') as HTMLButtonElement
+
+    // List view: P-1 is "Active" -> circle-half, #3b82f6, no plain dot; label/tooltip unchanged.
+    renderTasksHub(container, ctx, state)
+    expect(iconOf(projLink())).toEqual({ icon: 'circle-half', color: '#3b82f6' })
+    expect(projLink().querySelector('.latm-dot')).toBeNull()
+    expect(projLink().textContent).toBe('Linear Redesign')
+    expect(projLink().getAttribute('aria-label')).toBe('Project: P-1 Linear Redesign')
+
+    // Table view: Project column badge shows the same icon.
+    state.taskViewMode = 'table'
+    renderTasksHub(container, ctx, state)
+    const tableLink = container.querySelector(
+      '[data-latm-task-ticket="T-1"] .latm-task-col-proj .latm-row-proj-link'
+    )
+    expect(iconOf(tableLink)).toEqual({ icon: 'circle-half', color: '#3b82f6' })
+    expect(tableLink?.querySelector('.latm-dot')).toBeNull()
+
+    // Changing the project's status is reflected on the task row.
+    ctx.store.getProject('Projects/(P-1) Linear Redesign')!.status = 'On Hold'
+    renderTasksHub(container, ctx, state)
+    expect(iconOf(projLink())).toEqual({ icon: 'pause-circle', color: '#f59e0b' })
+
+    // Editing the status's icon/color in Settings is reflected too.
+    ctx.store.updateGraphState(
+      {
+        projectStatuses: ctx.store.settings.projectStatuses.map((st) =>
+          st.name === 'On Hold' ? { ...st, icon: 'hourglass', color: '#ef4444' } : st
+        ),
+      },
+      { persist: false }
+    )
+    renderTasksHub(container, ctx, state)
+    expect(iconOf(projLink())).toEqual({ icon: 'hourglass', color: '#ef4444' })
+
+    // Projects pane Table view: the Status column pill uses the status icon, not a dot.
+    state.activePane = 'projects'
+    state.projectViewMode = 'table'
+    renderTasksHub(container, ctx, state)
+    const statusPill = container.querySelector(
+      '[data-latm-project-ticket="P-3"] .latm-proj-col-status .latm-proj-status-pill'
+    )
+    expect(iconOf(statusPill)).toEqual({ icon: 'circle', color: '#94a3b8' })
+    expect(statusPill?.querySelector('.latm-dot')).toBeNull()
+    expect(statusPill?.textContent).toBe('Planned')
+  })
+
   it('toggles (inflates and deflates) Filter and Display popovers when clicking their buttons repeatedly', async () => {
     renderTasksHub(container, ctx, state)
 
