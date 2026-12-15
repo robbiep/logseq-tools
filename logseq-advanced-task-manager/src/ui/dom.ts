@@ -31,3 +31,8 @@ export function asHostElement(
   const parent = (target as { parentElement?: unknown }).parentElement
   return isHostElement(parent) ? parent : null
 }
+
+/** True for a text-editing element (`input`, `textarea`, `select`, editable content): its keys are its own. */
+export function isEditableElement(el: Element): boolean {
+  return el.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+}
