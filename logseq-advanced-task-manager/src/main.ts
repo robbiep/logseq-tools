@@ -108,8 +108,7 @@ const SETTINGS_SCHEMA: SettingSchemaDesc[] = [
     type: 'boolean',
     default: true,
     title: 'Errors',
-    description:
-      'Failed operations, edits, commands, syncing and ticket reconciliation; warnings about invalid input or missing preconditions (e.g. empty title, unclosed [[, cursor not in a block), partial failures and conflicts, and edits stopped by a graph switch.',
+    description: 'Failures, invalid input, conflicts, partial failures and edits stopped by a graph switch.',
   },
   {
     key: 'showInfoNotifications',
@@ -237,7 +236,9 @@ async function main(): Promise<void> {
       await (hostDoc.defaultView?.navigator || navigator).clipboard.writeText(text)
       showToast(`Copied ${text}`, 'success')
     } catch {
-      showToast(text, 'info')
+      // A failure, so a warning (Errors group): still shown with Info toasts off, and the text
+      // in it is the user's only way to copy it by hand.
+      showToast(`Could not copy to clipboard: ${text}`, 'warning')
     }
   }
 

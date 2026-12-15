@@ -144,6 +144,26 @@ describe('toast classification', () => {
     consoleError.mockRestore()
     document.body.innerHTML = ''
   })
+
+  it('reports a quick-add title that sanitizes to nothing as a warning, without creating', () => {
+    const ctx = createMockUiContext()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderGroupedList(container, ctx, {
+      groupBy: 'none',
+      tasks: [createTaskRecord({ numericId: 1, title: 'One', status: 'Todo' })],
+      projects: [],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+    })
+    const quickInput = container.querySelector('.latm-quick-add-input') as HTMLInputElement
+    quickInput.value = '[[]]'
+    quickInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(ctx.showToast).toHaveBeenCalledWith('Please enter a valid task title.', 'warning')
+    expect(ctx.mutations.createTask).not.toHaveBeenCalled()
+    document.body.innerHTML = ''
+  })
 })
 
 describe('Settings drawer notifications', () => {

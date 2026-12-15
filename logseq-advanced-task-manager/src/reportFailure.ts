@@ -30,7 +30,8 @@ export function showFailureToast(
 /**
  * Shows a caught error's own message (already user-facing, e.g. a rename conflict) as an error
  * toast, without `showFailureToast`'s label prefix; `fallback` when it has none. Like
- * `showFailureToast`, a `GraphChangedError` is shown as a warning, and the error is logged.
+ * `showFailureToast`, a `GraphChangedError` is shown as a warning (and logged with
+ * `console.warn`, by `showFailureToast`); any other error is logged with `console.error`.
  */
 export function showErrorMessageToast(
   ctx: Pick<UiContext, 'showToast'>,

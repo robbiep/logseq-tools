@@ -872,11 +872,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
       const heading = doc.createElement('div')
       heading.className = 'latm-form-label'
       heading.textContent = 'Notifications'
-      const master = makeCheckbox('Show notifications', draft.notifications.showNotifications, (v) => {
-        draft.notifications.showNotifications = v
-        syncGroups()
-      })
-      master.querySelector('input')!.setAttribute('data-latm-setting', 'showNotifications')
       const groups = doc.createElement('div')
       groups.className = 'latm-settings-notification-groups'
       const groupLabels: ReadonlyArray<readonly [NotificationGroup, string]> = [
@@ -899,6 +894,11 @@ export function openSettingsDrawer(ctx: UiContext): void {
         groups.classList.toggle('latm-settings-notification-groups-disabled', off)
         for (const input of groupInputs) input.disabled = off
       }
+      const master = makeCheckbox('Show notifications', draft.notifications.showNotifications, (v) => {
+        draft.notifications.showNotifications = v
+        syncGroups()
+      })
+      master.querySelector('input')!.setAttribute('data-latm-setting', 'showNotifications')
       syncGroups()
       section.append(heading, master, groups)
       return section
