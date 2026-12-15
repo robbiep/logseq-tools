@@ -2097,6 +2097,11 @@ function renderTaskRowAndSubtasks(
       dateLbl.className = 'latm-tabular-nums'
       dateLbl.textContent = formatShortDateDisplay(dateText, undefined, store.dateFormat)
       dateBtn.appendChild(dateLbl)
+    } else {
+      // Empty state: hover-revealed ghost button shows icon + "Due" (mirrors "+ Project").
+      const dueLbl = doc.createElement('span')
+      dueLbl.textContent = 'Due'
+      dateBtn.appendChild(dueLbl)
     }
     dateBtn.setAttribute('data-latm-row-action', 'date')
     right.appendChild(dateBtn)
