@@ -34,7 +34,7 @@ import {
   resolveStatusDefinition,
   resolveStatusGroup,
 } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
+import { reportFailure, showFailureToast } from '../reportFailure'
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
@@ -1262,7 +1262,7 @@ export function renderGroupedList(
               ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
             }
           } catch (err) {
-            ctx.showToast((err as Error).message, 'warning')
+            showFailureToast(ctx, err, 'Could not create task')
           } finally {
             quickInput.disabled = false
           }
@@ -2201,7 +2201,7 @@ function renderTaskRowAndSubtasks(
             ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
           }
         } catch (err) {
-          ctx.showToast((err as Error).message, 'warning')
+          showFailureToast(ctx, err, 'Could not create task')
         } finally {
           addSubInput.disabled = false
         }

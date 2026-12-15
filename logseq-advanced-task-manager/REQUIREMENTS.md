@@ -237,6 +237,8 @@ Exposed in `logseq.useSettingsSchema` (keys and defaults are a plugin contract):
 - `showCompletedByDefault`: `boolean` (default `false`) — initial **Show Completed** state of the embedded task list on Project pages, and whether closed Projects appear as group headers in the Hub Tasks pane outside the `Closed`/`All` tabs. Task visibility in the Hub itself is governed by the status-group tabs.
 - `enableLinkedTodoSync`: `boolean` (default `true`) — toggles 2-way marker sync on blocks like `TODO [[Tasks/(T-42) ...]]`.
 - `customPropertiesLayout`: `'Wrap' | 'Vertical'` (default `'Wrap'`) — arrangement of custom properties on Task/Project page headers (main view and right sidebar): inline with the built-in properties, or stacked one per line below them. Built-in properties always wrap horizontally.
+- `showNotifications`: `boolean` (default `true`) — master toggle for plugin toast notifications (U-30). When `false`, no toast shows, regardless of the group toggles, whose values are kept.
+- `showErrorNotifications`, `showInfoNotifications`: `boolean` (default `true`) — show toasts of the **Errors** group (`error` status: failed operations, mutations, commands, syncing, reconciliation; and `warning`: input validation and precondition notices, partial failures/conflicts, mid-edit graph-switch aborts) and the **Info** group (`success` / `info`: confirmations, routine action feedback and informational notices). Shown in the Settings drawer's **Notifications** section (group toggles disabled while the master is off; **Reset Defaults** turns all three on). Only toasts are filtered: console logging, inline validation, modals and the bulk-progress dialog always work.
 
 ### 4.3 Graph-Scoped State (`[[Tasks]]` metadata comment)
 Persisted on the `[[Tasks]]` page (`pages/Tasks.md`) as a single-line HTML comment block: `<!-- latm-state: {"v":1,...} -->`. Fields:
@@ -522,6 +524,7 @@ logseq-advanced-task-manager/
     │   ├── naming.ts              # Parse/format Tasks/(T-N) & Projects/(P-N), sanitizeTitle, nextId, wiki-link helpers
     │   ├── properties.ts          # Parse/serialize/patch Block 1 properties non-destructively, rename link rewriting
     │   ├── workflows.ts           # Default statuses, fixed status groups, icon catalog, categories, marker <-> category, status migrations
+    │   ├── notifications.ts       # Toast groups (errors+warnings / info), notification setting toggles, createNotifier filter
     │   ├── dates.ts               # preferredDateFormat formatting, timestamps, natural-language & Org date parsing, overdue checks
     │   ├── hierarchy.ts           # Cycle-safe subtask trees, filtered trees with context rows, descendants, progress rollups
     │   ├── query.ts               # Filter/search/sort/group engine, hierarchy-preserving status-tab filtering, custom-order move planner

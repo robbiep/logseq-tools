@@ -42,6 +42,7 @@ import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { beginTitleEdit } from './titleEditGuard'
+import { showErrorMessageToast } from '../reportFailure'
 
 export interface TaskViewState {
   subtasksCollapsed: boolean
@@ -267,7 +268,7 @@ export function renderTaskHeader(
           // No navigation: see the matching comment in `projectHeader.ts`.
         }
       } catch (err) {
-        ctx.showToast((err as Error).message, 'error')
+        showErrorMessageToast(ctx, err)
         renderTitleDisplay()
       } finally {
         // End the edit only once the rename settles (DT-4): renders held back while it was open

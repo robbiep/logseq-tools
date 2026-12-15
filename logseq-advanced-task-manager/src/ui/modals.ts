@@ -21,7 +21,7 @@ import {
 import { promoteBlockToTask } from '../data/promote'
 import type { LiveTicketConflict, TicketReconciler } from '../data/reconcile'
 import { isGraphChangedError } from '../data/graphChanged'
-import { reportFailure, showFailureToast } from '../reportFailure'
+import { reportFailure, showErrorMessageToast, showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
@@ -952,7 +952,7 @@ export function openConfirmDeleteModal(
         close()
         return
       }
-      ctx.showToast((err as Error).message, 'error')
+      showErrorMessageToast(ctx, err)
       delBtn.disabled = false
     }
   }
@@ -994,7 +994,7 @@ export function openTicketConflictModal(
       await fn()
       close()
     } catch (err) {
-      ctx.showToast(err instanceof Error ? err.message : 'Failed to resolve conflict.', 'error')
+      showErrorMessageToast(ctx, err, 'Failed to resolve conflict.')
       actionsWrap.querySelectorAll('button').forEach((b) => {
         ;(b as HTMLButtonElement).disabled = false
       })

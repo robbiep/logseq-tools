@@ -58,7 +58,7 @@ import {
 } from './sortUi'
 import { createTaskInline, openTaskLinkPicker, TASK_LINK_PICKER_MOUNT } from './taskLinkPicker'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
-import { reportFailure } from '../reportFailure'
+import { reportFailure, showErrorMessageToast } from '../reportFailure'
 import { beginTitleEdit, findOpenTitleEdit } from './titleEditGuard'
 
 const projectHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
@@ -261,7 +261,7 @@ export function renderProjectHeader(
           // notify re-renders this header in place under the new name (`PageViewsManager`).
         }
       } catch (err) {
-        ctx.showToast((err as Error).message, 'error')
+        showErrorMessageToast(ctx, err)
         renderTitleDisplay()
       } finally {
         // End the edit only once the rename settles (DT-4): renders held back while it was open
