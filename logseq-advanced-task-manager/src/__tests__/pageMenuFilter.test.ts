@@ -28,7 +28,7 @@ describe('PageMenuFilter', () => {
 
   const renderMenu = () => {
     const menu = document.createElement('div')
-    menu.className = 'dropdown-wrapper'
+    menu.className = 'ui__dropdown-menu-content'
     for (const [label] of [...PAGE_MENU_CONVERSIONS, ['Open in default app']]) {
       const a = document.createElement('a')
       a.className = 'menu-link'
@@ -86,7 +86,7 @@ describe('PageMenuFilter', () => {
     expect(visible()).toHaveLength(4)
   })
 
-  it('leaves links outside dropdown menus (e.g. autocomplete rows) alone', () => {
+  it('leaves autocomplete rows alone', () => {
     window.location.hash = '#/page/' + encodeURIComponent('Tasks/(T-1) Alpha')
     document.body.innerHTML = '<div id="ui__ac"><a class="menu-link">Convert to Task</a></div>'
     const filter = new PageMenuFilter(document, vi.fn())
@@ -125,5 +125,34 @@ describe('PageMenuFilter', () => {
     renderMenu()
     filter.apply()
     expect(visible()).toHaveLength(4)
+  })
+})
+
+describe('PageMenuFilter in a host document from another window (plugin iframe)', () => {
+  it('filters menus and reads sidebar clicks whose nodes are not instances of this realm', async () => {
+    const frame = document.createElement('iframe')
+    document.body.append(frame)
+    const host = frame.contentDocument!
+    host.defaultView!.location.hash = '#/page/' + encodeURIComponent('Projects/(P-1) Main')
+    host.body.innerHTML =
+      '<div id="right-sidebar"><div class="sidebar-item"><div class="sidebar-item-header">' +
+      '<span class="page-title">Tasks/(T-1) Alpha</span><button id="dots"></button></div></div></div>'
+    expect(host.body instanceof Element).toBe(false)
+    const filter = new PageMenuFilter(host, vi.fn())
+    filter.start()
+    host.getElementById('dots')!.dispatchEvent(new host.defaultView!.Event('pointerdown', { bubbles: true }))
+    const menu = host.createElement('div')
+    for (const [label] of PAGE_MENU_CONVERSIONS) {
+      const a = host.createElement('a')
+      a.className = 'menu-link'
+      a.textContent = label
+      menu.append(a)
+    }
+    host.body.append(menu)
+    const visible = () =>
+      [...host.querySelectorAll<HTMLElement>('a.menu-link')].filter((a) => a.style.display !== 'none').map((a) => a.textContent)
+    await vi.waitFor(() => expect(visible()).toEqual(['Convert to Project', 'Convert to Page']))
+    filter.destroy()
+    frame.remove()
   })
 })

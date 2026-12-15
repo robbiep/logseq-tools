@@ -2,10 +2,10 @@
  * U-38: shows only the conversion items that apply to the page in Logseq's own page `...` menu.
  *
  * `logseq.App.registerPageMenuItem` has no per-page visibility: Logseq OG renders every plugin
- * item (an `a.menu-link` whose text is the label, inside a dropdown) on every page. So this module
+ * item (an `a.menu-link` whose text is the label) on every page. So this module
  * remembers which page a menu is about to open for (capture-phase `pointerdown`/`contextmenu`:
  * inside a Right Sidebar `.sidebar-item` it is that item's page, anywhere else the main route's
- * page) and hides the invalid items when a dropdown appears.
+ * page) and hides the invalid items when the menu appears.
  *
  * | Page                                                         | Shown                               |
  * | ------------------------------------------------------------ | ----------------------------------- |
@@ -100,15 +100,28 @@ function sidebarItemPageName(itemEl: Element): string | null {
   return name || null
 }
 
-/** Logseq OG's dropdown menus (page `...` menu, context menus); autocomplete rows are not in one. */
-const MENU_SELECTOR = '.dropdown-wrapper, .menu-links-wrapper'
-const MENU_LINK_SELECTOR = '.dropdown-wrapper a.menu-link, .menu-links-wrapper a.menu-link'
+/**
+ * Logseq's menu items. Matched anywhere but in the editor autocomplete and search palette, whose
+ * rows also use `a.menu-link`: OG's page menu has no stable container class to scope to (a
+ * `.dropdown-wrapper` / `.menu-links-wrapper` scope hid nothing in a live Logseq).
+ */
+const MENU_LINK_SELECTOR = 'a.menu-link'
+const NOT_A_MENU_SELECTOR = '#ui__ac, .autocomplete, .cp__palette, .search-results-wrap'
 
-/** Whether a mutation batch added a dropdown menu (or something inside one). */
+/**
+ * Whether `node` is an element. Not `instanceof Element`: the plugin runs in an iframe and
+ * watches the host (parent) document, whose nodes come from the parent window's `Element`, so
+ * `instanceof` against the iframe's realm is always false.
+ */
+function isElement(node: unknown): node is Element {
+  return typeof node === 'object' && node !== null && (node as Node).nodeType === 1
+}
+
+/** Whether a mutation batch added a menu item (or something holding one). */
 function addsMenu(mutations: MutationRecord[]): boolean {
   return mutations.some((m) =>
     Array.from(m.addedNodes).some(
-      (n) => n instanceof Element && (n.matches(MENU_SELECTOR) || n.closest(MENU_SELECTOR) || n.querySelector(MENU_SELECTOR))
+      (n) => isElement(n) && (n.matches(MENU_LINK_SELECTOR) || n.querySelector(MENU_LINK_SELECTOR) !== null)
     )
   )
 }
@@ -132,7 +145,7 @@ export class PageMenuFilter {
     this.doc.addEventListener('contextmenu', this.onTrigger, true)
     const Mo = this.doc.defaultView?.MutationObserver ?? globalThis.MutationObserver
     if (Mo && this.doc.body) {
-      // Only reacts when a dropdown is added: typing and other edits cost one cheap scan of
+      // Only reacts when a menu item is added: typing and other edits cost one cheap scan of
       // the added nodes, never a document-wide query.
       this.observer = new Mo((mutations) => {
         if (addsMenu(mutations)) this.apply()
@@ -180,12 +193,14 @@ export class PageMenuFilter {
   }
 
   private readonly onTrigger = (e: Event): void => {
-    this.noteTrigger(e.target instanceof Element ? e.target : null)
+    this.noteTrigger(isElement(e.target) ? e.target : null)
   }
 
   /** Hides or shows the conversion items in open dropdown menus for the remembered page. */
   public apply(): void {
-    const links = this.doc.querySelectorAll(MENU_LINK_SELECTOR)
+    const links = Array.from(this.doc.querySelectorAll(MENU_LINK_SELECTOR)).filter(
+      (link) => !link.closest(NOT_A_MENU_SELECTOR)
+    )
     if (links.length === 0) return
     const name = this.targetPage
     const allowed = name ? allowedPageMenuTargets(classifyPageForMenu(name, this.meta.get(name.toLowerCase()))) : null
