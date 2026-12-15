@@ -247,6 +247,85 @@ describe('custom properties UI', () => {
     })
   })
 
+  describe('unmapped page properties (U-43)', () => {
+    const renderTask = (task: TaskRecord) =>
+      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+    const pillKeys = () =>
+      Array.from(container.querySelectorAll('[data-latm-cprop-pill]')).map((el) => [
+        el.getAttribute('data-latm-cprop-pill'),
+        el.hasAttribute('data-latm-cprop-unmapped'),
+      ])
+
+    it('shows unmapped properties as Text after the configured ones, on this page only', () => {
+      // `sponsor` is a Project-only definition: unmapped on a Task.
+      const task = makeTask(4, 'Odd task', { budget: '5', sponsor: 'Ada', notes: 'hand typed' })
+      renderTask(task)
+      expect(pillKeys()).toEqual([
+        ['phase', false],
+        ['budget', false],
+        ['billable', false],
+        ['sponsor', true],
+        ['notes', true],
+      ])
+      const notes = container.querySelector('[data-latm-cprop-pill="notes"]')!
+      expect(notes.textContent).toBe('notes: hand typed')
+      // Not registered, and other tasks don't get it.
+      expect(ctx.store.settings.customProperties).toEqual(DEFS)
+      renderTask(tasks[0])
+      expect(container.querySelector('[data-latm-cprop-unmapped]')).toBeNull()
+    })
+
+    it('renders the bar when only unmapped properties exist, in either layout', () => {
+      ctx.store.updateGraphState({ customProperties: [] }, { persist: false })
+      const task = makeTask(4, 'Odd task', { notes: 'x' })
+      renderTask(task)
+      expect(pillKeys()).toEqual([['notes', true]])
+      ctx.store.updateSettings({ customPropertiesLayout: 'Vertical' })
+      renderTask(task)
+      const bar = container.querySelector('[data-latm-custom-properties]')!
+      expect(bar.classList.contains('latm-cprop-bar-column')).toBe(true)
+      expect(bar.querySelector('[data-latm-cprop-pill="notes"]')).toBeTruthy()
+    })
+
+    it('opens the Text editor without the Hub filter button; saves and clears through updateCustomProperty', () => {
+      ctx = createMockUiContext({ store: ctx.store, openHubTempView: vi.fn() })
+      const task = makeTask(4, 'Odd task', { budget: '5', notes: 'old' })
+      renderTask(task)
+      // A configured value gets the filter button...
+      ;(container.querySelector('[data-latm-cprop-pill="budget"]') as HTMLButtonElement).click()
+      let pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      expect(pop.querySelector('[data-latm-prop-action="filter"]')).toBeTruthy()
+      // ...an unmapped one doesn't.
+      ;(container.querySelector('[data-latm-cprop-pill="notes"]') as HTMLButtonElement).click()
+      pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      expect(pop.querySelector('[data-latm-cprop-input="notes"]')).toBeTruthy()
+      expect(pop.querySelector('[data-latm-prop-action]')).toBeNull()
+      const input = pop.querySelector('[data-latm-cprop-input="notes"]') as HTMLInputElement
+      expect(input.value).toBe('old')
+      input.value = 'new'
+      ;(Array.from(pop.querySelectorAll('button')).find((b) => b.textContent === 'Save') as HTMLButtonElement).click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(task, 'notes', 'new')
+
+      ;(container.querySelector('[data-latm-cprop-pill="notes"]') as HTMLButtonElement).click()
+      pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      ;(Array.from(pop.querySelectorAll('button')).find((b) => b.textContent === 'Clear') as HTMLButtonElement).click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(task, 'notes', null)
+    })
+
+    it('uses a matching definition once one applies', () => {
+      const task = makeTask(4, 'Odd task', { notes: 'x' })
+      ctx.store.updateGraphState(
+        { customProperties: [...DEFS, { key: 'notes', label: 'Notes', type: 'text', appliesTo: 'task' }] },
+        { persist: false }
+      )
+      renderTask(task)
+      const pills = container.querySelectorAll('[data-latm-cprop-pill="notes"]')
+      expect(pills.length).toBe(1)
+      expect(pills[0].hasAttribute('data-latm-cprop-unmapped')).toBe(false)
+      expect(pills[0].textContent).toBe('Notes: x')
+    })
+  })
+
   describe('header layout setting (U-26)', () => {
     const renderTask = () =>
       renderTaskHeader(container, ctx, tasks[0], { subtasksCollapsed: false, expandedSubtasks: new Set() })
@@ -270,13 +349,13 @@ describe('custom properties UI', () => {
       expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(tasks[0], 'billable', true)
     })
 
-    it('renders no bar in Vertical mode when no definition applies', () => {
+    it('renders no bar in Vertical mode when no definition applies and no property is unmapped', () => {
       ctx.store.updateSettings({ customPropertiesLayout: 'Vertical' })
       ctx.store.updateGraphState(
         { customProperties: DEFS.filter((d) => d.appliesTo === 'project') },
         { persist: false }
       )
-      renderTask()
+      renderTaskHeader(container, ctx, tasks[2], { subtasksCollapsed: false, expandedSubtasks: new Set() })
       expect(bar()).toBeNull()
     })
 
