@@ -3588,13 +3588,11 @@ function renderProjectsTable(
     statusPill.type = 'button'
     statusPill.className = 'latm-proj-status-pill forbid-edit'
     statusPill.title = `Status: ${st.name}`
-    const stDot = doc.createElement('span')
-    stDot.className = 'latm-dot'
-    stDot.style.backgroundColor = st.color
+    const stIcon = createStatusIcon(doc, st.icon, st.color, 13)
     const stTxt = doc.createElement('span')
     stTxt.className = 'latm-truncate'
     stTxt.textContent = formatTableBadgeLabel(st.name)
-    statusPill.append(stDot, stTxt)
+    statusPill.append(stIcon, stTxt)
     statusPill.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()

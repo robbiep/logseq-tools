@@ -1814,13 +1814,13 @@ function renderTaskRowAndSubtasks(
       projBtn.className = 'latm-row-proj-link forbid-edit'
       projBtn.title = `Project: ${proj.ticketId} ${proj.title}`
       projBtn.setAttribute('aria-label', `Project: ${proj.ticketId} ${proj.title}`)
-      const dot = doc.createElement('span')
-      dot.className = 'latm-dot'
-      dot.style.backgroundColor = pSt.color
+      // The project's resolved status icon (shape + color), like status pills elsewhere.
+      const icon = createStatusIcon(doc, pSt.icon, pSt.color, 12)
+      icon.setAttribute('data-latm-project-status-icon', pSt.name)
       const txt = doc.createElement('span')
       txt.className = 'latm-truncate'
       txt.textContent = formatTableBadgeLabel(proj.title)
-      projBtn.append(dot, txt)
+      projBtn.append(icon, txt)
       // Anchored on the whole pill (`.latm-row-proj-pill`), see `dispatchRowAction`.
       projBtn.setAttribute('data-latm-row-action', 'project-pick')
 
