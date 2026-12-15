@@ -3,7 +3,7 @@ import type { SettingSchemaDesc, SimpleCommandKeybinding } from '@logseq/libs/di
 import { DbChangeProcessor, isHistoryTx } from './data/dbChangeProcessor'
 import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
-import { PageIndex } from './data/pageIndex'
+import { namesFromRows, PAGES_WITH_BLOCKS_QUERY, PageIndex } from './data/pageIndex'
 import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
 import { TaskManagerStore } from './data/store'
 import { TodoSyncManager } from './data/todoSync'
@@ -246,7 +246,10 @@ async function main(): Promise<void> {
 
   let pageViews: PageViewsManager
   let hydration: GraphHydrationController
-  const pageIndex = new PageIndex(() => logseq.Editor.getAllPages())
+  const pageIndex = new PageIndex(
+    () => logseq.Editor.getAllPages(),
+    async () => namesFromRows(await logseq.DB.datascriptQuery(PAGES_WITH_BLOCKS_QUERY))
+  )
   // Every `PageAutocompleteController` searches through this: Task/Project results carry their
   // ticket, title and status so they render as pills without the namespace (U-36).
   const searchPagesForAutocomplete = async (

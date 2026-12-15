@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { PageIndex } from '../data/pageIndex'
+import { namesFromRows, PageIndex } from '../data/pageIndex'
 import {
   detectPageLinkTrigger,
   formatPageLinkInsertion,
@@ -53,6 +53,81 @@ describe('pageIndex & [[Page]] trigger parsing', () => {
       { type: 'page-link', pageName: 'Engineering/RFC', raw: '[[Engineering/RFC]]' },
       { type: 'text', text: ' today' },
     ])
+  })
+
+  it('lists only user-created/modified pages as recents, newest first (U-42)', () => {
+    const candidates = normalizePageEntities([
+      // Built-in / reserved pages Logseq creates itself (`Contents` even has a file).
+      { originalName: 'card', updatedAt: 9000 },
+      { originalName: 'Favorites', updatedAt: 8900 },
+      { originalName: 'Contents', name: 'contents', updatedAt: 9500, file: { id: 9 } },
+      // Property name / value pages bumped by `status:: doing` on another page.
+      { originalName: 'status', updatedAt: 8800 },
+      { originalName: 'doing', updatedAt: 8700 },
+      { originalName: 'Meeting Notes', updatedAt: 300, file: { id: 1 } },
+      { originalName: 'Dec 14th, 2026', 'journal?': true, updatedAt: 500, file: { id: 2 } },
+      { originalName: 'Tasks/(T-1) Alpha', updatedAt: 400, file: { id: 3 } },
+      { originalName: 'Old Page', updatedAt: 100, file: { id: 4 } },
+      // Just created ("New page"/"Create page:"): an empty first block, no file yet.
+      { originalName: 'Brand New', name: 'brand new', updatedAt: 600 },
+    ], new Set(['brand new', 'meeting notes']))
+    expect(candidates.find((c) => c.name === 'card')?.hasContent).toBe(false)
+    expect(candidates.find((c) => c.name === 'Brand New')?.hasContent).toBe(true)
+    expect(candidates.find((c) => c.name === 'Old Page')?.hasContent).toBe(true)
+
+    expect(rankPageMatches(candidates, '').map((r) => r.name)).toEqual([
+      'Brand New',
+      'Dec 14th, 2026',
+      'Tasks/(T-1) Alpha',
+      'Meeting Notes',
+      'Old Page',
+    ])
+    expect(rankPageMatches(candidates, '  ', 2).map((r) => r.name)).toEqual([
+      'Brand New',
+      'Dec 14th, 2026',
+    ])
+    // Reserved pages still match typed queries.
+    expect(rankPageMatches(candidates, 'contents')[0].name).toBe('Contents')
+    // File-less pages still match typed queries.
+    expect(rankPageMatches(candidates, 'card')[0]).toEqual({ name: 'card', matchedAlias: undefined, isJournal: false })
+    expect(rankPageMatches(candidates, 'doi').map((r) => r.name)).toEqual(['doing', 'doi'])
+  })
+
+  it('PageIndex recents apply the Page link filter and limit to modified pages only (U-42)', async () => {
+    const index = new PageIndex(async () => [
+      { originalName: 'person', updatedAt: 999, properties: {} },
+      { originalName: 'Ada', updatedAt: 300, file: { id: 1 }, properties: { tags: ['person'] } },
+      { originalName: 'Bob', updatedAt: 200, file: { id: 2 }, properties: { tags: ['person'] } },
+      { originalName: 'Cy', updatedAt: 250, properties: { tags: ['person'] } },
+      { originalName: 'Dee', updatedAt: 100, file: { id: 3 }, properties: { tags: ['person'] } },
+      { originalName: 'Acme', updatedAt: 400, file: { id: 4 }, properties: { tags: ['client'] } },
+    ])
+    const pageFilter = { kind: 'tag' as const, operator: 'is' as const, values: ['Person'] }
+    expect((await index.search('', { pageFilter })).map((r) => r.name)).toEqual(['Ada', 'Bob', 'Dee'])
+    expect((await index.search('', { pageFilter, limit: 2 })).map((r) => r.name)).toEqual(['Ada', 'Bob'])
+    expect((await index.search('')).map((r) => r.name)).toEqual(['Acme', 'Ada', 'Bob', 'Dee'])
+  })
+
+  it('PageIndex counts pages with blocks as recent and falls back to files if the query fails (U-42)', async () => {
+    const pages = [
+      { originalName: 'New Idea', name: 'new idea', updatedAt: 500 },
+      { originalName: 'status', name: 'status', updatedAt: 900 },
+      { originalName: 'Saved', name: 'saved', updatedAt: 100, file: { id: 1 } },
+    ]
+    const withBlocks = new PageIndex(async () => pages, async () => namesFromRows([['new idea'], ['saved']]))
+    expect((await withBlocks.search('')).map((r) => r.name)).toEqual(['New Idea', 'Saved'])
+
+    const failing = new PageIndex(async () => pages, async () => {
+      throw new Error('query failed')
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect((await failing.search('')).map((r) => r.name)).toEqual(['Saved'])
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+
+    expect(namesFromRows([['A'], 'b'])).toEqual(new Set(['a', 'b']))
+    expect(namesFromRows([[1]])).toBeNull()
+    expect(namesFromRows(null)).toBeNull()
   })
 
   it('ranks exact, prefix, alias, and non-journal matches and includes Create page option', () => {
@@ -142,9 +217,9 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
   beforeEach(() => {
     document.body.innerHTML = ''
     pageIndex = new PageIndex(async () => [
-      { originalName: 'Alice', updatedAt: 300 },
-      { originalName: 'Architecture Doc', updatedAt: 200 },
-      { originalName: 'Q4 Launch', updatedAt: 100 },
+      { originalName: 'Alice', updatedAt: 300, file: { id: 1 } },
+      { originalName: 'Architecture Doc', updatedAt: 200, file: { id: 2 } },
+      { originalName: 'Q4 Launch', updatedAt: 100, file: { id: 3 } },
     ])
     createTaskSpy = vi.fn(async (input) => ({
       task: {

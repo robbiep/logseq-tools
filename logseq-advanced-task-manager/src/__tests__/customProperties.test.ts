@@ -660,6 +660,7 @@ describe('Page link property page filters', () => {
     const pages = Array.from({ length: 8 }, (_, i) => ({
       originalName: `Person ${i}`,
       updatedAt: 1000 + i,
+      file: { id: 500 + i },
       properties: { tags: i === 7 ? ['other'] : ['person'] },
     }))
     const index = new PageIndex(async () => pages)
