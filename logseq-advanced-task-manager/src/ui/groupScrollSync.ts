@@ -17,6 +17,10 @@ import { isHostElement } from './dom'
  * `isEnabled()` is true, so ungrouped tables, List and Grid views keep their own scrolling.
  * Writes the sync makes itself are remembered per element, so the scroll events they fire are not
  * mistaken for user scrolls (a wrap that clamps the shared value can't pull the others back).
+ * It is a set, not a counter: the browser coalesces several writes into one `scroll` event.
+ *
+ * Known limitation: a wrap that is not laid out (e.g. the Hub rendered inside a hidden container)
+ * ignores `scrollLeft` writes, so it shows at 0 once visible until the user scrolls any group.
  */
 
 /** Tasks group bodies are themselves the wrap; Projects group bodies contain it. */
@@ -32,10 +36,6 @@ export interface GroupScrollSyncOptions {
 }
 
 export interface GroupScrollSyncHandle {
-  /** The shared horizontal position. */
-  scrollLeft: () => number
-  /** Applies the shared position to every grouped wrap now. */
-  sync: () => void
   destroy: () => void
 }
 
@@ -49,7 +49,7 @@ export function bindGroupScrollSync(
   const ownWrites = new WeakSet<Element>()
 
   const isGroupedWrap = (el: EventTarget | null): el is HTMLElement =>
-    isHostElement(el) && el.matches(GROUPED_TABLE_WRAP_SELECTOR) && root.contains(el)
+    isHostElement(el) && el.matches(GROUPED_TABLE_WRAP_SELECTOR)
 
   const apply = (wrap: HTMLElement) => {
     const before = wrap.scrollLeft
@@ -95,10 +95,6 @@ export function bindGroupScrollSync(
   observer?.observe(root, { childList: true, subtree: true })
 
   return {
-    scrollLeft: () => current,
-    sync: () => {
-      if (isEnabled()) applyAll()
-    },
     destroy: () => {
       root.removeEventListener('scroll', onScroll, { capture: true })
       observer?.disconnect()

@@ -47,7 +47,6 @@ describe('bindGroupScrollSync (U-51)', () => {
 
     userScroll(wraps[1]!, 120)
     expect(wraps.map((w) => w.scrollLeft)).toEqual([120, 120, 120])
-    expect(handle.scrollLeft()).toBe(120)
     expect(seen).toEqual([120])
 
     // The events from the sync's own writes are not treated as user scrolls.
@@ -66,7 +65,21 @@ describe('bindGroupScrollSync (U-51)', () => {
     b.scrollLeft = 150
     b.dispatchEvent(new Event('scroll'))
     expect(a.scrollLeft).toBe(200)
-    expect(handle.scrollLeft()).toBe(200)
+    userScroll(a, 10)
+    expect(b.scrollLeft).toBe(10)
+  })
+
+  it('one coalesced scroll event for several own writes does not swallow the next user scroll', () => {
+    const [a, b] = [makeGroup(root), makeGroup(root)]
+    handle = bindGroupScrollSync(root)
+    // Two syncs write `b` twice before the browser delivers its single scroll event.
+    userScroll(a, 40)
+    userScroll(a, 90)
+    expect(b.scrollLeft).toBe(90)
+    b.dispatchEvent(new Event('scroll'))
+    // The next real scroll of `b` still syncs `a`.
+    userScroll(b, 25)
+    expect(a.scrollLeft).toBe(25)
   })
 
   it('groups added later (expanded or re-rendered) start at the shared position', async () => {
