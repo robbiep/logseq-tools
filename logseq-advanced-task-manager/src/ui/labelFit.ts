@@ -1,5 +1,6 @@
 /**
- * Tasks Table Labels column fit (U-48): which label pills fit in the column's fixed width.
+ * Table Labels column fit (U-48; shared by the Tasks and Projects tables since U-53): which label
+ * pills fit in the column's fixed width.
  *
  * Pills are placed in order, each at its full width while it fits. The first pill that doesn't
  * fit is still shown, cut short with `…`, when at least `MIN_VISIBLE_CHARS` of its name (plus the
@@ -21,15 +22,17 @@ export type LabelTextMeasurer = (text: string) => number
 export const MIN_VISIBLE_CHARS = 3
 
 /**
- * Pixel metrics of the Tasks Table Labels cell. Keep in step with `styles.ts`: the
- * `.latm-task-row-table` labels column (168px) minus the `.latm-proj-labels-btn` horizontal
- * padding (2 × 6px), its `gap`, and `.latm-row-label-chip`'s padding (2 × 7px) + border (2 × 1px).
- * Compact mode uses slightly smaller pills, so these are conservative there.
+ * Pixel metrics of the Table Labels cell. Keep in step with `TABLE_COLUMN_WIDTHS.labels` in
+ * `ui/table.ts` (168px) and `styles.ts`: the whole labels column (pills start at its edge, U-53),
+ * the cell's `gap`, `.latm-row-label-chip`'s padding (2 × 7px) + border (2 × 1px), and the `+N`
+ * `.latm-progress-pill` badge's padding (2 × 7px). Compact mode uses slightly smaller pills, so
+ * these are conservative there.
  */
 export const TABLE_LABEL_METRICS = {
-  available: 156,
+  available: 168,
   gap: 4,
   pillChrome: 16,
+  badgeChrome: 14,
 } as const
 
 export interface LabelFitMetrics {
@@ -39,6 +42,8 @@ export interface LabelFitMetrics {
   gap: number
   /** A pill's horizontal padding + border, px. */
   pillChrome: number
+  /** The `+N` badge's horizontal padding + border, px (0 when it is plain text). */
+  badgeChrome?: number
 }
 
 export interface LabelFit {
@@ -56,8 +61,8 @@ export function fitLabelPills(
 ): LabelFit {
   const n = labels.length
   if (n === 0) return { shown: 0, truncated: false }
-  const { available, gap, pillChrome } = metrics
-  const badge = (hidden: number) => (hidden > 0 ? gap + measure(`+${hidden}`) : 0)
+  const { available, gap, pillChrome, badgeChrome = 0 } = metrics
+  const badge = (hidden: number) => (hidden > 0 ? gap + measure(`+${hidden}`) + badgeChrome : 0)
   let used = 0
   for (let i = 0; i < n; i++) {
     const label = labels[i]!

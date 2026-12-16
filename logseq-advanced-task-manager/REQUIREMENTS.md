@@ -464,7 +464,8 @@ When the user navigates to any Project page:
 - **Status-group tabs:** `Active` *(default)* | `Backlog` | `Closed` | `All`.
 - **Saved Views** bar with the same behavior as the Tasks pane (stored in `projectSavedViews`).
 - **Search**, **layout toggle** **List** | **Table** *(default)* | **Card Grid**.
-- **Table layout:** same structure as the Tasks table: a header row per expanded group (or one when ungrouped); the select-all checkbox is at the start of each table header row, and the "Project" label lines up with the ticket IDs below. List and Card Grid keep the select-all in the group header.
+- **Table layout:** the same shared table as Tasks (Table columns: Project, Status, Priority, Progress, Target, Labels): a header row per expanded group (or one when ungrouped); the select-all checkbox is at the start of each table header row, and the "Project" label lines up with the ticket IDs below. List and Card Grid keep the select-all in the group header.
+- **Shared table (U-53):** both tables use one implementation (`ui/table.ts`): columns shared with Tasks (Name, Status, Priority, Date, Labels) have identical widths, alignment, spacing and cell presentation, including row density, header styling and Compact mode; the Labels column shows fitted label pills with `+N` overflow and `—` when empty, like the Tasks table.
 - **`+ Filter` popover:** Priority, Status Group, Status, Target Date (overdue/today/upcoming/none), and Labels.
 - **`Display` popover:** layout; collapsible grouping by `Status`, `Status Group`, `Priority`, or `None` *(default)* that works in every layout; sort by `ID`, `Status`, `Priority`, `Target Date`, `Start Date`, `Created Time`, `Edited Time`, `Status Changed Time`, or `Name` (`Asc`/`Desc`).
 - Inline status / priority / target date / labels pickers, progress rollups, and a per-project `+` (new task in that project).
@@ -569,7 +570,7 @@ logseq-advanced-task-manager/
     │   ├── richTitle.ts           # Titles with clickable [[Page]] links
     │   ├── inlineTitleCell.ts     # Inline title rename + Open button in list rows
     │   ├── ticketColumn.ts        # Aligned ticket-ID column
-    │   ├── tableHeader.ts         # Shared Tasks/Projects table scroll region + header row (select-all, aligned columns)
+    │   ├── table.ts               # Shared Tasks/Projects table: column layouts, scroll region, header row, cells
     │   ├── groupedList.ts         # Grouped List / Table rows, drag-and-drop, quick-add, multi-select & bulk bar
     │   ├── sortUi.ts              # Shared sort options & reorder handling
     │   ├── savedViewsBar.ts       # Saved view tabs, context menus & overflow picker
