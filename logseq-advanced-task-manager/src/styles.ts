@@ -5268,10 +5268,13 @@ ${tableLayoutCss()}
 .latm-cprop-node-chips > .latm-cprop-option-chip {
   flex: 1 1 100%;
   width: 100%;
+  /* U-63: page names render borderless in the page picker; other option chips keep their border. */
+  border: none;
 }
 
 .latm-cprop-node-chips > .latm-cprop-option-chip > .latm-cprop-option-text {
   flex: 1 1 auto;
+  cursor: default;
 }
 
 .latm-cprop-node-popover .latm-rename-error {
