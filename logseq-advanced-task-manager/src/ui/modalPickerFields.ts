@@ -377,7 +377,11 @@ export function createModalCustomPropertyFields(ctx: UiContext, entityType: Enti
     fields,
     validate: () => {
       let first: HTMLElement | null = null
-      for (const field of fields) first ??= field.validate?.() ?? null
+      // Every field runs (shows its error); the first invalid input gets focus.
+      for (const field of fields) {
+        const invalid = field.validate?.() ?? null
+        first ??= invalid
+      }
       first?.focus()
       return first === null
     },

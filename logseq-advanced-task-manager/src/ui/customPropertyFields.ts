@@ -264,7 +264,7 @@ function entityValueTarget(ctx: UiContext, entity: EntityRecord, def: CustomProp
 type ValueActions = (value: string) => PropertyDialogActions | null
 
 /** Options of `openCustomPropertyTargetEditor`. */
-export interface CustomPropertyTargetEditorOptions {
+interface CustomPropertyTargetEditorOptions {
   /** F1.6 filter/open buttons per value; omitted: none (create modals). */
   actionsFor?: ValueActions
   /** Dates: opens the stored date's journal page from the date picker (omitted: no arrow). */
@@ -493,13 +493,9 @@ function openValuePopover(
 
   const body = doc.createElement('div')
   body.className = 'latm-rename-popover-body'
-  const input = doc.createElement('input')
-  input.type = 'text'
-  input.className = 'latm-input forbid-edit'
-  input.setAttribute('data-latm-cprop-input', def.key)
+  const input = createCustomPropertyInput(doc, 'data-latm-cprop-input', def.key, def.type === 'number' ? 'Number' : 'Value')
   if (def.type === 'number') input.inputMode = 'decimal'
   input.value = target.read() ?? ''
-  input.placeholder = def.type === 'number' ? 'Number' : 'Value'
   const error = createInputError(doc)
 
   const submit = () => {

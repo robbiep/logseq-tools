@@ -250,6 +250,19 @@ describe('create modals: custom properties (U-44)', () => {
       expect(await submit()).toEqual({})
     })
 
+    it('shows every invalid field on Create and focuses the first', async () => {
+      buildCtx([...DEFS, { key: 'hours', label: 'Hours', type: 'number', appliesTo: 'task' }])
+      openCreateTaskModal(ctx)
+      setValue(input('budget'), 'abc')
+      setValue(input('hours'), 'xyz')
+      clickCreate()
+      await Promise.resolve()
+      expect(createSpy).not.toHaveBeenCalled()
+      expect(fieldError('budget').textContent).toBe('Enter a number.')
+      expect(fieldError('hours').textContent).toBe('Enter a number.')
+      expect(document.activeElement).toBe(input('budget'))
+    })
+
     it('blocks Create on a title without a URL or an unsafe URL', async () => {
       openCreateTaskModal(ctx)
       setValue(linkTitle(), 'Only a title')
