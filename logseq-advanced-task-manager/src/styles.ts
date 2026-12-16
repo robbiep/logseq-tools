@@ -874,6 +874,32 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   opacity: 0.55;
 }
 
+/* Each side of an interactive range (a button) gets its own hover highlight, drawn over the
+   control's hover, so it is clear which date a click opens. The unset side's dash is padded wider
+   to make it an easier target. */
+.latm-date-range-side {
+  border-radius: 4px;
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+button.latm-date-range .latm-date-range-side {
+  padding: 0 3px;
+}
+
+button.latm-date-range .latm-date-range-unset {
+  padding: 0 7px;
+}
+
+button.latm-date-range .latm-date-range-side:hover {
+  background: var(--ls-quaternary-background-color, rgba(148, 163, 184, 0.3));
+  color: var(--ls-primary-text-color, inherit);
+  opacity: 1;
+}
+
+button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue) .latm-date-range-side:hover {
+  color: inherit;
+}
+
 .latm-date-range-unset {
   opacity: 0.6;
 }
