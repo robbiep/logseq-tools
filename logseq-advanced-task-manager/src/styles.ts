@@ -887,7 +887,7 @@ button.latm-date-range .latm-date-range-side {
 }
 
 button.latm-date-range .latm-date-range-unset {
-  padding: 0 6px;
+  padding: 0 3px;
 }
 
 button.latm-date-range .latm-date-range-side:hover {
