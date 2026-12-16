@@ -21,8 +21,8 @@
  * the ticket pills below. Every header cell has the one class `latm-table-header-cell` (its
  * column is named by `data-latm-column`); the first also has `latm-table-col-name`, because its
  * lead spacers must share the row Name cell's flex gap. Header cells after the first are inset
- * 5px (CSS), the inline padding of the cell controls, so each title lines up with its column's
- * content rather than the control's padding (the Progress cell is inset the same way).
+ * by `TABLE_CELL_INSET_PX`, the inline padding of the cell controls, so each title lines up with
+ * its column's content rather than the control's padding (the Progress cell is inset the same way).
  *
  * **Cells.** `createTable*Cell` build the shared cell presentation and return the cell plus its
  * clickable control(s). Callers wire the controls: Tasks rows tag it with `data-latm-row-action`
@@ -35,15 +35,15 @@ import type { Priority, StatusDefinition } from '../model/types'
 import { formatTableBadgeLabel } from '../model/views'
 import { PRIORITY_COLORS, getLabelColor } from '../model/workflows'
 import { createPriorityIcon, createStatusIcon } from './icons'
-import { fitLabelPills, getLabelTextMeasurer } from './labelFit'
+import { fitLabelPills, getLabelTextMeasurer, type LabelFitMetrics } from './labelFit'
 import { createRowLabelPill } from './metaPill'
 import { createTicketColumn } from './ticketColumn'
 
 export type TableColumnKind = 'name' | 'status' | 'priority' | 'project' | 'progress' | 'date' | 'labels'
 
 /**
- * Grid track and its minimum width (px) per column kind. The labels width is also the
- * `TABLE_LABEL_METRICS.available` basis in `ui/labelFit.ts`; change both together.
+ * Grid track and its minimum width (px) per column kind. The labels width is also the room the
+ * Labels cell fits pills into (`TABLE_LABEL_METRICS`).
  */
 export const TABLE_COLUMN_WIDTHS: Readonly<Record<TableColumnKind, { track: string; minPx: number }>> = {
   name: { track: 'minmax(360px, 1fr)', minPx: 360 },
@@ -55,8 +55,28 @@ export const TABLE_COLUMN_WIDTHS: Readonly<Record<TableColumnKind, { track: stri
   labels: { track: '168px', minPx: 168 },
 }
 
-/** Column gap of the table grid; keep in step with `.latm-table-row` in `styles.ts`. */
+/** Column gap of the table grid (interpolated into `styles.ts`). */
 export const TABLE_COLUMN_GAP_PX = 8
+
+/**
+ * Inline padding of the cell controls (`.latm-proj-cell-btn`, `.latm-proj-status-pill`), and so
+ * the inset of the header titles after the first and of the Progress cell, which line up with
+ * that content (U-53; interpolated into `styles.ts`).
+ */
+export const TABLE_CELL_INSET_PX = 5
+
+/**
+ * Labels cell fit metrics (U-48): the whole column width (pills start at the cell edge), the
+ * cell's `gap`, `.latm-row-label-chip`'s padding (2 × 7px) + border (2 × 1px), and the `+N`
+ * `.latm-progress-pill` badge's padding (2 × 7px). Compact pills are slightly smaller, so these
+ * are conservative there.
+ */
+export const TABLE_LABEL_METRICS: LabelFitMetrics = {
+  available: TABLE_COLUMN_WIDTHS.labels.minPx,
+  gap: 4,
+  pillChrome: 16,
+  badgeChrome: 14,
+}
 
 /**
  * Column sets of the tables. `task-no-project` is the Tasks table where the Project column is
@@ -291,7 +311,7 @@ export function createTableLabelsCell(
   const cell = createTableCell(doc, 'labels')
   const controls: HTMLButtonElement[] = []
   if (labels.length > 0) {
-    const { shown } = fitLabelPills(labels, getLabelTextMeasurer(doc))
+    const { shown } = fitLabelPills(labels, getLabelTextMeasurer(doc), TABLE_LABEL_METRICS)
     labels.slice(0, shown).forEach((lb, i) => {
       const pill = createRowLabelPill(doc, 'button', lb, getLabelColor(lb, labelColors))
       if (i === shown - 1) pill.classList.add('latm-label-pill-shrink')
@@ -307,7 +327,7 @@ export function createTableLabelsCell(
       controls.push(more)
     }
   } else {
-    const dash = cellButton(doc, 'latm-proj-cell-btn latm-table-cell-empty latm-table-labels-empty')
+    const dash = cellButton(doc, 'latm-proj-cell-btn latm-table-cell-empty')
     dash.title = 'Add labels'
     dash.textContent = '—'
     controls.push(dash)

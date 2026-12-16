@@ -1,4 +1,4 @@
-import { tableLayoutCss } from './ui/table'
+import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
 
 /**
  * Every native section of the main-view page (title, blocks, properties, references, hierarchy),
@@ -3114,7 +3114,7 @@ ${tableLayoutCss()}
 .latm-table-row {
   display: grid;
   grid-template-columns: var(--latm-table-columns);
-  gap: 8px;
+  gap: ${TABLE_COLUMN_GAP_PX}px;
   align-items: center;
   justify-content: stretch;
   padding: 7px var(--latm-table-pad-inline, 16px);
@@ -3180,11 +3180,12 @@ ${tableLayoutCss()}
   white-space: nowrap;
 }
 
-/* Header titles after the first column are inset by the cell controls' inline padding (5px), so
-   they line up with their column's content, not the control's padding box (U-53). */
+/* Header titles after the first column are inset by the cell controls' inline padding
+   (TABLE_CELL_INSET_PX), so they line up with their column's content, not the control's
+   padding box (U-53). */
 .latm-table-header-cell + .latm-table-header-cell {
   min-width: 0;
-  padding-inline-start: 5px;
+  padding-inline-start: ${TABLE_CELL_INSET_PX}px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -3215,7 +3216,7 @@ ${tableLayoutCss()}
   gap: 6px;
   min-width: 0;
   /* Same inset as the cell buttons' padding, so it lines up with its header title. */
-  padding-inline-start: 5px;
+  padding-inline-start: ${TABLE_CELL_INSET_PX}px;
   white-space: nowrap;
 }
 
@@ -3235,7 +3236,7 @@ ${tableLayoutCss()}
   white-space: nowrap;
 }
 
-/* U-48/U-53: the labels column has a fixed width (168px, TABLE_LABEL_METRICS in ui/labelFit.ts).
+/* U-48/U-53: the labels column has a fixed width (TABLE_COLUMN_WIDTHS.labels, ui/table.ts).
    Each label is its own pill button starting at the cell edge, like the List view.
    fitLabelPills picks how many pills fit; they render at full width and only the last one
    (.latm-label-pill-shrink) shrinks and ellipsizes, so earlier pills are never cut short. */
@@ -3315,7 +3316,7 @@ ${tableLayoutCss()}
   gap: 5px;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 5px;
+  padding: 2px ${TABLE_CELL_INSET_PX}px;
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.28)) 75%, transparent);
   background: color-mix(in srgb, var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12)) 65%, transparent);
@@ -3339,7 +3340,7 @@ ${tableLayoutCss()}
   gap: 5px;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 5px;
+  padding: 2px ${TABLE_CELL_INSET_PX}px;
   border: none;
   border-radius: 5px;
   background: transparent;

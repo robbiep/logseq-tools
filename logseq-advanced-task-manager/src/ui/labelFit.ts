@@ -21,20 +21,6 @@ export type LabelTextMeasurer = (text: string) => number
 /** Fewest characters of a cut-short pill's name worth showing (U-48). */
 export const MIN_VISIBLE_CHARS = 3
 
-/**
- * Pixel metrics of the Table Labels cell. Keep in step with `TABLE_COLUMN_WIDTHS.labels` in
- * `ui/table.ts` (168px) and `styles.ts`: the whole labels column (pills start at its edge, U-53),
- * the cell's `gap`, `.latm-row-label-chip`'s padding (2 × 7px) + border (2 × 1px), and the `+N`
- * `.latm-progress-pill` badge's padding (2 × 7px). Compact mode uses slightly smaller pills, so
- * these are conservative there.
- */
-export const TABLE_LABEL_METRICS = {
-  available: 168,
-  gap: 4,
-  pillChrome: 16,
-  badgeChrome: 14,
-} as const
-
 export interface LabelFitMetrics {
   /** Content width of the labels cell, px. */
   available: number
@@ -42,8 +28,8 @@ export interface LabelFitMetrics {
   gap: number
   /** A pill's horizontal padding + border, px. */
   pillChrome: number
-  /** The `+N` badge's horizontal padding + border, px (0 when it is plain text). */
-  badgeChrome?: number
+  /** The `+N` badge's horizontal padding + border, px. */
+  badgeChrome: number
 }
 
 export interface LabelFit {
@@ -57,11 +43,11 @@ export interface LabelFit {
 export function fitLabelPills(
   labels: readonly string[],
   measure: LabelTextMeasurer,
-  metrics: LabelFitMetrics = TABLE_LABEL_METRICS
+  metrics: LabelFitMetrics
 ): LabelFit {
   const n = labels.length
   if (n === 0) return { shown: 0, truncated: false }
-  const { available, gap, pillChrome, badgeChrome = 0 } = metrics
+  const { available, gap, pillChrome, badgeChrome } = metrics
   const badge = (hidden: number) => (hidden > 0 ? gap + measure(`+${hidden}`) + badgeChrome : 0)
   let used = 0
   for (let i = 0; i < n; i++) {

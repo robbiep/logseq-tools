@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { StatusDefinition } from '../model/types'
-import { TABLE_LABEL_METRICS } from '../ui/labelFit'
 import {
   TABLE_COLUMN_WIDTHS,
+  TABLE_LABEL_METRICS,
   TABLE_LAYOUTS,
   createTableDateCell,
   createTableHeaderRow,
@@ -43,9 +43,8 @@ describe('shared table layouts (U-53)', () => {
     expect(css).toContain('.latm-table-layout-task-no-project {')
   })
 
-  it('keeps the labels fit metrics in step with the labels column width', () => {
-    // Pills start at the cell edge, so the whole 168px column is available.
-    expect(TABLE_COLUMN_WIDTHS.labels.minPx).toBe(TABLE_LABEL_METRICS.available)
+  it('fits label pills into the whole labels column (pills start at the cell edge)', () => {
+    expect(TABLE_LABEL_METRICS.available).toBe(TABLE_COLUMN_WIDTHS.labels.minPx)
   })
 })
 
@@ -165,7 +164,7 @@ describe('shared table cells', () => {
     // Empty: a single padded `—` cell button.
     const empty = createTableLabelsCell(document, [], {})
     expect(empty.controls).toHaveLength(1)
-    expect(empty.controls[0].className).toBe('latm-proj-cell-btn latm-table-cell-empty latm-table-labels-empty forbid-edit')
+    expect(empty.controls[0].className).toBe('latm-proj-cell-btn latm-table-cell-empty forbid-edit')
     expect(empty.controls[0].textContent).toBe('—')
     expect(empty.controls[0].title).toBe('Add labels')
   })

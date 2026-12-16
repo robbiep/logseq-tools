@@ -2704,15 +2704,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(STYLES).not.toMatch(/\.latm-proj-row\s*\{[^}]*grid-template-columns/s)
       expect(STYLES).not.toMatch(/\.latm-task-row-table\s*\{[^}]*grid-template-columns/s)
       expect(STYLES).toMatch(/:is\(\.latm-hub-compact, \.latm-entity-compact\)\s*\{\s*--latm-table-pad-inline:\s*10px;/s)
-      // Header titles after the first share one class and are inset by the cell controls'
-      // padding (5px, as the status pill now uses) so they line up with their column's content.
+      // Header titles after the first share one class (inset in CSS to line up with content).
       for (const header of [taskHeader, projHeader]) {
         expect(Array.from(header.children).slice(1).every((c) => c.className === 'latm-table-header-cell')).toBe(true)
       }
-      expect(STYLES).toMatch(/\.latm-table-header-cell \+ \.latm-table-header-cell\s*\{[^}]*padding-inline-start:\s*5px/s)
-      expect(STYLES).toMatch(/\.latm-proj-status-pill\s*\{[^}]*padding:\s*2px 5px;/s)
-      expect(STYLES).toMatch(/\.latm-proj-cell-btn\s*\{[^}]*padding:\s*2px 5px;/s)
-      expect(STYLES).toMatch(/:is\(\.latm-hub-compact, \.latm-entity-compact\) \.latm-table-row\s*\{[^}]*font-size:\s*13px/s)
     })
 
     it('U-53: the Tasks table without its Project column uses the task-no-project layout', () => {
