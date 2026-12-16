@@ -28,7 +28,8 @@ export interface PageAutocompleteOptions {
    * `'whole-value'` only: also suggest while the input is empty (`searchPages('')`, e.g. the
    * most recently modified file-backed pages, see `rankPageMatches`) under a "Recently updated"
    * header. Nothing is preselected
-   * then, so `Enter` stays with the input until an arrow key picks a suggestion.
+   * then, so `Enter` stays with the input until an arrow key picks a suggestion (U-66: like
+   * every picker, a typed query highlights its first result and the arrows wrap).
    */
   suggestWhenEmpty?: boolean
   /**
