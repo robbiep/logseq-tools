@@ -8,7 +8,7 @@
 set -euo pipefail
 
 model=claude-opus-5-5
-effort=high
+effort=medium
 text=$(printf '%s' "${BODY:-}" | tr '[:upper:]' '[:lower:]')
 
 if [[ $text =~ (^|[^a-z])with[[:space:]]+(claude[-[:space:]]*)?(opus|sonnet|haiku|fable)([-[:space:]]*([0-9]+)[.-]([0-9]+))? ]]; then

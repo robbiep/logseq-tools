@@ -36,7 +36,7 @@ jobs:
           fetch-depth: 1
 
       # "@claude ... with sonnet5.5 at low" picks the model and effort;
-      # defaults are Opus 5.5 at high. See .github/scripts/claude-options.sh.
+      # See .github/scripts/claude-options.sh.
       - name: Choose model and effort
         id: options
         env:
