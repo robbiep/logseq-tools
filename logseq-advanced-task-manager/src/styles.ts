@@ -5135,6 +5135,16 @@ body.latm-dragging-active,
   padding: 8px 8px 0;
 }
 
+/* U-59: Page link chips are always one full-width row each; the name truncates, buttons stay right. */
+.latm-cprop-node-chips > .latm-cprop-option-chip {
+  flex: 1 1 100%;
+  width: 100%;
+}
+
+.latm-cprop-node-chips > .latm-cprop-option-chip > .latm-cprop-option-text {
+  flex: 1 1 auto;
+}
+
 .latm-cprop-node-popover .latm-rename-error {
   margin-top: 6px;
 }

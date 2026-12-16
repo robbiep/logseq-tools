@@ -49,7 +49,7 @@ import {
   unmappedTextPropertyDef,
 } from '../model/customProperties'
 import { formatLinkMarkdown, getLinkHref, linkDisplayText, linkPillText, parseLinkValue } from '../model/linkValue'
-import { parseEntityPageName, stripWikiLink } from '../model/naming'
+import { formatPageDisplayName, parseEntityPageName, stripWikiLink } from '../model/naming'
 import type {
   CustomPropertyDef,
   CustomPropertyOption,
@@ -530,8 +530,9 @@ function openNodePopover(
     for (const page of pages) {
       chips.appendChild(
         createRemovableChip(doc, {
-          text: page,
-          removeLabel: `Remove ${page}`,
+          // A Task/Project page shows as `T-1 Title`, like a Task's Project property.
+          text: formatPageDisplayName(page),
+          removeLabel: `Remove ${formatPageDisplayName(page)}`,
           attr: ['data-latm-cprop-page', page],
           // F1.6: each held page gets its filter / open buttons.
           trailing: createPropertyActionButtons(doc, actionsFor(page), close),

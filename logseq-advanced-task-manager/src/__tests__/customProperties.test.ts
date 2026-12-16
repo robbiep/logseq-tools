@@ -13,6 +13,7 @@ import {
   CUSTOM_FILTER_ANY,
   CUSTOM_FILTER_EMPTY,
   describePageFilterMismatch,
+  formatCustomFilterTokenLabel,
   formatCustomPropertyDisplay,
   getCustomPropertyFilterChoices,
   getUnmappedCustomPropertyKeys,
@@ -196,6 +197,12 @@ describe('custom property values', () => {
     expect(formatCustomPropertyDisplay(def('areas'), 'UI, Backend', opts)).toBe('UI, Backend')
     expect(formatCustomPropertyDisplay(def('budget'), 'lots', opts)).toBe('lots')
     expect(formatCustomPropertyDisplay(def('client'), undefined, opts)).toBe('')
+    // Page link to a Task/Project: namespace and parentheses dropped (U-59).
+    expect(formatCustomPropertyDisplay(def('owner'), '[[Tasks/(T-7) Fix login]]', opts)).toBe('T-7 Fix login')
+    expect(
+      formatCustomPropertyDisplay({ type: 'page-link', multiple: true }, '[[Projects/(P-2) Alpha]], [[Ann]]', opts)
+    ).toBe('P-2 Alpha, Ann')
+    expect(formatCustomFilterTokenLabel(def('owner'), 'Tasks/(T-7) Fix login')).toBe('T-7 Fix login')
   })
 })
 

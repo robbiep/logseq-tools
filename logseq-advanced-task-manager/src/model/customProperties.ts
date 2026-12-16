@@ -29,6 +29,7 @@ import { formatJournalDateLink, formatShortDateDisplay, parsePlaintextDate, star
 import { formatLinkMarkdown, linkDisplayText, parseLinkValue } from './linkValue'
 import {
   camelToKebabKey,
+  formatPageDisplayName,
   NATURAL_COLLATOR,
   replaceTopLevelWikiLinks,
   stripWikiLink,
@@ -612,7 +613,10 @@ export function serializeCustomPropertyValue(
   }
 }
 
-/** Short human-readable value for headers/chips (`''` when empty). */
+/**
+ * Short human-readable value for headers/chips (`''` when empty). Page link pages that are
+ * Tasks/Projects show as `T-1 Title` (`formatPageDisplayName`).
+ */
 export function formatCustomPropertyDisplay(
   def: Pick<CustomPropertyDef, 'type' | 'multiple'>,
   raw: string | null | undefined,
@@ -625,7 +629,8 @@ export function formatCustomPropertyDisplay(
   }
   if (def.type === 'date') return formatShortDateDisplay(String(value), opts.today, opts.dateFormat)
   if (def.type === 'checkbox') return value === true ? 'Yes' : 'No'
-  return valueTexts(value).join(', ')
+  const texts = valueTexts(value)
+  return (def.type === 'page-link' ? texts.map(formatPageDisplayName) : texts).join(', ')
 }
 
 // =============================================================================
@@ -901,9 +906,14 @@ export function getCustomPropertyFilterChoices(
   ]
 }
 
-/** Label of a filter token (chips): the matching choice's label, else the token itself. */
+/**
+ * Label of a filter token (chips): the matching choice's label, else the token itself (a Page link
+ * page that is a Task/Project as `T-1 Title`).
+ */
 export function formatCustomFilterTokenLabel(def: CustomPropertyDef, token: string): string {
-  return fixedFilterTokenLabels(def.type)[token] ?? token
+  const fixed = fixedFilterTokenLabels(def.type)[token]
+  if (fixed !== undefined) return fixed
+  return def.type === 'page-link' ? formatPageDisplayName(token) : token
 }
 
 // =============================================================================

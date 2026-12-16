@@ -268,6 +268,20 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
     expect(ctx.openPage).toHaveBeenLastCalledWith('Acme', false)
   })
 
+  it('Page link to a Task: the chip and filter tab show `T-1 Title` (U-59)', () => {
+    const { ctx, openHubTempView, open } = mount({ client: '[[Tasks/(T-9) Fix login]]' })
+    open('client')
+    const chip = document.querySelector<HTMLElement>('[data-latm-cprop-page="Tasks/(T-9) Fix login"]')!
+    expect(chip.querySelector('.latm-cprop-option-text')!.textContent).toBe('T-9 Fix login')
+    action('filter', chip)!.click()
+    expect(openHubTempView).toHaveBeenCalledWith(
+      expect.objectContaining({ value: 'Tasks/(T-9) Fix login', display: 'T-9 Fix login' })
+    )
+    open('client')
+    action('open', document.querySelector('[data-latm-cprop-page]')!)!.click()
+    expect(ctx.openPage).toHaveBeenLastCalledWith('Tasks/(T-9) Fix login', false)
+  })
+
   it('date: the date picker arrow opens the journal page, no filter', () => {
     const { ctx, open } = mount({ kickoff: '[[Dec 4th, 2025]]' })
     open('kickoff')
