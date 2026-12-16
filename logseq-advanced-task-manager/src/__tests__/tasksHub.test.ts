@@ -2774,6 +2774,119 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     })
   })
 
+  describe('U-51 synchronized horizontal scroll across groupings', () => {
+    /** Flushes pending MutationObserver callbacks. */
+    const flushMutations = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    const wrapsIn = (root: ParentNode) =>
+      Array.from(root.querySelectorAll<HTMLElement>('.latm-table-scroll-wrap'))
+    /** jsdom stores `scrollLeft` but fires no event: simulate a user scroll. */
+    const userScroll = (wrap: HTMLElement, left: number) => {
+      wrap.scrollLeft = left
+      wrap.dispatchEvent(new Event('scroll'))
+    }
+
+    it('Tasks grouped table: scrolling one group scrolls all; expand and re-render keep alignment', async () => {
+      state.preset = 'all'
+      state.taskViewMode = 'table'
+      state.filter.groupBy = 'status'
+      renderTasksHub(container, ctx, state)
+      await flushMutations()
+      const wraps = wrapsIn(container)
+      expect(wraps.length).toBeGreaterThan(1)
+
+      userScroll(wraps[1]!, 140)
+      expect(wrapsIn(container).map((w) => w.scrollLeft)).toEqual(wraps.map(() => 140))
+
+      // Collapse then expand a group through its chevron: the re-shown table joins at 140.
+      const groupKey = () =>
+        container.querySelector('.latm-group')!.getAttribute('data-latm-group-key')!
+      const key = groupKey()
+      const toggle = () =>
+        (container.querySelector(
+          `.latm-group[data-latm-group-key="${key}"] .latm-group-toggle`
+        ) as HTMLButtonElement).click()
+      toggle()
+      await flushMutations()
+      expect(
+        container.querySelector(`.latm-group[data-latm-group-key="${key}"] .latm-table-scroll-wrap`)
+      ).toBeNull()
+      toggle()
+      await flushMutations()
+      const after = wrapsIn(container)
+      expect(after.length).toBe(wraps.length)
+      expect(after.map((w) => w.scrollLeft)).toEqual(after.map(() => 140))
+
+      // A full Hub re-render (e.g. rows updated by a store change) keeps the position.
+      renderTasksHub(container, ctx, state)
+      await flushMutations()
+      const rerendered = wrapsIn(container)
+      expect(rerendered.map((w) => w.scrollLeft)).toEqual(rerendered.map(() => 140))
+      // Toolbar controls are not scroll-synced.
+      expect(container.querySelector('.latm-hub-topbar .latm-table-scroll-wrap')).toBeNull()
+    })
+
+    it('Tasks: ungrouped table and List view are unaffected', async () => {
+      state.preset = 'all'
+      state.taskViewMode = 'table'
+      state.filter.groupBy = 'status'
+      renderTasksHub(container, ctx, state)
+      userScroll(wrapsIn(container)[0]!, 90)
+
+      state.filter.groupBy = 'none'
+      renderTasksHub(container, ctx, state)
+      await flushMutations()
+      const [lone] = wrapsIn(container)
+      expect(wrapsIn(container).length).toBe(1)
+      expect(lone!.scrollLeft).toBe(0)
+
+      state.taskViewMode = 'list'
+      state.filter.groupBy = 'status'
+      renderTasksHub(container, ctx, state)
+      await flushMutations()
+      expect(wrapsIn(container).length).toBe(0)
+    })
+
+    it('Projects grouped table: scrolling one group scrolls all; positions are kept per pane', async () => {
+      state.preset = 'all'
+      state.taskViewMode = 'table'
+      state.filter.groupBy = 'status'
+      renderTasksHub(container, ctx, state)
+      userScroll(wrapsIn(container)[0]!, 70)
+
+      state.activePane = 'projects'
+      state.projectPreset = 'all'
+      state.projectViewMode = 'table'
+      state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'statusGroup' }
+      renderTasksHub(container, ctx, state)
+      await flushMutations()
+      const wraps = wrapsIn(container)
+      expect(wraps.length).toBeGreaterThan(1)
+      // The Tasks pane's position does not leak into Projects.
+      expect(wraps.map((w) => w.scrollLeft)).toEqual(wraps.map(() => 0))
+
+      userScroll(wraps[wraps.length - 1]!, 55)
+      expect(wraps.map((w) => w.scrollLeft)).toEqual(wraps.map(() => 55))
+
+      renderTasksHub(container, ctx, state)
+      await flushMutations()
+      const rerendered = wrapsIn(container)
+      expect(rerendered.map((w) => w.scrollLeft)).toEqual(rerendered.map(() => 55))
+
+      // Ungrouped Projects table keeps its own scrolling.
+      state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'none' }
+      renderTasksHub(container, ctx, state)
+      await flushMutations()
+      expect(wrapsIn(container).map((w) => w.scrollLeft)).toEqual([0])
+
+      // Back on Tasks, its own position is restored.
+      state.activePane = 'tasks'
+      renderTasksHub(container, ctx, state)
+      await flushMutations()
+      const tasksWraps = wrapsIn(container)
+      expect(tasksWraps.map((w) => w.scrollLeft)).toEqual(tasksWraps.map(() => 70))
+    })
+  })
+
   it('selects project rows on click while selecting, supports group select-all, outside-click dismissal, and bulk delete', async () => {
     state.activePane = 'projects'
     state.projectPreset = 'all'
