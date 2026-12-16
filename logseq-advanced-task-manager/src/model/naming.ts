@@ -155,6 +155,17 @@ export function formatEntityPageName(
 }
 
 /**
+ * How a linked page name is shown (U-59), like a Task's Project property: a Task/Project page
+ * (`Tasks/(T-1) Ship` / `Projects/(P-3) Alpha`) as its ticket ID and title without the namespace
+ * or parentheses (`T-1 Ship`, just `T-1` when untitled); any other page name as given.
+ */
+export function formatPageDisplayName(pageName: string): string {
+  const parsed = parseEntityPageName(pageName)
+  if (!parsed) return pageName
+  return parsed.title ? `${parsed.ticketId} ${parsed.title}` : parsed.ticketId
+}
+
+/**
  * True when `raw` contains a `[[` that is never closed by a matching `]]`
  * (e.g. `Call [[Alice` or `[[Outer [[Inner]]`). `sanitizeTitleForPageName`
  * would silently strip such brackets, so title-edit UIs check this first and

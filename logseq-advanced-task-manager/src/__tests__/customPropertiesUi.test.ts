@@ -587,6 +587,71 @@ describe('custom properties UI', () => {
     })
   })
 
+  describe('single-page Page link editor (U-59)', () => {
+    const openSingle = async (searchPages = vi.fn(async (q: string, _opts?: unknown) =>
+      q ? [{ name: q, isNew: true }] : [{ name: 'Acme' }, { name: 'Recent A' }]
+    )) => {
+      ctx = createMockUiContext({ store: ctx.store, searchPages })
+      const held = { ...project, customProperties: { ...project.customProperties, client: '[[Acme]]' } }
+      renderProjectHeader(container, ctx, held, {
+        search: '',
+        groupBy: 'status',
+        sortBy: 'custom',
+        sortDir: 'asc',
+        showCompleted: false,
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+      })
+      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
+      await vi.waitFor(() => {
+        expect(document.querySelector('[data-latm-mount="page-autocomplete"]')).toBeTruthy()
+      })
+      return { pop, input, held, searchPages }
+    }
+    const chips = (pop: Element) =>
+      Array.from(pop.querySelectorAll('[data-latm-cprop-page]')).map((el) => el.getAttribute('data-latm-cprop-page'))
+    const suggestions = () =>
+      Array.from(document.querySelectorAll('[data-latm-mount="page-autocomplete"] .latm-page-ac-item')).map(
+        (el) => el.textContent
+      )
+
+    it('shows the page as a removable chip over a blank, focused search with recent pages', async () => {
+      const { pop, input, searchPages } = await openSingle()
+      expect(chips(pop)).toEqual(['Acme'])
+      expect(pop.querySelector('[data-latm-cprop-page="Acme"] .latm-cprop-option-remove')).toBeTruthy()
+      expect(input.value).toBe('')
+      expect(document.activeElement).toBe(input)
+      expect(searchPages).toHaveBeenCalledWith('', { pageFilter: undefined, limit: 6 })
+      // The held page is not suggested again.
+      expect(suggestions()).toEqual(['Recent A'])
+    })
+
+    it('× clears the page and keeps the picker open with the page suggested again', async () => {
+      const { pop, input, held } = await openSingle()
+      ;(pop.querySelector('[data-latm-cprop-page="Acme"] .latm-cprop-option-remove') as HTMLButtonElement).click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(held, 'client', null)
+      expect(chips(pop)).toEqual([])
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeTruthy()
+      expect(document.activeElement).toBe(input)
+      await vi.waitFor(() => expect(suggestions()).toEqual(['Acme', 'Recent A']))
+    })
+
+    it('choosing a page replaces it and closes; Enter on the empty input closes without saving', async () => {
+      const first = await openSingle()
+      first.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
+
+      const { input, held } = await openSingle()
+      input.value = 'Globex'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(held, 'client', 'Globex')
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
+    })
+  })
+
   describe('multiple-page Page link editor', () => {
     it('adds pages as chips, writes each change and stays open', async () => {
       const defs = DEFS.map((d) => (d.key === 'client' ? { ...d, multiple: true as const } : d))

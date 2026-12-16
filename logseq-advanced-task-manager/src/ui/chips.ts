@@ -2,6 +2,8 @@
  * Removable chips and the "type, then Enter to add" input that goes with them, shared by the
  * Custom Properties Settings tab (select options, Page link filter values) and the multiple Page link
  * header editor (its pages). Styled by `.latm-cprop-option-chip` / `.latm-cprop-option-input`.
+ * A chip never wraps: its text (`.latm-cprop-option-text`) truncates with an ellipsis while the
+ * leading, trailing and × elements keep their size (U-59).
  */
 
 export interface RemovableChipOptions {
@@ -23,7 +25,10 @@ export function createRemovableChip(doc: Document, opts: RemovableChipOptions): 
   chip.className = 'latm-cprop-option-chip'
   if (opts.attr) chip.setAttribute(opts.attr[0], opts.attr[1])
   const txt = doc.createElement('span')
+  txt.className = 'latm-cprop-option-text'
   txt.textContent = opts.text
+  // The full text stays reachable on hover when the chip truncates it.
+  txt.title = opts.text
   const rm = doc.createElement('button')
   rm.type = 'button'
   rm.className = 'latm-cprop-option-remove forbid-edit'
