@@ -2737,6 +2737,112 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(container.querySelector('.latm-group-header [data-latm-project-group-select]')).toBeTruthy()
     })
 
+  describe('U-57 ungrouped "All Tasks" / "All Projects" headers', () => {
+    const bulkBar = () => container.querySelector('[data-latm-bulk-bar="true"]')
+
+    it('Tasks Table view drops the "All Tasks" header; table select-all and quick-add still work', () => {
+      state.preset = 'all'
+      state.taskViewMode = 'table'
+      state.filter.groupBy = 'none'
+      renderTasksHub(container, ctx, state)
+      const group = container.querySelector('.latm-group[data-latm-group-key="all"]')!
+      expect(group.querySelector('.latm-group-header')).toBeNull()
+      expect(group.querySelector('.latm-group-toggle')).toBeNull()
+      expect(group.firstElementChild!.matches('.latm-table-scroll-wrap')).toBe(true)
+      expect(group.querySelector('.latm-quick-add-row .latm-quick-add-input')).toBeTruthy()
+
+      const rows = group.querySelectorAll('[data-latm-row-select]').length
+      expect(rows).toBeGreaterThan(1)
+      const chk = group.querySelector('.latm-task-table-header [data-latm-group-select="all"]') as HTMLInputElement
+      chk.click()
+      expect(bulkBar()?.textContent).toContain(`${rows} selected`)
+      chk.click()
+      expect(bulkBar()).toBeNull()
+    })
+
+    it('Tasks List view keeps the "All Tasks" header; collapse there never empties Table view', () => {
+      state.preset = 'all'
+      state.taskViewMode = 'list'
+      state.filter.groupBy = 'none'
+      renderTasksHub(container, ctx, state)
+      const header = container.querySelector('.latm-group[data-latm-group-key="all"] > .latm-group-header')!
+      expect(header.querySelector('.latm-group-label')!.textContent).toBe('All Tasks')
+      const rows = container.querySelectorAll('[data-latm-row-select]').length
+      expect(rows).toBeGreaterThan(1)
+
+      // Select-all in the header: all, then partial (indeterminate), then none.
+      let chk = header.querySelector('[data-latm-group-select="all"]') as HTMLInputElement
+      chk.click()
+      expect(bulkBar()?.textContent).toContain(`${rows} selected`)
+      ;(container.querySelector('[data-latm-row-select]') as HTMLInputElement).click()
+      expect(chk.indeterminate).toBe(true)
+      ;(container.querySelector('[data-latm-row-select]') as HTMLInputElement).click()
+      chk.click()
+      expect(bulkBar()).toBeNull()
+
+      ;(header.querySelector('.latm-group-toggle') as HTMLButtonElement).click()
+      expect(state.collapsedGroups.has('all')).toBe(true)
+      expect(container.querySelectorAll('[data-latm-row-select]').length).toBe(0)
+      chk = container.querySelector('.latm-group-header [data-latm-group-select="all"]') as HTMLInputElement
+      expect(chk.disabled).toBe(true)
+
+      state.taskViewMode = 'table'
+      renderTasksHub(container, ctx, state)
+      expect(container.querySelector('.latm-group-collapsed')).toBeNull()
+      expect(container.querySelectorAll('[data-latm-row-select]').length).toBe(rows)
+      expect(container.querySelector('.latm-task-table-header [data-latm-group-select="all"]')).toBeTruthy()
+    })
+
+    it('Projects List view adds a collapsible "All Projects" header with select-all', () => {
+      state.activePane = 'projects'
+      state.projectPreset = 'all'
+      state.projectViewMode = 'list'
+      state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'none' }
+      renderTasksHub(container, ctx, state)
+      const group = container.querySelector('[data-latm-project-group-key="all"]')!
+      const header = group.querySelector('.latm-group-header')!
+      expect(header.querySelector('.latm-group-label')!.textContent).toBe('All Projects')
+      const rows = group.querySelectorAll('.latm-proj-list-row').length
+      expect(rows).toBeGreaterThan(1)
+      expect(header.querySelector('.latm-group-count')!.textContent).toBe(String(rows))
+
+      let chk = header.querySelector('[data-latm-project-group-select="all"]') as HTMLInputElement
+      chk.click()
+      expect(bulkBar()?.textContent).toContain(`${rows} selected`)
+      ;(group.querySelector('[data-latm-project-select]') as HTMLInputElement).click()
+      chk = container.querySelector('[data-latm-project-group-select="all"]') as HTMLInputElement
+      expect(chk.indeterminate).toBe(true)
+      expect(bulkBar()?.textContent).toContain(`${rows - 1} selected`)
+      ;(container.querySelector('[data-latm-project-select]') as HTMLInputElement).click()
+      chk = container.querySelector('[data-latm-project-group-select="all"]') as HTMLInputElement
+      chk.click()
+      expect(bulkBar()).toBeNull()
+
+      ;(container.querySelector('.latm-group-toggle') as HTMLButtonElement).click()
+      expect(state.collapsedGroups.has('project-group:all')).toBe(true)
+      expect(container.querySelectorAll('.latm-proj-list-row').length).toBe(0)
+      chk = container.querySelector('[data-latm-project-group-select="all"]') as HTMLInputElement
+      expect(chk.disabled).toBe(true)
+
+      // Table and Grid have no "All Projects" header, so the List collapse never hides them.
+      state.projectViewMode = 'table'
+      renderTasksHub(container, ctx, state)
+      expect(container.querySelector('.latm-proj-group')).toBeNull()
+      expect(container.querySelectorAll('.latm-proj-row').length).toBe(rows)
+      const tableChk = container.querySelector(
+        '.latm-proj-table-header [data-latm-project-group-select="all"]'
+      ) as HTMLInputElement
+      tableChk.click()
+      expect(bulkBar()?.textContent).toContain(`${rows} selected`)
+      tableChk.click()
+
+      state.projectViewMode = 'grid'
+      renderTasksHub(container, ctx, state)
+      expect(container.querySelector('.latm-proj-group')).toBeNull()
+      expect(container.querySelectorAll('.latm-proj-card').length).toBe(rows)
+    })
+  })
+
     it('Projects list and card grid put the checkbox before the drag handle, as on Tasks', () => {
       state.activePane = 'projects'
       state.projectPreset = 'all'
@@ -3639,7 +3745,12 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     state.projectPreset = 'all'
     state.projectViewMode = 'list'
     renderTasksHub(container, ctx, state)
-    expect(container.querySelector('.latm-proj-group')).toBeNull()
+    // U-57: ungrouped List view renders the single "All Projects" group.
+    expect(
+      Array.from(container.querySelectorAll('.latm-proj-group')).map((el) =>
+        el.getAttribute('data-latm-project-group-key')
+      )
+    ).toEqual(['all'])
 
     ;(container.querySelector('[data-latm-open-display="true"]') as HTMLButtonElement).click()
     const pop = document.querySelector('[data-latm-mount="hub-popover"]')!
