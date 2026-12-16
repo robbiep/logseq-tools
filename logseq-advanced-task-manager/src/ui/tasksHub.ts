@@ -95,7 +95,7 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createRowLabelPill } from './metaPill'
+import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
 import {
   clearProjectSelectionResources,
   createProjectSelectionController,
@@ -3531,7 +3531,7 @@ function runProjectRendererCleanups(container: HTMLElement): void {
   for (const fn of fns) fn()
 }
 
-/** Opens a Projects table cell's dialog on click, keeping the click away from Logseq. */
+/** Opens a Projects row control's dialog on click (table cells, List labels), keeping the click away from Logseq. */
 function bindProjectCellAction(btn: HTMLButtonElement, open: () => void): void {
   btn.addEventListener('mousedown', (e) => {
     e.preventDefault()
@@ -3735,37 +3735,14 @@ function renderProjectsList(
     if (proj.labels.length > 0) {
       for (const lb of proj.labels.slice(0, 2)) {
         const chip = createRowLabelPill(doc, 'button', lb, getLabelColor(lb, settings.labelColors))
-        chip.addEventListener('mousedown', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
-        chip.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          openEntityLabelsDialog(ctx, proj, chip)
-        })
+        bindProjectCellAction(chip, () => openEntityLabelsDialog(ctx, proj, chip))
         right.appendChild(chip)
       }
       if (proj.labels.length > 2) {
         // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
-        const hidden = proj.labels.slice(2)
-        const extra = doc.createElement('button')
-        extra.type = 'button'
-        extra.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
-        extra.textContent = `+${hidden.length}`
-        extra.title = hidden.join(', ')
-        extra.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
-        extra.setAttribute('data-latm-labels-more', String(hidden.length))
-        extra.addEventListener('mousedown', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
-        extra.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          openEntityLabelsDialog(ctx, proj, extra)
-        })
-        right.appendChild(extra)
+        const more = createLabelsMoreButton(doc, proj.labels.slice(2))
+        bindProjectCellAction(more, () => openEntityLabelsDialog(ctx, proj, more))
+        right.appendChild(more)
       }
     }
 

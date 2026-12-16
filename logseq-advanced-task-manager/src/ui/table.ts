@@ -36,7 +36,7 @@ import { formatTableBadgeLabel } from '../model/views'
 import { PRIORITY_COLORS, getLabelColor } from '../model/workflows'
 import { createPriorityIcon, createStatusIcon } from './icons'
 import { fitLabelPills, getLabelTextMeasurer, type LabelFitMetrics } from './labelFit'
-import { createRowLabelPill } from './metaPill'
+import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
 import { createTicketColumn } from './ticketColumn'
 
 export type TableColumnKind = 'name' | 'status' | 'priority' | 'project' | 'progress' | 'date' | 'labels'
@@ -318,13 +318,7 @@ export function createTableLabelsCell(
       controls.push(pill)
     })
     if (labels.length > shown) {
-      const hidden = labels.slice(shown)
-      const more = cellButton(doc, 'latm-progress-pill latm-labels-more-btn')
-      more.title = hidden.join(', ')
-      more.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
-      more.setAttribute('data-latm-labels-more', String(hidden.length))
-      more.textContent = `+${hidden.length}`
-      controls.push(more)
+      controls.push(createLabelsMoreButton(doc, labels.slice(shown)))
     }
   } else {
     const dash = cellButton(doc, 'latm-proj-cell-btn latm-table-cell-empty')

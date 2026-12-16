@@ -56,7 +56,7 @@ import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContext
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createRowLabelPill } from './metaPill'
+import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
 import { openConfirmDeleteModal } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -2035,14 +2035,7 @@ function renderTaskRowAndSubtasks(
       }
       if (task.labels.length > 2) {
         // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
-        const hidden = task.labels.slice(2)
-        const more = doc.createElement('button')
-        more.type = 'button'
-        more.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
-        more.textContent = `+${hidden.length}`
-        more.title = hidden.join(', ')
-        more.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
-        more.setAttribute('data-latm-labels-more', String(hidden.length))
+        const more = createLabelsMoreButton(doc, task.labels.slice(2))
         more.setAttribute('data-latm-row-action', 'labels')
         right.appendChild(more)
       }
