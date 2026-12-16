@@ -883,11 +883,11 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 }
 
 button.latm-date-range .latm-date-range-side {
-  padding: 0 3px;
+  padding: 0 2px;
 }
 
 button.latm-date-range .latm-date-range-unset {
-  padding: 0 7px;
+  padding: 0 6px;
 }
 
 button.latm-date-range .latm-date-range-side:hover {
