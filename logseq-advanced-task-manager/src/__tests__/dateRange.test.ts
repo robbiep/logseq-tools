@@ -79,10 +79,10 @@ describe('dual-date picker (U-67)', () => {
   it('heads the picker with both selectors bridged by →, showing labels or shorthands', () => {
     open(null, '[[Dec 31st, 2025]]')
     const sides = document.querySelector('.latm-dp-sides')!
-    // An unset side shows its label; a set side captions its date with the label.
-    expect(sides.textContent).toBe('Scheduled→DueDec 31, 2025')
-    expect(sideBtn('second').querySelector('.latm-dp-side-caption')!.textContent).toBe('Due')
-    expect(sideBtn('first').querySelector('.latm-dp-side-caption')).toBeNull()
+    // An unset side shows icon + label; a set side shows only its date (no icon).
+    expect(sides.textContent).toBe('Scheduled→Dec 31, 2025')
+    expect(sideBtn('first').querySelector('svg')).not.toBeNull()
+    expect(sideBtn('second').querySelector('svg')).toBeNull()
     expect(sideBtn('first').classList.contains('latm-dp-side-empty')).toBe(true)
     expect(activeSide()).toBe('second')
     expect(sideBtn('second').getAttribute('aria-pressed')).toBe('true')

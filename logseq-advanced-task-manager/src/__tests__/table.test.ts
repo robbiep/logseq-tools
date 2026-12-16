@@ -26,20 +26,20 @@ describe('shared table layouts (U-53)', () => {
   })
 
   it('computes the minimum track width including gaps (row padding excluded)', () => {
-    // 360 + 160 + 74 + 154 + 148 (U-67 Dates range) + 168 + 5 × 8 gap.
-    expect(tableMinTrackWidth(TABLE_LAYOUTS.task)).toBe(1104)
-    expect(tableMinTrackWidth(TABLE_LAYOUTS['task-no-project'])).toBe(942)
-    expect(tableMinTrackWidth(TABLE_LAYOUTS.project)).toBe(1068)
+    // 360 + 160 + 74 + 154 + 160 (U-67 Dates range) + 168 + 5 × 8 gap.
+    expect(tableMinTrackWidth(TABLE_LAYOUTS.task)).toBe(1116)
+    expect(tableMinTrackWidth(TABLE_LAYOUTS['task-no-project'])).toBe(954)
+    expect(tableMinTrackWidth(TABLE_LAYOUTS.project)).toBe(1080)
     expect(tableMinTrackWidth([])).toBe(0)
   })
 
   it('emits one CSS rule per layout with its tracks and minimum width', () => {
     const css = tableLayoutCss()
     expect(css).toContain(
-      '.latm-table-layout-task {\n  --latm-table-columns: minmax(360px, 1fr) 160px 74px 154px 148px 168px;\n  --latm-table-min-tracks: 1104px;\n}'
+      '.latm-table-layout-task {\n  --latm-table-columns: minmax(360px, 1fr) 160px 74px 154px 160px 168px;\n  --latm-table-min-tracks: 1116px;\n}'
     )
     expect(css).toContain(
-      '.latm-table-layout-project {\n  --latm-table-columns: minmax(360px, 1fr) 160px 74px 118px 148px 168px;\n  --latm-table-min-tracks: 1068px;\n}'
+      '.latm-table-layout-project {\n  --latm-table-columns: minmax(360px, 1fr) 160px 74px 118px 160px 168px;\n  --latm-table-min-tracks: 1080px;\n}'
     )
     expect(css).toContain('.latm-table-layout-task-no-project {')
   })

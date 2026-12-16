@@ -3861,8 +3861,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     // Styles widen Hub container and give 1fr to title while keeping fixed Status/Project columns & nowrap
     expect(STYLES).toMatch(/\.latm-hub-main-container\s+\.cp__sidebar-main-content\s*\{[^}]*max-width:\s*min\(1280px,\s*100%\)/s)
     // Shared table layouts (U-53): shared columns have the same tracks in both tables.
-    expect(STYLES).toMatch(/\.latm-table-layout-task\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+154px\s+148px\s+168px;/s)
-    expect(STYLES).toMatch(/\.latm-table-layout-project\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+118px\s+148px\s+168px;/s)
+    expect(STYLES).toMatch(/\.latm-table-layout-task\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+154px\s+160px\s+168px;/s)
+    expect(STYLES).toMatch(/\.latm-table-layout-project\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+118px\s+160px\s+168px;/s)
     expect(STYLES).toMatch(/\.latm-proj-status-pill\s*\{[^}]*white-space:\s*nowrap/s)
     expect(STYLES).toMatch(/\.latm-proj-cell-btn\s*\{[^}]*white-space:\s*nowrap/s)
   })

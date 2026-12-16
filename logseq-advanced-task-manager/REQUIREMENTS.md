@@ -376,7 +376,7 @@ When the user navigates to any Task page in the main viewport:
      - **Status** picker pill (color + icon + name).
      - **Project** picker (searchable list of all Projects + `"No Project"` + `"New Project..."` / `Create "<query>"`).
      - **Priority** picker (`Urgent`, `High`, `Medium`, `Low`, `None`).
-     - **Dates** pill (U-67): `Scheduled → Due` as one control (`<calendar> Dates` when both are unset, `—` for an unset side, red if Due is overdue). It opens the dual-date picker: two selectors (`Scheduled` / `Due`, the label captioning the date shorthand when set) bridged by `→` above the calendar popover + natural-language text input (`today`, `tomorrow`, `+3d`, `Dec 1`) and Today/Tomorrow/+1w/Clear, all acting on the active selector. It opens on the side clicked, or on `Due` from an empty pill.
+     - **Dates** pill (U-67): `Scheduled → Due` as one control (`<calendar> Dates` when both are unset, `—` for an unset side, red if Due is overdue). It opens the dual-date picker: two selectors (`Scheduled` / `Due`, showing the date shorthand when set) bridged by `→` above the calendar popover + natural-language text input (`today`, `tomorrow`, `+3d`, `Dec 1`) and Today/Tomorrow/+1w/Clear, all acting on the active selector. It opens on the side clicked, or on `Due` from an empty pill.
      - **Labels** multi-select pill editor (pick existing labels or type to create new ones with auto-assigned colors).
      - Read-only **Created**, **Edited**, and **Status changed** timestamps.
   4. **Subtasks Section:**

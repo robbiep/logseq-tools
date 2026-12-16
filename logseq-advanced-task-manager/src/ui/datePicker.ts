@@ -146,21 +146,13 @@ function openPicker(
       btn.setAttribute('data-latm-date-side', side)
       const raw = range[side].currentRaw
       if (!raw) btn.classList.add('latm-dp-side-empty')
-      // Set: a muted caption naming the side above the date shorthand; unset: the label alone.
-      const body = doc.createElement('span')
-      body.className = 'latm-dp-side-body'
-      if (raw) {
-        const caption = doc.createElement('span')
-        caption.className = 'latm-dp-side-caption'
-        caption.textContent = range[side].label
-        body.appendChild(caption)
-      }
+      // Unset: calendar icon + label; set: the date shorthand alone, so a full date fits.
       const txt = doc.createElement('span')
       txt.className = 'latm-truncate'
       txt.textContent = raw ? formatShortDateDisplay(raw, today, opts.dateFormat) : range[side].label
-      body.appendChild(txt)
       btn.title = range[side].label
-      btn.append(createUiIcon(doc, 'calendar', 12), body)
+      if (!raw) btn.appendChild(createUiIcon(doc, 'calendar', 12))
+      btn.appendChild(txt)
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()

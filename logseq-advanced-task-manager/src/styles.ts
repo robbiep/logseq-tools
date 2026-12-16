@@ -892,6 +892,15 @@ button.latm-date-range .latm-date-range-unset {
   padding: 0 3px;
 }
 
+/* Task/Project page header: a roomier per-side highlight (+2px each way). */
+.latm-meta-pill.latm-date-range .latm-date-range-side {
+  padding: 2px 4px;
+}
+
+.latm-meta-pill.latm-date-range .latm-date-range-unset {
+  padding: 2px 5px;
+}
+
 button.latm-date-range .latm-date-range-side:hover {
   background: var(--ls-quaternary-background-color, rgba(148, 163, 184, 0.3));
   color: var(--ls-primary-text-color, inherit);
@@ -942,19 +951,6 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue) .latm-date
 
 .latm-dp-side-btn:hover {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
-}
-
-.latm-dp-side-body {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.25;
-  text-align: left;
-}
-
-.latm-dp-side-caption {
-  font-size: 10.5px;
-  color: var(--ls-secondary-text-color, #64748b);
 }
 
 .latm-dp-side-empty {

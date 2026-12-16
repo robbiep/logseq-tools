@@ -51,7 +51,7 @@ export const TABLE_COLUMN_WIDTHS: Readonly<Record<TableColumnKind, { track: stri
   priority: { track: '74px', minPx: 74 },
   project: { track: '154px', minPx: 154 },
   progress: { track: '118px', minPx: 118 },
-  date: { track: '148px', minPx: 148 },
+  date: { track: '160px', minPx: 160 },
   labels: { track: '168px', minPx: 168 },
 }
 
