@@ -1,3 +1,4 @@
+import { PAGE_LINKS_MAX_CHARS } from './ui/pageLinkFit'
 import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
 
 /**
@@ -5052,6 +5053,46 @@ ${tableLayoutCss()}
 
 .latm-meta-pill a.latm-cprop-link:hover {
   text-decoration: underline;
+}
+
+/*
+ * Page link pill (U-62): the page links and +N within a fixed width. fitPageLinks already cuts
+ * the texts to PAGE_LINKS_MAX_CHARS characters; the width cap (and the last link shrinking with
+ * an ellipsis) only catches glyphs wider than the average.
+ */
+.latm-cprop-page-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  /* + room for the links' own padding (a few links' worth), not counted by fitPageLinks */
+  max-width: calc(${PAGE_LINKS_MAX_CHARS}ch + 24px);
+  overflow: hidden;
+}
+
+/* Each page gets a light tint of the link color, so adjacent pages read as separate items. */
+.latm-meta-pill a.latm-cprop-page-link {
+  flex: 0 0 auto;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--ls-link-text-color, #2563eb) 10%, transparent);
+  cursor: pointer;
+}
+
+.latm-meta-pill a.latm-cprop-page-link:hover,
+.latm-meta-pill a.latm-cprop-page-link:focus-visible {
+  background: color-mix(in srgb, var(--ls-link-text-color, #2563eb) 18%, transparent);
+}
+
+.latm-meta-pill a.latm-cprop-page-link-last {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.latm-cprop-page-more {
+  flex: 0 0 auto;
 }
 
 .latm-cprop-popover {

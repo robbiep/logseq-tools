@@ -380,6 +380,127 @@ describe('custom properties UI', () => {
     })
   })
 
+  describe('Page link header pill (U-62)', () => {
+    const OWNERS: CustomPropertyDef = {
+      key: 'owners',
+      label: 'Owners',
+      type: 'page-link',
+      appliesTo: 'both',
+      multiple: true,
+    }
+    const PROJECT_OPTS = {
+      search: '',
+      groupBy: 'status' as const,
+      sortBy: 'custom' as const,
+      sortDir: 'asc' as const,
+      showCompleted: false,
+      collapsedGroups: new Set<string>(),
+      expandedSubtasks: new Set<string>(),
+    }
+    const render = (
+      type: 'task' | 'project',
+      props: Record<string, string>,
+      layout: 'Wrap' | 'Vertical' = 'Wrap'
+    ) => {
+      const task = makeTask(9, 'Linked task', props)
+      const proj = createProjectRecord({ numericId: 9, title: 'Linked', status: 'Active', customProperties: props })
+      const store = createMockStore({
+        tasks: [task],
+        projects: [proj],
+        settings: { customProperties: [...DEFS, OWNERS], customPropertiesLayout: layout },
+      })
+      ctx = createMockUiContext({ store })
+      container.textContent = ''
+      if (type === 'task') {
+        renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+        return task
+      }
+      renderProjectHeader(container, ctx, proj, PROJECT_OPTS)
+      return proj
+    }
+    const pill = (key = 'owners') => container.querySelector(`[data-latm-cprop-pill="${key}"]`) as HTMLElement
+    const links = (key = 'owners') =>
+      Array.from(pill(key).querySelectorAll<HTMLAnchorElement>('[data-latm-cprop-page-link]'))
+    const popover = () => document.querySelector('[data-latm-mount="custom-property-popover"]')
+    const click = (el: Element, init: MouseEventInit = {}) =>
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }))
+
+    it.each([
+      ['task', 'Wrap'],
+      ['task', 'Vertical'],
+      ['project', 'Wrap'],
+      ['project', 'Vertical'],
+    ] as const)('renders each page as a link that opens it on a %s header (%s)', (type, layout) => {
+      render(type, { owners: '[[Ada Lovelace]], [[Tasks/(T-3) Ship it]]' }, layout)
+      expect(pill().parentElement!.classList.contains('latm-cprop-bar-column')).toBe(layout === 'Vertical')
+      expect(links().map((a) => [a.getAttribute('data-latm-cprop-page-link'), a.textContent])).toEqual([
+        ['Ada Lovelace', 'Ada Lovelace'],
+        ['Tasks/(T-3) Ship it', 'T-3 Ship it'],
+      ])
+      expect(links()[1]!.title).toBe('Tasks/(T-3) Ship it')
+      expect(pill().textContent).toBe('Owners:Ada LovelaceT-3 Ship it')
+
+      const outer = vi.fn()
+      container.addEventListener('click', outer)
+      click(links()[1]!)
+      expect(ctx.openPage).toHaveBeenCalledWith('Tasks/(T-3) Ship it', false)
+      click(links()[0]!, { shiftKey: true })
+      expect(ctx.openPage).toHaveBeenLastCalledWith('Ada Lovelace', true)
+      expect(outer).not.toHaveBeenCalled()
+      expect(popover()).toBeNull()
+    })
+
+    it('opens a link with Enter', () => {
+      render('task', { owners: '[[Ada]]' })
+      links()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      expect(ctx.openPage).toHaveBeenCalledWith('Ada', false)
+      expect(popover()).toBeNull()
+    })
+
+    it('opens the editor from the label and from the pill background', () => {
+      render('project', { client: '[[Acme Corp]]' })
+      expect(links('client').map((a) => a.textContent)).toEqual(['Acme Corp'])
+      click(pill('client').querySelector('.latm-cprop-link-edit')!)
+      expect(popover()!.querySelector('[data-latm-cprop-page="Acme Corp"]')).toBeTruthy()
+      closeActivePicker()
+      click(pill('client'))
+      expect(popover()).toBeTruthy()
+      expect(ctx.openPage).not.toHaveBeenCalled()
+    })
+
+    it('cuts a long single page name and keeps its full name in the tooltip', () => {
+      render('project', { client: '[[A very long client page name indeed]]' })
+      const [a] = links('client')
+      expect(a!.textContent).toBe('A very long client p…')
+      expect(a!.title).toBe('A very long client page name indeed')
+      expect(pill('client').querySelector('[data-latm-cprop-page-more]')).toBeNull()
+    })
+
+    it('collapses pages past the width budget into +N, which opens the editor', () => {
+      render('task', {
+        owners: '[[Long name truncated in the header]], [[Another name truncated too]], [[Tracking page]], [[Fourth]], [[Fifth]]',
+      })
+      expect(links().map((a) => a.textContent)).toEqual(['Long name truncated…', 'Another name truncat…', 'Tra…'])
+      expect(links()[2]!.title).toBe('Tracking page')
+      const more = pill().querySelector('[data-latm-cprop-page-more]') as HTMLButtonElement
+      expect(more.textContent).toBe('+2')
+      expect(more.title).toBe('Fourth\nFifth')
+      click(more)
+      expect(popover()!.querySelector('[data-latm-cprop-page="Fifth"]')).toBeTruthy()
+      expect(ctx.openPage).not.toHaveBeenCalled()
+    })
+
+    it('keeps the muted pill that opens the editor when empty', () => {
+      render('task', {})
+      expect(pill().tagName).toBe('BUTTON')
+      expect(pill().classList.contains('latm-meta-pill-muted')).toBe(true)
+      expect(pill().textContent).toBe('Owners')
+      expect(links()).toEqual([])
+      click(pill())
+      expect(popover()).toBeTruthy()
+    })
+  })
+
   describe('Page link (`page-link`) editor', () => {
     it('suggests pages from bare text and saves the chosen page without typing [[', async () => {
       const searchPages = vi.fn(async (q: string, _opts?: unknown) => [

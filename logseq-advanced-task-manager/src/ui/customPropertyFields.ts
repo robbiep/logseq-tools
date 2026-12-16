@@ -6,6 +6,8 @@
  * - `text` / `number`: a small input popover (Enter saves, empty clears, Esc cancels);
  * - `link`: a URL + optional title popover (same Save / Clear). Its pill holds a real `<a>` next to
  *   the `<Label>:` edit button: the link opens the URL, anywhere else on the pill opens the editor;
+ *   a non-empty `page-link` pill works the same way (U-62): each page is a link that opens it, cut
+ *   to a fixed width with a `+N` overflow (`fitPageLinks`), and the rest opens the editor;
  * - `page-link` (shown as "Page"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
  *   shared page autocomplete (`PageAutocompleteController` in `'whole-value'` mode: similar pages
  *   and a "Create page:" entry); choosing a page saves it immediately, Enter on an empty input
@@ -68,6 +70,7 @@ import { openDatePicker } from './datePicker'
 import { createUiIcon, type UiIconName } from './icons'
 import { truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
+import { fitPageLinks } from './pageLinkFit'
 import { createRemovableChip } from './chips'
 import { createBasePopover, openOptionPicker, type LiveOptionValuesSource } from './pickers'
 import { customOptionEditHandlers } from './optionEditActions'
@@ -129,7 +132,12 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
 
   for (const { def, unmapped } of pills) {
     const raw = entity.customProperties[def.key] ?? null
-    const linkPill = def.type === 'link' ? createLinkPill(ctx, entity, def, raw) : null
+    const linkPill =
+      def.type === 'link'
+        ? createLinkPill(ctx, entity, def, raw)
+        : def.type === 'page-link'
+          ? createPageLinksPill(ctx, entity, def, raw)
+          : null
     if (linkPill) {
       bar.appendChild(linkPill)
       continue
@@ -170,10 +178,45 @@ export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord):
 }
 
 /**
+ * The shell of a header pill holding real links (U-24 URL, U-62 Page): a `<span>` (a link can't be
+ * nested in a button) with a `<icon> <Label>:` edit button. A click anywhere on the pill opens the
+ * editor unless a link inside keeps it to itself; the inner button is there for the keyboard.
+ */
+function createLinksPillShell(
+  ctx: UiContext,
+  entity: EntityRecord,
+  def: CustomPropertyDef,
+  pillClass: string
+): HTMLSpanElement {
+  const { doc } = ctx
+  const pill = doc.createElement('span')
+  pill.className = `latm-meta-pill ${pillClass} forbid-edit`
+  pill.setAttribute('data-latm-cprop-pill', def.key)
+
+  const edit = doc.createElement('button')
+  edit.type = 'button'
+  edit.className = 'latm-cprop-link-edit forbid-edit'
+  edit.title = `Edit ${def.label} (${def.key}::)`
+  edit.setAttribute('aria-label', `Edit ${def.label}`)
+  const lbl = doc.createElement('span')
+  lbl.textContent = `${def.label}:`
+  edit.append(createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS[def.type], 12), lbl)
+
+  pill.appendChild(edit)
+  pill.addEventListener('mousedown', (e) => e.stopPropagation())
+  pill.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    openCustomPropertyEditor(ctx, entity, def, pill)
+  })
+  return pill
+}
+
+/**
  * The pill of a `link` with a URL that is safe to open: `<icon> <Label>: <link>`, the link text
- * (title, else URL without `https://www.`) cut to 20 characters. A `<span>`, as a link can't be nested in a button: the
- * `<a>` opens the URL and keeps its clicks to itself, the rest (and the inner `<Label>:` button,
- * for the keyboard) opens the editor. `null` when empty or unsafe: shown as an ordinary pill.
+ * (title, else URL without `https://www.`) cut to 20 characters. The `<a>` opens the URL and keeps
+ * its clicks to itself, the rest of the pill opens the editor (`createLinksPillShell`). `null`
+ * when empty or unsafe: shown as an ordinary pill.
  */
 function createLinkPill(
   ctx: UiContext,
@@ -186,19 +229,7 @@ function createLinkPill(
   const href = link && getLinkHref(link.url)
   if (!link || !href) return null
 
-  const pill = doc.createElement('span')
-  pill.className = 'latm-meta-pill latm-cprop-link-pill forbid-edit'
-  pill.setAttribute('data-latm-cprop-pill', def.key)
-
-  const edit = doc.createElement('button')
-  edit.type = 'button'
-  edit.className = 'latm-cprop-link-edit forbid-edit'
-  edit.title = `Edit ${def.label} (${def.key}::)`
-  edit.setAttribute('aria-label', `Edit ${def.label}`)
-  const lbl = doc.createElement('span')
-  lbl.textContent = `${def.label}:`
-  edit.append(createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS.link, 12), lbl)
-
+  const pill = createLinksPillShell(ctx, entity, def, 'latm-cprop-link-pill')
   // Opened by the host like Logseq's own external links (Electron: in the default browser).
   const a = doc.createElement('a')
   a.className = 'latm-cprop-link forbid-edit'
@@ -208,14 +239,67 @@ function createLinkPill(
   a.textContent = truncateHeaderText(linkPillText(link))
   a.title = link.title ? `${link.title}\n${href}` : href
   stopEvents(a, ['mousedown', 'click'])
+  pill.appendChild(a)
+  return pill
+}
 
-  pill.append(edit, a)
-  pill.addEventListener('mousedown', (e) => e.stopPropagation())
-  pill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openCustomPropertyEditor(ctx, entity, def, pill)
+/**
+ * The pill of a Page link (`page-link`, single or `multiple`) holding at least one page (U-62):
+ * `<icon> <Label>: <link> <link> … +N`. Each shown page is a link (`a.latm-cprop-page-link`,
+ * `data-latm-cprop-page-link="<page>"`, tooltip: the full page name) that opens the page with
+ * `ctx.openPage` (Shift+Click: right sidebar) without opening the editor. The links sit in
+ * `.latm-cprop-page-links`, kept within `PAGE_LINKS_MAX_CHARS` by `fitPageLinks`: long names
+ * are cut with `…`, and pages past the budget are counted in a `+N` button
+ * (`data-latm-cprop-page-more`, tooltip: the hidden pages) that, like the label and the rest
+ * of the pill, opens the editor. `null` when empty: shown as the ordinary muted pill.
+ */
+function createPageLinksPill(
+  ctx: UiContext,
+  entity: EntityRecord,
+  def: CustomPropertyDef,
+  raw: string | null
+): HTMLSpanElement | null {
+  const { doc } = ctx
+  const pages = raw === null ? [] : readNodePages(def, raw)
+  if (pages.length === 0) return null
+  const { shown, hidden } = fitPageLinks(pages)
+
+  const pill = createLinksPillShell(ctx, entity, def, 'latm-cprop-link-pill latm-cprop-page-pill')
+  const links = doc.createElement('span')
+  links.className = 'latm-cprop-page-links'
+  shown.forEach(({ name, text }, i) => {
+    // No `href` (nothing for the host to navigate to): focusable as a link, opened by click/Enter.
+    const a = doc.createElement('a')
+    a.className = `latm-cprop-link latm-cprop-page-link${i === shown.length - 1 ? ' latm-cprop-page-link-last' : ''} forbid-edit`
+    a.setAttribute('data-latm-cprop-page-link', name)
+    a.setAttribute('role', 'link')
+    a.tabIndex = 0
+    a.textContent = text
+    a.title = name
+    const open = (e: MouseEvent | KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      ctx.openPage(name, e.shiftKey)
+    }
+    a.addEventListener('mousedown', (e) => e.stopPropagation())
+    a.addEventListener('click', open)
+    a.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') open(e)
+    })
+    links.appendChild(a)
   })
+  if (hidden.length > 0) {
+    // Clicks bubble to the pill, which opens the editor.
+    const more = doc.createElement('button')
+    more.type = 'button'
+    more.className = 'latm-progress-pill latm-labels-more-btn latm-cprop-page-more forbid-edit'
+    more.textContent = `+${hidden.length}`
+    more.title = hidden.join('\n')
+    more.setAttribute('aria-label', `${hidden.length} more pages: ${hidden.join(', ')}`)
+    more.setAttribute('data-latm-cprop-page-more', String(hidden.length))
+    links.appendChild(more)
+  }
+  pill.appendChild(links)
   return pill
 }
 
