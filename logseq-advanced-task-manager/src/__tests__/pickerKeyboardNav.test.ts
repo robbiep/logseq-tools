@@ -101,6 +101,28 @@ describe('ListNavigation', () => {
     expect(nav.activeRow).toBeNull()
   })
 
+  it('Shift+Arrow and Shift+Enter are left to the input', () => {
+    const { nav, onActivate } = setup()
+    expect(nav.handleKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true }))).toBe(false)
+    expect(nav.activeRow).toBeNull()
+    nav.move(1)
+    expect(nav.handleKeyDown(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true }))).toBe(false)
+    expect(onActivate).not.toHaveBeenCalled()
+  })
+
+  it('bindHover moves the highlight to the hovered row, so arrows continue from there', () => {
+    const { host, nav } = setup()
+    nav.bindHover(host)
+    nav.move(1) // A
+    host.children[2]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    expect(active().map((el) => el.textContent)).toEqual(['C'])
+    nav.move(-1)
+    expect(nav.activeRow!.textContent).toBe('B')
+    // Hovering something that is no row changes nothing.
+    host.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    expect(nav.activeRow!.textContent).toBe('B')
+  })
+
   it('highlightFirst prefers a matching row', () => {
     const { nav } = setup()
     nav.highlightFirst((r) => r.textContent === 'B')
@@ -122,6 +144,18 @@ describe('priority picker (no search input)', () => {
     key(document.body, 'Enter')
     expect(onSelect).toHaveBeenCalledWith('Urgent')
     expect(hasActivePicker()).toBe(false)
+  })
+
+  it('hovering a row moves the single highlight there', () => {
+    const onSelect = vi.fn()
+    openPriorityPicker(document, ANCHOR, null, onSelect)
+    key(document.body, 'ArrowDown')
+    const low = Array.from(document.querySelectorAll<HTMLElement>('.latm-popover-item')).find((b) => b.textContent === 'Low')!
+    low.querySelector('.latm-popover-item-label')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    expect(activeText()).toEqual(['Low'])
+    key(document.body, 'ArrowDown')
+    key(document.body, 'Enter')
+    expect(onSelect).toHaveBeenCalledWith(null)
   })
 
   it('Escape still closes without selecting', () => {

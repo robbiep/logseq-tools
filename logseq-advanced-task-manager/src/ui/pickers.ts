@@ -208,6 +208,7 @@ export function openPriorityPicker(
   const choices: Array<Priority | null> = [...PRIORITY_ORDER, null]
   // No search input: the arrow keys and Enter are caught on the document (U-66).
   const nav = new ListNavigation({ rows: () => Array.from(list.querySelectorAll<HTMLElement>('.latm-popover-item')) })
+  nav.bindHover(list)
   for (const prio of choices) {
     const isCurrent = currentPriority === prio
     const btn = doc.createElement('button')
@@ -319,6 +320,7 @@ export function openProjectPicker(
   pop.appendChild(list)
   // Every row (No Project, projects, Create / New Project...) is reachable with the arrows (U-66).
   const nav = new ListNavigation({ rows: () => Array.from(list.querySelectorAll<HTMLElement>('.latm-popover-item')) })
+  nav.bindHover(list)
 
   const renderList = () => {
     list.textContent = ''
@@ -765,6 +767,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       input.focus()
     },
   })
+  nav.bindHover(list)
   /**
    * After the query changed: highlights the option equal to it ignoring case (so `Enter` still
    * picks an exact match over a longer one listed first), else the first row; none when empty.

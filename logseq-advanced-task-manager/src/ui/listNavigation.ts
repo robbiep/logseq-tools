@@ -15,6 +15,9 @@
  * - `Enter` with a row highlighted runs `onActivate` (default: the row's `click()`, i.e. exactly
  *   what a mouse click does); with none highlighted it is left to the picker's own handler.
  *
+ * - Hovering a row moves the highlight there (`bindHover`), so the mouse and the arrows never
+ *   show two highlighted rows and the arrows continue from the hovered row.
+ *
  * The highlight is the `latm-popover-item-active` class (same look as `:hover`). Rows are found
  * again on every call, so re-rendering is fine: `refresh('keep')` re-highlights the row with the
  * same key (its text by default), or nothing when that row is gone.
@@ -49,15 +52,28 @@ export class ListNavigation {
     return this.active && this.rowsOf().includes(this.active) ? this.active : null
   }
 
-  /** Highlights `row` (null: none). */
-  set(row: HTMLElement | null): void {
+  /**
+   * Moves the highlight to the row under the mouse (delegated `mouseover` on `container`, so
+   * re-rendered rows need no new listeners). Hover never scrolls the list.
+   */
+  bindHover(container: HTMLElement): void {
+    container.addEventListener('mouseover', (e) => {
+      const target = e.target as Node | null
+      if (!target) return
+      const row = this.rowsOf().find((r) => r.contains(target))
+      if (row && row !== this.active) this.set(row, { scroll: false })
+    })
+  }
+
+  /** Highlights `row` (null: none), scrolling it into view unless `scroll` is false. */
+  set(row: HTMLElement | null, opts: { scroll?: boolean } = {}): void {
     if (this.active && this.active !== row) this.active.classList.remove(ACTIVE_ROW_CLASS)
     this.active = row
     this.activeKey = row ? this.keyOf(row) : null
     if (!row) return
     row.classList.add(ACTIVE_ROW_CLASS)
     // Not in jsdom; `nearest` keeps a visible row where it is.
-    row.scrollIntoView?.({ block: 'nearest' })
+    if (opts.scroll !== false) row.scrollIntoView?.({ block: 'nearest' })
   }
 
   clear(): void {
@@ -94,11 +110,12 @@ export class ListNavigation {
 
   /**
    * Handles `ArrowDown` / `ArrowUp` (always, even with no rows) and `Enter` on a highlighted row;
-   * returns whether it did (the event is then prevented and stopped). Modified keys and IME
-   * composition are left alone.
+   * returns whether it did (the event is then prevented and stopped). Modified keys (incl.
+   * `Shift`, so `Shift+Arrow` still selects text in a search input) and IME composition are
+   * left alone.
    */
   handleKeyDown(e: KeyboardEvent): boolean {
-    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return false
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       e.stopPropagation()

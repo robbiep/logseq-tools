@@ -118,6 +118,8 @@ export function openTaskLinkPicker(
       ...(createWrap.hidden ? [] : [createBtn]),
     ],
   })
+  nav.bindHover(list)
+  nav.bindHover(createWrap)
 
   const createRow = (task: TaskRecord): HTMLButtonElement => {
     const status = resolveStatusDefinition('task', task.status, opts.settings)
@@ -202,7 +204,9 @@ export function openTaskLinkPicker(
   })
   searchInput.addEventListener('keydown', (e) => {
     // Moving down off the last rendered task loads the next chunk first, so the highlight
-    // reaches every match before it wraps to the create row.
+    // reaches every match before it wraps to the create row. ArrowUp deliberately loads
+    // nothing: from no highlight (or wrapping up from the first task) it lands on the create
+    // row, or the last *loaded* task when that row is hidden, never on an unloaded match.
     const active = nav.activeRow
     if (e.key === 'ArrowDown' && active && active === list.lastElementChild && rendered < matched.length) {
       appendChunk()

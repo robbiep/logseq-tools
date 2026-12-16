@@ -63,6 +63,7 @@ export function openStatusPopover(
   const itemEls: HTMLButtonElement[] = []
   // Opens with no row highlighted, not even the current status (U-66); hover moves it too.
   const nav = new ListNavigation({ rows: () => itemEls })
+  nav.bindHover(list)
 
   let closed = false
   let unregisterPopover = (): void => {}
@@ -102,7 +103,6 @@ export function openStatusPopover(
       btn.appendChild(checkWrap)
     }
 
-    btn.addEventListener('mouseenter', () => nav.set(btn))
 
     btn.addEventListener('mousedown', (e) => {
       e.preventDefault()
