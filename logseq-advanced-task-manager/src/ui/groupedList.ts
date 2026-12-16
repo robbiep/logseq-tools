@@ -56,6 +56,8 @@ import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContext
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
+import { createRowLabelPill } from './metaPill'
+import { fitLabelPills, getLabelTextMeasurer } from './labelFit'
 import { openConfirmDeleteModal } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -1357,14 +1359,25 @@ export function renderGroupedList(
   const configKey = listConfigKey(opts)
   let signature = computeListSignature(groups, filteredTree, opts)
 
-  /** Where focus was inside `rowEl`, as a selector to find the same control in its replacement. */
-  const describeRowFocus = (rowEl: HTMLElement): string | null => {
+  /**
+   * Where focus was inside `rowEl`, as selectors (most specific first) to find the same control
+   * in its replacement. Several List controls share `data-latm-row-action="labels"` (each label
+   * pill and the `+N` badge, U-48), so those are told apart by `data-latm-labels-more` /
+   * `data-latm-label-pill`, falling back to the first labels control when that one is gone.
+   */
+  const describeRowFocus = (rowEl: HTMLElement): string[] | null => {
     const active = asHostElement(doc.activeElement)
     if (!active || !rowEl.contains(active)) return null
     const action = active.getAttribute('data-latm-row-action')
-    if (action) return `[data-latm-row-action="${action}"]`
-    if (active.matches('.latm-drag-handle')) return '.latm-drag-handle'
-    if (active.matches('.latm-row-select')) return '.latm-row-select'
+    if (action) {
+      const byAction = `[data-latm-row-action="${action}"]`
+      if (active.hasAttribute('data-latm-labels-more')) return [`${byAction}[data-latm-labels-more]`, byAction]
+      const pill = active.getAttribute('data-latm-label-pill')
+      if (pill !== null) return [`${byAction}[data-latm-label-pill="${pill.replace(/["\\]/g, '\\$&')}"]`, byAction]
+      return [byAction]
+    }
+    if (active.matches('.latm-drag-handle')) return ['.latm-drag-handle']
+    if (active.matches('.latm-row-select')) return ['.latm-row-select']
     return null
   }
 
@@ -1389,7 +1402,7 @@ export function renderGroupedList(
     const next = built as RenderedRowInfo | null
     if (!next) return
     const oldRow = meta.rowEl
-    const focusSelector = describeRowFocus(oldRow)
+    const focusSelectors = describeRowFocus(oldRow)
     copyRowIntrinsicSize(oldRow, next.rowEl)
 
     const oldEntry = meta.entry
@@ -1412,8 +1425,14 @@ export function renderGroupedList(
     else swap()
     rowMetaByEl.delete(oldRow)
     setRowMeta({ ...meta, rowEl: next.rowEl, entry: newEntry })
-    if (focusSelector) {
-      next.rowEl.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true })
+    if (focusSelectors) {
+      for (const sel of focusSelectors) {
+        const target = next.rowEl.querySelector<HTMLElement>(sel)
+        if (target) {
+          target.focus({ preventScroll: true })
+          break
+        }
+      }
     }
   }
 
@@ -1975,22 +1994,19 @@ function renderTaskRowAndSubtasks(
     lblTrigger.className = 'latm-proj-labels-btn forbid-edit'
     lblTrigger.title = task.labels.length > 0 ? task.labels.join(', ') : 'Add labels'
     if (task.labels.length > 0) {
-      for (const lb of task.labels.slice(0, 2)) {
-        const chip = doc.createElement('span')
-        chip.className = 'latm-row-label-chip'
-        const dot = doc.createElement('span')
-        dot.className = 'latm-dot'
-        dot.style.backgroundColor = getLabelColor(lb, settings.labelColors)
-        const txt = doc.createElement('span')
-        txt.className = 'latm-truncate'
-        txt.textContent = lb
-        chip.append(dot, txt)
-        lblTrigger.appendChild(chip)
-      }
-      if (task.labels.length > 2) {
+      // U-48: as many pills as fit the column's fixed width, the last one possibly cut short
+      // (`fitLabelPills`), then `+N` for the rest.
+      const { shown } = fitLabelPills(task.labels, getLabelTextMeasurer(doc))
+      task.labels.slice(0, shown).forEach((lb, i) => {
+        const pill = createRowLabelPill(doc, 'span', lb, getLabelColor(lb, settings.labelColors))
+        if (i === shown - 1) pill.classList.add('latm-label-pill-shrink')
+        lblTrigger.appendChild(pill)
+      })
+      if (task.labels.length > shown) {
         const extra = doc.createElement('span')
         extra.className = 'latm-proj-prog-count'
-        extra.textContent = `+${task.labels.length - 2}`
+        extra.setAttribute('data-latm-labels-more', String(task.labels.length - shown))
+        extra.textContent = `+${task.labels.length - shown}`
         lblTrigger.appendChild(extra)
       }
     } else {
@@ -2064,29 +2080,27 @@ function renderTaskRowAndSubtasks(
       left.appendChild(progPill)
     }
 
-    // Right cluster: Labels (dot + text), Project badge, Due date
+    // Right cluster: Labels (header-style pills, U-48), Project badge, Due date
     const right = doc.createElement('div')
     right.className = 'latm-task-row-right'
 
     if (task.labels.length > 0) {
       for (const label of task.labels.slice(0, 2)) {
-        const color = getLabelColor(label, settings.labelColors)
-        const chip = doc.createElement('button')
-        chip.type = 'button'
-        chip.className = 'latm-row-label-chip forbid-edit'
-        const dot = doc.createElement('span')
-        dot.className = 'latm-dot'
-        dot.style.backgroundColor = color
-        const txt = doc.createElement('span')
-        txt.textContent = label
-        chip.append(dot, txt)
+        const chip = createRowLabelPill(doc, 'button', label, getLabelColor(label, settings.labelColors))
         chip.setAttribute('data-latm-row-action', 'labels')
         right.appendChild(chip)
       }
       if (task.labels.length > 2) {
-        const more = doc.createElement('span')
-        more.className = 'latm-progress-pill'
-        more.textContent = `+${task.labels.length - 2}`
+        // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
+        const hidden = task.labels.slice(2)
+        const more = doc.createElement('button')
+        more.type = 'button'
+        more.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
+        more.textContent = `+${hidden.length}`
+        more.title = hidden.join(', ')
+        more.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
+        more.setAttribute('data-latm-labels-more', String(hidden.length))
+        more.setAttribute('data-latm-row-action', 'labels')
         right.appendChild(more)
       }
     }
@@ -2112,6 +2126,11 @@ function renderTaskRowAndSubtasks(
       dateLbl.className = 'latm-tabular-nums'
       dateLbl.textContent = formatShortDateDisplay(dateText, undefined, store.dateFormat)
       dateBtn.appendChild(dateLbl)
+    } else {
+      // Empty state: hover-revealed ghost button shows icon + "Due" (mirrors "+ Project").
+      const dueLbl = doc.createElement('span')
+      dueLbl.textContent = 'Due'
+      dateBtn.appendChild(dueLbl)
     }
     dateBtn.setAttribute('data-latm-row-action', 'date')
     right.appendChild(dateBtn)

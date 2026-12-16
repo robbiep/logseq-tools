@@ -26,7 +26,8 @@ export interface PageAutocompleteOptions {
   mode?: 'wikilink' | 'whole-value'
   /**
    * `'whole-value'` only: also suggest while the input is empty (`searchPages('')`, e.g. the
-   * most recently updated pages) under a "Recently updated" header. Nothing is preselected
+   * most recently modified file-backed pages, see `rankPageMatches`) under a "Recently updated"
+   * header. Nothing is preselected
    * then, so `Enter` stays with the input until an arrow key picks a suggestion.
    */
   suggestWhenEmpty?: boolean

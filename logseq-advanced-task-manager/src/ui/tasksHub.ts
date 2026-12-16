@@ -96,6 +96,7 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
+import { createRowLabelPill } from './metaPill'
 import {
   clearProjectSelectionResources,
   createProjectSelectionController,
@@ -3815,15 +3816,7 @@ function renderProjectsList(
 
     if (proj.labels.length > 0) {
       for (const lb of proj.labels.slice(0, 2)) {
-        const chip = doc.createElement('button')
-        chip.type = 'button'
-        chip.className = 'latm-row-label-chip forbid-edit'
-        const dot = doc.createElement('span')
-        dot.className = 'latm-dot'
-        dot.style.backgroundColor = getLabelColor(lb, settings.labelColors)
-        const txt = doc.createElement('span')
-        txt.textContent = lb
-        chip.append(dot, txt)
+        const chip = createRowLabelPill(doc, 'button', lb, getLabelColor(lb, settings.labelColors))
         chip.addEventListener('mousedown', (e) => {
           e.preventDefault()
           e.stopPropagation()
@@ -3836,9 +3829,24 @@ function renderProjectsList(
         right.appendChild(chip)
       }
       if (proj.labels.length > 2) {
-        const extra = doc.createElement('span')
-        extra.className = 'latm-progress-pill'
-        extra.textContent = `+${proj.labels.length - 2}`
+        // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
+        const hidden = proj.labels.slice(2)
+        const extra = doc.createElement('button')
+        extra.type = 'button'
+        extra.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
+        extra.textContent = `+${hidden.length}`
+        extra.title = hidden.join(', ')
+        extra.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
+        extra.setAttribute('data-latm-labels-more', String(hidden.length))
+        extra.addEventListener('mousedown', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        })
+        extra.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          openEntityLabelsDialog(ctx, proj, extra)
+        })
         right.appendChild(extra)
       }
     }
@@ -3994,15 +4002,7 @@ function renderProjectsGrid(
     const labelsRow = doc.createElement('div')
     labelsRow.className = 'latm-proj-card-labels'
     for (const lb of proj.labels) {
-      const chip = doc.createElement('button')
-      chip.type = 'button'
-      chip.className = 'latm-row-label-chip forbid-edit'
-      const dot = doc.createElement('span')
-      dot.className = 'latm-dot'
-      dot.style.backgroundColor = getLabelColor(lb, settings.labelColors)
-      const txt = doc.createElement('span')
-      txt.textContent = lb
-      chip.append(dot, txt)
+      const chip = createRowLabelPill(doc, 'button', lb, getLabelColor(lb, settings.labelColors))
       chip.addEventListener('mousedown', (e) => {
         e.preventDefault()
         e.stopPropagation()
