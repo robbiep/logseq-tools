@@ -259,11 +259,12 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
     )
   })
 
-  it('Page link: current page row opens the page', () => {
+  it('Page link: the page chip opens the page (U-59: no current-value row)', () => {
     const { ctx, open } = mount({ client: '[[Acme]]' })
     open('client')
-    expect(document.querySelector('[data-latm-prop-current]')!.textContent).toBe('Acme')
-    action('open')!.click()
+    expect(document.querySelector('[data-latm-prop-current]')).toBeNull()
+    const chip = document.querySelector<HTMLElement>('[data-latm-cprop-page="Acme"]')!
+    action('open', chip)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Acme', false)
   })
 

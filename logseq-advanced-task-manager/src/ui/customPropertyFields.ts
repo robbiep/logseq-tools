@@ -9,9 +9,10 @@
  * - `page-link` (shown as "Page"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
  *   shared page autocomplete (`PageAutocompleteController` in `'whole-value'` mode: similar pages
  *   and a "Create page:" entry); choosing a page saves it immediately, Enter on an empty input
- *   clears it; the value is stored as `key:: [[Page]]`. A `multiple` Page link lists its pages as
- *   removable chips above the input: choosing a page adds it (`key:: [[A]], [[B]]`) and keeps
- *   the popover open, × removes one, each change is written at once;
+ *   closes it; the value is stored as `key:: [[Page]]`. Single and `multiple` Page links share one
+ *   interface (U-59): the held page(s) are removable chips above a blank, focused input that
+ *   suggests recent pages; a single Page link replaces its page (and closes), a `multiple` one
+ *   adds it (`key:: [[A]], [[B]]`) and stays open; × removes one; each change is written at once;
  * - `select` / `multi-select`: the shared option picker (`openOptionPicker`, U-18-1) in single /
  *   multi mode: search, Selected section with `Clear` and remove `×`, then the other options;
  *   `select` replaces its value (and closes), `multi-select` writes each toggle; typing a new
@@ -20,9 +21,8 @@
  * - `checkbox`: the pill shows `<Label>: [ ]` (box checked or empty) and toggles on click.
  *
  * On the headers each dialog also gets the F1.6 filter / open-page buttons for its value(s)
- * (`createHeaderPropertyActions(...).custom`): a single Page link on a current-value row under the
- * title, text/number in the title row, select / multi-select
- * values on their Selected rows, multiple Page link chips on each held value; dates get the date
+ * (`createHeaderPropertyActions(...).custom`): text/number in the title row, select / multi-select
+ * values on their Selected rows, Page link chips on each held value; dates get the date
  * picker's journal-page arrow.
  *
  * Unmapped properties (U-43): every other non-reserved Block 1 property of the page (no definition
@@ -479,9 +479,13 @@ function openLinkPopover(
 }
 
 /**
- * `page-link` picker: search field with its page results inline (no Save/Clear).
- * Choosing a page (click or Enter) saves it at once; Enter on an empty input clears a single
- * Page link. A `multiple` Page link lists its pages as removable chips above the search.
+ * `page-link` picker (U-59): one interface for a single and a `multiple` Page link. The held
+ * page(s) are removable chips (filter / open buttons, `×`) above a search field that always opens
+ * blank and focused, so the recently updated pages are suggested at once (held pages excluded),
+ * with the page results inline (no Save/Clear). Choosing a page (click or Enter) saves it at once:
+ * a `multiple` Page link adds it and stays open; a single one replaces its page and closes. `×`
+ * removes a page (a single Page link is then cleared) and keeps the picker open. Enter on the
+ * empty input just closes.
  */
 function openNodePopover(
   ctx: UiContext,
@@ -496,35 +500,24 @@ function openNodePopover(
   let ac: PageAutocompleteController | null = null
   /** Set once the popover is dismissed: a page check still in flight must not save then. */
   let closed = false
-  // A single Page link: its page on a current-value row under the title, with filter / open (F1.6).
-  const singlePage = multi ? null : String(readCustomPropertyValue(def, raw) ?? '') || null
-  const { pop, close, reposition } = createCustomPopover(
-    doc,
-    anchor,
-    def.label,
-    () => {
-      closed = true
-      ac?.destroy()
-    },
-    (closePop) =>
-      singlePage
-        ? createPropertyActionBar(doc, def.label, actionsFor(singlePage), closePop, [
-            createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS['page-link'], 13),
-            currentValueLabel(doc, singlePage),
-          ])
-        : null
-  )
+  const { pop, close, reposition } = createCustomPopover(doc, anchor, def.label, () => {
+    closed = true
+    ac?.destroy()
+  })
   pop.classList.add('latm-cprop-node-popover')
-  let pages: string[] = multi ? ((readCustomPropertyValue(def, raw) as string[] | null) ?? []) : []
+  /** The held page(s): at most one for a single Page link. */
+  let pages: string[] = readNodePages(def, raw)
+  /** Writes `pages` (null when empty): the list for a `multiple` Page link, else its one page. */
+  const savePages = () => save(ctx, entity, def, pages.length === 0 ? null : multi ? [...pages] : pages[0])
 
   const input = doc.createElement('input')
   input.type = 'text'
   // One picker (like the project picker): search field, then its page results.
   input.className = 'latm-popover-search forbid-edit'
   input.setAttribute('data-latm-cprop-input', def.key)
-  // Edited as the bare page name; saving wraps it as `[[Page]]`.
-  input.value = multi ? '' : String(readCustomPropertyValue(def, raw) ?? '')
-  input.placeholder = multi ? 'Add page' : 'Page name'
+  // Always blank (the held pages are chips); a typed bare page name is saved as `[[Page]]`.
+  input.value = ''
+  input.placeholder = multi ? 'Add page' : pages.length > 0 ? 'Replace page' : 'Page name'
   const error = createInputError(doc)
 
   // [chips] / search field + error / inline page results, all in this popover.
@@ -544,18 +537,19 @@ function openNodePopover(
           trailing: createPropertyActionButtons(doc, actionsFor(page), close),
           onRemove: () => {
             pages = pages.filter((p) => p !== page)
-            save(ctx, entity, def, pages.length > 0 ? [...pages] : null)
+            savePages()
             renderChips()
+            if (!multi) input.placeholder = 'Page name'
             input.focus()
+            // The removed page is a suggestion again.
+            void ac?.refresh().then(reposition)
           },
         })
       )
     }
   }
-  if (multi) {
-    renderChips()
-    pop.appendChild(chips)
-  }
+  renderChips()
+  pop.appendChild(chips)
   const searchWrap = doc.createElement('div')
   searchWrap.className = 'latm-popover-search-wrap'
   searchWrap.append(input, error.el)
@@ -570,7 +564,7 @@ function openNodePopover(
       input,
       // Before typing: the 5 most recently updated pages the filter allows (Logseq's page
       // `updatedAt`, not the plugin's `edited::`).
-      // Pages a multiple Page link already holds are not suggested again.
+      // Pages the Page link already holds are not suggested again.
       searchPages: async (q) => {
         const found = await searchPages(q, {
           pageFilter: def.pageFilter,
@@ -591,12 +585,13 @@ function openNodePopover(
   const accept = (value: string) => {
     if (!multi) {
       close()
-      save(ctx, entity, def, value || null)
+      pages = [value]
+      savePages()
       return
     }
     if (!pages.some((p) => p.toLowerCase() === value.toLowerCase())) {
       pages = [...pages, value]
-      save(ctx, entity, def, [...pages])
+      savePages()
       renderChips()
     }
     input.value = ''
@@ -653,8 +648,8 @@ function openNodePopover(
       )
       return
     }
-    // Enter on an empty input: clears a single Page link; a multiple Page link is just closed.
-    if (multi && !value) {
+    // Enter on the empty input closes (a page is removed with its chip's ×).
+    if (!value) {
       close()
       return
     }
@@ -783,10 +778,9 @@ function removeOption(ctx: UiContext, key: string, value: string): CustomPropert
   return { ...removed }
 }
 
-/** The label of a current-value row (`createPropertyActionBar`'s `current`). */
-function currentValueLabel(doc: Document, text: string): HTMLSpanElement {
-  const label = doc.createElement('span')
-  label.className = 'latm-popover-item-label'
-  label.textContent = text
-  return label
+/** The page(s) a Page link value holds, as chips of the `page-link` picker: at most one unless `multiple`. */
+function readNodePages(def: CustomPropertyDef, raw: string): string[] {
+  const value = readCustomPropertyValue(def, raw)
+  if (Array.isArray(value)) return value.map(String)
+  return value ? [String(value)] : []
 }

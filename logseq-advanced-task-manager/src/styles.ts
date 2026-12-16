@@ -5199,10 +5199,27 @@ body.latm-dragging-active,
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  /* U-59: a long value truncates inside the chip instead of wrapping or overflowing its row. */
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   padding: 2px 4px 2px 6px;
   border-radius: 999px;
   border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
   font-size: 12px;
+}
+
+/* Only the text shrinks; the dot, filter/open buttons and × always stay whole. */
+.latm-cprop-option-chip > * {
+  flex-shrink: 0;
+}
+
+.latm-cprop-option-chip > .latm-cprop-option-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .latm-cprop-option-dot {
@@ -5215,13 +5232,28 @@ body.latm-dragging-active,
 }
 
 .latm-cprop-option-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  margin: 0;
   border: none;
+  border-radius: 5px;
   background: transparent;
   color: var(--ls-secondary-text-color, #64748b);
   cursor: pointer;
   padding: 0 3px;
   font-size: 13px;
   line-height: 1;
+}
+
+/* U-59: same hover / keyboard-focus feedback as .latm-prop-action-btn. */
+.latm-cprop-option-remove:hover,
+.latm-cprop-option-remove:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-link-text-color, #3b82f6);
+  outline: none;
 }
 
 .latm-cprop-options .latm-cprop-option-input {
