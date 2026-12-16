@@ -1,0 +1,122 @@
+/**
+ * Tasks Table Labels column fit (U-48): which label pills fit in the column's fixed width.
+ *
+ * Pills are placed in order, each at its full width while it fits. The first pill that doesn't
+ * fit is still shown, cut short with `…`, when at least `MIN_VISIBLE_CHARS` of its name (plus the
+ * ellipsis) fit; otherwise it is hidden. Every label after the last shown pill is counted in a
+ * `+N` badge, whose width is reserved while placing pills. The first pill is always shown (cut
+ * short when it alone is wider than the column), so `Short`, `Long label name`, `QA` renders as
+ * `(Short) (Long lab…) (+1)`.
+ *
+ * Widths are computed from the label text (`LabelTextMeasurer`), not read from the DOM, so a
+ * table of thousands of rows (built detached, `content-visibility: auto`) needs no layout pass.
+ * The CSS still truncates the last shown pill (`.latm-label-pill-shrink`), so a small measuring
+ * error only changes where its `…` falls.
+ */
+
+/** Width of `text` in px at the table pill font. */
+export type LabelTextMeasurer = (text: string) => number
+
+/** Fewest characters of a cut-short pill's name worth showing (U-48). */
+export const MIN_VISIBLE_CHARS = 3
+
+/**
+ * Pixel metrics of the Tasks Table Labels cell. Keep in step with `styles.ts`: the
+ * `.latm-task-row-table` labels column (168px) minus the `.latm-proj-labels-btn` horizontal
+ * padding (2 × 6px), its `gap`, and `.latm-row-label-chip`'s padding (2 × 7px) + border (2 × 1px).
+ * Compact mode uses slightly smaller pills, so these are conservative there.
+ */
+export const TABLE_LABEL_METRICS = {
+  available: 156,
+  gap: 4,
+  pillChrome: 16,
+} as const
+
+export interface LabelFitMetrics {
+  /** Content width of the labels cell, px. */
+  available: number
+  /** Gap between pills and before the `+N` badge, px. */
+  gap: number
+  /** A pill's horizontal padding + border, px. */
+  pillChrome: number
+}
+
+export interface LabelFit {
+  /** Labels shown as pills (the first `shown` labels); the rest go in the `+N` badge. */
+  shown: number
+  /** Whether the last shown pill is expected to be cut short. */
+  truncated: boolean
+}
+
+/** Decides how many of `labels` fit as pills (see the module comment). */
+export function fitLabelPills(
+  labels: readonly string[],
+  measure: LabelTextMeasurer,
+  metrics: LabelFitMetrics = TABLE_LABEL_METRICS
+): LabelFit {
+  const n = labels.length
+  if (n === 0) return { shown: 0, truncated: false }
+  const { available, gap, pillChrome } = metrics
+  const badge = (hidden: number) => (hidden > 0 ? gap + measure(`+${hidden}`) : 0)
+  let used = 0
+  for (let i = 0; i < n; i++) {
+    const label = labels[i]!
+    const lead = i === 0 ? 0 : gap
+    const room = available - used - lead - badge(n - i - 1)
+    const full = measure(label) + pillChrome
+    if (full <= room) {
+      used += lead + full
+      continue
+    }
+    if (i === 0) return { shown: 1, truncated: true }
+    const chars = Array.from(label)
+    const min =
+      chars.length <= MIN_VISIBLE_CHARS ? full : measure(`${chars.slice(0, MIN_VISIBLE_CHARS).join('')}…`) + pillChrome
+    return min <= room ? { shown: i + 1, truncated: true } : { shown: i, truncated: false }
+  }
+  return { shown: n, truncated: false }
+}
+
+/** Pill font of `.latm-row-label-chip` (weight 600, 11px), family taken from the page. */
+const PILL_FONT_WEIGHT = 600
+const PILL_FONT_SIZE = 11
+/** Average glyph width (em) used when no canvas is available (e.g. jsdom). */
+const FALLBACK_EM_PER_CHAR = 0.6
+const CACHE_LIMIT = 4000
+
+const measurers = new WeakMap<Document, LabelTextMeasurer>()
+
+/**
+ * A cached text measurer for `doc`: canvas `measureText` at the pill font (`OffscreenCanvas`,
+ * present in Logseq's Electron), else an average-glyph estimate. The font family is read once
+ * from `doc.body`. Results are cached per text.
+ */
+export function getLabelTextMeasurer(doc: Document): LabelTextMeasurer {
+  const existing = measurers.get(doc)
+  if (existing) return existing
+  const win = doc.defaultView as (Window & { OffscreenCanvas?: typeof OffscreenCanvas }) | null
+  const Offscreen = win?.OffscreenCanvas ?? (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas
+  let ctx: OffscreenCanvasRenderingContext2D | null = null
+  if (typeof Offscreen === 'function') {
+    try {
+      ctx = new Offscreen(1, 1).getContext('2d')
+      const family = (doc.body && win?.getComputedStyle(doc.body).fontFamily) || 'sans-serif'
+      if (ctx) ctx.font = `${PILL_FONT_WEIGHT} ${PILL_FONT_SIZE}px ${family}`
+    } catch {
+      ctx = null
+    }
+  }
+  const cache = new Map<string, number>()
+  const measure: LabelTextMeasurer = (text) => {
+    const hit = cache.get(text)
+    if (hit !== undefined) return hit
+    const width = ctx
+      ? ctx.measureText(text).width
+      : Array.from(text).length * PILL_FONT_SIZE * FALLBACK_EM_PER_CHAR
+    if (cache.size >= CACHE_LIMIT) cache.clear()
+    cache.set(text, width)
+    return width
+  }
+  measurers.set(doc, measure)
+  return measure
+}
