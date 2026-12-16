@@ -22,11 +22,13 @@ import { showErrorMessageToast, showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
 import { createUiIcon } from './icons'
 import {
+  createModalCustomPropertyFields,
   createModalDateField,
   createModalLabelsField,
   createModalPriorityField,
   createModalProjectField,
   createModalStatusField,
+  type ModalCustomPropertyFields,
 } from './modalPickerFields'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closeAllPopovers, closeTopPopovers, hasAnyActivePopover } from './popoverManager'
@@ -165,6 +167,26 @@ function makeField(doc: Document, labelText: string, control: HTMLElement): HTML
   return wrap
 }
 
+/**
+ * The create modal's custom property section (U-44): one labelled field per applicable
+ * definition in a two-column grid (`[data-latm-custom-properties]`); nothing when none applies.
+ */
+function makeCustomPropertiesSection(doc: Document, cprops: ModalCustomPropertyFields): HTMLDivElement | null {
+  if (cprops.fields.length === 0) return null
+  const section = doc.createElement('div')
+  section.className = 'latm-form-grid-2 latm-modal-cprops'
+  section.setAttribute('data-latm-custom-properties', 'true')
+  for (const { def, el } of cprops.fields) {
+    const field = makeField(doc, def.label, el)
+    // URL + title inputs span the whole row.
+    if (def.type === 'link') field.classList.add('latm-form-field-wide')
+    section.appendChild(field)
+  }
+  return section
+}
+
+const INVALID_CUSTOM_PROPERTIES_MESSAGE = 'Fix the highlighted custom property values.'
+
 function makeStatusSelect(
   doc: Document,
   _entityType: EntityType,
@@ -264,6 +286,8 @@ export function openCreateTaskModal(
   const scheduledField = createModalDateField(ctx, 'scheduled')
   const dueField = createModalDateField(ctx, 'due')
   const labelsField = createModalLabelsField(ctx)
+  const cprops = createModalCustomPropertyFields(ctx, 'task')
+  const cpropsSection = makeCustomPropertiesSection(doc, cprops)
 
   const grid1 = doc.createElement('div')
   grid1.className = 'latm-form-grid-2'
@@ -287,6 +311,7 @@ export function openCreateTaskModal(
     grid2,
     makeField(doc, 'Labels', labelsField.el)
   )
+  if (cpropsSection) body.appendChild(cpropsSection)
 
   const footer = doc.createElement('div')
   footer.className = 'latm-modal-footer'
@@ -308,6 +333,10 @@ export function openCreateTaskModal(
       titleInput.focus()
       return
     }
+    if (!cprops.validate()) {
+      errorEl.textContent = INVALID_CUSTOM_PROPERTIES_MESSAGE
+      return
+    }
     submitBtn.disabled = true
     errorEl.textContent = ''
     try {
@@ -320,6 +349,7 @@ export function openCreateTaskModal(
         scheduled: scheduledField.get(),
         due: dueField.get(),
         labels: labelsField.get(),
+        extraProperties: cprops.get(),
       })
       close()
       if (res.titleChanged) {
@@ -389,6 +419,8 @@ export function openCreateProjectModal(
   const startField = createModalDateField(ctx, 'start-date')
   const targetField = createModalDateField(ctx, 'target-date')
   const labelsField = createModalLabelsField(ctx)
+  const cprops = createModalCustomPropertyFields(ctx, 'project')
+  const cpropsSection = makeCustomPropertiesSection(doc, cprops)
 
   const grid1 = doc.createElement('div')
   grid1.className = 'latm-form-grid-2'
@@ -411,6 +443,7 @@ export function openCreateProjectModal(
     grid2,
     makeField(doc, 'Labels', labelsField.el)
   )
+  if (cpropsSection) body.appendChild(cpropsSection)
 
   const footer = doc.createElement('div')
   footer.className = 'latm-modal-footer'
@@ -432,6 +465,10 @@ export function openCreateProjectModal(
       titleInput.focus()
       return
     }
+    if (!cprops.validate()) {
+      errorEl.textContent = INVALID_CUSTOM_PROPERTIES_MESSAGE
+      return
+    }
     submitBtn.disabled = true
     errorEl.textContent = ''
     try {
@@ -442,6 +479,7 @@ export function openCreateProjectModal(
         startDate: startField.get(),
         targetDate: targetField.get(),
         labels: labelsField.get(),
+        extraProperties: cprops.get(),
       })
       close()
       if (res.titleChanged) {

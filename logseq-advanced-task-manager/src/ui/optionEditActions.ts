@@ -131,7 +131,11 @@ export function labelEditHandlers(
 }
 
 /** The option picker's `edit` handlers for custom property `def`'s options (and hand-typed values). */
-export function customOptionEditHandlers(ctx: OptionEditContext, def: Pick<CustomPropertyDef, 'key'>): OptionEditHandlers {
+export function customOptionEditHandlers(
+  ctx: OptionEditContext,
+  def: Pick<CustomPropertyDef, 'key'>,
+  extra: Pick<OptionEditHandlers, 'onSelectionEdited'> = {}
+): OptionEditHandlers {
   const { key } = def
   /** The values `entity` holds for `key` (definitions resolved once per call, per entity type). */
   const valueReader = () => {
@@ -159,5 +163,6 @@ export function customOptionEditHandlers(ctx: OptionEditContext, def: Pick<Custo
         : null,
     remove: (value) =>
       reportFailure(ctx, applyCustomOptionChange(ctx, key, { from: value, to: null }), 'Delete failed'),
+    ...extra,
   }
 }
