@@ -884,6 +884,8 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 
 button.latm-date-range .latm-date-range-side {
   padding: 0 2px;
+  /* Trims the hover background 1px top and bottom without changing layout. */
+  clip-path: inset(1px 0 round 4px);
 }
 
 button.latm-date-range .latm-date-range-unset {
