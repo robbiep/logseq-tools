@@ -72,6 +72,7 @@ import {
   captureRowLayout,
   copyRowIntrinsicSize,
   restoreScrollAnchor,
+  type RowLayoutSnapshot,
 } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import {
@@ -368,6 +369,10 @@ export function renderGroupedList(
   const viewMode: TaskViewMode = opts.viewMode === 'table' ? 'table' : 'list'
   const hideProjectColumn = Boolean(opts.hideProjectPillOnRows || opts.groupBy === 'project')
   clearGroupedListResources(container)
+  // The layout the old rows were rendered in, read before the class below is updated.
+  const previousViewMode: TaskViewMode = container.classList.contains('latm-grouped-list-table')
+    ? 'table'
+    : 'list'
 
   const activeControllers: PageAutocompleteController[] = []
   const activeCleanups: Array<() => void> = []
@@ -377,8 +382,12 @@ export function renderGroupedList(
   container.classList.toggle('latm-grouped-list-table', viewMode === 'table')
   container.setAttribute('data-latm-grouped-list', 'true')
   container.removeAttribute('data-drop')
-  // Read before the old rows go away; see ui/rowLayout.ts.
-  const rowLayout = captureRowLayout(container)
+  // Read before the old rows go away; see ui/rowLayout.ts. Only for a re-render in the same
+  // layout (U-58): List rows and Table rows differ in height, and Table adds a header row per
+  // group, so restoring a List anchor onto Table rows (or back) scrolled the list down past its
+  // top. A List <-> Table switch keeps the scroll position as is, like the Projects pane.
+  const rowLayout: RowLayoutSnapshot =
+    previousViewMode === viewMode ? captureRowLayout(container) : { heights: new Map(), anchor: null }
   container.textContent = ''
 
   let localSel = fallbackSelectionState.get(container)
