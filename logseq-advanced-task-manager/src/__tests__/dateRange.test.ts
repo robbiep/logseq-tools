@@ -90,8 +90,8 @@ describe('date range display (U-67)', () => {
       el.append(...createDateRangeContent(document, { first, second, dateFormat: fmt, emptyMarker: true }))
       return el.textContent
     }
-    expect(range(raw, '2099-12-31')).toBe('Tom→Dec 31, 2099')
-    expect(range('1999-12-31', raw)).toBe('Dec 31, 1999→Tom')
+    expect(range(raw, '2099-12-31')).toBe('Tom…→Dec 31, 2099')
+    expect(range('1999-12-31', raw)).toBe('Dec 31, 1999→Tom…')
     expect(range(raw, null)).toBe('Tomorrow→—')
   })
 

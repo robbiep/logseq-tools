@@ -79,7 +79,7 @@ const DATE_LABEL_ATTR = 'data-latm-date-label'
 export const DATE_HOVER_SIDE_ATTR = 'data-latm-hover-side'
 
 /** Short form of `Tomorrow`, used when the full word would push the other side into truncation. */
-const TOMORROW_SHORT = 'Tom'
+const TOMORROW_SHORT = 'Tom…'
 
 /** True when neither side holds a date. */
 export function isDateRangeEmpty(values: DateRangeValues): boolean {
