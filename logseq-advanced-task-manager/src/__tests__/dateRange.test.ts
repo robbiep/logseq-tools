@@ -49,6 +49,30 @@ describe('date range display (U-67)', () => {
     expect(onlySecond.querySelectorAll('svg')).toHaveLength(1)
   })
 
+  it('Tasks Hub style puts the calendar icon on the empty value, not the control', () => {
+    const hub = (first: string | null, second: string | null) => {
+      const el = document.createElement('span')
+      el.append(...createDateRangeContent(document, { first, second, dateFormat: FMT, emptyMarker: true }))
+      return el
+    }
+    const empty = hub(null, null)
+    expect(empty.textContent).toBe('—')
+    expect(empty.querySelectorAll('svg')).toHaveLength(1)
+
+    const onlyFirst = hub('[[Dec 15th, 2025]]', null)
+    expect(onlyFirst.textContent).toBe('Dec 15, 2025→—')
+    expect(onlyFirst.querySelectorAll('svg')).toHaveLength(1)
+    expect(onlyFirst.querySelector('[data-latm-date-side="second"] svg')).not.toBeNull()
+
+    const onlySecond = hub(null, '[[Dec 31st, 2025]]')
+    expect(onlySecond.querySelector('[data-latm-date-side="first"] svg')).not.toBeNull()
+    expect(onlySecond.querySelector('[data-latm-date-side="second"] svg')).toBeNull()
+
+    const both = hub('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]')
+    expect(both.textContent).toBe('Dec 15→Dec 31, 2025')
+    expect(both.querySelector('svg')).toBeNull()
+  })
+
   it('maps a click to the side it lands on, defaulting to the delivery side', () => {
     const el = text('[[Dec 15th, 2025]]', null)
     expect(dateSideFromTarget(el.querySelector('[data-latm-date-side="first"]'))).toBe('first')

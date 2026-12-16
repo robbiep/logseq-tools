@@ -1047,7 +1047,9 @@ export function renderGroupedList(
           )
           dueBadge.className = `latm-date-range latm-group-dates latm-tabular-nums ${overdue ? 'latm-text-danger' : ''}`
           dueBadge.title = dateRangeTitle(dateRangeFieldsFor('project'), groupDates, store.dateFormat)
-          dueBadge.append(...createDateRangeContent(doc, { ...groupDates, dateFormat: store.dateFormat, iconSize: 11 }))
+          dueBadge.append(
+            ...createDateRangeContent(doc, { ...groupDates, dateFormat: store.dateFormat, iconSize: 11, emptyMarker: true })
+          )
           meta.appendChild(dueBadge)
         }
       } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
@@ -1966,7 +1968,7 @@ function renderTaskRowAndSubtasks(
 
     // Dates: Scheduled → Due (U-67)
     const date = createTableDateCell(doc, {
-      content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, iconSize: 12 }),
+      content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, iconSize: 12, emptyMarker: true }),
       empty: isDateRangeEmpty(dateValues),
       title: dateRangeTitle(dateRangeFieldsFor('task'), dateValues, store.dateFormat),
       overdue: dueOverdue,

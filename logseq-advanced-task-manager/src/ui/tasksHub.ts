@@ -3683,7 +3683,7 @@ function renderProjectsTable(
     // Dates: Start → Target (U-67); a click opens the dual picker on the side clicked.
     const dateValues = { first: proj.startDate, second: proj.targetDate }
     const target = createTableDateCell(doc, {
-      content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, iconSize: 12 }),
+      content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, iconSize: 12, emptyMarker: true }),
       empty: isDateRangeEmpty(dateValues),
       title: dateRangeTitle(dateRangeFieldsFor('project'), dateValues, store.dateFormat),
       overdue,

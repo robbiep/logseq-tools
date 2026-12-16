@@ -1413,7 +1413,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projRow.querySelector('.latm-proj-title')?.textContent).toBe('Ship API v3 Platform')
   })
 
-  it('list view dates control (U-67): empty shows hover-revealed calendar + "Dates"; populated shows the Scheduled → Due range', () => {
+  it('list view dates control (U-67): empty shows hover-revealed calendar + dash; one unset side carries the calendar', () => {
     const t1 = ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!
     ctx.store.upsertLocalEntity({ ...t1, due: '2026-01-05', scheduled: null })
     renderTasksHub(container, ctx, state)
@@ -1426,13 +1426,15 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const empty = dateBtnFor('T-4')
     expect(empty.classList.contains('latm-hover-reveal')).toBe(true)
     expect(empty.querySelector('svg')).toBeTruthy()
-    expect(empty.textContent).toBe('Dates')
+    expect(empty.textContent).toBe('—')
     expect(empty.title).toBe('Set dates')
 
     const populated = dateBtnFor('T-1')
     expect(populated.classList.contains('latm-row-date-btn')).toBe(true)
     expect(populated.classList.contains('latm-hover-reveal')).toBe(false)
-    expect(populated.querySelector('svg')).toBeTruthy()
+    // The icon marks the empty Scheduled side only, not the whole control.
+    expect(populated.querySelectorAll('svg')).toHaveLength(1)
+    expect(populated.querySelector('[data-latm-date-side="first"] svg')).toBeTruthy()
     expect(populated.querySelector('[data-latm-date-side="first"]')!.textContent).toBe('—')
     expect(populated.querySelector('[data-latm-date-side="second"]')!.textContent).toContain('Jan 5')
     expect(populated.title).toMatch(/^Scheduled: — → Due: Jan 5/)

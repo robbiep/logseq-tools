@@ -3,9 +3,13 @@
  * `Start → Target` shown as ONE control everywhere except the Create Task/Project modals
  * (which keep separate fields) and custom `date` properties (unchanged).
  *
- * Display (`createDateRangeContent`):
+ * Display (`createDateRangeContent`), Task/Project page headers:
  * - both unset: `<calendar> Dates`
  * - otherwise: `<calendar> <first> → <second>` in the short date format, an unset side as `—`.
+ *
+ * Tasks Hub (`emptyMarker: true`): the calendar icon marks an EMPTY value instead of the
+ * control: both unset `<calendar> —`; one unset `Dec 16 → <calendar> —` (or the reverse);
+ * both set `Dec 16 → Dec 31, 2026`, no icon.
  *
  * Each side is a span tagged `data-latm-date-side="first|second"`, so a click handler can open
  * the dual picker (`openDateRangePicker`) on the side the user clicked (`dateSideFromTarget`);
@@ -57,6 +61,11 @@ export interface DateRangeContentOptions extends DateRangeValues {
   dateFormat: string
   /** Calendar icon size; `0` omits the icon. */
   iconSize?: number
+  /**
+   * Tasks Hub style (see the module header): the icon sits with the `—` of an empty value
+   * (an unset side, or the whole range when both are unset), never in front of a set date.
+   */
+  emptyMarker?: boolean
 }
 
 /** True when neither side holds a date. */
@@ -68,7 +77,15 @@ export function isDateRangeEmpty(values: DateRangeValues): boolean {
 export function createDateRangeContent(doc: Document, opts: DateRangeContentOptions): Node[] {
   const nodes: Node[] = []
   const iconSize = opts.iconSize ?? 13
-  if (iconSize > 0) nodes.push(createUiIcon(doc, 'calendar', iconSize))
+  const marker = opts.emptyMarker === true
+  const icon = () => createUiIcon(doc, 'calendar', iconSize)
+  if (marker && isDateRangeEmpty(opts)) {
+    const dash = doc.createElement('span')
+    dash.className = 'latm-date-range-empty'
+    dash.textContent = '—'
+    return iconSize > 0 ? [icon(), dash] : [dash]
+  }
+  if (!marker && iconSize > 0) nodes.push(icon())
   if (isDateRangeEmpty(opts)) {
     const lbl = doc.createElement('span')
     lbl.className = 'latm-date-range-empty'
@@ -82,6 +99,10 @@ export function createDateRangeContent(doc: Document, opts: DateRangeContentOpti
     el.className = raw ? 'latm-date-range-side latm-tabular-nums' : 'latm-date-range-side latm-date-range-unset'
     el.setAttribute(DATE_SIDE_ATTR, side)
     el.textContent = !raw ? '—' : side === 'first' ? firstText : formatShortDateDisplay(raw, undefined, opts.dateFormat)
+    if (!raw && marker && iconSize > 0) {
+      el.classList.add('latm-date-range-unset-marked')
+      el.prepend(icon())
+    }
     return el
   }
   const arrow = doc.createElement('span')
@@ -134,8 +155,8 @@ export interface RowDateRangeButtonOptions extends DateRangeValues {
 }
 
 /**
- * The Tasks Hub list-row / project-card dates button (U-67): the range display, or a ghost
- * `<calendar> Dates` revealed on row hover while both dates are unset. The caller binds the
+ * The Tasks Hub list-row / project-card dates button (U-67): the Hub-style range display
+ * (`emptyMarker`), or a ghost `<calendar> —` revealed on row hover while both dates are unset. The caller binds the
  * click (`dateSideFromTarget` picks the side).
  */
 export function createRowDateRangeButton(doc: Document, opts: RowDateRangeButtonOptions): HTMLButtonElement {
@@ -147,6 +168,6 @@ export function createRowDateRangeButton(doc: Document, opts: RowDateRangeButton
     : 'latm-row-date-btn latm-date-range forbid-edit'
   if (opts.overdue) btn.classList.add('latm-text-danger')
   btn.title = dateRangeTitle(opts.fields, opts, opts.dateFormat)
-  btn.append(...createDateRangeContent(doc, { ...opts, iconSize: 11 }))
+  btn.append(...createDateRangeContent(doc, { ...opts, iconSize: 11, emptyMarker: true }))
   return btn
 }

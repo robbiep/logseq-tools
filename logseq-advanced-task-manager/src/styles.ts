@@ -915,6 +915,13 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue) .latm-date
   opacity: 0.6;
 }
 
+/* Tasks Hub: an unset side carries its own calendar icon before the dash. */
+.latm-date-range-unset-marked {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
 .latm-table-col-date .latm-date-range > .latm-date-range-side {
   overflow: hidden;
   text-overflow: ellipsis;

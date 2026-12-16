@@ -452,7 +452,7 @@ When the user navigates to any Project page:
   - Ticket chip (`T-42`) in an aligned ticket column.
   - Task title (click to rename inline; `[[Page]]` links clickable); hovering reveals an **Open** button (`Shift+Click` opens the page in the right sidebar).
   - Subtask expand chevron + progress pill (`2/4`) when the task has subtasks.
-  - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, the `Scheduled → Due` dates control (red accent when overdue). The Table view's `Dates` column shows the same range.
+  - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, the `Scheduled → Due` dates control (red accent when overdue; the calendar icon marks an empty value: `📅 —`, `Dec 16 → 📅 —`, or no icon when both are set). The Table view's `Dates` column shows the same range.
 - **Multi-select & bulk edit:** row checkboxes with `Shift+Click` range and drag selection show a floating bulk-edit bar (`Status`, `Priority`, `Project`, `Dates` (dual-date picker, opens on `Due`), `Labels`, `Delete`) that exits on outside click or `Esc`.
 - **Drag-and-drop:**
   - Reordering within a group writes a fractional-index key only on the moved task(s) (one hidden `latm-order` block write per moved task; Block 1 and `[[Tasks]]` are not rewritten). Reordering while a sort is active asks `"Would you like to remove sorting?"`; confirming switches the view to manual order without moving anything (drag again to reorder).

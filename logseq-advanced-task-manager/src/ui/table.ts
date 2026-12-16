@@ -279,7 +279,7 @@ export interface TableDateCellOptions {
 
 /**
  * Dates cell (U-67): the Tasks `Scheduled → Due` / Projects `Start → Target` range, red when the
- * delivery date is overdue, muted `<calendar> Dates` when both are unset.
+ * delivery date is overdue, muted when both are unset (Hub style, `<calendar> —`).
  */
 export function createTableDateCell(doc: Document, opts: TableDateCellOptions): TableCell {
   const cell = createTableCell(doc, 'date')
