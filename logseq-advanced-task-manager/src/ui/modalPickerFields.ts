@@ -11,16 +11,51 @@
  * DOM hooks: every trigger is a `.latm-picker-trigger` button tagged `data-latm-field="<name>"`
  * (labels: the `.latm-modal-labels-field` container), muted (`.latm-picker-trigger-muted`) while
  * empty.
+ *
+ * Custom properties (U-44, `createModalCustomPropertyFields`): one field per definition that
+ * applies to the entity type, in definition order, each tagged `data-latm-cprop-field="<key>"`.
+ * Pickers reuse the header editors (`openCustomPropertyTargetEditor` in `customPropertyFields.ts`)
+ * on the field's own value, without F1.6 actions: select / multi-select (option picker with
+ * create, color and graph-wide rename/delete mirrored into the field), date (date picker), Page
+ * link (page picker with recents, page-filter check and DT-5 duplicate-ticket refusal; `multiple`
+ * keeps removable chips). Text, number and URL (+ optional title) are inline inputs validated on
+ * blur and on submit; a checkbox is a toggle. Values are handed to `createTask` /
+ * `createProject` as `customProperties` and written in the initial Block 1 write.
  */
+import {
+  findCustomPropertyDef,
+  formatCustomPropertyDisplay,
+  getCustomPropertyDefsFor,
+  readCustomPropertyOptionValues,
+  readCustomPropertyValue,
+  serializeCustomPropertyValue,
+} from '../model/customProperties'
 import { formatShortDateDisplay } from '../model/dates'
-import type { EntityType, Priority, ProjectRecord } from '../model/types'
+import type {
+  CustomPropertyDef,
+  EntityType,
+  Priority,
+  ProjectRecord,
+} from '../model/types'
 import { getLabelColor, PRIORITY_COLORS, resolveStatusDefinition } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
+import {
+  createCheckboxBox,
+  createCustomPropertyInput,
+  createInputError,
+  CUSTOM_PROPERTY_TYPE_ICONS,
+  customOptionColor,
+  customValueInputError,
+  linkInputError,
+  openCustomPropertyTargetEditor,
+  type CustomPropertyValueTarget,
+} from './customPropertyFields'
 import { openDatePicker } from './datePicker'
-import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { labelColorSaver } from './labelColorPalette'
 import { labelEditHandlers } from './optionEditActions'
+import { applyLabelPillColor } from './metaPill'
 import { createProjectInline, openLabelsPicker, openPriorityPicker, openProjectPicker } from './pickers'
 import { closeAllPopovers } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
@@ -213,6 +248,65 @@ export function createModalDateField(
 }
 
 /**
+ * A chip field (`.latm-modal-labels-field`): one colored `.latm-label-chip` per value, then a
+ * muted add pill; any of them, or the field's blank area, opens `open` after closing every other
+ * popover. Shared by Labels and custom select / multi-select.
+ */
+function createChipField(
+  doc: Document,
+  field: string,
+  className: string,
+  open: (anchor: HTMLElement) => void
+): {
+  el: HTMLDivElement
+  render: (c: { values: string[]; colorOf: (v: string) => string; icon: UiIconName; addText: string; chipAttr?: string }) => void
+} {
+  const el = doc.createElement('div')
+  el.className = `latm-modal-labels-field ${className} forbid-edit`
+  el.dataset.latmField = field
+  const openFrom = (anchor: HTMLElement) => {
+    closeAllPopovers()
+    open(anchor)
+  }
+  const button = (cls: string) => {
+    const btn = doc.createElement('button')
+    btn.type = 'button'
+    btn.className = cls
+    btn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openFrom(btn)
+    })
+    return btn
+  }
+  el.addEventListener('click', (e) => {
+    if (e.target === el) {
+      e.preventDefault()
+      e.stopPropagation()
+      openFrom(el)
+    }
+  })
+  return {
+    el,
+    render: ({ values, colorOf, icon, addText, chipAttr }) => {
+      el.textContent = ''
+      for (const value of values) {
+        const chip = button('latm-label-chip forbid-edit')
+        if (chipAttr) chip.setAttribute(chipAttr, value)
+        applyLabelPillColor(chip, colorOf(value))
+        chip.textContent = value
+        el.appendChild(chip)
+      }
+      const add = button('latm-meta-pill latm-meta-pill-muted forbid-edit')
+      const txt = doc.createElement('span')
+      txt.textContent = addText
+      add.append(createUiIcon(doc, icon, 12), txt)
+      el.appendChild(add)
+    },
+  }
+}
+
+/**
  * Labels field: selected labels as colored chips plus an `Add labels...` / `+` trigger; any of
  * them (or the field's blank area) opens the create-enabled labels picker with color editing and
  * graph-wide rename/delete, whose edits are mirrored into the selection (`onSelectionEdited`).
@@ -220,17 +314,12 @@ export function createModalDateField(
 export function createModalLabelsField(ctx: UiContext, initial: string[] = []): ModalPickerField<string[]> {
   const { doc, store } = ctx
   let value = [...initial]
-  const field = doc.createElement('div')
-  field.className = 'latm-modal-labels-field forbid-edit'
-  field.dataset.latmField = 'labels'
-
   const setValue = (next: string[]) => {
     value = next
     render()
   }
-  const openFrom = (anchorEl: HTMLElement) => {
-    closeAllPopovers()
-    openLabelsPicker(doc, toAnchorRect(anchorEl), {
+  const chips = createChipField(doc, 'labels', '', (anchor) =>
+    openLabelsPicker(doc, toAnchorRect(anchor), {
       selectedLabels: [...value],
       availableLabels: Array.from(store.allLabels ?? []),
       labelColors: store.settings.labelColors,
@@ -238,42 +327,225 @@ export function createModalLabelsField(ctx: UiContext, initial: string[] = []): 
       edit: labelEditHandlers(ctx, { onSelectionEdited: setValue }),
       onChange: setValue,
     })
+  )
+  const render = () =>
+    chips.render({
+      values: value,
+      colorOf: (label) => getLabelColor(label, store.settings.labelColors),
+      icon: 'tag',
+      addText: value.length > 0 ? '+' : 'Add labels...',
+    })
+  render()
+  return { el: chips.el, get: () => [...value] }
+}
+
+/** One custom property control of a create modal (U-44). */
+export interface ModalCustomPropertyField {
+  def: CustomPropertyDef
+  el: HTMLElement
+}
+
+/** The custom property controls of a create modal and their values (U-44). */
+export interface ModalCustomPropertyFields {
+  /** In definition order; empty when no definition applies to the entity type. */
+  fields: ModalCustomPropertyField[]
+  /** Shows each field's error; false (focusing the first invalid input) when any can't be saved. */
+  validate(): boolean
+  /**
+   * The set values as raw Block 1 lines by key, for `createTask` / `createProject`'s
+   * `extraProperties`; empty values and unchecked checkboxes are left out.
+   */
+  get(): Record<string, string>
+}
+
+interface BuiltCustomPropertyField extends ModalCustomPropertyField {
+  /** The raw Block 1 value, or null when unset. */
+  get(): string | null
+  /** The input to focus when the value can't be saved (its error shown); absent: always valid. */
+  validate?(): HTMLElement | null
+}
+
+/**
+ * The custom property fields of the New Task / New Project modal: every definition that applies
+ * to `entityType` (`appliesTo` `tasks`/`projects`/`both`), in definition order.
+ */
+export function createModalCustomPropertyFields(ctx: UiContext, entityType: EntityType): ModalCustomPropertyFields {
+  const fields = getCustomPropertyDefsFor(ctx.store.settings.customProperties, entityType).map((def) =>
+    createModalCustomPropertyField(ctx, entityType, def)
+  )
+  return {
+    fields,
+    validate: () => {
+      let first: HTMLElement | null = null
+      for (const field of fields) first ??= field.validate?.() ?? null
+      first?.focus()
+      return first === null
+    },
+    get: () => {
+      const lines: Record<string, string> = {}
+      for (const { def, get } of fields) {
+        const raw = get()
+        // Unchecked is the default: never written.
+        if (raw !== null && !(def.type === 'checkbox' && raw === 'false')) lines[def.key] = raw
+      }
+      return lines
+    },
   }
-  const button = (className: string, onClick: (btn: HTMLButtonElement) => void) => {
+}
+
+function createModalCustomPropertyField(
+  ctx: UiContext,
+  entityType: EntityType,
+  def: CustomPropertyDef
+): BuiltCustomPropertyField {
+  const { doc } = ctx
+  const wrap = doc.createElement('div')
+  wrap.className = 'latm-modal-cprop-field'
+  wrap.setAttribute('data-latm-cprop-field', def.key)
+  wrap.setAttribute('data-latm-cprop-type', def.type)
+  const field = ((): ModalPickerField<string | null> & { validate?(): HTMLElement | null } => {
+    switch (def.type) {
+      case 'text':
+      case 'number':
+      case 'link':
+        return createInlineField(ctx, def, wrap)
+      case 'date':
+        return createModalDateField(ctx, `cprop-${def.key}`)
+      default:
+        return createPickerValueField(ctx, entityType, def)
+    }
+  })()
+  wrap.prepend(field.el)
+  return { def, el: wrap, get: field.get, validate: field.validate }
+}
+
+/**
+ * Text, number and URL (+ optional title): inline inputs checked by the header editors' rules
+ * (`customValueInputError` / `linkInputError`) when focus leaves the field and on submit.
+ */
+function createInlineField(
+  ctx: UiContext,
+  def: CustomPropertyDef,
+  wrap: HTMLElement
+): ModalPickerField<string | null> & { validate(): HTMLElement | null } {
+  const { doc } = ctx
+  const error = createInputError(doc, 'latm-form-error')
+  let inputs: HTMLInputElement[]
+  let el: HTMLElement
+  let check: () => string | null
+  let get: () => string | null
+  if (def.type === 'link') {
+    const url = createCustomPropertyInput(doc, 'data-latm-cprop-input', def.key, 'URL')
+    url.inputMode = 'url'
+    const title = createCustomPropertyInput(doc, 'data-latm-cprop-link-title', def.key, 'Title (optional)')
+    const read = () => ({ url: url.value.trim(), title: title.value.trim() || null })
+    inputs = [url, title]
+    el = doc.createElement('div')
+    el.className = 'latm-form-grid-2 latm-modal-cprop-link-inputs'
+    el.append(url, title)
+    check = () => linkInputError(read().url, read().title)
+    get = () => (read().url ? serializeCustomPropertyValue(def, read()) : null)
+  } else {
+    const input = createCustomPropertyInput(doc, 'data-latm-cprop-input', def.key, def.type === 'number' ? 'Number' : 'Value')
+    if (def.type === 'number') input.inputMode = 'decimal'
+    inputs = [input]
+    el = input
+    check = () => customValueInputError(def, input.value)
+    get = () => serializeCustomPropertyValue(def, input.value)
+  }
+  const validate = (): HTMLElement | null => {
+    const message = check()
+    if (message) error.show(message)
+    else error.hide()
+    return message ? inputs[0] : null
+  }
+  for (const input of inputs) input.addEventListener('input', error.hide)
+  // Moving between the field's own inputs (URL → title) is not leaving it.
+  wrap.addEventListener('focusout', (e) => {
+    if (!wrap.contains(e.relatedTarget as Node | null)) validate()
+  })
+  wrap.appendChild(error.el)
+  return { el, get, validate }
+}
+
+/**
+ * Select, multi-select, Page link and checkbox: the field holds the raw Block 1 value its header
+ * editor (`openCustomPropertyTargetEditor`, through a `CustomPropertyValueTarget` without a live
+ * source, so option renames/deletes are saved into it) last saved.
+ */
+function createPickerValueField(
+  ctx: UiContext,
+  entityType: EntityType,
+  def: CustomPropertyDef
+): ModalPickerField<string | null> {
+  const { doc, store } = ctx
+  /** The definition as configured now: options created or recolored while the modal is open count. */
+  const liveDef = () => findCustomPropertyDef(store.settings.customProperties, def.key, entityType) ?? def
+  let raw: string | null = null
+  let render = () => {}
+  const target: CustomPropertyValueTarget = {
+    read: () => raw,
+    save: (value) => {
+      raw = serializeCustomPropertyValue(liveDef(), value, { dateFormat: store.dateFormat })
+      render()
+    },
+  }
+  const open = (anchor: HTMLElement) => openCustomPropertyTargetEditor(ctx, target, liveDef(), anchor)
+  const fieldName = `cprop-${def.key}`
+
+  if (def.type === 'select' || def.type === 'multi-select') {
+    const chips = createChipField(doc, fieldName, 'latm-modal-cprop-options', open)
+    render = () => {
+      const current = liveDef()
+      const values = readCustomPropertyOptionValues(current, raw)
+      chips.render({
+        values,
+        colorOf: (v) => customOptionColor(current, v),
+        icon: CUSTOM_PROPERTY_TYPE_ICONS[def.type],
+        addText: values.length === 0 ? 'Select...' : def.type === 'multi-select' ? '+' : 'Change',
+        chipAttr: 'data-latm-cprop-option',
+      })
+    }
+    render()
+    return { el: chips.el, get: () => raw }
+  }
+  if (def.type === 'checkbox') {
     const btn = doc.createElement('button')
     btn.type = 'button'
-    btn.className = className
+    btn.className = 'latm-picker-trigger latm-modal-cprop-checkbox forbid-edit'
+    btn.dataset.latmField = fieldName
+    btn.setAttribute('role', 'checkbox')
+    btn.setAttribute('aria-label', def.label)
+    render = () => {
+      const checked = readCustomPropertyValue(def, raw) === true
+      btn.textContent = ''
+      btn.setAttribute('aria-checked', String(checked))
+      btn.classList.toggle('latm-picker-trigger-muted', !checked)
+      btn.append(createCheckboxBox(doc, checked), triggerLabel(doc, checked ? 'Yes' : 'No'))
+    }
     btn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      onClick(btn)
+      closeAllPopovers()
+      open(btn) // The shared editor toggles a checkbox at once.
     })
-    return btn
+    render()
+    return { el: btn, get: () => raw }
   }
-  const render = () => {
-    field.textContent = ''
-    for (const label of value) {
-      const color = getLabelColor(label, store.settings.labelColors)
-      const chip = button('latm-label-chip forbid-edit', openFrom)
-      chip.style.backgroundColor = `${color}20`
-      chip.style.color = color
-      chip.textContent = label
-      field.appendChild(chip)
-    }
-    const add = button('latm-meta-pill latm-meta-pill-muted forbid-edit', openFrom)
-    add.appendChild(createUiIcon(doc, 'tag', 12))
-    const txt = doc.createElement('span')
-    txt.textContent = value.length > 0 ? '+' : 'Add labels...'
-    add.appendChild(txt)
-    field.appendChild(add)
-  }
-  field.addEventListener('click', (e) => {
-    if (e.target === field) {
-      e.preventDefault()
-      e.stopPropagation()
-      openFrom(field)
-    }
-  })
-  render()
-  return { el: field, get: () => [...value] }
+  // Page link.
+  const trigger = createPickerTrigger(
+    doc,
+    fieldName,
+    (b) => {
+      const text = formatCustomPropertyDisplay(def, raw, { dateFormat: store.dateFormat })
+      b.classList.toggle('latm-picker-trigger-muted', !text)
+      b.append(
+        createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS[def.type], 13),
+        triggerLabel(doc, text || (def.multiple ? 'No pages' : 'No page'))
+      )
+    },
+    open
+  )
+  render = trigger.rerender
+  return { el: trigger.btn, get: () => raw }
 }

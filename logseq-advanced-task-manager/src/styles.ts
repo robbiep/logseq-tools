@@ -3774,6 +3774,21 @@ body.latm-dragging-active,
   color: #ef4444;
 }
 
+/* Create modal custom properties (U-44): two columns that never overflow; URL fields span both. */
+.latm-modal-cprops {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 0;
+}
+
+.latm-modal-cprops .latm-form-field-wide {
+  grid-column: 1 / -1;
+}
+
+.latm-modal-cprop-link-inputs {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
 .latm-modal-footer {
   display: flex;
   justify-content: flex-end;
