@@ -75,6 +75,12 @@ import {
   restoreScrollAnchor,
 } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
+import {
+  createTableHeaderRow,
+  createTableScrollWrap,
+  type TableHeaderColumn,
+  type TableHeaderLead,
+} from './tableHeader'
 import { appendRichTitle } from './richTitle'
 import { openStatusPopover } from './statusPopover'
 import { sanitizeTitleForPageName } from '../model/naming'
@@ -433,40 +439,20 @@ export function renderGroupedList(
   bulkBarHost.className = 'latm-bulk-bar-host'
   container.appendChild(bulkBarHost)
 
-  let listHost: HTMLElement = container
-  if (viewMode === 'table') {
-    const scrollWrap = doc.createElement('div')
-    scrollWrap.className = 'latm-table-scroll-wrap'
-    scrollWrap.tabIndex = 0
-    scrollWrap.setAttribute('role', 'region')
-    scrollWrap.setAttribute('aria-label', 'Tasks table')
-
-    const headerRow = doc.createElement('div')
-    headerRow.className = 'latm-task-table-header'
-    headerRow.setAttribute('role', 'row')
-
-    const cols: Array<[string, string]> = [
-      ['latm-task-col-name', 'Task'],
-      ['latm-task-col-status', 'Status'],
-      ['latm-task-col-prio', 'Priority'],
-    ]
-    if (!hideProjectColumn) {
-      cols.push(['latm-task-col-proj', 'Project'])
-    }
-    cols.push(['latm-task-col-due', 'Due'], ['latm-task-col-labels', 'Labels'])
-
-    for (const [cls, label] of cols) {
-      const colEl = doc.createElement('div')
-      colEl.className = cls
-      colEl.setAttribute('role', 'columnheader')
-      colEl.textContent = label
-      headerRow.appendChild(colEl)
-    }
-
-    scrollWrap.appendChild(headerRow)
-    container.appendChild(scrollWrap)
-    listHost = scrollWrap
+  // U-46: Table view renders each expanded group as its own scroll region with its own header
+  // row (see ui/tableHeader.ts); the group headers themselves stay at the top level.
+  const taskTableColumns: TableHeaderColumn[] = [
+    { className: 'latm-task-col-name', label: 'Task' },
+    { className: 'latm-task-col-status', label: 'Status' },
+    { className: 'latm-task-col-prio', label: 'Priority' },
+  ]
+  if (!hideProjectColumn) {
+    taskTableColumns.push({ className: 'latm-task-col-proj', label: 'Project' })
   }
+  taskTableColumns.push(
+    { className: 'latm-task-col-due', label: 'Due' },
+    { className: 'latm-task-col-labels', label: 'Labels' }
+  )
 
   const renderedEntries: RenderedTaskEntry[] = []
   const renderedGroups: RenderedGroupEntry[] = []
@@ -949,23 +935,35 @@ export function renderGroupedList(
     let groupCountEl: HTMLElement | null = null
     let groupProgressEls: RenderedGroupEntry['progressEls'] = null
 
+    const createGroupCheckbox = (): HTMLInputElement => {
+      const chk = doc.createElement('input')
+      chk.type = 'checkbox'
+      chk.className = 'latm-row-select latm-group-select forbid-edit'
+      chk.setAttribute('data-latm-group-select', group.key)
+      chk.title = `Select all tasks in ${group.label}`
+      chk.setAttribute('aria-label', `Select all tasks in ${group.label}`)
+      // Reads `groupRootLowers` live: it is filled as this group's rows register below.
+      selection.registerGroup(groupRootLowers, chk)
+      return chk
+    }
+    // U-46: Table view puts the select-all in each group's table header row (grouped or not);
+    // List view keeps it in `.latm-group-header`.
+    const selectAllInTableHeader = viewMode === 'table'
+    if (selectAllInTableHeader && !isCollapsed) groupChk = createGroupCheckbox()
+
     if (!opts.hideGroupHeader) {
       // Flat Linear-style hairline section header
       const header = doc.createElement('div')
-      header.className = 'latm-group-header'
+      header.className =
+        viewMode === 'table' ? 'latm-group-header latm-group-header-table' : 'latm-group-header'
 
       const leftPart = doc.createElement('div')
       leftPart.className = 'latm-group-header-left'
 
-      groupChk = doc.createElement('input')
-      groupChk.type = 'checkbox'
-      groupChk.className = 'latm-row-select latm-group-select forbid-edit'
-      groupChk.setAttribute('data-latm-group-select', group.key)
-      groupChk.title = `Select all tasks in ${group.label}`
-      groupChk.setAttribute('aria-label', `Select all tasks in ${group.label}`)
-      // Reads `groupRootLowers` live: it is filled as this group's rows register below.
-      selection.registerGroup(groupRootLowers, groupChk)
-      leftPart.appendChild(groupChk)
+      if (!selectAllInTableHeader) {
+        groupChk = createGroupCheckbox()
+        leftPart.appendChild(groupChk)
+      }
 
       const chevBtn = doc.createElement('button')
       chevBtn.type = 'button'
@@ -1164,8 +1162,25 @@ export function renderGroupedList(
     renderedGroups.push(groupEntry)
 
     if (!isCollapsed) {
-      const body = doc.createElement('div')
+      let body: HTMLElement = doc.createElement('div')
       body.className = 'latm-group-body'
+      if (viewMode === 'table') {
+        // The group body is the table's scroll region; leading header items mirror a row's
+        // checkbox, drag handle and subtask chevron so every column lines up.
+        body = createTableScrollWrap(
+          doc,
+          opts.hideGroupHeader ? 'Tasks table' : `Tasks table: ${group.label}`
+        )
+        body.classList.add('latm-group-body')
+        const lead: TableHeaderLead[] = [
+          selectAllInTableHeader && groupChk ? groupChk : 'checkbox-spacer',
+        ]
+        if (canDragRows) lead.push('spacer')
+        if (showSubtasks) lead.push('spacer')
+        body.appendChild(
+          createTableHeaderRow(doc, 'latm-task-table-header', taskTableColumns, lead)
+        )
+      }
 
       if (group.tasks.length === 0) {
         if (!opts.hideEmptyGroupMessage) {
@@ -1283,7 +1298,7 @@ export function renderGroupedList(
       groupEl.appendChild(body)
     }
 
-    listHost.appendChild(groupEl)
+    container.appendChild(groupEl)
   }
 
   // Prune selections that are no longer visible in the rendered tree, then sync the DOM.

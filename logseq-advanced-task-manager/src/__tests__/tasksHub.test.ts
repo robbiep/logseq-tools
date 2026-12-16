@@ -2606,6 +2606,174 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     }
   )
 
+  describe('U-46 unified Table view layout', () => {
+    /** First-column children of a header row, by their first class name. */
+    const leadOf = (header: Element, nameCls: string) =>
+      Array.from(header.querySelector(nameCls)!.children).map((k) => k.className.split(' ')[0])
+    /** Index of the ticket pill among a row's first-column children. */
+    const ticketIndex = (row: Element) =>
+      Array.from(row.children).findIndex((k) => k.matches('.latm-task-row-ticket-col'))
+
+    it('Tasks grouped: each expanded group has an aligned table header holding the select-all', () => {
+      state.preset = 'all'
+      state.taskViewMode = 'table'
+      renderTasksHub(container, ctx, state)
+
+      const groups = Array.from(container.querySelectorAll<HTMLElement>('.latm-group'))
+      expect(groups.length).toBeGreaterThan(1)
+      for (const group of groups) {
+        // Groups are not nested inside a shared table scroll region.
+        expect(group.parentElement!.closest('.latm-table-scroll-wrap')).toBeNull()
+        const header = group.querySelector('.latm-group-header')!
+        expect(header.querySelector('.latm-row-select')).toBeNull()
+        const tableHeaders = group.querySelectorAll('.latm-task-table-header')
+        expect(tableHeaders.length).toBe(1)
+        const wrap = tableHeaders[0].parentElement!
+        expect(wrap.classList.contains('latm-table-scroll-wrap')).toBe(true)
+        expect(wrap.firstElementChild).toBe(tableHeaders[0])
+        expect(header.nextElementSibling).toBe(wrap)
+        // Select-all, handle + chevron spacers, then the label over the ticket pills.
+        const lead = leadOf(tableHeaders[0], '.latm-task-col-name')
+        expect(lead).toEqual([
+          'latm-row-select',
+          'latm-table-header-spacer',
+          'latm-table-header-spacer',
+          'latm-table-header-label',
+        ])
+        const row = group.querySelector('.latm-task-row-table .latm-task-col-name')!
+        expect(ticketIndex(row)).toBe(lead.length - 1)
+      }
+
+      // The table header's select-all selects that group's rows.
+      const firstChk = groups[0].querySelector('.latm-task-table-header .latm-group-select') as HTMLInputElement
+      const rowCount = groups[0].querySelectorAll('[data-latm-row-select]').length
+      firstChk.click()
+      expect(container.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain(
+        `${rowCount} selected`
+      )
+
+      // Collapsing a group removes its table header.
+      const key = groups[0].getAttribute('data-latm-group-key')!
+      state.collapsedGroups.add(key)
+      renderTasksHub(container, ctx, state)
+      const collapsed = container.querySelector(`.latm-group[data-latm-group-key="${key}"]`)!
+      expect(collapsed.querySelector('.latm-task-table-header')).toBeNull()
+    })
+
+    it('Tasks ungrouped: one header row holds the select-all, aligned with the row checkboxes', () => {
+      state.preset = 'all'
+      state.taskViewMode = 'table'
+      state.filter.groupBy = 'none'
+      renderTasksHub(container, ctx, state)
+      const headers = container.querySelectorAll('.latm-task-table-header')
+      expect(headers.length).toBe(1)
+      const nameCol = headers[0].querySelector('.latm-task-col-name')!
+      expect(nameCol.firstElementChild!.matches('[data-latm-group-select="all"]')).toBe(true)
+      expect(container.querySelector('.latm-group-header .latm-group-select')).toBeNull()
+      const lead = leadOf(headers[0], '.latm-task-col-name')
+      expect(ticketIndex(container.querySelector('.latm-task-row-table .latm-task-col-name')!)).toBe(
+        lead.length - 1
+      )
+
+      // List view (no table header) keeps the select-all in the group header.
+      state.taskViewMode = 'list'
+      renderTasksHub(container, ctx, state)
+      expect(container.querySelector('.latm-group-header .latm-group-select')).toBeTruthy()
+    })
+
+    it('Projects: select-all in every table header row (grouped or not); label aligned', () => {
+      state.activePane = 'projects'
+      state.projectPreset = 'all'
+      state.projectViewMode = 'table'
+      state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'statusGroup' }
+      renderTasksHub(container, ctx, state)
+
+      const groups = Array.from(container.querySelectorAll<HTMLElement>('.latm-proj-group'))
+      expect(groups.length).toBeGreaterThan(1)
+      for (const group of groups) {
+        expect(group.querySelector('.latm-group-header .latm-row-select')).toBeNull()
+        const headers = group.querySelectorAll('.latm-proj-table-header')
+        expect(headers.length).toBe(1)
+        // Mirrors the row (same order as Tasks): checkbox, drag handle, then ticket/label.
+        expect(leadOf(headers[0], '.latm-proj-col-name')).toEqual([
+          'latm-row-select',
+          'latm-table-header-spacer',
+          'latm-table-header-label',
+        ])
+        const rowKids = Array.from(group.querySelector('.latm-proj-row .latm-proj-col-name')!.children)
+        expect(rowKids[0].matches('.latm-row-select')).toBe(true)
+        expect(rowKids[1].matches('.latm-drag-handle')).toBe(true)
+        expect(rowKids[2].matches('.latm-task-row-ticket-col')).toBe(true)
+      }
+      const chk = groups[0].querySelector('[data-latm-project-group-select]') as HTMLInputElement
+      chk.click()
+      expect(container.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain(
+        `${groups[0].querySelectorAll('.latm-proj-row').length} selected`
+      )
+
+      // Collapsed project groups render no table.
+      const key = groups[0].getAttribute('data-latm-project-group-key')!
+      state.collapsedGroups.add(`project-group:${key}`)
+      renderTasksHub(container, ctx, state)
+      const collapsed = container.querySelector(`[data-latm-project-group-key="${key}"]`)!
+      expect(collapsed.querySelector('.latm-proj-table-header')).toBeNull()
+
+      // Ungrouped: the single header row holds the select-all, then the handle spacer.
+      state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'none' }
+      renderTasksHub(container, ctx, state)
+      const headers = container.querySelectorAll('.latm-proj-table-header')
+      expect(headers.length).toBe(1)
+      expect(leadOf(headers[0], '.latm-proj-col-name')).toEqual([
+        'latm-row-select',
+        'latm-table-header-spacer',
+        'latm-table-header-label',
+      ])
+      expect(headers[0].querySelector('[data-latm-project-group-select="all"]')).toBeTruthy()
+
+      // List view keeps the select-all in the group header.
+      state.projectViewMode = 'list'
+      state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'statusGroup' }
+      renderTasksHub(container, ctx, state)
+      expect(container.querySelector('.latm-group-header [data-latm-project-group-select]')).toBeTruthy()
+    })
+
+    it('Projects list and card grid put the checkbox before the drag handle, as on Tasks', () => {
+      state.activePane = 'projects'
+      state.projectPreset = 'all'
+      for (const mode of ['list', 'grid'] as const) {
+        state.projectViewMode = mode
+        renderTasksHub(container, ctx, state)
+        const chk = container.querySelector('[data-latm-project-select]') as HTMLElement
+        const handle = chk.nextElementSibling as HTMLElement
+        expect(handle.matches('.latm-drag-handle')).toBe(true)
+      }
+    })
+
+    it('Table view group headers center the collapse chevron over the checkbox column', () => {
+      state.preset = 'all'
+      state.taskViewMode = 'table'
+      renderTasksHub(container, ctx, state)
+      expect(container.querySelector('.latm-group-header.latm-group-header-table')).toBeTruthy()
+      state.activePane = 'projects'
+      state.projectPreset = 'all'
+      state.projectViewMode = 'table'
+      state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'statusGroup' }
+      renderTasksHub(container, ctx, state)
+      expect(container.querySelector('.latm-proj-group > .latm-group-header-table')).toBeTruthy()
+      expect(STYLES).toMatch(/\.latm-group-header-table \.latm-group-toggle\s*\{[^}]*margin-inline-start:\s*-2px;/)
+    })
+
+    it('styles: Projects grips are always visible like Tasks grips (no opacity: 0 override)', () => {
+      expect(STYLES).not.toMatch(/\.latm-proj-drag-handle\s*\{[^}]*opacity:\s*0;/)
+      expect(STYLES).toMatch(/\.latm-drag-handle\s*\{[^}]*opacity:\s*0\.35;/)
+    })
+
+    it('styles: header hover reveals the select-all; no rule hides later project headers', () => {
+      expect(STYLES).toMatch(/\.latm-table-header:hover \.latm-row-select/)
+      expect(STYLES).not.toMatch(/\.latm-proj-group \+ \.latm-proj-group \.latm-proj-table-header/)
+    })
+  })
+
   it('selects project rows on click while selecting, supports group select-all, outside-click dismissal, and bulk delete', async () => {
     state.activePane = 'projects'
     state.projectPreset = 'all'
@@ -3185,7 +3353,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(taskDispPop.querySelector('[data-latm-task-layout-opt="grid"]')).toBeNull()
       ; (taskDispPop.querySelector('[data-latm-group-opt="project"]') as HTMLButtonElement).click()
     const colHeaders = Array.from(
-      container.querySelectorAll('.latm-task-table-header [role="columnheader"]')
+      container.querySelector('.latm-task-table-header')!.querySelectorAll('[role="columnheader"]')
     ).map((el) => el.textContent)
     expect(colHeaders).toEqual(['Task', 'Status', 'Priority', 'Due', 'Labels'])
 
@@ -3430,7 +3598,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projTableCol).toBeTruthy()
     expect(
       Array.from(projTableCol.children).map((el) => el.className.split(' ')[0])
-    ).toEqual(['latm-drag-handle', 'latm-row-select', 'latm-task-row-ticket-col', 'latm-row-title-area'])
+    ).toEqual(['latm-row-select', 'latm-drag-handle', 'latm-task-row-ticket-col', 'latm-row-title-area'])
     const projTableRow = projTableCol.closest('.latm-proj-row') as HTMLElement
     expect(projTableRow.querySelector('.latm-pill-status-btn')).toBeNull()
     expect(projTableRow.querySelector('.latm-proj-col-status .latm-proj-status-pill')).toBeTruthy()
@@ -3459,7 +3627,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projCardId).toBeTruthy()
     expect(
       Array.from(projCardId.children).map((el) => el.className.split(' ')[0])
-    ).toEqual(['latm-drag-handle', 'latm-row-select', 'latm-task-row-ticket', 'latm-pill-status-btn'])
+    ).toEqual(['latm-row-select', 'latm-drag-handle', 'latm-task-row-ticket', 'latm-pill-status-btn'])
 
     // Task ID styles match inline pill badge style and define uniform ticket column width
     expect(STYLES).toMatch(

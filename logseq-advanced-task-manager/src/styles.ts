@@ -2723,11 +2723,8 @@ body.latm-dragging-active,
   color: var(--ls-link-text-color, #3b82f6);
 }
 
-/* F1.4: Projects pane manual-order handles (table, list, card grid). */
-.latm-proj-drag-handle {
-  opacity: 0;
-}
-
+/* F1.4: Projects pane manual-order handles (table, list, card grid). Like Tasks rows, the grip
+   is always shown (base .latm-drag-handle opacity) and brightens on row hover. */
 .latm-proj-row:hover .latm-proj-drag-handle,
 .latm-proj-list-row:hover .latm-proj-drag-handle,
 .latm-proj-card:hover .latm-proj-drag-handle,
@@ -3131,13 +3128,43 @@ body.latm-dragging-active,
   min-width: 910px;
 }
 
-.latm-grouped-list-table .latm-group {
+/* U-46: group headers stay at the top level; each group body is its own scroll region whose
+   children (rows, quick-add, empty message) span the full table width. */
+.latm-grouped-list-table .latm-group-body > * {
   min-width: 1072px;
   box-sizing: border-box;
 }
 
-.latm-grouped-list-table.latm-task-table-no-project .latm-group {
+.latm-grouped-list-table.latm-task-table-no-project .latm-group-body > * {
   min-width: 910px;
+}
+
+/* Table header first column: select-all checkbox + spacers matching the row controls
+   (drag handle / subtask chevron, 18px each) so the label lines up with the ticket pills. */
+.latm-table-header-spacer {
+  flex: 0 0 18px;
+  inline-size: 18px;
+}
+
+/* Table view group header: no checkbox, so center the 18px collapse chevron over the 14px
+   checkbox column below it (U-46). Compact Projects rows keep 16px, so match it. */
+.latm-group-header-table .latm-group-toggle {
+  margin-inline-start: -2px;
+}
+
+:is(.latm-hub-compact, .latm-entity-compact) .latm-proj-group > .latm-group-header-table {
+  padding-inline: 16px;
+}
+
+.latm-table-header-checkbox-spacer {
+  flex-basis: 14px;
+  inline-size: 14px;
+}
+
+.latm-table-header-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .latm-task-table-header {
@@ -3238,11 +3265,6 @@ body.latm-dragging-active,
   letter-spacing: 0.04em;
   color: var(--ls-secondary-text-color, #64748b);
   background: var(--ls-secondary-background-color, var(--ls-primary-background-color, #f8fafc));
-}
-
-/* Grouped Projects: show the table column header only once, on the first group */
-.latm-proj-group + .latm-proj-group .latm-proj-table-header {
-  display: none;
 }
 
 /* Projects List View */
@@ -4579,6 +4601,7 @@ body.latm-dragging-active,
 .latm-proj-list-row:hover .latm-row-select,
 .latm-proj-card:hover .latm-row-select,
 .latm-group-header:hover .latm-row-select,
+.latm-table-header:hover .latm-row-select,
 .latm-has-selection .latm-row-select,
 .latm-row-select:focus-visible {
   opacity: 1;
@@ -4917,6 +4940,11 @@ body.latm-dragging-active,
   gap: 4px 8px;
   font-size: 13px;
   flex-wrap: wrap;
+}
+
+/* Keep the Tasks table header aligned with compact table rows (U-46). */
+:is(.latm-hub-compact, .latm-entity-compact) .latm-task-table-header {
+  padding-inline: 10px;
 }
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left {
