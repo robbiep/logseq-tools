@@ -114,6 +114,7 @@ import { bindProjectReorder, createProjectDragHandle, type ProjectReorderRequest
 import { appendRichTitle } from './richTitle'
 import { applyRowHeights, captureRowLayout, restoreScrollAnchor } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
+import { createTableHeaderRow, createTableScrollWrap } from './tableHeader'
 import { createSavedViewsBar, type SavedViewsBarHandle } from './savedViewsBar'
 import {
   formatSortChipLabel,
@@ -3008,11 +3009,17 @@ function renderProjectsPane(
 
     // One O(N) task pass per render; rows/cards look progress up in O(1).
     const projectProgress = buildProjectProgressMap(store.getAllTasks(), settings)
-    const renderProjectsInto = (target: HTMLElement, items: ProjectRecord[]) => {
+    const isTable = state.projectViewMode === 'table'
+    /** `groupSelect`: Table view's select-all checkbox, placed in the table header row (U-46). */
+    const renderProjectsInto = (
+      target: HTMLElement,
+      items: ProjectRecord[],
+      groupSelect?: HTMLInputElement
+    ) => {
       if (state.projectViewMode === 'grid') {
         renderProjectsGrid(target, items, projectProgress, ctx, selection)
-      } else if (state.projectViewMode === 'table') {
-        renderProjectsTable(target, items, projectProgress, ctx, selection)
+      } else if (isTable) {
+        renderProjectsTable(target, items, projectProgress, ctx, selection, groupSelect)
       } else {
         renderProjectsList(target, items, projectProgress, ctx, selection)
       }
@@ -3032,7 +3039,11 @@ function renderProjectsPane(
     }
 
     if (projectFilter.groupBy === 'none') {
-      renderProjectsInto(body, projects)
+      renderProjectsInto(
+        body,
+        projects,
+        isTable ? selection.registerGroup('all', 'this view', projects) : undefined
+      )
       selection.endRender()
       return
     }
@@ -3046,14 +3057,20 @@ function renderProjectsPane(
       groupEl.setAttribute('data-latm-project-group-key', group.key)
 
       const header = doc.createElement('div')
-      header.className = 'latm-group-header'
+      header.className = isTable ? 'latm-group-header latm-group-header-table' : 'latm-group-header'
       const leftPart = doc.createElement('div')
       leftPart.className = 'latm-group-header-left'
 
       // Collapsed groups render no rows, so their select-all stays disabled (as on Tasks).
-      leftPart.appendChild(
-        selection.registerGroup(group.key, group.label, isCollapsed ? [] : group.projects)
-      )
+      // Table view moves it into the group's table header row, which collapsed groups omit.
+      let tableGroupSelect: HTMLInputElement | undefined
+      if (!isTable) {
+        leftPart.appendChild(
+          selection.registerGroup(group.key, group.label, isCollapsed ? [] : group.projects)
+        )
+      } else if (!isCollapsed) {
+        tableGroupSelect = selection.registerGroup(group.key, group.label, group.projects)
+      }
 
       const chevBtn = doc.createElement('button')
       chevBtn.type = 'button'
@@ -3100,7 +3117,7 @@ function renderProjectsPane(
         const groupBody = doc.createElement('div')
         groupBody.className = 'latm-group-body latm-proj-group-body'
         groupBody.setAttribute('data-latm-project-group-body', 'true')
-        renderProjectsInto(groupBody, group.projects)
+        renderProjectsInto(groupBody, group.projects, tableGroupSelect)
         groupEl.appendChild(groupBody)
       }
       body.appendChild(groupEl)
@@ -3509,7 +3526,8 @@ function renderProjectsTable(
   projects: ProjectRecord[],
   projectProgress: ReadonlyMap<string, ProgressStats>,
   ctx: UiContext,
-  selection?: ProjectSelectionController
+  selection?: ProjectSelectionController,
+  groupSelect?: HTMLInputElement
 ): void {
   const { doc, store } = ctx
   const settings = store.settings
@@ -3520,30 +3538,24 @@ function renderProjectsTable(
   const activeCleanups: (() => void)[] = []
   projectTableCleanups.set(container, activeCleanups)
 
-  const scrollWrap = doc.createElement('div')
-  scrollWrap.className = 'latm-table-scroll-wrap'
-  scrollWrap.tabIndex = 0
-  scrollWrap.setAttribute('role', 'region')
-  scrollWrap.setAttribute('aria-label', 'Projects table')
-
-  const headerRow = doc.createElement('div')
-  headerRow.className = 'latm-proj-table-header'
-  headerRow.setAttribute('role', 'row')
-  for (const [cls, text] of [
-    ['latm-proj-col-name', 'Project'],
-    ['latm-proj-col-status', 'Status'],
-    ['latm-proj-col-prio', 'Priority'],
-    ['latm-proj-col-prog', 'Progress'],
-    ['latm-proj-col-target', 'Target'],
-    ['latm-proj-col-labels', 'Labels'],
-  ] as const) {
-    const col = doc.createElement('div')
-    col.className = cls
-    col.setAttribute('role', 'columnheader')
-    col.textContent = text
-    headerRow.appendChild(col)
-  }
-  scrollWrap.appendChild(headerRow)
+  const scrollWrap = createTableScrollWrap(doc, 'Projects table')
+  // Leading header items mirror a row's checkbox and drag handle (U-46, ui/tableHeader.ts).
+  scrollWrap.appendChild(
+    createTableHeaderRow(
+      doc,
+      'latm-proj-table-header',
+      [
+        { className: 'latm-proj-col-name', label: 'Project' },
+        { className: 'latm-proj-col-status', label: 'Status' },
+        { className: 'latm-proj-col-prio', label: 'Priority' },
+        { className: 'latm-proj-col-prog', label: 'Progress' },
+        { className: 'latm-proj-col-target', label: 'Target' },
+        { className: 'latm-proj-col-labels', label: 'Labels' },
+      ],
+      // A checkbox-sized spacer keeps the label aligned if no select-all is passed.
+      [groupSelect ?? 'checkbox-spacer', 'spacer']
+    )
+  )
 
   for (const proj of projects) {
     const st = resolveStatusDefinition('project', proj.status, settings)
@@ -3577,8 +3589,9 @@ function renderProjectsTable(
       onRegisterCleanup: (fn) => activeCleanups.push(fn),
     })
 
-    nameCol.appendChild(createProjectDragHandle(doc, proj))
+    // Checkbox first (shown on hover/selection), then the always-visible grip, as on Tasks rows.
     if (selection) nameCol.appendChild(selection.registerItem(proj, row))
+    nameCol.appendChild(createProjectDragHandle(doc, proj))
     nameCol.append(ticket, titleArea)
 
     // Col 2: Status pill
@@ -3792,8 +3805,8 @@ function renderProjectsList(
     progPill.className = 'latm-progress-pill latm-tabular-nums'
     progPill.textContent = `${prog.completed}/${prog.total}`
 
-    left.appendChild(createProjectDragHandle(doc, proj))
     if (selection) left.appendChild(selection.registerItem(proj, row))
+    left.appendChild(createProjectDragHandle(doc, proj))
     left.append(prioBtn, ticket, statusBtn, titleArea, progPill)
 
     // Right cluster: Labels (up to 2 + +N) + Target Date + Quick +Task
@@ -3935,8 +3948,8 @@ function renderProjectsGrid(
     ticket.className = 'latm-task-row-ticket'
     ticket.textContent = proj.ticketId
 
-    idWrap.appendChild(createProjectDragHandle(doc, proj))
     if (selection) idWrap.appendChild(selection.registerItem(proj, card))
+    idWrap.appendChild(createProjectDragHandle(doc, proj))
     idWrap.append(ticket, stBtn)
 
     const rightMeta = doc.createElement('div')
