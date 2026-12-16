@@ -3039,7 +3039,11 @@ function renderProjectsPane(
       )
     }
 
-    if (projectFilter.groupBy === 'none') {
+    // U-57: ungrouped Table and Grid views render without an "All Projects" header (Table keeps
+    // its select-all in the table header row). Ungrouped List view falls through to the group
+    // loop below, which renders the single "All Projects" group with a collapsible header. Its
+    // collapse state is ignored here, so collapsing it in List view never hides Table/Grid rows.
+    if (projectFilter.groupBy === 'none' && state.projectViewMode !== 'list') {
       renderProjectsInto(
         body,
         projects,
@@ -3103,6 +3107,8 @@ function renderProjectsPane(
         )
       } else if (group.kind === 'priority') {
         leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
+      } else if (group.kind === 'all') {
+        leftPart.appendChild(createUiIcon(doc, 'projects', 13))
       }
       const lbl = doc.createElement('span')
       lbl.className = 'latm-group-label'
