@@ -919,7 +919,8 @@ export function renderGroupedList(
     const groupEl = doc.createElement('div')
     groupEl.className = 'latm-group forbid-edit'
     groupEl.setAttribute('data-latm-group-key', group.key)
-    const isCollapsed = !opts.hideGroupHeader && opts.collapsedGroups.has(group.key)
+    const hideHeader = isGroupHeaderHidden(opts, group)
+    const isCollapsed = !hideHeader && opts.collapsedGroups.has(group.key)
     if (isCollapsed) groupEl.classList.add('latm-group-collapsed')
 
     const groupRootLowers: string[] = []
@@ -945,7 +946,7 @@ export function renderGroupedList(
     const selectAllInTableHeader = viewMode === 'table'
     if (selectAllInTableHeader && !isCollapsed) groupChk = createGroupCheckbox()
 
-    if (!opts.hideGroupHeader) {
+    if (!hideHeader) {
       // Flat Linear-style hairline section header
       const header = doc.createElement('div')
       header.className =
@@ -1163,7 +1164,7 @@ export function renderGroupedList(
         // checkbox, drag handle and subtask chevron so every column lines up.
         body = createTableScrollWrap(
           doc,
-          opts.hideGroupHeader ? 'Tasks table' : `Tasks table: ${group.label}`,
+          hideHeader ? 'Tasks table' : `Tasks table: ${group.label}`,
           taskTableLayout
         )
         body.classList.add('latm-group-body')
@@ -1623,6 +1624,19 @@ const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
 ])
 
 /**
+ * Whether `group` renders without its collapsible `.latm-group-header`: always when the caller
+ * passes `hideGroupHeader`, and (U-57) for the ungrouped "All Tasks" group in Table view, where
+ * the table column header row (with its select-all) leads directly. A group without a header
+ * can't be collapsed, so a collapse toggled in List view is ignored there, not left stuck.
+ */
+function isGroupHeaderHidden(
+  opts: Pick<GroupedListOptions, 'hideGroupHeader' | 'viewMode'>,
+  group: Pick<TaskGroup, 'kind'>
+): boolean {
+  return Boolean(opts.hideGroupHeader) || (opts.viewMode === 'table' && group.kind === 'all')
+}
+
+/**
  * Structural fingerprint of what `renderGroupedList` renders: each group's key and collapsed /
  * empty state and, in render order, each row's task, depth, context / expanded /
  * forced-expanded state and subtask count (which decides its chevron). Mirrors the renderer's
@@ -1632,7 +1646,10 @@ const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
 function computeListSignature(
   groups: readonly TaskGroup[],
   tree: ReturnType<typeof buildFilteredTaskTree>,
-  opts: Pick<GroupedListOptions, 'hideGroupHeader' | 'collapsedGroups' | 'expandedSubtasks' | 'showSubtasks'>
+  opts: Pick<
+    GroupedListOptions,
+    'hideGroupHeader' | 'viewMode' | 'collapsedGroups' | 'expandedSubtasks' | 'showSubtasks'
+  >
 ): string[] {
   const showSubtasks = opts.showSubtasks !== false
   const out: string[] = []
@@ -1649,7 +1666,7 @@ function computeListSignature(
     }
   }
   for (const group of groups) {
-    const collapsed = !opts.hideGroupHeader && opts.collapsedGroups.has(group.key)
+    const collapsed = !isGroupHeaderHidden(opts, group) && opts.collapsedGroups.has(group.key)
     out.push(`g\u0000${group.key}\u0000${collapsed ? 1 : 0}\u0000${group.tasks.length === 0 ? 1 : 0}`)
     if (collapsed) continue
     for (const task of group.tasks) visit(task, 0)

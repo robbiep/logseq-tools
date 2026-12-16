@@ -125,6 +125,7 @@ import {
   createTableStatusCell,
   tableRowClassName,
 } from './table'
+import { bindGroupScrollSync, type GroupScrollSyncHandle } from './groupScrollSync'
 import { createSavedViewsBar, type SavedViewsBarHandle } from './savedViewsBar'
 import {
   formatSortChipLabel,
@@ -396,6 +397,41 @@ const syncedPresetSortState = new WeakMap<
   { preset: StatusGroupTab; viewSorts: unknown }
 >()
 
+/** Grouped-table horizontal scroll sync of the rendered Tasks/Projects pane (U-51), per Hub container. */
+const groupScrollSyncs = new WeakMap<HTMLElement, GroupScrollSyncHandle>()
+/** Last shared grouped-table `scrollLeft` per pane, kept across full Hub re-renders (U-51). */
+const groupScrollPositions = new WeakMap<HTMLElement, Partial<Record<HubPane, number>>>()
+
+/**
+ * Keeps every expanded group's table under `body` at one horizontal scroll position while
+ * `isGroupedTable()` holds (see ui/groupScrollSync.ts), starting from the pane's last position so
+ * a full Hub re-render (store change, filter, expand/collapse) keeps the columns where they were.
+ */
+function bindHubGroupScrollSync(
+  hubContainer: HTMLElement,
+  pane: HubPane,
+  body: HTMLElement,
+  isGroupedTable: () => boolean
+): void {
+  groupScrollSyncs.get(hubContainer)?.destroy()
+  let positions = groupScrollPositions.get(hubContainer)
+  if (!positions) {
+    positions = {}
+    groupScrollPositions.set(hubContainer, positions)
+  }
+  const kept = positions
+  groupScrollSyncs.set(
+    hubContainer,
+    bindGroupScrollSync(body, {
+      initialScrollLeft: kept[pane] ?? 0,
+      isEnabled: isGroupedTable,
+      onScroll: (left) => {
+        kept[pane] = left
+      },
+    })
+  )
+}
+
 function clearViewsBarCleanup(hubContainer: HTMLElement): void {
   const existing = viewsBarCleanups.get(hubContainer)
   if (existing) {
@@ -407,6 +443,8 @@ function clearViewsBarCleanup(hubContainer: HTMLElement): void {
 export function clearTasksHubResources(container: HTMLElement): void {
   clearViewsBarCleanup(container)
   tasksPanePatchers.delete(container)
+  groupScrollSyncs.get(container)?.destroy()
+  groupScrollSyncs.delete(container)
   clearProjectSelectionResources(container)
   // Project list/table cleanups are keyed by render target: `.latm-hub-body` when ungrouped,
   // otherwise each project group body.
@@ -1595,6 +1633,12 @@ function renderTasksPane(
   const listBody = doc.createElement('div')
   listBody.className = 'latm-hub-body'
   shell.appendChild(listBody)
+  bindHubGroupScrollSync(
+    hubContainer,
+    'tasks',
+    listBody,
+    () => normalizeTaskViewMode(state.taskViewMode) === 'table' && state.filter.groupBy !== 'none'
+  )
 
   const updateFilterButtonLabel = () => {
     const n = countActiveFilters(state.filter, store.settings.customProperties)
@@ -2735,6 +2779,12 @@ function renderProjectsPane(
   const body = doc.createElement('div')
   body.className = 'latm-hub-body'
   shell.appendChild(body)
+  bindHubGroupScrollSync(
+    hubContainer,
+    'projects',
+    body,
+    () => state.projectViewMode === 'table' && state.projectFilter.groupBy !== 'none'
+  )
 
   const selection = createProjectSelectionController({
     ctx,
@@ -3048,7 +3098,11 @@ function renderProjectsPane(
       )
     }
 
-    if (projectFilter.groupBy === 'none') {
+    // U-57: ungrouped Table and Grid views render without an "All Projects" header (Table keeps
+    // its select-all in the table header row). Ungrouped List view falls through to the group
+    // loop below, which renders the single "All Projects" group with a collapsible header. Its
+    // collapse state is ignored here, so collapsing it in List view never hides Table/Grid rows.
+    if (projectFilter.groupBy === 'none' && state.projectViewMode !== 'list') {
       renderProjectsInto(
         body,
         projects,
@@ -3112,6 +3166,8 @@ function renderProjectsPane(
         )
       } else if (group.kind === 'priority') {
         leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
+      } else if (group.kind === 'all') {
+        leftPart.appendChild(createUiIcon(doc, 'projects', 13))
       }
       const lbl = doc.createElement('span')
       lbl.className = 'latm-group-label'
