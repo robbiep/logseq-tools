@@ -32,7 +32,14 @@ import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContex
 import { createTimestampsRow } from './timestampsRow'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
-import { createDateRangeContent, dateRangeFieldsFor, dateRangeTitle, dateSideFromTarget, isDateRangeEmpty } from './dateRange'
+import {
+  applyDateRangeTitle,
+  bindDateRangeHalves,
+  createDateRangeContent,
+  dateRangeFieldsFor,
+  dateSideFromEvent,
+  isDateRangeEmpty,
+} from './dateRange'
 import { createHeaderLabelChips, createMetaPill, truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
@@ -358,11 +365,12 @@ export function renderTaskHeader(
   const dateValues = { first: task.scheduled, second: task.due }
   const datesPill = createMetaPill(doc, {
     modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : isDateRangeEmpty(dateValues) ? 'latm-meta-pill-muted' : '',
-    content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat }),
-    onEdit: (anchor, e) => openEntityDatesDialog(ctx, task, anchor, dateSideFromTarget(e.target)),
+    content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, fields: dateRangeFieldsFor('task') }),
+    onEdit: (anchor, e) => openEntityDatesDialog(ctx, task, anchor, dateSideFromEvent(e)),
   })
   datesPill.classList.add('latm-date-range')
-  datesPill.title = dateRangeTitle(dateRangeFieldsFor('task'), dateValues, store.dateFormat)
+  applyDateRangeTitle(datesPill, dateRangeFieldsFor('task'), dateValues, store.dateFormat)
+  bindDateRangeHalves(datesPill)
   metaBar.appendChild(datesPill)
 
   // Labels

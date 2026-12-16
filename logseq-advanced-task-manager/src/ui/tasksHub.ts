@@ -12,8 +12,9 @@ import {
   createDateRangeContent,
   createRowDateRangeButton,
   dateRangeFieldsFor,
-  dateRangeTitle,
-  dateSideFromTarget,
+  applyDateRangeTitle,
+  bindDateRangeHalves,
+  dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
 import { DEFAULT_VIEW_SORT, presetViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
@@ -3683,14 +3684,20 @@ function renderProjectsTable(
     // Dates: Start → Target (U-67); a click opens the dual picker on the side clicked.
     const dateValues = { first: proj.startDate, second: proj.targetDate }
     const target = createTableDateCell(doc, {
-      content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, iconSize: 12, emptyMarker: true }),
+      content: createDateRangeContent(doc, {
+        ...dateValues,
+        dateFormat: store.dateFormat,
+        iconSize: 12,
+        emptyMarker: true,
+        fields: dateRangeFieldsFor('project'),
+      }),
       empty: isDateRangeEmpty(dateValues),
-      title: dateRangeTitle(dateRangeFieldsFor('project'), dateValues, store.dateFormat),
+      title: '',
       overdue,
     })
-    bindProjectCellAction(target.button, (e) =>
-      openEntityDatesDialog(ctx, proj, target.button, dateSideFromTarget(e.target))
-    )
+    applyDateRangeTitle(target.button, dateRangeFieldsFor('project'), dateValues, store.dateFormat)
+    bindDateRangeHalves(target.button)
+    bindProjectCellAction(target.button, (e) => openEntityDatesDialog(ctx, proj, target.button, dateSideFromEvent(e)))
 
     const labels = createTableLabelsCell(doc, proj.labels, settings.labelColors)
     for (const control of labels.controls) {
@@ -3823,6 +3830,7 @@ function renderProjectsList(
       dateFormat: store.dateFormat,
       overdue,
     })
+    bindDateRangeHalves(targetBtn)
     targetBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3830,7 +3838,7 @@ function renderProjectsList(
     targetBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openEntityDatesDialog(ctx, proj, targetBtn, dateSideFromTarget(e.target))
+      openEntityDatesDialog(ctx, proj, targetBtn, dateSideFromEvent(e))
     })
     right.appendChild(targetBtn)
 
@@ -4001,6 +4009,7 @@ function renderProjectsGrid(
       dateFormat: store.dateFormat,
       overdue,
     })
+    bindDateRangeHalves(datesBtn)
     datesBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -4008,7 +4017,7 @@ function renderProjectsGrid(
     datesBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openEntityDatesDialog(ctx, proj, datesBtn, dateSideFromTarget(e.target))
+      openEntityDatesDialog(ctx, proj, datesBtn, dateSideFromEvent(e))
     })
     footRight.appendChild(datesBtn)
     const addTaskBtn = doc.createElement('button')

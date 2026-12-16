@@ -34,7 +34,14 @@ import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContex
 import { createTimestampsRow } from './timestampsRow'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
-import { createDateRangeContent, dateRangeFieldsFor, dateRangeTitle, dateSideFromTarget, isDateRangeEmpty } from './dateRange'
+import {
+  applyDateRangeTitle,
+  bindDateRangeHalves,
+  createDateRangeContent,
+  dateRangeFieldsFor,
+  dateSideFromEvent,
+  isDateRangeEmpty,
+} from './dateRange'
 import { createHeaderLabelChips, createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closeActivePicker } from './pickers'
@@ -337,11 +344,12 @@ export function renderProjectHeader(
   const dateValues = { first: project.startDate, second: project.targetDate }
   const datesPill = createMetaPill(doc, {
     modifierClass: targetOverdue ? 'latm-meta-pill-overdue' : isDateRangeEmpty(dateValues) ? 'latm-meta-pill-muted' : '',
-    content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat }),
-    onEdit: (anchor, e) => openEntityDatesDialog(ctx, project, anchor, dateSideFromTarget(e.target)),
+    content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, fields: dateRangeFieldsFor('project') }),
+    onEdit: (anchor, e) => openEntityDatesDialog(ctx, project, anchor, dateSideFromEvent(e)),
   })
   datesPill.classList.add('latm-date-range')
-  datesPill.title = dateRangeTitle(dateRangeFieldsFor('project'), dateValues, store.dateFormat)
+  applyDateRangeTitle(datesPill, dateRangeFieldsFor('project'), dateValues, store.dateFormat)
+  bindDateRangeHalves(datesPill)
   metaBar.appendChild(datesPill)
 
   /** Labels dialog; selected label rows have filter/open buttons (F1.6). */

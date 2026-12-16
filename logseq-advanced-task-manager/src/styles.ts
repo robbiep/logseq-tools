@@ -901,13 +901,17 @@ button.latm-date-range .latm-date-range-unset {
   padding: 2px 5px;
 }
 
-button.latm-date-range .latm-date-range-side:hover {
+/* The highlighted side follows the hovered HALF of the control (U-67, data-latm-hover-side,
+   set by applyDateRangeHover), not the span itself: anywhere in the left half shows the first
+   date, the right half the second, matching where a click opens the picker. */
+button.latm-date-range[data-latm-hover-side='first'] .latm-date-range-side[data-latm-date-side='first'],
+button.latm-date-range[data-latm-hover-side='second'] .latm-date-range-side[data-latm-date-side='second'] {
   background: var(--ls-quaternary-background-color, rgba(148, 163, 184, 0.3));
   color: var(--ls-primary-text-color, inherit);
   opacity: 1;
 }
 
-button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue) .latm-date-range-side:hover {
+button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-hover-side] .latm-date-range-side {
   color: inherit;
 }
 

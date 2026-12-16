@@ -38,8 +38,10 @@ import {
   createDateRangeContent,
   createRowDateRangeButton,
   dateRangeFieldsFor,
+  applyDateRangeTitle,
   dateRangeTitle,
-  dateSideFromTarget,
+  dateSideFromEvent,
+  trackDateRangeHover,
   isDateRangeEmpty,
 } from './dateRange'
 import {
@@ -889,10 +891,13 @@ export function renderGroupedList(
     }
     const task = latestTask(meta)
     if (!task) return
-    dispatchRowAction(ctx, action as Exclude<RowAction, 'subtask-toggle'>, task, controlEl, e.target)
+    dispatchRowAction(ctx, action as Exclude<RowAction, 'subtask-toggle'>, task, controlEl, e)
   }
 
   container.addEventListener('mousedown', onListMouseDown)
+  // U-67: per-half hover of the Dates controls (rows carry no listeners).
+  container.addEventListener('mousemove', trackDateRangeHover)
+  container.addEventListener('mouseout', trackDateRangeHover)
   container.addEventListener('click', onListClickCapture, true)
   container.addEventListener('click', onListClick)
   activeCleanups.push(() => {
@@ -1585,7 +1590,7 @@ function dispatchRowAction(
   action: Exclude<RowAction, 'subtask-toggle'>,
   task: TaskRecord,
   actionEl: HTMLElement,
-  target: EventTarget | null
+  event: MouseEvent
 ): void {
   // Same dialogs (and F1.6 filter/open buttons) as the Task page header.
   switch (action) {
@@ -1597,7 +1602,7 @@ function dispatchRowAction(
       return
     case 'date':
       // U-67: the dual picker, on the side clicked (else `Due`).
-      openEntityDatesDialog(ctx, task, actionEl, dateSideFromTarget(target))
+      openEntityDatesDialog(ctx, task, actionEl, dateSideFromEvent(event))
       return
     case 'labels':
       openEntityLabelsDialog(ctx, task, actionEl)
@@ -1968,11 +1973,18 @@ function renderTaskRowAndSubtasks(
 
     // Dates: Scheduled → Due (U-67)
     const date = createTableDateCell(doc, {
-      content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, iconSize: 12, emptyMarker: true }),
+      content: createDateRangeContent(doc, {
+        ...dateValues,
+        dateFormat: store.dateFormat,
+        iconSize: 12,
+        emptyMarker: true,
+        fields: dateRangeFieldsFor('task'),
+      }),
       empty: isDateRangeEmpty(dateValues),
-      title: dateRangeTitle(dateRangeFieldsFor('task'), dateValues, store.dateFormat),
+      title: '',
       overdue: dueOverdue,
     })
+    applyDateRangeTitle(date.button, dateRangeFieldsFor('task'), dateValues, store.dateFormat)
     date.button.setAttribute('data-latm-row-action', 'date')
 
     const labels = createTableLabelsCell(doc, task.labels, settings.labelColors)

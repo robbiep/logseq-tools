@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeActiveDatePicker, openDateRangePicker } from '../ui/datePicker'
-import { createDateRangeContent, dateSideFromTarget } from '../ui/dateRange'
+import {
+  applyDateRangeTitle,
+  bindDateRangeHalves,
+  createDateRangeContent,
+  dateRangeFieldsFor,
+  dateSideFromEvent,
+  dateSideFromTarget,
+} from '../ui/dateRange'
 import { renderProjectHeader } from '../ui/projectHeader'
 import { renderTaskHeader } from '../ui/taskHeader'
 import {
@@ -71,6 +78,71 @@ describe('date range display (U-67)', () => {
     const both = hub('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]')
     expect(both.textContent).toBe('Dec 15→Dec 31, 2025')
     expect(both.querySelector('svg')).toBeNull()
+  })
+
+  it('shortens Tomorrow to Tom only next to a full date with its year', () => {
+    const tomorrow = new Date()
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    const raw = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, '0')}-${String(tomorrow.getDate()).padStart(2, '0')}`
+    const fmt = 'yyyy-MM-dd'
+    const range = (first: string | null, second: string | null) => {
+      const el = document.createElement('span')
+      el.append(...createDateRangeContent(document, { first, second, dateFormat: fmt, emptyMarker: true }))
+      return el.textContent
+    }
+    expect(range(raw, '2099-12-31')).toBe('Tom→Dec 31, 2099')
+    expect(range('1999-12-31', raw)).toBe('Dec 31, 1999→Tom')
+    expect(range(raw, null)).toBe('Tomorrow→—')
+  })
+
+  it('a control with a date: each half hovers, titles and opens its own side', () => {
+    const fields = dateRangeFieldsFor('project')
+    const values = { first: '[[Dec 15th, 2025]]', second: null }
+    const btn = document.createElement('button')
+    btn.className = 'latm-date-range'
+    btn.append(...createDateRangeContent(document, { ...values, dateFormat: FMT, fields }))
+    applyDateRangeTitle(btn, fields, values, FMT)
+    bindDateRangeHalves(btn)
+    document.body.appendChild(btn)
+    btn.getBoundingClientRect = () => ({ left: 100, width: 200, top: 0, height: 20 }) as DOMRect
+    expect(btn.hasAttribute('title')).toBe(false)
+    expect(btn.getAttribute('aria-label')).toBe('Start: Dec 15, 2025 → Target: —')
+
+    const move = (clientX: number) => btn.dispatchEvent(new MouseEvent('mousemove', { clientX, bubbles: true }))
+    move(150)
+    expect(btn.getAttribute('data-latm-hover-side')).toBe('first')
+    expect(btn.title).toBe('Start Date')
+    move(250)
+    expect(btn.getAttribute('data-latm-hover-side')).toBe('second')
+    expect(btn.title).toBe('Target Date')
+    btn.dispatchEvent(new MouseEvent('mouseleave'))
+    expect(btn.hasAttribute('data-latm-hover-side')).toBe(false)
+    expect(btn.hasAttribute('title')).toBe(false)
+
+    // A click anywhere in a half opens that half's date, even on the other side's span.
+    const firstSpan = btn.querySelector('[data-latm-date-side="first"]')!
+    const at = (clientX: number, target: Element = btn, detail = 1) => {
+      const e = new MouseEvent('click', { clientX, detail, bubbles: true })
+      Object.defineProperty(e, 'target', { value: target })
+      return dateSideFromEvent(e)
+    }
+    expect(at(120)).toBe('first')
+    expect(at(280, firstSpan)).toBe('second')
+    // Keyboard clicks (detail 0) fall back to the target.
+    expect(at(0, firstSpan, 0)).toBe('first')
+  })
+
+  it('an empty control keeps its Set dates tooltip and opens the delivery side', () => {
+    const fields = dateRangeFieldsFor('task')
+    const btn = document.createElement('button')
+    btn.className = 'latm-date-range'
+    btn.append(...createDateRangeContent(document, { first: null, second: null, dateFormat: FMT, emptyMarker: true, fields }))
+    applyDateRangeTitle(btn, fields, { first: null, second: null }, FMT)
+    btn.getBoundingClientRect = () => ({ left: 0, width: 100, top: 0, height: 20 }) as DOMRect
+    expect(btn.title).toBe('Set dates')
+    const e = new MouseEvent('click', { clientX: 10, detail: 1 })
+    Object.defineProperty(e, 'target', { value: btn })
+    expect(dateSideFromEvent(e)).toBe('second')
   })
 
   it('maps a click to the side it lands on, defaulting to the delivery side', () => {

@@ -1437,7 +1437,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(populated.querySelector('[data-latm-date-side="first"] svg')).toBeTruthy()
     expect(populated.querySelector('[data-latm-date-side="first"]')!.textContent).toBe('—')
     expect(populated.querySelector('[data-latm-date-side="second"]')!.textContent).toContain('Jan 5')
-    expect(populated.title).toMatch(/^Scheduled: — → Due: Jan 5/)
+    // No whole-control tooltip once a date is set: each half shows its own on hover.
+    expect(populated.hasAttribute('title')).toBe(false)
+    expect(populated.getAttribute('aria-label')).toMatch(/^Scheduled: — → Due: Jan 5/)
+    expect(populated.querySelector('[data-latm-date-side="second"]')!.getAttribute('data-latm-date-label')).toBe('Due Date')
 
     // A click on the unset Scheduled side opens the dual picker there; elsewhere → Due.
     ;(populated.querySelector('[data-latm-date-side="first"]') as HTMLElement).click()
