@@ -729,12 +729,16 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 }
 
 .latm-dp-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
 .latm-dp-input {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   box-sizing: border-box;
   padding: 6px 8px;
   border-radius: 6px;
@@ -749,23 +753,12 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   border-color: var(--ls-link-text-color, #3b82f6);
 }
 
-.latm-dp-preview-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 5px;
-  min-height: 22px;
-}
-
-.latm-dp-preview-row .latm-prop-actions[hidden] {
+.latm-dp-input-wrap .latm-cprop-option-remove[hidden] {
   display: none;
 }
 
-.latm-dp-preview {
-  min-width: 0;
-  font-size: 11.5px;
-  color: var(--ls-secondary-text-color, #64748b);
+.latm-dp-input-wrap .latm-prop-actions[hidden] {
+  display: none;
 }
 
 .latm-dp-cal-header {

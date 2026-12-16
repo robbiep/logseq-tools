@@ -288,9 +288,7 @@ describe('create modals: interactive property pickers', () => {
     // Clear scheduled date
     schedBtn.click()
     datePop = document.querySelector('[data-latm-mount="date-popover"]') as HTMLElement
-    const clearBtn = Array.from(datePop.querySelectorAll('.latm-dp-quick-btn')).find(
-      (b) => b.textContent === 'Clear'
-    ) as HTMLButtonElement
+    const clearBtn = datePop.querySelector('.latm-dp-input-wrap .latm-cprop-option-remove') as HTMLButtonElement
     clearBtn.click()
     expect(schedBtn.textContent).toContain('No date')
 
@@ -488,7 +486,7 @@ describe('create modals: interactive property pickers', () => {
       expect(field('target-date').textContent).toContain(formatShortDateDisplay(tomorrowLink))
 
       field('start-date').click()
-      quickBtn('Clear').click()
+      document.querySelector<HTMLElement>('.latm-dp-input-wrap .latm-cprop-option-remove')!.click()
       expect(field('start-date').textContent).toContain('No date')
 
       const input = await submitProject()

@@ -22,7 +22,7 @@ export interface DatePickerOptions {
   onClear: () => void
   onClose?: () => void
   /**
-   * When given, the preview row under the input gets a right-arrow button that opens the
+   * When given, the input row gets a right-arrow button that opens the
    * stored date's journal page (graph format; `shiftKey` → Right Sidebar) (F1.6). It is shown
    * only until the user types in the input.
    */
@@ -44,9 +44,9 @@ export interface DateRangePickerSide {
 /**
  * The dual-date picker (U-67): the single picker below, headed by two side selectors bridged by
  * `→` (`[data-latm-date-side]`, the active one `aria-pressed="true"`). Each selector shows its
- * date shorthand, or its label while unset. Switching sides points the input, preview/open
- * button, grid, quick actions and Clear at that side; picking or clearing a date closes the
- * picker and reports which side it was for.
+ * date shorthand, or its label while unset. Switching sides points the input, open button,
+ * grid, quick actions and the `×` clear button at that side. Picking a date closes the picker;
+ * `×` clears the active side and keeps the picker open (U-52). Both report the side.
  */
 export interface DateRangePickerOptions
   extends Omit<DatePickerOptions, 'currentRaw' | 'onSelect' | 'onClear'> {
@@ -80,6 +80,11 @@ export function openDateRangePicker(
   opts: DateRangePickerOptions
 ): () => void {
   let side = opts.initialSide
+  // Tracks clears made while open, so switching back to a cleared side shows it empty.
+  const raws: Record<DateSide, string | null> = {
+    first: opts.first.currentRaw,
+    second: opts.second.currentRaw,
+  }
   return openPicker(
     doc,
     anchor,
@@ -87,7 +92,10 @@ export function openDateRangePicker(
       ...opts,
       currentRaw: opts[side].currentRaw,
       onSelect: (link) => opts.onSelect(side, link),
-      onClear: () => opts.onClear(side),
+      onClear: () => {
+        raws[side] = null
+        opts.onClear(side)
+      },
     },
     {
       first: opts.first,
@@ -95,7 +103,7 @@ export function openDateRangePicker(
       initialSide: side,
       onSwitch: (next) => {
         side = next
-        return opts[next].currentRaw
+        return raws[next]
       },
     }
   )
@@ -144,15 +152,8 @@ function openPicker(
       btn.type = 'button'
       btn.className = 'latm-dp-side-btn forbid-edit'
       btn.setAttribute('data-latm-date-side', side)
-      const raw = range[side].currentRaw
-      if (!raw) btn.classList.add('latm-dp-side-empty')
-      // Unset: calendar icon + label; set: the date shorthand alone, so a full date fits.
-      const txt = doc.createElement('span')
-      txt.className = 'latm-truncate'
-      txt.textContent = raw ? formatShortDateDisplay(raw, today, opts.dateFormat) : range[side].label
       btn.title = range[side].label
-      if (!raw) btn.appendChild(createUiIcon(doc, 'calendar', 12))
-      btn.appendChild(txt)
+      paintSideButton(btn, side, range[side].currentRaw)
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -167,7 +168,20 @@ function openPicker(
     sidesEl.append(sideButtons.get('first')!, arrow, sideButtons.get('second')!)
     pop.appendChild(sidesEl)
   }
+  /** Unset: calendar icon + label; set: the date shorthand alone, so a full date fits. */
+  function paintSideButton(btn: HTMLButtonElement, side: DateSide, raw: string | null) {
+    if (!range) return
+    btn.textContent = ''
+    btn.classList.toggle('latm-dp-side-empty', !raw)
+    const txt = doc.createElement('span')
+    txt.className = 'latm-truncate'
+    txt.textContent = raw ? formatShortDateDisplay(raw, today, opts.dateFormat) : range[side].label
+    if (!raw) btn.appendChild(createUiIcon(doc, 'calendar', 12))
+    btn.appendChild(txt)
+  }
+  let activeSide: DateSide | null = range ? range.initialSide : null
   const markActiveSide = (active: DateSide) => {
+    activeSide = active
     for (const [side, btn] of sideButtons) {
       btn.classList.toggle('latm-dp-side-active', side === active)
       btn.setAttribute('aria-pressed', String(side === active))
@@ -184,16 +198,30 @@ function openPicker(
   const rawInputValue = (raw: string | null) => (raw ?? '').trim().replace(/^\[\[(.+)\]\]$/, '$1')
   input.value = rawInputValue(currentRaw)
 
-  const previewRow = doc.createElement('div')
-  previewRow.className = 'latm-dp-preview-row'
-  const preview = doc.createElement('div')
-  preview.className = 'latm-dp-preview'
-  previewRow.appendChild(preview)
+  /**
+   * U-52: `×` clears the stored date (active side in range mode) without closing the picker.
+   * Same remove button as custom-property options; shown only while a date is stored,
+   * regardless of what is typed in the input (see `syncClearBtn`).
+   */
+  const clearBtn = doc.createElement('button')
+  clearBtn.type = 'button'
+  clearBtn.className = 'latm-cprop-option-remove forbid-edit'
+  clearBtn.textContent = '×'
+  const syncClearBtn = () => {
+    clearBtn.hidden = !currentRaw
+    clearBtn.setAttribute('aria-label', currentRaw ? `Remove ${rawInputValue(currentRaw)}` : 'Remove date')
+  }
+  syncClearBtn()
+  clearBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    clearDate()
+  })
   /**
    * Arrow to the stored date's journal page: shown only while the input still holds the stored
    * value untouched (and it parses); hidden for good once the user types a new date.
    */
-  let previewPage: string | null = null
+  let openPage: string | null = null
   let inputEdited = false
   const onOpenDatePage = opts.onOpenDatePage
   const openBtn = onOpenDatePage
@@ -201,15 +229,15 @@ function openPicker(
         doc,
         {
           onOpen: (shiftKey) => {
-            if (previewPage) onOpenDatePage(previewPage, shiftKey)
+            if (openPage) onOpenDatePage(openPage, shiftKey)
           },
           openTitle: 'Open journal page (Shift+Click for right sidebar)',
         },
         () => close()
       )
     : null
-  if (openBtn) previewRow.appendChild(openBtn)
-  inputWrap.append(input, previewRow)
+  inputWrap.append(input, clearBtn)
+  if (openBtn) inputWrap.appendChild(openBtn)
   pop.appendChild(inputWrap)
 
   const headerEl = doc.createElement('div')
@@ -263,19 +291,24 @@ function openPicker(
     opts.onSelect(formatJournalDateLink(d, opts.dateFormat))
   }
 
-  const updatePreview = (parsed: Date | null, rawText: string) => {
-    previewPage =
+  const updateOpenBtn = (parsed: Date | null, rawText: string) => {
+    openPage =
       !inputEdited && rawText.trim() && parsed ? formatLogseqDate(parsed, opts.dateFormat) : null
-    if (openBtn) openBtn.hidden = !previewPage
-    if (!rawText.trim()) {
-      preview.textContent = `Format: ${formatLogseqDate(today, opts.dateFormat)}`
-      return
-    }
-    if (parsed) {
-      preview.textContent = formatJournalDateLink(parsed, opts.dateFormat)
-    } else {
-      preview.textContent = 'Enter a date like tomorrow, +3d, or Dec 1'
-    }
+    if (openBtn) openBtn.hidden = !openPage
+  }
+
+  function clearDate() {
+    opts.onClear()
+    currentRaw = null
+    syncClearBtn()
+    initialDate = null
+    selectedDate = null
+    inputEdited = false
+    input.value = ''
+    updateOpenBtn(null, '')
+    if (activeSide) paintSideButton(sideButtons.get(activeSide)!, activeSide, null)
+    renderGrid()
+    input.focus()
   }
 
   const renderGrid = () => {
@@ -327,7 +360,7 @@ function openPicker(
   input.addEventListener('input', () => {
     inputEdited = true
     const parsed = parsePlaintextDate(input.value, today, opts.dateFormat)
-    updatePreview(parsed, input.value)
+    updateOpenBtn(parsed, input.value)
     if (parsed) {
       selectedDate = parsed
       viewYear = parsed.getFullYear()
@@ -360,11 +393,10 @@ function openPicker(
   const footer = doc.createElement('div')
   footer.className = 'latm-dp-footer'
 
-  const makeQuick = (label: string, onClick: () => void, danger = false) => {
+  const makeQuick = (label: string, onClick: () => void) => {
     const b = doc.createElement('button')
     b.type = 'button'
     b.className = 'latm-dp-quick-btn forbid-edit'
-    if (danger) b.classList.add('latm-text-danger')
     b.textContent = label
     b.addEventListener('click', (e) => {
       e.preventDefault()
@@ -381,22 +413,15 @@ function openPicker(
     ),
     makeQuick('+1w', () =>
       commitDate(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7))
-    ),
-    makeQuick(
-      'Clear',
-      () => {
-        close()
-        opts.onClear()
-      },
-      true
     )
   )
   pop.appendChild(footer)
 
-  /** Range mode: points the input, preview, grid, quick actions and Clear at `side`. */
+  /** Range mode: points the input, open button, grid, quick actions and `×` at `side`. */
   function switchSide(side: DateSide) {
     if (!range) return
     currentRaw = range.onSwitch(side)
+    syncClearBtn()
     initialDate = parsePlaintextDate(currentRaw, today, opts.dateFormat)
     selectedDate = initialDate
     const view = initialDate || today
@@ -405,14 +430,14 @@ function openPicker(
     inputEdited = false
     input.value = rawInputValue(currentRaw)
     markActiveSide(side)
-    updatePreview(initialDate, input.value)
+    updateOpenBtn(initialDate, input.value)
     renderGrid()
     input.focus()
     input.select()
   }
 
   if (range) markActiveSide(range.initialSide)
-  updatePreview(initialDate, input.value)
+  updateOpenBtn(initialDate, input.value)
   renderGrid()
 
   const onOutside = (e: MouseEvent) => {

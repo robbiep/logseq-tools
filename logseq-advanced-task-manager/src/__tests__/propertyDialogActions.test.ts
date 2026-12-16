@@ -84,15 +84,32 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     expect(ctx.openPage).toHaveBeenLastCalledWith(project.originalName, false)
   })
 
-  it('date dialog: preview row shows the journal link with an arrow to its page', () => {
+  it('date dialog: the input row holds the input, × and an arrow to the journal page', () => {
     const { ctx, container } = mountTask({ due: '[[Dec 4th, 2025]]' })
     pill(container, 'Dec 4').click()
     expect(document.querySelector('.latm-prop-actions-bar')).toBeNull()
-    const row = document.querySelector<HTMLElement>('.latm-dp-preview-row')!
-    expect(row.querySelector('.latm-dp-preview')!.textContent).toBe('[[Dec 4th, 2025]]')
+    const row = document.querySelector<HTMLElement>('.latm-dp-input-wrap')!
+    expect(row.querySelector('.latm-dp-input')).not.toBeNull()
+    const x = row.querySelector<HTMLElement>('.latm-cprop-option-remove')!
+    expect(x.textContent).toBe('×')
+    expect(x.hidden).toBe(false)
+    expect(x.getAttribute('aria-label')).toBe('Remove Dec 4th, 2025')
+    expect(x.classList.contains('latm-text-danger')).toBe(false)
+    expect(document.querySelector('.latm-dp-preview')).toBeNull()
     expect(action('filter')).toBeNull()
     action('open', row)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
+  })
+
+  it('date dialog: × clears the date and keeps the picker open (U-52)', () => {
+    const { ctx, container } = mountTask({ due: '[[Dec 4th, 2025]]' })
+    pill(container, 'Dec 4').click()
+    document.querySelector<HTMLElement>('.latm-dp-input-wrap .latm-cprop-option-remove')!.click()
+    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(expect.anything(), { due: null })
+    expect(document.querySelector('.latm-date-popover')).not.toBeNull()
+    expect(document.querySelector<HTMLInputElement>('.latm-dp-input')!.value).toBe('')
+    expect(document.querySelector('.latm-dp-selected')).toBeNull()
+    expect(action('open')!.closest<HTMLElement>('.latm-prop-actions')!.hidden).toBe(true)
   })
 
   it('date dialog arrow hides once the user types a new date', () => {
@@ -103,7 +120,6 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     const input = document.querySelector<HTMLInputElement>('.latm-dp-input')!
     input.value = 'Jan 2, 2026'
     input.dispatchEvent(new Event('input'))
-    expect(document.querySelector('.latm-dp-preview')!.textContent).toBe('[[Jan 2nd, 2026]]')
     expect(group().hidden).toBe(true)
   })
 
@@ -286,7 +302,7 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
     const { ctx, open } = mount({ kickoff: '[[Dec 4th, 2025]]' })
     open('kickoff')
     expect(action('filter')).toBeNull()
-    action('open', document.querySelector('.latm-dp-preview-row')!)!.click()
+    action('open', document.querySelector('.latm-dp-input-wrap')!)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
   })
 

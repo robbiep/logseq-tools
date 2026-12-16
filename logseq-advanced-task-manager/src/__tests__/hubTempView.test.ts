@@ -450,7 +450,7 @@ describe('Hub row property dialogs (F1.6.1)', () => {
     const rowAction = renderTasksPane()
 
     rowAction('date').click()
-    action('open', document.querySelector('.latm-dp-preview-row')!)!.click()
+    action('open', document.querySelector('.latm-dp-input-wrap')!)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
 
     rowAction('labels').click()
@@ -523,7 +523,7 @@ describe('Hub row property dialogs (F1.6.1)', () => {
     state.projectViewMode = 'table'
     renderTasksHub(container, ctx, state)
     container.querySelector<HTMLElement>('.latm-table-col-date button')!.click()
-    action('open', document.querySelector('.latm-dp-preview-row')!)!.click()
+    action('open', document.querySelector('.latm-dp-input-wrap')!)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
   })
 })

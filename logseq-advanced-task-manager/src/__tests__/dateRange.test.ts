@@ -21,6 +21,7 @@ const FMT = 'MMM do, yyyy'
 const sideBtn = (side: 'first' | 'second') =>
   document.querySelector<HTMLButtonElement>(`.latm-dp-side-btn[data-latm-date-side="${side}"]`)!
 const activeSide = () => document.querySelector('.latm-dp-side-active')?.getAttribute('data-latm-date-side')
+const clearBtn = () => document.querySelector<HTMLElement>('.latm-dp-input-wrap .latm-cprop-option-remove')!
 const input = () => document.querySelector<HTMLInputElement>('.latm-dp-input')!
 const quick = (label: string) =>
   Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-dp-quick-btn')).find((b) => b.textContent === label)!
@@ -184,10 +185,10 @@ describe('dual-date picker (U-67)', () => {
     expect(sideBtn('second').getAttribute('aria-pressed')).toBe('true')
     // The rest of the picker is unchanged.
     expect(document.querySelector('.latm-dp-grid')).not.toBeNull()
-    expect(document.querySelector('.latm-dp-footer')!.textContent).toBe('TodayTomorrow+1wClear')
+    expect(document.querySelector('.latm-dp-footer')!.textContent).toBe('TodayTomorrow+1w')
   })
 
-  it('switching sides retargets the input, preview, grid, quick actions and Clear', () => {
+  it('switching sides retargets the input, grid, quick actions and ×, and × keeps the picker open', () => {
     const { onSelect, onClear } = open('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]')
     expect(input().value).toBe('Dec 31st, 2025')
     expect(document.querySelector('.latm-dp-selected')!.textContent).toBe('31')
@@ -195,11 +196,29 @@ describe('dual-date picker (U-67)', () => {
     sideBtn('first').click()
     expect(activeSide()).toBe('first')
     expect(input().value).toBe('Dec 15th, 2025')
-    expect(document.querySelector('.latm-dp-preview')!.textContent).toBe('[[Dec 15th, 2025]]')
     expect(document.querySelector('.latm-dp-selected')!.textContent).toBe('15')
-    quick('Clear').click()
+    clearBtn().click()
     expect(onClear).toHaveBeenCalledWith('first')
     expect(onSelect).not.toHaveBeenCalled()
+    // U-52: the picker stays open, the input/grid/selector show the side as unset.
+    expect(document.querySelector('.latm-date-popover')).not.toBeNull()
+    expect(input().value).toBe('')
+    expect(document.querySelector('.latm-dp-selected')).toBeNull()
+    expect(sideBtn('first').textContent).toBe('Scheduled')
+    expect(clearBtn().hidden).toBe(true)
+    // Typing a date doesn't bring × back: nothing is stored yet.
+    input().value = 'Jan 2, 2026'
+    input().dispatchEvent(new Event('input'))
+    expect(clearBtn().hidden).toBe(true)
+    expect(document.querySelector<HTMLElement>('.latm-dp-input-wrap .latm-prop-actions')!.hidden).toBe(true)
+    // Switching away and back keeps the cleared side empty.
+    sideBtn('second').click()
+    expect(input().value).toBe('Dec 31st, 2025')
+    expect(clearBtn().hidden).toBe(false)
+    sideBtn('first').click()
+    expect(input().value).toBe('')
+    expect(clearBtn().hidden).toBe(true)
+    closeActiveDatePicker()
 
     // The journal arrow follows the active side too (it closes the picker).
     const { onOpenDatePage } = open('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]')
@@ -213,6 +232,7 @@ describe('dual-date picker (U-67)', () => {
     expect(activeSide()).toBe('second')
     sideBtn('first').click()
     expect(input().value).toBe('')
+    expect(clearBtn().hidden).toBe(true)
     input().value = 'Jan 2, 2026'
     input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     expect(onSelect).toHaveBeenCalledWith('first', '[[Jan 2nd, 2026]]')
@@ -261,7 +281,7 @@ describe('header dates pill (U-67)', () => {
     expect(activeSide()).toBe('second')
     expect(document.querySelector('.latm-dp-sides')!.textContent).toBe('Start→Target')
     sideBtn('first').click()
-    quick('Clear').click()
+    clearBtn().click()
     expect(ctx.mutations.updateProjectFields).toHaveBeenCalledWith(project.originalName, { startDate: null })
   })
 })
