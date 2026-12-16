@@ -34,6 +34,11 @@
  * Every change is one `EntityMutations.updateCustomProperty` call (one Block 1 write that also
  * stamps `edited::`). Popovers register under `POPOVER_KEYS.picker`, so opening one closes any
  * other picker, and `closeAllPopovers` (modal `Esc`, unload) closes them.
+ *
+ * The editors read and write through a `CustomPropertyValueTarget`: on the headers an existing
+ * entity (`entityValueTarget`), in the New Task / New Project modals (U-44,
+ * `modalPickerFields.ts`) the modal field's own value, saved with the entity on Create. The
+ * modals open them with `openCustomPropertyTargetEditor` and no F1.6 actions.
  */
 
 import {
@@ -64,7 +69,7 @@ import { createUiIcon, type UiIconName } from './icons'
 import { truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createRemovableChip } from './chips'
-import { createBasePopover, openOptionPicker } from './pickers'
+import { createBasePopover, openOptionPicker, type LiveOptionValuesSource } from './pickers'
 import { customOptionEditHandlers } from './optionEditActions'
 import { applyOptionChangeToDefs } from '../model/optionEdits'
 import { persistGraphStatePatch } from './sortUi'
@@ -217,12 +222,54 @@ function createLinkPill(
 /** How many recently updated pages an empty Page link input suggests. */
 const RECENT_NODE_SUGGESTIONS = 5
 
-function save(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef, value: CustomPropertyValue): void {
-  reportFailure(ctx, ctx.mutations.updateCustomProperty(entity, def.key, value))
+/**
+ * Where an editor reads the edited property's value and sends each change: an existing entity
+ * (`entityValueTarget`) or a create modal's field (U-44).
+ */
+export interface CustomPropertyValueTarget {
+  /** The current raw Block 1 value (`null` when unset). */
+  read(): string | null
+  /** Applies one change (`null` clears). */
+  save(value: CustomPropertyValue): void
+  /**
+   * Select / multi-select: the outside source the open option picker follows (undo/redo). Without
+   * one the target holds the value itself (create modals), so a graph-wide option rename/delete
+   * (U-29) made in the picker is saved into it too.
+   */
+  liveOptionValues?: LiveOptionValuesSource
+}
+
+/**
+ * `entity`'s value of `def` as an editor target: reads the record as captured, writes each
+ * change with `EntityMutations.updateCustomProperty`, and follows the live record in option
+ * pickers.
+ */
+function entityValueTarget(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef): CustomPropertyValueTarget {
+  const { store } = ctx
+  return {
+    read: () => entity.customProperties[def.key] ?? null,
+    save: (value) => reportFailure(ctx, ctx.mutations.updateCustomProperty(entity, def.key, value)),
+    liveOptionValues: {
+      read: () => {
+        const current =
+          entity.entityType === 'task' ? store.getTask(entity.originalName) : store.getProject(entity.originalName)
+        return current ? readCustomPropertyOptionValues(def, current.customProperties[def.key]) : null
+      },
+      subscribe: (listener) => store.subscribe(listener),
+    },
+  }
 }
 
 /** F1.6 filter/open buttons for one value of the edited property (null: none for it). */
 type ValueActions = (value: string) => PropertyDialogActions | null
+
+/** Options of `openCustomPropertyTargetEditor`. */
+interface CustomPropertyTargetEditorOptions {
+  /** F1.6 filter/open buttons per value; omitted: none (create modals). */
+  actionsFor?: ValueActions
+  /** Dates: opens the stored date's journal page from the date picker (omitted: no arrow). */
+  onOpenDatePage?: (pageName: string) => void
+}
 
 /**
  * Opens the editor of `def` for `entity`, anchored at `anchorEl`, with the F1.6 filter/open
@@ -236,37 +283,55 @@ export function openCustomPropertyEditor(
   anchorEl: HTMLElement,
   opts: { hubFilter?: boolean } = {}
 ): void {
-  const { doc, store } = ctx
   const actions = createHeaderPropertyActions(ctx, entity.entityType === 'task' ? 'tasks' : 'projects')
-  const actionsFor: ValueActions = (value) => (opts.hubFilter === false ? null : actions.custom(def, value))
-  const raw = entity.customProperties[def.key] ?? null
+  openCustomPropertyTargetEditor(ctx, entityValueTarget(ctx, entity, def), def, anchorEl, {
+    actionsFor: (value) => (opts.hubFilter === false ? null : actions.custom(def, value)),
+    onOpenDatePage: ctx.openPage,
+  })
+}
+
+/**
+ * Opens the editor of `def` for `target`'s value, anchored at `anchorEl` (a checkbox toggles at
+ * once). Shared by the headers (`openCustomPropertyEditor`) and the create modals (U-44), which
+ * pass no actions.
+ */
+export function openCustomPropertyTargetEditor(
+  ctx: UiContext,
+  target: CustomPropertyValueTarget,
+  def: CustomPropertyDef,
+  anchorEl: HTMLElement,
+  opts: CustomPropertyTargetEditorOptions = {}
+): void {
+  const { doc, store } = ctx
+  const actionsFor: ValueActions = opts.actionsFor ?? (() => null)
+  const raw = target.read()
   const anchor = toAnchorRect(anchorEl)
   switch (def.type) {
     case 'checkbox':
-      save(ctx, entity, def, readCustomPropertyValue(def, raw) !== true)
+      target.save(readCustomPropertyValue(def, raw) !== true)
       return
     case 'date':
       openDatePicker(doc, anchor, {
         currentRaw: raw ? stripWikiLink(raw) : null,
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => save(ctx, entity, def, formatted),
-        onClear: () => save(ctx, entity, def, null),
-        onOpenDatePage: ctx.openPage,
+        onSelect: (formatted) => target.save(formatted),
+        onClear: () => target.save(null),
+        onOpenDatePage: opts.onOpenDatePage,
       })
       return
     case 'select':
     case 'multi-select':
-      openOptionsPopover(ctx, entity, def, anchor, actionsFor)
+      openOptionsPopover(ctx, target, def, anchor, actionsFor)
       return
     case 'page-link':
-      openNodePopover(ctx, entity, def, anchor, actionsFor)
+      openNodePopover(ctx, target, def, anchor, actionsFor)
       return
     case 'link':
-      openLinkPopover(ctx, entity, def, anchor, actionsFor)
+      openLinkPopover(ctx, target, def, anchor, actionsFor)
       return
     default:
-      openValuePopover(ctx, entity, def, anchor, actionsFor)
+      openValuePopover(ctx, target, def, anchor, actionsFor)
   }
 }
 
@@ -305,10 +370,13 @@ function createCustomPopover(
   return { pop: base.pop, close: base.close, reposition: base.reposition }
 }
 
-/** The inline error line under an editor's input (hidden until `show`). */
-function createInputError(doc: Document): { el: HTMLDivElement; show: (msg: string) => void; hide: () => void } {
+/** The inline error line under an editor's input (hidden until `show`); the create modals pass their class. */
+export function createInputError(
+  doc: Document,
+  className = 'latm-rename-error'
+): { el: HTMLDivElement; show: (msg: string) => void; hide: () => void } {
   const el = doc.createElement('div')
-  el.className = 'latm-rename-error'
+  el.className = className
   el.hidden = true
   return {
     el,
@@ -379,44 +447,71 @@ function createClearSaveRow(doc: Document, onClear: () => void, onSave: () => vo
   return row
 }
 
+/** Why a typed `text` / `number` value can't be saved (null: it can, or it is empty). */
+export function customValueInputError(def: CustomPropertyDef, text: string): string | null {
+  const value = text.trim()
+  if (!value || serializeCustomPropertyValue(def, value) !== null) return null
+  return def.type === 'number' ? 'Enter a number.' : 'Enter a value.'
+}
+
+/** Why a typed `link` URL + title can't be saved (null: it can, or both are empty). */
+export function linkInputError(url: string, title: string | null): string | null {
+  if ((!url && !title) || formatLinkMarkdown({ url, title }) !== null) return null
+  return url ? 'Enter a valid web (http, https) or mailto link.' : 'Enter a URL.'
+}
+
+/** A text input of a custom property editor, tagged `<attr>="<key>"`, labelled by its placeholder. */
+export function createCustomPropertyInput(doc: Document, attr: string, key: string, placeholder: string): HTMLInputElement {
+  const input = doc.createElement('input')
+  input.type = 'text'
+  input.className = 'latm-input forbid-edit'
+  input.setAttribute(attr, key)
+  input.placeholder = placeholder
+  input.setAttribute('aria-label', placeholder)
+  return input
+}
+
+/** The color of `value` among `def`'s configured options (else the derived label color). */
+export function customOptionColor(def: CustomPropertyDef, value: string): string {
+  const lower = value.toLowerCase()
+  return def.options?.find((o) => o.value.toLowerCase() === lower)?.color ?? getLabelColor(value, {})
+}
+
 /** `text` / `number` input popover with Clear / Save; the current value's filter button in the title row. */
 function openValuePopover(
   ctx: UiContext,
-  entity: EntityRecord,
+  target: CustomPropertyValueTarget,
   def: CustomPropertyDef,
   anchor: AnchorRect,
   actionsFor: ValueActions
 ): void {
   const { doc } = ctx
-  const currentRaw = entity.customProperties[def.key]?.trim() || null
+  const currentRaw = target.read()?.trim() || null
   const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) =>
     createPropertyActionBar(doc, def.label, currentRaw ? actionsFor(currentRaw) : null, closePop)
   )
 
   const body = doc.createElement('div')
   body.className = 'latm-rename-popover-body'
-  const input = doc.createElement('input')
-  input.type = 'text'
-  input.className = 'latm-input forbid-edit'
-  input.setAttribute('data-latm-cprop-input', def.key)
+  const input = createCustomPropertyInput(doc, 'data-latm-cprop-input', def.key, def.type === 'number' ? 'Number' : 'Value')
   if (def.type === 'number') input.inputMode = 'decimal'
-  input.value = entity.customProperties[def.key] ?? ''
-  input.placeholder = def.type === 'number' ? 'Number' : 'Value'
+  input.value = target.read() ?? ''
   const error = createInputError(doc)
 
   const submit = () => {
     const value = input.value.trim()
-    if (value && serializeCustomPropertyValue(def, value) === null) {
-      error.show(def.type === 'number' ? 'Enter a number.' : 'Enter a value.')
+    const message = customValueInputError(def, value)
+    if (message) {
+      error.show(message)
       input.focus()
       return
     }
     close()
-    save(ctx, entity, def, value || null)
+    target.save(value || null)
   }
   const clear = () => {
     close()
-    save(ctx, entity, def, null)
+    target.save(null)
   }
   body.append(input, error.el, createClearSaveRow(doc, clear, submit))
   pop.appendChild(body)
@@ -429,24 +524,19 @@ function openValuePopover(
  */
 function openLinkPopover(
   ctx: UiContext,
-  entity: EntityRecord,
+  target: CustomPropertyValueTarget,
   def: CustomPropertyDef,
   anchor: AnchorRect,
   actionsFor: ValueActions
 ): void {
   const { doc } = ctx
-  const current = parseLinkValue(entity.customProperties[def.key])
+  const current = parseLinkValue(target.read())
   const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) =>
     createPropertyActionBar(doc, def.label, current ? actionsFor(linkDisplayText(current)) : null, closePop)
   )
 
   const createInput = (attr: string, placeholder: string, value: string) => {
-    const input = doc.createElement('input')
-    input.type = 'text'
-    input.className = 'latm-input forbid-edit'
-    input.setAttribute(attr, def.key)
-    input.placeholder = placeholder
-    input.setAttribute('aria-label', placeholder)
+    const input = createCustomPropertyInput(doc, attr, def.key, placeholder)
     input.value = value
     return input
   }
@@ -458,17 +548,18 @@ function openLinkPopover(
   const submit = () => {
     const url = urlInput.value.trim()
     const title = titleInput.value.trim() || null
-    if ((url || title) && formatLinkMarkdown({ url, title }) === null) {
-      error.show(url ? 'Enter a valid web (http, https) or mailto link.' : 'Enter a URL.')
+    const message = linkInputError(url, title)
+    if (message) {
+      error.show(message)
       urlInput.focus()
       return
     }
     close()
-    save(ctx, entity, def, url ? { url, title } : null)
+    target.save(url ? { url, title } : null)
   }
   const clear = () => {
     close()
-    save(ctx, entity, def, null)
+    target.save(null)
   }
   const body = doc.createElement('div')
   body.className = 'latm-rename-popover-body'
@@ -489,13 +580,13 @@ function openLinkPopover(
  */
 function openNodePopover(
   ctx: UiContext,
-  entity: EntityRecord,
+  target: CustomPropertyValueTarget,
   def: CustomPropertyDef,
   anchor: AnchorRect,
   actionsFor: ValueActions
 ): void {
   const { doc } = ctx
-  const raw = entity.customProperties[def.key] ?? ''
+  const raw = target.read() ?? ''
   const multi = def.multiple === true
   let ac: PageAutocompleteController | null = null
   /** Set once the popover is dismissed: a page check still in flight must not save then. */
@@ -508,7 +599,7 @@ function openNodePopover(
   /** The held page(s): at most one for a single Page link. */
   let pages: string[] = readNodePages(def, raw)
   /** Writes `pages` (null when empty): the list for a `multiple` Page link, else its one page. */
-  const savePages = () => save(ctx, entity, def, pages.length === 0 ? null : multi ? [...pages] : pages[0])
+  const savePages = () => target.save(pages.length === 0 ? null : multi ? [...pages] : pages[0])
 
   const input = doc.createElement('input')
   input.type = 'text'
@@ -686,7 +777,7 @@ function openNodePopover(
  */
 function openOptionsPopover(
   ctx: UiContext,
-  entity: EntityRecord,
+  target: CustomPropertyValueTarget,
   def: CustomPropertyDef,
   anchor: AnchorRect,
   actionsFor: ValueActions
@@ -695,23 +786,24 @@ function openOptionsPopover(
   const multi = def.type === 'multi-select'
   const configured = def.options ?? []
   // Read the definition live: options created (or recolored) while the dialog is open count.
+  const liveDef = () => store.settings.customProperties.find((d) => d.key === def.key) ?? def
   const findOption = (value: string) => {
     const lower = value.toLowerCase()
-    const current = store.settings.customProperties.find((d) => d.key === def.key) ?? def
-    return current.options?.find((o) => o.value.toLowerCase() === lower)
+    return liveDef().options?.find((o) => o.value.toLowerCase() === lower)
   }
   /**
    * Options removed by undoing their creation (U-34), by lowercased value, so redo keeps their
    * color (as does re-creating the same value by hand while this dialog is open).
    */
   const undoneOptions = new Map<string, CustomPropertyOption>()
+  const saveSelection = (next: string[]) => target.save(multi ? (next.length > 0 ? next : null) : (next[0] ?? null))
   openOptionPicker(doc, anchor, {
     mode: multi ? 'multi' : 'single',
     name: def.label,
     placeholder: `Filter or create ${def.label.toLowerCase()}...`,
-    selected: readCustomPropertyOptionValues(def, entity.customProperties[def.key]),
+    selected: readCustomPropertyOptionValues(def, target.read()),
     options: configured.map((o) => o.value),
-    onChange: (next) => save(ctx, entity, def, multi ? (next.length > 0 ? next : null) : (next[0] ?? null)),
+    onChange: saveSelection,
     allowCreate: true,
     createValue: (query) => addCustomPropertyOption(store.settings.customProperties, def.key, query)?.value ?? null,
     onCreate: (value) => saveNewOption(ctx, def.key, value, undoneOptions.get(value.toLowerCase())?.color),
@@ -719,20 +811,13 @@ function openOptionsPopover(
       const removed = removeOption(ctx, def.key, value)
       if (removed) undoneOptions.set(value.toLowerCase(), removed)
     },
-    live: {
-      read: () => {
-        const current =
-          entity.entityType === 'task' ? store.getTask(entity.originalName) : store.getProject(entity.originalName)
-        return current ? readCustomPropertyOptionValues(def, current.customProperties[def.key]) : null
-      },
-      subscribe: (listener) => store.subscribe(listener),
-    },
+    live: target.liveOptionValues,
     valueActions: actionsFor,
-    colorOf: (value) => findOption(value)?.color ?? getLabelColor(value, {}),
+    colorOf: (value) => customOptionColor(liveDef(), value),
     hasCustomColor: (value) => findOption(value)?.color !== undefined,
     onColorChange: (value, hex) => saveOptionColor(ctx, def.key, value, hex),
     canEditColor: (value) => findOption(value) !== undefined,
-    edit: customOptionEditHandlers(ctx, def),
+    edit: customOptionEditHandlers(ctx, def, target.liveOptionValues ? {} : { onSelectionEdited: saveSelection }),
     order: 'given',
     optionAttr: 'data-latm-cprop-option',
     popoverClass: 'latm-cprop-popover',
