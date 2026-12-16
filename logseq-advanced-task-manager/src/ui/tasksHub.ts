@@ -126,6 +126,7 @@ import {
   tableRowClassName,
 } from './table'
 import { bindGroupScrollSync, type GroupScrollSyncHandle } from './groupScrollSync'
+import { bindHubTextSelectionGuard } from './textSelectionGuard'
 import { createSavedViewsBar, type SavedViewsBarHandle } from './savedViewsBar'
 import {
   formatSortChipLabel,
@@ -1120,6 +1121,8 @@ export function renderTasksHub(
   if (isCompact) {
     hub.setAttribute('data-latm-hub-variant', 'compact')
   }
+  // U-65: Shift+Click on rows never highlights text (the listener lives and dies with `hub`).
+  bindHubTextSelectionGuard(hub)
 
   const shell = doc.createElement('div')
   shell.className = 'latm-hub-shell'

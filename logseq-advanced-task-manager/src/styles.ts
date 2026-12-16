@@ -1375,6 +1375,15 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   margin: 0 0 24px 0;
   color: var(--ls-primary-text-color, inherit);
   container-type: inline-size;
+  /* U-65: clicking, Shift+Clicking or dragging across the Hub never highlights text; only text
+     fields allow selection (Shift+mousedown is also guarded in ui/textSelectionGuard.ts). */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.latm-hub :is(input, textarea, [contenteditable="true"], [contenteditable=""]) {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .latm-hub-shell {
