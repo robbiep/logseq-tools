@@ -1,5 +1,6 @@
 import type { UiContext } from './context'
 import { createUiIcon } from './icons'
+import { formatPageDisplayName } from '../model/naming'
 import type { CustomPropertyDef } from '../model/types'
 import type { HubTempViewRequest } from './tasksHub'
 
@@ -174,11 +175,19 @@ export function createHeaderPropertyActions(
       if (!value || def.type === 'date' || def.type === 'checkbox') return null
       const isPage =
         def.type === 'select' || def.type === 'multi-select' || def.type === 'page-link'
+      // A Page link to a Task/Project is labelled `T-1 Title` (temporary tab and button title).
+      const display = def.type === 'page-link' ? formatPageDisplayName(value) : value
       return {
-        onFilter: filter({ property: 'custom', key: def.key, propertyLabel: def.label, value }),
-        filterTitle: `Show all ${entities} with ${def.label} ${value}`,
+        onFilter: filter({
+          property: 'custom',
+          key: def.key,
+          propertyLabel: def.label,
+          value,
+          ...(display !== value ? { display } : {}),
+        }),
+        filterTitle: `Show all ${entities} with ${def.label} ${display}`,
         onOpen: isPage ? open(value) : undefined,
-        openTitle: isPage ? openTitle(value) : undefined,
+        openTitle: isPage ? openTitle(display) : undefined,
       }
     },
   }

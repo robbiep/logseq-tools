@@ -485,7 +485,7 @@ describe('Hub row property dialogs (F1.6.1)', () => {
       )!
 
       const statusBtn = rowEl.querySelector<HTMLElement>(
-        viewMode === 'table' ? '.latm-proj-col-status button' : '.latm-pill-status-btn'
+        viewMode === 'table' ? '.latm-table-col-status button' : '.latm-pill-status-btn'
       )!
       statusBtn.click()
       expect(current()!.textContent).toBe('Active')
@@ -497,7 +497,7 @@ describe('Hub row property dialogs (F1.6.1)', () => {
       })
 
       const prioBtn = rowEl.querySelector<HTMLElement>(
-        viewMode === 'table' ? '.latm-proj-col-prio button' : '.latm-row-icon-btn'
+        viewMode === 'table' ? '.latm-table-col-priority button' : '.latm-row-icon-btn'
       )!
       prioBtn.click()
       action('filter', current()!)!.click()
@@ -508,7 +508,7 @@ describe('Hub row property dialogs (F1.6.1)', () => {
       })
 
       const labelsBtn = rowEl.querySelector<HTMLElement>(
-        viewMode === 'table' ? '.latm-proj-labels-btn' : '.latm-row-label-chip'
+        '.latm-row-label-chip'
       )!
       labelsBtn.click()
       action('open', document.querySelector('.latm-popover-item-row')!)!.click()
@@ -522,7 +522,7 @@ describe('Hub row property dialogs (F1.6.1)', () => {
     state.projectPreset = 'all'
     state.projectViewMode = 'table'
     renderTasksHub(container, ctx, state)
-    container.querySelector<HTMLElement>('.latm-proj-col-target button')!.click()
+    container.querySelector<HTMLElement>('.latm-table-col-date button')!.click()
     action('open', document.querySelector('.latm-dp-preview-row')!)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Dec 4th, 2025', false)
   })

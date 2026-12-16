@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { createHeaderLabelChips, createRowLabelPill, truncateHeaderText } from '../ui/metaPill'
+import { createHeaderLabelChips, createLabelsMoreButton, createRowLabelPill, truncateHeaderText } from '../ui/metaPill'
 
 describe('truncateHeaderText', () => {
   it('keeps text of 20 characters or fewer', () => {
@@ -48,5 +48,19 @@ describe('createRowLabelPill (U-48)', () => {
     expect(pill.title).toBe(name)
     expect(pill.getAttribute('data-latm-label-pill')).toBe(name)
     expect(pill.querySelector('.latm-truncate')?.textContent).toBe(name)
+  })
+})
+
+describe('createLabelsMoreButton (U-48, U-53)', () => {
+  it('counts the hidden labels and names them in its tooltip and aria-label', () => {
+    const more = createLabelsMoreButton(document, ['Mid', 'QA'])
+    expect(more.tagName).toBe('BUTTON')
+    expect(more.type).toBe('button')
+    expect(more.className).toBe('latm-progress-pill latm-labels-more-btn forbid-edit')
+    expect(more.textContent).toBe('+2')
+    expect(more.title).toBe('Mid, QA')
+    expect(more.getAttribute('aria-label')).toBe('2 more labels: Mid, QA')
+    expect(more.getAttribute('data-latm-labels-more')).toBe('2')
+    expect(more.hasAttribute('data-latm-row-action')).toBe(false)
   })
 })

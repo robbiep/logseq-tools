@@ -3,11 +3,22 @@ import {
   computeNextNumericId,
   extractEntityLinksFromText,
   formatEntityPageName,
+  formatPageDisplayName,
   formatRenameNotification,
   parseEntityPageName,
   replaceWikiLinkTarget,
   sanitizeTitleForPageName,
 } from '../model/naming'
+
+describe('formatPageDisplayName', () => {
+  it('shows Task/Project pages as ticket ID + title, other pages as given', () => {
+    expect(formatPageDisplayName('Tasks/(T-12) Ship it')).toBe('T-12 Ship it')
+    expect(formatPageDisplayName('projects/(p-3) Alpha')).toBe('P-3 Alpha')
+    expect(formatPageDisplayName('Tasks/(T-4)')).toBe('T-4')
+    expect(formatPageDisplayName('Acme Corp')).toBe('Acme Corp')
+    expect(formatPageDisplayName('Notes/(T-1) Not a task')).toBe('Notes/(T-1) Not a task')
+  })
+})
 
 describe('naming', () => {
   it('parses Task and Project page names from originalName', () => {

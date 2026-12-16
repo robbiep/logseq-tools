@@ -54,7 +54,6 @@ import {
   deleteSavedView,
   duplicateProjectSavedView,
   duplicateSavedView,
-  formatTableBadgeLabel,
   hasDuplicateProjectSavedViewName,
   hasDuplicateSavedViewName,
   isProjectSavedViewModified,
@@ -96,7 +95,7 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createRowLabelPill } from './metaPill'
+import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
 import {
   clearProjectSelectionResources,
   createProjectSelectionController,
@@ -115,7 +114,18 @@ import { bindProjectReorder, createProjectDragHandle, type ProjectReorderRequest
 import { appendRichTitle } from './richTitle'
 import { applyRowHeights, captureRowLayout, restoreScrollAnchor } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
-import { createTableHeaderRow, createTableScrollWrap } from './tableHeader'
+import {
+  createTableDateCell,
+  createTableHeaderRow,
+  createTableLabelsCell,
+  createTableNameCell,
+  createTablePriorityCell,
+  createTableProgressCell,
+  createTableScrollWrap,
+  createTableStatusCell,
+  tableRowClassName,
+} from './table'
+import { bindGroupScrollSync, type GroupScrollSyncHandle } from './groupScrollSync'
 import { createSavedViewsBar, type SavedViewsBarHandle } from './savedViewsBar'
 import {
   formatSortChipLabel,
@@ -387,6 +397,41 @@ const syncedPresetSortState = new WeakMap<
   { preset: StatusGroupTab; viewSorts: unknown }
 >()
 
+/** Grouped-table horizontal scroll sync of the rendered Tasks/Projects pane (U-51), per Hub container. */
+const groupScrollSyncs = new WeakMap<HTMLElement, GroupScrollSyncHandle>()
+/** Last shared grouped-table `scrollLeft` per pane, kept across full Hub re-renders (U-51). */
+const groupScrollPositions = new WeakMap<HTMLElement, Partial<Record<HubPane, number>>>()
+
+/**
+ * Keeps every expanded group's table under `body` at one horizontal scroll position while
+ * `isGroupedTable()` holds (see ui/groupScrollSync.ts), starting from the pane's last position so
+ * a full Hub re-render (store change, filter, expand/collapse) keeps the columns where they were.
+ */
+function bindHubGroupScrollSync(
+  hubContainer: HTMLElement,
+  pane: HubPane,
+  body: HTMLElement,
+  isGroupedTable: () => boolean
+): void {
+  groupScrollSyncs.get(hubContainer)?.destroy()
+  let positions = groupScrollPositions.get(hubContainer)
+  if (!positions) {
+    positions = {}
+    groupScrollPositions.set(hubContainer, positions)
+  }
+  const kept = positions
+  groupScrollSyncs.set(
+    hubContainer,
+    bindGroupScrollSync(body, {
+      initialScrollLeft: kept[pane] ?? 0,
+      isEnabled: isGroupedTable,
+      onScroll: (left) => {
+        kept[pane] = left
+      },
+    })
+  )
+}
+
 function clearViewsBarCleanup(hubContainer: HTMLElement): void {
   const existing = viewsBarCleanups.get(hubContainer)
   if (existing) {
@@ -398,6 +443,8 @@ function clearViewsBarCleanup(hubContainer: HTMLElement): void {
 export function clearTasksHubResources(container: HTMLElement): void {
   clearViewsBarCleanup(container)
   tasksPanePatchers.delete(container)
+  groupScrollSyncs.get(container)?.destroy()
+  groupScrollSyncs.delete(container)
   clearProjectSelectionResources(container)
   // Project list/table cleanups are keyed by render target: `.latm-hub-body` when ungrouped,
   // otherwise each project group body.
@@ -1586,6 +1633,12 @@ function renderTasksPane(
   const listBody = doc.createElement('div')
   listBody.className = 'latm-hub-body'
   shell.appendChild(listBody)
+  bindHubGroupScrollSync(
+    hubContainer,
+    'tasks',
+    listBody,
+    () => normalizeTaskViewMode(state.taskViewMode) === 'table' && state.filter.groupBy !== 'none'
+  )
 
   const updateFilterButtonLabel = () => {
     const n = countActiveFilters(state.filter, store.settings.customProperties)
@@ -2726,6 +2779,12 @@ function renderProjectsPane(
   const body = doc.createElement('div')
   body.className = 'latm-hub-body'
   shell.appendChild(body)
+  bindHubGroupScrollSync(
+    hubContainer,
+    'projects',
+    body,
+    () => state.projectViewMode === 'table' && state.projectFilter.groupBy !== 'none'
+  )
 
   const selection = createProjectSelectionController({
     ctx,
@@ -3039,7 +3098,11 @@ function renderProjectsPane(
       )
     }
 
-    if (projectFilter.groupBy === 'none') {
+    // U-57: ungrouped Table and Grid views render without an "All Projects" header (Table keeps
+    // its select-all in the table header row). Ungrouped List view falls through to the group
+    // loop below, which renders the single "All Projects" group with a collapsible header. Its
+    // collapse state is ignored here, so collapsing it in List view never hides Table/Grid rows.
+    if (projectFilter.groupBy === 'none' && state.projectViewMode !== 'list') {
       renderProjectsInto(
         body,
         projects,
@@ -3103,6 +3166,8 @@ function renderProjectsPane(
         )
       } else if (group.kind === 'priority') {
         leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
+      } else if (group.kind === 'all') {
+        leftPart.appendChild(createUiIcon(doc, 'projects', 13))
       }
       const lbl = doc.createElement('span')
       lbl.className = 'latm-group-label'
@@ -3522,6 +3587,19 @@ function runProjectRendererCleanups(container: HTMLElement): void {
   for (const fn of fns) fn()
 }
 
+/** Opens a Projects row control's dialog on click (table cells, List labels), keeping the click away from Logseq. */
+function bindProjectCellAction(btn: HTMLButtonElement, open: () => void): void {
+  btn.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    open()
+  })
+}
+
 function renderProjectsTable(
   container: HTMLElement,
   projects: ProjectRecord[],
@@ -3539,28 +3617,22 @@ function renderProjectsTable(
   const activeCleanups: (() => void)[] = []
   projectTableCleanups.set(container, activeCleanups)
 
-  const scrollWrap = createTableScrollWrap(doc, 'Projects table')
-  // Leading header items mirror a row's checkbox and drag handle (U-46, ui/tableHeader.ts).
+  // U-53: the shared table (ui/table.ts), so every column the Tasks table also has (Name,
+  // Status, Priority, Date, Labels) matches it in width and presentation.
+  const scrollWrap = createTableScrollWrap(doc, 'Projects table', 'project')
+  // Leading header items mirror a row's checkbox and drag handle (U-46).
   scrollWrap.appendChild(
-    createTableHeaderRow(
-      doc,
-      'latm-proj-table-header',
-      [
-        { className: 'latm-proj-col-name', label: 'Project' },
-        { className: 'latm-proj-col-status', label: 'Status' },
-        { className: 'latm-proj-col-prio', label: 'Priority' },
-        { className: 'latm-proj-col-prog', label: 'Progress' },
-        { className: 'latm-proj-col-target', label: 'Target' },
-        { className: 'latm-proj-col-labels', label: 'Labels' },
-      ],
+    createTableHeaderRow(doc, {
+      layout: 'project',
+      className: 'latm-proj-table-header',
+      labels: { name: 'Project', date: 'Target' },
       // A checkbox-sized spacer keeps the label aligned if no select-all is passed.
-      [groupSelect ?? 'checkbox-spacer', 'spacer']
-    )
+      lead: [groupSelect ?? 'checkbox-spacer', 'spacer'],
+    })
   )
 
   for (const proj of projects) {
     const st = resolveStatusDefinition('project', proj.status, settings)
-    const prog = getProgressFromMap(projectProgress, proj.lowerName)
     const overdue = isDateOverdue(
       proj.targetDate,
       isStatusClosed('project', st, settings),
@@ -3569,14 +3641,8 @@ function renderProjectsTable(
     )
 
     const row = doc.createElement('div')
-    row.className = 'latm-proj-row forbid-edit'
+    row.className = `${tableRowClassName('project')} latm-proj-row forbid-edit`
     row.setAttribute('data-latm-project-ticket', proj.ticketId)
-
-    // Col 1: P-N + Title (status is shown only in the Status column)
-    const nameCol = doc.createElement('div')
-    nameCol.className = 'latm-proj-col-name'
-
-    const ticket = createTicketColumn(doc, proj.ticketId)
 
     const titleArea = createInlineTitleArea({
       doc,
@@ -3591,126 +3657,34 @@ function renderProjectsTable(
     })
 
     // Checkbox first (shown on hover/selection), then the always-visible grip, as on Tasks rows.
-    if (selection) nameCol.appendChild(selection.registerItem(proj, row))
-    nameCol.appendChild(createProjectDragHandle(doc, proj))
-    nameCol.append(ticket, titleArea)
+    // Status is shown only in the Status column.
+    const nameCol = createTableNameCell(doc, {
+      lead: [selection?.registerItem(proj, row), createProjectDragHandle(doc, proj)],
+      ticketId: proj.ticketId,
+      titleArea,
+    })
 
-    // Col 2: Status pill
-    const statusCol = doc.createElement('div')
-    statusCol.className = 'latm-proj-col-status'
-    const statusPill = doc.createElement('button')
-    statusPill.type = 'button'
-    statusPill.className = 'latm-proj-status-pill forbid-edit'
-    statusPill.title = `Status: ${st.name}`
-    const stIcon = createStatusIcon(doc, st.icon, st.color, 13)
-    const stTxt = doc.createElement('span')
-    stTxt.className = 'latm-truncate'
-    stTxt.textContent = formatTableBadgeLabel(st.name)
-    statusPill.append(stIcon, stTxt)
-    statusPill.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    statusPill.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openEntityStatusDialog(ctx, proj, statusPill)
-    })
-    statusCol.appendChild(statusPill)
+    const status = createTableStatusCell(doc, st)
+    bindProjectCellAction(status.button, () => openEntityStatusDialog(ctx, proj, status.button))
 
-    // Col 3: Priority
-    const prioCol = doc.createElement('div')
-    prioCol.className = 'latm-proj-col-prio'
-    const prioBtn = doc.createElement('button')
-    prioBtn.type = 'button'
-    prioBtn.className = 'latm-proj-cell-btn forbid-edit'
-    prioBtn.appendChild(createPriorityIcon(doc, proj.priority, 13))
-    const prioLbl = doc.createElement('span')
-    prioLbl.textContent = proj.priority ?? '—'
-    if (proj.priority) prioLbl.style.color = PRIORITY_COLORS[proj.priority]
-    prioBtn.appendChild(prioLbl)
-    prioBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    prioBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openEntityPriorityDialog(ctx, proj, prioBtn)
-    })
-    prioCol.appendChild(prioBtn)
+    const priority = createTablePriorityCell(doc, proj.priority)
+    bindProjectCellAction(priority.button, () => openEntityPriorityDialog(ctx, proj, priority.button))
 
-    // Col 4: Progress
-    const progCol = doc.createElement('div')
-    progCol.className = 'latm-proj-col-prog'
-    const track = doc.createElement('span')
-    track.className = 'latm-progress-track'
-    const fill = doc.createElement('span')
-    fill.className = 'latm-progress-fill'
-    fill.style.width = `${prog.percent}%`
-    track.appendChild(fill)
-    const cnt = doc.createElement('span')
-    cnt.className = 'latm-proj-prog-count latm-tabular-nums'
-    cnt.textContent = `${prog.completed}/${prog.total}`
-    progCol.append(track, cnt)
+    const progress = createTableProgressCell(doc, getProgressFromMap(projectProgress, proj.lowerName))
 
-    // Col 5: Target Date
-    const targetCol = doc.createElement('div')
-    targetCol.className = 'latm-proj-col-target'
-    const targetBtn = doc.createElement('button')
-    targetBtn.type = 'button'
-    targetBtn.className = `latm-proj-cell-btn latm-tabular-nums forbid-edit ${overdue ? 'latm-text-danger' : ''}`
-    targetBtn.textContent = proj.targetDate ? formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat) : '—'
-    targetBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
+    const target = createTableDateCell(doc, {
+      text: proj.targetDate ? formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat) : null,
+      title: proj.targetDate ? `Target: ${proj.targetDate}` : 'Set target date',
+      overdue,
     })
-    targetBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openEntityDateDialog(ctx, proj, 'targetDate', targetBtn)
-    })
-    targetCol.appendChild(targetBtn)
+    bindProjectCellAction(target.button, () => openEntityDateDialog(ctx, proj, 'targetDate', target.button))
 
-    // Col 6: Labels
-    const labelsCol = doc.createElement('div')
-    labelsCol.className = 'latm-proj-col-labels'
-    const lblTrigger = doc.createElement('button')
-    lblTrigger.type = 'button'
-    lblTrigger.className = 'latm-proj-labels-btn forbid-edit'
-    lblTrigger.title = proj.labels.length > 0 ? proj.labels.join(', ') : 'Add labels'
-    if (proj.labels.length > 0) {
-      for (const lb of proj.labels.slice(0, 3)) {
-        const dot = doc.createElement('span')
-        dot.className = 'latm-label-dot-md'
-        dot.style.backgroundColor = getLabelColor(lb, settings.labelColors)
-        dot.title = lb
-        lblTrigger.appendChild(dot)
-      }
-      if (proj.labels.length > 3) {
-        const extra = doc.createElement('span')
-        extra.className = 'latm-proj-prog-count'
-        extra.textContent = `+${proj.labels.length - 3}`
-        lblTrigger.appendChild(extra)
-      }
-    } else {
-      const dash = doc.createElement('span')
-      dash.className = 'latm-proj-prog-count'
-      dash.textContent = '—'
-      lblTrigger.appendChild(dash)
+    const labels = createTableLabelsCell(doc, proj.labels, settings.labelColors)
+    for (const control of labels.controls) {
+      bindProjectCellAction(control, () => openEntityLabelsDialog(ctx, proj, control))
     }
-    lblTrigger.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    lblTrigger.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openEntityLabelsDialog(ctx, proj, lblTrigger)
-    })
-    labelsCol.appendChild(lblTrigger)
 
-    row.append(nameCol, statusCol, prioCol, progCol, targetCol, labelsCol)
+    row.append(nameCol, status.cell, priority.cell, progress, target.cell, labels.cell)
     scrollWrap.appendChild(row)
   }
 
@@ -3817,37 +3791,14 @@ function renderProjectsList(
     if (proj.labels.length > 0) {
       for (const lb of proj.labels.slice(0, 2)) {
         const chip = createRowLabelPill(doc, 'button', lb, getLabelColor(lb, settings.labelColors))
-        chip.addEventListener('mousedown', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
-        chip.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          openEntityLabelsDialog(ctx, proj, chip)
-        })
+        bindProjectCellAction(chip, () => openEntityLabelsDialog(ctx, proj, chip))
         right.appendChild(chip)
       }
       if (proj.labels.length > 2) {
         // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
-        const hidden = proj.labels.slice(2)
-        const extra = doc.createElement('button')
-        extra.type = 'button'
-        extra.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
-        extra.textContent = `+${hidden.length}`
-        extra.title = hidden.join(', ')
-        extra.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
-        extra.setAttribute('data-latm-labels-more', String(hidden.length))
-        extra.addEventListener('mousedown', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
-        extra.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          openEntityLabelsDialog(ctx, proj, extra)
-        })
-        right.appendChild(extra)
+        const more = createLabelsMoreButton(doc, proj.labels.slice(2))
+        bindProjectCellAction(more, () => openEntityLabelsDialog(ctx, proj, more))
+        right.appendChild(more)
       }
     }
 

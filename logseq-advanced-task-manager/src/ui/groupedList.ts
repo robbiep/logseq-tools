@@ -56,8 +56,7 @@ import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContext
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createRowLabelPill } from './metaPill'
-import { fitLabelPills, getLabelTextMeasurer } from './labelFit'
+import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
 import { openConfirmDeleteModal } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -76,11 +75,18 @@ import {
 } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import {
+  createTableCell,
+  createTableDateCell,
   createTableHeaderRow,
+  createTableLabelsCell,
+  createTableNameCell,
+  createTablePriorityCell,
   createTableScrollWrap,
-  type TableHeaderColumn,
+  createTableStatusCell,
+  tableRowClassName,
   type TableHeaderLead,
-} from './tableHeader'
+  type TableLayoutId,
+} from './table'
 import { appendRichTitle } from './richTitle'
 import { openStatusPopover } from './statusPopover'
 import { sanitizeTitleForPageName } from '../model/naming'
@@ -369,7 +375,6 @@ export function renderGroupedList(
   groupedListCleanups.set(container, activeCleanups)
   container.classList.add('latm-grouped-list')
   container.classList.toggle('latm-grouped-list-table', viewMode === 'table')
-  container.classList.toggle('latm-task-table-no-project', viewMode === 'table' && hideProjectColumn)
   container.setAttribute('data-latm-grouped-list', 'true')
   container.removeAttribute('data-drop')
   // Read before the old rows go away; see ui/rowLayout.ts.
@@ -439,20 +444,9 @@ export function renderGroupedList(
   bulkBarHost.className = 'latm-bulk-bar-host'
   container.appendChild(bulkBarHost)
 
-  // U-46: Table view renders each expanded group as its own scroll region with its own header
-  // row (see ui/tableHeader.ts); the group headers themselves stay at the top level.
-  const taskTableColumns: TableHeaderColumn[] = [
-    { className: 'latm-task-col-name', label: 'Task' },
-    { className: 'latm-task-col-status', label: 'Status' },
-    { className: 'latm-task-col-prio', label: 'Priority' },
-  ]
-  if (!hideProjectColumn) {
-    taskTableColumns.push({ className: 'latm-task-col-proj', label: 'Project' })
-  }
-  taskTableColumns.push(
-    { className: 'latm-task-col-due', label: 'Due' },
-    { className: 'latm-task-col-labels', label: 'Labels' }
-  )
+  // U-46/U-53: Table view renders each expanded group as its own scroll region with its own
+  // header row on the shared table layout (see ui/table.ts); group headers stay at the top level.
+  const taskTableLayout = taskTableLayoutId(hideProjectColumn)
 
   const renderedEntries: RenderedTaskEntry[] = []
   const renderedGroups: RenderedGroupEntry[] = []
@@ -925,7 +919,8 @@ export function renderGroupedList(
     const groupEl = doc.createElement('div')
     groupEl.className = 'latm-group forbid-edit'
     groupEl.setAttribute('data-latm-group-key', group.key)
-    const isCollapsed = !opts.hideGroupHeader && opts.collapsedGroups.has(group.key)
+    const hideHeader = isGroupHeaderHidden(opts, group)
+    const isCollapsed = !hideHeader && opts.collapsedGroups.has(group.key)
     if (isCollapsed) groupEl.classList.add('latm-group-collapsed')
 
     const groupRootLowers: string[] = []
@@ -951,7 +946,7 @@ export function renderGroupedList(
     const selectAllInTableHeader = viewMode === 'table'
     if (selectAllInTableHeader && !isCollapsed) groupChk = createGroupCheckbox()
 
-    if (!opts.hideGroupHeader) {
+    if (!hideHeader) {
       // Flat Linear-style hairline section header
       const header = doc.createElement('div')
       header.className =
@@ -1169,7 +1164,8 @@ export function renderGroupedList(
         // checkbox, drag handle and subtask chevron so every column lines up.
         body = createTableScrollWrap(
           doc,
-          opts.hideGroupHeader ? 'Tasks table' : `Tasks table: ${group.label}`
+          hideHeader ? 'Tasks table' : `Tasks table: ${group.label}`,
+          taskTableLayout
         )
         body.classList.add('latm-group-body')
         const lead: TableHeaderLead[] = [
@@ -1178,7 +1174,12 @@ export function renderGroupedList(
         if (canDragRows) lead.push('spacer')
         if (showSubtasks) lead.push('spacer')
         body.appendChild(
-          createTableHeaderRow(doc, 'latm-task-table-header', taskTableColumns, lead)
+          createTableHeaderRow(doc, {
+            layout: taskTableLayout,
+            className: 'latm-task-table-header',
+            labels: { name: 'Task', date: 'Due' },
+            lead,
+          })
         )
       }
 
@@ -1623,6 +1624,19 @@ const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
 ])
 
 /**
+ * Whether `group` renders without its collapsible `.latm-group-header`: always when the caller
+ * passes `hideGroupHeader`, and (U-57) for the ungrouped "All Tasks" group in Table view, where
+ * the table column header row (with its select-all) leads directly. A group without a header
+ * can't be collapsed, so a collapse toggled in List view is ignored there, not left stuck.
+ */
+function isGroupHeaderHidden(
+  opts: Pick<GroupedListOptions, 'hideGroupHeader' | 'viewMode'>,
+  group: Pick<TaskGroup, 'kind'>
+): boolean {
+  return Boolean(opts.hideGroupHeader) || (opts.viewMode === 'table' && group.kind === 'all')
+}
+
+/**
  * Structural fingerprint of what `renderGroupedList` renders: each group's key and collapsed /
  * empty state and, in render order, each row's task, depth, context / expanded /
  * forced-expanded state and subtask count (which decides its chevron). Mirrors the renderer's
@@ -1632,7 +1646,10 @@ const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
 function computeListSignature(
   groups: readonly TaskGroup[],
   tree: ReturnType<typeof buildFilteredTaskTree>,
-  opts: Pick<GroupedListOptions, 'hideGroupHeader' | 'collapsedGroups' | 'expandedSubtasks' | 'showSubtasks'>
+  opts: Pick<
+    GroupedListOptions,
+    'hideGroupHeader' | 'viewMode' | 'collapsedGroups' | 'expandedSubtasks' | 'showSubtasks'
+  >
 ): string[] {
   const showSubtasks = opts.showSubtasks !== false
   const out: string[] = []
@@ -1649,7 +1666,7 @@ function computeListSignature(
     }
   }
   for (const group of groups) {
-    const collapsed = !opts.hideGroupHeader && opts.collapsedGroups.has(group.key)
+    const collapsed = !isGroupHeaderHidden(opts, group) && opts.collapsedGroups.has(group.key)
     out.push(`g\u0000${group.key}\u0000${collapsed ? 1 : 0}\u0000${group.tasks.length === 0 ? 1 : 0}`)
     if (collapsed) continue
     for (const task of group.tasks) visit(task, 0)
@@ -1720,6 +1737,11 @@ interface TaskRowRenderOptions {
   rowOnly?: boolean
 }
 
+/** Shared table layout of the Tasks table, with or without its Project column (U-53). */
+function taskTableLayoutId(hideProjectColumn: boolean): TableLayoutId {
+  return hideProjectColumn ? 'task-no-project' : 'task'
+}
+
 /**
  * Builds one task row (plus, unless `rowOnly`, its expanded subtasks and add-subtask row)
  * into `parentEl`. Row controls carry no listeners of their own: they are tagged with
@@ -1752,7 +1774,9 @@ function renderTaskRowAndSubtasks(
   const isTable = opts.viewMode === 'table'
 
   const row = doc.createElement('div')
-  row.className = isTable ? 'latm-task-row latm-task-row-table forbid-edit' : 'latm-task-row forbid-edit'
+  row.className = isTable
+    ? `${tableRowClassName(taskTableLayoutId(opts.hideProjectPill))} latm-task-row latm-task-row-table forbid-edit`
+    : 'latm-task-row forbid-edit'
   row.setAttribute('data-latm-task-ticket', task.ticketId)
   if (doneOrCanceled) row.classList.add('latm-task-row-done')
   if (inClosedGroup) row.classList.add('latm-task-row-closed')
@@ -1865,7 +1889,7 @@ function renderTaskRowAndSubtasks(
     const projBtn = doc.createElement('button')
     projBtn.type = 'button'
     projBtn.className = isTable
-      ? 'latm-proj-cell-btn forbid-edit'
+      ? 'latm-proj-cell-btn latm-table-cell-empty forbid-edit'
       : 'latm-row-ghost-btn latm-hover-reveal forbid-edit'
     projBtn.textContent = isTable ? '—' : '+ Project'
     projBtn.title = 'Assign project'
@@ -1885,18 +1909,8 @@ function renderTaskRowAndSubtasks(
           : null
 
   if (isTable) {
-    // Col 1: Checkbox + Drag Handle + Subtask Chevron + Ticket ID + Title + Subtask Progress + Timestamp
-    const nameCol = doc.createElement('div')
-    nameCol.className = 'latm-task-col-name'
-    if (opts.depth > 0) {
-      nameCol.style.paddingLeft = `${opts.depth * 24}px`
-    }
-    nameCol.appendChild(chkEl)
-    if (handleEl) nameCol.appendChild(handleEl)
-    if (subChev) nameCol.appendChild(subChev)
-
-    const ticket = createTicketColumn(doc, task.ticketId)
-
+    // Cells follow TABLE_LAYOUTS (ui/table.ts): Name, Status, Priority, [Project], Due, Labels.
+    // Name: checkbox + drag handle + subtask chevron + ticket ID + title + subtask progress + timestamp.
     const titleArea = createInlineTitleArea({
       doc,
       ctx,
@@ -1910,8 +1924,7 @@ function renderTaskRowAndSubtasks(
       readOnly: isContext,
     })
 
-    nameCol.append(ticket, titleArea)
-
+    const trailing: HTMLElement[] = []
     if (directChildren.length > 0) {
       const subProg = opts.getSubtaskProgress(task.lowerName)
       const progPill = doc.createElement('span')
@@ -1920,7 +1933,7 @@ function renderTaskRowAndSubtasks(
       const txt = doc.createElement('span')
       txt.textContent = `${subProg.completed}/${subProg.total}`
       progPill.appendChild(txt)
-      nameCol.appendChild(progPill)
+      trailing.push(progPill)
     }
 
     if (rawTs) {
@@ -1930,99 +1943,46 @@ function renderTaskRowAndSubtasks(
       const labelPrefix = getTimestampLabel(opts.activeSortBy)
       tsBadge.title = `${labelPrefix}: ${rawTs}`
       tsBadge.textContent = formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
-      nameCol.appendChild(tsBadge)
+      trailing.push(tsBadge)
     }
 
-    // Col 2: Status Pill
-    const statusCol = doc.createElement('div')
-    statusCol.className = 'latm-task-col-status'
-    const statusPill = doc.createElement('button')
-    statusPill.type = 'button'
-    statusPill.className = 'latm-proj-status-pill forbid-edit'
-    statusPill.title = `Status: ${statusDef.name}`
-    statusPill.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 13))
-    const stTxt = doc.createElement('span')
-    stTxt.className = 'latm-truncate'
-    stTxt.textContent = formatTableBadgeLabel(statusDef.name)
-    statusPill.appendChild(stTxt)
-    statusPill.setAttribute('data-latm-row-action', 'status')
-    statusCol.appendChild(statusPill)
+    const nameCol = createTableNameCell(doc, {
+      lead: [chkEl, handleEl, subChev],
+      ticketId: task.ticketId,
+      titleArea,
+      trailing,
+    })
+    if (opts.depth > 0) {
+      nameCol.style.paddingLeft = `${opts.depth * 24}px`
+    }
+    row.appendChild(nameCol)
 
-    // Col 3: Priority
-    const prioCol = doc.createElement('div')
-    prioCol.className = 'latm-task-col-prio'
-    const prioBtn = doc.createElement('button')
-    prioBtn.type = 'button'
-    prioBtn.className = 'latm-proj-cell-btn forbid-edit'
-    prioBtn.title = task.priority ? `Priority: ${task.priority}` : 'Set priority'
-    prioBtn.appendChild(createPriorityIcon(doc, task.priority, 13))
-    const prioLbl = doc.createElement('span')
-    prioLbl.textContent = task.priority ?? '—'
-    if (task.priority) prioLbl.style.color = PRIORITY_COLORS[task.priority]
-    prioBtn.appendChild(prioLbl)
-    prioBtn.setAttribute('data-latm-row-action', 'priority')
-    prioCol.appendChild(prioBtn)
+    // Controls are tagged for the list container's delegated listeners (`dispatchRowAction`).
+    const status = createTableStatusCell(doc, statusDef)
+    status.button.setAttribute('data-latm-row-action', 'status')
+    const priority = createTablePriorityCell(doc, task.priority)
+    priority.button.setAttribute('data-latm-row-action', 'priority')
+    row.append(status.cell, priority.cell)
 
-    // Col 4: Project (optional)
-    let projCol: HTMLDivElement | null = null
+    // Project (optional: hidden on Project pages and when grouped by project)
     if (!opts.hideProjectPill) {
-      projCol = doc.createElement('div')
-      projCol.className = 'latm-task-col-proj'
+      const projCol = createTableCell(doc, 'project')
       projCol.appendChild(createProjectCellContent())
+      row.appendChild(projCol)
     }
 
-    // Col 5: Due / Scheduled Date
-    const dueCol = doc.createElement('div')
-    dueCol.className = 'latm-task-col-due'
-    const dateBtn = doc.createElement('button')
-    dateBtn.type = 'button'
-    dateBtn.className = `latm-proj-cell-btn latm-tabular-nums forbid-edit ${dueOverdue ? 'latm-text-danger' : ''}`
-    dateBtn.title = task.due
-      ? `Due: ${task.due}`
-      : task.scheduled
-        ? `Scheduled: ${task.scheduled}`
-        : 'Set due date'
-    dateBtn.textContent = dateText ? formatShortDateDisplay(dateText, undefined, store.dateFormat) : '—'
-    dateBtn.setAttribute('data-latm-row-action', 'date')
-    dueCol.appendChild(dateBtn)
+    // Due / Scheduled date
+    const date = createTableDateCell(doc, {
+      text: dateText ? formatShortDateDisplay(dateText, undefined, store.dateFormat) : null,
+      title: task.due ? `Due: ${task.due}` : task.scheduled ? `Scheduled: ${task.scheduled}` : 'Set due date',
+      overdue: dueOverdue,
+    })
+    date.button.setAttribute('data-latm-row-action', 'date')
 
-    // Col 6: Labels
-    const labelsCol = doc.createElement('div')
-    labelsCol.className = 'latm-task-col-labels'
-    const lblTrigger = doc.createElement('button')
-    lblTrigger.type = 'button'
-    lblTrigger.className = 'latm-proj-labels-btn forbid-edit'
-    lblTrigger.title = task.labels.length > 0 ? task.labels.join(', ') : 'Add labels'
-    if (task.labels.length > 0) {
-      // U-48: as many pills as fit the column's fixed width, the last one possibly cut short
-      // (`fitLabelPills`), then `+N` for the rest.
-      const { shown } = fitLabelPills(task.labels, getLabelTextMeasurer(doc))
-      task.labels.slice(0, shown).forEach((lb, i) => {
-        const pill = createRowLabelPill(doc, 'span', lb, getLabelColor(lb, settings.labelColors))
-        if (i === shown - 1) pill.classList.add('latm-label-pill-shrink')
-        lblTrigger.appendChild(pill)
-      })
-      if (task.labels.length > shown) {
-        const extra = doc.createElement('span')
-        extra.className = 'latm-proj-prog-count'
-        extra.setAttribute('data-latm-labels-more', String(task.labels.length - shown))
-        extra.textContent = `+${task.labels.length - shown}`
-        lblTrigger.appendChild(extra)
-      }
-    } else {
-      const dash = doc.createElement('span')
-      dash.className = 'latm-proj-prog-count'
-      dash.textContent = '—'
-      lblTrigger.appendChild(dash)
-    }
-    lblTrigger.setAttribute('data-latm-row-action', 'labels')
-    labelsCol.appendChild(lblTrigger)
+    const labels = createTableLabelsCell(doc, task.labels, settings.labelColors)
+    for (const control of labels.controls) control.setAttribute('data-latm-row-action', 'labels')
+    row.append(date.cell, labels.cell)
 
-    if (projCol) {
-      row.append(nameCol, statusCol, prioCol, projCol, dueCol, labelsCol)
-    } else {
-      row.append(nameCol, statusCol, prioCol, dueCol, labelsCol)
-    }
     parentEl.appendChild(row)
   } else {
     // List view: Left cluster + Right cluster
@@ -2092,14 +2052,7 @@ function renderTaskRowAndSubtasks(
       }
       if (task.labels.length > 2) {
         // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
-        const hidden = task.labels.slice(2)
-        const more = doc.createElement('button')
-        more.type = 'button'
-        more.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
-        more.textContent = `+${hidden.length}`
-        more.title = hidden.join(', ')
-        more.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
-        more.setAttribute('data-latm-labels-more', String(hidden.length))
+        const more = createLabelsMoreButton(doc, task.labels.slice(2))
         more.setAttribute('data-latm-row-action', 'labels')
         right.appendChild(more)
       }
