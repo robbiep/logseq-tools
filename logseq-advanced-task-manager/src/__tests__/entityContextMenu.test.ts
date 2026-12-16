@@ -129,7 +129,7 @@ describe('entity context menu (U-21)', () => {
       ])
       openProperties()
       expect(itemIds()).toEqual([
-        'back', 'status', 'priority', 'project', 'scheduled', 'due', 'labels',
+        'back', 'status', 'priority', 'project', 'dates', 'labels',
         'prop:estimate', 'prop:billable',
       ])
     })
@@ -143,7 +143,7 @@ describe('entity context menu (U-21)', () => {
       ])
       openProperties()
       expect(itemIds()).toEqual([
-        'back', 'status', 'priority', 'startDate', 'targetDate', 'labels', 'prop:sponsor',
+        'back', 'status', 'priority', 'dates', 'labels', 'prop:sponsor',
       ])
     })
 
@@ -199,8 +199,7 @@ describe('entity context menu (U-21)', () => {
       ['status', 'status-popover'],
       ['priority', 'picker-popover'],
       ['project', 'picker-popover'],
-      ['scheduled', 'date-popover'],
-      ['due', 'date-popover'],
+      ['dates', 'date-popover'],
       ['labels', 'picker-popover'],
       ['prop:estimate', 'custom-property-popover'],
     ])('replaces the menu with the %s dialog', (id, mount) => {
@@ -213,8 +212,7 @@ describe('entity context menu (U-21)', () => {
     })
 
     it.each([
-      ['startDate', 'date-popover'],
-      ['targetDate', 'date-popover'],
+      ['dates', 'date-popover'],
       ['prop:sponsor', 'custom-property-popover'],
     ])('replaces the project menu with the %s dialog', (id, mount) => {
       renderHub('projects')

@@ -865,6 +865,75 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.2));
 }
 
+/* ---------- Built-in date range (U-67) ---------- */
+.latm-date-range {
+  white-space: nowrap;
+}
+
+.latm-date-range-arrow {
+  opacity: 0.55;
+}
+
+.latm-date-range-unset {
+  opacity: 0.6;
+}
+
+.latm-table-col-date .latm-date-range > .latm-date-range-side {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.latm-group-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.latm-dp-sides {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-dp-side-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+  background: transparent;
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.latm-dp-side-btn:hover {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+}
+
+.latm-dp-side-empty {
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-dp-side-active {
+  border-color: var(--ls-link-text-color, #3b82f6);
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 10%, transparent);
+}
+
+.latm-dp-sides-arrow {
+  flex: none;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-proj-card:hover .latm-hover-reveal {
+  opacity: 0.85;
+}
+
 /* ---------- Custom Entity Page Header (Task & Project) ---------- */
 .latm-entity-header {
   margin: 0 0 18px 0;

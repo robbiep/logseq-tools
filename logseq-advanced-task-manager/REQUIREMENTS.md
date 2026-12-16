@@ -376,8 +376,7 @@ When the user navigates to any Task page in the main viewport:
      - **Status** picker pill (color + icon + name).
      - **Project** picker (searchable list of all Projects + `"No Project"` + `"New Project..."` / `Create "<query>"`).
      - **Priority** picker (`Urgent`, `High`, `Medium`, `Low`, `None`).
-     - **Scheduled** date picker (calendar popover + natural-language text input like `today`, `tomorrow`, `+3d`, `Dec 1`, Clear button).
-     - **Due** date picker (same UX, highlighted red if overdue).
+     - **Dates** pill (U-67): `Scheduled → Due` as one control (`<calendar> Dates` when both are unset, `—` for an unset side, red if Due is overdue). It opens the dual-date picker: two selectors (`Scheduled` / `Due`, showing the date shorthand when set) bridged by `→` above the calendar popover + natural-language text input (`today`, `tomorrow`, `+3d`, `Dec 1`) and Today/Tomorrow/+1w/Clear, all acting on the active selector. It opens on the side clicked, or on `Due` from an empty pill.
      - **Labels** multi-select pill editor (pick existing labels or type to create new ones with auto-assigned colors).
      - Read-only **Created**, **Edited**, and **Status changed** timestamps.
   4. **Subtasks Section:**
@@ -402,7 +401,7 @@ When the user navigates to any Project page:
   2. **Editable Title Row:**
      - Displays **only** `"Q4 Launch"`; editing renames to `Projects/(P-5) <NewTitle>` and repairs `project::` links on child tasks.
   3. **Interactive Metadata Bar:**
-     - **Project Status** picker, **Priority** picker, **Start Date** picker, **Target Date** picker (red if overdue), **Labels** multi-select editor, and read-only **Created** / **Edited** / **Status changed** timestamps.
+     - **Project Status** picker, **Priority** picker, **Dates** pill (`Start → Target`, same dual-date picker as Tasks, opening on `Target` when empty; red if Target is overdue), **Labels** multi-select editor, and read-only **Created** / **Edited** / **Status changed** timestamps.
   4. **Embedded Project Tasks View:**
      - Uses the same **Grouped List** component as `[[Tasks]]`, pre-filtered to tasks belonging to this Project.
      - The header row has a toggle with a chevron, reading **Hide Tasks (N)** when open and **Show Tasks (N)** when closed, that opens/closes the section (expanded by default); collapsing hides the toolbar controls and the list. `N` counts every task and subtask assigned to the Project, regardless of the list's filters. The state is per page for the session (not persisted), and adding a task never changes it.
@@ -453,8 +452,8 @@ When the user navigates to any Project page:
   - Ticket chip (`T-42`) in an aligned ticket column.
   - Task title (click to rename inline; `[[Page]]` links clickable); hovering reveals an **Open** button (`Shift+Click` opens the page in the right sidebar).
   - Subtask expand chevron + progress pill (`2/4`) when the task has subtasks.
-  - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, scheduled/due date (red accent when overdue).
-- **Multi-select & bulk edit:** row checkboxes with `Shift+Click` range and drag selection show a floating bulk-edit bar (`Status`, `Priority`, `Project`, `Due`, `Scheduled`, `Labels`, `Delete`) that exits on outside click or `Esc`.
+  - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, the `Scheduled → Due` dates control (red accent when overdue). The Table view's `Dates` column shows the same range.
+- **Multi-select & bulk edit:** row checkboxes with `Shift+Click` range and drag selection show a floating bulk-edit bar (`Status`, `Priority`, `Project`, `Dates` (dual-date picker, opens on `Due`), `Labels`, `Delete`) that exits on outside click or `Esc`.
 - **Drag-and-drop:**
   - Reordering within a group writes a fractional-index key only on the moved task(s) (one hidden `latm-order` block write per moved task; Block 1 and `[[Tasks]]` are not rewritten). Reordering while a sort is active asks `"Would you like to remove sorting?"`; confirming switches the view to manual order without moving anything (drag again to reorder).
   - Dropping a row onto another group updates the grouping attribute (`project::`, `status::`, or `priority::`); moving a parent task to another Project cascades `project::` to its subtasks.
@@ -468,8 +467,8 @@ When the user navigates to any Project page:
 - **Shared table (U-53):** both tables use one implementation (`ui/table.ts`): columns shared with Tasks (Name, Status, Priority, Date, Labels) have identical widths, alignment, spacing and cell presentation, including row density, header styling and Compact mode; the Labels column shows fitted label pills with `+N` overflow and `—` when empty, like the Tasks table.
 - **`+ Filter` popover:** Priority, Status Group, Status, Target Date (overdue/today/upcoming/none), and Labels.
 - **`Display` popover:** layout; collapsible grouping by `Status`, `Status Group`, `Priority`, or `None` *(default)* that works in every layout; sort by `ID`, `Status`, `Priority`, `Target Date`, `Start Date`, `Created Time`, `Edited Time`, `Status Changed Time`, or `Name` (`Asc`/`Desc`).
-- Inline status / priority / target date / labels pickers, progress rollups, and a per-project `+` (new task in that project).
-- Row/card checkboxes with `Shift+Click`/drag multi-select and per-group select-all; floating bulk-edit bar (`Status`, `Priority`, `Start`, `Target`, `Labels`, `Delete`, where delete detaches linked tasks to Unassigned) in every layout, exiting on outside click or `Esc`.
+- Inline status / priority / `Start → Target` dates / labels pickers, progress rollups, and a per-project `+` (new task in that project).
+- Row/card checkboxes with `Shift+Click`/drag multi-select and per-group select-all; floating bulk-edit bar (`Status`, `Priority`, `Dates` (dual-date picker, opens on `Target`), `Labels`, `Delete`, where delete detaches linked tasks to Unassigned) in every layout, exiting on outside click or `Esc`.
 
 ---
 

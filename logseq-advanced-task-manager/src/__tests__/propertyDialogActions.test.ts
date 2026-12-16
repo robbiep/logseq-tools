@@ -86,7 +86,7 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
 
   it('date dialog: preview row shows the journal link with an arrow to its page', () => {
     const { ctx, container } = mountTask({ due: '[[Dec 4th, 2025]]' })
-    pill(container, 'Due:').click()
+    pill(container, 'Dec 4').click()
     expect(document.querySelector('.latm-prop-actions-bar')).toBeNull()
     const row = document.querySelector<HTMLElement>('.latm-dp-preview-row')!
     expect(row.querySelector('.latm-dp-preview')!.textContent).toBe('[[Dec 4th, 2025]]')
@@ -97,7 +97,7 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
 
   it('date dialog arrow hides once the user types a new date', () => {
     const { container } = mountTask({ due: '[[2025-12-04]]' })
-    pill(container, 'Due:').click()
+    pill(container, 'Dec 4').click()
     const group = () => action('open')!.closest<HTMLElement>('.latm-prop-actions')!
     expect(group().hidden).toBe(false)
     const input = document.querySelector<HTMLInputElement>('.latm-dp-input')!
@@ -145,7 +145,7 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
 
   it('unset values open a dialog without action buttons', () => {
     const { container } = mountTask({})
-    pill(container, 'Due Date').click()
+    pill(container, 'Dates').click()
     expect(action('open')!.closest<HTMLElement>('.latm-prop-actions')!.hidden).toBe(true)
     closeActiveDatePicker()
     for (const text of ['No Project', 'Priority']) {

@@ -1,7 +1,4 @@
-import {
-  formatShortDateDisplay,
-  isDateOverdue,
-} from '../model/dates'
+import { isDateOverdue } from '../model/dates'
 import { DEFAULT_VIEW_SORT, projectViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
 import { getProjectProgress } from '../model/hierarchy'
 import {
@@ -22,7 +19,7 @@ import {
 import type { UiContext } from './context'
 import {
   latestEntity,
-  openEntityDateDialog,
+  openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
@@ -37,6 +34,7 @@ import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContex
 import { createTimestampsRow } from './timestampsRow'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createDateRangeContent, dateRangeFieldsFor, dateRangeTitle, dateSideFromTarget, isDateRangeEmpty } from './dateRange'
 import { createHeaderLabelChips, createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closeActivePicker } from './pickers'
@@ -329,33 +327,22 @@ export function renderProjectHeader(
   })
   metaBar.appendChild(prioPill)
 
-  const startLbl = doc.createElement('span')
-  startLbl.textContent = project.startDate
-    ? `Start: ${formatShortDateDisplay(project.startDate, undefined, store.dateFormat)}`
-    : 'Start Date'
-  const startPill = createMetaPill(doc, {
-    modifierClass: project.startDate ? '' : 'latm-meta-pill-muted',
-    content: [createUiIcon(doc, 'calendar', 13), startLbl],
-    onEdit: (anchor) => openEntityDateDialog(ctx, project, 'startDate', anchor),
-  })
-  metaBar.appendChild(startPill)
-
+  // Dates (U-67): one `<first> → <second>` pill; a click on a side opens the dual picker there.
   const targetOverdue = isDateOverdue(
     project.targetDate,
     isStatusClosed('project', statusDef, settings),
     undefined,
     store.dateFormat
   )
-  const targetLbl = doc.createElement('span')
-  targetLbl.textContent = project.targetDate
-    ? `Target: ${formatShortDateDisplay(project.targetDate, undefined, store.dateFormat)}`
-    : 'Target Date'
-  const targetPill = createMetaPill(doc, {
-    modifierClass: targetOverdue ? 'latm-meta-pill-overdue' : project.targetDate ? '' : 'latm-meta-pill-muted',
-    content: [createUiIcon(doc, 'calendar', 13), targetLbl],
-    onEdit: (anchor) => openEntityDateDialog(ctx, project, 'targetDate', anchor),
+  const dateValues = { first: project.startDate, second: project.targetDate }
+  const datesPill = createMetaPill(doc, {
+    modifierClass: targetOverdue ? 'latm-meta-pill-overdue' : isDateRangeEmpty(dateValues) ? 'latm-meta-pill-muted' : '',
+    content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat }),
+    onEdit: (anchor, e) => openEntityDatesDialog(ctx, project, anchor, dateSideFromTarget(e.target)),
   })
-  metaBar.appendChild(targetPill)
+  datesPill.classList.add('latm-date-range')
+  datesPill.title = dateRangeTitle(dateRangeFieldsFor('project'), dateValues, store.dateFormat)
+  metaBar.appendChild(datesPill)
 
   /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
   const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, project, anchor)

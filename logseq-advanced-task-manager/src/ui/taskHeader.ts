@@ -1,7 +1,4 @@
-import {
-  formatShortDateDisplay,
-  isDateOverdue,
-} from '../model/dates'
+import { isDateOverdue } from '../model/dates'
 import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
 import {
   formatRenameNotification,
@@ -20,7 +17,7 @@ import {
 } from '../model/workflows'
 import type { UiContext } from './context'
 import {
-  openEntityDateDialog,
+  openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
@@ -35,6 +32,7 @@ import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContex
 import { createTimestampsRow } from './timestampsRow'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createDateRangeContent, dateRangeFieldsFor, dateRangeTitle, dateSideFromTarget, isDateRangeEmpty } from './dateRange'
 import { createHeaderLabelChips, createMetaPill, truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
@@ -350,35 +348,22 @@ export function renderTaskHeader(
   })
   metaBar.appendChild(prioPill)
 
-  // Scheduled
-  const schedLbl = doc.createElement('span')
-  schedLbl.textContent = task.scheduled
-    ? `Scheduled: ${formatShortDateDisplay(task.scheduled, undefined, store.dateFormat)}`
-    : 'Scheduled'
-  const schedPill = createMetaPill(doc, {
-    modifierClass: task.scheduled ? '' : 'latm-meta-pill-muted',
-    content: [createUiIcon(doc, 'calendar', 13), schedLbl],
-    onEdit: (anchor) => openEntityDateDialog(ctx, task, 'scheduled', anchor),
-  })
-  metaBar.appendChild(schedPill)
-
-  // Due
+  // Dates (U-67): one `<first> → <second>` pill; a click on a side opens the dual picker there.
   const dueOverdue = isDateOverdue(
     task.due,
     isStatusClosed('task', statusDef, settings),
     undefined,
     store.dateFormat
   )
-  const dueLbl = doc.createElement('span')
-  dueLbl.textContent = task.due
-    ? `Due: ${formatShortDateDisplay(task.due, undefined, store.dateFormat)}`
-    : 'Due Date'
-  const duePill = createMetaPill(doc, {
-    modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : task.due ? '' : 'latm-meta-pill-muted',
-    content: [createUiIcon(doc, 'calendar', 13), dueLbl],
-    onEdit: (anchor) => openEntityDateDialog(ctx, task, 'due', anchor),
+  const dateValues = { first: task.scheduled, second: task.due }
+  const datesPill = createMetaPill(doc, {
+    modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : isDateRangeEmpty(dateValues) ? 'latm-meta-pill-muted' : '',
+    content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat }),
+    onEdit: (anchor, e) => openEntityDatesDialog(ctx, task, anchor, dateSideFromTarget(e.target)),
   })
-  metaBar.appendChild(duePill)
+  datesPill.classList.add('latm-date-range')
+  datesPill.title = dateRangeTitle(dateRangeFieldsFor('task'), dateValues, store.dateFormat)
+  metaBar.appendChild(datesPill)
 
   // Labels
   /** Labels dialog; selected label rows have filter/open buttons (F1.6). */

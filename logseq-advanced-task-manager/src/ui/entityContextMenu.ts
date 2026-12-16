@@ -30,9 +30,8 @@ import type { UiContext } from './context'
 import { confirmConvertToPage, convertEntity } from './conversion'
 import { createCheckboxBox, CUSTOM_PROPERTY_TYPE_ICONS, openCustomPropertyEditor } from './customPropertyFields'
 import {
-  type EntityDateField,
   latestEntity,
-  openEntityDateDialog,
+  openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
@@ -78,12 +77,13 @@ interface MenuItem {
 function builtInPropertyItems(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): MenuItem[] {
   const { doc, store } = ctx
   const statusDef = resolveStatusDefinition(entity.entityType, entity.status, store.settings)
-  const date = (field: EntityDateField, label: string): MenuItem => ({
-    id: field,
-    label,
+  // U-67: one item for both built-in dates; the dual picker opens on the delivery date.
+  const dates: MenuItem = {
+    id: 'dates',
+    label: 'Dates',
     icon: createUiIcon(doc, 'calendar', 14),
-    run: (e) => openEntityDateDialog(ctx, e, field, anchor),
-  })
+    run: (e) => openEntityDatesDialog(ctx, e, anchor),
+  }
   const status: MenuItem = {
     id: 'status',
     label: 'Status',
@@ -103,7 +103,7 @@ function builtInPropertyItems(ctx: UiContext, entity: EntityRecord, anchor: HTML
     run: (e) => openEntityLabelsDialog(ctx, e, anchor),
   }
   if (entity.entityType === 'project') {
-    return [status, priority, date('startDate', 'Start date'), date('targetDate', 'Target date'), labels]
+    return [status, priority, dates, labels]
   }
   const project: MenuItem = {
     id: 'project',
@@ -113,7 +113,7 @@ function builtInPropertyItems(ctx: UiContext, entity: EntityRecord, anchor: HTML
       if (e.entityType === 'task') openTaskProjectDialog(ctx, e, anchor)
     },
   }
-  return [status, priority, project, date('scheduled', 'Scheduled'), date('due', 'Due'), labels]
+  return [status, priority, project, dates, labels]
 }
 
 function customPropertyItem(
