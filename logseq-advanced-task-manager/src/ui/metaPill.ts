@@ -76,6 +76,24 @@ export function createRowLabelPill<K extends 'button' | 'span'>(
 }
 
 /**
+ * The `+N` label overflow pill shared by the Tasks/Projects List rows and the Table Labels cell
+ * (U-48, U-53): a `.latm-labels-more-btn` button counting the `hidden` labels, which it names in
+ * its tooltip and `aria-label`, tagged `data-latm-labels-more` (also used to restore focus after
+ * a row re-render). Like the label pills it opens the Labels dialog: the caller adds the click
+ * handler or `data-latm-row-action`.
+ */
+export function createLabelsMoreButton(doc: Document, hidden: readonly string[]): HTMLButtonElement {
+  const more = doc.createElement('button')
+  more.type = 'button'
+  more.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
+  more.textContent = `+${hidden.length}`
+  more.title = hidden.join(', ')
+  more.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
+  more.setAttribute('data-latm-labels-more', String(hidden.length))
+  return more
+}
+
+/**
  * Colored label chips for the header labels pill: the first `HEADER_MAX_LABEL_CHIPS` labels
  * (each truncated to `HEADER_LABEL_TEXT_MAX`, full name in `title`), then one muted
  * `N more` chip naming the hidden labels in its tooltip.

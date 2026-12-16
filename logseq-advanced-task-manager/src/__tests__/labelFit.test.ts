@@ -3,7 +3,7 @@ import { fitLabelPills, getLabelTextMeasurer, MIN_VISIBLE_CHARS } from '../ui/la
 
 // 10px per character; cell 100px wide, 4px gaps, 10px of pill padding + border.
 const measure = (text: string) => Array.from(text).length * 10
-const metrics = { available: 100, gap: 4, pillChrome: 10 }
+const metrics = { available: 100, gap: 4, pillChrome: 10, badgeChrome: 0 }
 const fit = (labels: string[]) => fitLabelPills(labels, measure, metrics)
 
 describe('fitLabelPills (U-48)', () => {

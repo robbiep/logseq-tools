@@ -1,3 +1,5 @@
+import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
+
 /**
  * Every native section of the main-view page (title, blocks, properties, references, hierarchy),
  * excluding plugin mounts. Prefixed by a route class on the host `<html>` to pre-hide the native
@@ -2840,7 +2842,6 @@ body.latm-dragging-active,
   box-sizing: border-box;
 }
 
-.latm-proj-row .latm-row-title-input,
 .latm-proj-list-row .latm-row-title-input {
   font-weight: 500;
 }
@@ -2907,13 +2908,6 @@ body.latm-dragging-active,
 .latm-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.latm-label-dot-md {
-  width: 8px;
-  height: 8px;
   border-radius: 50%;
   flex-shrink: 0;
 }
@@ -3111,32 +3105,37 @@ body.latm-dragging-active,
   outline-offset: -2px;
 }
 
-/* Tasks Table View */
-.latm-task-table-header,
-.latm-task-row-table {
+/* Shared Table view (Tasks + Projects, U-46/U-53; ui/table.ts). Each .latm-table-layout-<id>
+   rule (generated from TABLE_LAYOUTS) sets the grid tracks and their minimum width; the header,
+   rows and their scroll region all carry it. Compact layouts narrow --latm-table-pad-inline. */
+${tableLayoutCss()}
+
+.latm-table-header,
+.latm-table-row {
   display: grid;
-  grid-template-columns: minmax(360px, 1fr) 160px 74px 154px 84px 168px;
-  gap: 8px;
+  grid-template-columns: var(--latm-table-columns);
+  gap: ${TABLE_COLUMN_GAP_PX}px;
   align-items: center;
-  min-width: 1072px;
+  justify-content: stretch;
+  padding: 7px var(--latm-table-pad-inline, 16px);
+  min-width: calc(var(--latm-table-min-tracks) + 2 * var(--latm-table-pad-inline, 16px));
   box-sizing: border-box;
 }
 
-.latm-task-table-no-project .latm-task-table-header,
-.latm-task-table-no-project .latm-task-row-table {
-  grid-template-columns: minmax(360px, 1fr) 160px 74px 84px 168px;
-  min-width: 910px;
-}
-
-/* U-46: group headers stay at the top level; each group body is its own scroll region whose
-   children (rows, quick-add, empty message) span the full table width. */
-.latm-grouped-list-table .latm-group-body > * {
-  min-width: 1072px;
+/* Group headers stay at the top level; each group (or the ungrouped table) is its own scroll
+   region whose children (header, rows, quick-add, empty message) span the full table width. */
+.latm-table-scroll-wrap > * {
+  min-width: calc(var(--latm-table-min-tracks) + 2 * var(--latm-table-pad-inline, 16px));
   box-sizing: border-box;
 }
 
-.latm-grouped-list-table.latm-task-table-no-project .latm-group-body > * {
-  min-width: 910px;
+.latm-table-row {
+  border-bottom: 1px solid color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.25)) 55%, transparent);
+  font-size: 16px;
+}
+
+.latm-table-row:hover {
+  background: color-mix(in srgb, var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12)) 55%, transparent);
 }
 
 /* Table header first column: select-all checkbox + spacers matching the row controls
@@ -3147,13 +3146,9 @@ body.latm-dragging-active,
 }
 
 /* Table view group header: no checkbox, so center the 18px collapse chevron over the 14px
-   checkbox column below it (U-46). Compact Projects rows keep 16px, so match it. */
+   checkbox column below it (U-46). */
 .latm-group-header-table .latm-group-toggle {
   margin-inline-start: -2px;
-}
-
-:is(.latm-hub-compact, .latm-entity-compact) .latm-proj-group > .latm-group-header-table {
-  padding-inline: 16px;
 }
 
 .latm-table-header-checkbox-spacer {
@@ -3167,11 +3162,11 @@ body.latm-dragging-active,
   text-overflow: ellipsis;
 }
 
-.latm-task-table-header {
+.latm-table-header {
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
-  padding: 8px 16px;
+  padding-block: 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.25)) 60%, transparent);
   font-size: 11px;
   font-weight: 600;
@@ -3181,90 +3176,84 @@ body.latm-dragging-active,
   background: var(--ls-secondary-background-color, var(--ls-primary-background-color, #f8fafc));
 }
 
-.latm-task-table-header > div,
-.latm-proj-table-header > div {
+.latm-table-header-cell {
   white-space: nowrap;
 }
 
-.latm-task-row-table {
-  padding: 7px 16px;
+/* Header titles after the first column are inset by the cell controls' inline padding
+   (TABLE_CELL_INSET_PX), so they line up with their column's content, not the control's
+   padding box (U-53). */
+.latm-table-header-cell + .latm-table-header-cell {
+  min-width: 0;
+  padding-inline-start: ${TABLE_CELL_INSET_PX}px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.latm-task-col-name {
+.latm-table-col-name {
   display: flex;
   align-items: center;
   gap: 7px;
   min-width: 0;
 }
 
-.latm-task-col-status,
-.latm-task-col-prio,
-.latm-task-col-proj,
-.latm-task-col-due {
+.latm-table-col-status,
+.latm-table-col-priority,
+.latm-table-col-project,
+.latm-table-col-date {
   display: flex;
   align-items: center;
   min-width: 0;
 }
 
-.latm-task-col-proj .latm-row-proj-pill {
+.latm-table-col-project .latm-row-proj-pill {
   max-width: 100%;
 }
 
-.latm-task-col-labels {
+.latm-table-col-progress {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  /* Same inset as the cell buttons' padding, so it lines up with its header title. */
+  padding-inline-start: ${TABLE_CELL_INSET_PX}px;
+  white-space: nowrap;
+}
+
+.latm-table-col-progress .latm-progress-track {
+  width: 72px;
+  flex-shrink: 0;
+}
+
+.latm-table-col-labels {
+  display: flex;
+  align-items: center;
+  /* Left-aligned like the other columns: header title and the label pills. */
+  justify-content: flex-start;
   gap: 4px;
-  min-width: 0;
-}
-
-.latm-task-col-labels .latm-proj-labels-btn {
-  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
 }
 
-/* U-48: the labels column has a fixed width (168px, TABLE_LABEL_METRICS in ui/labelFit.ts).
+/* U-48/U-53: the labels column has a fixed width (TABLE_COLUMN_WIDTHS.labels, ui/table.ts).
+   Each label is its own pill button starting at the cell edge, like the List view.
    fitLabelPills picks how many pills fit; they render at full width and only the last one
    (.latm-label-pill-shrink) shrinks and ellipsizes, so earlier pills are never cut short. */
-.latm-task-col-labels .latm-row-label-chip {
+.latm-table-col-labels .latm-row-label-chip {
   flex: 0 0 auto;
   max-width: none;
+  font-family: inherit;
 }
 
-.latm-task-col-labels .latm-row-label-chip.latm-label-pill-shrink {
+.latm-table-col-labels .latm-row-label-chip.latm-label-pill-shrink {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
 }
 
-.latm-task-col-labels .latm-proj-prog-count {
+.latm-table-col-labels .latm-labels-more-btn {
   flex: 0 0 auto;
-}
-
-.latm-proj-table-header,
-.latm-proj-row {
-  display: grid;
-  grid-template-columns: minmax(340px, 1fr) 160px 74px 118px 84px 76px;
-  gap: 8px;
-  align-items: center;
-  padding: 8px 16px;
-  min-width: 924px;
-  box-sizing: border-box;
-  border-bottom: 1px solid color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.25)) 60%, transparent);
-}
-
-.latm-proj-table-header {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 2;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--ls-secondary-text-color, #64748b);
-  background: var(--ls-secondary-background-color, var(--ls-primary-background-color, #f8fafc));
 }
 
 /* Projects List View */
@@ -3308,21 +3297,7 @@ body.latm-dragging-active,
 }
 
 .latm-proj-row {
-  padding-top: 10px;
-  padding-bottom: 10px;
-  font-size: 16px;
   transition: background 0.1s ease;
-}
-
-.latm-proj-row:hover {
-  background: color-mix(in srgb, var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12)) 55%, transparent);
-}
-
-.latm-proj-col-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
 }
 
 .latm-proj-title {
@@ -3335,21 +3310,13 @@ body.latm-dragging-active,
   min-width: 0;
 }
 
-.latm-proj-col-status,
-.latm-proj-col-prio,
-.latm-proj-col-target {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
 .latm-proj-status-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 7px;
+  padding: 2px ${TABLE_CELL_INSET_PX}px;
   border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.28)) 75%, transparent);
   background: color-mix(in srgb, var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12)) 65%, transparent);
@@ -3373,7 +3340,7 @@ body.latm-dragging-active,
   gap: 5px;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 5px;
+  padding: 2px ${TABLE_CELL_INSET_PX}px;
   border: none;
   border-radius: 5px;
   background: transparent;
@@ -3381,6 +3348,12 @@ body.latm-dragging-active,
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* An empty table cell's "—" button (Project, Due/Target, Labels; not Priority, whose icon
+   always shows) sits 3px further right so the dash lines up under the column title. */
+.latm-table-cell-empty {
+  margin-inline-start: 3px;
 }
 
 .latm-proj-cell-btn svg {
@@ -3392,45 +3365,9 @@ body.latm-dragging-active,
   color: var(--ls-primary-text-color, inherit);
 }
 
-.latm-proj-col-prog {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  white-space: nowrap;
-}
-
-.latm-proj-col-prog .latm-progress-track {
-  width: 72px;
-  flex-shrink: 0;
-}
-
 .latm-proj-prog-count {
   font-size: 11.5px;
   color: var(--ls-secondary-text-color, #64748b);
-}
-
-.latm-proj-col-labels {
-  display: flex;
-  justify-content: flex-end;
-  min-width: 0;
-}
-
-.latm-proj-labels-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 6px;
-  border: none;
-  /* The Table labels fit (ui/labelFit.ts) measures pills in the page font. */
-  font-family: inherit;
-  border-radius: 5px;
-  background: transparent;
-  cursor: pointer;
-}
-
-.latm-proj-labels-btn:hover {
-  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
 }
 
 /* Projects Card Grid */
@@ -4942,9 +4879,19 @@ body.latm-dragging-active,
   flex-wrap: wrap;
 }
 
-/* Keep the Tasks table header aligned with compact table rows (U-46). */
-:is(.latm-hub-compact, .latm-entity-compact) .latm-task-table-header {
-  padding-inline: 10px;
+/* Compact Table view (Tasks and Projects alike, U-53): narrower inline padding on the header
+   and rows (and the region's minimum width), smaller rows and titles. */
+:is(.latm-hub-compact, .latm-entity-compact) {
+  --latm-table-pad-inline: 10px;
+}
+
+:is(.latm-hub-compact, .latm-entity-compact) .latm-table-row {
+  padding-block: 5px;
+  font-size: 13px;
+}
+
+:is(.latm-hub-compact, .latm-entity-compact) .latm-table-row .latm-proj-title {
+  font-size: 13px;
 }
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left {

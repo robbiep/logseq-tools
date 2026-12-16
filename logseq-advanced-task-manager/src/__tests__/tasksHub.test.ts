@@ -1509,7 +1509,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     state.taskViewMode = 'table'
     renderTasksHub(container, ctx, state)
     const tableLink = container.querySelector(
-      '[data-latm-task-ticket="T-1"] .latm-task-col-proj .latm-row-proj-link'
+      '[data-latm-task-ticket="T-1"] .latm-table-col-project .latm-row-proj-link'
     )
     expect(iconOf(tableLink)).toEqual({ icon: 'circle-half', color: '#3b82f6' })
     expect(tableLink?.querySelector('.latm-dot')).toBeNull()
@@ -1536,7 +1536,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     state.projectViewMode = 'table'
     renderTasksHub(container, ctx, state)
     const statusPill = container.querySelector(
-      '[data-latm-project-ticket="P-3"] .latm-proj-col-status .latm-proj-status-pill'
+      '[data-latm-project-ticket="P-3"] .latm-table-col-status .latm-proj-status-pill'
     )
     expect(iconOf(statusPill)).toEqual({ icon: 'circle', color: '#94a3b8' })
     expect(statusPill?.querySelector('.latm-dot')).toBeNull()
@@ -1583,31 +1583,45 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     renderTasksHub(container, ctx, state)
     expect(pillsIn(taskRow())[0].style.color).toBe('rgb(34, 197, 94)')
 
-    // Tasks Table: the labels cell keeps its trigger and tooltip; it fits pills to its fixed width
-    // (jsdom has no canvas, so widths come from the per-character estimate): "ux" and "bug" fit
-    // whole, the long label is cut short as the last (shrinking) pill, and nothing is left for "+N".
+    // Tasks Table (U-53, List-view style): each label is its own pill button directly in the
+    // cell, fitted to its fixed width (jsdom has no canvas, so widths come from the per-character
+    // estimate): "ux" and "bug" fit whole, the long label is cut short as the last (shrinking)
+    // pill, and nothing is left for "+N".
     state.taskViewMode = 'table'
     renderTasksHub(container, ctx, state)
-    const cell = taskRow()!.querySelector<HTMLButtonElement>('.latm-task-col-labels .latm-proj-labels-btn')!
-    expect(cell.getAttribute('data-latm-row-action')).toBe('labels')
-    expect(cell.title).toBe(`ux, bug, ${longLabel}`)
+    const cell = taskRow()!.querySelector<HTMLElement>('.latm-table-col-labels')!
     pills = pillsIn(cell)
-    expect(pills.map((p) => p.tagName)).toEqual(['SPAN', 'SPAN', 'SPAN'])
+    expect(pills.map((p) => p.tagName)).toEqual(['BUTTON', 'BUTTON', 'BUTTON'])
+    expect(Array.from(cell.children)).toEqual(pills)
     pills.forEach((p) => expectPill(p, p.title))
+    pills.forEach((p) => expect(p.getAttribute('data-latm-row-action')).toBe('labels'))
     expect(pills.map((p) => p.classList.contains('latm-label-pill-shrink'))).toEqual([false, false, true])
     expect(cell.querySelector('[data-latm-labels-more]')).toBeNull()
+    pills[1].click()
+    expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+    closeActivePicker()
 
-    // `Short`, `Long label name`, `QA` → (Short) (Long lab…) (+1).
+    // `Short`, `Long label name`, `QA` → (Short) (Long lab…) (+1); the "+1" pill opens the dialog.
     ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!.labels = ['Short', 'Long label name', 'QA']
     renderTasksHub(container, ctx, state)
-    const cell2 = taskRow()!.querySelector('.latm-task-col-labels .latm-proj-labels-btn')
+    const cell2 = taskRow()!.querySelector('.latm-table-col-labels')
     expect(pillsIn(cell2).map((p) => p.title)).toEqual(['Short', 'Long label name'])
     expect(cell2?.querySelector('.latm-label-pill-shrink')?.getAttribute('title')).toBe('Long label name')
-    expect(cell2?.querySelector('[data-latm-labels-more]')?.textContent).toBe('+1')
-    // A task without labels keeps the empty-state dash.
-    const emptyCell = container.querySelector('[data-latm-task-ticket="T-4"] .latm-task-col-labels .latm-proj-labels-btn')
-    expect(emptyCell?.textContent).toBe('—')
-    expect(pillsIn(emptyCell)).toHaveLength(0)
+    const tableMore = cell2!.querySelector<HTMLButtonElement>('[data-latm-labels-more]')!
+    expect(tableMore.tagName).toBe('BUTTON')
+    expect(tableMore.textContent).toBe('+1')
+    expect(tableMore.title).toBe('QA')
+    expect(tableMore.getAttribute('data-latm-row-action')).toBe('labels')
+    tableMore.click()
+    expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+    closeActivePicker()
+    // A task without labels keeps the empty-state dash, a padded cell button.
+    const emptyCell = container.querySelector<HTMLButtonElement>(
+      '[data-latm-task-ticket="T-4"] .latm-table-col-labels > .latm-proj-cell-btn'
+    )!
+    expect(emptyCell.textContent).toBe('—')
+    expect(emptyCell.title).toBe('Add labels')
+    expect(emptyCell.getAttribute('data-latm-row-action')).toBe('labels')
 
     // Projects List: two clickable pills + "+1"; clicking one opens the Labels dialog.
     state.activePane = 'projects'
@@ -1626,6 +1640,34 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     pills[0].click()
     expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
     closeActivePicker()
+
+    // Projects Table (U-53): the same labels cell as the Tasks Table (no colored dots): fitted
+    // pill buttons, last one shrinking, "+N" pill, each click opens the Labels dialog, "—" when empty.
+    ctx.store.getProject('Projects/(P-1) Linear Redesign')!.labels = ['Short', 'Long label name', 'QA']
+    state.projectViewMode = 'table'
+    renderTasksHub(container, ctx, state)
+    const projCell = projRow()!.querySelector<HTMLElement>('.latm-table-col-labels')!
+    expect(projCell.querySelector('.latm-label-dot-md')).toBeNull()
+    pills = pillsIn(projCell)
+    expect(pills.map((p) => p.tagName)).toEqual(['BUTTON', 'BUTTON'])
+    pills.forEach((p) => expectPill(p, p.title))
+    expect(projCell.querySelector('.latm-label-pill-shrink')?.getAttribute('title')).toBe('Long label name')
+    const projTableMore = projCell.querySelector<HTMLButtonElement>('[data-latm-labels-more]')!
+    expect(projTableMore.textContent).toBe('+1')
+    for (const control of [pills[0], projTableMore]) {
+      control.click()
+      expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+      closeActivePicker()
+    }
+    ctx.store.getProject('Projects/(P-1) Linear Redesign')!.labels = []
+    renderTasksHub(container, ctx, state)
+    const emptyProjCell = projRow()!.querySelector<HTMLButtonElement>('.latm-table-col-labels > .latm-proj-cell-btn')!
+    expect(emptyProjCell.textContent).toBe('—')
+    expect(emptyProjCell.title).toBe('Add labels')
+    emptyProjCell.click()
+    expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+    closeActivePicker()
+    ctx.store.getProject('Projects/(P-1) Linear Redesign')!.labels = ['design', 'q4', 'infra']
 
     // Projects Grid: every label as a pill on the card.
     state.projectViewMode = 'grid'
@@ -2607,6 +2649,82 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
   )
 
   describe('U-46 unified Table view layout', () => {
+    it('U-53: Tasks and Projects tables share column classes, layouts and cell presentation', () => {
+      const cellsOf = (row: Element) => Array.from(row.children).map((c) => c.className)
+      // Control classes, ignoring the overdue and empty states, which depend on the data.
+      const controlOf = (row: Element, kind: string) =>
+        Array.from(row.querySelector(`:scope > .latm-table-col-${kind} > button`)?.classList ?? [])
+          .filter((c) => c !== 'latm-text-danger' && c !== 'latm-table-cell-empty')
+          .join(' ')
+
+      state.activePane = 'tasks'
+      state.taskViewMode = 'table'
+      renderTasksHub(container, ctx, state)
+      const taskWrap = container.querySelector('.latm-table-scroll-wrap')!
+      expect(taskWrap.classList.contains('latm-table-layout-task')).toBe(true)
+      const taskHeader = taskWrap.querySelector('.latm-task-table-header')!
+      expect(taskHeader.classList.contains('latm-table-header')).toBe(true)
+      expect(taskHeader.classList.contains('latm-table-layout-task')).toBe(true)
+      expect(Array.from(taskHeader.children).map((c) => c.textContent)).toEqual([
+        'Task', 'Status', 'Priority', 'Project', 'Due', 'Labels',
+      ])
+      const taskRow = taskWrap.querySelector('.latm-task-row-table')!
+      expect(taskRow.classList.contains('latm-table-row')).toBe(true)
+      expect(taskRow.classList.contains('latm-table-layout-task')).toBe(true)
+      expect(cellsOf(taskRow)).toEqual([
+        'latm-table-col-name', 'latm-table-col-status', 'latm-table-col-priority',
+        'latm-table-col-project', 'latm-table-col-date', 'latm-table-col-labels',
+      ])
+
+      state.activePane = 'projects'
+      state.projectPreset = 'all'
+      state.projectViewMode = 'table'
+      renderTasksHub(container, ctx, state)
+      const projWrap = container.querySelector('.latm-table-scroll-wrap')!
+      expect(projWrap.classList.contains('latm-table-layout-project')).toBe(true)
+      const projHeader = projWrap.querySelector('.latm-proj-table-header')!
+      expect(projHeader.classList.contains('latm-table-header')).toBe(true)
+      expect(Array.from(projHeader.children).map((c) => c.textContent)).toEqual([
+        'Project', 'Status', 'Priority', 'Progress', 'Target', 'Labels',
+      ])
+      const projRow = projWrap.querySelector('.latm-proj-row')!
+      expect(projRow.classList.contains('latm-table-row')).toBe(true)
+      expect(projRow.classList.contains('latm-table-layout-project')).toBe(true)
+      expect(cellsOf(projRow)).toEqual([
+        'latm-table-col-name', 'latm-table-col-status', 'latm-table-col-priority',
+        'latm-table-col-progress', 'latm-table-col-date', 'latm-table-col-labels',
+      ])
+      // Shared cells render the same controls in both tables.
+      for (const kind of ['status', 'priority', 'date', 'labels']) {
+        expect(controlOf(projRow, kind)).toBe(controlOf(taskRow, kind))
+      }
+
+      // One grid rule for both tables, no per-table column templates, compact parity.
+      expect(STYLES).toMatch(/\.latm-table-header,\s*\.latm-table-row\s*\{[^}]*grid-template-columns:\s*var\(--latm-table-columns\)/s)
+      expect(STYLES).not.toMatch(/\.latm-proj-row\s*\{[^}]*grid-template-columns/s)
+      expect(STYLES).not.toMatch(/\.latm-task-row-table\s*\{[^}]*grid-template-columns/s)
+      expect(STYLES).toMatch(/:is\(\.latm-hub-compact, \.latm-entity-compact\)\s*\{\s*--latm-table-pad-inline:\s*10px;/s)
+      // Header titles after the first share one class (inset in CSS to line up with content).
+      for (const header of [taskHeader, projHeader]) {
+        expect(Array.from(header.children).slice(1).every((c) => c.className === 'latm-table-header-cell')).toBe(true)
+      }
+    })
+
+    it('U-53: the Tasks table without its Project column uses the task-no-project layout', () => {
+      state.activePane = 'tasks'
+      state.taskViewMode = 'table'
+      state.filter = { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'project' }
+      renderTasksHub(container, ctx, state)
+      const header = container.querySelector('.latm-task-table-header')!
+      expect(header.classList.contains('latm-table-layout-task-no-project')).toBe(true)
+      expect(Array.from(header.children).map((c) => c.getAttribute('data-latm-column'))).toEqual([
+        'name', 'status', 'priority', 'date', 'labels',
+      ])
+      const row = container.querySelector('.latm-task-row-table')!
+      expect(row.classList.contains('latm-table-layout-task-no-project')).toBe(true)
+      expect(row.querySelector('.latm-table-col-project')).toBeNull()
+    })
+
     /** First-column children of a header row, by their first class name. */
     const leadOf = (header: Element, nameCls: string) =>
       Array.from(header.querySelector(nameCls)!.children).map((k) => k.className.split(' ')[0])
@@ -2633,14 +2751,14 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         expect(wrap.firstElementChild).toBe(tableHeaders[0])
         expect(header.nextElementSibling).toBe(wrap)
         // Select-all, handle + chevron spacers, then the label over the ticket pills.
-        const lead = leadOf(tableHeaders[0], '.latm-task-col-name')
+        const lead = leadOf(tableHeaders[0], '.latm-table-col-name')
         expect(lead).toEqual([
           'latm-row-select',
           'latm-table-header-spacer',
           'latm-table-header-spacer',
           'latm-table-header-label',
         ])
-        const row = group.querySelector('.latm-task-row-table .latm-task-col-name')!
+        const row = group.querySelector('.latm-task-row-table .latm-table-col-name')!
         expect(ticketIndex(row)).toBe(lead.length - 1)
       }
 
@@ -2667,11 +2785,11 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       renderTasksHub(container, ctx, state)
       const headers = container.querySelectorAll('.latm-task-table-header')
       expect(headers.length).toBe(1)
-      const nameCol = headers[0].querySelector('.latm-task-col-name')!
+      const nameCol = headers[0].querySelector('.latm-table-col-name')!
       expect(nameCol.firstElementChild!.matches('[data-latm-group-select="all"]')).toBe(true)
       expect(container.querySelector('.latm-group-header .latm-group-select')).toBeNull()
-      const lead = leadOf(headers[0], '.latm-task-col-name')
-      expect(ticketIndex(container.querySelector('.latm-task-row-table .latm-task-col-name')!)).toBe(
+      const lead = leadOf(headers[0], '.latm-table-col-name')
+      expect(ticketIndex(container.querySelector('.latm-task-row-table .latm-table-col-name')!)).toBe(
         lead.length - 1
       )
 
@@ -2695,12 +2813,12 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         const headers = group.querySelectorAll('.latm-proj-table-header')
         expect(headers.length).toBe(1)
         // Mirrors the row (same order as Tasks): checkbox, drag handle, then ticket/label.
-        expect(leadOf(headers[0], '.latm-proj-col-name')).toEqual([
+        expect(leadOf(headers[0], '.latm-table-col-name')).toEqual([
           'latm-row-select',
           'latm-table-header-spacer',
           'latm-table-header-label',
         ])
-        const rowKids = Array.from(group.querySelector('.latm-proj-row .latm-proj-col-name')!.children)
+        const rowKids = Array.from(group.querySelector('.latm-proj-row .latm-table-col-name')!.children)
         expect(rowKids[0].matches('.latm-row-select')).toBe(true)
         expect(rowKids[1].matches('.latm-drag-handle')).toBe(true)
         expect(rowKids[2].matches('.latm-task-row-ticket-col')).toBe(true)
@@ -2723,7 +2841,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       renderTasksHub(container, ctx, state)
       const headers = container.querySelectorAll('.latm-proj-table-header')
       expect(headers.length).toBe(1)
-      expect(leadOf(headers[0], '.latm-proj-col-name')).toEqual([
+      expect(leadOf(headers[0], '.latm-table-col-name')).toEqual([
         'latm-row-select',
         'latm-table-header-spacer',
         'latm-table-header-label',
@@ -3576,9 +3694,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ).map((el) => el.textContent)
     expect(colHeaders).toEqual(['Task', 'Status', 'Priority', 'Due', 'Labels'])
 
-    // Verify interactive cell picker works in Table mode and subtasks indent on .latm-task-col-name
+    // Verify interactive cell picker works in Table mode and subtasks indent on .latm-table-col-name
     const t1Row = container.querySelector('[data-latm-task-ticket="T-1"]') as HTMLElement
-    const statusPill = t1Row.querySelector('.latm-task-col-status .latm-proj-status-pill') as HTMLButtonElement
+    const statusPill = t1Row.querySelector('.latm-table-col-status .latm-proj-status-pill') as HTMLButtonElement
     expect(statusPill).toBeTruthy()
     statusPill.click()
     expect(document.querySelector('[data-latm-mount="status-popover"]')).toBeTruthy()
@@ -3588,7 +3706,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const childRow = container.querySelector('[data-latm-task-ticket="T-4"]') as HTMLElement
     expect(container.querySelectorAll('.latm-task-row-table').length).toBe(2)
     expect(childRow.style.paddingLeft).toBe('')
-    expect((childRow.querySelector('.latm-task-col-name') as HTMLElement).style.paddingLeft).toBe('24px')
+    expect((childRow.querySelector('.latm-table-col-name') as HTMLElement).style.paddingLeft).toBe('24px')
 
       // Saved view captures and restores taskViewMode
       ; (container.querySelector('[data-latm-inline-save-view="true"]') as HTMLButtonElement).click()
@@ -3708,17 +3826,17 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     const longTaskRow = container.querySelector('[data-latm-task-ticket="T-20"]') as HTMLElement
     expect(longTaskRow).toBeTruthy()
-    const taskProjText = longTaskRow.querySelector('.latm-task-col-proj .latm-row-proj-link .latm-truncate')?.textContent
-    const taskProjTitle = longTaskRow.querySelector('.latm-task-col-proj .latm-row-proj-link')?.getAttribute('title')
+    const taskProjText = longTaskRow.querySelector('.latm-table-col-project .latm-row-proj-link .latm-truncate')?.textContent
+    const taskProjTitle = longTaskRow.querySelector('.latm-table-col-project .latm-row-proj-link')?.getAttribute('title')
     expect(taskProjText).toBe('Platform Infrastr...')
     expect(taskProjTitle).toContain('Platform Infrastructure Redesign')
 
-    const taskStatusPill = longTaskRow.querySelector('.latm-task-col-status .latm-proj-status-pill') as HTMLElement
+    const taskStatusPill = longTaskRow.querySelector('.latm-table-col-status .latm-proj-status-pill') as HTMLElement
     expect(taskStatusPill.querySelector('.latm-truncate')?.textContent).toBe('Waiting for Exter...')
     expect(taskStatusPill.getAttribute('title')).toBe('Status: Waiting for External Review')
 
     const exactTaskRow = container.querySelector('[data-latm-task-ticket="T-21"]') as HTMLElement
-    expect(exactTaskRow.querySelector('.latm-task-col-proj .latm-row-proj-link .latm-truncate')?.textContent).toBe(
+    expect(exactTaskRow.querySelector('.latm-table-col-project .latm-row-proj-link .latm-truncate')?.textContent).toBe(
       '12345678901234567890'
     )
 
@@ -3728,14 +3846,15 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       el.textContent?.includes('P-9')
     ) as HTMLElement
     expect(longProjRow).toBeTruthy()
-    const projStatusPill = longProjRow.querySelector('.latm-proj-col-status .latm-proj-status-pill') as HTMLElement
+    const projStatusPill = longProjRow.querySelector('.latm-table-col-status .latm-proj-status-pill') as HTMLElement
     expect(projStatusPill.querySelector('.latm-truncate')?.textContent).toBe('Pending Executive...')
     expect(projStatusPill.getAttribute('title')).toBe('Status: Pending Executive Approval')
 
     // Styles widen Hub container and give 1fr to title while keeping fixed Status/Project columns & nowrap
     expect(STYLES).toMatch(/\.latm-hub-main-container\s+\.cp__sidebar-main-content\s*\{[^}]*max-width:\s*min\(1280px,\s*100%\)/s)
-    expect(STYLES).toMatch(/\.latm-task-table-header,\s*\.latm-task-row-table\s*\{[^}]*grid-template-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+154px\s+84px\s+168px;/s)
-    expect(STYLES).toMatch(/\.latm-proj-table-header,\s*\.latm-proj-row\s*\{[^}]*grid-template-columns:\s*minmax\(340px,\s*1fr\)\s+160px\s+74px\s+118px\s+84px\s+76px;/s)
+    // Shared table layouts (U-53): shared columns have the same tracks in both tables.
+    expect(STYLES).toMatch(/\.latm-table-layout-task\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+154px\s+84px\s+168px;/s)
+    expect(STYLES).toMatch(/\.latm-table-layout-project\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+118px\s+84px\s+168px;/s)
     expect(STYLES).toMatch(/\.latm-proj-status-pill\s*\{[^}]*white-space:\s*nowrap/s)
     expect(STYLES).toMatch(/\.latm-proj-cell-btn\s*\{[^}]*white-space:\s*nowrap/s)
   })
@@ -3818,14 +3937,14 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     state.activePane = 'projects'
     state.projectViewMode = 'table'
     renderTasksHub(container, ctx, state)
-    const projTableCol = container.querySelector('.latm-proj-row .latm-proj-col-name') as HTMLElement
+    const projTableCol = container.querySelector('.latm-proj-row .latm-table-col-name') as HTMLElement
     expect(projTableCol).toBeTruthy()
     expect(
       Array.from(projTableCol.children).map((el) => el.className.split(' ')[0])
     ).toEqual(['latm-row-select', 'latm-drag-handle', 'latm-task-row-ticket-col', 'latm-row-title-area'])
     const projTableRow = projTableCol.closest('.latm-proj-row') as HTMLElement
     expect(projTableRow.querySelector('.latm-pill-status-btn')).toBeNull()
-    expect(projTableRow.querySelector('.latm-proj-col-status .latm-proj-status-pill')).toBeTruthy()
+    expect(projTableRow.querySelector('.latm-table-col-status .latm-proj-status-pill')).toBeTruthy()
     expect(projTableCol.querySelector('.latm-task-row-ticket-col .latm-task-row-ticket')).toBeTruthy()
     expect(projTableCol.querySelector('.latm-row-title-area .latm-proj-title')).toBeTruthy()
 
