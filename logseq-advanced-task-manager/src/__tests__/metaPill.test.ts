@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { createHeaderLabelChips, truncateHeaderText } from '../ui/metaPill'
+import { createHeaderLabelChips, createRowLabelPill, truncateHeaderText } from '../ui/metaPill'
 
 describe('truncateHeaderText', () => {
   it('keeps text of 20 characters or fewer', () => {
@@ -26,5 +26,27 @@ describe('createHeaderLabelChips', () => {
     const [chip] = createHeaderLabelChips(document, ['an-extremely-long-label-name'], color)
     expect(chip.textContent).toBe('an-extremely-lo…')
     expect(chip.title).toBe('an-extremely-long-label-name')
+  })
+})
+
+describe('createRowLabelPill (U-48)', () => {
+  it('matches the header chip look: tinted background, colored text, no dot', () => {
+    const [header] = createHeaderLabelChips(document, ['bug'], () => '#22c55e')
+    const pill = createRowLabelPill(document, 'button', 'bug', '#22c55e')
+    expect(pill.tagName).toBe('BUTTON')
+    expect(pill.type).toBe('button')
+    expect(pill.classList.contains('latm-label-chip')).toBe(true)
+    expect(pill.classList.contains('latm-row-label-chip')).toBe(true)
+    expect(pill.style.color).toBe(header.style.color)
+    expect(pill.style.backgroundColor).toBe(header.style.backgroundColor)
+    expect(pill.querySelector('.latm-dot')).toBeNull()
+  })
+  it('keeps the full name in a truncating span and the tooltip', () => {
+    const name = 'an-extremely-long-label-name'
+    const pill = createRowLabelPill(document, 'span', name, '#3b82f6')
+    expect(pill.tagName).toBe('SPAN')
+    expect(pill.title).toBe(name)
+    expect(pill.getAttribute('data-latm-label-pill')).toBe(name)
+    expect(pill.querySelector('.latm-truncate')?.textContent).toBe(name)
   })
 })

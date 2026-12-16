@@ -1543,6 +1543,98 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(statusPill?.textContent).toBe('Planned')
   })
 
+  it('renders entity labels as header-style pills (no dot) in Tasks List/Table and Projects List/Grid (U-48)', () => {
+    const longLabel = 'an-extremely-long-label-name-for-narrow-columns'
+    ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!.labels = ['ux', 'bug', longLabel]
+    ctx.store.getProject('Projects/(P-1) Linear Redesign')!.labels = ['design', 'q4', 'infra']
+    ctx.store.updateGraphState({ labelColors: { UX: '#123456' } }, { persist: false })
+
+    const pillsIn = (root: Element | null) =>
+      Array.from(root?.querySelectorAll<HTMLElement>('[data-latm-label-pill]') ?? [])
+    const expectPill = (pill: HTMLElement, label: string) => {
+      expect(pill.classList.contains('latm-label-chip')).toBe(true)
+      expect(pill.querySelector('.latm-dot')).toBeNull()
+      expect(pill.title).toBe(label)
+      expect(pill.querySelector('.latm-truncate')?.textContent).toBe(label)
+      expect(pill.style.color).not.toBe('')
+      expect(pill.style.backgroundColor).not.toBe('')
+    }
+    const taskRow = () => container.querySelector('[data-latm-task-ticket="T-1"]')
+    const projRow = () => container.querySelector('[data-latm-project-ticket="P-1"]')
+
+    // Tasks List: two pills, then "+1"; the case-insensitive color override applies.
+    renderTasksHub(container, ctx, state)
+    let pills = pillsIn(taskRow())
+    expect(pills.map((p) => p.title)).toEqual(['ux', 'bug'])
+    pills.forEach((p) => expectPill(p, p.title))
+    expect(pills[0].style.color).toBe('rgb(18, 52, 86)')
+    expect(pills[0].getAttribute('data-latm-row-action')).toBe('labels')
+    // The "+1" badge is a button that opens the Labels dialog, naming the hidden label.
+    const taskMore = taskRow()!.querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-labels-more]')!
+    expect(taskMore.tagName).toBe('BUTTON')
+    expect(taskMore.textContent).toBe('+1')
+    expect(taskMore.title).toBe(longLabel)
+    taskMore.click()
+    expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+    closeActivePicker()
+
+    // A color change re-renders the pill in the new color.
+    ctx.store.updateGraphState({ labelColors: { ux: '#22c55e' } }, { persist: false })
+    renderTasksHub(container, ctx, state)
+    expect(pillsIn(taskRow())[0].style.color).toBe('rgb(34, 197, 94)')
+
+    // Tasks Table: the labels cell keeps its trigger and tooltip; it fits pills to its fixed width
+    // (jsdom has no canvas, so widths come from the per-character estimate): "ux" and "bug" fit
+    // whole, the long label is cut short as the last (shrinking) pill, and nothing is left for "+N".
+    state.taskViewMode = 'table'
+    renderTasksHub(container, ctx, state)
+    const cell = taskRow()!.querySelector<HTMLButtonElement>('.latm-task-col-labels .latm-proj-labels-btn')!
+    expect(cell.getAttribute('data-latm-row-action')).toBe('labels')
+    expect(cell.title).toBe(`ux, bug, ${longLabel}`)
+    pills = pillsIn(cell)
+    expect(pills.map((p) => p.tagName)).toEqual(['SPAN', 'SPAN', 'SPAN'])
+    pills.forEach((p) => expectPill(p, p.title))
+    expect(pills.map((p) => p.classList.contains('latm-label-pill-shrink'))).toEqual([false, false, true])
+    expect(cell.querySelector('[data-latm-labels-more]')).toBeNull()
+
+    // `Short`, `Long label name`, `QA` → (Short) (Long lab…) (+1).
+    ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!.labels = ['Short', 'Long label name', 'QA']
+    renderTasksHub(container, ctx, state)
+    const cell2 = taskRow()!.querySelector('.latm-task-col-labels .latm-proj-labels-btn')
+    expect(pillsIn(cell2).map((p) => p.title)).toEqual(['Short', 'Long label name'])
+    expect(cell2?.querySelector('.latm-label-pill-shrink')?.getAttribute('title')).toBe('Long label name')
+    expect(cell2?.querySelector('[data-latm-labels-more]')?.textContent).toBe('+1')
+    // A task without labels keeps the empty-state dash.
+    const emptyCell = container.querySelector('[data-latm-task-ticket="T-4"] .latm-task-col-labels .latm-proj-labels-btn')
+    expect(emptyCell?.textContent).toBe('—')
+    expect(pillsIn(emptyCell)).toHaveLength(0)
+
+    // Projects List: two clickable pills + "+1"; clicking one opens the Labels dialog.
+    state.activePane = 'projects'
+    state.projectViewMode = 'list'
+    renderTasksHub(container, ctx, state)
+    pills = pillsIn(projRow())
+    expect(pills.map((p) => p.title)).toEqual(['design', 'q4'])
+    pills.forEach((p) => expectPill(p, p.title))
+    const projMore = projRow()!.querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-labels-more]')!
+    expect(projMore.tagName).toBe('BUTTON')
+    expect(projMore.textContent).toBe('+1')
+    expect(projMore.title).toBe('infra')
+    projMore.click()
+    expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+    closeActivePicker()
+    pills[0].click()
+    expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+    closeActivePicker()
+
+    // Projects Grid: every label as a pill on the card.
+    state.projectViewMode = 'grid'
+    renderTasksHub(container, ctx, state)
+    pills = pillsIn(projRow())
+    expect(pills.map((p) => p.title)).toEqual(['design', 'q4', 'infra'])
+    pills.forEach((p) => expectPill(p, p.title))
+  })
+
   it('toggles (inflates and deflates) Filter and Display popovers when clicking their buttons repeatedly', async () => {
     renderTasksHub(container, ctx, state)
 
@@ -3255,7 +3347,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     // Styles widen Hub container and give 1fr to title while keeping fixed Status/Project columns & nowrap
     expect(STYLES).toMatch(/\.latm-hub-main-container\s+\.cp__sidebar-main-content\s*\{[^}]*max-width:\s*min\(1280px,\s*100%\)/s)
-    expect(STYLES).toMatch(/\.latm-task-table-header,\s*\.latm-task-row-table\s*\{[^}]*grid-template-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+154px\s+84px\s+116px;/s)
+    expect(STYLES).toMatch(/\.latm-task-table-header,\s*\.latm-task-row-table\s*\{[^}]*grid-template-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+154px\s+84px\s+168px;/s)
     expect(STYLES).toMatch(/\.latm-proj-table-header,\s*\.latm-proj-row\s*\{[^}]*grid-template-columns:\s*minmax\(340px,\s*1fr\)\s+160px\s+74px\s+118px\s+84px\s+76px;/s)
     expect(STYLES).toMatch(/\.latm-proj-status-pill\s*\{[^}]*white-space:\s*nowrap/s)
     expect(STYLES).toMatch(/\.latm-proj-cell-btn\s*\{[^}]*white-space:\s*nowrap/s)

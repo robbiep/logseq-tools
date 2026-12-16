@@ -1243,6 +1243,20 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   white-space: nowrap;
 }
 
+/* U-48: the List views' label "+N" badge is a button that opens the Labels dialog. */
+.latm-labels-more-btn {
+  border: none;
+  font-family: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.latm-labels-more-btn:hover,
+.latm-labels-more-btn:focus-visible {
+  color: var(--ls-primary-text-color, #0f172a);
+  background: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 22%, transparent);
+}
+
 .latm-progress-bar-wrap {
   display: inline-flex;
   align-items: center;
@@ -2913,23 +2927,21 @@ body.latm-dragging-active,
   white-space: nowrap;
 }
 
+/* U-48: Tasks Hub row/card/table label pill. Paired with .latm-label-chip (the header pill
+   look: tinted background + colored text set inline from the label's resolved color, no dot);
+   this rule only sizes it for rows and lets the name ellipsize in narrow containers. */
 .latm-row-label-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  gap: 0;
+  max-width: 140px;
+  min-width: 0;
   padding: 1px 7px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.3)) 75%, transparent);
-  background: transparent;
-  color: var(--ls-secondary-text-color, #64748b);
   font-size: 11px;
   white-space: nowrap;
-  cursor: pointer;
+  overflow: hidden;
 }
 
 .latm-row-label-chip:hover {
-  color: var(--ls-primary-text-color, inherit);
-  border-color: var(--ls-border-color, rgba(148, 163, 184, 0.45));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
 }
 
 .latm-row-proj-pill {
@@ -3106,26 +3118,26 @@ body.latm-dragging-active,
 .latm-task-table-header,
 .latm-task-row-table {
   display: grid;
-  grid-template-columns: minmax(360px, 1fr) 160px 74px 154px 84px 116px;
+  grid-template-columns: minmax(360px, 1fr) 160px 74px 154px 84px 168px;
   gap: 8px;
   align-items: center;
-  min-width: 1020px;
+  min-width: 1072px;
   box-sizing: border-box;
 }
 
 .latm-task-table-no-project .latm-task-table-header,
 .latm-task-table-no-project .latm-task-row-table {
-  grid-template-columns: minmax(360px, 1fr) 160px 74px 84px 116px;
-  min-width: 858px;
+  grid-template-columns: minmax(360px, 1fr) 160px 74px 84px 168px;
+  min-width: 910px;
 }
 
 .latm-grouped-list-table .latm-group {
-  min-width: 1020px;
+  min-width: 1072px;
   box-sizing: border-box;
 }
 
 .latm-grouped-list-table.latm-task-table-no-project .latm-group {
-  min-width: 858px;
+  min-width: 910px;
 }
 
 .latm-task-table-header {
@@ -3186,11 +3198,22 @@ body.latm-dragging-active,
   white-space: nowrap;
 }
 
+/* U-48: the labels column has a fixed width (168px, TABLE_LABEL_METRICS in ui/labelFit.ts).
+   fitLabelPills picks how many pills fit; they render at full width and only the last one
+   (.latm-label-pill-shrink) shrinks and ellipsizes, so earlier pills are never cut short. */
 .latm-task-col-labels .latm-row-label-chip {
+  flex: 0 0 auto;
+  max-width: none;
+}
+
+.latm-task-col-labels .latm-row-label-chip.latm-label-pill-shrink {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
+}
+
+.latm-task-col-labels .latm-proj-prog-count {
+  flex: 0 0 auto;
 }
 
 .latm-proj-table-header,
@@ -3377,6 +3400,8 @@ body.latm-dragging-active,
   gap: 4px;
   padding: 3px 6px;
   border: none;
+  /* The Table labels fit (ui/labelFit.ts) measures pills in the page font. */
+  font-family: inherit;
   border-radius: 5px;
   background: transparent;
   cursor: pointer;

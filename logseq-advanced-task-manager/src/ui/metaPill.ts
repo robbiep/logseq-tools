@@ -38,6 +38,44 @@ export function truncateHeaderText(text: string, max = HEADER_PILL_TEXT_MAX): st
 }
 
 /**
+ * The label pill look shared by Task/Project headers and the Tasks Hub rows/cards (U-48): a
+ * tinted background (`color` at ~12% alpha) with text in the label's resolved color. `color`
+ * is a `#rrggbb` from `getLabelColor` (graph-level overrides included).
+ */
+export function applyLabelPillColor(el: HTMLElement, color: string): void {
+  el.style.backgroundColor = `${color}20`
+  el.style.color = color
+}
+
+/**
+ * A label pill for Tasks Hub rows, table cells and project cards (U-48): the header pill look
+ * (`latm-label-chip`, no color dot) plus `latm-row-label-chip` for the row/compact sizing. The
+ * name sits in a `.latm-truncate` span so it ellipsizes in narrow containers; the full name is
+ * the tooltip. `tag` is `button` when the pill itself opens the Labels dialog (Tasks/Projects
+ * List, Projects Grid) and `span` inside a clickable labels cell (Tasks Table). The caller adds
+ * click handlers and `data-latm-row-action`.
+ */
+export function createRowLabelPill<K extends 'button' | 'span'>(
+  doc: Document,
+  tag: K,
+  label: string,
+  color: string
+): HTMLElementTagNameMap[K] {
+  const pill = doc.createElement(tag)
+  // Compare the tag, not `instanceof`: `doc` may be the host document (another realm).
+  if (tag === 'button') (pill as HTMLButtonElement).type = 'button'
+  pill.className = 'latm-label-chip latm-row-label-chip forbid-edit'
+  pill.setAttribute('data-latm-label-pill', label)
+  applyLabelPillColor(pill, color)
+  pill.title = label
+  const txt = doc.createElement('span')
+  txt.className = 'latm-truncate'
+  txt.textContent = label
+  pill.appendChild(txt)
+  return pill
+}
+
+/**
  * Colored label chips for the header labels pill: the first `HEADER_MAX_LABEL_CHIPS` labels
  * (each truncated to `HEADER_LABEL_TEXT_MAX`, full name in `title`), then one muted
  * `N more` chip naming the hidden labels in its tooltip.
@@ -48,11 +86,9 @@ export function createHeaderLabelChips(
   colorOf: (label: string) => string
 ): HTMLSpanElement[] {
   const chips = labels.slice(0, HEADER_MAX_LABEL_CHIPS).map((label) => {
-    const color = colorOf(label)
     const chip = doc.createElement('span')
     chip.className = 'latm-label-chip'
-    chip.style.backgroundColor = `${color}20`
-    chip.style.color = color
+    applyLabelPillColor(chip, colorOf(label))
     chip.textContent = truncateHeaderText(label, HEADER_LABEL_TEXT_MAX)
     chip.title = label
     return chip
