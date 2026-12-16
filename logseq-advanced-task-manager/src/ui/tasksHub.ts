@@ -7,7 +7,16 @@ import {
   setCustomPropertyFilterTokens,
 } from '../model/customProperties'
 import { createQaBuildBadge, QA_BUILD_INFO } from '../buildInfo'
-import { formatShortDateDisplay, isDateOverdue } from '../model/dates'
+import { isDateOverdue } from '../model/dates'
+import {
+  createDateRangeContent,
+  createRowDateRangeButton,
+  dateRangeFieldsFor,
+  applyDateRangeTitle,
+  bindDateRangeHalves,
+  dateSideFromEvent,
+  isDateRangeEmpty,
+} from './dateRange'
 import { DEFAULT_VIEW_SORT, presetViewSortKey, sanitizeViewSortsMap } from '../model/graphState'
 import { buildProjectProgressMap, getProgressFromMap, type ProgressStats } from '../model/hierarchy'
 import {
@@ -80,7 +89,7 @@ import {
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
 import {
-  openEntityDateDialog,
+  openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
@@ -3591,7 +3600,7 @@ function runProjectRendererCleanups(container: HTMLElement): void {
 }
 
 /** Opens a Projects row control's dialog on click (table cells, List labels), keeping the click away from Logseq. */
-function bindProjectCellAction(btn: HTMLButtonElement, open: () => void): void {
+function bindProjectCellAction(btn: HTMLButtonElement, open: (e: MouseEvent) => void): void {
   btn.addEventListener('mousedown', (e) => {
     e.preventDefault()
     e.stopPropagation()
@@ -3599,7 +3608,7 @@ function bindProjectCellAction(btn: HTMLButtonElement, open: () => void): void {
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    open()
+    open(e)
   })
 }
 
@@ -3628,7 +3637,7 @@ function renderProjectsTable(
     createTableHeaderRow(doc, {
       layout: 'project',
       className: 'latm-proj-table-header',
-      labels: { name: 'Project', date: 'Target' },
+      labels: { name: 'Project', date: 'Dates' },
       // A checkbox-sized spacer keeps the label aligned if no select-all is passed.
       lead: [groupSelect ?? 'checkbox-spacer', 'spacer'],
     })
@@ -3675,12 +3684,23 @@ function renderProjectsTable(
 
     const progress = createTableProgressCell(doc, getProgressFromMap(projectProgress, proj.lowerName))
 
+    // Dates: Start → Target (U-67); a click opens the dual picker on the side clicked.
+    const dateValues = { first: proj.startDate, second: proj.targetDate }
     const target = createTableDateCell(doc, {
-      text: proj.targetDate ? formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat) : null,
-      title: proj.targetDate ? `Target: ${proj.targetDate}` : 'Set target date',
+      content: createDateRangeContent(doc, {
+        ...dateValues,
+        dateFormat: store.dateFormat,
+        iconSize: 12,
+        emptyMarker: true,
+        fields: dateRangeFieldsFor('project'),
+      }),
+      empty: isDateRangeEmpty(dateValues),
+      title: '',
       overdue,
     })
-    bindProjectCellAction(target.button, () => openEntityDateDialog(ctx, proj, 'targetDate', target.button))
+    applyDateRangeTitle(target.button, dateRangeFieldsFor('project'), dateValues, store.dateFormat)
+    bindDateRangeHalves(target.button)
+    bindProjectCellAction(target.button, (e) => openEntityDatesDialog(ctx, proj, target.button, dateSideFromEvent(e)))
 
     const labels = createTableLabelsCell(doc, proj.labels, settings.labelColors)
     for (const control of labels.controls) {
@@ -3787,7 +3807,7 @@ function renderProjectsList(
     left.appendChild(createProjectDragHandle(doc, proj))
     left.append(prioBtn, ticket, statusBtn, titleArea, progPill)
 
-    // Right cluster: Labels (up to 2 + +N) + Target Date + Quick +Task
+    // Right cluster: Labels (up to 2 + +N) + Dates + Quick +Task
     const right = doc.createElement('div')
     right.className = 'latm-proj-list-right'
 
@@ -3805,20 +3825,15 @@ function renderProjectsList(
       }
     }
 
-    const targetBtn = doc.createElement('button')
-    targetBtn.type = 'button'
-    targetBtn.className = proj.targetDate
-      ? 'latm-row-date-btn forbid-edit'
-      : 'latm-row-ghost-btn latm-hover-reveal forbid-edit'
-    if (overdue) targetBtn.classList.add('latm-text-danger')
-    targetBtn.title = proj.targetDate ? `Target: ${proj.targetDate}` : 'Set target date'
-    targetBtn.appendChild(createUiIcon(doc, 'calendar', 11))
-    if (proj.targetDate) {
-      const dateLbl = doc.createElement('span')
-      dateLbl.className = 'latm-tabular-nums'
-      dateLbl.textContent = formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat)
-      targetBtn.appendChild(dateLbl)
-    }
+    // Dates: Start → Target (U-67); a ghost `Dates` on row hover while both are unset.
+    const targetBtn = createRowDateRangeButton(doc, {
+      first: proj.startDate,
+      second: proj.targetDate,
+      fields: dateRangeFieldsFor('project'),
+      dateFormat: store.dateFormat,
+      overdue,
+    })
+    bindDateRangeHalves(targetBtn)
     targetBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3826,7 +3841,7 @@ function renderProjectsList(
     targetBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      openEntityDateDialog(ctx, proj, 'targetDate', targetBtn)
+      openEntityDatesDialog(ctx, proj, targetBtn, dateSideFromEvent(e))
     })
     right.appendChild(targetBtn)
 
@@ -3989,12 +4004,25 @@ function renderProjectsGrid(
 
     const footRight = doc.createElement('div')
     footRight.className = 'latm-proj-card-foot-right'
-    if (proj.targetDate) {
-      const dateSpan = doc.createElement('span')
-      dateSpan.className = `latm-proj-prog-count latm-tabular-nums ${overdue ? 'latm-text-danger' : ''}`
-      dateSpan.textContent = formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat)
-      footRight.appendChild(dateSpan)
-    }
+    // Dates: Start → Target (U-67), like the List row's button.
+    const datesBtn = createRowDateRangeButton(doc, {
+      first: proj.startDate,
+      second: proj.targetDate,
+      fields: dateRangeFieldsFor('project'),
+      dateFormat: store.dateFormat,
+      overdue,
+    })
+    bindDateRangeHalves(datesBtn)
+    datesBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    datesBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      openEntityDatesDialog(ctx, proj, datesBtn, dateSideFromEvent(e))
+    })
+    footRight.appendChild(datesBtn)
     const addTaskBtn = doc.createElement('button')
     addTaskBtn.type = 'button'
     addTaskBtn.className = 'latm-icon-btn forbid-edit'

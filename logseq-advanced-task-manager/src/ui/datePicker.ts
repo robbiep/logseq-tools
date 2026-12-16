@@ -1,6 +1,7 @@
 import {
   formatJournalDateLink,
   formatLogseqDate,
+  formatShortDateDisplay,
   getMonthCalendarGrid,
   getMonthTitle,
   getWeekdayShortHeaders,
@@ -28,6 +29,34 @@ export interface DatePickerOptions {
   onOpenDatePage?: (pageName: string, shiftKey: boolean) => void
 }
 
+/**
+ * The two sides of a built-in date range (U-67): `first` is `Scheduled` (Tasks) / `Start`
+ * (Projects), `second` the delivery date, `Due` / `Target`.
+ */
+export type DateSide = 'first' | 'second'
+
+/** One side of the range picker: its default label (shown while unset) and stored value. */
+export interface DateRangePickerSide {
+  label: string
+  currentRaw: string | null
+}
+
+/**
+ * The dual-date picker (U-67): the single picker below, headed by two side selectors bridged by
+ * `→` (`[data-latm-date-side]`, the active one `aria-pressed="true"`). Each selector shows its
+ * date shorthand, or its label while unset. Switching sides points the input, preview/open
+ * button, grid, quick actions and Clear at that side; picking or clearing a date closes the
+ * picker and reports which side it was for.
+ */
+export interface DateRangePickerOptions
+  extends Omit<DatePickerOptions, 'currentRaw' | 'onSelect' | 'onClear'> {
+  first: DateRangePickerSide
+  second: DateRangePickerSide
+  initialSide: DateSide
+  onSelect: (side: DateSide, formattedLink: string) => void
+  onClear: (side: DateSide) => void
+}
+
 export function hasActiveDatePicker(): boolean {
   return isPopoverOpen(POPOVER_KEYS.date)
 }
@@ -41,10 +70,56 @@ export function openDatePicker(
   anchor: AnchorRect,
   opts: DatePickerOptions
 ): () => void {
+  return openPicker(doc, anchor, opts, null)
+}
+
+/** Opens the dual-date picker (U-67) on `opts.initialSide`. */
+export function openDateRangePicker(
+  doc: Document,
+  anchor: AnchorRect,
+  opts: DateRangePickerOptions
+): () => void {
+  let side = opts.initialSide
+  return openPicker(
+    doc,
+    anchor,
+    {
+      ...opts,
+      currentRaw: opts[side].currentRaw,
+      onSelect: (link) => opts.onSelect(side, link),
+      onClear: () => opts.onClear(side),
+    },
+    {
+      first: opts.first,
+      second: opts.second,
+      initialSide: side,
+      onSwitch: (next) => {
+        side = next
+        return opts[next].currentRaw
+      },
+    }
+  )
+}
+
+interface RangeHeader {
+  first: DateRangePickerSide
+  second: DateRangePickerSide
+  initialSide: DateSide
+  /** Makes `side` active; returns its stored value. */
+  onSwitch: (side: DateSide) => string | null
+}
+
+function openPicker(
+  doc: Document,
+  anchor: AnchorRect,
+  opts: DatePickerOptions,
+  range: RangeHeader | null
+): () => void {
   closeActiveDatePicker()
 
   const today = new Date()
-  const initialDate = parsePlaintextDate(opts.currentRaw, today, opts.dateFormat)
+  let currentRaw = opts.currentRaw
+  let initialDate = parsePlaintextDate(currentRaw, today, opts.dateFormat)
   let selectedDate: Date | null = initialDate
   const initialView = initialDate || today
   let viewYear = initialView.getFullYear()
@@ -58,6 +133,47 @@ export function openDatePicker(
 
   stopEvents(pop, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup', 'input'])
 
+  // U-67: side selectors (range mode only); wired to `switchSide` below.
+  const sideButtons = new Map<DateSide, HTMLButtonElement>()
+  if (range) {
+    pop.classList.add('latm-date-range-popover')
+    const sidesEl = doc.createElement('div')
+    sidesEl.className = 'latm-dp-sides'
+    for (const side of ['first', 'second'] as const) {
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = 'latm-dp-side-btn forbid-edit'
+      btn.setAttribute('data-latm-date-side', side)
+      const raw = range[side].currentRaw
+      if (!raw) btn.classList.add('latm-dp-side-empty')
+      // Unset: calendar icon + label; set: the date shorthand alone, so a full date fits.
+      const txt = doc.createElement('span')
+      txt.className = 'latm-truncate'
+      txt.textContent = raw ? formatShortDateDisplay(raw, today, opts.dateFormat) : range[side].label
+      btn.title = range[side].label
+      if (!raw) btn.appendChild(createUiIcon(doc, 'calendar', 12))
+      btn.appendChild(txt)
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        switchSide(side)
+      })
+      sideButtons.set(side, btn)
+    }
+    const arrow = doc.createElement('span')
+    arrow.className = 'latm-dp-sides-arrow'
+    arrow.setAttribute('aria-hidden', 'true')
+    arrow.textContent = '→'
+    sidesEl.append(sideButtons.get('first')!, arrow, sideButtons.get('second')!)
+    pop.appendChild(sidesEl)
+  }
+  const markActiveSide = (active: DateSide) => {
+    for (const [side, btn] of sideButtons) {
+      btn.classList.toggle('latm-dp-side-active', side === active)
+      btn.setAttribute('aria-pressed', String(side === active))
+    }
+  }
+
   const inputWrap = doc.createElement('div')
   inputWrap.className = 'latm-dp-input-wrap'
 
@@ -65,7 +181,8 @@ export function openDatePicker(
   input.type = 'text'
   input.className = 'latm-dp-input forbid-edit'
   input.placeholder = 'today, tomorrow, +3d, Dec 1...'
-  input.value = (opts.currentRaw ?? '').trim().replace(/^\[\[(.+)\]\]$/, '$1')
+  const rawInputValue = (raw: string | null) => (raw ?? '').trim().replace(/^\[\[(.+)\]\]$/, '$1')
+  input.value = rawInputValue(currentRaw)
 
   const previewRow = doc.createElement('div')
   previewRow.className = 'latm-dp-preview-row'
@@ -276,6 +393,25 @@ export function openDatePicker(
   )
   pop.appendChild(footer)
 
+  /** Range mode: points the input, preview, grid, quick actions and Clear at `side`. */
+  function switchSide(side: DateSide) {
+    if (!range) return
+    currentRaw = range.onSwitch(side)
+    initialDate = parsePlaintextDate(currentRaw, today, opts.dateFormat)
+    selectedDate = initialDate
+    const view = initialDate || today
+    viewYear = view.getFullYear()
+    viewMonth = view.getMonth()
+    inputEdited = false
+    input.value = rawInputValue(currentRaw)
+    markActiveSide(side)
+    updatePreview(initialDate, input.value)
+    renderGrid()
+    input.focus()
+    input.select()
+  }
+
+  if (range) markActiveSide(range.initialSide)
   updatePreview(initialDate, input.value)
   renderGrid()
 

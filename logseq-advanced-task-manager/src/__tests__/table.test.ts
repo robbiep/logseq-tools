@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StatusDefinition } from '../model/types'
+import { createDateRangeContent } from '../ui/dateRange'
 import {
   TABLE_COLUMN_WIDTHS,
   TABLE_LABEL_METRICS,
@@ -25,20 +26,20 @@ describe('shared table layouts (U-53)', () => {
   })
 
   it('computes the minimum track width including gaps (row padding excluded)', () => {
-    // 360 + 160 + 74 + 154 + 84 + 168 + 5 × 8 gap (+ 32 padding = the former 1072px).
-    expect(tableMinTrackWidth(TABLE_LAYOUTS.task)).toBe(1040)
-    expect(tableMinTrackWidth(TABLE_LAYOUTS['task-no-project'])).toBe(878)
-    expect(tableMinTrackWidth(TABLE_LAYOUTS.project)).toBe(1004)
+    // 360 + 160 + 74 + 154 + 160 (U-67 Dates range) + 168 + 5 × 8 gap.
+    expect(tableMinTrackWidth(TABLE_LAYOUTS.task)).toBe(1116)
+    expect(tableMinTrackWidth(TABLE_LAYOUTS['task-no-project'])).toBe(954)
+    expect(tableMinTrackWidth(TABLE_LAYOUTS.project)).toBe(1080)
     expect(tableMinTrackWidth([])).toBe(0)
   })
 
   it('emits one CSS rule per layout with its tracks and minimum width', () => {
     const css = tableLayoutCss()
     expect(css).toContain(
-      '.latm-table-layout-task {\n  --latm-table-columns: minmax(360px, 1fr) 160px 74px 154px 84px 168px;\n  --latm-table-min-tracks: 1040px;\n}'
+      '.latm-table-layout-task {\n  --latm-table-columns: minmax(360px, 1fr) 160px 74px 154px 160px 168px;\n  --latm-table-min-tracks: 1116px;\n}'
     )
     expect(css).toContain(
-      '.latm-table-layout-project {\n  --latm-table-columns: minmax(360px, 1fr) 160px 74px 118px 84px 168px;\n  --latm-table-min-tracks: 1004px;\n}'
+      '.latm-table-layout-project {\n  --latm-table-columns: minmax(360px, 1fr) 160px 74px 118px 160px 168px;\n  --latm-table-min-tracks: 1080px;\n}'
     )
     expect(css).toContain('.latm-table-layout-task-no-project {')
   })
@@ -128,13 +129,16 @@ describe('shared table cells', () => {
     expect(none.button.title).toBe('Set priority')
     expect(none.button.textContent).toContain('—')
 
-    const date = createTableDateCell(document, { text: 'Dec 4', title: 'Target: x', overdue: true })
+    const range = createDateRangeContent(document, { first: null, second: '2025-12-04', dateFormat: 'yyyy-MM-dd' })
+    const date = createTableDateCell(document, { content: range, empty: false, title: 'Target: x', overdue: true })
     expect(date.cell.className).toBe('latm-table-col-date')
     expect(date.button.classList.contains('latm-text-danger')).toBe(true)
-    expect(date.button.textContent).toBe('Dec 4')
+    expect(date.button.textContent).toBe('—→Dec 4, 2025')
     expect(date.button.classList.contains('latm-table-cell-empty')).toBe(false)
-    const emptyDate = createTableDateCell(document, { text: null, title: '', overdue: false }).button
-    expect(emptyDate.textContent).toBe('—')
+    const emptyContent = createDateRangeContent(document, { first: null, second: null, dateFormat: 'yyyy-MM-dd' })
+    const emptyDate = createTableDateCell(document, { content: emptyContent, empty: true, title: '', overdue: false }).button
+    expect(emptyDate.textContent).toBe('Dates')
+    expect(emptyDate.querySelector('svg')).not.toBeNull()
     expect(emptyDate.classList.contains('latm-table-cell-empty')).toBe(true)
     // Priority keeps its position when unset (its icon always shows).
     expect(none.button.classList.contains('latm-table-cell-empty')).toBe(false)

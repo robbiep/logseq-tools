@@ -4,7 +4,8 @@ import { labelColorSaver } from './labelColorPalette'
 import type { EntityRecord, ProjectRecord, TaskRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import { openDateRangePicker } from './datePicker'
+import { dateRangeFieldsFor, type DateSide, type EntityDateField } from './dateRange'
 import {
   createProjectInline,
   liveEntityLabels,
@@ -28,7 +29,7 @@ import { openStatusPopover } from './statusPopover'
  */
 
 type Entity = TaskRecord | ProjectRecord
-export type EntityDateField = 'scheduled' | 'due' | 'startDate' | 'targetDate'
+export type { EntityDateField } from './dateRange'
 
 type DialogContext = UiContext
 
@@ -120,23 +121,28 @@ export function openTaskProjectDialog(ctx: DialogContext, task: TaskRecord, anch
 }
 
 /**
- * A date property's picker. `field` must belong to the entity type (`scheduled`/`due` for
- * tasks, `startDate`/`targetDate` for projects). Its arrow opens the stored date's journal page.
+ * The built-in dates' dual picker (U-67): `Scheduled → Due` for tasks, `Start → Target` for
+ * projects, opened on `side` (default: the delivery date, `Due` / `Target`). Its arrow opens the
+ * active side's stored journal page.
  */
-export function openEntityDateDialog(
+export function openEntityDatesDialog(
   ctx: DialogContext,
   entity: Entity,
-  field: EntityDateField,
-  anchor: HTMLElement
+  anchor: HTMLElement,
+  side: DateSide = 'second'
 ): void {
-  const currentRaw = (entity as unknown as Record<EntityDateField, string | null | undefined>)[field] ?? null
-  openDatePicker(ctx.doc, toAnchorRect(anchor), {
-    currentRaw,
+  const fields = dateRangeFieldsFor(entity.entityType)
+  const raw = (field: EntityDateField) =>
+    (entity as unknown as Record<EntityDateField, string | null | undefined>)[field] ?? null
+  openDateRangePicker(ctx.doc, toAnchorRect(anchor), {
+    first: { label: fields.firstLabel, currentRaw: raw(fields.first) },
+    second: { label: fields.secondLabel, currentRaw: raw(fields.second) },
+    initialSide: side,
     onOpenDatePage: ctx.openPage,
     dateFormat: ctx.store.dateFormat,
     startOfWeek: ctx.store.startOfWeek,
-    onSelect: (formatted) => updateEntity(ctx, entity, { [field]: formatted }),
-    onClear: () => updateEntity(ctx, entity, { [field]: null }),
+    onSelect: (s, formatted) => updateEntity(ctx, entity, { [fields[s]]: formatted }),
+    onClear: (s) => updateEntity(ctx, entity, { [fields[s]]: null }),
   })
 }
 

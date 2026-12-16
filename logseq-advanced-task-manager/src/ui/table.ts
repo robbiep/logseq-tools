@@ -51,7 +51,7 @@ export const TABLE_COLUMN_WIDTHS: Readonly<Record<TableColumnKind, { track: stri
   priority: { track: '74px', minPx: 74 },
   project: { track: '154px', minPx: 154 },
   progress: { track: '118px', minPx: 118 },
-  date: { track: '84px', minPx: 84 },
+  date: { track: '160px', minPx: 160 },
   labels: { track: '168px', minPx: 168 },
 }
 
@@ -127,7 +127,7 @@ export type TableHeaderLead = HTMLElement | 'spacer' | 'checkbox-spacer'
 export interface TableHeaderLabels {
   /** `Task` / `Project`. */
   name: string
-  /** `Due` / `Target`. */
+  /** The dates column, `Dates` in both tables (U-67). */
   date: string
 }
 
@@ -269,22 +269,28 @@ export function createTablePriorityCell(doc: Document, priority: Priority | null
 }
 
 export interface TableDateCellOptions {
-  /** Display text (already formatted), `null` for `—`. */
-  text: string | null
+  /** The consolidated date range display (`createDateRangeContent`, U-67). */
+  content: Node[]
+  /** Both dates unset: the cell is muted. */
+  empty: boolean
   title: string
   overdue: boolean
 }
 
-/** Date cell (Tasks Due / Projects Target): short date, red when overdue, `—` when unset. */
+/**
+ * Dates cell (U-67): the Tasks `Scheduled → Due` / Projects `Start → Target` range, red when the
+ * delivery date is overdue, muted when both are unset (Hub style, `<calendar> —`).
+ */
 export function createTableDateCell(doc: Document, opts: TableDateCellOptions): TableCell {
   const cell = createTableCell(doc, 'date')
   const button = cellButton(
     doc,
     opts.overdue ? 'latm-proj-cell-btn latm-tabular-nums latm-text-danger' : 'latm-proj-cell-btn latm-tabular-nums'
   )
-  if (opts.text === null) button.classList.add('latm-table-cell-empty')
+  button.classList.add('latm-date-range')
+  if (opts.empty) button.classList.add('latm-table-cell-empty')
   button.title = opts.title
-  button.textContent = opts.text ?? '—'
+  button.append(...opts.content)
   cell.appendChild(button)
   return { cell, button }
 }

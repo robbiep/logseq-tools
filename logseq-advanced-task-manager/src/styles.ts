@@ -866,6 +866,123 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.2));
 }
 
+/* ---------- Built-in date range (U-67) ---------- */
+.latm-date-range {
+  white-space: nowrap;
+}
+
+.latm-date-range-arrow {
+  opacity: 0.55;
+}
+
+/* Each side of an interactive range (a button) gets its own hover highlight, drawn over the
+   control's hover, so it is clear which date a click opens. The unset side's dash is padded wider
+   to make it an easier target. */
+.latm-date-range-side {
+  border-radius: 4px;
+  transition: background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+button.latm-date-range .latm-date-range-side {
+  padding: 0 2px;
+  /* Trims the hover background 1px top and bottom without changing layout. */
+  clip-path: inset(1px 0 round 4px);
+}
+
+button.latm-date-range .latm-date-range-unset {
+  padding: 0 3px;
+}
+
+/* Task/Project page header: a roomier per-side highlight (+2px each way). */
+.latm-meta-pill.latm-date-range .latm-date-range-side {
+  padding: 2px 4px;
+}
+
+.latm-meta-pill.latm-date-range .latm-date-range-unset {
+  padding: 2px 5px;
+}
+
+/* The highlighted side follows the hovered HALF of the control (U-67, data-latm-hover-side,
+   set by applyDateRangeHover), not the span itself: anywhere in the left half shows the first
+   date, the right half the second, matching where a click opens the picker. */
+button.latm-date-range[data-latm-hover-side='first'] .latm-date-range-side[data-latm-date-side='first'],
+button.latm-date-range[data-latm-hover-side='second'] .latm-date-range-side[data-latm-date-side='second'] {
+  background: var(--ls-quaternary-background-color, rgba(148, 163, 184, 0.3));
+  color: var(--ls-primary-text-color, inherit);
+  opacity: 1;
+}
+
+button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-hover-side] .latm-date-range-side {
+  color: inherit;
+}
+
+.latm-date-range-unset {
+  opacity: 0.6;
+}
+
+/* Tasks Hub: an unset side carries its own calendar icon before the dash. */
+.latm-date-range-unset-marked {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.latm-table-col-date .latm-date-range > .latm-date-range-side {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.latm-group-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.latm-dp-sides {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-dp-side-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+  background: transparent;
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.latm-dp-side-btn:hover {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+}
+
+.latm-dp-side-empty {
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-dp-side-active {
+  border-color: var(--ls-link-text-color, #3b82f6);
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 10%, transparent);
+}
+
+.latm-dp-sides-arrow {
+  flex: none;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-proj-card:hover .latm-hover-reveal {
+  opacity: 0.85;
+}
+
 /* ---------- Custom Entity Page Header (Task & Project) ---------- */
 .latm-entity-header {
   margin: 0 0 18px 0;

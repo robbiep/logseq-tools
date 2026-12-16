@@ -1,10 +1,6 @@
 import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
-import {
-  formatShortDateDisplay,
-  formatShortTimestampDisplay,
-  isDateOverdue,
-} from '../model/dates'
+import { formatShortTimestampDisplay, isDateOverdue } from '../model/dates'
 import { formatTableBadgeLabel } from '../model/views'
 import {
   buildFilteredTaskTree,
@@ -37,9 +33,19 @@ import {
 import { reportFailure, showFailureToast } from '../reportFailure'
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import { openDateRangePicker } from './datePicker'
 import {
-  openEntityDateDialog,
+  createDateRangeContent,
+  createRowDateRangeButton,
+  dateRangeFieldsFor,
+  applyDateRangeTitle,
+  dateRangeTitle,
+  dateSideFromEvent,
+  trackDateRangeHover,
+  isDateRangeEmpty,
+} from './dateRange'
+import {
+  openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
@@ -606,38 +612,22 @@ export function renderGroupedList(
       )
     }
 
+    // U-67: one Dates action, the dual picker on `Due`, seeded from the first selected task.
     bar.appendChild(
-      makeActionBtn('due', 'Due', 'calendar', (btn) => {
+      makeActionBtn('dates', 'Dates', 'calendar', (btn) => {
         const firstTask = store.getTask(selectedNames[0])
-        openDatePicker(doc, toAnchorRect(btn), {
-          currentRaw: firstTask?.due ?? null,
+        const fields = dateRangeFieldsFor('task')
+        openDateRangePicker(doc, toAnchorRect(btn), {
+          first: { label: fields.firstLabel, currentRaw: firstTask?.scheduled ?? null },
+          second: { label: fields.secondLabel, currentRaw: firstTask?.due ?? null },
+          initialSide: 'second',
           dateFormat: store.dateFormat,
           startOfWeek: store.startOfWeek,
-          onSelect: (formatted) => {
-            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { due: formatted }))
+          onSelect: (side, formatted) => {
+            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { [fields[side]]: formatted }))
           },
-          onClear: () => {
-            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { due: null }))
-          },
-        })
-      })
-    )
-
-    bar.appendChild(
-      makeActionBtn('scheduled', 'Scheduled', 'clock', (btn) => {
-        const firstTask = store.getTask(selectedNames[0])
-        openDatePicker(doc, toAnchorRect(btn), {
-          currentRaw: firstTask?.scheduled ?? null,
-          dateFormat: store.dateFormat,
-          startOfWeek: store.startOfWeek,
-          onSelect: (formatted) => {
-            reportFailure(
-              ctx,
-              mutations.bulkUpdateTaskFields(selectedNames, { scheduled: formatted })
-            )
-          },
-          onClear: () => {
-            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { scheduled: null }))
+          onClear: (side) => {
+            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { [fields[side]]: null }))
           },
         })
       })
@@ -910,10 +900,13 @@ export function renderGroupedList(
     }
     const task = latestTask(meta)
     if (!task) return
-    dispatchRowAction(ctx, action as Exclude<RowAction, 'subtask-toggle'>, task, controlEl)
+    dispatchRowAction(ctx, action as Exclude<RowAction, 'subtask-toggle'>, task, controlEl, e)
   }
 
   container.addEventListener('mousedown', onListMouseDown)
+  // U-67: per-half hover of the Dates controls (rows carry no listeners).
+  container.addEventListener('mousemove', trackDateRangeHover)
+  container.addEventListener('mouseout', trackDateRangeHover)
   container.addEventListener('click', onListClickCapture, true)
   container.addEventListener('click', onListClick)
   activeCleanups.push(() => {
@@ -1056,7 +1049,9 @@ export function renderGroupedList(
         groupProgressEls = { fill, count: cnt }
         meta.appendChild(progWrap)
 
-        if (proj.targetDate) {
+        // Start → Target (U-67), display only (the header toggles the group).
+        const groupDates = { first: proj.startDate, second: proj.targetDate }
+        if (!isDateRangeEmpty(groupDates)) {
           const dueBadge = doc.createElement('span')
           const overdue = isDateOverdue(
             proj.targetDate,
@@ -1064,8 +1059,11 @@ export function renderGroupedList(
             undefined,
             store.dateFormat
           )
-          dueBadge.className = `latm-tabular-nums ${overdue ? 'latm-text-danger' : ''}`
-          dueBadge.textContent = formatShortDateDisplay(proj.targetDate, undefined, store.dateFormat)
+          dueBadge.className = `latm-date-range latm-group-dates latm-tabular-nums ${overdue ? 'latm-text-danger' : ''}`
+          dueBadge.title = dateRangeTitle(dateRangeFieldsFor('project'), groupDates, store.dateFormat)
+          dueBadge.append(
+            ...createDateRangeContent(doc, { ...groupDates, dateFormat: store.dateFormat, iconSize: 11, emptyMarker: true })
+          )
           meta.appendChild(dueBadge)
         }
       } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
@@ -1186,7 +1184,7 @@ export function renderGroupedList(
           createTableHeaderRow(doc, {
             layout: taskTableLayout,
             className: 'latm-task-table-header',
-            labels: { name: 'Task', date: 'Due' },
+            labels: { name: 'Task', date: 'Dates' },
             lead,
           })
         )
@@ -1600,7 +1598,8 @@ function dispatchRowAction(
   ctx: UiContext,
   action: Exclude<RowAction, 'subtask-toggle'>,
   task: TaskRecord,
-  actionEl: HTMLElement
+  actionEl: HTMLElement,
+  event: MouseEvent
 ): void {
   // Same dialogs (and F1.6 filter/open buttons) as the Task page header.
   switch (action) {
@@ -1611,7 +1610,8 @@ function dispatchRowAction(
       openEntityPriorityDialog(ctx, task, actionEl)
       return
     case 'date':
-      openEntityDateDialog(ctx, task, 'due', actionEl)
+      // U-67: the dual picker, on the side clicked (else `Due`).
+      openEntityDatesDialog(ctx, task, actionEl, dateSideFromEvent(event))
       return
     case 'labels':
       openEntityLabelsDialog(ctx, task, actionEl)
@@ -1906,7 +1906,7 @@ function renderTaskRowAndSubtasks(
     return projBtn
   }
 
-  const dateText = task.due ?? task.scheduled
+  const dateValues = { first: task.scheduled, second: task.due }
   const dueOverdue = isDateOverdue(task.due, doneOrCanceled, undefined, store.dateFormat)
   const rawTs =
     opts.activeSortBy === 'created'
@@ -1980,12 +1980,20 @@ function renderTaskRowAndSubtasks(
       row.appendChild(projCol)
     }
 
-    // Due / Scheduled date
+    // Dates: Scheduled → Due (U-67)
     const date = createTableDateCell(doc, {
-      text: dateText ? formatShortDateDisplay(dateText, undefined, store.dateFormat) : null,
-      title: task.due ? `Due: ${task.due}` : task.scheduled ? `Scheduled: ${task.scheduled}` : 'Set due date',
+      content: createDateRangeContent(doc, {
+        ...dateValues,
+        dateFormat: store.dateFormat,
+        iconSize: 12,
+        emptyMarker: true,
+        fields: dateRangeFieldsFor('task'),
+      }),
+      empty: isDateRangeEmpty(dateValues),
+      title: '',
       overdue: dueOverdue,
     })
+    applyDateRangeTitle(date.button, dateRangeFieldsFor('task'), dateValues, store.dateFormat)
     date.button.setAttribute('data-latm-row-action', 'date')
 
     const labels = createTableLabelsCell(doc, task.labels, settings.labelColors)
@@ -2049,7 +2057,7 @@ function renderTaskRowAndSubtasks(
       left.appendChild(progPill)
     }
 
-    // Right cluster: Labels (header-style pills, U-48), Project badge, Due date
+    // Right cluster: Labels (header-style pills, U-48), Project badge, Dates
     const right = doc.createElement('div')
     right.className = 'latm-task-row-right'
 
@@ -2071,29 +2079,13 @@ function renderTaskRowAndSubtasks(
       right.appendChild(createProjectCellContent())
     }
 
-    const dateBtn = doc.createElement('button')
-    dateBtn.type = 'button'
-    dateBtn.className = dateText
-      ? 'latm-row-date-btn forbid-edit'
-      : 'latm-row-ghost-btn latm-hover-reveal forbid-edit'
-    if (dueOverdue) dateBtn.classList.add('latm-text-danger')
-    dateBtn.title = task.due
-      ? `Due: ${task.due}`
-      : task.scheduled
-        ? `Scheduled: ${task.scheduled}`
-        : 'Set due date'
-    dateBtn.appendChild(createUiIcon(doc, 'calendar', 11))
-    if (dateText) {
-      const dateLbl = doc.createElement('span')
-      dateLbl.className = 'latm-tabular-nums'
-      dateLbl.textContent = formatShortDateDisplay(dateText, undefined, store.dateFormat)
-      dateBtn.appendChild(dateLbl)
-    } else {
-      // Empty state: hover-revealed ghost button shows icon + "Due" (mirrors "+ Project").
-      const dueLbl = doc.createElement('span')
-      dueLbl.textContent = 'Due'
-      dateBtn.appendChild(dueLbl)
-    }
+    // Dates: Scheduled → Due (U-67); a ghost `Dates` on row hover while both are unset.
+    const dateBtn = createRowDateRangeButton(doc, {
+      ...dateValues,
+      fields: dateRangeFieldsFor('task'),
+      dateFormat: store.dateFormat,
+      overdue: dueOverdue,
+    })
     dateBtn.setAttribute('data-latm-row-action', 'date')
     right.appendChild(dateBtn)
 

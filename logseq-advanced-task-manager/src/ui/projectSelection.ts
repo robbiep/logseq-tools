@@ -1,7 +1,8 @@
 import type { ProjectRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
+import { openDateRangePicker } from './datePicker'
+import { dateRangeFieldsFor } from './dateRange'
 import { createUiIcon } from './icons'
 import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
@@ -138,29 +139,6 @@ export function createProjectSelectionController(opts: {
       bar.appendChild(btn)
     }
 
-    const addDateAction = (
-      actionKey: string,
-      label: string,
-      iconName: Parameters<typeof createUiIcon>[1],
-      field: 'startDate' | 'targetDate'
-    ) =>
-      addActionBtn(actionKey, label, iconName, (btn) => {
-        openDatePicker(doc, toAnchorRect(btn), {
-          currentRaw: firstProject?.[field] ?? null,
-          dateFormat: store.dateFormat,
-          startOfWeek: store.startOfWeek,
-          onSelect: (formatted) => {
-            reportFailure(
-              ctx,
-              mutations.bulkUpdateProjectFields(selectedNames, { [field]: formatted })
-            )
-          },
-          onClear: () => {
-            reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [field]: null }))
-          },
-        })
-      })
-
     addSep()
 
     addActionBtn('status', 'Status', 'status', (btn) => {
@@ -184,8 +162,23 @@ export function createProjectSelectionController(opts: {
       })
     })
 
-    addDateAction('start', 'Start', 'clock', 'startDate')
-    addDateAction('target', 'Target', 'calendar', 'targetDate')
+    // U-67: one Dates action, the dual picker on `Target`, seeded from the first selected project.
+    addActionBtn('dates', 'Dates', 'calendar', (btn) => {
+      const fields = dateRangeFieldsFor('project')
+      openDateRangePicker(doc, toAnchorRect(btn), {
+        first: { label: fields.firstLabel, currentRaw: firstProject?.startDate ?? null },
+        second: { label: fields.secondLabel, currentRaw: firstProject?.targetDate ?? null },
+        initialSide: 'second',
+        dateFormat: store.dateFormat,
+        startOfWeek: store.startOfWeek,
+        onSelect: (side, formatted) => {
+          reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [fields[side]]: formatted }))
+        },
+        onClear: (side) => {
+          reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [fields[side]]: null }))
+        },
+      })
+    })
 
     addActionBtn('labels', 'Labels', 'tag', (btn) => {
       const records = selectedNames

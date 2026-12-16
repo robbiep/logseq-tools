@@ -8,7 +8,8 @@ export interface MetaPillOptions {
   modifierClass?: string
   /** Pill content (icon + label). */
   content: Node[]
-  onEdit: (anchor: HTMLElement) => void
+  /** `e` is the click, e.g. to tell which part of the pill was hit (U-67 date range). */
+  onEdit: (anchor: HTMLElement, e: MouseEvent) => void
 }
 
 export function createMetaPill(doc: Document, opts: MetaPillOptions): HTMLButtonElement {
@@ -19,7 +20,7 @@ export function createMetaPill(doc: Document, opts: MetaPillOptions): HTMLButton
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    opts.onEdit(btn)
+    opts.onEdit(btn, e)
   })
   return btn
 }

@@ -1413,9 +1413,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projRow.querySelector('.latm-proj-title')?.textContent).toBe('Ship API v3 Platform')
   })
 
-  it('list view due control: empty shows hover-revealed calendar + "Due"; populated shows date without "Due"', () => {
+  it('list view dates control (U-67): empty shows hover-revealed calendar + dash; one unset side carries the calendar', () => {
     const t1 = ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!
-    ctx.store.upsertLocalEntity({ ...t1, due: '2026-01-05' })
+    ctx.store.upsertLocalEntity({ ...t1, due: '2026-01-05', scheduled: null })
     renderTasksHub(container, ctx, state)
 
     const dateBtnFor = (ticket: string) =>
@@ -1426,15 +1426,28 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const empty = dateBtnFor('T-4')
     expect(empty.classList.contains('latm-hover-reveal')).toBe(true)
     expect(empty.querySelector('svg')).toBeTruthy()
-    expect(empty.textContent).toBe('Due')
-    expect(empty.title).toBe('Set due date')
+    expect(empty.textContent).toBe('—')
+    expect(empty.title).toBe('Set dates')
 
     const populated = dateBtnFor('T-1')
     expect(populated.classList.contains('latm-row-date-btn')).toBe(true)
     expect(populated.classList.contains('latm-hover-reveal')).toBe(false)
-    expect(populated.querySelector('svg')).toBeTruthy()
-    expect(populated.textContent).not.toContain('Due')
-    expect(populated.title).toBe('Due: 2026-01-05')
+    // The icon marks the empty Scheduled side only, not the whole control.
+    expect(populated.querySelectorAll('svg')).toHaveLength(1)
+    expect(populated.querySelector('[data-latm-date-side="first"] svg')).toBeTruthy()
+    expect(populated.querySelector('[data-latm-date-side="first"]')!.textContent).toBe('—')
+    expect(populated.querySelector('[data-latm-date-side="second"]')!.textContent).toContain('Jan 5')
+    // No whole-control tooltip once a date is set: each half shows its own on hover.
+    expect(populated.hasAttribute('title')).toBe(false)
+    expect(populated.getAttribute('aria-label')).toMatch(/^Scheduled: — → Due: Jan 5/)
+    expect(populated.querySelector('[data-latm-date-side="second"]')!.getAttribute('data-latm-date-label')).toBe('Due Date')
+
+    // A click on the unset Scheduled side opens the dual picker there; elsewhere → Due.
+    ;(populated.querySelector('[data-latm-date-side="first"]') as HTMLElement).click()
+    const active = () => document.querySelector('.latm-dp-side-active')?.getAttribute('data-latm-date-side')
+    expect(active()).toBe('first')
+    ;(empty.querySelector('svg') as SVGElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(active()).toBe('second')
   })
 
   it('clicking the assigned project pill opens the project dialog (like the Task page) while keeping unassigned + Project picker', () => {
@@ -2618,7 +2631,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       const actions = Array.from(bulkBar()!.querySelectorAll('[data-latm-bulk-action]')).map((el) =>
         el.getAttribute('data-latm-bulk-action')
       )
-      expect(actions).toEqual(['status', 'priority', 'start', 'target', 'labels', 'clone', 'delete'])
+      expect(actions).toEqual(['status', 'priority', 'dates', 'labels', 'clone', 'delete'])
 
       const projByTicket = new Map(
         ctx.store.getAllProjects().map((p) => [p.ticketId, p.originalName])
@@ -2666,7 +2679,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(taskHeader.classList.contains('latm-table-header')).toBe(true)
       expect(taskHeader.classList.contains('latm-table-layout-task')).toBe(true)
       expect(Array.from(taskHeader.children).map((c) => c.textContent)).toEqual([
-        'Task', 'Status', 'Priority', 'Project', 'Due', 'Labels',
+        'Task', 'Status', 'Priority', 'Project', 'Dates', 'Labels',
       ])
       const taskRow = taskWrap.querySelector('.latm-task-row-table')!
       expect(taskRow.classList.contains('latm-table-row')).toBe(true)
@@ -2685,7 +2698,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       const projHeader = projWrap.querySelector('.latm-proj-table-header')!
       expect(projHeader.classList.contains('latm-table-header')).toBe(true)
       expect(Array.from(projHeader.children).map((c) => c.textContent)).toEqual([
-        'Project', 'Status', 'Priority', 'Progress', 'Target', 'Labels',
+        'Project', 'Status', 'Priority', 'Progress', 'Dates', 'Labels',
       ])
       const projRow = projWrap.querySelector('.latm-proj-row')!
       expect(projRow.classList.contains('latm-table-row')).toBe(true)
@@ -3692,7 +3705,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const colHeaders = Array.from(
       container.querySelector('.latm-task-table-header')!.querySelectorAll('[role="columnheader"]')
     ).map((el) => el.textContent)
-    expect(colHeaders).toEqual(['Task', 'Status', 'Priority', 'Due', 'Labels'])
+    expect(colHeaders).toEqual(['Task', 'Status', 'Priority', 'Dates', 'Labels'])
 
     // Verify interactive cell picker works in Table mode and subtasks indent on .latm-table-col-name
     const t1Row = container.querySelector('[data-latm-task-ticket="T-1"]') as HTMLElement
@@ -3853,8 +3866,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     // Styles widen Hub container and give 1fr to title while keeping fixed Status/Project columns & nowrap
     expect(STYLES).toMatch(/\.latm-hub-main-container\s+\.cp__sidebar-main-content\s*\{[^}]*max-width:\s*min\(1280px,\s*100%\)/s)
     // Shared table layouts (U-53): shared columns have the same tracks in both tables.
-    expect(STYLES).toMatch(/\.latm-table-layout-task\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+154px\s+84px\s+168px;/s)
-    expect(STYLES).toMatch(/\.latm-table-layout-project\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+118px\s+84px\s+168px;/s)
+    expect(STYLES).toMatch(/\.latm-table-layout-task\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+154px\s+160px\s+168px;/s)
+    expect(STYLES).toMatch(/\.latm-table-layout-project\s*\{[^}]*--latm-table-columns:\s*minmax\(360px,\s*1fr\)\s+160px\s+74px\s+118px\s+160px\s+168px;/s)
     expect(STYLES).toMatch(/\.latm-proj-status-pill\s*\{[^}]*white-space:\s*nowrap/s)
     expect(STYLES).toMatch(/\.latm-proj-cell-btn\s*\{[^}]*white-space:\s*nowrap/s)
   })
