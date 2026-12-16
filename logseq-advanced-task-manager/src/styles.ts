@@ -5274,7 +5274,7 @@ ${tableLayoutCss()}
 
 .latm-cprop-node-chips > .latm-cprop-option-chip > .latm-cprop-option-text {
   flex: 1 1 auto;
-  cursor: pointer;
+  cursor: default;
 }
 
 .latm-cprop-node-popover .latm-rename-error {
