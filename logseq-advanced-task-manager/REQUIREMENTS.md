@@ -483,7 +483,7 @@ When the user navigates to any Project page:
   - `Advanced Task Manager: New Task` (also inserts the link into the current block if one is being edited; otherwise just creates the Task)
   - `Advanced Task Manager: New Project` (creates the Project; no link insertion)
   - `Advanced Task Manager: Promote Current Block to Task`
-- **Create modals:** New Task has Title (with `[[` page autocomplete), Status, Priority, Project, Scheduled Date, Due Date, and Labels; New Project has Title, Status, Priority, Start Date, Target Date, and Labels.
+- **Create modals:** New Task has Title (with `[[` page autocomplete), Status, Priority, Project, Scheduled Date, Due Date, and Labels; New Project has Title, Status, Priority, Start Date, Target Date, and Labels. Both build their property controls from the shared fields in `src/ui/modalPickerFields.ts` (U-49): status popover, priority picker, date pickers (graph `dateFormat` / `startOfWeek`, natural-language entry, `No date` clear), project picker (tasks), and the labels picker with colored chips, label creation, color editing, and rename/delete kept in sync with the modal's selection; no native `<select>` or free-text date/label inputs, and no F1.6 filter/open-page buttons.
 
 ---
 

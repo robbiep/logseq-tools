@@ -1,4 +1,4 @@
-import { formatJournalDateLink, formatShortDateDisplay, parsePlaintextDate } from '../model/dates'
+import { formatJournalDateLink, parsePlaintextDate } from '../model/dates'
 import { parseBlockForPromotion } from '../model/legacy'
 import { sanitizeTitleForPageName } from '../model/naming'
 import type {
@@ -12,31 +12,25 @@ import type {
 } from '../model/types'
 import {
   getDefaultStatusName,
-  getLabelColor,
   orderStatusesByGroup,
-  PRIORITY_COLORS,
   PRIORITY_ORDER,
-  resolveStatusDefinition,
 } from '../model/workflows'
 import { promoteBlockToTask } from '../data/promote'
 import type { LiveTicketConflict, TicketReconciler } from '../data/reconcile'
 import { isGraphChangedError } from '../data/graphChanged'
-import { reportFailure, showErrorMessageToast, showFailureToast } from '../reportFailure'
+import { showErrorMessageToast, showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
-import { openDatePicker } from './datePicker'
-import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
-import { PageAutocompleteController } from './pageAutocomplete'
+import { createUiIcon } from './icons'
 import {
-  createProjectInline,
-  openLabelsPicker,
-  openPriorityPicker,
-  openProjectPicker,
-} from './pickers'
-import { labelEditHandlers } from './optionEditActions'
-import { labelColorSaver } from './labelColorPalette'
+  createModalDateField,
+  createModalLabelsField,
+  createModalPriorityField,
+  createModalProjectField,
+  createModalStatusField,
+} from './modalPickerFields'
+import { PageAutocompleteController } from './pageAutocomplete'
 import { closeAllPopovers, closeTopPopovers, hasAnyActivePopover } from './popoverManager'
-import { stopEvents, toAnchorRect } from './popoverPosition'
-import { openStatusPopover } from './statusPopover'
+import { stopEvents } from './popoverPosition'
 
 const modalStack: Array<() => void> = []
 
@@ -260,281 +254,38 @@ export function openCreateTaskModal(
   const errorEl = doc.createElement('div')
   errorEl.className = 'latm-form-error'
 
-  let selectedStatus = defaults.status ?? getDefaultStatusName('task', store.settings)
-  let selectedPriority: Priority | null = defaults.priority ?? null
-  let selectedProject: string | null = defaults.project ?? null
-  let selectedScheduled: string | null = null
-  let selectedDue: string | null = null
-  let selectedLabels: string[] = []
-
-  const resolveProject = (projName: string | null): ProjectRecord | null =>
-    projName ? store.getProject(projName) : null
-
-  const appendChevron = (btn: HTMLButtonElement) => {
-    const chev = doc.createElement('span')
-    chev.className = 'latm-picker-trigger-chevron'
-    chev.appendChild(createUiIcon(doc, 'chevronDown', 13))
-    btn.appendChild(chev)
-  }
-
-  // Status picker trigger
-  const statusBtn = doc.createElement('button')
-  statusBtn.type = 'button'
-  statusBtn.className = 'latm-picker-trigger forbid-edit'
-  statusBtn.dataset.latmField = 'status'
-  const renderStatusBtn = () => {
-    statusBtn.textContent = ''
-    const statusDef = resolveStatusDefinition('task', selectedStatus, store.settings)
-    statusBtn.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
-    const lbl = doc.createElement('span')
-    lbl.className = 'latm-picker-trigger-label'
-    lbl.textContent = statusDef.name
-    statusBtn.appendChild(lbl)
-    appendChevron(statusBtn)
-  }
-  statusBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    closeAllPopovers()
-    openStatusPopover(doc, toAnchorRect(statusBtn), {
-      entityType: 'task',
-      statuses: store.settings.taskStatuses,
-      statusGroups: store.settings.taskStatusGroups,
-      currentStatus: selectedStatus,
-      onSelect: (nextStatus) => {
-        selectedStatus = nextStatus
-        renderStatusBtn()
-      },
-    })
-  })
-  renderStatusBtn()
-
-  // Priority picker trigger
-  const priorityBtn = doc.createElement('button')
-  priorityBtn.type = 'button'
-  priorityBtn.className = 'latm-picker-trigger forbid-edit'
-  priorityBtn.dataset.latmField = 'priority'
-  const renderPriorityBtn = () => {
-    priorityBtn.textContent = ''
-    priorityBtn.classList.toggle('latm-picker-trigger-muted', !selectedPriority)
-    priorityBtn.appendChild(createPriorityIcon(doc, selectedPriority, 13))
-    const lbl = doc.createElement('span')
-    lbl.className = 'latm-picker-trigger-label'
-    lbl.textContent = selectedPriority ?? 'No Priority'
-    if (selectedPriority) {
-      lbl.style.color = PRIORITY_COLORS[selectedPriority]
-    }
-    priorityBtn.appendChild(lbl)
-    appendChevron(priorityBtn)
-  }
-  priorityBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    closeAllPopovers()
-    openPriorityPicker(doc, toAnchorRect(priorityBtn), selectedPriority, (nextPrio) => {
-      selectedPriority = nextPrio
-      renderPriorityBtn()
-    })
-  })
-  renderPriorityBtn()
-
-  // Project picker trigger
-  const projectBtn = doc.createElement('button')
-  projectBtn.type = 'button'
-  projectBtn.className = 'latm-picker-trigger forbid-edit'
-  projectBtn.dataset.latmField = 'project'
-  const renderProjectBtn = () => {
-    projectBtn.textContent = ''
-    const proj = resolveProject(selectedProject)
-    projectBtn.classList.toggle('latm-picker-trigger-muted', !selectedProject)
-    projectBtn.appendChild(createUiIcon(doc, 'project', 13))
-    const lbl = doc.createElement('span')
-    lbl.className = 'latm-picker-trigger-label'
-    lbl.textContent = proj
-      ? `[${proj.ticketId}] ${proj.title}`
-      : (selectedProject ?? 'No Project')
-    projectBtn.appendChild(lbl)
-    appendChevron(projectBtn)
-  }
-  projectBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    closeAllPopovers()
-    openProjectPicker(doc, toAnchorRect(projectBtn), {
-      projects: store.getAllProjects(),
-      currentProject: selectedProject,
-      settings: store.settings,
-      onSelect: (nextProj) => {
-        selectedProject = nextProj
-        renderProjectBtn()
-      },
-      onCreateNewProject: (title) => {
-        reportFailure(
-          ctx,
-          createProjectInline(ctx, title).then((created) => {
-            if (created) {
-              selectedProject = created.originalName
-              renderProjectBtn()
-            }
-          })
-        )
-      },
-    })
-  })
-  renderProjectBtn()
-
-  // Scheduled Date picker trigger
-  const scheduledBtn = doc.createElement('button')
-  scheduledBtn.type = 'button'
-  scheduledBtn.className = 'latm-picker-trigger forbid-edit'
-  scheduledBtn.dataset.latmField = 'scheduled'
-  const renderScheduledBtn = () => {
-    scheduledBtn.textContent = ''
-    scheduledBtn.classList.toggle('latm-picker-trigger-muted', !selectedScheduled)
-    scheduledBtn.appendChild(createUiIcon(doc, 'calendar', 13))
-    const lbl = doc.createElement('span')
-    lbl.className = 'latm-picker-trigger-label'
-    lbl.textContent = selectedScheduled ? formatShortDateDisplay(selectedScheduled, undefined, store.dateFormat) : 'No date'
-    scheduledBtn.appendChild(lbl)
-    appendChevron(scheduledBtn)
-  }
-  scheduledBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    closeAllPopovers()
-    openDatePicker(doc, toAnchorRect(scheduledBtn), {
-      currentRaw: selectedScheduled,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        selectedScheduled = formatted
-        renderScheduledBtn()
-      },
-      onClear: () => {
-        selectedScheduled = null
-        renderScheduledBtn()
-      },
-    })
-  })
-  renderScheduledBtn()
-
-  // Due Date picker trigger
-  const dueBtn = doc.createElement('button')
-  dueBtn.type = 'button'
-  dueBtn.className = 'latm-picker-trigger forbid-edit'
-  dueBtn.dataset.latmField = 'due'
-  const renderDueBtn = () => {
-    dueBtn.textContent = ''
-    dueBtn.classList.toggle('latm-picker-trigger-muted', !selectedDue)
-    dueBtn.appendChild(createUiIcon(doc, 'calendar', 13))
-    const lbl = doc.createElement('span')
-    lbl.className = 'latm-picker-trigger-label'
-    lbl.textContent = selectedDue ? formatShortDateDisplay(selectedDue, undefined, store.dateFormat) : 'No date'
-    dueBtn.appendChild(lbl)
-    appendChevron(dueBtn)
-  }
-  dueBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    closeAllPopovers()
-    openDatePicker(doc, toAnchorRect(dueBtn), {
-      currentRaw: selectedDue,
-      dateFormat: store.dateFormat,
-      startOfWeek: store.startOfWeek,
-      onSelect: (formatted) => {
-        selectedDue = formatted
-        renderDueBtn()
-      },
-      onClear: () => {
-        selectedDue = null
-        renderDueBtn()
-      },
-    })
-  })
-  renderDueBtn()
-
-  // Labels picker trigger & chips
-  const labelsField = doc.createElement('div')
-  labelsField.className = 'latm-modal-labels-field forbid-edit'
-  labelsField.dataset.latmField = 'labels'
-  const openLabelsFrom = (anchorEl: HTMLElement) => {
-    closeAllPopovers()
-    openLabelsPicker(doc, toAnchorRect(anchorEl), {
-      selectedLabels: [...selectedLabels],
-      availableLabels: Array.from(store.allLabels ?? []),
-      labelColors: store.settings.labelColors,
-      onLabelColorChange: labelColorSaver(ctx),
-      edit: labelEditHandlers(ctx, {
-        onSelectionEdited: (next) => {
-          selectedLabels = next
-          renderLabelsField()
-        },
-      }),
-      onChange: (next) => {
-        selectedLabels = next
-        renderLabelsField()
-      },
-    })
-  }
-  const renderLabelsField = () => {
-    labelsField.textContent = ''
-    for (const label of selectedLabels) {
-      const color = getLabelColor(label, store.settings.labelColors)
-      const chip = doc.createElement('button')
-      chip.type = 'button'
-      chip.className = 'latm-label-chip forbid-edit'
-      chip.style.backgroundColor = `${color}20`
-      chip.style.color = color
-      chip.textContent = label
-      chip.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        openLabelsFrom(chip)
-      })
-      labelsField.appendChild(chip)
-    }
-
-    const addLabelBtn = doc.createElement('button')
-    addLabelBtn.type = 'button'
-    addLabelBtn.className = 'latm-meta-pill latm-meta-pill-muted forbid-edit'
-    addLabelBtn.appendChild(createUiIcon(doc, 'tag', 12))
-    const lblTxt = doc.createElement('span')
-    lblTxt.textContent = selectedLabels.length > 0 ? '+' : 'Add labels...'
-    addLabelBtn.appendChild(lblTxt)
-    addLabelBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openLabelsFrom(addLabelBtn)
-    })
-    labelsField.appendChild(addLabelBtn)
-  }
-  labelsField.addEventListener('click', (e) => {
-    if (e.target === labelsField) {
-      e.preventDefault()
-      e.stopPropagation()
-      openLabelsFrom(labelsField)
-    }
-  })
-  renderLabelsField()
+  const statusField = createModalStatusField(
+    ctx,
+    'task',
+    defaults.status ?? getDefaultStatusName('task', store.settings)
+  )
+  const priorityField = createModalPriorityField(ctx, defaults.priority ?? null)
+  const projectField = createModalProjectField(ctx, defaults.project ?? null)
+  const scheduledField = createModalDateField(ctx, 'scheduled')
+  const dueField = createModalDateField(ctx, 'due')
+  const labelsField = createModalLabelsField(ctx)
 
   const grid1 = doc.createElement('div')
   grid1.className = 'latm-form-grid-2'
-  grid1.append(makeField(doc, 'Status', statusBtn), makeField(doc, 'Priority', priorityBtn))
+  grid1.append(
+    makeField(doc, 'Status', statusField.el),
+    makeField(doc, 'Priority', priorityField.el)
+  )
 
   const grid2 = doc.createElement('div')
   grid2.className = 'latm-form-grid-2'
   grid2.append(
-    makeField(doc, 'Scheduled Date', scheduledBtn),
-    makeField(doc, 'Due Date', dueBtn)
+    makeField(doc, 'Scheduled Date', scheduledField.el),
+    makeField(doc, 'Due Date', dueField.el)
   )
 
   body.append(
     makeField(doc, 'Title', titleInput),
     errorEl,
     grid1,
-    makeField(doc, 'Project', projectBtn),
+    makeField(doc, 'Project', projectField.el),
     grid2,
-    makeField(doc, 'Labels', labelsField)
+    makeField(doc, 'Labels', labelsField.el)
   )
 
   const footer = doc.createElement('div')
@@ -562,13 +313,13 @@ export function openCreateTaskModal(
     try {
       const res = await mutations.createTask({
         title: titleInput.value,
-        status: selectedStatus,
-        priority: selectedPriority,
-        project: selectedProject,
+        status: statusField.get(),
+        priority: priorityField.get(),
+        project: projectField.get(),
         parentTask: defaults.parentTask ?? null,
-        scheduled: selectedScheduled,
-        due: selectedDue,
-        labels: [...selectedLabels],
+        scheduled: scheduledField.get(),
+        due: dueField.get(),
+        labels: labelsField.get(),
       })
       close()
       if (res.titleChanged) {
@@ -629,39 +380,28 @@ export function openCreateProjectModal(
   const errorEl = doc.createElement('div')
   errorEl.className = 'latm-form-error'
 
-  const statusSel = makeStatusSelect(
-    doc,
+  const statusField = createModalStatusField(
+    ctx,
     'project',
-    store.settings.projectStatuses,
-    defaults.status ?? getDefaultStatusName('project', store.settings),
-    store.settings.projectStatusGroups
+    defaults.status ?? getDefaultStatusName('project', store.settings)
   )
-  const prioSel = makePrioritySelect(doc, null)
-
-  const startInput = doc.createElement('input')
-  startInput.type = 'text'
-  startInput.className = 'latm-input forbid-edit'
-  startInput.placeholder = 'today, Nov 26...'
-
-  const targetInput = doc.createElement('input')
-  targetInput.type = 'text'
-  targetInput.className = 'latm-input forbid-edit'
-  targetInput.placeholder = 'Dec 15, +2w...'
-
-  const labelsInput = doc.createElement('input')
-  labelsInput.type = 'text'
-  labelsInput.className = 'latm-input forbid-edit'
-  labelsInput.placeholder = 'Comma-separated (e.g. engineering, q4)'
+  const priorityField = createModalPriorityField(ctx, null)
+  const startField = createModalDateField(ctx, 'start-date')
+  const targetField = createModalDateField(ctx, 'target-date')
+  const labelsField = createModalLabelsField(ctx)
 
   const grid1 = doc.createElement('div')
   grid1.className = 'latm-form-grid-2'
-  grid1.append(makeField(doc, 'Status', statusSel), makeField(doc, 'Priority', prioSel))
+  grid1.append(
+    makeField(doc, 'Status', statusField.el),
+    makeField(doc, 'Priority', priorityField.el)
+  )
 
   const grid2 = doc.createElement('div')
   grid2.className = 'latm-form-grid-2'
   grid2.append(
-    makeField(doc, 'Start Date', startInput),
-    makeField(doc, 'Target Date', targetInput)
+    makeField(doc, 'Start Date', startField.el),
+    makeField(doc, 'Target Date', targetField.el)
   )
 
   body.append(
@@ -669,7 +409,7 @@ export function openCreateProjectModal(
     errorEl,
     grid1,
     grid2,
-    makeField(doc, 'Labels', labelsInput)
+    makeField(doc, 'Labels', labelsField.el)
   )
 
   const footer = doc.createElement('div')
@@ -695,17 +435,13 @@ export function openCreateProjectModal(
     submitBtn.disabled = true
     errorEl.textContent = ''
     try {
-      const labels = labelsInput.value
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
       const res = await mutations.createProject({
         title: titleInput.value,
-        status: statusSel.value,
-        priority: (prioSel.value || null) as Priority | null,
-        startDate: startInput.value.trim() || null,
-        targetDate: targetInput.value.trim() || null,
-        labels,
+        status: statusField.get(),
+        priority: priorityField.get(),
+        startDate: startField.get(),
+        targetDate: targetField.get(),
+        labels: labelsField.get(),
       })
       close()
       if (res.titleChanged) {
