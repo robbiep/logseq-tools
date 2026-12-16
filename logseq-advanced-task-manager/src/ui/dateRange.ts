@@ -12,7 +12,7 @@
  * anything else (icon, arrow, `Dates`) opens it on the delivery side (`second`).
  */
 import type { EntityType } from '../model/types'
-import { formatShortDateDisplay } from '../model/dates'
+import { formatShortDateDisplay, parsePlaintextDate } from '../model/dates'
 import type { DateSide } from './datePicker'
 import { createUiIcon } from './icons'
 
@@ -76,11 +76,12 @@ export function createDateRangeContent(doc: Document, opts: DateRangeContentOpti
     nodes.push(lbl)
     return nodes
   }
+  const firstText = shortRangeStart(opts.first, opts.second, opts.dateFormat)
   const sideEl = (side: DateSide, raw: string | null | undefined) => {
     const el = doc.createElement('span')
     el.className = raw ? 'latm-date-range-side latm-tabular-nums' : 'latm-date-range-side latm-date-range-unset'
     el.setAttribute(DATE_SIDE_ATTR, side)
-    el.textContent = raw ? formatShortDateDisplay(raw, undefined, opts.dateFormat) : '—'
+    el.textContent = !raw ? '—' : side === 'first' ? firstText : formatShortDateDisplay(raw, undefined, opts.dateFormat)
     return el
   }
   const arrow = doc.createElement('span')
@@ -89,6 +90,22 @@ export function createDateRangeContent(doc: Document, opts: DateRangeContentOpti
   arrow.textContent = '→'
   nodes.push(sideEl('first', opts.first), arrow, sideEl('second', opts.second))
   return nodes
+}
+
+/**
+ * The first side's short date, without its year when both sides fall in the same year that is
+ * not the current one (`Dec 15 → Dec 31, 2027`): the second side still names it, and the range
+ * fits the table's Dates column.
+ */
+function shortRangeStart(first: string | null | undefined, second: string | null | undefined, dateFormat: string): string {
+  if (!first) return ''
+  const today = new Date()
+  const text = formatShortDateDisplay(first, today, dateFormat)
+  const a = parsePlaintextDate(first, today, dateFormat)
+  const b = second ? parsePlaintextDate(second, today, dateFormat) : null
+  if (!a || !b || a.getFullYear() !== b.getFullYear()) return text
+  const suffix = `, ${a.getFullYear()}`
+  return text.endsWith(suffix) ? text.slice(0, -suffix.length) : text
 }
 
 /** Tooltip / accessible name: `Set dates`, or `Scheduled: Dec 15 → Due: —`. */

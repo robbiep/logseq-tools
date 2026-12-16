@@ -38,7 +38,9 @@ describe('date range display (U-67)', () => {
     expect(empty.querySelector('svg')).not.toBeNull()
     expect(empty.querySelector('[data-latm-date-side]')).toBeNull()
 
-    expect(text('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]').textContent).toBe('Dec 15, 2025→Dec 31, 2025')
+    // Same non-current year: only the second side names it; across years both do.
+    expect(text('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]').textContent).toBe('Dec 15→Dec 31, 2025')
+    expect(text('[[Dec 15th, 2024]]', '[[Jan 3rd, 2025]]').textContent).toBe('Dec 15, 2024→Jan 3, 2025')
     expect(text('[[Dec 15th, 2025]]', null).textContent).toBe('Dec 15, 2025→—')
     const onlySecond = text(null, '[[Dec 31st, 2025]]')
     expect(onlySecond.textContent).toBe('—→Dec 31, 2025')
@@ -77,7 +79,10 @@ describe('dual-date picker (U-67)', () => {
   it('heads the picker with both selectors bridged by →, showing labels or shorthands', () => {
     open(null, '[[Dec 31st, 2025]]')
     const sides = document.querySelector('.latm-dp-sides')!
-    expect(sides.textContent).toBe('Scheduled→Dec 31, 2025')
+    // An unset side shows its label; a set side captions its date with the label.
+    expect(sides.textContent).toBe('Scheduled→DueDec 31, 2025')
+    expect(sideBtn('second').querySelector('.latm-dp-side-caption')!.textContent).toBe('Due')
+    expect(sideBtn('first').querySelector('.latm-dp-side-caption')).toBeNull()
     expect(sideBtn('first').classList.contains('latm-dp-side-empty')).toBe(true)
     expect(activeSide()).toBe('second')
     expect(sideBtn('second').getAttribute('aria-pressed')).toBe('true')

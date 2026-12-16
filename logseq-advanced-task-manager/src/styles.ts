@@ -944,6 +944,19 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue) .latm-date
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
 }
 
+.latm-dp-side-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+  text-align: left;
+}
+
+.latm-dp-side-caption {
+  font-size: 10.5px;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
 .latm-dp-side-empty {
   color: var(--ls-secondary-text-color, #64748b);
 }

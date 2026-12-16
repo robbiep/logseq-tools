@@ -2,6 +2,7 @@ import type { ProjectRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
+import { dateRangeFieldsFor } from './dateRange'
 import { createUiIcon } from './icons'
 import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
@@ -163,19 +164,18 @@ export function createProjectSelectionController(opts: {
 
     // U-67: one Dates action, the dual picker on `Target`, seeded from the first selected project.
     addActionBtn('dates', 'Dates', 'calendar', (btn) => {
+      const fields = dateRangeFieldsFor('project')
       openDateRangePicker(doc, toAnchorRect(btn), {
-        first: { label: 'Start', currentRaw: firstProject?.startDate ?? null },
-        second: { label: 'Target', currentRaw: firstProject?.targetDate ?? null },
+        first: { label: fields.firstLabel, currentRaw: firstProject?.startDate ?? null },
+        second: { label: fields.secondLabel, currentRaw: firstProject?.targetDate ?? null },
         initialSide: 'second',
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (side, formatted) => {
-          const field = side === 'first' ? 'startDate' : 'targetDate'
-          reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [field]: formatted }))
+          reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [fields[side]]: formatted }))
         },
         onClear: (side) => {
-          const field = side === 'first' ? 'startDate' : 'targetDate'
-          reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [field]: null }))
+          reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [fields[side]]: null }))
         },
       })
     })

@@ -605,19 +605,18 @@ export function renderGroupedList(
     bar.appendChild(
       makeActionBtn('dates', 'Dates', 'calendar', (btn) => {
         const firstTask = store.getTask(selectedNames[0])
+        const fields = dateRangeFieldsFor('task')
         openDateRangePicker(doc, toAnchorRect(btn), {
-          first: { label: 'Scheduled', currentRaw: firstTask?.scheduled ?? null },
-          second: { label: 'Due', currentRaw: firstTask?.due ?? null },
+          first: { label: fields.firstLabel, currentRaw: firstTask?.scheduled ?? null },
+          second: { label: fields.secondLabel, currentRaw: firstTask?.due ?? null },
           initialSide: 'second',
           dateFormat: store.dateFormat,
           startOfWeek: store.startOfWeek,
           onSelect: (side, formatted) => {
-            const field = side === 'first' ? 'scheduled' : 'due'
-            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { [field]: formatted }))
+            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { [fields[side]]: formatted }))
           },
           onClear: (side) => {
-            const field = side === 'first' ? 'scheduled' : 'due'
-            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { [field]: null }))
+            reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { [fields[side]]: null }))
           },
         })
       })
