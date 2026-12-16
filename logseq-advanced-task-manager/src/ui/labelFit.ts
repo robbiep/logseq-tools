@@ -6,7 +6,7 @@
  * ellipsis) fit; otherwise it is hidden. Every label after the last shown pill is counted in a
  * `+N` badge, whose width is reserved while placing pills. The first pill is always shown (cut
  * short when it alone is wider than the column), so `Short`, `Long label name`, `QA` renders as
- * `(Short) (Long lab…) (+1)`.
+ * `(Short) (Long…) (+1)` (where the `…` falls depends on the font).
  *
  * Widths are computed from the label text (`LabelTextMeasurer`), not read from the DOM, so a
  * table of thousands of rows (built detached, `content-visibility: auto`) needs no layout pass.
@@ -86,27 +86,37 @@ const CACHE_LIMIT = 4000
 
 const measurers = new WeakMap<Document, LabelTextMeasurer>()
 
+type MeasureContext = Pick<OffscreenCanvasRenderingContext2D, 'font' | 'measureText'>
+
 /**
  * A cached text measurer for `doc`: canvas `measureText` at the pill font (`OffscreenCanvas`,
- * present in Logseq's Electron), else an average-glyph estimate. The font family is read once
- * from `doc.body`. Results are cached per text.
+ * present in Logseq's Electron), else an average-glyph estimate (e.g. jsdom). The font family
+ * is read from `doc.body`. Widths are cached per text; the cache is dropped and the family
+ * re-read whenever `doc.fonts` finishes loading fonts (`loadingdone`), so widths measured with
+ * a fallback font before a web/theme font arrived are not reused.
  */
 export function getLabelTextMeasurer(doc: Document): LabelTextMeasurer {
   const existing = measurers.get(doc)
   if (existing) return existing
   const win = doc.defaultView as (Window & { OffscreenCanvas?: typeof OffscreenCanvas }) | null
   const Offscreen = win?.OffscreenCanvas ?? (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas
-  let ctx: OffscreenCanvasRenderingContext2D | null = null
+  let ctx: MeasureContext | null = null
   if (typeof Offscreen === 'function') {
     try {
       ctx = new Offscreen(1, 1).getContext('2d')
-      const family = (doc.body && win?.getComputedStyle(doc.body).fontFamily) || 'sans-serif'
-      if (ctx) ctx.font = `${PILL_FONT_WEIGHT} ${PILL_FONT_SIZE}px ${family}`
     } catch {
       ctx = null
     }
   }
   const cache = new Map<string, number>()
+  const applyFont = () => {
+    cache.clear()
+    if (!ctx) return
+    const family = (doc.body && win?.getComputedStyle(doc.body).fontFamily) || 'sans-serif'
+    ctx.font = `${PILL_FONT_WEIGHT} ${PILL_FONT_SIZE}px ${family}`
+  }
+  applyFont()
+  if (ctx) doc.fonts?.addEventListener?.('loadingdone', applyFont)
   const measure: LabelTextMeasurer = (text) => {
     const hit = cache.get(text)
     if (hit !== undefined) return hit

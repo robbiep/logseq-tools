@@ -3400,6 +3400,8 @@ body.latm-dragging-active,
   gap: 4px;
   padding: 3px 6px;
   border: none;
+  /* The Table labels fit (ui/labelFit.ts) measures pills in the page font. */
+  font-family: inherit;
   border-radius: 5px;
   background: transparent;
   cursor: pointer;

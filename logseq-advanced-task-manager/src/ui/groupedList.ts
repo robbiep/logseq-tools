@@ -1344,14 +1344,25 @@ export function renderGroupedList(
   const configKey = listConfigKey(opts)
   let signature = computeListSignature(groups, filteredTree, opts)
 
-  /** Where focus was inside `rowEl`, as a selector to find the same control in its replacement. */
-  const describeRowFocus = (rowEl: HTMLElement): string | null => {
+  /**
+   * Where focus was inside `rowEl`, as selectors (most specific first) to find the same control
+   * in its replacement. Several List controls share `data-latm-row-action="labels"` (each label
+   * pill and the `+N` badge, U-48), so those are told apart by `data-latm-labels-more` /
+   * `data-latm-label-pill`, falling back to the first labels control when that one is gone.
+   */
+  const describeRowFocus = (rowEl: HTMLElement): string[] | null => {
     const active = asHostElement(doc.activeElement)
     if (!active || !rowEl.contains(active)) return null
     const action = active.getAttribute('data-latm-row-action')
-    if (action) return `[data-latm-row-action="${action}"]`
-    if (active.matches('.latm-drag-handle')) return '.latm-drag-handle'
-    if (active.matches('.latm-row-select')) return '.latm-row-select'
+    if (action) {
+      const byAction = `[data-latm-row-action="${action}"]`
+      if (active.hasAttribute('data-latm-labels-more')) return [`${byAction}[data-latm-labels-more]`, byAction]
+      const pill = active.getAttribute('data-latm-label-pill')
+      if (pill !== null) return [`${byAction}[data-latm-label-pill="${pill.replace(/["\\]/g, '\\$&')}"]`, byAction]
+      return [byAction]
+    }
+    if (active.matches('.latm-drag-handle')) return ['.latm-drag-handle']
+    if (active.matches('.latm-row-select')) return ['.latm-row-select']
     return null
   }
 
@@ -1376,7 +1387,7 @@ export function renderGroupedList(
     const next = built as RenderedRowInfo | null
     if (!next) return
     const oldRow = meta.rowEl
-    const focusSelector = describeRowFocus(oldRow)
+    const focusSelectors = describeRowFocus(oldRow)
     copyRowIntrinsicSize(oldRow, next.rowEl)
 
     const oldEntry = meta.entry
@@ -1399,8 +1410,14 @@ export function renderGroupedList(
     else swap()
     rowMetaByEl.delete(oldRow)
     setRowMeta({ ...meta, rowEl: next.rowEl, entry: newEntry })
-    if (focusSelector) {
-      next.rowEl.querySelector<HTMLElement>(focusSelector)?.focus({ preventScroll: true })
+    if (focusSelectors) {
+      for (const sel of focusSelectors) {
+        const target = next.rowEl.querySelector<HTMLElement>(sel)
+        if (target) {
+          target.focus({ preventScroll: true })
+          break
+        }
+      }
     }
   }
 

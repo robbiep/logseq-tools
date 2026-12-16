@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitLabelPills, MIN_VISIBLE_CHARS } from '../ui/labelFit'
+import { fitLabelPills, getLabelTextMeasurer, MIN_VISIBLE_CHARS } from '../ui/labelFit'
 
 // 10px per character; cell 100px wide, 4px gaps, 10px of pill padding + border.
 const measure = (text: string) => Array.from(text).length * 10
@@ -18,7 +18,7 @@ describe('fitLabelPills (U-48)', () => {
 
   it('renders the first pill whole, then cuts the second short and counts the rest', () => {
     // 150px cell: Short = 60; room for #2 = 150 - 60 - 4 - (4 + "+1" 20) = 62 ≥ "Lon…" 50,
-    // but < "Long label name" 160 → `(Short) (Long l…) (+1)`.
+    // but < "Long label name" 160 → `(Short) (Long…) (+1)`.
     expect(fitLabelPills(['Short', 'Long label name', 'QA'], measure, { ...metrics, available: 150 })).toEqual({
       shown: 2,
       truncated: true,
@@ -43,5 +43,43 @@ describe('fitLabelPills (U-48)', () => {
   it('shows a short label (≤ 3 chars) only when it fits whole', () => {
     // room for #2 = 100 - 70 - 4 - 24 = 2 < "abc" 40
     expect(fit(['abcdef', 'abc', 'x'])).toEqual({ shown: 1, truncated: false })
+  })
+})
+
+describe('getLabelTextMeasurer (U-48)', () => {
+  it('estimates widths per character when no canvas is available', () => {
+    const doc = document.implementation.createHTMLDocument('')
+    expect(getLabelTextMeasurer(doc)('abc')).toBeCloseTo(3 * 11 * 0.6)
+  })
+
+  it('re-measures with the current font after fonts finish loading', () => {
+    // Fake canvas: width = characters × the font's px size, so a font change shows in the result.
+    class FakeOffscreen {
+      getContext() {
+        return {
+          font: '',
+          measureText(this: { font: string }, text: string) {
+            return { width: text.length * (this.font.includes('Inter') ? 10 : 5) }
+          },
+        }
+      }
+    }
+    // An iframe gives the document a window (getComputedStyle) of its own.
+    const frame = document.createElement('iframe')
+    document.body.appendChild(frame)
+    const win = frame.contentWindow! as Window & { OffscreenCanvas?: unknown }
+    win.OffscreenCanvas = FakeOffscreen
+    const doc = frame.contentDocument!
+    const fonts = new EventTarget()
+    Object.defineProperty(doc, 'fonts', { value: fonts })
+    const measure = getLabelTextMeasurer(doc)
+    expect(measure('ab')).toBe(10)
+    expect(measure('ab')).toBe(10) // cached
+
+    doc.body.style.fontFamily = 'Inter'
+    expect(measure('ab')).toBe(10) // still cached until fonts load
+    fonts.dispatchEvent(new Event('loadingdone'))
+    expect(measure('ab')).toBe(20)
+    frame.remove()
   })
 })

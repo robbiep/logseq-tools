@@ -193,6 +193,29 @@ describe('Tasks Hub delegated row events and in-place patching (S6.7)', () => {
     expect(document.querySelector('.latm-popover, [data-latm-mount="picker-popover"]')).not.toBeNull()
   })
 
+  it('restores focus to the same labels control (+N badge or pill) after a patch (U-48)', () => {
+    store.upsertLocalEntities([{ ...store.getTask(loose.originalName)!, labels: ['a', 'b', 'c', 'd'] }])
+    renderTasksHub(container, ctx, state)
+    const more = () => row('T-4')!.querySelector<HTMLElement>('[data-latm-labels-more]')!
+    more().focus()
+    let change = asTaskUpdate(editTask(store, loose.originalName, { labels: ['a', 'b', 'c'] }))
+    expect(patchTasksHub(container, state, change)).toBe(true)
+    expect(document.activeElement).toBe(more())
+    expect(more().textContent).toBe('+1')
+
+    // A focused pill comes back as the same label's pill, not the row's first labels control.
+    row('T-4')!.querySelector<HTMLElement>('[data-latm-label-pill="b"]')!.focus()
+    change = asTaskUpdate(editTask(store, loose.originalName, { priority: 'High' }))
+    expect(patchTasksHub(container, state, change)).toBe(true)
+    expect(document.activeElement?.getAttribute('data-latm-label-pill')).toBe('b')
+
+    // When the +N badge is gone, focus falls back to the first labels control.
+    more().focus()
+    change = asTaskUpdate(editTask(store, loose.originalName, { labels: ['a', 'b'] }))
+    expect(patchTasksHub(container, state, change)).toBe(true)
+    expect(document.activeElement?.getAttribute('data-latm-label-pill')).toBe('a')
+  })
+
   it('updates subtask progress, project progress and status-tab counts in place', () => {
     state.preset = ALL_STATUS_GROUP_TAB
     state.showClosedSubtasks = true
