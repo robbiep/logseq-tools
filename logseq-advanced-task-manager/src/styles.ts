@@ -489,7 +489,9 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 /* F1.6: header labels button holding the colored label chips. U-69: one line, fitted by
    ui/headerLabelsFit.ts to the room left on its meta row (inline max-width); chips keep their
    width except the last one (.latm-label-pill-shrink), which ellipsizes if the fit is off by a
-   few px, and the shared +N badge never shrinks. Never wider than the bar (narrow sidebars). */
+   few px, and the shared +N badge never shrinks. Never wider than the bar (narrow sidebars).
+   The fit reads gap, chip/badge padding + border and chip font size from these rules at runtime;
+   the HEADER_* fallbacks in ui/headerLabelsFit.ts mirror them for when no element is rendered. */
 .latm-meta-pill-labels {
   flex-wrap: nowrap;
   gap: 5px;

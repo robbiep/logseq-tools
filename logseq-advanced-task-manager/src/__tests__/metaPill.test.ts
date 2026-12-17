@@ -62,6 +62,10 @@ describe('createRowLabelPill (U-48)', () => {
     expect(pill.style.backgroundColor).toBe(header.style.backgroundColor)
     expect(pill.querySelector('.latm-dot')).toBeNull()
   })
+  it('header size drops the row sizing class', () => {
+    const pill = createRowLabelPill(document, 'span', 'bug', '#22c55e', 'header')
+    expect(pill.className).toBe('latm-label-chip forbid-edit')
+  })
   it('keeps the full name in a truncating span and the tooltip', () => {
     const name = 'an-extremely-long-label-name'
     const pill = createRowLabelPill(document, 'span', name, '#3b82f6')

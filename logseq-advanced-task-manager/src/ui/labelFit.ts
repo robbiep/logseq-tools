@@ -82,8 +82,6 @@ export function fitLabelPills(
 /** Pill font of `.latm-row-label-chip` (weight 600, 11px), family taken from the page. */
 const PILL_FONT_WEIGHT = 600
 const PILL_FONT_SIZE = 11
-/** Font size of the Task/Project header label chips and `+N` badge (`.latm-label-chip`, U-69). */
-export const HEADER_LABEL_FONT_SIZE = 11.5
 /** Average glyph width (em) used when no canvas is available (e.g. jsdom). */
 const FALLBACK_EM_PER_CHAR = 0.6
 const CACHE_LIMIT = 4000
@@ -94,7 +92,7 @@ type MeasureContext = Pick<OffscreenCanvasRenderingContext2D, 'font' | 'measureT
 
 /**
  * A cached text measurer for `doc` at weight 600 and `fontSize` px (default: the Hub row/table
- * pill font; the headers pass `HEADER_LABEL_FONT_SIZE`): canvas `measureText` (`OffscreenCanvas`,
+ * pill font; the header Labels pill passes its chips' computed font size): canvas `measureText` (`OffscreenCanvas`,
  * present in Logseq's Electron), else an average-glyph estimate (e.g. jsdom). The font family
  * is read from `doc.body`. Widths are cached per text; the cache is dropped and the family
  * re-read whenever `doc.fonts` finishes loading fonts (`loadingdone`), so widths measured with

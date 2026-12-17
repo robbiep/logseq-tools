@@ -7,7 +7,7 @@ import {
   HEADER_CHIP_GAP,
   planHeaderLabels,
 } from '../ui/headerLabelsFit'
-import { renderTaskHeader } from '../ui/taskHeader'
+import { clearTaskHeaderControllers, renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
 
 /** 6px per character. */
@@ -17,10 +17,11 @@ const badge = (n: number) => HEADER_CHIP_GAP + measure(`+${n}`) + HEADER_BADGE_C
 
 describe('planHeaderLabels (U-69)', () => {
   const pillChrome = 30
+  const chrome = { pillChrome, gap: HEADER_CHIP_GAP, chipChrome: HEADER_CHIP_CHROME, badgeChrome: HEADER_BADGE_CHROME }
 
   it('shows every label on the row when they fit, with no 3-label cap', () => {
     const labels = ['a', 'b', 'c', 'd', 'e', 'f']
-    expect(planHeaderLabels(labels, measure, { rowRoom: 400, lineWidth: 800, pillChrome })).toEqual({
+    expect(planHeaderLabels(labels, measure, { rowRoom: 400, lineWidth: 800, ...chrome })).toEqual({
       shown: 6,
       maxWidth: 399,
       wrapped: false,
@@ -31,14 +32,14 @@ describe('planHeaderLabels (U-69)', () => {
     const labels = ['alpha', 'beta', 'gamma', 'delta']
     // Room for `alpha` and `+3`, not for `beta` (nor `bet…`) as well.
     const rowRoom = 1 + pillChrome + chip('alpha') + badge(3) + 10
-    const plan = planHeaderLabels(labels, measure, { rowRoom, lineWidth: 800, pillChrome })
+    const plan = planHeaderLabels(labels, measure, { rowRoom, lineWidth: 800, ...chrome })
     expect(plan).toEqual({ shown: 1, maxWidth: rowRoom - 1, wrapped: false })
   })
 
   it('grows with the row: more room shows more labels', () => {
     const labels = ['alpha', 'beta', 'gamma', 'delta']
     const shown = [120, 200, 260, 400].map(
-      (rowRoom) => planHeaderLabels(labels, measure, { rowRoom, lineWidth: 800, pillChrome }).shown
+      (rowRoom) => planHeaderLabels(labels, measure, { rowRoom, lineWidth: 800, ...chrome }).shown
     )
     expect(shown).toEqual([...shown].sort((a, b) => a - b))
     expect(shown[0]).toBeGreaterThanOrEqual(1)
@@ -47,21 +48,21 @@ describe('planHeaderLabels (U-69)', () => {
 
   it('cuts a long first label short instead of wrapping', () => {
     const labels = ['an-extremely-long-label-name', 'QA']
-    const plan = planHeaderLabels(labels, measure, { rowRoom: 120, lineWidth: 800, pillChrome })
+    const plan = planHeaderLabels(labels, measure, { rowRoom: 120, lineWidth: 800, ...chrome })
     expect(plan).toEqual({ shown: 1, maxWidth: 119, wrapped: false })
   })
 
   it('wraps to its own line when the row cannot hold the smallest pill', () => {
     const labels = ['alpha', 'beta']
     const smallest = pillChrome + measure('alp…') + HEADER_CHIP_CHROME + badge(1)
-    const onRow = planHeaderLabels(labels, measure, { rowRoom: smallest, lineWidth: 800, pillChrome })
+    const onRow = planHeaderLabels(labels, measure, { rowRoom: smallest, lineWidth: 800, ...chrome })
     expect(onRow.wrapped).toBe(false)
-    const wrapped = planHeaderLabels(labels, measure, { rowRoom: smallest - 1, lineWidth: 800, pillChrome })
+    const wrapped = planHeaderLabels(labels, measure, { rowRoom: smallest - 1, lineWidth: 800, ...chrome })
     expect(wrapped).toEqual({ shown: 2, maxWidth: 799, wrapped: true })
   })
 
   it('in a very narrow bar still shows the first label, capped to the bar width', () => {
-    const plan = planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: 0, lineWidth: 60, pillChrome })
+    const plan = planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: 0, lineWidth: 60, ...chrome })
     expect(plan).toEqual({ shown: 1, maxWidth: 59, wrapped: true })
   })
 })
@@ -114,7 +115,7 @@ describe('header labels pill fit (U-69)', () => {
     const bar = document.createElement('div')
     bar.style.columnGap = '8px'
     const prev = document.createElement('button')
-    const pill = createHeaderLabelsPill(document, { labels, colorOf: () => '#3b82f6', onEdit })
+    const { pill, destroy } = createHeaderLabelsPill(document, { labels, colorOf: () => '#3b82f6', onEdit })
     bar.append(prev, pill)
     document.body.appendChild(bar)
     const layout = (barWidth: number, prevRight: number) => {
@@ -123,7 +124,7 @@ describe('header labels pill fit (U-69)', () => {
       rects.set(pill.firstElementChild!, rect(0, 12))
       for (const ro of FakeResizeObserver.instances) ro.fire()
     }
-    return { bar, prev, pill, layout, onEdit }
+    return { bar, prev, pill, layout, onEdit, destroy }
   }
   const texts = (pill: HTMLElement) =>
     Array.from(pill.querySelectorAll<HTMLElement>('.latm-label-chip, [data-latm-labels-more]')).map((el) => el.textContent)
@@ -134,7 +135,6 @@ describe('header labels pill fit (U-69)', () => {
     layout(2000, 100)
     expect(texts(pill)).toEqual(labels)
     expect(pill.style.maxWidth).toBe(`${2000 - 100 - 8 - 1}px`)
-    expect(pill.hasAttribute('data-latm-labels-wrapped')).toBe(false)
 
     // The window narrows: fewer chips, the rest in the shared +N badge.
     layout(320, 100)
@@ -169,7 +169,6 @@ describe('header labels pill fit (U-69)', () => {
   it('wraps to its own line, fitted to the bar, when the row has no room', () => {
     const { pill, layout } = mount(['Backend', 'Security'])
     layout(300, 290)
-    expect(pill.hasAttribute('data-latm-labels-wrapped')).toBe(true)
     expect(pill.style.maxWidth).toBe('299px')
     expect(texts(pill)).toEqual(['Backend', 'Security'])
   })
@@ -189,6 +188,49 @@ describe('header labels pill fit (U-69)', () => {
     expect(pill.classList.contains('latm-meta-pill-muted')).toBe(true)
     expect(pill.getAttribute('aria-label')).toBe('Add labels')
     expect(FakeResizeObserver.instances).toHaveLength(0)
+  })
+
+  it('header chips are the shared label pill at header size', () => {
+    const { pill } = mount(['Backend'])
+    const chip = pill.querySelector<HTMLElement>('.latm-label-chip')!
+    expect(chip.className).toBe('latm-label-chip forbid-edit latm-label-pill-shrink')
+    expect(chip.getAttribute('data-latm-label-pill')).toBe('Backend')
+    expect(chip.querySelector('.latm-truncate')?.textContent).toBe('Backend')
+  })
+
+  it('reads chip padding from the rendered chip, so wider CSS chrome fits fewer labels', () => {
+    const labels = ['Backend', 'Security', 'Performance', 'QA']
+    const narrow = mount(labels)
+    narrow.layout(420, 100)
+    const shownNarrow = narrow.pill.querySelectorAll('.latm-label-chip').length
+    document.body.innerHTML = ''
+    FakeResizeObserver.instances = []
+    const wide = mount(labels)
+    wide.pill.querySelectorAll<HTMLElement>('.latm-label-chip').forEach((c) => (c.style.padding = '0 40px'))
+    wide.layout(420, 100)
+    expect(wide.pill.querySelectorAll('.latm-label-chip').length).toBeLessThan(shownNarrow)
+  })
+
+  it('destroy disconnects the observer', () => {
+    const { layout, destroy } = mount(['Backend'])
+    layout(600, 100)
+    destroy()
+    expect(FakeResizeObserver.instances[0]!.disconnected).toBe(true)
+  })
+
+  it('the Task header teardown disconnects the Labels pill observer', () => {
+    const task = createTaskRecord({ numericId: 1, title: 'Ship', labels: ['Backend'] })
+    const store = createMockStore({ tasks: [task], dateFormat: 'MMM do, yyyy' })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderTaskHeader(container, createMockUiContext({ store }), task, {
+      subtasksCollapsed: true,
+      expandedSubtasks: new Set(),
+    })
+    const ro = FakeResizeObserver.instances.at(-1)!
+    expect(ro.disconnected).toBe(false)
+    clearTaskHeaderControllers(container)
+    expect(ro.disconnected).toBe(true)
   })
 
   it('stops observing once a re-render removes the pill', () => {
