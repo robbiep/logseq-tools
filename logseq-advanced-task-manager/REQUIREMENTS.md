@@ -377,7 +377,7 @@ When the user navigates to any Task page in the main viewport:
      - **Project** picker (searchable list of all Projects + `"No Project"` + `"New Project..."` / `Create "<query>"`).
      - **Priority** picker (`Urgent`, `High`, `Medium`, `Low`, `None`).
      - **Dates** pill (U-67): `Scheduled → Due` as one control (`<calendar> Dates` when both are unset, `—` for an unset side, red if Due is overdue). It opens the dual-date picker: two selectors (`Scheduled` / `Due`, showing the date shorthand when set) bridged by `→` above the calendar popover + natural-language text input (`today`, `tomorrow`, `+3d`, `Dec 1`) and Today/Tomorrow/+1w/Clear, all acting on the active selector. It opens on the side clicked, or on `Due` from an empty pill.
-     - **Labels** multi-select pill editor (pick existing labels or type to create new ones with auto-assigned colors).
+     - **Labels** multi-select pill editor (pick existing labels or type to create new ones with auto-assigned colors). The pill stays on the first metadata row after the built-in pills (U-69): it shows as many colored chips as fit the room left on that row (the next cut short with `…` when at least 3 characters fit, full name in each chip's tooltip), then the shared `+N` overflow badge naming the hidden labels; it re-fits on resize and wraps to its own line only when that row cannot hold even one short chip and `+N`. Custom property pills follow it (`Wrap`) or sit in a column below (`Vertical`).
      - Read-only **Created**, **Edited**, and **Status changed** timestamps.
   4. **Subtasks Section:**
      - Collapsible card showing progress (`2/4 done`) and listing all descendant tasks with the same Grouped List rows used in the Hub (status, ticket, title, inline metadata, nested subtask expansion, multi-select + bulk bar).
@@ -401,7 +401,7 @@ When the user navigates to any Project page:
   2. **Editable Title Row:**
      - Displays **only** `"Q4 Launch"`; editing renames to `Projects/(P-5) <NewTitle>` and repairs `project::` links on child tasks.
   3. **Interactive Metadata Bar:**
-     - **Project Status** picker, **Priority** picker, **Dates** pill (`Start → Target`, same dual-date picker as Tasks, opening on `Target` when empty; red if Target is overdue), **Labels** multi-select editor, and read-only **Created** / **Edited** / **Status changed** timestamps.
+     - **Project Status** picker, **Priority** picker, **Dates** pill (`Start → Target`, same dual-date picker as Tasks, opening on `Target` when empty; red if Target is overdue), **Labels** multi-select editor (fitted to the first row with `+N` overflow, as on Tasks), and read-only **Created** / **Edited** / **Status changed** timestamps.
   4. **Embedded Project Tasks View:**
      - Uses the same **Grouped List** component as `[[Tasks]]`, pre-filtered to tasks belonging to this Project.
      - The header row has a toggle with a chevron, reading **Hide Tasks (N)** when open and **Show Tasks (N)** when closed, that opens/closes the section (expanded by default); collapsing hides the toolbar controls and the list. `N` counts every task and subtask assigned to the Project, regardless of the list's filters. The state is per page for the session (not persisted), and adding a task never changes it.

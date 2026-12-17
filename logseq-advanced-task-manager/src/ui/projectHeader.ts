@@ -42,7 +42,8 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelChips, createMetaPill } from './metaPill'
+import { createHeaderLabelsPill } from './headerLabelsFit'
+import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closeActivePicker } from './pickers'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
@@ -355,22 +356,13 @@ export function renderProjectHeader(
   /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
   const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, project, anchor)
 
-  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
-  const labelChips: Node[] = createHeaderLabelChips(doc, project.labels, (label) =>
-    getLabelColor(label, settings.labelColors)
-  )
-  const emptyLabelsTxt = doc.createElement('span')
-  emptyLabelsTxt.textContent = '+'
-  const labelsPill = createMetaPill(doc, {
-    modifierClass: project.labels.length > 0 ? 'latm-meta-pill-labels' : 'latm-meta-pill-muted',
-    content: [
-      createUiIcon(doc, 'tag', 12),
-      ...(project.labels.length > 0 ? labelChips : [emptyLabelsTxt]),
-    ],
+  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips,
+  // fitted to the room left on the first meta row with a `+N` for the rest (U-69).
+  const labelsPill = createHeaderLabelsPill(doc, {
+    labels: project.labels,
+    colorOf: (label) => getLabelColor(label, settings.labelColors),
     onEdit: openEntityLabelsPicker,
   })
-  labelsPill.title = 'Labels'
-  labelsPill.setAttribute('aria-label', project.labels.length > 0 ? `Labels: ${project.labels.join(', ')}` : 'Add labels')
   metaBar.appendChild(labelsPill)
 
   // Custom properties (F1.2): one editable pill per definition that applies to projects. The
