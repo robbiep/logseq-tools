@@ -4,6 +4,7 @@ import { createStatusIcon, createUiIcon } from './icons'
 import { createPropertyActionBar, type PropertyDialogActions } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import { ListNavigation } from './listNavigation'
 
 export interface StatusPopoverOptions {
   entityType: EntityType
@@ -59,20 +60,10 @@ export function openStatusPopover(
   list.className = 'latm-popover-list'
   pop.appendChild(list)
 
-  const orderedStatuses: StatusDefinition[] = []
   const itemEls: HTMLButtonElement[] = []
-
-  let activeIdx = 0
-
-  const updateActiveVisual = () => {
-    itemEls.forEach((btn, i) => {
-      if (i === activeIdx) {
-        btn.classList.add('latm-popover-item-active')
-      } else {
-        btn.classList.remove('latm-popover-item-active')
-      }
-    })
-  }
+  // Opens with no row highlighted, not even the current status (U-66); hover moves it too.
+  const nav = new ListNavigation({ rows: () => itemEls })
+  nav.bindHover(list)
 
   let closed = false
   let unregisterPopover = (): void => {}
@@ -88,10 +79,7 @@ export function openStatusPopover(
 
   const sequentialStatuses = orderStatusesByGroup(opts.statuses)
   for (const st of sequentialStatuses) {
-    const idx = orderedStatuses.length
-    orderedStatuses.push(st)
     const isCurrent = st.name.toLowerCase() === opts.currentStatus.toLowerCase()
-    if (isCurrent) activeIdx = idx
 
     const btn = doc.createElement('button')
     btn.type = 'button'
@@ -115,10 +103,6 @@ export function openStatusPopover(
       btn.appendChild(checkWrap)
     }
 
-    btn.addEventListener('mouseenter', () => {
-      activeIdx = idx
-      updateActiveVisual()
-    })
 
     btn.addEventListener('mousedown', (e) => {
       e.preventDefault()
@@ -136,8 +120,6 @@ export function openStatusPopover(
     list.appendChild(btn)
   }
 
-  updateActiveVisual()
-
   const onOutside = (e: MouseEvent) => {
     if (!pop.contains(e.target as Node)) {
       close()
@@ -152,32 +134,11 @@ export function openStatusPopover(
       close()
       return
     }
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      e.stopPropagation()
-      if (itemEls.length > 0) {
-        activeIdx = (activeIdx + 1) % itemEls.length
-        updateActiveVisual()
-      }
-      return
-    }
-    if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      e.stopPropagation()
-      if (itemEls.length > 0) {
-        activeIdx = (activeIdx - 1 + itemEls.length) % itemEls.length
-        updateActiveVisual()
-      }
-      return
-    }
+    if (nav.handleKeyDown(e)) return
+    // Enter with nothing highlighted does nothing, and never reaches the page behind.
     if (e.key === 'Enter') {
       e.preventDefault()
       e.stopPropagation()
-      const chosen = orderedStatuses[activeIdx]
-      if (chosen) {
-        close()
-        opts.onSelect(chosen.name)
-      }
     }
   }
 

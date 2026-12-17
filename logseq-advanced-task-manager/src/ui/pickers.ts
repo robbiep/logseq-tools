@@ -22,6 +22,7 @@ import { openOptionEditMenu, type OptionUsage } from './optionEditMenu'
 import { applyOptionChangeToList, validateOptionRename } from '../model/optionEdits'
 import { closePopover, hasOpenChildPopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import { showErrorMessageToast } from '../reportFailure'
+import { ListNavigation } from './listNavigation'
 
 export function hasActivePicker(): boolean {
   return isPopoverOpen(POPOVER_KEYS.picker)
@@ -63,7 +64,12 @@ export function createBasePopover(
   pop: HTMLDivElement
   close: () => void
   reposition: () => void
-  attachGlobalListeners: (onEscape?: () => void) => void
+  /**
+   * Starts the outside-mousedown / `Esc` handling. `onKey` sees every other keydown (document,
+   * capture phase) while no child popover is open: pickers without a search input use it for
+   * their list navigation (U-66).
+   */
+  attachGlobalListeners: (onEscape?: () => void, onKey?: (e: KeyboardEvent) => void) => void
   /** Registers `fn` to run once when the popover closes (any way: outside click, Esc, replaced). */
   onClose: (fn: () => void) => void
 } {
@@ -101,7 +107,7 @@ export function createBasePopover(
     else closeHooks.push(fn)
   }
 
-  const attachGlobalListeners = (onEscape?: () => void) => {
+  const attachGlobalListeners = (onEscape?: () => void, onKey?: (e: KeyboardEvent) => void) => {
     const onOutside = (e: MouseEvent) => {
       if (hasOpenChildPopover(key)) return
       const target = e.target as HTMLElement | null
@@ -115,6 +121,8 @@ export function createBasePopover(
         e.stopPropagation()
         onEscape?.()
         close()
+      } else if (onKey && !hasOpenChildPopover(key)) {
+        onKey(e)
       }
     }
     doc.addEventListener('keydown', onKeyDown, true)
@@ -198,6 +206,9 @@ export function openPriorityPicker(
   pop.appendChild(list)
 
   const choices: Array<Priority | null> = [...PRIORITY_ORDER, null]
+  // No search input: the arrow keys and Enter are caught on the document (U-66).
+  const nav = new ListNavigation({ rows: () => Array.from(list.querySelectorAll<HTMLElement>('.latm-popover-item')) })
+  nav.bindHover(list)
   for (const prio of choices) {
     const isCurrent = currentPriority === prio
     const btn = doc.createElement('button')
@@ -227,7 +238,7 @@ export function openPriorityPicker(
     list.appendChild(btn)
   }
 
-  attachGlobalListeners()
+  attachGlobalListeners(undefined, (e) => nav.handleKeyDown(e))
   return close
 }
 
@@ -307,6 +318,9 @@ export function openProjectPicker(
   const list = doc.createElement('div')
   list.className = 'latm-popover-list'
   pop.appendChild(list)
+  // Every row (No Project, projects, Create / New Project...) is reachable with the arrows (U-66).
+  const nav = new ListNavigation({ rows: () => Array.from(list.querySelectorAll<HTMLElement>('.latm-popover-item')) })
+  nav.bindHover(list)
 
   const renderList = () => {
     list.textContent = ''
@@ -406,8 +420,14 @@ export function openProjectPicker(
     }
   }
 
-  searchInput.addEventListener('input', renderList)
+  searchInput.addEventListener('input', () => {
+    renderList()
+    // A query highlights its first result; an empty one highlights nothing (U-66).
+    if (searchInput.value.trim()) nav.highlightFirst()
+    else nav.clear()
+  })
   searchInput.addEventListener('keydown', (e) => {
+    if (nav.handleKeyDown(e)) return
     if (e.key === 'Escape') {
       e.preventDefault()
       close()
@@ -577,8 +597,10 @@ export interface OptionPickerOptions {
  * Searchable option picker (U-17 layout, generalized in U-18-1) behind the labels picker and the
  * custom `select` / `multi-select` editors.
  *
- * Top to bottom: the search input (filters the unselected list; `Enter` selects the value
- * matching ignoring case, else creates it when `allowCreate`), the Selected section
+ * Top to bottom: the search input (filters the unselected list; keyboard per U-66, see `nav`
+ * below: the arrows move a highlight over the list and its Create row, typing highlights the
+ * exact match or else the first row, `Enter` picks the highlighted row; with none highlighted
+ * `Enter` selects the value matching ignoring case, else creates it when `allowCreate`), the Selected section
  * (`[data-latm-labels-selected]`, only while values are selected: header + `Clear`
  * (`[data-latm-labels-clear]`), then the selected values with F1.6 actions and a remove `×`
  * (`[data-latm-label-remove]`)), then the unselected list ending in `Create "<query>"`
@@ -723,6 +745,38 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   const list = doc.createElement('div')
   list.className = 'latm-popover-list'
   pop.appendChild(list)
+
+  /**
+   * Arrow-key highlight over the unselected list and its Create row (U-66; Selected rows are
+   * removed with their `×` only). `Enter` on it does what a click does; in multi mode it first
+   * clears the query (like `addFromQuery`, never restored by undo) and then leaves no row
+   * highlighted, focus staying in the input.
+   */
+  const nav = new ListNavigation({
+    rows: () => Array.from(list.querySelectorAll<HTMLElement>('.latm-option-item, [data-latm-label-create]')),
+    onActivate: (row) => {
+      if (single) {
+        row.click()
+        return
+      }
+      input.value = ''
+      queryHistory.reset('')
+      row.click()
+      if (!pop.isConnected) return
+      nav.clear()
+      input.focus()
+    },
+  })
+  nav.bindHover(list)
+  /**
+   * After the query changed: highlights the option equal to it ignoring case (so `Enter` still
+   * picks an exact match over a longer one listed first), else the first row; none when empty.
+   */
+  const highlightForQuery = () => {
+    const q = input.value.trim().toLowerCase()
+    if (!q) nav.clear()
+    else nav.highlightFirst((row) => row.classList.contains('latm-option-item') && row.title.toLowerCase() === q)
+  }
 
   const selectedShadows = bindScrollShadows(selectedBody)
   const listShadows = bindScrollShadows(list)
@@ -1026,6 +1080,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     list.scrollTop = listTop
     selectedShadows.update()
     listShadows.update()
+    nav.refresh('keep')
   }
 
   /** Selects an unselected value (single mode: replacing the current one, then closing). */
@@ -1088,8 +1143,10 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     // New typing is a new change: the picker's undone steps can't be redone after it.
     redoStack.length = 0
     render()
+    highlightForQuery()
   })
   input.addEventListener('keydown', (e) => {
+    if (nav.handleKeyDown(e)) return
     if (e.key === 'Enter') {
       const q = input.value.trim()
       if (q) {
@@ -1117,6 +1174,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     input.value = state.value
     input.setSelectionRange(state.selectionStart, state.selectionEnd)
     render()
+    highlightForQuery()
   }
   const onUndoKey = (e: Event) => {
     const ke = e as KeyboardEvent
@@ -1197,7 +1255,7 @@ export function optionPickerUndoAction(e: KeyboardEvent): 'undo' | 'redo' | null
 
 /**
  * Multi-select labels popover (U-17): `openOptionPicker` in `'multi'` mode, A–Z, with creation
- * (`Enter` selects the label matching ignoring case, else creates it). Every toggle calls
+ * (`Enter` adds the highlighted row, U-66; with none, the label matching ignoring case, else creates it). Every toggle calls
  * `onChange` with the full next list. Labels without `onLabelColorChange` get no Color section,
  * without `edit` no Rename / Delete (and no edit button when neither is given).
  */

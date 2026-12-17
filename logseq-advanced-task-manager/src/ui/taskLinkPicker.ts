@@ -5,6 +5,7 @@ import { resolveStatusDefinition } from '../model/workflows'
 import { showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
 import { createStatusIcon, createUiIcon } from './icons'
+import { ListNavigation } from './listNavigation'
 import { createBasePopover } from './pickers'
 import { stopEvents, type AnchorRect } from './popoverPosition'
 
@@ -110,6 +111,16 @@ export function openTaskLinkPicker(
   createWrap.appendChild(createBtn)
   pop.append(searchWrap, list, createWrap)
 
+  /** Task rows, then the pinned create row while shown (U-66). */
+  const nav = new ListNavigation({
+    rows: () => [
+      ...list.querySelectorAll<HTMLElement>('.latm-popover-item'),
+      ...(createWrap.hidden ? [] : [createBtn]),
+    ],
+  })
+  nav.bindHover(list)
+  nav.bindHover(createWrap)
+
   const createRow = (task: TaskRecord): HTMLButtonElement => {
     const status = resolveStatusDefinition('task', task.status, opts.settings)
     const btn = doc.createElement('button')
@@ -185,7 +196,23 @@ export function openTaskLinkPicker(
     close()
     opts.onCreateNewTask(title)
   })
-  searchInput.addEventListener('input', renderList)
+  searchInput.addEventListener('input', () => {
+    renderList()
+    // A query highlights its first result; an empty one highlights nothing (U-66).
+    if (searchInput.value.trim()) nav.highlightFirst()
+    else nav.clear()
+  })
+  searchInput.addEventListener('keydown', (e) => {
+    // Moving down off the last rendered task loads the next chunk first, so the highlight
+    // reaches every match before it wraps to the create row. ArrowUp deliberately loads
+    // nothing: from no highlight (or wrapping up from the first task) it lands on the create
+    // row, or the last *loaded* task when that row is hidden, never on an unloaded match.
+    const active = nav.activeRow
+    if (e.key === 'ArrowDown' && active && active === list.lastElementChild && rendered < matched.length) {
+      appendChunk()
+    }
+    nav.handleKeyDown(e)
+  })
 
   renderList()
   reposition()
