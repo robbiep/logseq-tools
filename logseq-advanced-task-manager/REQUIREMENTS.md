@@ -446,6 +446,7 @@ When the user navigates to any Project page:
   - Displays each Project (including projects with **0 tasks**; closed Projects only on the `Closed`/`All` tabs or when `showCompletedByDefault` is on) as a collapsible group header containing: expand/collapse chevron, clickable Project `<status indicator>`, `[P-5]` badge, clickable Project title (opens Project page; `Shift+Click` opens right sidebar), progress bar, target date pill (red when overdue), and a `+` button to add a task to that Project.
   - Displays an **"Unassigned"** group for standalone tasks with no `project::` (hidden when a Project filter excludes it).
 - **When grouped by `Status`, `Status Group`, `Priority`, or `None`:** collapsible groups ordered by configured status order, status-group order, or priority order (`Urgent → High → Medium → Low → None`); empty groups are hidden.
+- **Group toggle scroll anchoring (U-76):** expanding or collapsing any group (Tasks Hub Tasks and Projects panes, Project page tasks subsection) keeps the clicked group header at the same place in the viewport, so its rows open and close below it and push later groups down (or pull them up); when collapsing shrinks the page below the current position, the view stops at the natural scroll bound.
 - **Task Row Anatomy:**
   - Selection checkbox and drag handle.
   - Clickable `<status indicator>` (opens inline status picker popover).
