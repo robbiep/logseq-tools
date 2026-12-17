@@ -3174,6 +3174,8 @@ function renderProjectsPane(
         const newHeader = Array.from(body.children)
           .find((el) => el.getAttribute('data-latm-project-group-key') === group.key)
           ?.querySelector<HTMLElement>(':scope > .latm-group-header')
+        // The cancel function is not needed: the pane has no later deliberate scroll (no drag
+        // `beforeRefocus`), and the pre-paint pass is a no-op once this header is detached.
         if (anchor && newHeader) restoreElementAnchor(newHeader, anchor)
       })
       leftPart.appendChild(chevBtn)
