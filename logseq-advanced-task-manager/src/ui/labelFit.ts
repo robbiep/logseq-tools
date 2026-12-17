@@ -1,6 +1,7 @@
 /**
- * Table Labels column fit (U-48; shared by the Tasks and Projects tables since U-53): which label
- * pills fit in the column's fixed width.
+ * Table Labels column fit (U-48; shared by the Tasks and Projects tables since U-53, and by the
+ * Task/Project header Labels pill since U-69, see `ui/headerLabelsFit.ts`): which label pills fit
+ * in the column's fixed width (or the room left on the header's first row).
  *
  * Pills are placed in order, each at its full width while it fits. The first pill that doesn't
  * fit is still shown, cut short with `…`, when at least `MIN_VISIBLE_CHARS` of its name (plus the
@@ -39,6 +40,17 @@ export interface LabelFit {
   truncated: boolean
 }
 
+/**
+ * Narrowest a pill for `label` is worth showing: its full width when the name has at most
+ * `MIN_VISIBLE_CHARS` characters, else those characters plus `…`.
+ */
+export function minLabelPillWidth(label: string, measure: LabelTextMeasurer, pillChrome: number): number {
+  const chars = Array.from(label)
+  return chars.length <= MIN_VISIBLE_CHARS
+    ? measure(label) + pillChrome
+    : measure(`${chars.slice(0, MIN_VISIBLE_CHARS).join('')}…`) + pillChrome
+}
+
 /** Decides how many of `labels` fit as pills (see the module comment). */
 export function fitLabelPills(
   labels: readonly string[],
@@ -60,10 +72,9 @@ export function fitLabelPills(
       continue
     }
     if (i === 0) return { shown: 1, truncated: true }
-    const chars = Array.from(label)
-    const min =
-      chars.length <= MIN_VISIBLE_CHARS ? full : measure(`${chars.slice(0, MIN_VISIBLE_CHARS).join('')}…`) + pillChrome
-    return min <= room ? { shown: i + 1, truncated: true } : { shown: i, truncated: false }
+    return minLabelPillWidth(label, measure, pillChrome) <= room
+      ? { shown: i + 1, truncated: true }
+      : { shown: i, truncated: false }
   }
   return { shown: n, truncated: false }
 }
@@ -75,19 +86,25 @@ const PILL_FONT_SIZE = 11
 const FALLBACK_EM_PER_CHAR = 0.6
 const CACHE_LIMIT = 4000
 
-const measurers = new WeakMap<Document, LabelTextMeasurer>()
+const measurers = new WeakMap<Document, Map<number, LabelTextMeasurer>>()
 
 type MeasureContext = Pick<OffscreenCanvasRenderingContext2D, 'font' | 'measureText'>
 
 /**
- * A cached text measurer for `doc`: canvas `measureText` at the pill font (`OffscreenCanvas`,
+ * A cached text measurer for `doc` at weight 600 and `fontSize` px (default: the Hub row/table
+ * pill font; the header Labels pill passes its chips' computed font size): canvas `measureText` (`OffscreenCanvas`,
  * present in Logseq's Electron), else an average-glyph estimate (e.g. jsdom). The font family
  * is read from `doc.body`. Widths are cached per text; the cache is dropped and the family
  * re-read whenever `doc.fonts` finishes loading fonts (`loadingdone`), so widths measured with
  * a fallback font before a web/theme font arrived are not reused.
  */
-export function getLabelTextMeasurer(doc: Document): LabelTextMeasurer {
-  const existing = measurers.get(doc)
+export function getLabelTextMeasurer(doc: Document, fontSize: number = PILL_FONT_SIZE): LabelTextMeasurer {
+  let bySize = measurers.get(doc)
+  if (!bySize) {
+    bySize = new Map()
+    measurers.set(doc, bySize)
+  }
+  const existing = bySize.get(fontSize)
   if (existing) return existing
   const win = doc.defaultView as (Window & { OffscreenCanvas?: typeof OffscreenCanvas }) | null
   const Offscreen = win?.OffscreenCanvas ?? (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas
@@ -104,7 +121,7 @@ export function getLabelTextMeasurer(doc: Document): LabelTextMeasurer {
     cache.clear()
     if (!ctx) return
     const family = (doc.body && win?.getComputedStyle(doc.body).fontFamily) || 'sans-serif'
-    ctx.font = `${PILL_FONT_WEIGHT} ${PILL_FONT_SIZE}px ${family}`
+    ctx.font = `${PILL_FONT_WEIGHT} ${fontSize}px ${family}`
   }
   applyFont()
   if (ctx) doc.fonts?.addEventListener?.('loadingdone', applyFont)
@@ -113,11 +130,11 @@ export function getLabelTextMeasurer(doc: Document): LabelTextMeasurer {
     if (hit !== undefined) return hit
     const width = ctx
       ? ctx.measureText(text).width
-      : Array.from(text).length * PILL_FONT_SIZE * FALLBACK_EM_PER_CHAR
+      : Array.from(text).length * fontSize * FALLBACK_EM_PER_CHAR
     if (cache.size >= CACHE_LIMIT) cache.clear()
     cache.set(text, width)
     return width
   }
-  measurers.set(doc, measure)
+  bySize.set(fontSize, measure)
   return measure
 }

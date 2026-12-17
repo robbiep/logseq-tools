@@ -40,7 +40,8 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelChips, createMetaPill, truncateHeaderText } from './metaPill'
+import { createHeaderLabelsPill } from './headerLabelsFit'
+import { createMetaPill, truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
@@ -56,11 +57,12 @@ export interface TaskViewState {
   selectionAnchor?: { current: string | null }
 }
 
-const taskHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
+/** Per rendered header: its title autocomplete and the Labels pill fit (U-69), torn down together. */
+const taskHeaderControllers = new WeakMap<HTMLElement, Array<Pick<PageAutocompleteController, 'destroy'>>>()
 
 /**
- * Destroy the autocomplete controllers (and their document listeners) of a header rendered into
- * `container`, and close its context menu. Runs on re-render; hosts must also call it before
+ * Destroy the autocomplete controllers (and their document listeners) and the Labels pill's
+ * fit observer of a header rendered into `container`, and close its context menu. Runs on re-render; hosts must also call it before
  * unmounting the container.
  */
 export function clearTaskHeaderControllers(container: HTMLElement): void {
@@ -86,7 +88,7 @@ export function renderTaskHeader(
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
     .forEach((el) => clearGroupedListResources(el as HTMLElement))
-  const activeControllers: PageAutocompleteController[] = []
+  const activeControllers: Array<Pick<PageAutocompleteController, 'destroy'>> = []
   taskHeaderControllers.set(container, activeControllers)
   container.textContent = ''
 
@@ -377,22 +379,14 @@ export function renderTaskHeader(
   /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
   const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, task, anchor)
 
-  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
-  const labelChips: Node[] = createHeaderLabelChips(doc, task.labels, (label) =>
-    getLabelColor(label, settings.labelColors)
-  )
-  const emptyLabelsTxt = doc.createElement('span')
-  emptyLabelsTxt.textContent = '+'
-  const labelsPill = createMetaPill(doc, {
-    modifierClass: task.labels.length > 0 ? 'latm-meta-pill-labels' : 'latm-meta-pill-muted',
-    content: [
-      createUiIcon(doc, 'tag', 12),
-      ...(task.labels.length > 0 ? labelChips : [emptyLabelsTxt]),
-    ],
+  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips,
+  // fitted to the room left on the first meta row with a `+N` for the rest (U-69).
+  const { pill: labelsPill, destroy: destroyLabelsFit } = createHeaderLabelsPill(doc, {
+    labels: task.labels,
+    colorOf: (label) => getLabelColor(label, settings.labelColors),
     onEdit: openEntityLabelsPicker,
   })
-  labelsPill.title = 'Labels'
-  labelsPill.setAttribute('aria-label', task.labels.length > 0 ? `Labels: ${task.labels.join(', ')}` : 'Add labels')
+  activeControllers.push({ destroy: destroyLabelsFit })
   metaBar.appendChild(labelsPill)
 
   // Custom properties (F1.2): one editable pill per definition that applies to tasks. The

@@ -42,7 +42,8 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelChips, createMetaPill } from './metaPill'
+import { createHeaderLabelsPill } from './headerLabelsFit'
+import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closeActivePicker } from './pickers'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
@@ -66,15 +67,16 @@ import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { reportFailure, showErrorMessageToast } from '../reportFailure'
 import { beginTitleEdit, findOpenTitleEdit } from './titleEditGuard'
 
-const projectHeaderControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
+/** Per rendered header: its title autocomplete and the Labels pill fit (U-69), torn down together. */
+const projectHeaderControllers = new WeakMap<HTMLElement, Array<Pick<PageAutocompleteController, 'destroy'>>>()
 
 export function closeActiveProjectSortPopover(): void {
   closePopover(POPOVER_KEYS.projectSort)
 }
 
 /**
- * Destroy the autocomplete controllers (and their document listeners) of a header rendered into
- * `container`, and close its context menu. Runs on re-render; hosts must also call it before
+ * Destroy the autocomplete controllers (and their document listeners) and the Labels pill's
+ * fit observer of a header rendered into `container`, and close its context menu. Runs on re-render; hosts must also call it before
  * unmounting the container.
  */
 export function clearProjectHeaderControllers(container: HTMLElement): void {
@@ -116,7 +118,7 @@ export function renderProjectHeader(
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
     .forEach((el) => clearGroupedListResources(el as HTMLElement))
-  const activeControllers: PageAutocompleteController[] = []
+  const activeControllers: Array<Pick<PageAutocompleteController, 'destroy'>> = []
   projectHeaderControllers.set(container, activeControllers)
   container.textContent = ''
 
@@ -355,22 +357,14 @@ export function renderProjectHeader(
   /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
   const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, project, anchor)
 
-  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips.
-  const labelChips: Node[] = createHeaderLabelChips(doc, project.labels, (label) =>
-    getLabelColor(label, settings.labelColors)
-  )
-  const emptyLabelsTxt = doc.createElement('span')
-  emptyLabelsTxt.textContent = '+'
-  const labelsPill = createMetaPill(doc, {
-    modifierClass: project.labels.length > 0 ? 'latm-meta-pill-labels' : 'latm-meta-pill-muted',
-    content: [
-      createUiIcon(doc, 'tag', 12),
-      ...(project.labels.length > 0 ? labelChips : [emptyLabelsTxt]),
-    ],
+  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips,
+  // fitted to the room left on the first meta row with a `+N` for the rest (U-69).
+  const { pill: labelsPill, destroy: destroyLabelsFit } = createHeaderLabelsPill(doc, {
+    labels: project.labels,
+    colorOf: (label) => getLabelColor(label, settings.labelColors),
     onEdit: openEntityLabelsPicker,
   })
-  labelsPill.title = 'Labels'
-  labelsPill.setAttribute('aria-label', project.labels.length > 0 ? `Labels: ${project.labels.join(', ')}` : 'Add labels')
+  activeControllers.push({ destroy: destroyLabelsFit })
   metaBar.appendChild(labelsPill)
 
   // Custom properties (F1.2): one editable pill per definition that applies to projects. The

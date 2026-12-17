@@ -27,11 +27,6 @@ export function createMetaPill(doc: Document, opts: MetaPillOptions): HTMLButton
 
 /** Max characters of a project name shown in a header pill before it is cut off. */
 export const HEADER_PILL_TEXT_MAX = 20
-/** Max characters of a label chip in the header labels pill before it is cut off. */
-export const HEADER_LABEL_TEXT_MAX = 15
-/** How many label chips the header labels pill shows before a `N more` chip. */
-export const HEADER_MAX_LABEL_CHIPS = 3
-
 /** `text` cut to `max` characters plus `…` when longer; the full text belongs in a tooltip. */
 export function truncateHeaderText(text: string, max = HEADER_PILL_TEXT_MAX): string {
   const chars = Array.from(text)
@@ -49,23 +44,25 @@ export function applyLabelPillColor(el: HTMLElement, color: string): void {
 }
 
 /**
- * A label pill for Tasks Hub rows, table cells and project cards (U-48): the header pill look
- * (`latm-label-chip`, no color dot) plus `latm-row-label-chip` for the row/compact sizing. The
- * name sits in a `.latm-truncate` span so it ellipsizes in narrow containers; the full name is
- * the tooltip. `tag` is `button` when the pill itself opens the Labels dialog (Tasks/Projects
- * List, Projects Grid) and `span` inside a clickable labels cell (Tasks Table). The caller adds
- * click handlers and `data-latm-row-action`.
+ * The one label pill (U-48, U-69): the `latm-label-chip` look (no color dot), sized for Tasks
+ * Hub rows, table cells and project cards (`size: 'row'`, adds `latm-row-label-chip`) or for the
+ * Task/Project header Labels pill (`size: 'header'`, the plain chip size). The name sits in a
+ * `.latm-truncate` span so it ellipsizes in narrow containers; the full name is the tooltip.
+ * `tag` is `button` when the pill itself opens the Labels dialog (Tasks/Projects List, Projects
+ * Grid) and `span` inside a control that does (Tasks Table cell, header Labels pill). The caller
+ * adds click handlers and `data-latm-row-action`.
  */
 export function createRowLabelPill<K extends 'button' | 'span'>(
   doc: Document,
   tag: K,
   label: string,
-  color: string
+  color: string,
+  size: 'row' | 'header' = 'row'
 ): HTMLElementTagNameMap[K] {
   const pill = doc.createElement(tag)
   // Compare the tag, not `instanceof`: `doc` may be the host document (another realm).
   if (tag === 'button') (pill as HTMLButtonElement).type = 'button'
-  pill.className = 'latm-label-chip latm-row-label-chip forbid-edit'
+  pill.className = size === 'row' ? 'latm-label-chip latm-row-label-chip forbid-edit' : 'latm-label-chip forbid-edit'
   pill.setAttribute('data-latm-label-pill', label)
   applyLabelPillColor(pill, color)
   pill.title = label
@@ -77,15 +74,22 @@ export function createRowLabelPill<K extends 'button' | 'span'>(
 }
 
 /**
- * The `+N` label overflow pill shared by the Tasks/Projects List rows and the Table Labels cell
- * (U-48, U-53): a `.latm-labels-more-btn` button counting the `hidden` labels, which it names in
- * its tooltip and `aria-label`, tagged `data-latm-labels-more` (also used to restore focus after
- * a row re-render). Like the label pills it opens the Labels dialog: the caller adds the click
- * handler or `data-latm-row-action`.
+ * The `+N` label overflow badge shared by the Tasks/Projects List rows, the Table Labels cell
+ * (U-48, U-53) and the Task/Project header Labels pill (U-69): a `.latm-labels-more-btn` pill
+ * counting the `hidden` labels, which it names in its tooltip and `aria-label`, tagged
+ * `data-latm-labels-more` (also used to restore focus after a row re-render). Like the label
+ * pills it opens the Labels dialog: the caller adds the click handler or `data-latm-row-action`.
+ * `tag` is `button` where the badge is its own control and `span` inside a control that already
+ * opens the dialog (the header Labels pill is a `<button>`, which may not nest another).
  */
-export function createLabelsMoreButton(doc: Document, hidden: readonly string[]): HTMLButtonElement {
-  const more = doc.createElement('button')
-  more.type = 'button'
+export function createLabelsMoreBadge<K extends 'button' | 'span'>(
+  doc: Document,
+  tag: K,
+  hidden: readonly string[]
+): HTMLElementTagNameMap[K] {
+  const more = doc.createElement(tag)
+  // Compare the tag, not `instanceof`: `doc` may be the host document (another realm).
+  if (tag === 'button') (more as HTMLButtonElement).type = 'button'
   more.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
   more.textContent = `+${hidden.length}`
   more.title = hidden.join(', ')
@@ -94,32 +98,31 @@ export function createLabelsMoreButton(doc: Document, hidden: readonly string[])
   return more
 }
 
+/** The `+N` badge as its own button (Hub List rows, Table Labels cell); see `createLabelsMoreBadge`. */
+export function createLabelsMoreButton(doc: Document, hidden: readonly string[]): HTMLButtonElement {
+  return createLabelsMoreBadge(doc, 'button', hidden)
+}
+
 /**
- * Colored label chips for the header labels pill: the first `HEADER_MAX_LABEL_CHIPS` labels
- * (each truncated to `HEADER_LABEL_TEXT_MAX`, full name in `title`), then one muted
- * `N more` chip naming the hidden labels in its tooltip.
+ * Colored label chips for the header labels pill (U-69): the first `shown` labels (default: all),
+ * each the shared label pill (`createRowLabelPill(..., 'header')`, full name as tooltip), the last one
+ * tagged `latm-label-pill-shrink` so CSS cuts it short with `…` when the pill runs out of room,
+ * then the shared `+N` badge (a `<span>`, see `createLabelsMoreBadge`) for the rest. How many
+ * fit is decided by `ui/headerLabelsFit.ts`.
  */
 export function createHeaderLabelChips(
   doc: Document,
   labels: readonly string[],
-  colorOf: (label: string) => string
+  colorOf: (label: string) => string,
+  shown: number = labels.length
 ): HTMLSpanElement[] {
-  const chips = labels.slice(0, HEADER_MAX_LABEL_CHIPS).map((label) => {
-    const chip = doc.createElement('span')
-    chip.className = 'latm-label-chip'
-    applyLabelPillColor(chip, colorOf(label))
-    chip.textContent = truncateHeaderText(label, HEADER_LABEL_TEXT_MAX)
-    chip.title = label
+  const count = Math.max(0, Math.min(shown, labels.length))
+  const chips: HTMLSpanElement[] = labels.slice(0, count).map((label, i) => {
+    const chip = createRowLabelPill(doc, 'span', label, colorOf(label), 'header')
+    if (i === count - 1) chip.classList.add('latm-label-pill-shrink')
     return chip
   })
-  const hidden = labels.slice(HEADER_MAX_LABEL_CHIPS)
-  if (hidden.length > 0) {
-    const more = doc.createElement('span')
-    more.className = 'latm-label-chip latm-label-chip-more'
-    more.textContent = `${hidden.length} more`
-    more.title = hidden.join(', ')
-    more.setAttribute('data-latm-labels-more', String(hidden.length))
-    chips.push(more)
-  }
+  const hidden = labels.slice(count)
+  if (hidden.length > 0) chips.push(createLabelsMoreBadge(doc, 'span', hidden))
   return chips
 }

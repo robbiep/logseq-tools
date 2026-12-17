@@ -486,13 +486,39 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   color: var(--ls-primary-text-color, #0f172a);
 }
 
-/* F1.6: header labels button holding the colored label chips. */
+/* F1.6: header labels button holding the colored label chips. U-69: one line, fitted by
+   ui/headerLabelsFit.ts to the room left on its meta row (inline max-width); chips keep their
+   width except the last one (.latm-label-pill-shrink), which ellipsizes if the fit is off by a
+   few px, and the shared +N badge never shrinks. Never wider than the bar (narrow sidebars).
+   The fit reads gap, chip/badge padding + border and chip font size from these rules at runtime;
+   the HEADER_* fallbacks in ui/headerLabelsFit.ts mirror them for when no element is rendered. */
 .latm-meta-pill-labels {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.latm-meta-pill-labels > svg {
+  flex-shrink: 0;
 }
 
 .latm-meta-pill-labels .latm-label-chip {
+  flex: 0 0 auto;
+  min-width: 0;
+  white-space: nowrap;
+  cursor: inherit;
+}
+
+.latm-meta-pill-labels .latm-label-chip.latm-label-pill-shrink {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.latm-meta-pill-labels .latm-labels-more-btn {
+  flex: 0 0 auto;
   cursor: inherit;
 }
 
@@ -1211,12 +1237,6 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   cursor: pointer;
 }
 
-/* Header labels pill overflow: "N more" after the first three chips. */
-.latm-label-chip-more {
-  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.15));
-  color: var(--ls-secondary-text-color, #64748b);
-}
-
 .latm-timestamps-row {
   display: flex;
   flex-wrap: wrap;
@@ -1362,7 +1382,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   white-space: nowrap;
 }
 
-/* U-48: the List views' label "+N" badge is a button that opens the Labels dialog. */
+/* U-48: the List views' label "+N" badge is a button that opens the Labels dialog (a span inside
+   the header Labels pill, U-69). */
 .latm-labels-more-btn {
   border: none;
   font-family: inherit;

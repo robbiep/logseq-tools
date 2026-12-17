@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { createHeaderLabelChips, createLabelsMoreButton, createRowLabelPill, truncateHeaderText } from '../ui/metaPill'
+import { createHeaderLabelChips, createLabelsMoreBadge, createLabelsMoreButton, createRowLabelPill, truncateHeaderText } from '../ui/metaPill'
 
 describe('truncateHeaderText', () => {
   it('keeps text of 20 characters or fewer', () => {
@@ -11,21 +11,42 @@ describe('truncateHeaderText', () => {
   })
 })
 
-describe('createHeaderLabelChips', () => {
+describe('createHeaderLabelChips (U-69)', () => {
   const color = () => '#ff0000'
-  it('shows every label when there are three or fewer', () => {
-    const chips = createHeaderLabelChips(document, ['a', 'b', 'c'], color)
-    expect(chips.map((c) => c.textContent)).toEqual(['a', 'b', 'c'])
-  })
-  it('shows three labels then an "N more" chip listing the rest', () => {
+  it('shows every label by default, each with its full name as tooltip', () => {
     const chips = createHeaderLabelChips(document, ['a', 'b', 'c', 'd', 'e'], color)
-    expect(chips.map((c) => c.textContent)).toEqual(['a', 'b', 'c', '2 more'])
-    expect(chips[3].title).toBe('d, e')
+    expect(chips.map((c) => c.textContent)).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(chips.map((c) => c.title)).toEqual(['a', 'b', 'c', 'd', 'e'])
+    expect(chips.filter((c) => c.classList.contains('latm-label-pill-shrink'))).toEqual([chips[4]])
   })
-  it('truncates long label names and keeps the full name as tooltip', () => {
+  it('never caps the name length: long names stay whole for CSS to ellipsize', () => {
     const [chip] = createHeaderLabelChips(document, ['an-extremely-long-label-name'], color)
-    expect(chip.textContent).toBe('an-extremely-lo…')
+    expect(chip.querySelector('.latm-truncate')?.textContent).toBe('an-extremely-long-label-name')
     expect(chip.title).toBe('an-extremely-long-label-name')
+  })
+  it('shows `shown` chips then the shared +N badge as a span naming the rest', () => {
+    const chips = createHeaderLabelChips(document, ['a', 'b', 'c', 'd', 'e'], color, 2)
+    expect(chips.map((c) => c.textContent)).toEqual(['a', 'b', '+3'])
+    expect(chips[1].classList.contains('latm-label-pill-shrink')).toBe(true)
+    const more = chips[2]
+    expect(more.tagName).toBe('SPAN')
+    expect(more.className).toBe(createLabelsMoreButton(document, ['x']).className)
+    expect(more.title).toBe('c, d, e')
+    expect(more.getAttribute('aria-label')).toBe('3 more labels: c, d, e')
+    expect(more.getAttribute('data-latm-labels-more')).toBe('3')
+  })
+})
+
+describe('createLabelsMoreBadge (U-69)', () => {
+  it('builds a span badge identical to the button apart from the tag', () => {
+    const span = createLabelsMoreBadge(document, 'span', ['Mid', 'QA'])
+    const button = createLabelsMoreButton(document, ['Mid', 'QA'])
+    expect(span.tagName).toBe('SPAN')
+    expect(span.hasAttribute('type')).toBe(false)
+    for (const attr of ['class', 'title', 'aria-label', 'data-latm-labels-more']) {
+      expect(span.getAttribute(attr)).toBe(button.getAttribute(attr))
+    }
+    expect(span.textContent).toBe('+2')
   })
 })
 
@@ -40,6 +61,10 @@ describe('createRowLabelPill (U-48)', () => {
     expect(pill.style.color).toBe(header.style.color)
     expect(pill.style.backgroundColor).toBe(header.style.backgroundColor)
     expect(pill.querySelector('.latm-dot')).toBeNull()
+  })
+  it('header size drops the row sizing class', () => {
+    const pill = createRowLabelPill(document, 'span', 'bug', '#22c55e', 'header')
+    expect(pill.className).toBe('latm-label-chip forbid-edit')
   })
   it('keeps the full name in a truncating span and the tooltip', () => {
     const name = 'an-extremely-long-label-name'
