@@ -546,6 +546,12 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
 }
 
+/* U-66: while the arrow keys drive the highlight, a row under a resting mouse doesn't look hovered. */
+[data-latm-kbd-nav] .latm-popover-item:hover:not(.latm-popover-item-active),
+[data-latm-kbd-nav] .latm-page-ac-item:hover:not(.latm-page-ac-selected) {
+  background: transparent;
+}
+
 .latm-popover-item-selected {
   font-weight: 600;
 }

@@ -11,6 +11,7 @@ import { isStatusClosed, resolveStatusDefinition } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
 import { positionAnchoredElement, toAnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import { KEYBOARD_NAV_ATTR, onRealMouseMove } from './listNavigation'
 
 export interface PageAutocompleteOptions {
   doc: Document
@@ -79,7 +80,11 @@ export function annotateEntitySearchResults(
   })
 }
 
-const IGNORED_KEYUP_KEYS = new Set(['Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab'])
+// Releasing a modifier changes neither the text nor the caret: refreshing would reset the
+// highlight (e.g. after `Shift+ArrowDown`, U-66).
+const IGNORED_KEYUP_KEYS = new Set([
+  'Escape', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Shift', 'Control', 'Alt', 'Meta', 'CapsLock',
+])
 
 /** True while any controller's dropdown is shown (it is registered only while rendered). */
 export function hasActivePageAutocomplete(): boolean {
@@ -155,6 +160,10 @@ export class PageAutocompleteController {
 
   public handleKeyDown(e: KeyboardEvent): boolean {
     if (!this.isOpen()) return false
+
+    // U-66: `Shift` arrows move the highlight like plain ones; either puts the list in keyboard
+    // mode (the row under a resting mouse stops looking hovered) until the mouse moves.
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') this.dropdownEl?.setAttribute(KEYBOARD_NAV_ATTR, '')
 
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -263,6 +272,17 @@ export class PageAutocompleteController {
       this.dropdownEl.addEventListener('click', (e) => {
         e.stopPropagation()
       })
+      // A real mouse move (not rows scrolling under a resting mouse) highlights the row under it.
+      const dropdown = this.dropdownEl
+      onRealMouseMove(dropdown, (target) => {
+        dropdown.removeAttribute(KEYBOARD_NAV_ATTR)
+        const row = (target as Element).closest?.('.latm-page-ac-item') as HTMLElement | null
+        const idx = row ? Number(row.dataset.acIndex) : -1
+        if (idx >= 0 && idx !== this.selectedIndex) {
+          this.selectedIndex = idx
+          this.updateSelectedDom(false)
+        }
+      })
       const host = this.inlineContainer ?? this.doc.body
       host.appendChild(this.dropdownEl)
     }
@@ -326,11 +346,6 @@ export class PageAutocompleteController {
         badge.textContent = item.isNew ? 'New' : 'Journal'
         btn.appendChild(badge)
       }
-
-      btn.addEventListener('mouseenter', () => {
-        this.selectedIndex = idx
-        this.updateSelectedDom(false)
-      })
 
       btn.addEventListener('mousedown', (e) => {
         e.preventDefault()

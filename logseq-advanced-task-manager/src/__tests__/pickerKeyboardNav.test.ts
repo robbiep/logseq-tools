@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CustomPropertyDef, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { openCustomPropertyTargetEditor } from '../ui/customPropertyFields'
-import { ACTIVE_ROW_CLASS, ListNavigation } from '../ui/listNavigation'
+import { ACTIVE_ROW_CLASS, KEYBOARD_NAV_ATTR, ListNavigation } from '../ui/listNavigation'
 import { closeActivePageAutocomplete } from '../ui/pageAutocomplete'
 import {
   closeActivePicker,
@@ -29,6 +29,8 @@ const key = (target: EventTarget, k: string, init: KeyboardEventInit = {}) => {
   target.dispatchEvent(e)
   return e
 }
+const mouseMove = (target: Element, clientX: number, clientY: number) =>
+  target.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX, clientY }))
 const active = () => Array.from(document.querySelectorAll<HTMLElement>(`.${ACTIVE_ROW_CLASS}`))
 const activeText = () => active().map((el) => el.querySelector('.latm-popover-item-label')?.textContent ?? el.textContent)
 const typeInto = (el: HTMLInputElement, value: string) => {
@@ -101,26 +103,45 @@ describe('ListNavigation', () => {
     expect(nav.activeRow).toBeNull()
   })
 
-  it('Shift+Arrow and Shift+Enter are left to the input', () => {
+  it('Shift+Arrow moves the highlight like a plain arrow; Shift+Enter is left alone', () => {
     const { nav, onActivate } = setup()
-    expect(nav.handleKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true }))).toBe(false)
-    expect(nav.activeRow).toBeNull()
-    nav.move(1)
+    const shiftDown = new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, cancelable: true })
+    expect(nav.handleKeyDown(shiftDown)).toBe(true)
+    expect(shiftDown.defaultPrevented).toBe(true) // no text selection in the input
+    expect(nav.activeRow!.textContent).toBe('A')
+    expect(nav.handleKeyDown(new KeyboardEvent('keydown', { key: 'ArrowUp', shiftKey: true }))).toBe(true)
+    expect(nav.activeRow!.textContent).toBe('C')
     expect(nav.handleKeyDown(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true }))).toBe(false)
     expect(onActivate).not.toHaveBeenCalled()
   })
 
-  it('bindHover moves the highlight to the hovered row, so arrows continue from there', () => {
+  it('a real mouse move highlights the row under it; arrows continue from there', () => {
     const { host, nav } = setup()
     nav.bindHover(host)
     nav.move(1) // A
-    host.children[2]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    mouseMove(host.children[2]!, 5, 30)
     expect(active().map((el) => el.textContent)).toEqual(['C'])
     nav.move(-1)
     expect(nav.activeRow!.textContent).toBe('B')
-    // Hovering something that is no row changes nothing.
-    host.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    // Moving over something that is no row changes nothing.
+    mouseMove(host, 6, 31)
     expect(nav.activeRow!.textContent).toBe('B')
+  })
+
+  it('arrow keys enter keyboard mode (hover look off) until the mouse really moves', () => {
+    const { host, nav } = setup()
+    nav.bindHover(host)
+    mouseMove(host.children[0]!, 5, 10)
+    nav.handleKeyDown(new KeyboardEvent('keydown', { key: 'ArrowDown' }))
+    expect(nav.activeRow!.textContent).toBe('B')
+    expect(host.hasAttribute(KEYBOARD_NAV_ATTR)).toBe(true)
+    // Rows scrolled under a resting mouse: same position, ignored.
+    mouseMove(host.children[2]!, 5, 10)
+    expect(nav.activeRow!.textContent).toBe('B')
+    expect(host.hasAttribute(KEYBOARD_NAV_ATTR)).toBe(true)
+    mouseMove(host.children[2]!, 5, 12)
+    expect(nav.activeRow!.textContent).toBe('C')
+    expect(host.hasAttribute(KEYBOARD_NAV_ATTR)).toBe(false)
   })
 
   it('highlightFirst prefers a matching row', () => {
@@ -151,7 +172,7 @@ describe('priority picker (no search input)', () => {
     openPriorityPicker(document, ANCHOR, null, onSelect)
     key(document.body, 'ArrowDown')
     const low = Array.from(document.querySelectorAll<HTMLElement>('.latm-popover-item')).find((b) => b.textContent === 'Low')!
-    low.querySelector('.latm-popover-item-label')!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    mouseMove(low.querySelector('.latm-popover-item-label')!, 5, 5)
     expect(activeText()).toEqual(['Low'])
     key(document.body, 'ArrowDown')
     key(document.body, 'Enter')
@@ -426,6 +447,12 @@ describe('Page link picker', () => {
     key(input, 'ArrowDown')
     expect(selected()).toEqual(['Recent A'])
     expect(document.activeElement).toBe(input)
+    // Shift+ArrowDown moves on; releasing Shift keeps the highlight.
+    key(input, 'ArrowDown', { shiftKey: true })
+    expect(selected()).toEqual(['Recent B'])
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(selected()).toEqual(['Recent B'])
   })
 
   it('typing highlights the first result; single: Enter saves and closes', async () => {
