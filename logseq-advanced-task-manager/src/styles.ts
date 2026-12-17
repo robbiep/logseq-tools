@@ -2444,6 +2444,32 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   z-index: 2;
 }
 
+/* One row height for every header and row in both List and Table (U-55), so switching views
+   never jitters. Headers are fixed to it (border included); rows use it as a minimum so long
+   titles can still wrap. Compact mode overrides it below. */
+:is(.latm-group-header, .latm-table-header, .latm-task-row, .latm-proj-list-row, .latm-table-row, .latm-quick-add-row) {
+  --latm-row-height: 39px;
+  box-sizing: border-box;
+}
+
+.latm-group-header,
+.latm-table-header,
+.latm-quick-add-row {
+  block-size: var(--latm-row-height);
+}
+
+/* Projects List: the group's project/status icon takes the 22px width of the priority button in
+   the rows below, so the two icons share a center line. */
+.latm-proj-group > .latm-group-header:not(.latm-group-header-table) .latm-group-header-left > svg {
+  flex: 0 0 22px;
+}
+
+.latm-task-row,
+.latm-proj-list-row,
+.latm-table-row {
+  min-block-size: var(--latm-row-height);
+}
+
 .latm-group-header {
   display: flex;
   align-items: center;
@@ -3286,7 +3312,6 @@ ${tableLayoutCss()}
   position: sticky;
   inset-block-start: 0;
   z-index: 2;
-  padding-block: 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.25)) 60%, transparent);
   font-size: 11px;
   font-weight: 600;
@@ -3298,6 +3323,9 @@ ${tableLayoutCss()}
 
 .latm-table-header-cell {
   white-space: nowrap;
+  /* Center the uppercase titles on their cap height rather than the font's line box, which
+     leaves them sitting slightly high (U-55). No-op where text-box is unsupported. */
+  text-box: trim-both cap alphabetic;
 }
 
 /* Header titles after the first column are inset by the cell controls' inline padding
@@ -5023,6 +5051,11 @@ ${tableLayoutCss()}
 :is(.latm-hub-compact, .latm-entity-compact) .latm-table-row {
   padding-block: 5px;
   font-size: 13px;
+}
+
+/* Compact row height shared by every header and row (U-55; see --latm-row-height). */
+:is(.latm-hub-compact, .latm-entity-compact) :is(.latm-group-header, .latm-table-header, .latm-task-row, .latm-proj-list-row, .latm-table-row, .latm-quick-add-row) {
+  --latm-row-height: 35px;
 }
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-table-row .latm-proj-title {
