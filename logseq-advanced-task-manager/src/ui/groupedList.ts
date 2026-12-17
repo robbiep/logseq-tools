@@ -75,9 +75,12 @@ import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
 import {
   applyRowHeights,
+  captureElementAnchor,
   captureRowLayout,
   copyRowIntrinsicSize,
+  restoreElementAnchor,
   restoreScrollAnchor,
+  type ElementAnchor,
   type RowLayoutSnapshot,
 } from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
@@ -100,6 +103,12 @@ import { sanitizeTitleForPageName } from '../model/naming'
 
 const groupedListControllers = new WeakMap<HTMLElement, PageAutocompleteController[]>()
 const groupedListCleanups = new WeakMap<HTMLElement, Array<() => void>>()
+/**
+ * U-76: set by a group's collapse toggle just before it re-renders its list, read (and cleared)
+ * by that render, which then keeps the clicked group's header where it was instead of the top
+ * visible row, so the group's rows open and close below the header.
+ */
+const pendingGroupToggleAnchors = new WeakMap<HTMLElement, { groupKey: string; anchor: ElementAnchor }>()
 const fallbackSelectionState = new WeakMap<
   HTMLElement,
   { selected: Set<string>; anchor: { current: string | null } }
@@ -394,6 +403,8 @@ export function renderGroupedList(
   // top. A List <-> Table switch keeps the scroll position as is, like the Projects pane.
   const rowLayout: RowLayoutSnapshot =
     previousViewMode === viewMode ? captureRowLayout(container) : { heights: new Map(), anchor: null }
+  const groupToggleAnchor = pendingGroupToggleAnchors.get(container)
+  pendingGroupToggleAnchors.delete(container)
   container.textContent = ''
 
   let localSel = fallbackSelectionState.get(container)
@@ -979,6 +990,8 @@ export function renderGroupedList(
         } else {
           opts.collapsedGroups.add(group.key)
         }
+        const anchor = captureElementAnchor(header)
+        if (anchor) pendingGroupToggleAnchors.set(container, { groupKey: group.key, anchor })
         renderGroupedList(container, ctx, opts)
       })
       leftPart.appendChild(chevBtn)
@@ -1313,7 +1326,16 @@ export function renderGroupedList(
   selection.endRender()
 
   applyRowHeights(container, rowLayout)
-  const cancelScrollAnchor = restoreScrollAnchor(container, rowLayout)
+  // A group toggle pins the clicked header (U-76); every other re-render keeps the top visible row.
+  const toggledHeader = groupToggleAnchor
+    ? Array.from(container.children).find(
+        (el) => el.getAttribute('data-latm-group-key') === groupToggleAnchor.groupKey
+      )?.querySelector<HTMLElement>(':scope > .latm-group-header')
+    : null
+  const cancelScrollAnchor =
+    toggledHeader && groupToggleAnchor
+      ? restoreElementAnchor(toggledHeader, groupToggleAnchor.anchor)
+      : restoreScrollAnchor(container, rowLayout)
 
   // Drag-to-reorder (pointer and keyboard) through the shared engine (F1.7); bound after the
   // rows exist so a keyboard grab survives this re-render (refocus + announcement).

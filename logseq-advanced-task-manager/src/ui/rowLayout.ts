@@ -199,23 +199,60 @@ export function restoreScrollAnchor(root: HTMLElement, snapshot: RowLayoutSnapsh
   chosen ??= candidates.find((c) => indexByKey.has(c.key))
   if (!chosen) return NO_OP
 
-  const { scroller } = anchor
-  const row = rows[indexByKey.get(chosen.key)!]!.row
-  const offset = chosen.offset
+  return pinAtOffset(rows[indexByKey.get(chosen.key)!]!.row, anchor.scroller, chosen.offset)
+}
+
+/**
+ * Scrolls `scroller` so `el`'s top sits `offset` px below the scroller's top: now, and
+ * again in a `ResizeObserver` pass before paint (see `restoreScrollAnchor`). Setting
+ * `scrollTop` clamps to the scroll range, so a list that got shorter than the target
+ * position simply ends at its natural bound. Returns a cancel function for the second pass.
+ */
+function pinAtOffset(el: HTMLElement, scroller: HTMLElement, offset: number): () => void {
   const correct = () => {
-    if (!row.isConnected || !scroller.isConnected) return
-    const delta = row.getBoundingClientRect().top - scrollerTop(scroller) - offset
+    if (!el.isConnected || !scroller.isConnected) return
+    const delta = el.getBoundingClientRect().top - scrollerTop(scroller) - offset
     if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta
   }
   correct()
 
-  const RO = root.ownerDocument.defaultView?.ResizeObserver
+  const RO = el.ownerDocument.defaultView?.ResizeObserver
   if (!RO) return NO_OP
   // The first observation of an element is always delivered, after layout and before paint.
   const observer = new RO(() => {
     observer.disconnect()
     correct()
   })
-  observer.observe(row)
+  observer.observe(el)
   return () => observer.disconnect()
+}
+
+/** Where an element sat in its scroll container, for `restoreElementAnchor`. */
+export interface ElementAnchor {
+  scroller: HTMLElement
+  offset: number
+}
+
+/**
+ * U-76: records `el`'s offset from the top of its scroll container, so a rebuilt copy of it
+ * can be put back there. Group collapse toggles use it for the clicked group header: the
+ * top-visible-row anchor of `restoreScrollAnchor` would instead keep a row of a later group
+ * still, so expanding a group above it pushed the clicked header up out of view. Returns
+ * null for a detached element.
+ */
+export function captureElementAnchor(el: HTMLElement): ElementAnchor | null {
+  if (!el.isConnected) return null
+  const scroller = findScroller(el)
+  if (!scroller) return null
+  return { scroller, offset: el.getBoundingClientRect().top - scrollerTop(scroller) }
+}
+
+/**
+ * Scrolls so `el` (the rebuilt counterpart of the captured element) is back at the
+ * captured offset, within the scroll range. Call once `el` is in the document; returns a
+ * cancel function for the second, pre-paint pass.
+ */
+export function restoreElementAnchor(el: HTMLElement, anchor: ElementAnchor): () => void {
+  if (!el.isConnected || !anchor.scroller.isConnected) return NO_OP
+  return pinAtOffset(el, anchor.scroller, anchor.offset)
 }

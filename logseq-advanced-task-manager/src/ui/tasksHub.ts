@@ -121,7 +121,13 @@ import {
 } from './popoverPosition'
 import { bindProjectReorder, createProjectDragHandle, type ProjectReorderRequest } from './projectReorder'
 import { appendRichTitle } from './richTitle'
-import { applyRowHeights, captureRowLayout, restoreScrollAnchor } from './rowLayout'
+import {
+  applyRowHeights,
+  captureElementAnchor,
+  captureRowLayout,
+  restoreElementAnchor,
+  restoreScrollAnchor,
+} from './rowLayout'
 import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 import {
   createTableDateCell,
@@ -3162,7 +3168,13 @@ function renderProjectsPane(
         e.stopPropagation()
         if (state.collapsedGroups.has(collapseKey)) state.collapsedGroups.delete(collapseKey)
         else state.collapsedGroups.add(collapseKey)
+        // U-76: keep the clicked header still, so the group opens and closes below it.
+        const anchor = captureElementAnchor(header)
         renderProjectsBody()
+        const newHeader = Array.from(body.children)
+          .find((el) => el.getAttribute('data-latm-project-group-key') === group.key)
+          ?.querySelector<HTMLElement>(':scope > .latm-group-header')
+        if (anchor && newHeader) restoreElementAnchor(newHeader, anchor)
       })
       leftPart.appendChild(chevBtn)
 
