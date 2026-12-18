@@ -1268,37 +1268,29 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   padding-bottom: 3px;
 }
 
-/* Project: capped, and down to its icon + ticket ID (P-3…) when the row is short. */
+/* Project: capped at 145px (the title cut with an ellipsis); ticket ID and title are separate
+   spans so the row fit can cut, then hide, the title alone. */
 .latm-meta-bar-single > .latm-meta-pill-project {
-  min-width: 72px;
   max-width: 145px;
 }
 
-/* Dates: when the row is short, both dates are cut with an ellipsis; the icon and arrow stay. */
-.latm-meta-bar-single > .latm-meta-pill.latm-date-range {
-  min-width: 112px;
-}
-
-.latm-meta-bar-single > .latm-meta-pill.latm-date-range > * {
+/* Row fit (ui/headerLabelsFit.ts): only the [data-latm-fit-shrink] part of a pill (the Project
+   title, the first date) is cut with an ellipsis when the fit narrows the pill; in the compact
+   form the [data-latm-fit-drop] parts (the title; the first date and the arrow) are hidden. */
+.latm-meta-bar-single > .latm-meta-pill:not(.latm-meta-pill-labels) > * {
   flex-shrink: 0;
 }
 
-.latm-meta-bar-single > .latm-meta-pill.latm-date-range > .latm-date-range-side {
+.latm-meta-bar-single > .latm-meta-pill > [data-latm-fit-shrink] {
   flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.latm-meta-pill-project > svg {
-  flex-shrink: 0;
-}
-
-.latm-meta-pill-project > .latm-meta-pill-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-compact] > [data-latm-fit-drop] {
+  display: none;
 }
 
 /* Properties table toggle: table icon + populated custom-property count. */

@@ -140,12 +140,40 @@ describe('header properties region (RED-3)', () => {
       expect(container.querySelector('[data-latm-cprop-pill]')).toBeNull()
     })
 
-    it('keeps a long Project name whole in a capped, ellipsized pill with the full name as tooltip', () => {
+    it('keeps a long Project name whole in a capped pill: ticket ID kept, title cut then hidden by the fit', () => {
       renderTask()
       const pill = container.querySelector<HTMLElement>('[data-latm-header-pill="project"]')!
       expect(pill.classList.contains('latm-meta-pill-project')).toBe(true)
-      expect(pill.querySelector('.latm-meta-pill-text')!.textContent).toBe(`P-7 ${LONG_PROJECT_TITLE}`)
+      const ticket = pill.querySelector<HTMLElement>('.latm-meta-pill-ticket')!
+      const title = pill.querySelector<HTMLElement>('.latm-meta-pill-text')!
+      expect(ticket.textContent).toBe('P-7')
+      expect(ticket.hasAttribute('data-latm-fit-shrink')).toBe(false)
+      expect(title.textContent).toBe(LONG_PROJECT_TITLE)
+      // The title is cut with an ellipsis first (to one character), then dropped.
+      expect(title.getAttribute('data-latm-fit-shrink')).toBe('1')
+      expect(title.hasAttribute('data-latm-fit-drop')).toBe(true)
       expect(pill.title).toBe(`P-7 ${LONG_PROJECT_TITLE}`)
+    })
+
+    it('marks the Dates pill: the first date shrinks, then drops with the arrow; the second never', () => {
+      renderTask()
+      const pill = container.querySelector<HTMLElement>('[data-latm-header-pill="dates"]')!
+      const first = pill.querySelector<HTMLElement>('[data-latm-date-side="first"]')!
+      const second = pill.querySelector<HTMLElement>('[data-latm-date-side="second"]')!
+      expect(first.getAttribute('data-latm-fit-shrink')).toBe('3')
+      expect(first.hasAttribute('data-latm-fit-drop')).toBe(true)
+      expect(pill.querySelector('.latm-date-range-arrow')!.hasAttribute('data-latm-fit-drop')).toBe(true)
+      expect(second.hasAttribute('data-latm-fit-shrink')).toBe(false)
+      expect(second.hasAttribute('data-latm-fit-drop')).toBe(false)
+    })
+
+    it('a compact Dates pill opens the second date wherever it is clicked', () => {
+      renderTask()
+      const pill = container.querySelector<HTMLElement>('[data-latm-header-pill="dates"]')!
+      pill.setAttribute('data-latm-fit-compact', '')
+      vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 100, right: 100 } as DOMRect)
+      pill.dispatchEvent(new MouseEvent('mousemove', { clientX: 5, bubbles: true }))
+      expect(pill.getAttribute('data-latm-hover-side')).toBe('second')
     })
 
     it('the Labels pill is the last pill, fitted on the same row with a +N for the rest', () => {
@@ -333,14 +361,15 @@ describe('header properties region (RED-3)', () => {
       expect(rule('.latm-header-props')).toContain('align-items: start;')
       expect(rule('.latm-meta-bar-single')).toContain('flex-wrap: nowrap;')
       expect(rule('.latm-meta-bar-single > .latm-meta-pill-project')).toContain('max-width: 145px;')
-      // No pill flex-shrinks; the row fit cuts Project then Dates down to these minimums.
+      // No pill flex-shrinks; the row fit narrows a pill, and only its marked part is cut.
       expect(rule('.latm-meta-bar-single > .latm-meta-pill')).toContain('flex: 0 0 auto;')
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill-project')).toContain('min-width: 72px;')
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill.latm-date-range')).toContain('min-width: 112px;')
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill.latm-date-range > .latm-date-range-side')).toContain(
-        'text-overflow: ellipsis;'
+      expect(rule('.latm-meta-bar-single > .latm-meta-pill > [data-latm-fit-shrink]')).toContain('text-overflow: ellipsis;')
+      expect(rule('.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-compact] > [data-latm-fit-drop]')).toContain(
+        'display: none;'
       )
-      expect(rule('.latm-meta-pill-project > .latm-meta-pill-text')).toContain('text-overflow: ellipsis;')
+      // No fixed minimum widths: an empty Dates pill hugs `Dates`.
+      expect(STYLES).not.toContain('min-width: 112px')
+      expect(STYLES).not.toContain('min-width: 72px')
     })
 
     it('gives every pill on the row and the toggle one shared height', () => {

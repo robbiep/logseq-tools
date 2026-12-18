@@ -41,7 +41,7 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelsPill } from './headerLabelsFit'
+import { createHeaderLabelsPill, markHeaderDatesFit } from './headerLabelsFit'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
 import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
@@ -742,6 +742,7 @@ function renderProjectPills(
   datesPill.setAttribute('data-latm-header-pill', 'dates')
   applyDateRangeTitle(datesPill, dateRangeFieldsFor('project'), dateValues, store.dateFormat)
   bindDateRangeHalves(datesPill)
+  markHeaderDatesFit(datesPill)
   metaBar.appendChild(datesPill)
 
   // Labels: one button (F1.6), `<tag> +` when empty, else `<tag>` followed by the colored chips,

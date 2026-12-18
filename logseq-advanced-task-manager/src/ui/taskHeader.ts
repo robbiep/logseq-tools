@@ -39,7 +39,7 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelsPill } from './headerLabelsFit'
+import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderProjectFit } from './headerLabelsFit'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
 import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
@@ -478,14 +478,27 @@ function renderTaskPills(
   prioPill.setAttribute('data-latm-header-pill', 'priority')
   metaBar.appendChild(prioPill)
 
-  // Project: capped width, the name cut with an ellipsis by CSS (`.latm-meta-pill-project`).
+  // Project: capped width; the title is cut with an ellipsis, then hidden, leaving the ticket ID
+  // (`markHeaderProjectFit`, fitted by the row fit in `headerLabelsFit.ts`).
   const currentProj = task.project ? store.getProject(task.project) : null
-  const projLbl = doc.createElement('span')
-  projLbl.className = 'latm-meta-pill-text'
-  projLbl.textContent = currentProj ? `${currentProj.ticketId} ${currentProj.title}` : 'No Project'
+  const projContent: Node[] = [createUiIcon(doc, 'project', 13)]
+  if (currentProj) {
+    const ticket = doc.createElement('span')
+    ticket.className = 'latm-meta-pill-ticket'
+    ticket.textContent = currentProj.ticketId
+    const title = doc.createElement('span')
+    title.className = 'latm-meta-pill-text'
+    title.textContent = currentProj.title
+    markHeaderProjectFit(title)
+    projContent.push(ticket, title)
+  } else {
+    const none = doc.createElement('span')
+    none.textContent = 'No Project'
+    projContent.push(none)
+  }
   const projPill = createMetaPill(doc, {
     modifierClass: `latm-meta-pill-project${currentProj ? '' : ' latm-meta-pill-muted'}`,
-    content: [createUiIcon(doc, 'project', 13), projLbl],
+    content: projContent,
     onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
   })
   projPill.setAttribute('data-latm-header-pill', 'project')
@@ -509,6 +522,7 @@ function renderTaskPills(
   datesPill.setAttribute('data-latm-header-pill', 'dates')
   applyDateRangeTitle(datesPill, dateRangeFieldsFor('task'), dateValues, store.dateFormat)
   bindDateRangeHalves(datesPill)
+  markHeaderDatesFit(datesPill)
   metaBar.appendChild(datesPill)
 
   // Labels: one button (F1.6), `<tag> +` when empty, else `<tag>` followed by the colored chips,

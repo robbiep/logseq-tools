@@ -112,13 +112,23 @@ export function planHeaderLabels(
 export interface HeaderRowPill {
   /** Its full width (all of its text, up to its CSS `max-width`). */
   natural: number
-  /** The narrowest it may be cut to (its CSS `min-width`); `natural` for a pill that never shrinks. */
+  /**
+   * The narrowest its `[data-latm-fit-shrink]` part may be cut to with `…` (a few characters
+   * left); `natural` for a pill that never shrinks.
+   */
   min: number
+  /**
+   * Its width with its `[data-latm-fit-drop]` parts hidden (`data-latm-fit-compact`), the step
+   * after `min`; `min` for a pill with no such form.
+   */
+  compact: number
 }
 
 export interface HeaderRowPlan {
   /** Width of each pill in `pills`, in order (`natural` unless it had to give way). */
   widths: number[]
+  /** Which pills take their compact form (their width is then `compact`). */
+  compact: boolean[]
   /** Room left for the labels pill (below `labelsMin` only when even that could not be found). */
   labelsRoom: number
 }
@@ -126,8 +136,10 @@ export interface HeaderRowPlan {
 /**
  * Splits the header row between the pills before the labels pill and the labels pill (see the
  * module comment): the labels pill gives way first, down to `labelsMin` (`<tag> +N`); then each
- * shrinkable pill in row order (Project, then Dates) down to its `min`. Status and Priority
- * (`min === natural`) never shrink. `gap` is the row's gap, one after each of `pills`.
+ * shrinkable pill in row order (Project, then Dates): first cut down to its `min`, then, if that
+ * is still not enough, switched to its `compact` form (any room that frees beyond the shortfall
+ * goes to the labels). Status and Priority (`min === compact === natural`) never shrink. `gap` is
+ * the row's gap, one after each of `pills`.
  */
 export function planHeaderRow(
   lineWidth: number,
@@ -136,16 +148,57 @@ export function planHeaderRow(
   labelsMin: number
 ): HeaderRowPlan {
   const widths = pills.map((p) => p.natural)
-  const used = widths.reduce((sum, w) => sum + w + gap, 0)
-  let labelsRoom = lineWidth - used
-  let deficit = labelsMin - labelsRoom
+  const compact = pills.map(() => false)
+  let deficit = labelsMin - (lineWidth - widths.reduce((sum, w) => sum + w + gap, 0))
   for (let i = 0; i < pills.length && deficit > 0; i++) {
-    const cut = Math.min(deficit, Math.max(0, pills[i]!.natural - pills[i]!.min))
-    widths[i] = pills[i]!.natural - cut
-    labelsRoom += cut
-    deficit -= cut
+    const { natural, min, compact: compactWidth } = pills[i]!
+    const cut = Math.max(0, natural - min)
+    if (deficit <= cut) {
+      widths[i] = natural - deficit
+      deficit = 0
+    } else if (compactWidth < min) {
+      widths[i] = compactWidth
+      compact[i] = true
+      deficit -= natural - compactWidth
+    } else {
+      widths[i] = min
+      deficit -= cut
+    }
   }
-  return { widths, labelsRoom }
+  const labelsRoom = lineWidth - widths.reduce((sum, w) => sum + w + gap, 0)
+  return { widths, compact, labelsRoom }
+}
+
+/** Marks the part of a header pill cut with `…` first, keeping at least `keepChars` characters. */
+const FIT_SHRINK_ATTR = 'data-latm-fit-shrink'
+/** Marks the parts of a header pill hidden in its compact form. */
+const FIT_DROP_ATTR = 'data-latm-fit-drop'
+/** Set on a header pill shown in its compact form (CSS hides its `FIT_DROP_ATTR` parts). */
+export const FIT_COMPACT_ATTR = 'data-latm-fit-compact'
+
+/**
+ * Header Project pill (Tasks): when the row is short the title is cut with `…` down to one
+ * character, then hidden, leaving the icon and the ticket ID, which is never cut.
+ */
+export function markHeaderProjectFit(title: HTMLElement): void {
+  title.setAttribute(FIT_SHRINK_ATTR, '1')
+  title.setAttribute(FIT_DROP_ATTR, '')
+}
+
+/**
+ * Header Dates pill: when the row is short the first date (Scheduled / Start) is cut with `…`
+ * down to 3 characters, then hidden with the arrow, leaving the icon and the second date (Due /
+ * Target), which is never cut. Only a pill showing both sides with a second date set takes part;
+ * an empty pill (`Dates`) or one whose second date is unset keeps its width.
+ */
+export function markHeaderDatesFit(pill: HTMLElement): void {
+  const first = pill.querySelector<HTMLElement>(':scope > [data-latm-date-side="first"]')
+  const arrow = pill.querySelector<HTMLElement>(':scope > .latm-date-range-arrow')
+  const second = pill.querySelector<HTMLElement>(':scope > [data-latm-date-side="second"]')
+  if (!first || !arrow || !second || second.classList.contains('latm-date-range-unset')) return
+  first.setAttribute(FIT_SHRINK_ATTR, '3')
+  first.setAttribute(FIT_DROP_ATTR, '')
+  arrow.setAttribute(FIT_DROP_ATTR, '')
 }
 
 const px = (v: string | null | undefined) => {
@@ -188,7 +241,10 @@ export function readHeaderLabelsLayout(
   for (let el = bar.firstElementChild; el && el !== pill; el = el.nextElementSibling) {
     if (el instanceof win.HTMLElement) before.push(el)
   }
-  for (const el of before) if (el.style.width) el.style.width = ''
+  for (const el of before) {
+    if (el.style.width) el.style.width = ''
+    if (el.hasAttribute(FIT_COMPACT_ATTR)) el.removeAttribute(FIT_COMPACT_ATTR)
+  }
   const barStyle = win.getComputedStyle(bar)
   const barRect = bar.getBoundingClientRect()
   const lineWidth =
@@ -196,9 +252,26 @@ export function readHeaderLabelsLayout(
   if (lineWidth <= 0) return null
   const pills = before.map((el) => {
     const natural = Math.ceil(el.getBoundingClientRect().width)
-    const minCss = parseFloat(win.getComputedStyle(el).minWidth)
-    const min = Number.isFinite(minCss) && minCss < natural ? minCss : natural
-    return { el, natural, min }
+    let min = natural
+    const shrink = el.querySelector<HTMLElement>(`:scope > [${FIT_SHRINK_ATTR}]`)
+    if (shrink) {
+      const style = win.getComputedStyle(shrink)
+      const chars = Array.from(shrink.textContent ?? '')
+      const keep = Number(shrink.getAttribute(FIT_SHRINK_ATTR)) || 1
+      const width = shrink.getBoundingClientRect().width
+      if (chars.length > keep) {
+        const measure = getLabelTextMeasurer(el.ownerDocument, px(style.fontSize) || HEADER_LABEL_FONT_SIZE)
+        const least = chromeOf(style) + measure(`${chars.slice(0, keep).join('')}…`)
+        if (least < width) min = Math.ceil(natural - width + least)
+      }
+    }
+    const drops = Array.from(el.querySelectorAll<HTMLElement>(`:scope > [${FIT_DROP_ATTR}]`))
+    let compact = min
+    if (drops.length > 0) {
+      const gap = px(win.getComputedStyle(el).columnGap)
+      compact = Math.ceil(natural - drops.reduce((sum, d) => sum + d.getBoundingClientRect().width + gap, 0))
+    }
+    return { el, natural, min, compact: Math.min(compact, min) }
   })
   const pillStyle = win.getComputedStyle(pill)
   const gap = px(pillStyle.columnGap) || HEADER_CHIP_GAP
@@ -293,7 +366,8 @@ export function bindHeaderLabelsFit(
     // The earlier pills were read at full width; give the ones that must give way their width.
     layout.pills.forEach(({ el, natural }, i) => {
       const width = row.widths[i]!
-      if (width < natural) el.style.width = `${width}px`
+      if (row.compact[i]) el.setAttribute(FIT_COMPACT_ATTR, '')
+      else if (width < natural) el.style.width = `${width}px`
     })
     if (labels.length === 0) return
     const plan = planHeaderLabels(labels, measure, { ...layout, rowRoom: row.labelsRoom })
