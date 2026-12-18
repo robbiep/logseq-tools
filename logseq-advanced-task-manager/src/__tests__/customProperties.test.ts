@@ -10,6 +10,7 @@ import { TodoSyncManager } from '../data/todoSync'
 import {
   addCustomPropertyOption,
   countActiveCustomPropertyFilters,
+  countPopulatedCustomProperties,
   CUSTOM_FILTER_ANY,
   CUSTOM_FILTER_EMPTY,
   describePageFilterMismatch,
@@ -241,6 +242,17 @@ describe('Properties table rows (RED-2)', () => {
     expect(rows.find((r) => r.def.key === 'notes')!.def.type).toBe('text')
     expect(rows.find((r) => r.def.key === 'client')!.raw).toBe('Acme')
     expect(listEntityCustomPropertyRows(undefined, createProjectRecord())).toEqual([])
+  })
+
+  it('counts the rows holding a value for the header table toggle badge (RED-3)', () => {
+    const task = createTaskRecord({
+      customProperties: { client: 'Acme', billable: 'false', owner: '[[Ada]]', notes: 'hand-typed', budget: '3' },
+    })
+    // budget, client, owner (unmapped), notes (unmapped); an unchecked checkbox is empty.
+    expect(countPopulatedCustomProperties(DEFS, task)).toBe(4)
+    expect(countPopulatedCustomProperties(DEFS, { ...task, customProperties: { ...task.customProperties, billable: 'true' } })).toBe(5)
+    expect(countPopulatedCustomProperties(DEFS, createTaskRecord())).toBe(0)
+    expect(countPopulatedCustomProperties(undefined, createProjectRecord())).toBe(0)
   })
 })
 

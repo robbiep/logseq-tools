@@ -1936,7 +1936,7 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
     expect(mainHeader.textContent).toContain('Call mom')
   })
 
-  it('applies a custom properties layout change to mounted main and sidebar headers (U-26)', async () => {
+  it('switches mounted main and sidebar headers between pills and the Properties table with propsExpanded (RED-3)', async () => {
     store.updateGraphState(
       { customProperties: [{ key: 'phase', label: 'Phase', type: 'text', appliesTo: 'both' }] },
       { persist: false }
@@ -1947,13 +1947,25 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
     sidebarList().prepend(buildSidebarPageItem(project.originalName, 'sidebar-panel-content-1'))
     await manager.sync()
 
-    const columns = () => document.querySelectorAll('.latm-cprop-bar-column').length
-    expect(document.querySelectorAll('.latm-cprop-bar').length).toBe(3)
-    expect(columns()).toBe(0)
-    store.updateSettings({ customPropertiesLayout: 'Vertical' })
-    expect(columns()).toBe(3)
-    store.updateSettings({ customPropertiesLayout: 'Wrap' })
-    expect(columns()).toBe(0)
+    const regions = (state: 'collapsed' | 'expanded') =>
+      document.querySelectorAll(`[data-latm-header-props="${state}"]`).length
+    const tables = (type: 'task' | 'project') => document.querySelectorAll(`[data-latm-props-table="${type}"]`).length
+    // Default collapsed: single-line pills and a toggle in each of the 3 headers; no custom pills.
+    expect(regions('collapsed')).toBe(3)
+    expect(document.querySelectorAll('[data-latm-header-pills]').length).toBe(3)
+    expect(document.querySelectorAll('[data-latm-props-toggle]').length).toBe(3)
+    expect(document.querySelector('[data-latm-cprop-pill]')).toBeNull()
+
+    // The Task's toggle (persisted per page) reaches its main and sidebar views, not the Project's.
+    store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, propsExpanded: true })
+    expect(regions('expanded')).toBe(2)
+    expect(tables('task')).toBe(2)
+    expect(tables('project')).toBe(0)
+    expect(document.querySelectorAll('[data-latm-props-toggle="expanded"]').length).toBe(2)
+
+    store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, propsExpanded: false })
+    expect(regions('collapsed')).toBe(3)
+    expect(tables('task')).toBe(0)
   })
 
   it('keeps sidebar UI state separate from the main view of the same Task', async () => {

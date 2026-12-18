@@ -441,14 +441,15 @@ describe('custom multi-select dialog undo/redo of a created option (U-34)', () =
   })
 
   function mount(customProperties: Record<string, string>) {
-    const task = createTaskRecord({ numericId: 1, title: 'Ship it', customProperties })
+    // RED-3: custom property editors open from the header's expanded Properties table rows.
+    const task = createTaskRecord({ numericId: 1, title: 'Ship it', customProperties, propsExpanded: true })
     const store = createMockStore({ tasks: [task] })
     store.updateGraphState({ customProperties: DEFS }, { persist: false })
     const ctx = createMockUiContext({ store })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set() })
-    container.querySelector<HTMLElement>('[data-latm-cprop-pill="areas"]')!.click()
+    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set(), propsShowEmpty: true })
+    container.querySelector<HTMLElement>('[data-latm-cprop-row="areas"]')!.click()
     const options = () => store.settings.customProperties.find((d) => d.key === 'areas')!.options
     return { ctx, task, options }
   }

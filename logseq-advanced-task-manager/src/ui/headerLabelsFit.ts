@@ -2,26 +2,26 @@
  * Task/Project header Labels pill (F1.6, U-69): one `createMetaPill` button holding the tag icon
  * and the colored label chips (`<tag> +` when there are none), sized to the room left on its row.
  *
- * The pill follows the built-in pills (Status, Project on Tasks, Priority, Dates) in the meta
- * bar. Its width is not fixed: `planHeaderLabels` fits it into the space between the previous
- * pill and the bar's right edge, showing as many labels as fit (`fitLabelPills`, the same rule as
- * the Tables' Labels column: whole pills in order, the next one cut short with `…` when at least
- * `MIN_VISIBLE_CHARS` fit, the rest counted in the shared `+N` badge), so the pill stays on the
- * first row instead of wrapping below it. Only when that row cannot hold even the smallest useful
- * pill (icon, the first label cut to 3 characters, `+N`) does the pill wrap to its own line,
- * where it fits the bar's full width. Custom property pills (`customPropertiesLayout: "Wrap"`)
- * then flow after it on the next row.
+ * The pill is the last built-in pill of the header's single-line pills row (RED-3: `Status →
+ * Priority → Project (Tasks) → Dates → Labels`, `.latm-meta-bar-single`, which never wraps). Its
+ * width is not fixed: `planHeaderLabels` fits it into the space between the previous pill and the
+ * row's right edge, showing as many labels as fit (`fitLabelPills`, the same rule as the Tables'
+ * Labels column: whole pills in order, the next one cut short with `…` when at least
+ * `MIN_VISIBLE_CHARS` fit, the rest counted in the shared `+N` badge). It never wraps to a line
+ * of its own: when the room cannot hold even the smallest useful pill (icon, the first label cut
+ * to 3 characters, `+N`), every label is elided into the `+N` badge (`<tag> +N`), and the pill
+ * is capped (and clipped) to whatever room is left beside the preceding pills.
  *
- * Everything is read from the live DOM, so the CSS stays the one source of truth: the bar's
+ * Everything is read from the live DOM, so the CSS stays the one source of truth: the row's
  * content box and gap, the previous pill's right edge, the pill's padding/border/icon/gap, and a
  * rendered chip's (and, once shown, the `+N` badge's) padding, border and font size; label widths
  * come from `getLabelTextMeasurer` at that font size. The `HEADER_*` constants are only fallbacks
  * for a value the DOM cannot give (no badge rendered yet, no stylesheet as in jsdom). A
- * `ResizeObserver` on the pill, the bar and the previous pill re-fits on resize (window, sidebar);
+ * `ResizeObserver` on the pill, the row and the previous pill re-fits on resize (window, sidebar);
  * property edits re-render the whole header, which fits afresh. The pill also gets an inline
  * `max-width` of the room it was fitted to, and the last shown chip is CSS-shrinkable
  * (`.latm-label-pill-shrink`), so a small measuring error only moves the `…` instead of pushing
- * the pill onto the next row or out of the header.
+ * the pill past the row's edge.
  */
 import { createUiIcon } from './icons'
 import { fitLabelPills, getLabelTextMeasurer, minLabelPillWidth, type LabelTextMeasurer } from './labelFit'
@@ -40,10 +40,8 @@ const ROOM_SLACK = 1
 
 /** Live layout the header labels pill is fitted to, px. */
 export interface HeaderLabelsLayout {
-  /** Room on the previous pill's row: bar content right edge − previous pill's right − bar gap. */
+  /** Room left on the row: row content right edge − previous pill's right − row gap. */
   rowRoom: number
-  /** The bar's content width (the room on a line of its own). */
-  lineWidth: number
   /** The pill's own horizontal padding + border + tag icon + the gap after the icon. */
   pillChrome: number
   /** Gap between chips and before `+N` (the pill's flex gap). */
@@ -59,31 +57,31 @@ export interface HeaderLabelsPlan {
   shown: number
   /** Outer width the pill is capped at (its inline `max-width`). */
   maxWidth: number
-  /** Whether the pill could not stay on the previous pill's row and wraps to its own line. */
-  wrapped: boolean
 }
 
-/** Decides how the header labels pill fits `layout` (see the module comment). */
+/** Decides how the header labels pill fits `layout` (see the module comment); it never wraps. */
 export function planHeaderLabels(
   labels: readonly string[],
   measure: LabelTextMeasurer,
   layout: HeaderLabelsLayout
 ): HeaderLabelsPlan {
   const n = labels.length
-  const { rowRoom, lineWidth, pillChrome, gap, chipChrome, badgeChrome } = layout
+  const { rowRoom, pillChrome, gap, chipChrome, badgeChrome } = layout
+  const maxWidth = Math.max(0, Math.floor(rowRoom) - ROOM_SLACK)
+  if (n === 0) return { shown: 0, maxWidth }
   // Smallest useful pill: the first label cut short plus `+N` for the others. `+${n - 1}` is the
-  // widest the badge can get, so this wrap threshold errs toward wrapping, never toward clipping.
+  // widest the badge can get, so this threshold errs toward eliding, never toward clipping.
   const badge = n > 1 ? gap + measure(`+${n - 1}`) + badgeChrome : 0
-  const minWidth = n > 0 ? pillChrome + minLabelPillWidth(labels[0]!, measure, chipChrome) + badge : pillChrome
-  const wrapped = rowRoom < minWidth
-  const maxWidth = Math.max(0, Math.floor(wrapped ? lineWidth : rowRoom) - ROOM_SLACK)
+  const minWidth = pillChrome + minLabelPillWidth(labels[0]!, measure, chipChrome) + badge
+  // Too little room even for that: `<tag> +N` (every label in the badge), never a second line.
+  if (rowRoom < minWidth) return { shown: 0, maxWidth }
   const { shown } = fitLabelPills(labels, measure, {
     available: maxWidth - pillChrome,
     gap,
     pillChrome: chipChrome,
     badgeChrome,
   })
-  return { shown, maxWidth, wrapped }
+  return { shown, maxWidth }
 }
 
 const px = (v: string | null | undefined) => {
@@ -130,7 +128,7 @@ export function readHeaderLabelsLayout(
   const fontSize = px(chipStyle?.fontSize) || HEADER_LABEL_FONT_SIZE
   const badge = pill.querySelector<HTMLElement>('[data-latm-labels-more]')
   const badgeChrome = (badge && chromeOf(win.getComputedStyle(badge))) || fallbackBadgeChrome
-  return { rowRoom, lineWidth, pillChrome, gap, chipChrome, badgeChrome, fontSize }
+  return { rowRoom, pillChrome, gap, chipChrome, badgeChrome, fontSize }
 }
 
 export interface HeaderLabelsPillOptions {
@@ -176,7 +174,7 @@ export function createHeaderLabelsPill(doc: Document, opts: HeaderLabelsPillOpti
 }
 
 /**
- * Re-fits `pill`'s chips now and whenever the pill, the meta bar or the previous pill resizes.
+ * Re-fits `pill`'s chips now and whenever the pill, the pills row or the previous pill resizes.
  * `destroy` disconnects the observer (the header's teardown); as a backstop it also disconnects
  * itself when it fires after the pill left the document.
  */
@@ -213,7 +211,7 @@ export function bindHeaderLabelsFit(
       return
     }
     if (!observing) {
-      // The pill is built detached; watch its bar and previous pill once it is placed.
+      // The pill is built detached; watch its row and previous pill once it is placed.
       observing = true
       if (pill.parentElement) observer.observe(pill.parentElement)
       if (pill.previousElementSibling) observer.observe(pill.previousElementSibling)

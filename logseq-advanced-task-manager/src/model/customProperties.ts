@@ -464,6 +464,19 @@ export function listEntityCustomPropertyRows(
   ]
 }
 
+/**
+ * How many of `entity`'s custom property rows (`listEntityCustomPropertyRows`: applicable
+ * definitions + unmapped Block 1 properties) hold a value: the count badge of the detail header's
+ * Properties table toggle (RED-3). Empty means `isCustomPropertyValueEmpty` (unset / blank, or an
+ * unchecked checkbox), the same rule as the table's `+ N empty` toggle.
+ */
+export function countPopulatedCustomProperties(
+  defs: readonly CustomPropertyDef[] | undefined,
+  entity: { entityType: EntityType; customProperties: Readonly<Record<string, string>> }
+): number {
+  return listEntityCustomPropertyRows(defs, entity).filter((row) => !row.empty).length
+}
+
 // =============================================================================
 // Values
 // =============================================================================

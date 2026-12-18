@@ -15,16 +15,15 @@ const measure = (text: string) => Array.from(text).length * 6
 const chip = (label: string) => measure(label) + HEADER_CHIP_CHROME
 const badge = (n: number) => HEADER_CHIP_GAP + measure(`+${n}`) + HEADER_BADGE_CHROME
 
-describe('planHeaderLabels (U-69)', () => {
+describe('planHeaderLabels (U-69, RED-3 single line)', () => {
   const pillChrome = 30
   const chrome = { pillChrome, gap: HEADER_CHIP_GAP, chipChrome: HEADER_CHIP_CHROME, badgeChrome: HEADER_BADGE_CHROME }
 
   it('shows every label on the row when they fit, with no 3-label cap', () => {
     const labels = ['a', 'b', 'c', 'd', 'e', 'f']
-    expect(planHeaderLabels(labels, measure, { rowRoom: 400, lineWidth: 800, ...chrome })).toEqual({
+    expect(planHeaderLabels(labels, measure, { rowRoom: 400, ...chrome })).toEqual({
       shown: 6,
       maxWidth: 399,
-      wrapped: false,
     })
   })
 
@@ -32,14 +31,14 @@ describe('planHeaderLabels (U-69)', () => {
     const labels = ['alpha', 'beta', 'gamma', 'delta']
     // Room for `alpha` and `+3`, not for `beta` (nor `bet…`) as well.
     const rowRoom = 1 + pillChrome + chip('alpha') + badge(3) + 10
-    const plan = planHeaderLabels(labels, measure, { rowRoom, lineWidth: 800, ...chrome })
-    expect(plan).toEqual({ shown: 1, maxWidth: rowRoom - 1, wrapped: false })
+    const plan = planHeaderLabels(labels, measure, { rowRoom, ...chrome })
+    expect(plan).toEqual({ shown: 1, maxWidth: rowRoom - 1 })
   })
 
   it('grows with the row: more room shows more labels', () => {
     const labels = ['alpha', 'beta', 'gamma', 'delta']
     const shown = [120, 200, 260, 400].map(
-      (rowRoom) => planHeaderLabels(labels, measure, { rowRoom, lineWidth: 800, ...chrome }).shown
+      (rowRoom) => planHeaderLabels(labels, measure, { rowRoom, ...chrome }).shown
     )
     expect(shown).toEqual([...shown].sort((a, b) => a - b))
     expect(shown[0]).toBeGreaterThanOrEqual(1)
@@ -48,22 +47,22 @@ describe('planHeaderLabels (U-69)', () => {
 
   it('cuts a long first label short instead of wrapping', () => {
     const labels = ['an-extremely-long-label-name', 'QA']
-    const plan = planHeaderLabels(labels, measure, { rowRoom: 120, lineWidth: 800, ...chrome })
-    expect(plan).toEqual({ shown: 1, maxWidth: 119, wrapped: false })
+    const plan = planHeaderLabels(labels, measure, { rowRoom: 120, ...chrome })
+    expect(plan).toEqual({ shown: 1, maxWidth: 119 })
   })
 
-  it('wraps to its own line when the row cannot hold the smallest pill', () => {
+  it('never wraps: below the smallest pill every label goes into +N, capped to the room left', () => {
     const labels = ['alpha', 'beta']
     const smallest = pillChrome + measure('alp…') + HEADER_CHIP_CHROME + badge(1)
-    const onRow = planHeaderLabels(labels, measure, { rowRoom: smallest, lineWidth: 800, ...chrome })
-    expect(onRow.wrapped).toBe(false)
-    const wrapped = planHeaderLabels(labels, measure, { rowRoom: smallest - 1, lineWidth: 800, ...chrome })
-    expect(wrapped).toEqual({ shown: 2, maxWidth: 799, wrapped: true })
+    const onRow = planHeaderLabels(labels, measure, { rowRoom: smallest, ...chrome })
+    expect(onRow).toEqual({ shown: 1, maxWidth: smallest - 1 })
+    const elided = planHeaderLabels(labels, measure, { rowRoom: smallest - 1, ...chrome })
+    expect(elided).toEqual({ shown: 0, maxWidth: smallest - 2 })
   })
 
-  it('in a very narrow bar still shows the first label, capped to the bar width', () => {
-    const plan = planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: 0, lineWidth: 60, ...chrome })
-    expect(plan).toEqual({ shown: 1, maxWidth: 59, wrapped: true })
+  it('with no room left beside the other pills, caps the pill at 0 and shows only +N', () => {
+    expect(planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: -40, ...chrome })).toEqual({ shown: 0, maxWidth: 0 })
+    expect(planHeaderLabels(['alpha'], measure, { rowRoom: 10, ...chrome })).toEqual({ shown: 0, maxWidth: 9 })
   })
 })
 
@@ -166,10 +165,14 @@ describe('header labels pill fit (U-69)', () => {
     expect(pill.style.maxWidth).toBe(`${600 - 380 - 8 - 1}px`)
   })
 
-  it('wraps to its own line, fitted to the bar, when the row has no room', () => {
+  it('stays on the row when it has no room: every label elided into +N, never a second line (RED-3)', () => {
     const { pill, layout } = mount(['Backend', 'Security'])
     layout(300, 290)
-    expect(pill.style.maxWidth).toBe('299px')
+    expect(pill.style.maxWidth).toBe('1px')
+    expect(texts(pill)).toEqual(['+2'])
+    expect(pill.querySelector<HTMLElement>('[data-latm-labels-more]')!.title).toBe('Backend, Security')
+    // Room comes back: the chips return.
+    layout(800, 100)
     expect(texts(pill)).toEqual(['Backend', 'Security'])
   })
 

@@ -1211,6 +1211,105 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: rgba(239, 68, 68, 0.08);
 }
 
+/*
+ * RED-3: Default-width header properties region (ui/headerPropertiesRegion.ts). Left cell: the
+ * single-line built-in pills (collapsed) or the unified Properties table (expanded); right cell:
+ * the table toggle, anchored top-right in both states.
+ */
+.latm-header-props {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.latm-header-props-main {
+  min-width: 0;
+}
+
+.latm-header-props-toggle-cell {
+  display: flex;
+}
+
+/* Strictly one line: Status, Priority and Dates keep their width, the Project pill is capped and
+   ellipsized, the Labels pill is fitted to the rest (ui/headerLabelsFit.ts). Anything that still
+   overflows is clipped at the cell edge (never under the toggle); the clip margin keeps focus rings. */
+.latm-meta-bar-single {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: clip;
+  overflow-clip-margin: 3px;
+}
+
+.latm-meta-bar-single > .latm-meta-pill {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.latm-meta-bar-single > .latm-meta-pill-project {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 145px;
+}
+
+.latm-meta-bar-single > .latm-meta-pill-labels {
+  flex: 0 1 auto;
+}
+
+.latm-meta-pill-project > svg {
+  flex-shrink: 0;
+}
+
+.latm-meta-pill-project > .latm-meta-pill-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Properties table toggle: table icon + populated custom-property count. */
+.latm-props-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+  background: var(--ls-primary-background-color, transparent);
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.latm-props-toggle:hover {
+  border-color: var(--ls-link-text-color, #3b82f6);
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
+  color: var(--ls-primary-text-color, #0f172a);
+}
+
+.latm-props-toggle:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
+}
+
+.latm-props-toggle > svg {
+  flex-shrink: 0;
+}
+
+.latm-props-toggle-active,
+.latm-props-toggle-active:hover {
+  border-color: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 45%, transparent);
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 12%, transparent);
+  color: var(--ls-link-text-color, #3b82f6);
+}
+
+.latm-props-toggle-count {
+  font-variant-numeric: tabular-nums;
+}
+
 .latm-labels-wrap {
   display: inline-flex;
   align-items: center;
@@ -5202,54 +5301,19 @@ ${tableLayoutCss()}
   max-width: 100%;
 }
 
-/* Custom properties (F1.2): header pills, editor popovers, Settings tab */
-/* Nested in the header meta bar: its pills join the parent flex row and wrap with it (U-16). */
-.latm-cprop-bar {
-  display: contents;
-}
-
-/* customPropertiesLayout "Vertical" (U-26): a full-width flex line below the built-in pills. */
-.latm-cprop-bar-column {
-  display: flex;
-  flex: 0 0 100%;
-  flex-flow: column nowrap;
-  align-items: flex-start;
-  min-width: 0;
-}
-
-/* Long values wrap inside their pill instead of overflowing the header. */
-.latm-cprop-bar-column > .latm-meta-pill {
-  max-width: 100%;
-  box-sizing: border-box;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-/* Link pill (U-24): a "Label:" edit button and the link side by side in one pill. */
-.latm-cprop-link-edit {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.latm-meta-pill a.latm-cprop-link {
+/* Custom properties (F1.2): value links in the Properties table, editor popovers, Settings tab */
+.latm-props-table a.latm-cprop-link {
   color: var(--ls-link-text-color, #2563eb);
   text-decoration: none;
   white-space: nowrap;
 }
 
-.latm-meta-pill a.latm-cprop-link:hover {
+.latm-props-table a.latm-cprop-link:hover {
   text-decoration: underline;
 }
 
 /*
- * Page link pill (U-62): the page links and +N within a fixed width. fitPageLinks already cuts
+ * Page links (U-62, in the Properties table since RED-3): the page links and +N within a fixed width. fitPageLinks already cuts
  * the texts to PAGE_LINKS_MAX_CHARS characters; the width cap (and the last link shrinking with
  * an ellipsis) only catches glyphs wider than the average.
  */
@@ -5264,7 +5328,6 @@ ${tableLayoutCss()}
 }
 
 /* Each page gets a light tint of the link color, so adjacent pages read as separate items. */
-.latm-meta-pill a.latm-cprop-page-link,
 .latm-props-table a.latm-cprop-page-link {
   flex: 0 0 auto;
   padding: 0 3px;
@@ -5273,14 +5336,11 @@ ${tableLayoutCss()}
   cursor: pointer;
 }
 
-.latm-meta-pill a.latm-cprop-page-link:hover,
-.latm-meta-pill a.latm-cprop-page-link:focus-visible,
 .latm-props-table a.latm-cprop-page-link:hover,
 .latm-props-table a.latm-cprop-page-link:focus-visible {
   background: color-mix(in srgb, var(--ls-link-text-color, #2563eb) 18%, transparent);
 }
 
-.latm-meta-pill a.latm-cprop-page-link-last,
 .latm-props-table a.latm-cprop-page-link-last {
   flex: 0 1 auto;
   min-width: 0;
