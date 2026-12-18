@@ -45,8 +45,9 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderProjectFit } from './headerLabelsFit'
+import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderTextFit, markHeaderProjectFit } from './headerLabelsFit'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
+import { destroyPropsTableFitsIn } from './propsRowFit'
 import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
@@ -82,10 +83,11 @@ const taskHeaderControllers = new WeakMap<HTMLElement, Array<Pick<PageAutocomple
 
 /**
  * Destroy the autocomplete controllers (and their document listeners), the Labels pill's fit
- * observer and the Subtasks section's scroll shadows of a header rendered into `container`, and
- * close its context menu, Page Info and Subtasks Display popovers. Hosts must call it before
- * unmounting the container; a re-render runs `releaseTaskHeader` instead, which keeps an open
- * Display popover (the new render re-anchors it, RED-5).
+ * observer, the expanded Properties table's fit observer (RED-8) and the Subtasks section's
+ * scroll shadows of a header rendered into `container`, and close its context menu, Page Info and
+ * Subtasks Display popovers. Hosts must call it before unmounting the container; a re-render runs
+ * `releaseTaskHeader` instead, which keeps an open Display popover (the new render re-anchors it,
+ * RED-5).
  */
 export function clearTaskHeaderControllers(container: HTMLElement): void {
   closeTasksDisplayPopoverIn(container)
@@ -95,6 +97,8 @@ export function clearTaskHeaderControllers(container: HTMLElement): void {
 function releaseTaskHeader(container: HTMLElement): void {
   closeEntityContextMenuIn(container)
   closePageInfoPopoverIn(container)
+  // The expanded Properties table's responsive fit observer (RED-8).
+  destroyPropsTableFitsIn(container)
   const existing = taskHeaderControllers.get(container)
   if (existing) {
     for (const ctrl of existing) ctrl.destroy()
@@ -483,6 +487,8 @@ function renderTaskPills(
     onEdit: (anchor) => openEntityStatusDialog(ctx, task, anchor),
   })
   statusPill.setAttribute('data-latm-header-pill', 'status')
+  // Last to give way on a short row: then icon only (after Priority).
+  markHeaderTextFit(statusPill, stLbl, 'Status')
   metaBar.appendChild(statusPill)
 
   // Priority
@@ -495,6 +501,8 @@ function renderTaskPills(
     onEdit: (anchor) => openEntityPriorityDialog(ctx, task, anchor),
   })
   prioPill.setAttribute('data-latm-header-pill', 'priority')
+  // Gives way after Project and Dates: then icon only.
+  markHeaderTextFit(prioPill, prioLbl, 'Priority')
   metaBar.appendChild(prioPill)
 
   // Project: capped width; the title is cut with an ellipsis, then hidden, leaving the ticket ID

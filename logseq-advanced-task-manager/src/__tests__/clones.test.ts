@@ -147,7 +147,7 @@ describe('Page Info Clones row (U-19, RED-1)', () => {
     expect(item.querySelector('button')).toBeNull()
   })
 
-  it('shows a muted None for tasks and projects without clones::', () => {
+  it('omits the Clones row for tasks and projects without clones::', () => {
     const task = makeTask(1, 'Plain', { createdAt: 'Nov 26th, 2026 10:00' })
     const project = makeProject(1, 'Plain', { createdAt: 'Nov 26th, 2026 10:00' })
     const ctx = setupStore([task, project])
@@ -158,10 +158,9 @@ describe('Page Info Clones row (U-19, RED-1)', () => {
     renderProjectHeader(pc, ctx, project, projectViewState())
     for (const c of [tc, pc]) {
       expect(c.textContent).not.toContain('Clones')
-      const item = openPageInfo(c).querySelector('[data-latm-page-info="clones"]')!
-      expect(item.querySelector('.latm-ticket-pill')).toBeNull()
-      const none = item.querySelector('.latm-page-info-empty') as HTMLElement
-      expect(none.textContent).toBe('None')
+      const pop = openPageInfo(c)
+      expect(pop.querySelector('[data-latm-page-info="clones"]')).toBeNull()
+      expect(pop.textContent).not.toContain('None')
       closeAllPopovers()
     }
   })

@@ -16,7 +16,9 @@ import {
 } from '../ui/entityPropertyDialogs'
 import { renderEntityPropertiesTable } from '../ui/entityPropertiesTable'
 import { closeAllPopovers } from '../ui/popoverManager'
+import { fitPropsRow } from '../ui/propsRowFit'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
+import { CH, GAP, setWidth, shownBadge, shownItems, SLACK } from './helpers/propsFit'
 
 // The shared single-entity dialogs are spied (their own behavior is covered elsewhere);
 // `latestEntity` stays real.
@@ -353,31 +355,44 @@ describe('unified Properties table (RED-2)', () => {
 
     it('page links open their page (Shift: sidebar); the +N overflow opens the editor', () => {
       const table = render(task)
-      const links = Array.from(value(table, 'cprop:owners').querySelectorAll<HTMLElement>('a[data-latm-cprop-page-link]'))
-      expect(links.length).toBeGreaterThan(0)
-      expect(links.length).toBeLessThan(LONG_PAGES.length)
+      // Fitted (RED-8) to room for the first link, the second cut to 10 characters and `+2`.
+      const cell = value(table, 'cprop:owners')
+      // (+0.5: clear of float rounding at the exact threshold.)
+      setWidth(cell, Math.ceil(LONG_PAGES[0].length * CH + GAP + 11 * CH + GAP + 2 * CH + SLACK + 0.5))
+      fitPropsRow(cell.querySelector<HTMLElement>('[data-latm-props-fit]')!)
+      expect(shownItems(cell)).toEqual(LONG_PAGES.slice(0, 2))
+      const links = Array.from(cell.querySelectorAll<HTMLElement>('a[data-latm-cprop-page-link]')).filter(
+        (a) => a.style.display !== 'none'
+      )
       expect(links[0].title).toBe(LONG_PAGES[0])
       links[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }))
       expect(ctx.openPage).toHaveBeenCalledWith(LONG_PAGES[0], true)
       expect(popover()).toBeNull()
 
-      const more = value(table, 'cprop:owners').querySelector<HTMLButtonElement>('[data-latm-cprop-page-more]')!
+      const more = shownBadge(cell)!
       expect(Number(more.getAttribute('data-latm-cprop-page-more'))).toBe(LONG_PAGES.length - links.length)
+      expect(more.title).toBe(LONG_PAGES.slice(2).join('\n'))
       more.click()
       expect(popover()!.querySelector('[data-latm-cprop-input="owners"]')).toBeTruthy()
     })
 
-    it('multi-select caps visible chips at 3 with a +N badge listing every value', () => {
+    it('multi-select has no chip cap; the +N badge lists the values the row width hides', () => {
       const table = render(task)
       const cell = value(table, 'cprop:browsers')
       expect(Array.from(cell.querySelectorAll('[data-latm-label-pill]')).map((c) => c.textContent)).toEqual([
         'Electron',
         'macOS',
         'Linux',
+        'Windows',
+        'Mobile',
       ])
-      const more = cell.querySelector<HTMLElement>('[data-latm-cprop-more]')!
+      // Fitted (RED-8) to room for three whole chips and `+2`: `Windows` (7 characters) can't be cut.
+      setWidth(cell, Math.ceil(18 * CH + 3 * GAP + 2 * CH + SLACK))
+      fitPropsRow(cell.querySelector<HTMLElement>('[data-latm-props-fit]')!)
+      expect(shownItems(cell)).toEqual(['Electron', 'macOS', 'Linux'])
+      const more = shownBadge(cell)!
       expect(more.textContent).toBe('+2')
-      expect(more.title).toBe('Electron, macOS, Linux, Windows, Mobile')
+      expect(more.title).toBe('Windows, Mobile')
       // A select shows its one chip in the option color.
       const area = value(table, 'cprop:area').querySelector<HTMLElement>('[data-latm-label-pill]')!
       expect(area.textContent).toBe('Headers')

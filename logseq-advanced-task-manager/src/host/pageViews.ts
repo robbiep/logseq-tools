@@ -25,6 +25,7 @@ import {
   type ProjectViewState,
 } from '../ui/projectHeader'
 import { renderEntityRail } from '../ui/entityRail'
+import { destroyPropsTableFitsIn } from '../ui/propsRowFit'
 import { renderStatusHistorySection, type StatusHistoryViewState } from '../ui/statusHistory'
 import {
   clearTaskHeaderControllers,
@@ -1899,7 +1900,11 @@ export class PageViewsManager {
       })
     this.mountedMain.mountEl.remove()
     this.mountedMain.historyEl?.remove()
-    this.mountedMain.railEl?.remove()
+    if (this.mountedMain.railEl) {
+      // Its Properties table's responsive fit observer (RED-8).
+      destroyPropsTableFitsIn(this.mountedMain.railEl)
+      this.mountedMain.railEl.remove()
+    }
     this.mountedMain = null
   }
 

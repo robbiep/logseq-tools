@@ -1,4 +1,3 @@
-import { PAGE_LINKS_MAX_CHARS } from './ui/pageLinkFit'
 import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
 
 /**
@@ -1588,8 +1587,9 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 /* Strictly one line, fitted by ui/headerLabelsFit.ts: no pill flex-shrinks; when the row is short
    room goes in this order (RED-9): Labels down to one chip + +N, Dates, Labels down to <tag> +N,
    then Project, each pill cut with an ellipsis, then switched to its compact form (the fit sets
-   their width). Status and Priority keep their width. Anything that
-   still overflows (below the Default layout) is clipped at the cell edge (never under the
+   their width); then Priority icon only, then Dates cut with an ellipsis until it is hidden,
+   and last Status icon only; the Labels stay <tag> +N from Project on. Anything that
+   still overflows is clipped at the cell edge (never under the
    toggle); the clip margin keeps focus rings. */
 .latm-meta-bar-single {
   flex-wrap: nowrap;
@@ -1628,7 +1628,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 /* Row fit (ui/headerLabelsFit.ts): only the [data-latm-fit-shrink] part of a pill (the Project
    title, the first date) is cut with an ellipsis when the fit narrows the pill; in the compact
-   form the [data-latm-fit-drop] parts (the title; the first date and the arrow) are hidden. */
+   form the [data-latm-fit-drop] parts (the title; the first date and the arrow; the Status /
+   Priority text) are hidden. */
 .latm-meta-bar-single > .latm-meta-pill:not(.latm-meta-pill-labels) > * {
   flex-shrink: 0;
 }
@@ -1642,6 +1643,23 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 .latm-meta-bar-single > .latm-meta-pill[data-latm-fit-compact] > [data-latm-fit-drop] {
+  display: none;
+}
+
+/* Last step before the row clips (RED-8): Dates is cut with an ellipsis, then hidden. */
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] {
+  overflow: hidden;
+}
+
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] > span {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-hidden] {
   display: none;
 }
 
@@ -5840,20 +5858,9 @@ ${tableLayoutCss()}
 }
 
 /*
- * Page links (U-62, in the Properties table since RED-3): the page links and +N within a fixed width. fitPageLinks already cuts
- * the texts to PAGE_LINKS_MAX_CHARS characters; the width cap (and the last link shrinking with
- * an ellipsis) only catches glyphs wider than the average.
+ * Page links (U-62, in the Properties table since RED-3): the page links and +N on one fitted
+ * line (RED-8, .latm-props-fit below; the shown count follows the row's width).
  */
-.latm-cprop-page-links {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  /* + room for the links' own padding (a few links' worth), not counted by fitPageLinks */
-  max-width: calc(${PAGE_LINKS_MAX_CHARS}ch + 24px);
-  overflow: hidden;
-}
-
 /* Each page gets a light tint of the link color, so adjacent pages read as separate items. */
 .latm-props-table a.latm-cprop-page-link {
   flex: 0 0 auto;
@@ -5868,22 +5875,11 @@ ${tableLayoutCss()}
   background: color-mix(in srgb, var(--ls-link-text-color, #2563eb) 18%, transparent);
 }
 
-.latm-props-table a.latm-cprop-page-link-last {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.latm-cprop-page-more {
-  flex: 0 0 auto;
-}
-
 /*
  * RED-2: unified single-column Properties table (ui/entityPropertiesTable.ts). Two-column
  * key–value rows (label width from --latm-props-label-width), built-in rows, a hairline
- * divider, custom rows, then the "+ N empty" toggle. Values stay on one line (ellipsis), except
- * Labels, which wrap.
+ * divider, custom rows, then the "+ N empty" toggle. Values stay on one line (ellipsis); the
+ * Labels, select, multi-select and Page link rows are fitted lines (RED-8, .latm-props-fit).
  */
 .latm-props-table {
   display: flex;
@@ -5914,10 +5910,6 @@ ${tableLayoutCss()}
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
 }
 
-.latm-props-row[data-latm-prop-row="labels"] {
-  align-items: start;
-}
-
 .latm-props-row-empty {
   opacity: 0.65;
 }
@@ -5934,10 +5926,6 @@ ${tableLayoutCss()}
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-
-.latm-props-row[data-latm-prop-row="labels"] .latm-props-label {
-  padding-top: 3px;
 }
 
 .latm-props-label > svg {
@@ -5976,16 +5964,6 @@ ${tableLayoutCss()}
   font-weight: 500;
 }
 
-.latm-props-value-wrap {
-  flex-wrap: wrap;
-  gap: 4px;
-  white-space: normal;
-}
-
-.latm-props-value-wrap .latm-label-chip {
-  max-width: 115px;
-}
-
 .latm-props-value-overdue {
   color: #ef4444;
   font-weight: 500;
@@ -5995,22 +5973,42 @@ ${tableLayoutCss()}
   color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);
 }
 
-.latm-props-chips {
-  display: inline-flex;
+/*
+ * RED-8 fitted rows (rule: ui/propsRowFit.ts). Only the last shown item (.latm-props-fit-shrink)
+ * may shrink with an ellipsis; no per-item max-width (the fit reads gap, chrome and font here).
+ */
+.latm-props-fit {
+  display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 4px;
   min-width: 0;
+  max-width: 100%;
   overflow: hidden;
+  white-space: nowrap;
 }
 
-.latm-props-chips .latm-label-chip {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 96px;
-}
-
-.latm-props-more {
+.latm-props-fit > [data-latm-props-fit-item] {
   flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
+}
+
+.latm-props-fit > [data-latm-props-fit-item].latm-props-fit-shrink {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.latm-props-fit > .latm-label-chip.latm-props-fit-shrink > .latm-truncate {
+  min-width: 0;
+}
+
+.latm-props-fit > [data-latm-props-fit-more] {
+  flex: 0 0 auto;
+  /* Re-shown on every re-render / re-fit: never animate it in. */
+  transition: none;
+  animation: none;
 }
 
 .latm-props-table a.latm-props-link {
@@ -6025,10 +6023,6 @@ ${tableLayoutCss()}
 
 .latm-props-table a.latm-props-link:hover {
   text-decoration: underline;
-}
-
-.latm-props-table .latm-cprop-page-links {
-  max-width: 100%;
 }
 
 .latm-props-divider {

@@ -121,13 +121,13 @@ describe('(i) Page Info popover (RED-1)', () => {
     expect(btn.getAttribute('aria-expanded')).toBe('true')
     expect(pop.querySelector('.latm-page-info-title')?.textContent).toBe('Page Info')
     const labels = Array.from(pop.querySelectorAll('.latm-page-info-label')).map((l) => l.textContent)
-    expect(labels).toEqual(['Created', 'Edited', 'Last changed', 'Clones'])
+    expect(labels).toEqual(['Created', 'Edited', 'Last changed'])
     const value = (key: string) =>
       pop.querySelector(`[data-latm-page-info="${key}"] .latm-page-info-value`) as HTMLElement
     expect(value('created').title).toBe('Created: Dec 11th, 2026 16:20')
     expect(value('edited').title).toBe('Edited: Dec 12th, 2026 13:40')
     expect(value('status-changed').title).toBe('Last changed: Dec 12th, 2026 08:15')
-    expect(value('clones').textContent).toBe('None')
+    expect(pop.querySelector('[data-latm-page-info="clones"]')).toBeNull()
   })
 
   it('shows the record as cached when it opens, not as rendered', () => {
@@ -246,7 +246,7 @@ describe('(i) Page Info popover (RED-1)', () => {
     document.body.appendChild(container)
     renderProjectHeader(container, ctx, project, projectViewState())
     infoButton(container).click()
-    expect(infoPopover()?.querySelectorAll('[data-latm-page-info]')).toHaveLength(4)
+    expect(infoPopover()?.querySelectorAll('[data-latm-page-info]')).toHaveLength(3)
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(infoPopover()).toBeNull()
   })

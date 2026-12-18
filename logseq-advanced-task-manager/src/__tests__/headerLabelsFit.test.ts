@@ -6,10 +6,13 @@ import {
   HEADER_CHIP_CHROME,
   HEADER_CHIP_GAP,
   FIT_COMPACT_ATTR,
+  FIT_HIDDEN_ATTR,
+  FIT_VANISHING_ATTR,
   headerLabelsMinWidth,
   headerLabelsOneChipWidth,
   markHeaderDatesFit,
   markHeaderProjectFit,
+  markHeaderTextFit,
   planHeaderLabels,
   planHeaderRow,
   readHeaderLabelsLayout,
@@ -124,11 +127,12 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
       compact: [false, false, false, true],
       labelsRoom: 60,
     })
-    // 50 short after Dates: past the 35 the title cut gives, so the title goes (frees 85).
+    // 50 short after Dates: past the 35 the title cut gives, so the title goes (frees 85). The
+    // 35 it frees beyond the shortfall is not handed back: the labels stay `<tag> +N`.
     expect(planHeaderRow(fixed - 80, 8, pills, labels)).toEqual({
       widths: [100, 80, 60, 110],
       compact: [false, false, true, true],
-      labelsRoom: 95,
+      labelsRoom: 60,
     })
   })
 
@@ -168,6 +172,48 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
     const short = { oneChip: 50, min: 60 }
     // 50 short of `<tag> +1` (not of the one chip): Dates is cut by exactly 10, Project untouched.
     expect(planHeaderRow(fixed + 50, 8, pills, short)).toEqual({ widths: [100, 80, 145, 190], compact: none, labelsRoom: 60 })
+  })
+
+  // Status (100, icon only 30) and Priority (80, icon only 25) are `late`; Dates (compact 110)
+  // may be cut down to 30 before it vanishes. Project and Dates compact cover `fixed - 115`.
+  const status2 = { natural: 100, min: 100, compact: 30, late: true }
+  const priority2 = { natural: 80, min: 80, compact: 25, late: true }
+
+  it('5. then Priority goes icon only, the labels staying `<tag> +N`', () => {
+    const row = [status2, priority2, pills[2]!, pills[3]!]
+    expect(planHeaderRow(fixed - 115, 8, row, labels).compact).toEqual([false, false, true, true])
+    // 30 more: Priority frees 55, the extra 25 is not handed back to the labels.
+    expect(planHeaderRow(fixed - 145, 8, row, labels)).toEqual({
+      widths: [100, 25, 60, 110],
+      compact: [false, true, true, true],
+      labelsRoom: 60,
+    })
+  })
+
+  it('6. then Dates is cut below its smallest form and vanishes; 7. Status goes icon only last', () => {
+    const row = [status2, priority2, pills[2]!, { ...pills[3]!, vanish: 30 }]
+    // 125 short past Project: Priority frees 55, Dates is cut by the other 70.
+    expect(planHeaderRow(fixed - 240, 8, row, labels)).toEqual({
+      widths: [100, 25, 60, 40],
+      compact: [false, true, true, true],
+      labelsRoom: 60,
+    })
+    // Past its 30px floor Dates vanishes (frees 110 and its gap); Status still shows its text.
+    expect(planHeaderRow(fixed - 280, 8, row, labels)).toEqual({
+      widths: [100, 25, 60, 0],
+      compact: [false, true, true, true],
+      labelsRoom: 60,
+      hidden: [false, false, false, true],
+    })
+    // Only then Status goes icon only.
+    expect(planHeaderRow(fixed - 330, 8, row, labels)).toEqual({
+      widths: [30, 25, 60, 0],
+      compact: [true, true, true, true],
+      labelsRoom: 60,
+      hidden: [false, false, false, true],
+    })
+    // Below every smallest form the row clips.
+    expect(planHeaderRow(fixed - 400, 8, row, labels).labelsRoom).toBeLessThan(60)
   })
 
   it('depends only on the row width: narrowing and widening again gives the same plan', () => {
@@ -401,6 +447,74 @@ describe('header labels pill fit (U-69)', () => {
     fit(before + 1000)
     expect(state()).toEqual(['', ''])
     expect(texts(pill)).toEqual(labels)
+  })
+
+  it('Priority, then Status, go icon only once Project and Dates are compact, never clipping first', () => {
+    const bar = document.createElement('div')
+    bar.style.columnGap = '8px'
+    const mk = (name: string, text: string, width: number, textWidth: number) => {
+      const pill = document.createElement('button')
+      pill.style.columnGap = '6px'
+      const icon = document.createElement('span')
+      const label = document.createElement('span')
+      label.textContent = text
+      pill.append(icon, label)
+      markHeaderTextFit(pill, label, name)
+      rects.set(pill, rect(0, width))
+      rects.set(label, rect(0, textWidth))
+      return pill
+    }
+    const status = mk('Status', 'Planned', 90, 60)
+    const priority = mk('Priority', 'High', 67, 34)
+    expect(status.getAttribute('aria-label')).toBe('Status: Planned')
+    expect(priority.getAttribute('aria-label')).toBe('Priority: High')
+    const dates = document.createElement('button')
+    dates.style.columnGap = '6px'
+    dates.innerHTML =
+      '<span data-latm-date-side="first">Dec 1</span><span class="latm-date-range-arrow">→</span><span data-latm-date-side="second">Yesterday</span>'
+    markHeaderDatesFit(dates)
+    const [first, arrow] = Array.from(dates.children) as HTMLElement[]
+    rects.set(dates, rect(0, 160))
+    rects.set(first!, rect(0, 40))
+    rects.set(arrow!, rect(0, 12))
+    const { pill } = createHeaderLabelsPill(document, { labels: ['Backend'], colorOf: () => '#3b82f6', onEdit: vi.fn() })
+    rects.set(pill.firstElementChild!, rect(0, 12))
+    bar.append(status, priority, dates, pill)
+    document.body.appendChild(bar)
+    const fit = (barWidth: number) => {
+      rects.set(bar, rect(0, barWidth))
+      for (const ro of FakeResizeObserver.instances) ro.fire()
+    }
+    const state = () =>
+      [status, priority, dates]
+        .map((el) =>
+          el.hasAttribute(FIT_HIDDEN_ATTR) ? 'h' : el.hasAttribute(FIT_VANISHING_ATTR) ? 'v' : el.hasAttribute(FIT_COMPACT_ATTR) ? 1 : 0
+        )
+        .join('')
+    const before = 90 + 67 + 160 + 3 * 8
+
+    // Narrowing the row a pixel at a time: Dates goes compact first, then Priority, then Dates is
+    // cut further and vanishes, and Status goes last (Status, Priority, Dates: 1 = compact,
+    // v = being cut below its smallest form, h = hidden). The labels never go below `<tag> +N`.
+    const seen: string[] = []
+    for (let w = before + 200; w >= 1; w--) {
+      fit(w)
+      if (seen.at(-1) !== state()) seen.push(state())
+      if (state() === '011') expect(priority.title).toBe('Priority: High')
+      if (state() === '011') expect(status.title).toBe('')
+      // Past step 2 the labels hold `<tag> +N`: no chip comes back while later pills shrink.
+      if (state() !== '000' && state() !== '001') expect(pill.querySelector('.latm-label-chip')).toBeNull()
+    }
+    expect(seen).toEqual(['000', '001', '011', '01v', '01h', '11h'])
+    expect(status.title).toBe('Status: Planned')
+    expect(pill.querySelector('[data-latm-labels-more]')!.textContent).toBe('+1')
+
+    // Widening restores the text and drops the compact tooltips.
+    fit(before + 1000)
+    expect(state()).toBe('000')
+    expect(dates.style.width).toBe('')
+    expect(status.title).toBe('')
+    expect(priority.title).toBe('')
   })
 
   it('marks only a Dates pill with both sides and a second date', () => {

@@ -7,6 +7,7 @@ import { closeActivePicker } from '../ui/pickers'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
 import { closeActivePageAutocomplete } from '../ui/pageAutocomplete'
 import { renderProjectHeader } from '../ui/projectHeader'
+import { fitPropsRow, PROPS_FIT_SHRINK_CLASS } from '../ui/propsRowFit'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { closeActiveHubPopover, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import {
@@ -15,6 +16,7 @@ import {
   createProjectRecord,
   createTaskRecord,
 } from './helpers/factories'
+import { CH, GAP, setWidth, shownBadge, shownItems, SLACK } from './helpers/propsFit'
 
 const DEFS: CustomPropertyDef[] = [
   {
@@ -423,23 +425,37 @@ describe('custom properties UI', () => {
       expect(ctx.openPage).not.toHaveBeenCalled()
     })
 
-    it('cuts a long single page name and keeps its full name in the tooltip', () => {
+    it('prints a long single page name in full, cut by CSS only at the row edge (RED-8)', () => {
       render('project', { client: '[[A very long client page name indeed]]' })
       const [a] = links('client')
-      expect(a!.textContent).toBe('A very long client p…')
+      expect(a!.textContent).toBe('A very long client page name indeed')
       expect(a!.title).toBe('A very long client page name indeed')
+      expect(a!.classList.contains(PROPS_FIT_SHRINK_CLASS)).toBe(true)
       expect(row('client').querySelector('[data-latm-cprop-page-more]')).toBeNull()
     })
 
-    it('collapses pages past the width budget into +N, which opens the editor', () => {
+    it('collapses pages past the row width into +N, which opens the editor (RED-8)', () => {
       render('task', {
         owners: '[[Long name truncated in the header]], [[Another name truncated too]], [[Tracking page]], [[Fourth]], [[Fifth]]',
       })
-      expect(links().map((a) => a.textContent)).toEqual(['Long name truncated…', 'Another name truncat…', 'Tra…'])
-      expect(links()[2]!.title).toBe('Tracking page')
-      const more = row().querySelector('[data-latm-cprop-page-more]') as HTMLButtonElement
-      expect(more.textContent).toBe('+2')
-      expect(more.title).toBe('Fourth\nFifth')
+      // Whole display names, no character budget.
+      expect(links().map((a) => a.textContent)).toEqual([
+        'Long name truncated in the header',
+        'Another name truncated too',
+        'Tracking page',
+        'Fourth',
+        'Fifth',
+      ])
+      // Room for the first link, 10 characters of the second and `+3`.
+      const cell = row().querySelector<HTMLElement>('.latm-props-value')!
+      setWidth(cell, Math.ceil(33 * CH + GAP + 11 * CH + GAP + 2 * CH + SLACK))
+      fitPropsRow(cell.querySelector<HTMLElement>('[data-latm-props-fit]')!)
+      expect(shownItems(cell)).toEqual(['Long name truncated in the header', 'Another name truncated too'])
+      expect(links()[1]!.classList.contains(PROPS_FIT_SHRINK_CLASS)).toBe(true)
+      expect(links()[1]!.title).toBe('Another name truncated too')
+      const more = shownBadge(cell)!
+      expect(more.textContent).toBe('+3')
+      expect(more.title).toBe('Tracking page\nFourth\nFifth')
       click(more)
       expect(popover()!.querySelector('[data-latm-cprop-page="Fifth"]')).toBeTruthy()
       expect(ctx.openPage).not.toHaveBeenCalled()

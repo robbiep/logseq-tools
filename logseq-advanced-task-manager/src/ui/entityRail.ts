@@ -22,9 +22,10 @@
  * - **Details** (`[data-latm-rail-section="details"]`): `Created`, `Edited`, `Last changed` and,
  *   only for a clone, `Clones` (`createEntityDetailRows`, shared with the `(i)` Page Info popover).
  *
- * The rail holds no timers, observers or popovers of its own (dialogs it opens register
- * themselves in `popoverManager.ts`), so replacing or removing its children is all the cleanup it
- * needs.
+ * The rail holds no timers or popovers of its own (dialogs it opens register themselves in
+ * `popoverManager.ts`). Its only resource is the Properties table's responsive fit observer
+ * (RED-8): each render drops the previous table's first, and hosts call
+ * `destroyPropsTableFitsIn` on the mount before removing it.
  */
 
 import type { ProjectRecord, TaskRecord } from '../model/types'
@@ -32,6 +33,7 @@ import type { UiContext } from './context'
 import { renderEntityPropertiesTable } from './entityPropertiesTable'
 import { createSidePanelToggle, type HeaderPropertiesViewState } from './headerPropertiesRegion'
 import { createEntityDetailRows } from './pageInfoPopover'
+import { destroyPropsTableFitsIn } from './propsRowFit'
 
 /** Label column width of the rail's Properties table (spec: 96px). */
 export const ENTITY_RAIL_LABEL_WIDTH = '96px'
@@ -44,6 +46,8 @@ export function renderEntityRail(
   viewState: HeaderPropertiesViewState
 ): void {
   const { doc } = ctx
+  // The table being replaced stops re-fitting (RED-8).
+  destroyPropsTableFitsIn(container)
 
   const props = doc.createElement('section')
   props.className = 'latm-rail-section'
@@ -68,7 +72,7 @@ export function renderEntityRail(
   const details = doc.createElement('section')
   details.className = 'latm-rail-section latm-rail-details'
   details.setAttribute('data-latm-rail-section', 'details')
-  details.append(createHeading(doc, 'Details'), ...createEntityDetailRows(ctx, entity, { omitClonesWhenNone: true }))
+  details.append(createHeading(doc, 'Details'), ...createEntityDetailRows(ctx, entity))
 
   container.replaceChildren(props, details)
 }
