@@ -16,15 +16,12 @@ const NATIVE_MAIN_PAGE_SECTIONS =
 export const TASKS_SECTION_NARROW_QUERY = '@container latm-entity (max-width: 559.98px)'
 
 /**
- * The narrow Tasks/Subtasks header row (RED-5), inside `TASKS_SECTION_NARROW_QUERY` only: a
- * ~44px progress track and icon-only Display and Add buttons (the split chevron stays), so the
- * row stays on one line collapsed and expanded.
+ * The narrow Tasks/Subtasks header row (RED-5), inside `TASKS_SECTION_NARROW_QUERY` only:
+ * icon-only Display and Add buttons (the split chevron stays), so the row stays on one line
+ * collapsed and expanded. The ~44px progress track is the compact header's
+ * (`ENTITY_COMPACT_HEADER_RULES`), not this query's.
  */
 export const TASKS_SECTION_NARROW_RULES = `
-.latm-tasks-progress .latm-tasks-progress-track {
-  width: 44px;
-}
-
 .latm-tasks-btn-label {
   display: none;
 }
@@ -49,7 +46,8 @@ export const ENTITY_COMPACT_HEADER_QUERY = '@container latm-entity (max-width: 3
  * 18px title, and the properties region's compact form: the `▸ Properties` arrow toggle shown
  * full width above Tasks/Subtasks, the pills row and the table toggle hidden, every property
  * hidden while collapsed, and the expanded table below the arrow with a 96px label column. The
- * Properties and Tasks/Subtasks rows are packed tighter (smaller divider gaps).
+ * Properties and Tasks/Subtasks rows are packed tighter (smaller divider gaps), and the
+ * Tasks/Subtasks progress track starts at ~44px (RED-5).
  */
 export const ENTITY_COMPACT_HEADER_RULES = `
 .latm-entity-header {
@@ -86,11 +84,16 @@ export const ENTITY_COMPACT_HEADER_RULES = `
   padding: 2px 0;
 }
 
-/* Tasks/Subtasks row right under the Properties row: smaller divider gaps (spacing only; the
-   row's own narrow form is TASKS_SECTION_NARROW_RULES, RED-5). */
+/* Tasks/Subtasks row right under the Properties row: smaller divider gaps (the row's icon-only
+   controls are TASKS_SECTION_NARROW_RULES, RED-5). */
 .latm-subtasks-card {
   margin-top: 6px;
   padding-top: 6px;
+}
+
+/* RED-5: the narrow progress track. It still gives way to the count below 44px. */
+.latm-tasks-progress .latm-tasks-progress-track {
+  flex-basis: 44px;
 }
 
 .latm-header-props-toggle-cell,
@@ -1629,8 +1632,9 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 /* RED-5 Tasks/Subtasks header row (ui/entityTasksSection.ts): never wraps. The toggle (chevron +
    label + progress) fills the row and gives way first; the controls (Search, Display, Add) keep
-   their size on the right. Below 560px TASKS_SECTION_NARROW_RULES narrows the track and drops
-   the button labels, leaving icons. */
+   their size on the right. Inside the toggle only the progress track shrinks (down to nothing),
+   so the "c / t" count is never truncated. Below 560px TASKS_SECTION_NARROW_RULES drops the
+   button labels, leaving icons; the compact header (below 350px) starts the track at 44px. */
 .latm-tasks-section-header {
   flex-wrap: nowrap;
   justify-content: space-between;
@@ -1676,14 +1680,15 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 .latm-tasks-progress .latm-tasks-progress-track {
-  width: 80px;
+  flex: 0 1 80px;
+  min-width: 0;
 }
 
 .latm-tasks-progress-count {
-  font-size: 12px;
+  flex-shrink: 0;
+  font-size: 12.5px;
   font-weight: 400;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .latm-tasks-controls {
@@ -1706,7 +1711,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: transparent;
   color: var(--ls-secondary-text-color, #64748b);
   font: inherit;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -1736,8 +1741,10 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 /* The expanded list is height-capped so the Logseq notes below stay in view; edge shadows come
-   from bindScrollShadows (.latm-scroll-shadows). Keep in step with TASKS_SECTION_MAX_HEIGHT_PX. */
-.latm-tasks-scroll {
+   from bindScrollShadows (.latm-scroll-shadows). Keep in step with TASKS_SECTION_MAX_HEIGHT_PX.
+   Qualified with .latm-subtasks-list-shell so it outranks that rule's overflow: clip (declared
+   later in STYLES), which would otherwise leave the capped list without a scrollbar. */
+.latm-subtasks-list-shell.latm-tasks-scroll {
   max-height: 300px;
   overflow-x: hidden;
   overflow-y: auto;

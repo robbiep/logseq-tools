@@ -15,8 +15,9 @@ import { bindScrollShadows } from './scrollShadows'
  * - right, while expanded, a Search icon button (toggles the inline filter row below the header)
  *   and a `Display` button (anchored popover under `POPOVER_KEYS.tasksDisplay`, its sections
  *   supplied by the header), then the header's Add control, which shows collapsed too.
- * Below 560px (`@container latm-entity`, `styles.ts`) the progress track narrows and the
- * Display / Add labels hide, leaving icons, so the row still fits on one line.
+ * The row fits on one line at any width (`styles.ts`): when room runs out the progress track
+ * shrinks away before the count is cut; below 560px (`@container latm-entity`) the Display / Add
+ * labels hide, leaving icons; the compact header (below 350px) starts the track at ~44px.
  *
  * Expanded, the list renders into a height-capped scroll box (`.latm-tasks-scroll`,
  * `TASKS_SECTION_MAX_HEIGHT_PX`) with `bindScrollShadows` edge shadows; it also observes the list

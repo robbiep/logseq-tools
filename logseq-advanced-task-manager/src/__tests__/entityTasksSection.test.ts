@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import {
   ENTITY_COMPACT_HEADER_QUERY,
+  ENTITY_COMPACT_HEADER_RULES,
   STYLES,
   TASKS_SECTION_NARROW_QUERY,
   TASKS_SECTION_NARROW_RULES,
@@ -498,26 +499,61 @@ describe('section CSS (RED-5)', () => {
     return css.slice(start, css.indexOf('}', start))
   }
 
-  it('caps the expanded list height and keeps it scrollable while dragging', () => {
-    expect(rule('.latm-tasks-scroll')).toContain(`max-height: ${TASKS_SECTION_MAX_HEIGHT_PX}px;`)
-    expect(rule('.latm-tasks-scroll')).toContain('overflow-y: auto;')
-    expect(rule('.latm-dragging-active .latm-subtasks-list-shell.latm-tasks-scroll')).toContain(
-      'overflow-y: auto;'
-    )
+  /** Selector specificity as [ids, classes/attributes/pseudo-classes, types] (no :is/:not here). */
+  const specificity = (selector: string) => [
+    (selector.match(/#[\w-]+/g) ?? []).length,
+    (selector.match(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+/g) ?? []).length,
+    (selector.match(/(^|[\s>+~])[a-z][\w-]*/gi) ?? []).length,
+  ]
+  const outranks = (a: string, b: string) => {
+    const [sa, sb] = [specificity(a), specificity(b)]
+    const i = sa.findIndex((n, k) => n !== sb[k])
+    return i >= 0 ? sa[i] > sb[i] : STYLES.indexOf(`\n${a} {`) > STYLES.indexOf(`\n${b} {`)
+  }
+
+  it('caps the expanded list height and keeps it scrollable, also while dragging', () => {
+    const scroll = '.latm-subtasks-list-shell.latm-tasks-scroll'
+    expect(rule(scroll)).toContain(`max-height: ${TASKS_SECTION_MAX_HEIGHT_PX}px;`)
+    expect(rule(scroll)).toContain('overflow-y: auto;')
+    // The shell's own `overflow: clip` must not win over the scroll box (it once did: no scrollbar).
+    expect(rule('.latm-subtasks-list-shell')).toContain('overflow: clip;')
+    expect(outranks(scroll, '.latm-subtasks-list-shell')).toBe(true)
+    expect(STYLES).not.toContain('\n.latm-tasks-scroll {')
+    const dragging = '.latm-dragging-active .latm-subtasks-list-shell.latm-tasks-scroll'
+    expect(rule(dragging)).toContain('overflow-y: auto;')
+    expect(outranks(dragging, '.latm-dragging-active .latm-subtasks-list-shell')).toBe(true)
   })
 
-  it('never wraps the header row; below 560px it narrows the track and drops button labels', () => {
+  it('uses the shared 12.5px control text size for Search/Display and the count', () => {
+    expect(rule('.latm-btn')).toContain('font-size: 12.5px;')
+    expect(rule('.latm-tasks-ctl')).toContain('font-size: 12.5px;')
+    expect(rule('.latm-tasks-progress-count')).toContain('font-size: 12.5px;')
+  })
+
+  it('shrinks the progress track, never the count, when the row runs out of room', () => {
+    const track = rule('.latm-tasks-progress .latm-tasks-progress-track')
+    expect(track).toContain('flex: 0 1 80px;')
+    expect(track).toContain('min-width: 0;')
+    const count = rule('.latm-tasks-progress-count')
+    expect(count).toContain('flex-shrink: 0;')
+    expect(count).toContain('white-space: nowrap;')
+    expect(count).not.toContain('text-overflow')
+  })
+
+  it('never wraps the header row; below 560px drops button labels, compact narrows the track', () => {
     expect(rule('.latm-tasks-section-header')).toContain('flex-wrap: nowrap;')
     expect(rule('.latm-tasks-toggle')).toContain('white-space: nowrap;')
     expect(rule('.latm-tasks-controls')).toContain('flex-shrink: 0;')
     expect(TASKS_SECTION_NARROW_QUERY).toBe('@container latm-entity (max-width: 559.98px)')
-    expect(rule('.latm-tasks-progress .latm-tasks-progress-track', TASKS_SECTION_NARROW_RULES)).toContain(
-      'width: 44px;'
-    )
     expect(rule('.latm-tasks-btn-label', TASKS_SECTION_NARROW_RULES)).toContain('display: none;')
+    // The narrow track belongs to the compact header (below 350px), not the 560px query.
+    expect(TASKS_SECTION_NARROW_RULES).not.toContain('latm-tasks-progress-track')
+    expect(
+      rule('.latm-tasks-progress .latm-tasks-progress-track', ENTITY_COMPACT_HEADER_RULES)
+    ).toContain('flex-basis: 44px;')
     // Emitted after the base rules it overrides (same specificity) and before the compact query.
     const narrowAt = STYLES.indexOf(`${TASKS_SECTION_NARROW_QUERY} {`)
-    expect(narrowAt).toBeGreaterThan(STYLES.indexOf('\n.latm-tasks-progress .latm-tasks-progress-track {'))
+    expect(narrowAt).toBeGreaterThan(STYLES.indexOf('\n.latm-tasks-controls .latm-btn {'))
     expect(narrowAt).toBeLessThan(STYLES.indexOf(`${ENTITY_COMPACT_HEADER_QUERY} {`))
   })
 })
