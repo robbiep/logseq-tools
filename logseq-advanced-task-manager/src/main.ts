@@ -35,6 +35,7 @@ import { STYLES } from './styles'
 import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
+import { installTitleModifierCursor } from './ui/inlineTitleCell'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
 import {
   closeActiveModal,
@@ -149,6 +150,8 @@ async function main(): Promise<void> {
   const todoSync = new TodoSyncManager(store)
   const mutations = new EntityMutations(store, todoSync)
   const bulkProgress = new BulkProgressDialog(hostDoc)
+  // Pointer cursor over Hub title areas while Shift/Cmd/Ctrl is held (U-74).
+  const removeTitleModifierCursor = installTitleModifierCursor(hostDoc)
   mutations.setBulkProgressListener(bulkProgress.handle)
 
   const rawPropsOverrides = new Set<string>()
@@ -768,6 +771,7 @@ async function main(): Promise<void> {
     mutations.setEntityDeletedListener(null)
     store.setPageMovedListener(null)
     bulkProgress.destroy()
+    removeTitleModifierCursor()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
   })

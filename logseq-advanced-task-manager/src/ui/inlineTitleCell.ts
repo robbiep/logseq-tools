@@ -25,7 +25,10 @@ export interface InlineTitleAreaOptions {
   titleClassName: string
   rowEl: HTMLElement
   activeControllers?: PageAutocompleteController[]
-  /** Disable click-to-rename (title links and the Open button still work). */
+  /**
+   * Disable click-to-rename. Title links, the Open button and modifier-click navigation
+   * (Cmd/Ctrl+Click, Shift+Click) still work.
+   */
   readOnly?: boolean
   onRegisterCleanup?: (fn: () => void) => void
 }
@@ -36,7 +39,12 @@ export interface InlineTitleAreaOptions {
  *   switches to an inline text input to rename the task/project.
  * - Hovering the row reveals an "Open" pill button at the right end of the text area
  *   to navigate to the detail page (Shift+Click opens in the right sidebar).
+ * - Cmd+Click (Ctrl+Click off macOS) on the area opens the detail page in the main view and
+ *   Shift+Click opens it in the right sidebar, instead of renaming (U-74). Shift wins when both
+ *   are held. Works on read-only rows too.
  * - Inline `[[Page]]` links inside the title remain directly clickable.
+ * - Bulk row selection (`SelectionController`, capture phase on the row) still takes precedence:
+ *   while rows are selected, its listener stops the click before it reaches the area.
  */
 export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElement {
   const { doc, ctx, entityType, ticketId, titleClassName, rowEl } = opts
@@ -207,10 +215,30 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
     }
   }
 
+  // Targets that keep their own click behavior (links, Open button, the rename input).
+  const ownClickSelector = '.latm-title-page-link, .latm-row-open-btn, input, button'
+
+  // A modifier mousedown on the display text would start (or extend) a text selection; block
+  // it so Shift+Click opens the sidebar without highlighting. The rename input is skipped (it
+  // also stops its own mousedown), so Shift+Click still extends text selection while editing.
+  area.addEventListener('mousedown', (e) => {
+    if (editing || e.button !== 0 || !getTitleModifierOpenTarget(e)) return
+    if (asHostElement(e.target)?.closest(ownClickSelector)) return
+    e.preventDefault()
+  })
+
   area.addEventListener('click', (e) => {
-    if (opts.readOnly || e.defaultPrevented || editing) return
+    if (e.defaultPrevented || editing) return
     const targetEl = asHostElement(e.target)
-    if (targetEl?.closest('.latm-title-page-link, .latm-row-open-btn, input, button')) return
+    if (targetEl?.closest(ownClickSelector)) return
+    const openTarget = getTitleModifierOpenTarget(e)
+    if (openTarget) {
+      e.preventDefault()
+      e.stopPropagation()
+      ctx.openPage(currentOriginalName, openTarget === 'sidebar')
+      return
+    }
+    if (opts.readOnly) return
     e.preventDefault()
     e.stopPropagation()
     startEdit()
@@ -218,4 +246,53 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
 
   renderDisplay()
   return area
+}
+
+/**
+ * Where a modifier-click on an inline title area opens the entity's page (U-74): Shift opens the
+ * right sidebar (and wins over Cmd/Ctrl), Cmd/Ctrl opens the main view, and no modifier means
+ * `null` (plain click: rename). Ctrl is accepted on every platform; on macOS Ctrl+Click usually
+ * raises a context menu instead of a click, so in practice it only reaches here off macOS.
+ */
+export function getTitleModifierOpenTarget(
+  e: Pick<MouseEvent, 'shiftKey' | 'metaKey' | 'ctrlKey'>
+): 'sidebar' | 'main' | null {
+  if (e.shiftKey) return 'sidebar'
+  if (e.metaKey || e.ctrlKey) return 'main'
+  return null
+}
+
+/** Class on the host `<html>` while Shift, Cmd or Ctrl is held (pointer cursor on title areas). */
+export const OPEN_MODIFIER_HELD_CLASS = 'latm-open-modifier-held'
+
+/**
+ * Tracks whether Shift, Cmd or Ctrl is held and toggles `OPEN_MODIFIER_HELD_CLASS` on the
+ * document's `<html>`, so CSS shows a pointer over inline title areas that a modifier-click would
+ * open (U-74). Key events update it as soon as a modifier is pressed or released; `mousemove`
+ * catches modifiers pressed while the window was unfocused; window `blur` clears it (a key
+ * released in another app never sends `keyup`). Listeners run in the capture phase so inputs
+ * that stop key propagation can't leave the class stale. Returns the teardown.
+ */
+export function installTitleModifierCursor(doc: Document): () => void {
+  const root = doc.documentElement
+  const win = doc.defaultView
+  let held = false
+  const set = (next: boolean) => {
+    if (next === held) return
+    held = next
+    root?.classList.toggle(OPEN_MODIFIER_HELD_CLASS, next)
+  }
+  const onEvent = (e: KeyboardEvent | MouseEvent) => set(e.shiftKey || e.metaKey || e.ctrlKey)
+  const onBlur = () => set(false)
+  doc.addEventListener('keydown', onEvent, true)
+  doc.addEventListener('keyup', onEvent, true)
+  doc.addEventListener('mousemove', onEvent, true)
+  win?.addEventListener('blur', onBlur)
+  return () => {
+    doc.removeEventListener('keydown', onEvent, true)
+    doc.removeEventListener('keyup', onEvent, true)
+    doc.removeEventListener('mousemove', onEvent, true)
+    win?.removeEventListener('blur', onBlur)
+    root?.classList.remove(OPEN_MODIFIER_HELD_CLASS)
+  }
 }
