@@ -173,14 +173,16 @@ describe('dual-date picker (U-67)', () => {
     return { onSelect, onClear, onOpenDatePage }
   }
 
-  it('heads the picker with both selectors bridged by →, showing labels or shorthands', () => {
+  it('heads the picker with both selectors bridged by →, always showing their fixed labels', () => {
     open(null, '[[Dec 31st, 2025]]')
     const sides = document.querySelector('.latm-dp-sides')!
-    // An unset side shows icon + label; a set side shows only its date (no icon).
-    expect(sides.textContent).toBe('Scheduled→Dec 31, 2025')
+    // U-85: set or unset, each selector shows icon + label; the date lives in the input only.
+    expect(sides.textContent).toBe('Scheduled→Due')
     expect(sideBtn('first').querySelector('svg')).not.toBeNull()
-    expect(sideBtn('second').querySelector('svg')).toBeNull()
+    expect(sideBtn('second').querySelector('svg')).not.toBeNull()
     expect(sideBtn('first').classList.contains('latm-dp-side-empty')).toBe(true)
+    expect(sideBtn('second').classList.contains('latm-dp-side-empty')).toBe(false)
+    expect(input().value).toBe('Dec 31st, 2025')
     expect(activeSide()).toBe('second')
     expect(sideBtn('second').getAttribute('aria-pressed')).toBe('true')
     // The rest of the picker is unchanged.
@@ -190,6 +192,7 @@ describe('dual-date picker (U-67)', () => {
 
   it('switching sides retargets the input, grid, quick actions and ×, and × keeps the picker open', () => {
     const { onSelect, onClear } = open('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]')
+    expect(document.querySelector('.latm-dp-sides')!.textContent).toBe('Scheduled→Due')
     expect(input().value).toBe('Dec 31st, 2025')
     expect(document.querySelector('.latm-dp-selected')!.textContent).toBe('31')
 
@@ -205,6 +208,7 @@ describe('dual-date picker (U-67)', () => {
     expect(input().value).toBe('')
     expect(document.querySelector('.latm-dp-selected')).toBeNull()
     expect(sideBtn('first').textContent).toBe('Scheduled')
+    expect(sideBtn('first').classList.contains('latm-dp-side-empty')).toBe(true)
     expect(clearBtn().hidden).toBe(true)
     // Typing a date doesn't bring × back: nothing is stored yet.
     input().value = 'Jan 2, 2026'
@@ -218,6 +222,7 @@ describe('dual-date picker (U-67)', () => {
     sideBtn('first').click()
     expect(input().value).toBe('')
     expect(clearBtn().hidden).toBe(true)
+    expect(document.querySelector('.latm-dp-sides')!.textContent).toBe('Scheduled→Due')
     closeActiveDatePicker()
 
     // The journal arrow follows the active side too (it closes the picker).
@@ -256,6 +261,8 @@ describe('header dates pill (U-67)', () => {
 
     pill.querySelector<HTMLElement>('[data-latm-date-side="first"]')!.click()
     expect(activeSide()).toBe('first')
+    expect(document.querySelector('.latm-dp-sides')!.textContent).toBe('Scheduled→Due')
+    expect(input().value).toBe('Dec 15th, 2025')
     closeActiveDatePicker()
 
     pill.querySelector<HTMLElement>('[data-latm-date-side="second"]')!.click()
@@ -264,6 +271,31 @@ describe('header dates pill (U-67)', () => {
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(task.originalName, {
       due: expect.stringMatching(/^\[\[.+\]\]$/),
     })
+  })
+
+  it('Project header: selectors keep Start/Target labels when both dates are set (U-85)', () => {
+    const project = createProjectRecord({
+      numericId: 4,
+      startDate: '[[Dec 15th, 2025]]',
+      targetDate: '[[Dec 31st, 2025]]',
+    })
+    const store = createMockStore({ projects: [project], dateFormat: FMT })
+    const ctx = createMockUiContext({ store })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderProjectHeader(container, ctx, project, {} as never)
+
+    container.querySelector<HTMLElement>('.latm-meta-pill.latm-date-range [data-latm-date-side="first"]')!.click()
+    expect(document.querySelector('.latm-dp-sides')!.textContent).toBe('Start→Target')
+    expect(input().value).toBe('Dec 15th, 2025')
+    sideBtn('second').click()
+    expect(document.querySelector('.latm-dp-sides')!.textContent).toBe('Start→Target')
+    expect(input().value).toBe('Dec 31st, 2025')
+    clearBtn().click()
+    expect(ctx.mutations.updateProjectFields).toHaveBeenCalledWith(project.originalName, { targetDate: null })
+    expect(document.querySelector('.latm-dp-sides')!.textContent).toBe('Start→Target')
+    expect(input().value).toBe('')
+    closeActiveDatePicker()
   })
 
   it('Project header: muted `Dates` pill opens on Target with Start/Target selectors', () => {
