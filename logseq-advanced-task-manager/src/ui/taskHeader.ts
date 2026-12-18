@@ -54,11 +54,10 @@ import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
-import { beginTitleEdit, findOpenTitleEdit } from './titleEditGuard'
+import { beginTitleEdit } from './titleEditGuard'
 import { showErrorMessageToast } from '../reportFailure'
 
 export interface TaskViewState {
-  subtasksCollapsed: boolean
   /** Session-only (RED-5): the Subtasks filter query. */
   search?: string
   /** Session-only (RED-5): the Subtasks filter row is open (a non-empty `search` opens it too). */
@@ -466,17 +465,7 @@ export function renderTaskHeader(
   const subtasksSection = createEntityTasksSection(ctx, {
     owner: container,
     kind: 'task',
-    collapsed: uiState.subtasksCollapsed,
-    onToggleCollapsed: () => {
-      uiState.subtasksCollapsed = !uiState.subtasksCollapsed
-      // The re-render replaces the title input too: end an open title edit first (T-03).
-      const openEdit = findOpenTitleEdit(container)
-      if (openEdit) {
-        if (doc.activeElement === openEdit) openEdit.blur()
-        else openEdit.dispatchEvent(new FocusEvent('blur'))
-      }
-      renderTaskHeader(container, ctx, latestEntity(ctx, task), uiState)
-    },
+    entity: task,
     // No subtasks at all: no progress bar or count.
     progress: prog.allCount > 0 ? prog : null,
     addControl: addSubtaskBtn,

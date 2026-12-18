@@ -74,14 +74,13 @@ describe('header properties region (RED-3)', () => {
       dateFormat: 'MMM do, yyyy',
     })
     ctx = createMockUiContext({ store })
-    taskView = { subtasksCollapsed: true, expandedSubtasks: new Set() }
+    taskView = { expandedSubtasks: new Set() }
     projectView = {
       search: '',
       groupBy: 'status',
       sortBy: 'custom',
       sortDir: 'asc',
       showCompleted: false,
-      tasksCollapsed: true,
       collapsedGroups: new Set(),
       expandedSubtasks: new Set(),
     }
@@ -329,7 +328,7 @@ describe('header properties region (RED-3)', () => {
     })
 
     it('renders expanded straight from a record that was saved expanded (page revisit)', () => {
-      renderTaskHeader(container, ctx, { ...task, propsExpanded: true }, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+      renderTaskHeader(container, ctx, { ...task, propsExpanded: true }, { expandedSubtasks: new Set() })
       expect(region().getAttribute('data-latm-header-props')).toBe('expanded')
       expect(container.querySelector('[data-latm-props-table]')).toBeTruthy()
     })

@@ -197,7 +197,7 @@ describe('custom select / multi-select dialogs use the option picker (U-18-1)', 
     const ctx = createMockUiContext({ store })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set(), propsShowEmpty: true })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
     const openEditor = (key: string) =>
       container.querySelector<HTMLElement>(`[data-latm-cprop-row="${key}"]`)!.click()
     return { ctx, store, task, openEditor }

@@ -75,7 +75,7 @@ describe('reportFailure', () => {
 
 describe('rejected edits from the UI', () => {
   const task = createTaskRecord({ numericId: 1, title: 'Ship it', status: 'TODO' })
-  const uiState = () => ({ subtasksCollapsed: true, expandedSubtasks: new Set<string>() })
+  const uiState = () => ({ expandedSubtasks: new Set<string>() })
 
   function mountTaskHeader(ctx: ReturnType<typeof createMockUiContext>): HTMLElement {
     const container = document.createElement('div')

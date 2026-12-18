@@ -293,6 +293,19 @@ export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
  * graph switch used to recreate the old graph's tasks in the new one.
  */
 /** How long a plugin rename's old name stays marked as its own move (`noteOwnPageMove`). */
+/**
+ * The detail page's section toggles persisted as booleans in Block 1's `latm` comment
+ * (`EntityMutations.updateEntityBlock1Toggle`): the Properties table (RED-2) and the
+ * Tasks / Subtasks section (RED-12).
+ */
+type Block1ToggleField = 'propsExpanded' | 'tasksExpanded'
+const BLOCK1_TOGGLE_FIELDS: readonly Block1ToggleField[] = ['propsExpanded', 'tasksExpanded']
+/** Names the toggle in a failed write's error message. */
+const BLOCK1_TOGGLE_LABELS: Record<Block1ToggleField, string> = {
+  propsExpanded: 'Properties',
+  tasksExpanded: 'Tasks section',
+}
+
 const OWN_PAGE_MOVE_TTL_MS = 10_000
 /**
  * How long a renamed-away name stays "recent" (`wasRecentlyRenamedFrom`). Logseq re-creates a
@@ -423,7 +436,8 @@ export class EntityMutations {
     this.recentRenameSources.clear()
     this.ownPageMoves.clear()
     this.suppressedEditedPages.clear()
-    this.propsExpandedWrites.clear()
+    this.block1ToggleWrites.clear()
+    this.block1TogglePending.clear()
   }
 
   /**
@@ -1212,8 +1226,25 @@ export class EntityMutations {
 
   /**
    * Persists a detail page's Properties toggle (RED-2): `propsExpanded` in the entity's Block 1
-   * `latm` comment (`true` is written, `false` drops the key), with exactly ONE `updateBlock`,
-   * so Logseq's native `Cmd+Z` reverts it and the undo's page refresh carries the toggle back.
+   * `latm` comment (`true` is written, `false` drops the key). See `updateEntityBlock1Toggle`.
+   */
+  public updateEntityPropsExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
+    return this.updateEntityBlock1Toggle(entity, 'propsExpanded', expanded)
+  }
+
+  /**
+   * Persists a detail page's Tasks (Project) / Subtasks (Task) section toggle (RED-12):
+   * `tasksExpanded` in the entity's Block 1 `latm` comment (`true` is written, `false`, the
+   * collapsed default, drops the key). See `updateEntityBlock1Toggle`.
+   */
+  public updateEntityTasksExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
+    return this.updateEntityBlock1Toggle(entity, 'tasksExpanded', expanded)
+  }
+
+  /**
+   * Persists one of a detail page's section toggles (`Block1ToggleField`) in the entity's Block 1
+   * `latm` comment, with exactly ONE `updateBlock`, so Logseq's native `Cmd+Z` reverts it and the
+   * undo's page refresh carries the toggle back.
    *
    * Like a manual-order write (`writeEntityOrder`), this is not an entity edit: `edited::` /
    * `status-changed::` are never stamped, the page's own-write suppression keeps
@@ -1223,75 +1254,85 @@ export class EntityMutations {
    *
    * Optimistic: the new value shows at once (one notify); on failure it goes back to the
    * previous value unless something newer replaced it, and the error is rethrown. A no-op (the
-   * record already holds `expanded`, or the entity is gone) writes nothing.
+   * record already holds `expanded` with no write of this toggle pending, or the entity is gone)
+   * writes nothing.
    */
-  public updateEntityPropsExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
+  private updateEntityBlock1Toggle(entity: EntityRecord, field: Block1ToggleField, expanded: boolean): Promise<void> {
     const epoch = this.store.graphEpoch
     const existing = this.liveRecord(entity)
     if (!existing) return Promise.resolve()
-    const key = existing.uuid ?? existing.lowerName
-    const pending = this.propsExpandedWrites.get(key)
-    if (!pending && existing.propsExpanded === expanded) return Promise.resolve()
-    const previous = existing.propsExpanded
+    const pageKey = existing.uuid ?? existing.lowerName
+    const fieldKey = `${field}:${pageKey}`
+    if (!this.block1TogglePending.has(fieldKey) && existing[field] === expanded) return Promise.resolve()
+    const previous = existing[field]
 
     // Synchronous (before the first await), so the header re-renders right away.
-    if (previous !== expanded) this.store.upsertLocalEntity({ ...existing, propsExpanded: expanded })
-    // Toggles of one page are written one after another, so a quick expand → collapse never
-    // lands out of order: each write reads what the previous one wrote.
-    const run = (pending ?? Promise.resolve())
+    if (previous !== expanded) this.store.upsertLocalEntity({ ...existing, [field]: expanded })
+    // Every toggle write of one page (either field) is queued behind the previous one, so a quick
+    // expand → collapse never lands out of order and each read-modify-write of Block 1 sees what
+    // the previous one wrote.
+    const tail = this.block1ToggleWrites.get(pageKey)
+    const run = (tail ?? Promise.resolve())
       .catch(() => {})
-      .then(() => this.writeEntityPropsExpanded(existing, expanded, previous, epoch))
-    this.propsExpandedWrites.set(key, run)
+      .then(() => this.writeEntityBlock1Toggle(existing, field, expanded, previous, epoch))
+    this.block1ToggleWrites.set(pageKey, run)
+    this.block1TogglePending.set(fieldKey, (this.block1TogglePending.get(fieldKey) ?? 0) + 1)
     const cleanup = () => {
-      if (this.propsExpandedWrites.get(key) === run) this.propsExpandedWrites.delete(key)
+      if (this.block1ToggleWrites.get(pageKey) === run) this.block1ToggleWrites.delete(pageKey)
+      const left = (this.block1TogglePending.get(fieldKey) ?? 1) - 1
+      if (left > 0) this.block1TogglePending.set(fieldKey, left)
+      else this.block1TogglePending.delete(fieldKey)
     }
     run.then(cleanup, cleanup)
     return run
   }
 
-  /** In-flight Properties toggle writes per page (uuid, else lower name); see `updateEntityPropsExpanded`. */
-  private readonly propsExpandedWrites = new Map<string, Promise<void>>()
+  /** Tail of each page's queued section toggle writes (uuid, else lower name); see `updateEntityBlock1Toggle`. */
+  private readonly block1ToggleWrites = new Map<string, Promise<void>>()
+  /** Queued/in-flight toggle writes per `<field>:<page key>`. */
+  private readonly block1TogglePending = new Map<string, number>()
 
-  private async writeEntityPropsExpanded(
+  private async writeEntityBlock1Toggle(
     existing: EntityRecord,
+    field: Block1ToggleField,
     expanded: boolean,
     previous: boolean,
     epoch: number
   ): Promise<void> {
+    const pageKey = existing.uuid ?? existing.lowerName
     try {
       this.assertGraph(epoch)
       this.suppressEditedTouch(existing.originalName)
       const block1Content = await this.patchPageBlock1(existing, {}, epoch, {
         onlyExistingPropertiesBlock: true,
-        meta: (current) => ({ ...current, propsExpanded: expanded }),
+        meta: (current) => ({ ...current, [field]: expanded }),
       })
       if (block1Content === null) {
         const page = await logseq.Editor.getPage(existing.uuid ?? existing.originalName)
         this.assertGraph(epoch)
         if (!page) throw new Error(`Page "${existing.originalName}" no longer exists.`)
-        throw new Error(`Could not save the Properties toggle of "${existing.originalName}".`)
+        throw new Error(`Could not save the ${BLOCK1_TOGGLE_LABELS[field]} toggle of "${existing.originalName}".`)
       }
       // The write landed in this graph; never mirror it into a newer graph's store.
       this.assertGraphAfterWrite(epoch)
       const latest = this.liveRecord(existing)
       // No notify: the toggle already shows; this only syncs the raw Block 1 fields. A newer
-      // toggle made while this write was queued or in flight keeps its own (optimistic) value.
+      // toggle (of this or the other field) still queued or in flight keeps its own optimistic
+      // value instead of the one just read back.
       if (latest) {
-        this.store.upsertLocalEntity(
-          {
-            ...latest,
-            ...block1RecordFields(block1Content),
-            ...(latest.propsExpanded !== expanded ? { propsExpanded: latest.propsExpanded } : {}),
-          },
-          false
-        )
+        const keep: Partial<Record<Block1ToggleField, boolean>> = {}
+        for (const f of BLOCK1_TOGGLE_FIELDS) {
+          const newer = f === field ? latest[f] !== expanded : this.block1TogglePending.has(`${f}:${pageKey}`)
+          if (newer) keep[f] = latest[f]
+        }
+        this.store.upsertLocalEntity({ ...latest, ...block1RecordFields(block1Content), ...keep }, false)
       }
     } catch (err) {
       if (this.store.graphEpoch === epoch) {
         const latest = this.liveRecord(existing)
         // Only undo our own optimistic value, never a newer change.
-        if (latest && latest.propsExpanded === expanded && previous !== expanded) {
-          this.store.upsertLocalEntity({ ...latest, propsExpanded: previous })
+        if (latest && latest[field] === expanded && previous !== expanded) {
+          this.store.upsertLocalEntity({ ...latest, [field]: previous })
         }
       }
       throw err

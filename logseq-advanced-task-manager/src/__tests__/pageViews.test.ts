@@ -70,7 +70,8 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
 
   beforeEach(() => {
     task = makeTask()
-    project = makeProject()
+    // Tasks section saved expanded (RED-12), so its Display popover is reachable.
+    project = { ...makeProject(), tasksExpanded: true }
     currentPage = { originalName: 'Tasks Hub', name: 'tasks hub' }
     exitEditingModeSpy = vi.fn()
 
@@ -226,11 +227,10 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     setShowCompleted(true)
     expect(isShowCompleted()).toBe(true)
 
-    // Customize per-task UI state (subtasks collapsed, status history expanded).
+    // Customize per-task UI state (status history expanded). The Subtasks toggle is graph state
+    // (RED-12 `tasksExpanded`), not per-view UI state.
     currentPage = { originalName: task.originalName, name: task.lowerName }
     await manager.sync()
-    ;(document.querySelector('[data-latm-tasks-toggle]') as HTMLElement).click()
-    expect(document.querySelector('.latm-subtasks-list-shell')).toBeNull()
     ;(document.querySelector('.latm-status-history-header') as HTMLElement).click()
     expect(
       document.querySelector('.latm-status-history-header')?.getAttribute('aria-expanded')
@@ -246,7 +246,6 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     // Same page names in the next graph start from fresh UI state.
     await manager.sync()
     expect(document.querySelector('[data-latm-mount="task-header"]')).not.toBeNull()
-    expect(document.querySelector('.latm-subtasks-list-shell')).not.toBeNull()
     expect(
       document.querySelector('.latm-status-history-header')?.getAttribute('aria-expanded')
     ).toBe('false')
@@ -1725,7 +1724,8 @@ describe('PageViewsManager (B2.4: first task on an empty Project page)', () => {
     const fake = createFakeLogseq({
       pages: [
         { name: 'Some note', uuid: 'page-note', blocks: ['hello'] },
-        { name: PROJECT_NAME, uuid: 'page-p1', blocks: ['status:: Active'] },
+        // Tasks section saved expanded (RED-12), so the list renders.
+        { name: PROJECT_NAME, uuid: 'page-p1', blocks: ['status:: Active\n<!-- latm: {"v":1,"tasksExpanded":true} -->'] },
       ],
       currentPage: PROJECT_NAME,
     })
@@ -1734,6 +1734,14 @@ describe('PageViewsManager (B2.4: first task on an empty Project page)', () => {
       <div id="main-content-container">
         <div class="page"><div class="relative"><div class="page-blocks-inner"></div></div></div>
       </div>`
+    // The fake evaluates no Datalog: answer the hydration's Project pre-block query from the fake
+    // graph, so every (re)hydration keeps the saved `tasksExpanded`.
+    const datalog = fake.DB.datascriptQuery.getMockImplementation()!
+    fake.DB.datascriptQuery.mockImplementation(async (query: string, ...inputs: unknown[]) =>
+      query.includes(':block/pre-block?') && query.includes('"projects/(p-"')
+        ? [[PROJECT_NAME.toLowerCase(), fake.inspect.contents(PROJECT_NAME)[0]]]
+        : datalog(query, ...inputs)
+    )
     const store = new TaskManagerStore()
     await store.hydrate()
     const mutations = new EntityMutations(store, new TodoSyncManager(store))
@@ -2033,6 +2041,41 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
     expect(tables('task')).toBe(0)
   })
 
+  it('syncs the persisted Tasks/Subtasks toggle between main and sidebar views of the same entity (RED-12)', async () => {
+    // As `updateEntityTasksExpanded`'s optimistic update does: the store notify re-renders both.
+    ctx.mutations.updateEntityTasksExpanded = vi.fn(async (entity, expanded) => {
+      store.upsertLocalEntity({ ...store.getEntityByPageName(entity.originalName)!, tasksExpanded: expanded })
+    })
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    document.querySelector('#main-content-container .ls-page-title .title')!.textContent = task.originalName
+    const item = buildSidebarPageItem(task.originalName)
+    sidebarList().prepend(item)
+    sidebarList().prepend(buildSidebarPageItem(project.originalName, 'sidebar-panel-content-1'))
+    await manager.sync()
+
+    const mainToggle = () =>
+      document.querySelector<HTMLElement>('#main-content-container [data-latm-tasks-toggle="task"]')!
+    const sideToggle = () => item.querySelector<HTMLElement>('[data-latm-tasks-toggle="task"]')!
+    const projectToggle = () => document.querySelector<HTMLElement>('[data-latm-tasks-toggle="project"]')!
+    const expanded = (el: HTMLElement) => el.getAttribute('aria-expanded')
+    // No saved state: all collapsed.
+    expect([expanded(mainToggle()), expanded(sideToggle()), expanded(projectToggle())]).toEqual(['false', 'false', 'false'])
+
+    mainToggle().click()
+    expect(ctx.mutations.updateEntityTasksExpanded).toHaveBeenLastCalledWith(
+      expect.objectContaining({ lowerName: task.lowerName }),
+      true
+    )
+    expect([expanded(mainToggle()), expanded(sideToggle()), expanded(projectToggle())]).toEqual(['true', 'true', 'false'])
+
+    // Collapsing from the sidebar closes the main view's open Display popover too.
+    ;(document.querySelector('#main-content-container [data-latm-tasks-display-btn]') as HTMLElement).click()
+    expect(isPopoverOpen(POPOVER_KEYS.tasksDisplay)).toBe(true)
+    sideToggle().click()
+    expect([expanded(mainToggle()), expanded(sideToggle())]).toEqual(['false', 'false'])
+    expect(isPopoverOpen(POPOVER_KEYS.tasksDisplay)).toBe(false)
+  })
+
   it('keeps sidebar UI state separate from the main view of the same Task', async () => {
     currentPage = { originalName: task.originalName, name: task.lowerName }
     const mainPage = document.querySelector('#main-content-container .page') as HTMLElement
@@ -2202,6 +2245,7 @@ describe('PageViewsManager (following a rename without remounting)', () => {
           uuid: 'page-p5',
           status: 'Active',
           rawBlock1Content: 'status:: Active',
+          tasksExpanded: true,
         }),
       ],
       version: 1,
@@ -2518,6 +2562,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       uuid: 'page-p5',
       status: 'Active',
       rawBlock1Content: 'status:: Active',
+      tasksExpanded: true,
     })
     currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
     ;(globalThis as unknown as { logseq: unknown }).logseq = {

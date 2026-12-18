@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
+import type { EntityRecord } from '../model/types'
 import type { UiContext } from '../ui/context'
 import { closeActivePicker } from '../ui/pickers'
 import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
@@ -14,10 +15,23 @@ import {
 } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
-describe('project page task list toggle (U-2-1, RED-5)', () => {
-  it('collapses the controls and list together and re-expands them', () => {
-    const ctx = createMockUiContext()
+/**
+ * Wires the Tasks toggle like the app: `updateEntityTasksExpanded`'s optimistic store update
+ * (RED-12) re-renders the header via `render`.
+ */
+function wireTasksToggle(ctx: UiContext, render: () => void) {
+  const spy = vi.fn(async (entity: EntityRecord, expanded: boolean) => {
+    ctx.store.upsertLocalEntity({ ...entity, tasksExpanded: expanded })
+    render()
+  })
+  ctx.mutations.updateEntityTasksExpanded = spy
+  return spy
+}
+
+describe('project page task list toggle (U-2-1, RED-5, RED-12)', () => {
+  it('starts collapsed, expands the controls and list together and collapses them again', () => {
     const project = createProjectRecord()
+    const ctx = createMockUiContext({ store: createMockStore({ projects: [project] }) })
     const container = document.createElement('div')
     document.body.appendChild(container)
     const state: ProjectViewState = {
@@ -29,25 +43,29 @@ describe('project page task list toggle (U-2-1, RED-5)', () => {
       collapsedGroups: new Set(),
       expandedSubtasks: new Set(),
     }
+    const write = wireTasksToggle(ctx, () =>
+      renderProjectHeader(container, ctx, ctx.store.getProject(project.lowerName)!, state)
+    )
     renderProjectHeader(container, ctx, project, state)
     const toggle = () => container.querySelector<HTMLElement>('[data-latm-tasks-toggle="project"]')!
-    expect(toggle().getAttribute('aria-expanded')).toBe('true')
-    expect(toggle().querySelector('.latm-tasks-toggle-label')!.textContent).toBe('Tasks')
-    expect(container.querySelector('[data-latm-tasks-search-btn]')).not.toBeNull()
-    expect(container.querySelector('[data-latm-tasks-display-btn]')).not.toBeNull()
-    expect(container.querySelector('[data-latm-grouped-list="true"]')).not.toBeNull()
+    const expectExpanded = (expanded: boolean) => {
+      expect(toggle().getAttribute('aria-expanded')).toBe(String(expanded))
+      expect(toggle().querySelector('.latm-tasks-toggle-label')!.textContent).toBe('Tasks')
+      expect(container.querySelector('[data-latm-tasks-search-btn]') !== null).toBe(expanded)
+      expect(container.querySelector('[data-latm-tasks-display-btn]') !== null).toBe(expanded)
+      expect(container.querySelector('[data-latm-grouped-list="true"]') !== null).toBe(expanded)
+    }
+    // No saved state: collapsed (RED-12).
+    expect(project.tasksExpanded).toBe(false)
+    expectExpanded(false)
 
     toggle().click()
-    expect(state.tasksCollapsed).toBe(true)
-    expect(toggle().getAttribute('aria-expanded')).toBe('false')
-    expect(toggle().querySelector('.latm-tasks-toggle-label')!.textContent).toBe('Tasks')
-    expect(container.querySelector('[data-latm-tasks-search-btn]')).toBeNull()
-    expect(container.querySelector('[data-latm-tasks-display-btn]')).toBeNull()
-    expect(container.querySelector('[data-latm-grouped-list="true"]')).toBeNull()
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ lowerName: project.lowerName }), true)
+    expectExpanded(true)
 
     toggle().click()
-    expect(container.querySelector('[data-latm-tasks-search-btn]')).not.toBeNull()
-    expect(container.querySelector('[data-latm-grouped-list="true"]')).not.toBeNull()
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ lowerName: project.lowerName, tasksExpanded: true }), false)
+    expectExpanded(false)
     container.remove()
   })
 })
@@ -80,7 +98,7 @@ describe('project page tasks header: Add Task and progress (U-27, RED-5)', () =>
   const picker = () => document.querySelector<HTMLElement>('[data-latm-mount="task-link-picker"]')
   const progressCount = () => container.querySelector('.latm-tasks-progress-count')?.textContent
   const expectCollapsed = (count: string) => {
-    expect(state.tasksCollapsed).toBe(true)
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
     expect(progressCount()).toBe(count)
     expect(container.querySelector('[data-latm-grouped-list="true"]')).toBeNull()
   }
@@ -88,9 +106,10 @@ describe('project page tasks header: Add Task and progress (U-27, RED-5)', () =>
   it.each([false, true])(
     'keeps both halves in the header, working without toggling (collapsed: %s)',
     (collapsed) => {
-      state.tasksCollapsed = collapsed
-      const ctx = createMockUiContext({ store: createMockStore({ projects: [project] }) })
-      renderProjectHeader(container, ctx, project, state)
+      const saved = { ...project, tasksExpanded: !collapsed }
+      const ctx = createMockUiContext({ store: createMockStore({ projects: [saved] }) })
+      const write = wireTasksToggle(ctx, () => {})
+      renderProjectHeader(container, ctx, saved, state)
       const header = container.querySelector('.latm-tasks-section-header')!
       expect(container.querySelectorAll('.latm-split-btn')).toHaveLength(1)
       // The Add control is the last control on the row.
@@ -101,11 +120,11 @@ describe('project page tasks header: Add Task and progress (U-27, RED-5)', () =>
       expect(ctx.openCreateTaskModal).toHaveBeenCalledExactlyOnceWith(inProject)
       chevron().click()
       expect(picker()).not.toBeNull()
-      expect(state.tasksCollapsed).toBe(collapsed)
+      expect(write).not.toHaveBeenCalled()
       expect(toggle().getAttribute('aria-expanded')).toBe(String(!collapsed))
 
       toggle().click()
-      expect(state.tasksCollapsed).toBe(!collapsed)
+      expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ lowerName: project.lowerName }), collapsed)
     }
   )
 
@@ -120,8 +139,10 @@ describe('project page tasks header: Add Task and progress (U-27, RED-5)', () =>
       createTaskRecord({ numericId: 7 }),
     ]
     state.search = 'matches nothing'
-    const ctx = createMockUiContext({ store: createMockStore({ tasks, projects: [project] }) })
-    renderProjectHeader(container, ctx, project, state)
+    const saved = { ...project, tasksExpanded: true }
+    const ctx = createMockUiContext({ store: createMockStore({ tasks, projects: [saved] }) })
+    wireTasksToggle(ctx, () => renderProjectHeader(container, ctx, ctx.store.getProject(project.lowerName)!, state))
+    renderProjectHeader(container, ctx, saved, state)
     // Canceled tasks are left out of the total.
     expect(progressCount()).toBe('1 / 3')
     expect(container.querySelector('.latm-tasks-progress')!.getAttribute('title')).toBe('33% completed')
@@ -153,7 +174,7 @@ describe('project page tasks header: Add Task and progress (U-27, RED-5)', () =>
       const render = () =>
         renderProjectHeader(container, ctx, store.getProject(project.originalName)!, state)
       store.subscribe(render)
-      state.tasksCollapsed = true
+      // No saved toggle state: collapsed (RED-12).
       render()
       expectCollapsed('0 / 0')
 

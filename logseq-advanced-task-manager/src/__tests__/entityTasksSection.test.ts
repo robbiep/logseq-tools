@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ProjectRecord, TaskRecord } from '../model/types'
+import type { EntityRecord, ProjectRecord, TaskRecord } from '../model/types'
 import {
   ENTITY_COMPACT_HEADER_QUERY,
   ENTITY_COMPACT_HEADER_RULES,
@@ -19,15 +19,19 @@ import {
 } from '../ui/projectHeader'
 import { clearTaskHeaderControllers, renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import {
+  createMockMutations,
   createMockStore,
   createMockUiContext,
   createProjectRecord,
   createTaskRecord,
 } from './helpers/factories'
 
-/** RED-5: the redesigned Tasks (Project) / Subtasks (Task) section of the detail header. */
+/**
+ * RED-5: the redesigned Tasks (Project) / Subtasks (Task) section of the detail header. Most
+ * fixtures are saved expanded (RED-12 `tasksExpanded`; collapsed is the default).
+ */
 
-const project = createProjectRecord({ numericId: 1, title: 'Alpha' })
+const project = createProjectRecord({ numericId: 1, title: 'Alpha', tasksExpanded: true })
 const inProject = { project: project.originalName }
 
 function projectState(overrides: Partial<ProjectViewState> = {}): ProjectViewState {
@@ -44,7 +48,20 @@ function projectState(overrides: Partial<ProjectViewState> = {}): ProjectViewSta
 }
 
 function taskState(overrides: Partial<TaskViewState> = {}): TaskViewState {
-  return { subtasksCollapsed: false, expandedSubtasks: new Set(), ...overrides }
+  return { expandedSubtasks: new Set(), ...overrides }
+}
+
+/**
+ * Wires the section toggle like the app: `updateEntityTasksExpanded`'s optimistic store update
+ * re-renders the header (here `render`, with the record as cached now).
+ */
+function wireTasksToggle(ctx: UiContext, render: () => void) {
+  const spy = vi.fn(async (entity: EntityRecord, expanded: boolean) => {
+    ctx.store.upsertLocalEntity({ ...entity, tasksExpanded: expanded })
+    render()
+  })
+  ctx.mutations.updateEntityTasksExpanded = spy
+  return spy
 }
 
 function ctxWith(tasks: TaskRecord[], projects: ProjectRecord[] = [project]): UiContext {
@@ -104,7 +121,7 @@ describe('toggle header: label, progress and count (RED-5)', () => {
 
   it('has no task count, Show/Hide verb, "tasks completed" / "done" text or Hub link', () => {
     for (const collapsed of [false, true]) {
-      renderProjectHeader(container, ctxWith(projectTasks), project, projectState({ tasksCollapsed: collapsed }))
+      renderProjectHeader(container, ctxWith(projectTasks), { ...project, tasksExpanded: !collapsed }, projectState())
       const text = sectionHeader().textContent!
       expect(text).not.toMatch(/\(\d+\)|Show|Hide|tasks completed|done|Hub/i)
       expect(q('[data-latm-tasks-toggle]')!.textContent).toBe('Tasks2 / 4')
@@ -113,7 +130,7 @@ describe('toggle header: label, progress and count (RED-5)', () => {
   })
 
   it('renders `▾ Subtasks` + bar + `completed / total` on Task pages, hidden without subtasks', () => {
-    const parent = createTaskRecord({ numericId: 10, ...inProject })
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10, ...inProject })
     const subs = [
       createTaskRecord({ numericId: 11, parentTask: parent.originalName, status: 'Complete' }),
       createTaskRecord({ numericId: 12, parentTask: parent.originalName }),
@@ -131,11 +148,44 @@ describe('toggle header: label, progress and count (RED-5)', () => {
   })
 })
 
+describe('persisted toggle (RED-12)', () => {
+  it.each(['project', 'task'] as const)('%s: renders collapsed without a saved state', (kind) => {
+    const fresh = createTaskRecord({ numericId: 30 })
+    const freshProject = createProjectRecord({ numericId: 2, title: 'Beta' })
+    if (kind === 'project') renderProjectHeader(container, ctxWith([], [freshProject]), freshProject, projectState())
+    else renderTaskHeader(container, ctxWith([fresh]), fresh, taskState())
+    const toggle = q(`[data-latm-tasks-toggle="${kind}"]`)!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(q('[data-latm-tasks-scroll]')).toBeNull()
+    // Add stays visible while collapsed.
+    expect(q('.latm-tasks-controls')!.lastElementChild).not.toBeNull()
+  })
+
+  it.each(['project', 'task'] as const)('%s: a failed write reports an error toast', async (kind) => {
+    const parent = createTaskRecord({ numericId: 31 })
+    const store = createMockStore({ tasks: [parent], projects: [project] })
+    const ctx = createMockUiContext({
+      store,
+      mutations: createMockMutations(
+        { updateEntityTasksExpanded: async () => Promise.reject(new Error('boom')) },
+        { store }
+      ),
+    })
+    if (kind === 'project') renderProjectHeader(container, ctx, project, projectState())
+    else renderTaskHeader(container, ctx, parent, taskState())
+    q('[data-latm-tasks-toggle]')!.click()
+    const noun = kind === 'project' ? 'Tasks' : 'Subtasks'
+    await vi.waitFor(() =>
+      expect(ctx.showToast).toHaveBeenCalledWith(expect.stringContaining(`Could not save the ${noun} toggle`), 'error')
+    )
+  })
+})
+
 describe('header controls (RED-5)', () => {
   it.each([false, true])('keeps `+ Add Subtask` on Task pages (collapsed: %s)', (collapsed) => {
-    const parent = createTaskRecord({ numericId: 10, ...inProject })
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10, ...inProject })
     const ctx = ctxWith([parent])
-    renderTaskHeader(container, ctx, parent, taskState({ subtasksCollapsed: collapsed }))
+    renderTaskHeader(container, ctx, { ...parent, tasksExpanded: !collapsed }, taskState())
     const add = q('[data-latm-add-subtask-btn]')!
     expect(add.textContent).toBe('Add Subtask')
     expect(q('.latm-tasks-controls')!.lastElementChild).toBe(add)
@@ -223,6 +273,9 @@ describe('Display popover (RED-5)', () => {
   it('survives a header re-render, re-anchored, and closes on collapse or unmount', () => {
     const ctx = ctxWith(tasks)
     const state = projectState()
+    const toggleWrite = wireTasksToggle(ctx, () =>
+      renderProjectHeader(container, ctx, ctx.store.getProject(project.lowerName)!, state)
+    )
     renderProjectHeader(container, ctx, project, state)
     displayBtn().click()
     const pop = displayPopover()
@@ -240,7 +293,8 @@ describe('Display popover (RED-5)', () => {
 
     displayBtn().click()
     q('[data-latm-tasks-toggle]')!.click()
-    expect(state.tasksCollapsed).toBe(true)
+    expect(toggleWrite).toHaveBeenLastCalledWith(expect.objectContaining({ lowerName: project.lowerName }), false)
+    expect(q('[data-latm-tasks-toggle]')!.getAttribute('aria-expanded')).toBe('false')
     expect(displayPopover()).toBeNull()
 
     q('[data-latm-tasks-toggle]')!.click()
@@ -317,7 +371,7 @@ describe('Display popover (RED-5)', () => {
   })
 
   it('shows no sort dot on Task pages (Display has no sort there)', () => {
-    const parent = createTaskRecord({ numericId: 10 })
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
     const child = createTaskRecord({ numericId: 11, parentTask: parent.originalName })
     renderTaskHeader(container, ctxWith([parent, child]), parent, taskState())
     expect(displayBtn().querySelector<HTMLElement>('[data-latm-tasks-display-sort-indicator]')!.style.display).toBe(
@@ -326,7 +380,7 @@ describe('Display popover (RED-5)', () => {
   })
 
   it('offers only Show Completed on Task pages, keeping the hierarchy and manual order', () => {
-    const parent = createTaskRecord({ numericId: 10 })
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
     const doneParent = createTaskRecord({
       numericId: 11,
       parentTask: parent.originalName,
@@ -416,7 +470,7 @@ describe('Search filter row (RED-5)', () => {
   })
 
   it('filters Task subtasks live and closes on Escape', () => {
-    const parent = createTaskRecord({ numericId: 10 })
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
     const subs = tasks.map((t) => ({ ...t, project: null, parentTask: parent.originalName }))
     const state = taskState()
     renderTaskHeader(container, ctxWith([parent, ...subs]), parent, state)
@@ -446,7 +500,7 @@ describe('quick-add rows (RED-5)', () => {
   })
 
   it('omits the footer and expanded `Add subtask...` rows in embedded Task lists', () => {
-    const parent = createTaskRecord({ numericId: 10 })
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
     const sub = createTaskRecord({ numericId: 11, parentTask: parent.originalName })
     const subSub = createTaskRecord({ numericId: 12, parentTask: sub.originalName })
     renderTaskHeader(
@@ -504,7 +558,7 @@ describe('height-capped list with scroll shadows (RED-5)', () => {
   })
 
   it.each(['project', 'task'] as const)('wraps the %s list in a scroll box with edge shadows', (kind) => {
-    const parent = createTaskRecord({ numericId: 10 })
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
     const sub = createTaskRecord({ numericId: 11, parentTask: parent.originalName, ...inProject })
     const ctx = ctxWith([parent, sub])
     if (kind === 'project') renderProjectHeader(container, ctx, project, projectState())
@@ -551,13 +605,14 @@ describe('height-capped list with scroll shadows (RED-5)', () => {
   })
 
   it('drops the scroll box while collapsed (Task page) and unbinds it on unmount', () => {
-    const parent = createTaskRecord({ numericId: 10 })
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
     const ctx = ctxWith([parent, createTaskRecord({ numericId: 11, parentTask: parent.originalName })])
     const state = taskState()
+    wireTasksToggle(ctx, () => renderTaskHeader(container, ctx, ctx.store.getTask(parent.lowerName)!, state))
     renderTaskHeader(container, ctx, parent, state)
     const observer = observerOf(scrollBox())
     q('[data-latm-tasks-toggle]')!.click()
-    expect(state.subtasksCollapsed).toBe(true)
+    expect(ctx.store.getTask(parent.lowerName)!.tasksExpanded).toBe(false)
     expect(q('[data-latm-tasks-scroll]')).toBeNull()
     expect(observer.disconnected).toBe(true)
 

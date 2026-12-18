@@ -345,6 +345,12 @@ export interface TaskRecord {
    */
   propsExpanded: boolean
   /**
+   * Whether the detail page's Subtasks section is expanded (RED-12), from Block 1's
+   * `<!-- latm: {"tasksExpanded":true} -->` comment; `false` (the default, collapsed) when absent.
+   * Set together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  tasksExpanded: boolean
+  /**
    * Raw Block 1 values of every non-reserved property (F1.2), keyed by lower-case key
    * (`parseCustomPropertyRawValues`). Kept independent of the current definitions, which are
    * applied when read (`readCustomPropertyValue`), so a definition change needs no re-read.
@@ -390,6 +396,12 @@ export interface ProjectRecord {
    * together with `rawBlock1Content` via `block1RecordFields`.
    */
   propsExpanded: boolean
+  /**
+   * Whether the detail page's Tasks section is expanded (RED-12), from Block 1's
+   * `<!-- latm: {"tasksExpanded":true} -->` comment; `false` (the default, collapsed) when absent.
+   * Set together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  tasksExpanded: boolean
   /**
    * Raw Block 1 values of every non-reserved property (F1.2), keyed by lower-case key
    * (`parseCustomPropertyRawValues`). Kept independent of the current definitions, which are

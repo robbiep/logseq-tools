@@ -54,6 +54,7 @@ function makeTask(
     hasPropertiesBlock: false,
     statusHistory: [],
     propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...overrides,
   }

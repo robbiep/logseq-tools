@@ -38,7 +38,7 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     const ctx = createMockUiContext({ store, openHubTempView })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set() })
     return { ctx, container, project, openHubTempView }
   }
 
@@ -230,7 +230,7 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
     const ctx = createMockUiContext({ store, openHubTempView })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set(), propsShowEmpty: true })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
     const open = (key: string) =>
       container.querySelector<HTMLElement>(`[data-latm-cprop-row="${key}"]`)!.click()
     return { ctx, openHubTempView, open }
