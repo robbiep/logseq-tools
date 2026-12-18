@@ -249,17 +249,22 @@ describe('Display popover (RED-5)', () => {
     expect(displayPopover()).toBeNull()
   })
 
-  it('repositions an open Display popover against the moved button after a re-render', () => {
+  /**
+   * Like a browser: the Display button has a rect only while it is in the document (a re-rendered
+   * header is built detached and attached when its render finishes); everything else is 0×0.
+   */
+  const mockDisplayBtnRect = (top: () => number) =>
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.isConnected && this.matches('[data-latm-tasks-display-btn]')
+        ? new DOMRect(200, top(), 60, 26)
+        : new DOMRect(0, 0, 0, 0)
+    })
+
+  it('repositions an open Display popover against the moved button after a re-render', async () => {
     const ctx = ctxWith(tasks)
     const state = projectState()
     let btnTop = 100
-    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement
-    ) {
-      return this.matches('[data-latm-tasks-display-btn]')
-        ? new DOMRect(200, btnTop, 60, 26)
-        : new DOMRect(0, 0, 0, 0)
-    })
+    const rect = mockDisplayBtnRect(() => btnTop)
     try {
       renderProjectHeader(container, ctx, project, state)
       displayBtn().click()
@@ -269,11 +274,55 @@ describe('Display popover (RED-5)', () => {
       // e.g. the Properties table expands above the section and pushes the button down.
       btnTop = 400
       renderProjectHeader(container, ctx, project, state)
+      await Promise.resolve()
       expect(displayPopover()).toBe(pop)
       expect(parseFloat(pop.style.top) - firstTop).toBe(300)
     } finally {
       rect.mockRestore()
     }
+  })
+
+  it('keeps the popover in place on a sort change and marks the sort with the Hub dot', async () => {
+    const ctx = ctxWith(tasks)
+    const state = projectState()
+    const rect = mockDisplayBtnRect(() => 300)
+    try {
+      renderProjectHeader(container, ctx, project, state)
+      const dot = () => displayBtn().querySelector<HTMLElement>('[data-latm-tasks-display-sort-indicator]')!
+      expect(dot().style.display).toBe('none')
+      expect(displayBtn().classList.contains('latm-hub-icon-action-active')).toBe(false)
+
+      displayBtn().click()
+      const pop = displayPopover()!
+      const { left, top } = pop.style
+      pop.querySelector<HTMLElement>('[data-latm-sort-opt="priority"]')!.click()
+      // The dot shows at once, before the store notify re-renders the header.
+      expect(dot().style.display).toBe('inline-block')
+      expect(displayBtn().getAttribute('aria-label')).toContain('Sort: ')
+
+      // The graph write's store notify re-renders the whole header (detached, then attached).
+      renderProjectHeader(container, ctx, project, state)
+      await Promise.resolve()
+      expect(displayPopover()).toBe(pop)
+      expect([pop.style.left, pop.style.top]).toEqual([left, top])
+      expect(dot().style.display).toBe('inline-block')
+      expect(displayBtn().classList.contains('latm-hub-icon-action-active')).toBe(true)
+
+      pop.querySelector<HTMLElement>('[data-latm-sort-opt="priority"]')!.click()
+      expect(dot().style.display).toBe('none')
+      expect(displayBtn().classList.contains('latm-hub-icon-action-active')).toBe(false)
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
+  it('shows no sort dot on Task pages (Display has no sort there)', () => {
+    const parent = createTaskRecord({ numericId: 10 })
+    const child = createTaskRecord({ numericId: 11, parentTask: parent.originalName })
+    renderTaskHeader(container, ctxWith([parent, child]), parent, taskState())
+    expect(displayBtn().querySelector<HTMLElement>('[data-latm-tasks-display-sort-indicator]')!.style.display).toBe(
+      'none'
+    )
   })
 
   it('offers only Show Completed on Task pages, keeping the hierarchy and manual order', () => {

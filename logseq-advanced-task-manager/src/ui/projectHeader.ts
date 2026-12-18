@@ -53,6 +53,7 @@ import { closeActivePicker } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import {
+  formatSortChipLabel,
   handleTaskListReorder,
   persistGraphStatePatch,
   renderSortOptionsSection,
@@ -507,6 +508,11 @@ export function renderProjectHeader(
         })
       )
     },
+    // Like the Tasks Hub's Display button: the blue dot marks a non-default (non-manual) sort.
+    displaySortLabel: () =>
+      viewState.sortBy !== 'custom'
+        ? formatSortChipLabel(viewState.sortBy, viewState.sortDir, store.settings.customProperties)
+        : null,
     renderList,
   })
   activeControllers.push(tasksSection)

@@ -1699,6 +1699,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 .latm-tasks-ctl {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;

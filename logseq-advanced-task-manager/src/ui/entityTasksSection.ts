@@ -64,6 +64,12 @@ export interface EntityTasksSectionOptions {
   onSearchOpenChange: (open: boolean) => void
   /** Fills the Display popover's body; call `refresh()` after a change (list + popover). */
   renderDisplayBody: (body: HTMLElement, refresh: () => void) => void
+  /**
+   * The active non-default sort's label, or `null`. While set, the Display button shows the
+   * Tasks Hub's blue dot and active style (`.latm-icon-action-dot`, `.latm-hub-icon-action-active`)
+   * and names the sort in its title. Re-read on every Display `refresh()`. Omit when there is no sort.
+   */
+  displaySortLabel?: () => string | null
   /** Renders the (filtered) list into `listWrap`. */
   renderList: (listWrap: HTMLElement) => void
 }
@@ -78,6 +84,8 @@ interface LiveSection {
   displayBtn: HTMLElement | null
   renderDisplayBody: (body: HTMLElement, refresh: () => void) => void
   refreshList: () => void
+  /** Re-applies the Display button's sort indicator (`displaySortLabel`). */
+  syncDisplayIndicator: () => void
 }
 
 /** The latest rendered section of each header container. */
@@ -182,8 +190,6 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     displayBtn.type = 'button'
     displayBtn.className = 'latm-tasks-ctl forbid-edit'
     displayBtn.setAttribute('data-latm-tasks-display-btn', '')
-    displayBtn.title = opts.kind === 'project' ? 'Group, sort & completed' : 'Show completed'
-    displayBtn.setAttribute('aria-label', 'Display options')
     displayBtn.setAttribute('aria-haspopup', 'dialog')
     displayBtn.setAttribute('aria-expanded', 'false')
     displayBtn.appendChild(createUiIcon(doc, 'sliders', 13))
@@ -191,6 +197,10 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     displayLbl.className = 'latm-tasks-btn-label'
     displayLbl.textContent = 'Display'
     displayBtn.appendChild(displayLbl)
+    const sortDot = doc.createElement('span')
+    sortDot.className = 'latm-icon-action-dot'
+    sortDot.setAttribute('data-latm-tasks-display-sort-indicator', '')
+    displayBtn.appendChild(sortDot)
     stopMouse(displayBtn)
     displayBtn.addEventListener('click', (e) => {
       e.preventDefault()
@@ -305,7 +315,24 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     destroy = () => shadows.destroy()
   }
 
-  const live: LiveSection = { displayBtn, renderDisplayBody: opts.renderDisplayBody, refreshList }
+  const syncDisplayIndicator = () => {
+    if (!displayBtn) return
+    const sortLabel = opts.displaySortLabel?.() ?? null
+    displayBtn.classList.toggle('latm-hub-icon-action-active', sortLabel !== null)
+    const dot = displayBtn.querySelector<HTMLElement>('[data-latm-tasks-display-sort-indicator]')
+    if (dot) dot.style.display = sortLabel !== null ? 'inline-block' : 'none'
+    const base = opts.kind === 'project' ? 'Group, sort & completed' : 'Show completed'
+    displayBtn.title = sortLabel !== null ? `${base} (Sort: ${sortLabel})` : base
+    displayBtn.setAttribute('aria-label', sortLabel !== null ? `Display options (Sort: ${sortLabel})` : 'Display options')
+  }
+  syncDisplayIndicator()
+
+  const live: LiveSection = {
+    displayBtn,
+    renderDisplayBody: opts.renderDisplayBody,
+    refreshList,
+    syncDisplayIndicator,
+  }
   liveSections.set(opts.owner, live)
   adoptDisplayPopover(opts.owner, displayBtn)
 
@@ -333,7 +360,15 @@ function adoptDisplayPopover(owner: HTMLElement, displayBtn: HTMLElement | null)
   displayBtn.setAttribute('aria-expanded', 'true')
   activeDisplay.render()
   // The re-render may have moved the button (Properties table toggled, title or labels edited).
-  activeDisplay.reposition()
+  // A re-rendered header is built detached and attached when its render finishes: measuring the
+  // button before then reads an all-zero rect and flung the popover to the viewport's corner
+  // (e.g. after a sort change's store notify). Measure once it is in the document.
+  const state = activeDisplay
+  if (displayBtn.isConnected) state.reposition()
+  else
+    queueMicrotask(() => {
+      if (activeDisplay === state && state.anchor === displayBtn) state.reposition()
+    })
 }
 
 function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
@@ -369,7 +404,9 @@ function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
     const body = ctx.doc.createElement('div')
     body.className = 'latm-hub-pop-body'
     live.renderDisplayBody(body, () => {
-      liveSections.get(owner)?.refreshList()
+      const current = liveSections.get(owner)
+      current?.refreshList()
+      current?.syncDisplayIndicator()
       if (activeDisplay?.close === close) render()
     })
     pop.appendChild(body)
@@ -380,8 +417,12 @@ function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
     anchor: anchorBtn,
     close,
     render,
+    // Never against a detached or hidden button (all-zero rect): keep the last position.
     reposition: () => {
-      if (pop.isConnected) positionAnchoredElement(ctx.doc, pop, toAnchorRect(state.anchor))
+      if (!pop.isConnected || !state.anchor.isConnected) return
+      const rect = state.anchor.getBoundingClientRect()
+      if (rect.width === 0 && rect.height === 0) return
+      positionAnchoredElement(ctx.doc, pop, toAnchorRect(state.anchor))
     },
   }
   activeDisplay = state
