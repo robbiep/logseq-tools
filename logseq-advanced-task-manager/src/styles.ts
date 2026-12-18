@@ -1405,7 +1405,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 /* RED-4: the compact form's ▸ Properties arrow toggle; hidden at Default width (the compact
-   rules in entityCompactHeaderRules show it). */
+   rules in ENTITY_COMPACT_HEADER_RULES show it). */
 .latm-props-section-toggle {
   display: none;
   align-items: center;
@@ -5398,13 +5398,10 @@ ${tableLayoutCss()}
 /* The Task/Project mount is the size container of the detail-view breakpoints. RED-4: below
    350px the header takes its compact form, in the main view and the Right Sidebar alike (the
    sidebar's .latm-entity-compact never forces it). Inline-size containment only: popovers, drag
-   overlays and tooltips mount on <body>, so it never clips them. */
+   overlays and tooltips mount on <body>, so it never clips them. The compact rules
+   themselves (ENTITY_COMPACT_HEADER_QUERY) are at the very end of STYLES. */
 :is([data-latm-mount="task-header"], [data-latm-mount="project-header"]) {
   container: latm-entity / inline-size;
-}
-
-${ENTITY_COMPACT_HEADER_QUERY} {
-${ENTITY_COMPACT_HEADER_RULES}
 }
 
 /* Custom properties (F1.2): value links in the Properties table, editor popovers, Settings tab */
@@ -5824,5 +5821,12 @@ ${ENTITY_COMPACT_HEADER_RULES}
 .latm-cprop-options .latm-cprop-option-input {
   flex: 1 1 140px;
   min-width: 120px;
+}
+
+/* RED-4: the compact header container query. Keep it LAST in STYLES: its rules have the same
+   specificity as the base rules they override, so they win only by coming after them
+   (guarded by compactPropertiesSection.test.ts). */
+${ENTITY_COMPACT_HEADER_QUERY} {
+${ENTITY_COMPACT_HEADER_RULES}
 }
 `

@@ -234,6 +234,41 @@ describe('compact ▸ Properties section (RED-4)', () => {
     })
   })
 
+  describe('focus with the same entity open twice', () => {
+    it('gives focus back to the visible toggle even when a hidden twin re-renders first', async () => {
+      // The main view's header for the same Task, its ▸ Properties toggle hidden (as at Default
+      // width; emulated by a hidden ancestor since jsdom ignores @container).
+      const hidden = document.createElement('div')
+      hidden.style.display = 'none'
+      const mainView = document.createElement('div')
+      mainView.setAttribute('data-latm-mount', 'task-header')
+      hidden.appendChild(mainView)
+      document.body.prepend(hidden)
+      const mainState: TaskViewState = { subtasksCollapsed: true, expandedSubtasks: new Set() }
+      renderTaskHeader(mainView, ctx, ctx.store.getTask(task.lowerName)!, mainState)
+      renderTask()
+
+      sectionToggle().focus()
+      sectionToggle().click()
+      ctx.store.upsertLocalEntity({ ...ctx.store.getTask(task.lowerName)!, propsExpanded: true })
+      renderTaskHeader(mainView, ctx, ctx.store.getTask(task.lowerName)!, mainState)
+      renderTask()
+      await Promise.resolve()
+      expect(document.activeElement).toBe(sectionToggle())
+      expect(sectionToggle().getAttribute('data-latm-props-section-toggle')).toBe('expanded')
+    })
+
+    it('a hidden toggle never takes focus', async () => {
+      container.style.display = 'none'
+      renderTask()
+      sectionToggle().focus()
+      sectionToggle().click()
+      setExpanded(true)
+      await Promise.resolve()
+      expect(document.activeElement).not.toBe(sectionToggle())
+    })
+  })
+
   describe('expanded', () => {
     it('reveals every built-in and custom property in the unified table with compact labels', () => {
       setExpanded(true)
@@ -309,6 +344,9 @@ describe('compact ▸ Properties section (RED-4)', () => {
     it('applies the compact rules only below 350px, never just for the Right Sidebar', () => {
       expect(ENTITY_COMPACT_HEADER_QUERY).toBe('@container latm-entity (max-width: 349.98px)')
       expect(STYLES).toContain(`${ENTITY_COMPACT_HEADER_QUERY} {\n${ENTITY_COMPACT_HEADER_RULES}\n}`)
+      // Last in STYLES: the compact rules have the same specificity as the base rules they
+      // override, so they must come after every one of them.
+      expect(STYLES.trimEnd().endsWith(`${ENTITY_COMPACT_HEADER_QUERY} {\n${ENTITY_COMPACT_HEADER_RULES}\n}`)).toBe(true)
       // Emitted once, inside the query; no sidebar-scoped copy of any compact header rule.
       expect(STYLES.split(ENTITY_COMPACT_HEADER_RULES)).toHaveLength(2)
       expect(STYLES).not.toMatch(/\.latm-entity-compact [^{]*\.latm-(entity-header|entity-title|header-props|props-section-toggle|meta-pill|meta-bar|subtasks-card)\b/)

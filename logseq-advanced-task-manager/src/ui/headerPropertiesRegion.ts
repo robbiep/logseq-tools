@@ -81,6 +81,13 @@ type PropsToggleKind = 'table' | 'section'
  */
 const pendingToggleFocus = new WeakMap<Document, string>()
 
+/** The toggles one re-render pass built for a claimed focus entry (see `bindPropsExpandedToggle`). */
+interface FocusCandidates {
+  key: string
+  buttons: HTMLButtonElement[]
+}
+const focusCandidates = new WeakMap<Document, FocusCandidates>()
+
 const focusKey = (entity: Entity, kind: PropsToggleKind) => `${kind}:${entity.entityType}:${entity.lowerName}`
 
 /**
@@ -108,13 +115,40 @@ function bindPropsExpandedToggle(ctx: UiContext, entity: Entity, btn: HTMLButton
     reportFailure(ctx, write, 'Could not save the Properties toggle')
   })
 
-  if (pendingToggleFocus.get(doc) === focusKey(entity, kind)) {
+  const ownKey = focusKey(entity, kind)
+  let batch = focusCandidates.get(doc)
+  if (pendingToggleFocus.get(doc) === ownKey || batch?.key === ownKey) {
+    // Claim the entry now (before the write settles and `clearStale` would drop it). The same
+    // entity can be open twice (main view and Right Sidebar; `refreshMounted` re-renders both in
+    // one pass) with this toggle hidden in one of them (e.g. `▸ Properties` at Default width), so
+    // every matching toggle of the pass is collected and, once the headers are in the document,
+    // the first one that is shown takes focus; hidden ones never do.
     pendingToggleFocus.delete(doc)
-    // The header is built detached; focus once it is in the document.
-    queueMicrotask(() => {
-      if (btn.isConnected) btn.focus()
-    })
+    if (batch?.key !== ownKey) {
+      const created: FocusCandidates = { key: ownKey, buttons: [] }
+      batch = created
+      focusCandidates.set(doc, created)
+      queueMicrotask(() => {
+        if (focusCandidates.get(doc) === created) focusCandidates.delete(doc)
+        created.buttons.find(isShown)?.focus()
+      })
+    }
+    batch.buttons.push(btn)
   }
+}
+
+/** Whether `el` is in the document and not hidden by `display: none` on it or an ancestor. */
+function isShown(el: HTMLElement): boolean {
+  if (!el.isConnected) return false
+  if (typeof el.checkVisibility === 'function') return el.checkVisibility()
+  // Fallback for environments without checkVisibility (older engines, jsdom): use the element's
+  // own realm (the plugin renders into the host document from its iframe).
+  const win = el.ownerDocument.defaultView
+  if (!win) return true
+  for (let node: Element | null = el; node; node = node.parentElement) {
+    if (win.getComputedStyle(node).display === 'none') return false
+  }
+  return true
 }
 
 /** The Properties table toggle (see the module comment). */
