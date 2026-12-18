@@ -10,7 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
 import { STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
-import { PROPS_TOGGLE_COLLAPSE_TITLE, PROPS_TOGGLE_EXPAND_TITLE } from '../ui/headerPropertiesRegion'
+import {
+  HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE,
+  PROPS_TOGGLE_COLLAPSE_TITLE,
+  PROPS_TOGGLE_EXPAND_TITLE,
+} from '../ui/headerPropertiesRegion'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
@@ -112,8 +116,10 @@ describe('header properties region (RED-3)', () => {
     it('renders Task built-in pills in exact order on one row beside the top-right toggle', () => {
       renderTask()
       expect(region().getAttribute('data-latm-header-props')).toBe('collapsed')
-      // Two grid cells: the pills row on the left, the toggle on the right.
-      const [main, toggleCell] = Array.from(region().children)
+      // Two grid cells: the pills row on the left, the toggle on the right (after the compact
+      // form's `▸ Properties` toggle, RED-4, which takes no cell at Default width).
+      const [sectionToggle, main, toggleCell] = Array.from(region().children)
+      expect(sectionToggle!.hasAttribute('data-latm-props-section-toggle')).toBe(true)
       expect(main!.className).toBe('latm-header-props-main')
       expect(toggleCell!.className).toBe('latm-header-props-toggle-cell')
       expect(toggleCell!.firstElementChild).toBe(toggle())
@@ -288,13 +294,15 @@ describe('header properties region (RED-3)', () => {
 
       setExpanded(true)
       expect(region().getAttribute('data-latm-header-props')).toBe('expanded')
-      const [main, toggleCell] = Array.from(region().children)
+      const [, main, toggleCell] = Array.from(region().children)
       expect(toggleCell!.className).toBe('latm-header-props-toggle-cell')
       expect(toggleCell!.firstElementChild).toBe(toggle())
       expect(container.querySelector('[data-latm-header-pills]')).toBeNull()
 
       const table = main!.querySelector<HTMLElement>('[data-latm-props-table="task"]')!
-      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('124px')
+      // 124px at Default width, from the region's CSS variable (96px in the compact form, RED-4).
+      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe(HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE)
+      expect(STYLES).toContain('--latm-header-props-label-width: 124px;')
       const rows = Array.from(table.querySelectorAll('[data-latm-prop-row]')).map((el) => el.getAttribute('data-latm-prop-row'))
       // Built-in rows first, then the populated custom rows (empty ones behind `+ N empty`).
       expect(rows).toEqual(['status', 'priority', 'project', 'dates', 'labels', 'cprop:area', 'cprop:notes'])

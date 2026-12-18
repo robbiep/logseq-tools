@@ -9,6 +9,69 @@ import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/t
 const NATIVE_MAIN_PAGE_SECTIONS =
   '#main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .dummy-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *)'
 
+/** RED-4: the container query of the compact Task/Project header (any entity mount below 350px). */
+export const ENTITY_COMPACT_HEADER_QUERY = '@container latm-entity (max-width: 349.98px)'
+
+/**
+ * The compact Task/Project header (RED-4), applied inside `ENTITY_COMPACT_HEADER_QUERY` only: the
+ * Right Sidebar is responsive like the main view, never compact by itself. Compact padding,
+ * 18px title, and the properties region's compact form: the `▸ Properties` arrow toggle shown
+ * full width above Tasks/Subtasks, the pills row and the table toggle hidden, every property
+ * hidden while collapsed, and the expanded table below the arrow with a 96px label column. The
+ * Properties and Tasks/Subtasks rows are packed tighter (smaller divider gaps).
+ */
+export const ENTITY_COMPACT_HEADER_RULES = `
+.latm-entity-header {
+  margin: 0 0 10px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.latm-identity-row {
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.latm-entity-title,
+.latm-entity-title-input {
+  font-size: 18px;
+}
+
+.latm-title-row {
+  margin-bottom: 8px;
+}
+
+.latm-header-props {
+  --latm-header-props-label-width: 96px;
+  display: block;
+  padding-top: 4px;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22));
+}
+
+.latm-props-section-toggle {
+  display: flex;
+  padding: 2px 0;
+}
+
+/* Tasks/Subtasks row right under the Properties row: smaller divider gaps (spacing only; the
+   section itself is RED-5's). */
+.latm-subtasks-card {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.latm-header-props-toggle-cell,
+.latm-header-props[data-latm-header-props="collapsed"] > .latm-header-props-main {
+  display: none;
+}
+
+.latm-header-props[data-latm-header-props="expanded"] > .latm-header-props-main {
+  margin-top: 6px;
+}
+`
+
 export const STYLES = `
 /* ==========================================================================
    logseq-advanced-task-manager scoped styles (.latm-*)
@@ -1220,6 +1283,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   /* One height for every pill on the row and the table toggle, so they line up whatever they
      hold (the Dates sides and the Labels chips are taller than plain text). */
   --latm-header-pill-height: 30px;
+  /* Label column of the expanded table (96px in the compact form). */
+  --latm-header-props-label-width: 124px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
@@ -1337,6 +1402,38 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 .latm-props-toggle-count {
   font-variant-numeric: tabular-nums;
+}
+
+/* RED-4: the compact form's ▸ Properties arrow toggle; hidden at Default width (the compact
+   rules in ENTITY_COMPACT_HEADER_RULES show it). */
+.latm-props-section-toggle {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  /* Same text as the Tasks/Subtasks header row below it (.latm-subtasks-header). */
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.latm-props-section-toggle > svg {
+  flex-shrink: 0;
+}
+
+.latm-props-section-toggle:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
 }
 
 .latm-labels-wrap {
@@ -5292,46 +5389,19 @@ ${tableLayoutCss()}
   padding: 0 8px;
 }
 
-/* ---------- Compact Task/Project detail view (Right Sidebar, B2.5) ---------- */
+/* ---------- Task/Project detail view in the Right Sidebar (B2.5) ---------- */
 #right-sidebar .latm-entity-compact {
   min-width: 0;
   max-width: 100%;
 }
 
-.latm-entity-compact .latm-entity-header {
-  margin: 0 0 10px 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.latm-entity-compact .latm-identity-row {
-  gap: 4px;
-  margin-bottom: 6px;
-}
-
-.latm-entity-compact .latm-entity-title,
-.latm-entity-compact .latm-entity-title-input {
-  font-size: 18px;
-}
-
-.latm-entity-compact .latm-title-row {
-  margin-bottom: 8px;
-}
-
-.latm-entity-compact .latm-meta-bar {
-  gap: 5px;
-}
-
-.latm-entity-compact .latm-meta-pill {
-  padding: 3px 7px;
-  font-size: 11.5px;
-  max-width: 100%;
-}
-
-.latm-entity-compact .latm-header-props {
-  --latm-header-pill-height: 26px;
+/* The Task/Project mount is the size container of the detail-view breakpoints. RED-4: below
+   350px the header takes its compact form, in the main view and the Right Sidebar alike (the
+   sidebar's .latm-entity-compact never forces it). Inline-size containment only: popovers, drag
+   overlays and tooltips mount on <body>, so it never clips them. The compact rules
+   themselves (ENTITY_COMPACT_HEADER_QUERY) are at the very end of STYLES. */
+:is([data-latm-mount="task-header"], [data-latm-mount="project-header"]) {
+  container: latm-entity / inline-size;
 }
 
 /* Custom properties (F1.2): value links in the Properties table, editor popovers, Settings tab */
@@ -5751,5 +5821,12 @@ ${tableLayoutCss()}
 .latm-cprop-options .latm-cprop-option-input {
   flex: 1 1 140px;
   min-width: 120px;
+}
+
+/* RED-4: the compact header container query. Keep it LAST in STYLES: its rules have the same
+   specificity as the base rules they override, so they win only by coming after them
+   (guarded by compactPropertiesSection.test.ts). */
+${ENTITY_COMPACT_HEADER_QUERY} {
+${ENTITY_COMPACT_HEADER_RULES}
 }
 `
