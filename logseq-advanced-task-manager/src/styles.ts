@@ -1275,6 +1275,17 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   user-select: none;
 }
 
+/* U-81: the fold arrow sits in the left gutter (\`.block-control\` margin-left: -30px, as in
+   Logseq's own foldable). The main page has that gutter; the Right Sidebar does not, and its
+   scroll container clips the arrow. Logseq OG gives its sidebar \`.references\` a 28px side
+   margin for exactly this reason; mirror it so the arrow and heading line up with the
+   native Linked References header below. Main view is unaffected. */
+:is(#right-sidebar, .cp__right-sidebar) [data-latm-mount="status-history"] {
+  margin-left: 28px;
+  margin-right: 28px;
+  min-width: 0;
+}
+
 .latm-status-history-count {
   margin-left: 8px;
   vertical-align: middle;
