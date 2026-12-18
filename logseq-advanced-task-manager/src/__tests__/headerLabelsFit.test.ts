@@ -6,7 +6,8 @@ import {
   HEADER_CHIP_CHROME,
   HEADER_CHIP_GAP,
   FIT_COMPACT_ATTR,
-  headerLabelsCountWidth,
+  FIT_HIDDEN_ATTR,
+  FIT_VANISHING_ATTR,
   headerLabelsMinWidth,
   headerLabelsOneChipWidth,
   markHeaderDatesFit,
@@ -70,17 +71,13 @@ describe('planHeaderLabels (U-69, RED-3 single line)', () => {
     expect(elided).toEqual({ shown: 0, maxWidth: smallest - 2 })
   })
 
-  it('with no room for one chip shows `<tag> +N`; below that `<tag> N`, never cut itself', () => {
+  it('with no room left beside the other pills, shows only +N and never cuts `<tag> +N` itself', () => {
     const minForm = pillChrome + measure('+2') + HEADER_BADGE_CHROME
     expect(headerLabelsMinWidth(['alpha', 'beta'], measure, chrome)).toBe(minForm)
-    expect(planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: minForm, ...chrome })).toEqual({ shown: 0, maxWidth: minForm })
-    // Below `<tag> +2`: the plain count, kept at its own width past the row's edge.
-    const countForm = pillChrome + measure('2')
-    expect(headerLabelsCountWidth(['alpha', 'beta'], measure, chrome)).toBe(countForm)
-    expect(planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: -40, ...chrome })).toEqual({
+    expect(planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: -40, ...chrome })).toEqual({ shown: 0, maxWidth: minForm })
+    expect(planHeaderLabels(['alpha'], measure, { rowRoom: 10, ...chrome })).toEqual({
       shown: 0,
-      maxWidth: countForm,
-      countOnly: true,
+      maxWidth: pillChrome + measure('+1') + HEADER_BADGE_CHROME,
     })
   })
 })
@@ -200,18 +197,30 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
     })
     // Below every smallest form the row clips.
     expect(planHeaderRow(fixed - 300, 8, late, labels).labelsRoom).toBeLessThan(60)
+  })
 
-    // With a `<tag> N` floor (30): after Priority, the labels drop to it before Status gives way.
-    const withCount = { ...labels, count: 30 }
-    expect(planHeaderRow(fixed - 190, 8, late, withCount)).toEqual({
-      widths: [100, 25, 60, 110],
-      compact: [false, true, true, true],
-      labelsRoom: 40,
-    })
-    expect(planHeaderRow(fixed - 205, 8, late, withCount)).toEqual({
-      widths: [30, 25, 60, 110],
+  it('6. last, Dates is cut below its smallest form, then vanishes with its gap', () => {
+    // As above, Dates (compact 110) may be cut down to 30 before it vanishes.
+    const row = [
+      { natural: 100, min: 100, compact: 30, late: true },
+      { natural: 80, min: 80, compact: 25, late: true },
+      pills[2]!,
+      { ...pills[3]!, vanish: 30 },
+    ]
+    // 300 short: every other step taken, Dates untouched.
+    expect(planHeaderRow(fixed - 240, 8, row, labels).widths).toEqual([30, 25, 60, 110])
+    // 40 more: Dates is cut by 40.
+    expect(planHeaderRow(fixed - 280, 8, row, labels)).toEqual({
+      widths: [30, 25, 60, 70],
       compact: [true, true, true, true],
-      labelsRoom: 25 + 70,
+      labelsRoom: 60,
+    })
+    // Past its 30px floor it vanishes, freeing its 110 and its gap.
+    expect(planHeaderRow(fixed - 330, 8, row, labels)).toEqual({
+      widths: [30, 25, 60, 0],
+      compact: [true, true, true, true],
+      labelsRoom: 60 - 90 + 118,
+      hidden: [false, false, false, true],
     })
   })
 
@@ -322,17 +331,13 @@ describe('header labels pill fit (U-69)', () => {
     expect(pill.style.maxWidth).toBe(`${600 - 380 - 8 - 1}px`)
   })
 
-  it('stays on the row when it has no room: `<tag> +N`, then `<tag> N`, never a second line (RED-3)', () => {
+  it('stays on the row when it has no room: every label elided into +N, never a second line (RED-3)', () => {
     const { pill, layout } = mount(['Backend', 'Security'])
-    layout(300, 300 - 8 - 80)
+    layout(300, 290)
+    // `<tag> +2` keeps its own width (the row clips past it), never crushed to the 1px left.
+    expect(parseFloat(pill.style.maxWidth)).toBeGreaterThan(12 + 5)
     expect(texts(pill)).toEqual(['+2'])
     expect(pill.querySelector<HTMLElement>('[data-latm-labels-more]')!.title).toBe('Backend, Security')
-    layout(300, 290)
-    // `<tag> 2` keeps its own width (the row clips past it), never crushed to the 1px left.
-    expect(parseFloat(pill.style.maxWidth)).toBeGreaterThan(12 + 5)
-    expect(texts(pill)).toEqual([])
-    expect(pill.querySelector('[data-latm-labels-count]')!.textContent).toBe('2')
-    expect(pill.getAttribute('aria-label')).toBe('Labels: Backend, Security')
     // Room comes back: the chips return.
     layout(800, 100)
     expect(texts(pill)).toEqual(['Backend', 'Security'])
@@ -488,28 +493,32 @@ describe('header labels pill fit (U-69)', () => {
       rects.set(bar, rect(0, barWidth))
       for (const ro of FakeResizeObserver.instances) ro.fire()
     }
-    const state = () => [status, priority, dates].map((el) => (el.hasAttribute(FIT_COMPACT_ATTR) ? 1 : 0)).join('')
+    const state = () =>
+      [status, priority, dates]
+        .map((el) =>
+          el.hasAttribute(FIT_HIDDEN_ATTR) ? 'h' : el.hasAttribute(FIT_VANISHING_ATTR) ? 'v' : el.hasAttribute(FIT_COMPACT_ATTR) ? 1 : 0
+        )
+        .join('')
     const before = 90 + 67 + 160 + 3 * 8
 
-    // Narrowing the row a pixel at a time: Dates goes compact first, then Priority, then Status
-    // (Status, Priority and Dates: 1 = compact).
+    // Narrowing the row a pixel at a time: Dates goes compact first, then Priority, then Status,
+    // then Dates is cut further and vanishes (Status, Priority, Dates: 1 = compact, v = being cut
+    // below its smallest form, h = hidden). The labels never go below `<tag> +N`.
     const seen: string[] = []
-    let sawCountBeforeStatus = false
     for (let w = before + 200; w >= 1; w--) {
       fit(w)
       if (seen.at(-1) !== state()) seen.push(state())
       if (state() === '011') expect(priority.title).toBe('Priority: High')
       if (state() === '011') expect(status.title).toBe('')
-      // Labels drop to `<tag> N` while Status still shows its text.
-      if (state() === '011' && pill.querySelector('[data-latm-labels-count]')) sawCountBeforeStatus = true
     }
-    expect(seen).toEqual(['000', '001', '011', '111'])
-    expect(sawCountBeforeStatus).toBe(true)
+    expect(seen).toEqual(['000', '001', '011', '111', '11v', '11h'])
     expect(status.title).toBe('Status: Planned')
+    expect(pill.querySelector('[data-latm-labels-more]')!.textContent).toBe('+1')
 
     // Widening restores the text and drops the compact tooltips.
     fit(before + 1000)
     expect(state()).toBe('000')
+    expect(dates.style.width).toBe('')
     expect(status.title).toBe('')
     expect(priority.title).toBe('')
   })

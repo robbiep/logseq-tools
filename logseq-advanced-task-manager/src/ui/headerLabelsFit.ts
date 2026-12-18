@@ -18,11 +18,11 @@
  *    further.
  * 4. Project (Tasks, fit stage 2, `markHeaderProjectFit`): the title is cut with `…`, then
  *    hidden, leaving the icon and the ticket ID.
- * 5. Priority (`markHeaderTextFit`, `late`): its text is hidden, leaving the icon (name kept in
- *    `aria-label`, and in the tooltip while compact).
- * 6. Labels down to `<tag> N` (the tag icon and a plain count, no `+N` badge,
- *    `headerLabelsCountWidth`), never cut further.
- * 7. Status (`late`, the last pill to give way): icon only, like Priority.
+ * 5. Priority, then Status (`markHeaderTextFit`, `late`: reverse row order): their text is
+ *    hidden, leaving the icon (name kept in `aria-label`, and in the tooltip while compact).
+ * 6. Dates (`vanish`, `markHeaderDatesFit`): cut further with `…` from its smallest form down to
+ *    its icon and a character (`data-latm-fit-vanishing`), then hidden altogether
+ *    (`data-latm-fit-hidden`, its row gap freed too). The labels never go below `<tag> +N`.
  * A shrinking pill gets an inline `width` (or `data-latm-fit-compact`). A step that does not apply (no labels, one label, no second date, no
  * project) frees nothing and the next one follows. Only past every step does the row clip at its
  * edge.
@@ -75,22 +75,8 @@ export interface HeaderLabelsLayout {
 export interface HeaderLabelsPlan {
   /** Labels shown as chips (the first `shown`); the rest go in the `+N` badge. */
   shown: number
-  /** Outer width the pill is capped at (its inline `max-width`); never below `<tag> N`. */
+  /** Outer width the pill is capped at (its inline `max-width`); never below `<tag> +N`. */
   maxWidth: number
-  /** Set when even `<tag> +N` doesn't fit: the pill shows `<tag> N` (a plain count). */
-  countOnly?: true
-}
-
-/**
- * Width of the pill's last form, `<tag> N`: the tag icon and the plain label count, px. Nothing on
- * the row ever makes the pill narrower than this (`planHeaderRow` shrinks the other pills).
- */
-export function headerLabelsCountWidth(
-  labels: readonly string[],
-  measure: LabelTextMeasurer,
-  layout: Pick<HeaderLabelsLayout, 'pillChrome'>
-): number {
-  return Math.ceil(layout.pillChrome + measure(String(labels.length)))
 }
 
 /**
@@ -132,11 +118,7 @@ export function planHeaderLabels(
   const { rowRoom, pillChrome, gap, badgeChrome } = layout
   const room = Math.max(0, Math.floor(rowRoom) - ROOM_SLACK)
   if (labels.length === 0) return { shown: 0, maxWidth: room }
-  // `<tag> +N` is the floor while it fits; past it `<tag> N`, which is never cut: past the row's
-  // edge it is clipped with the row instead of crushed.
-  if (rowRoom < headerLabelsMinWidth(labels, measure, layout)) {
-    return { shown: 0, maxWidth: Math.max(room, headerLabelsCountWidth(labels, measure, layout)), countOnly: true }
-  }
+  // `<tag> +N` is never cut: past the row's edge it is clipped with the row instead of crushed.
   const maxWidth = Math.max(room, headerLabelsMinWidth(labels, measure, layout))
   // Too little room even for the first label cut short plus `+N`: `<tag> +N` (every label in the
   // badge), never a second line.
@@ -175,6 +157,11 @@ export interface HeaderRowPill {
    * its compact form; late pills give way in reverse row order. Its `stage` is ignored.
    */
   late?: boolean
+  /**
+   * Narrowest it may be cut to (from its smallest form) before it vanishes, past every other
+   * step (Dates only); undefined for a pill that never vanishes.
+   */
+  vanish?: number
 }
 
 /** Fit stage of a shrinkable header pill (see `HeaderRowPill.stage`). */
@@ -186,8 +173,6 @@ export interface HeaderRowLabels {
   oneChip: number
   /** `<tag> +N`: `headerLabelsMinWidth` (the rendered pill's width when it holds no labels). */
   min: number
-  /** `<tag> N`: `headerLabelsCountWidth`; the floor before Status gives way (default `min`). */
-  count?: number
 }
 
 export interface HeaderRowPlan {
@@ -197,6 +182,8 @@ export interface HeaderRowPlan {
   compact: boolean[]
   /** Room left for the labels pill (below `labels.min` only when even that could not be found). */
   labelsRoom: number
+  /** Which pills vanished (`vanish`), their row gap freed too; present only when one did. */
+  hidden?: boolean[]
 }
 
 /**
@@ -205,8 +192,7 @@ export interface HeaderRowPlan {
  * pill (Dates) in row order; then the labels, down to `labels.min` (`<tag> +N`); then each stage-2
  * pill (Project). A pill is first cut down to its `min`, then, if that is still not enough,
  * switched to its `compact` form (any room that frees beyond the shortfall goes to the labels).
- * Last, the `late` pills in reverse row order (Priority), then the labels down to `labels.count`
- * (`<tag> N`) before the row's first late pill (Status) gives way. A pill with
+ * Last, the `late` pills (Priority, then Status) in reverse row order. A pill with
  * `min === compact === natural` never shrinks. `gap` is the row's gap, one
  * after each of `pills`. The plan depends only on `lineWidth`, so widening undoes it in reverse.
  */
@@ -218,21 +204,17 @@ export function planHeaderRow(
 ): HeaderRowPlan {
   const widths = pills.map((p) => p.natural)
   const compact = pills.map(() => false)
-  const roomLeft = () => lineWidth - widths.reduce((sum, w) => sum + w + gap, 0)
-  const late = pills.map((_, i) => i).filter((i) => pills[i]!.late)
-  // Status: the row's first late pill, the very last to give way.
-  const last = late[0]
-  const shrinkStage = (stage: HeaderFitStage | 'late' | 'last', floor: number) => {
+  const hidden = pills.map(() => false)
+  const roomLeft = () => lineWidth - widths.reduce((sum, w, i) => (hidden[i] ? sum : sum + w + gap), 0)
+  const shrinkStage = (stage: HeaderFitStage | 'late', floor: number) => {
     // Whole pixels, rounded up: a fractional floor (measured text) must never leave the labels a
     // float-noise hair short of it (they would drop to `<tag> +N` after a pill already gave way).
     let deficit = Math.ceil(floor - roomLeft() - 1e-6)
     const indices = pills.map((_, i) => i)
     const order =
-      stage === 'last'
-        ? late.slice(0, 1)
-        : stage === 'late'
-          ? late.filter((i) => i !== last).reverse()
-          : indices.filter((i) => !pills[i]!.late && (pills[i]!.stage ?? 1) === stage)
+      stage === 'late'
+        ? indices.filter((i) => pills[i]!.late).reverse()
+        : indices.filter((i) => !pills[i]!.late && (pills[i]!.stage ?? 1) === stage)
     for (const i of order) {
       if (deficit <= 0) break
       const { natural, min, compact: compactWidth } = pills[i]!
@@ -254,11 +236,23 @@ export function planHeaderRow(
   // Stage-1 pills are now at their smallest unless the labels still have one label; either way
   // the labels may now go down to `<tag> +N` before the stage-2 pills give way.
   shrinkStage(2, labels.min)
-  // Past every staged pill: Priority goes icon only, then the labels may drop to `<tag> N`, and
-  // only then Status goes icon only.
+  // Past every staged pill: Priority, then Status, go icon only.
   shrinkStage('late', labels.min)
-  shrinkStage('last', labels.count ?? labels.min)
-  return { widths, compact, labelsRoom: roomLeft() }
+  // Last resort before the row clips: Dates is cut with `…` until it vanishes.
+  let deficit = Math.ceil(labels.min - roomLeft() - 1e-6)
+  pills.forEach(({ vanish }, i) => {
+    if (deficit <= 0 || vanish === undefined) return
+    const cut = Math.max(0, widths[i]! - vanish)
+    if (deficit <= cut) {
+      widths[i] = widths[i]! - deficit
+      deficit = 0
+    } else {
+      deficit -= widths[i]! + gap
+      widths[i] = 0
+      hidden[i] = true
+    }
+  })
+  return { widths, compact, labelsRoom: roomLeft(), ...(hidden.some(Boolean) ? { hidden } : {}) }
 }
 
 /** Marks the part of a header pill cut with `…` first, keeping at least `keepChars` characters. */
@@ -269,6 +263,12 @@ const FIT_DROP_ATTR = 'data-latm-fit-drop'
 const FIT_STAGE_ATTR = 'data-latm-fit-stage'
 /** Set on a header pill shown in its compact form (CSS hides its `FIT_DROP_ATTR` parts). */
 export const FIT_COMPACT_ATTR = 'data-latm-fit-compact'
+/** Marks a header pill that is cut down and then hidden as the last step (`HeaderRowPill.vanish`). */
+const FIT_VANISH_ATTR = 'data-latm-fit-vanish'
+/** Set while such a pill is cut below its smallest form (CSS ellipsizes its text). */
+export const FIT_VANISHING_ATTR = 'data-latm-fit-vanishing'
+/** Set once such a pill has vanished (CSS hides it). */
+export const FIT_HIDDEN_ATTR = 'data-latm-fit-hidden'
 /** Marks a header pill that gives way after all the others (`HeaderRowPill.late`). */
 const FIT_LATE_ATTR = 'data-latm-fit-late'
 /** A header pill's tooltip while it is in its compact form (its text is hidden then). */
@@ -302,10 +302,13 @@ export function markHeaderProjectFit(title: HTMLElement): void {
  * Header Dates pill: when the row is short, right after the labels are down to one label (fit
  * stage 1), the first date (Scheduled / Start) is cut with `…`
  * down to 3 characters, then hidden with the arrow, leaving the icon and the second date (Due /
- * Target), which is never cut. Only a pill showing both sides with a second date set takes part;
- * an empty pill (`Dates`) or one whose second date is unset keeps its width.
+ * Target), which is never cut by that step. Only a pill showing both sides with a second date set
+ * takes part; an empty pill (`Dates`) or one whose second date is unset keeps its width. Every
+ * Dates pill is also the last to go (`vanish`): past every other step it is cut with `…`, then
+ * hidden.
  */
 export function markHeaderDatesFit(pill: HTMLElement): void {
+  pill.setAttribute(FIT_VANISH_ATTR, '')
   const first = pill.querySelector<HTMLElement>(':scope > [data-latm-date-side="first"]')
   const arrow = pill.querySelector<HTMLElement>(':scope > .latm-date-range-arrow')
   const second = pill.querySelector<HTMLElement>(':scope > [data-latm-date-side="second"]')
@@ -358,6 +361,8 @@ export function readHeaderLabelsLayout(
   }
   for (const el of before) {
     if (el.style.width) el.style.width = ''
+    el.removeAttribute(FIT_VANISHING_ATTR)
+    el.removeAttribute(FIT_HIDDEN_ATTR)
     if (el.hasAttribute(FIT_COMPACT_ATTR)) {
       el.removeAttribute(FIT_COMPACT_ATTR)
       if (el.hasAttribute(FIT_COMPACT_TITLE_ATTR)) el.removeAttribute('title')
@@ -390,7 +395,16 @@ export function readHeaderLabelsLayout(
       const gap = px(win.getComputedStyle(el).columnGap)
       compact = Math.ceil(natural - drops.reduce((sum, d) => sum + d.getBoundingClientRect().width + gap, 0))
     }
-    return { el, natural, min, compact: Math.min(compact, min), stage, late: el.hasAttribute(FIT_LATE_ATTR) }
+    let vanish: number | undefined
+    if (el.hasAttribute(FIT_VANISH_ATTR)) {
+      // Its icon and one character plus `…`: below that it is hidden instead.
+      const style = win.getComputedStyle(el)
+      const iconEl = el.firstElementChild
+      const icon = iconEl && !(iconEl instanceof win.HTMLSpanElement) ? iconEl.getBoundingClientRect().width : 0
+      const measure = getLabelTextMeasurer(el.ownerDocument, px(style.fontSize) || HEADER_LABEL_FONT_SIZE)
+      vanish = Math.ceil(chromeOf(style) + icon + px(style.columnGap) + measure('0…'))
+    }
+    return { el, natural, min, compact: Math.min(compact, min), stage, late: el.hasAttribute(FIT_LATE_ATTR), vanish }
   })
   const pillStyle = win.getComputedStyle(pill)
   const gap = px(pillStyle.columnGap) || HEADER_CHIP_GAP
@@ -485,38 +499,37 @@ export function bindHeaderLabelsFit(
       layout.rowGap,
       layout.pills,
       labels.length > 0
-        ? {
-            oneChip: headerLabelsOneChipWidth(labels, measure, layout),
-            min: headerLabelsMinWidth(labels, measure, layout),
-            count: headerLabelsCountWidth(labels, measure, layout),
-          }
+        ? { oneChip: headerLabelsOneChipWidth(labels, measure, layout), min: headerLabelsMinWidth(labels, measure, layout) }
         : { oneChip: layout.pillWidth, min: layout.pillWidth }
     )
     // The earlier pills were read at full width; give the ones that must give way their width.
-    layout.pills.forEach(({ el, natural }, i) => {
+    layout.pills.forEach(({ el, natural, compact }, i) => {
       const width = row.widths[i]!
+      if (row.hidden?.[i]) {
+        el.setAttribute(FIT_HIDDEN_ATTR, '')
+        return
+      }
       if (row.compact[i]) {
         el.setAttribute(FIT_COMPACT_ATTR, '')
         const title = el.getAttribute(FIT_COMPACT_TITLE_ATTR)
         if (title) el.title = title
-      } else if (width < natural) el.style.width = `${width}px`
+      }
+      const full = row.compact[i] ? compact : natural
+      if (width < full) {
+        el.style.width = `${width}px`
+        // Below its smallest form (the vanish step): every text part may be cut with `…`.
+        if (width < compact) el.setAttribute(FIT_VANISHING_ATTR, '')
+      }
     })
     if (labels.length === 0) return
     const plan = planHeaderLabels(labels, measure, { ...layout, rowRoom: row.labelsRoom })
-    const key = `${plan.shown}|${plan.maxWidth}|${plan.countOnly ? 'n' : ''}`
+    const key = `${plan.shown}|${plan.maxWidth}`
     if (key === applied) return
     applied = key
     pill.style.maxWidth = `${plan.maxWidth}px`
     const icon = pill.firstElementChild
     while (icon?.nextSibling) icon.nextSibling.remove()
-    if (plan.countOnly) {
-      // `<tag> N`: the pill's `aria-label` and the dialog name the labels.
-      const count = doc.createElement('span')
-      count.className = 'latm-labels-count'
-      count.setAttribute('data-latm-labels-count', String(labels.length))
-      count.textContent = String(labels.length)
-      pill.append(count)
-    } else pill.append(...createHeaderLabelChips(doc, labels, colorOf, plan.shown))
+    pill.append(...createHeaderLabelChips(doc, labels, colorOf, plan.shown))
   }
   // The plugin runs in an iframe but renders into the host document: use the pill's realm.
   const Observer = doc.defaultView?.ResizeObserver

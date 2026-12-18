@@ -1532,7 +1532,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 /* Strictly one line, fitted by ui/headerLabelsFit.ts: no pill flex-shrinks; when the row is short
    room goes in this order (RED-9): Labels down to one chip + +N, Dates, Labels down to <tag> +N,
    then Project, each pill cut with an ellipsis, then switched to its compact form (the fit sets
-   their width); then Priority icon only, Labels to <tag> N, and last Status icon only. Anything that
+   their width); then Priority, then Status, drop their text (icon only); then Dates is cut
+   with an ellipsis until it is hidden. Anything that
    still overflows is clipped at the cell edge (never under the
    toggle); the clip margin keeps focus rings. */
 .latm-meta-bar-single {
@@ -1587,6 +1588,23 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 .latm-meta-bar-single > .latm-meta-pill[data-latm-fit-compact] > [data-latm-fit-drop] {
+  display: none;
+}
+
+/* Last step before the row clips (RED-8): Dates is cut with an ellipsis, then hidden. */
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] {
+  overflow: hidden;
+}
+
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] > span {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-hidden] {
   display: none;
 }
 
