@@ -11,6 +11,7 @@ import {
   addCustomPropertyOption,
   countActiveCustomPropertyFilters,
   countPopulatedCustomProperties,
+  countPopulatedEntityProperties,
   CUSTOM_FILTER_ANY,
   CUSTOM_FILTER_EMPTY,
   describePageFilterMismatch,
@@ -253,6 +254,30 @@ describe('Properties table rows (RED-2)', () => {
     expect(countPopulatedCustomProperties(DEFS, { ...task, customProperties: { ...task.customProperties, billable: 'true' } })).toBe(5)
     expect(countPopulatedCustomProperties(DEFS, createTaskRecord())).toBe(0)
     expect(countPopulatedCustomProperties(undefined, createProjectRecord())).toBe(0)
+  })
+
+  it('counts every populated row of the unified table for the compact Properties (N) toggle (RED-9)', () => {
+    // Only Status (always set).
+    expect(countPopulatedEntityProperties(DEFS, createTaskRecord())).toBe(1)
+    expect(countPopulatedEntityProperties(undefined, createProjectRecord())).toBe(1)
+    const task = createTaskRecord({
+      priority: 'High',
+      project: 'Projects/(P-1) Launch',
+      scheduled: '2026-12-01',
+      due: '2026-12-20',
+      labels: ['a', 'b', 'c'],
+      customProperties: { client: 'Acme', billable: 'false', notes: 'hand-typed' },
+    })
+    // Status, Priority, Project, Dates (once), Labels (once) + client, notes (unchecked checkbox empty).
+    expect(countPopulatedEntityProperties(DEFS, task)).toBe(7)
+    // One date set is enough for Dates; no labels, no project, no priority drop out.
+    expect(countPopulatedEntityProperties(DEFS, { ...task, scheduled: null, labels: [], project: null, priority: null })).toBe(4)
+    expect(countPopulatedEntityProperties(DEFS, { ...task, scheduled: null, due: null })).toBe(6)
+    // Projects: Start / Target dates, no Project row.
+    const project = createProjectRecord({ startDate: '2026-12-01', labels: ['x'], customProperties: { owner: '[[Ada]]' } })
+    expect(countPopulatedEntityProperties(DEFS, project)).toBe(4)
+    expect(countPopulatedEntityProperties(DEFS, { ...project, startDate: null, targetDate: '2027-01-01' })).toBe(4)
+    expect(countPopulatedEntityProperties(DEFS, { ...project, startDate: null })).toBe(3)
   })
 })
 
