@@ -133,7 +133,7 @@ describe('planBreadcrumbFit (RED-10)', () => {
     expect(planBreadcrumbFit(base([crumb(200), crumb(120)], 140)).crumbs).toEqual([{ mode: 'pill' }, { mode: 'pill' }])
   })
 
-  it('2 ancestors: overflow beats the 2-ancestor rule (… + parent pill, then the parent pill alone)', () => {
+  it('2 ancestors: overflow beats the 2-ancestor rule (… + parent pill, then one … for both)', () => {
     // Two pills need 124px; … + parent pill needs 84px.
     expect(planBreadcrumbFit(base([crumb(200), crumb(120)], 100))).toEqual({
       collapsed: true,
@@ -142,19 +142,19 @@ describe('planBreadcrumbFit (RED-10)', () => {
     })
     expect(planBreadcrumbFit(base([crumb(200), crumb(120)], 70))).toEqual({
       collapsed: true,
-      ellipsis: false,
-      crumbs: [{ mode: 'hidden' }, { mode: 'pill' }],
+      ellipsis: true,
+      crumbs: [{ mode: 'hidden' }, { mode: 'hidden' }],
     })
   })
 
-  it('lists every layout richest first, ending with the parent pill alone', () => {
+  it('lists every layout richest first, ending with one … for every ancestor', () => {
     const plans = listBreadcrumbFits(base([crumb(150), crumb(150), crumb(150)], 124))
     expect(plans.map((p) => `${p.ellipsis ? '…' : ''}${p.crumbs.map((c) => c.mode[0]).join('')}`)).toEqual([
       'fff',
       '…hhf',
       '…hht',
       '…hhp',
-      'hhp',
+      '…hhh',
     ])
     expect(listBreadcrumbFits(base([crumb(200)], 10)).map((p) => p.crumbs[0]!.mode)).toEqual(['full', 'pill'])
   })
@@ -168,8 +168,12 @@ describe('planBreadcrumbFit (RED-10)', () => {
     })
     expect(planBreadcrumbFit(base(crumbs, 124)).crumbs[3]).toEqual({ mode: 'truncate', labelWidth: 40 })
     expect(planBreadcrumbFit(base(crumbs, 84))).toMatchObject({ ellipsis: true, crumbs: [{}, {}, {}, { mode: 'pill' }] })
-    // Not even room for …: the parent pill alone.
-    expect(planBreadcrumbFit(base(crumbs, 60))).toMatchObject({ ellipsis: false, crumbs: [{}, {}, {}, { mode: 'pill' }] })
+    // Not even room for … beside the parent pill: one … holds the parent too.
+    expect(planBreadcrumbFit(base(crumbs, 60))).toEqual({
+      collapsed: true,
+      ellipsis: true,
+      crumbs: [{ mode: 'hidden' }, { mode: 'hidden' }, { mode: 'hidden' }, { mode: 'hidden' }],
+    })
   })
 })
 
@@ -326,10 +330,11 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     resize(260)
     expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden', 'pill'])
     expect(ellipsisSeg(wrapper)).not.toBeNull()
-    // 89: no room for … beside the pill: the parent pill alone.
+    expect(ellipsisBtn(wrapper).title).toBe(`Open T-1 ${grand.title}`)
+    // 89: no room for … beside the pill: one … holds the parent too, and opens it.
     resize(250)
-    expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden', 'pill'])
-    expect(ellipsisSeg(wrapper)).toBeNull()
+    expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden', 'hidden'])
+    expect(ellipsisBtn(wrapper).title).toBe(`Open T-2 ${parent.title}`)
     resize(2000)
     expect(wrapper.hasAttribute('data-latm-breadcrumb-collapsed')).toBe(false)
     expect(segments(wrapper).map(state)).toEqual(['full', 'full', 'full'])
@@ -350,7 +355,7 @@ describe('Task header breadcrumb fit (RED-10)', () => {
 
   it('2 ancestors: the grandparent (project) gives way before the direct parent', () => {
     // Project (172, pill 60) + Design system (151) = 323.
-    const { wrapper, resize } = mount(parent, 2000)
+    const { ctx, wrapper, resize } = mount(parent, 2000)
     expect(segments(wrapper).map(state)).toEqual(['full', 'full'])
     expect(ellipsisSeg(wrapper)).toBeNull()
     // 450 - 161 = 289: project room 289 - 151 = 138 → 78px of title, parent full.
@@ -369,21 +374,28 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     resize(260)
     expect(segments(wrapper).map(state)).toEqual(['hidden', 'pill'])
     expect(ellipsisBtn(wrapper).title).toBe(`Open P-1 ${project.title}`)
+    // 39: grandparent and parent fold into one … that opens the parent.
     resize(200)
-    expect(segments(wrapper).map(state)).toEqual(['hidden', 'pill'])
-    expect(ellipsisSeg(wrapper)).toBeNull()
+    expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden'])
+    const btn = ellipsisBtn(wrapper)
+    expect(btn.title).toBe(`Open T-1 ${grand.title}`)
+    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    expect(ctx.openPage).toHaveBeenLastCalledWith(grand.originalName, true)
+    // Room again: … points back at the grandparent (the project) beside the parent pill.
+    resize(260)
+    expect(ellipsisBtn(wrapper).title).toBe(`Open P-1 ${project.title}`)
   })
 
   it('steps down while the real layout still overflows, whatever the estimate said', () => {
     const { wrapper, resize } = mount(leaf, 2000)
-    // Pretend anything but the lone parent crumb spills out of the bar.
+    // Pretend any shown ancestor crumb spills out of the bar.
     Object.defineProperty(wrapper, 'scrollWidth', {
       configurable: true,
-      get: () => (segments(wrapper).filter((s) => !s.hasAttribute('data-latm-crumb-hidden')).length > 1 || ellipsisSeg(wrapper) ? 999 : 0),
+      get: () => (segments(wrapper).some((s) => !s.hasAttribute('data-latm-crumb-hidden')) ? 999 : 0),
     })
     resize(2000)
-    expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden', 'pill'])
-    expect(ellipsisSeg(wrapper)).toBeNull()
+    expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden', 'hidden'])
+    expect(ellipsisBtn(wrapper).title).toBe(`Open T-2 ${parent.title}`)
   })
 
   it('an unresolved parent (no ticket ID) keeps a short cut title instead of an empty pill', () => {

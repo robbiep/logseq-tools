@@ -19,14 +19,15 @@ import { createUiIcon } from './icons'
  * crumb and the current ticket pill. Each ancestor is a `.latm-breadcrumb-segment` (`/` + crumb
  * button: ticket pill and title; the Project crumb also has its icon, task crumbs have none); the
  * direct parent's carries `data-latm-crumb-parent`. With 2+ ancestors a `…` segment
- * (`[data-latm-breadcrumb-ellipsis]`: opens the grandparent, `Shift+Click` in the sidebar) is
+ * (`[data-latm-breadcrumb-ellipsis]`: opens the deepest ancestor it holds, i.e. the grandparent, or
+ * the parent once that is folded in too; `Shift+Click` in the sidebar) is
  * inserted before the parent's only while the fit shows it.
  *
  * A `ResizeObserver` on the identity row re-fits on every width change: it resets the segments to
  * their full width, measures them and the row's other children (`Tasks`, current pill, `(i)`,
  * `•••`), applies the layout `planBreadcrumbFit` estimates, then checks the real layout and steps down
  * `listBreadcrumbFits` while anything still overflows (wrapper, a segment or the row), ending at
- * the direct parent's pill alone, so crumbs never overlap or spill. Titles are cut via an inline
+ * a lone `…` holding every ancestor, so crumbs never overlap or spill. Titles are cut via an inline
  * `max-width` (`data-latm-crumb-fit="truncate"`), crumbs reduced to their pill (`="pill"`; a crumb
  * with no ticket ID keeps a `BREADCRUMB_MIN_LABEL_PX` title instead), higher ancestors hidden
  * (`data-latm-crumb-hidden`, wrapper `data-latm-breadcrumb-collapsed`). Without a
@@ -104,7 +105,14 @@ function createAncestorSegment(ctx: UiContext, ancestor: BreadcrumbAncestor, ind
   return { el: seg, label, hasPill: Boolean(ancestor.ticketId) }
 }
 
-function createEllipsisSegment(ctx: UiContext, grandparent: BreadcrumbAncestor): HTMLElement {
+/**
+ * The `…` crumb. It opens `target` as set at click time: `retarget` points it at the deepest
+ * ancestor it currently holds (the grandparent beside a shown parent, else the parent).
+ */
+function createEllipsisSegment(
+  ctx: UiContext,
+  initial: BreadcrumbAncestor
+): { el: HTMLElement; retarget: (target: BreadcrumbAncestor) => void } {
   const { doc } = ctx
   const seg = doc.createElement('span')
   seg.className = 'latm-breadcrumb-segment latm-breadcrumb-ellipsis-seg'
@@ -113,11 +121,20 @@ function createEllipsisSegment(ctx: UiContext, grandparent: BreadcrumbAncestor):
   btn.className = 'latm-breadcrumb-btn latm-breadcrumb-ellipsis forbid-edit'
   btn.setAttribute('data-latm-breadcrumb-ellipsis', '')
   btn.textContent = '…'
-  btn.title = `Open ${crumbTitle(grandparent)}`
-  btn.setAttribute('aria-label', `Open ${crumbTitle(grandparent)} (hidden ancestors)`)
-  bindOpen(ctx, btn, grandparent.pageName)
+  let target = initial
+  const retarget = (next: BreadcrumbAncestor) => {
+    target = next
+    btn.title = `Open ${crumbTitle(next)}`
+    btn.setAttribute('aria-label', `Open ${crumbTitle(next)} (hidden ancestors)`)
+  }
+  retarget(initial)
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    ctx.openPage(target.pageName, e.shiftKey)
+  })
   seg.append(createSeparator(doc), btn)
-  return seg
+  return { el: seg, retarget }
 }
 
 /** Builds the ancestor crumbs for `task`, or `null` when it has none (`Tasks / T-N`). */
@@ -136,12 +153,20 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
   const parentSeg = segments[segments.length - 1]!
   parentSeg.el.setAttribute('data-latm-crumb-parent', '')
   for (const seg of segments) wrapper.appendChild(seg.el)
-  const ellipsis = ancestors.length >= 2 ? createEllipsisSegment(ctx, ancestors[ancestors.length - 2]!) : null
+  const ellipsisCrumb = ancestors.length >= 2 ? createEllipsisSegment(ctx, ancestors[ancestors.length - 2]!) : null
+  const ellipsis = ellipsisCrumb?.el ?? null
 
   const apply = (plan: BreadcrumbFitPlan) => {
     if (ellipsis) {
-      if (plan.ellipsis) wrapper.insertBefore(ellipsis, parentSeg.el)
-      else ellipsis.remove()
+      if (plan.ellipsis) {
+        wrapper.insertBefore(ellipsis, parentSeg.el)
+        // The deepest ancestor folded into `…`: the parent once it is hidden too.
+        let deepest = 0
+        plan.crumbs.forEach((fit, i) => {
+          if (fit.mode === 'hidden') deepest = i
+        })
+        ellipsisCrumb!.retarget(ancestors[deepest]!)
+      } else ellipsis.remove()
     }
     if (plan.collapsed) wrapper.setAttribute(COLLAPSED_ATTR, '')
     else wrapper.removeAttribute(COLLAPSED_ATTR)

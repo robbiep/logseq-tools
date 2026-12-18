@@ -90,9 +90,9 @@ export type BreadcrumbCrumbFit =
   | { mode: 'hidden' }
 
 export interface BreadcrumbFitPlan {
-  /** Every ancestor above the direct parent is hidden (folded into `…`, or dropped). */
+  /** Every ancestor above the direct parent is folded into `…` (the parent too when its crumb is `hidden`). */
   collapsed: boolean
-  /** The `…` crumb is shown (only while `collapsed`). */
+  /** The `…` crumb is shown (only while `collapsed`); it opens the deepest hidden ancestor. */
   ellipsis: boolean
   /** One per input crumb. */
   crumbs: BreadcrumbCrumbFit[]
@@ -124,8 +124,10 @@ function planWidth(plan: BreadcrumbFitPlan, input: BreadcrumbFitInput): number {
  * - 1 ancestor: full → parent cut → parent pill;
  * - 2 ancestors: full → grandparent cut → grandparent pill → parent cut → parent pill;
  * - 3+ ancestors: full → `…` + parent (full → cut → pill);
- * then, for 2+ ancestors whenever even that overflows, `…` + parent pill and finally the parent
- * pill alone: the ancestor-count rules never win over overlap or overflow.
+ * then, for 2+ ancestors whenever even that overflows, `…` + parent pill and finally a lone `…`
+ * holding every ancestor, parent included: the ancestor-count rules never win over overlap or
+ * overflow. The `…` always opens the deepest ancestor it holds (the grandparent while the parent
+ * shows, else the parent).
  */
 export function listBreadcrumbFits(input: BreadcrumbFitInput): BreadcrumbFitPlan[] {
   const { available, crumbs, minLabel } = input
@@ -158,14 +160,15 @@ export function listBreadcrumbFits(input: BreadcrumbFitInput): BreadcrumbFitPlan
     push(truncated(folded, n - 1))
     plans.push({ ...folded, crumbs: [...hiddenAbove, PILL] })
   }
-  if (n >= 2) plans.push({ collapsed: true, ellipsis: false, crumbs: [...hiddenAbove, PILL] })
+  // Not even room for `… / <Parent pill>`: every ancestor folds into one `…` opening the parent.
+  if (n >= 2) plans.push({ collapsed: true, ellipsis: true, crumbs: crumbs.map(() => HIDDEN) })
   return plans
 }
 
 /**
  * Fits the ancestor crumbs into `available` px on one line (RED-10): the richest layout of
- * `listBreadcrumbFits` whose estimated width fits, else the poorest (the direct parent's pill
- * alone, which the bar clips when even that does not fit). The UI then checks the real layout
+ * `listBreadcrumbFits` whose estimated width fits, else the poorest (a lone `…` for 2+
+ * ancestors, the parent's pill for one, which the bar clips when even that does not fit). The UI then checks the real layout
  * and steps further down the list while anything still overflows.
  */
 export function planBreadcrumbFit(input: BreadcrumbFitInput): BreadcrumbFitPlan {
