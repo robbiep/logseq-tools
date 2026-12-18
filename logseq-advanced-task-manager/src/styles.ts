@@ -1531,8 +1531,9 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 /* Strictly one line, fitted by ui/headerLabelsFit.ts: no pill flex-shrinks; when the row is short
-   the Labels pill gives way first (down to <tag> +N), then Project, then Dates, each down to its
-   min-width below (the fit sets their width). Status and Priority keep their width. Anything that
+   room goes in this order (RED-9): Labels down to one chip + +N, Dates, Labels down to <tag> +N,
+   then Project, each pill cut with an ellipsis, then switched to its compact form (the fit sets
+   their width). Status and Priority keep their width. Anything that
    still overflows (below the Default layout) is clipped at the cell edge (never under the
    toggle); the clip margin keeps focus rings. */
 .latm-meta-bar-single {
@@ -1660,6 +1661,13 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 .latm-props-section-toggle > svg {
   flex-shrink: 0;
+}
+
+/* RED-9: the populated-property count after the label, "Properties (3)". */
+.latm-props-section-toggle > .latm-props-section-count {
+  margin-left: -4px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .latm-props-section-toggle:focus-visible {

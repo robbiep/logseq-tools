@@ -7,11 +7,14 @@ import {
   HEADER_CHIP_GAP,
   FIT_COMPACT_ATTR,
   headerLabelsMinWidth,
+  headerLabelsOneChipWidth,
   markHeaderDatesFit,
   markHeaderProjectFit,
   planHeaderLabels,
   planHeaderRow,
+  readHeaderLabelsLayout,
 } from '../ui/headerLabelsFit'
+import { getLabelTextMeasurer } from '../ui/labelFit'
 import { clearTaskHeaderControllers, renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
 
@@ -76,60 +79,94 @@ describe('planHeaderLabels (U-69, RED-3 single line)', () => {
   })
 })
 
-describe('planHeaderRow (RED-3 shrink order)', () => {
-  // Status, Priority (never shrink), Project (145, cut to 110, compact 60), Dates (200, cut to
-  // 170, compact 110); gap 8.
-  const pills = [
-    { natural: 100, min: 100, compact: 100 },
-    { natural: 80, min: 80, compact: 80 },
-    { natural: 145, min: 110, compact: 60 },
-    { natural: 200, min: 170, compact: 110 },
-  ]
+describe('planHeaderRow (RED-9 shrink order)', () => {
+  // Status, Priority (never shrink), Project (145, cut to 110, compact 60, stage 2), Dates (200,
+  // cut to 170, compact 110, stage 1); gap 8. Labels: one chip + `+N` 90, `<tag> +N` 60.
+  const status = { natural: 100, min: 100, compact: 100 }
+  const priority = { natural: 80, min: 80, compact: 80 }
+  const project = { natural: 145, min: 110, compact: 60, stage: 2 as const }
+  const dates = { natural: 200, min: 170, compact: 110, stage: 1 as const }
+  const pills = [status, priority, project, dates]
+  const labels = { oneChip: 90, min: 60 }
   const fixed = 100 + 80 + 145 + 200 + 4 * 8
   const none = [false, false, false, false]
 
   it('gives the labels pill all the room left when everything fits', () => {
-    expect(planHeaderRow(fixed + 300, 8, pills, 60)).toEqual({ widths: [100, 80, 145, 200], compact: none, labelsRoom: 300 })
+    expect(planHeaderRow(fixed + 300, 8, pills, labels)).toEqual({ widths: [100, 80, 145, 200], compact: none, labelsRoom: 300 })
   })
 
-  it('takes room from the labels first, down to `<tag> +N`, before any other pill', () => {
-    expect(planHeaderRow(fixed + 60, 8, pills, 60)).toEqual({ widths: [100, 80, 145, 200], compact: none, labelsRoom: 60 })
+  it('1. takes room from the labels first, down to one label, before any other pill', () => {
+    expect(planHeaderRow(fixed + 90, 8, pills, labels)).toEqual({ widths: [100, 80, 145, 200], compact: none, labelsRoom: 90 })
   })
 
-  it('then cuts Project down to its min, then switches it to its compact form', () => {
-    expect(planHeaderRow(fixed + 40, 8, pills, 60)).toEqual({ widths: [100, 80, 125, 200], compact: none, labelsRoom: 60 })
-    // 36 short: past the 35 the cut gives, so the title goes; the 85 freed goes to the labels.
-    expect(planHeaderRow(fixed + 24, 8, pills, 60)).toEqual({
-      widths: [100, 80, 60, 200],
-      compact: [false, false, true, false],
-      labelsRoom: 24 + 85,
+  it('2. then cuts the first date, then switches Dates to its compact form (Project untouched)', () => {
+    expect(planHeaderRow(fixed + 70, 8, pills, labels)).toEqual({ widths: [100, 80, 145, 180], compact: none, labelsRoom: 90 })
+    // 40 short: past the 30 the cut gives, so the first date goes; the 90 freed goes to the labels.
+    expect(planHeaderRow(fixed + 50, 8, pills, labels)).toEqual({
+      widths: [100, 80, 145, 110],
+      compact: [false, false, false, true],
+      labelsRoom: 140,
     })
   })
 
-  it('then cuts Dates, then switches it to its compact form; Status and Priority never shrink', () => {
-    // 110 short: Project's compact form frees 85, Dates is cut by the other 25.
-    expect(planHeaderRow(fixed - 50, 8, pills, 60)).toEqual({
-      widths: [100, 80, 60, 175],
-      compact: [false, false, true, false],
+  it('3. then lets the labels go down to `<tag> +N` before Project gives way', () => {
+    // Dates compact frees 90: 70 left, under one chip (90) but above `<tag> +N` (60).
+    expect(planHeaderRow(fixed - 20, 8, pills, labels)).toEqual({
+      widths: [100, 80, 145, 110],
+      compact: [false, false, false, true],
+      labelsRoom: 70,
+    })
+  })
+
+  it('4. then cuts the Project title, then switches Project to its compact form', () => {
+    expect(planHeaderRow(fixed - 40, 8, pills, labels)).toEqual({
+      widths: [100, 80, 135, 110],
+      compact: [false, false, false, true],
       labelsRoom: 60,
     })
-    expect(planHeaderRow(fixed - 120, 8, pills, 60)).toEqual({
+    // 50 short after Dates: past the 35 the title cut gives, so the title goes (frees 85).
+    expect(planHeaderRow(fixed - 80, 8, pills, labels)).toEqual({
       widths: [100, 80, 60, 110],
       compact: [false, false, true, true],
-      // 180 short: both compact forms free 175, the last 5 px are clipped.
-      labelsRoom: 55,
+      labelsRoom: 95,
     })
   })
 
-  it('past every form, leaves the shortfall to the row clip instead of crushing a pill', () => {
-    const plan = planHeaderRow(fixed - 300, 8, pills, 60)
+  it('Status and Priority never shrink; past every form the row clips instead of crushing a pill', () => {
+    const plan = planHeaderRow(fixed - 300, 8, pills, labels)
     expect(plan.widths).toEqual([100, 80, 60, 110])
+    expect(plan.compact).toEqual([false, false, true, true])
     expect(plan.labelsRoom).toBeLessThan(60)
+  })
+
+  it('a Project header (no Project pill) runs steps 1 → 2 → 3 only', () => {
+    const row = [status, priority, dates]
+    const base = 100 + 80 + 200 + 3 * 8
+    expect(planHeaderRow(base + 70, 8, row, labels).widths).toEqual([100, 80, 180])
+    expect(planHeaderRow(base - 20, 8, row, labels)).toEqual({ widths: [100, 80, 110], compact: [false, false, true], labelsRoom: 70 })
+    expect(planHeaderRow(base - 60, 8, row, labels).labelsRoom).toBe(30)
+  })
+
+  it('skips steps that do not apply: unset/first-only dates, no project, no or one label', () => {
+    // Dates with no second date (never marked): fixed width, so Project is next once labels are at `<tag> +N`.
+    const fixedDates = { natural: 120, min: 120, compact: 120 }
+    const noProject = { natural: 90, min: 90, compact: 90 }
+    const row = [status, priority, project, fixedDates]
+    const base = 100 + 80 + 145 + 120 + 4 * 8
+    expect(planHeaderRow(base + 70, 8, row, labels)).toEqual({ widths: [100, 80, 145, 120], compact: none, labelsRoom: 70 })
+    expect(planHeaderRow(base + 50, 8, row, labels).widths).toEqual([100, 80, 135, 120])
+    // No project (`No Project`, never marked) and no labels (`<tag> +`, 40 wide either way): Dates
+    // shrinks, nothing else does.
+    const empty = { oneChip: 40, min: 40 }
+    const row2 = [status, priority, noProject, dates]
+    const base2 = 100 + 80 + 90 + 200 + 4 * 8
+    expect(planHeaderRow(base2 + 20, 8, row2, empty)).toEqual({ widths: [100, 80, 90, 180], compact: none, labelsRoom: 40 })
+    expect(planHeaderRow(base2 - 100, 8, row2, empty).widths).toEqual([100, 80, 90, 110])
   })
 
   it('depends only on the row width: narrowing and widening again gives the same plan', () => {
     const widths = [fixed + 300, fixed - 50, fixed + 20, fixed - 120, fixed - 50, fixed + 300]
-    const plans = widths.map((w) => planHeaderRow(w, 8, pills, 60))
+    const plans = widths.map((w) => planHeaderRow(w, 8, pills, labels))
     expect(plans[1]).toEqual(plans[4])
     expect(plans[0]).toEqual(plans[5])
   })
@@ -276,7 +313,7 @@ describe('header labels pill fit (U-69)', () => {
     expect(pill.style.maxWidth).toBe('')
   })
 
-  it('Project: cuts the title, then hides it, keeping the ticket ID; then Dates: cuts the first date, then hides it with the arrow (RED-3)', () => {
+  it('shrinks in order: labels to one chip, Dates, labels to `<tag> +N`, then Project (RED-9)', () => {
     const labels = ['Backend', 'Security', 'Performance']
     const bar = document.createElement('div')
     bar.style.columnGap = '8px'
@@ -315,31 +352,46 @@ describe('header labels pill fit (U-69)', () => {
     ]
     const before = 100 + 145 + 200 + 3 * 8
     fit(before + 1000)
+    // The labels' two floors, from the pill's live layout (as the fit reads it).
+    const live = readHeaderLabelsLayout(pill)!
+    const m = getLabelTextMeasurer(document, live.fontSize)
+    const oneChip = Math.ceil(headerLabelsOneChipWidth(labels, m, live))
+    const minForm = headerLabelsMinWidth(labels, m, live)
+    expect(minForm).toBeLessThan(oneChip - 6)
+    fit(before + 1000)
     expect(texts(pill)).toEqual(labels)
     expect(state()).toEqual(['', ''])
 
-    // Labels give way first: down to `<tag> +3`, Project and Dates untouched.
-    fit(before + 60)
-    const minForm = parseFloat(pill.style.maxWidth)
-    expect(texts(pill)).toEqual(['+3'])
-    fit(before + minForm)
+    // 1. Labels give way first, down to one chip + `+2`; Project and Dates untouched.
+    fit(before + oneChip + 1)
+    expect(texts(pill)).toEqual(['Backend', '+2'])
     expect(state()).toEqual(['', ''])
 
-    // Then the Project title is cut…
-    fit(before + minForm - 20)
-    expect(state()).toEqual(['125px', ''])
+    // 2. Then the first date is cut (the labels keep one chip, Project untouched)…
+    fit(before + oneChip - 20)
+    expect(texts(pill)).toEqual(['Backend', '+2'])
+    expect(state()).toEqual(['', '180px'])
+    // …then hidden with the arrow (200 − 70 − 12 − 2 × 6 gap frees 94), leaving the second date.
+    // 3. The 94 do not cover 100, so the labels go down to `<tag> +3`; Project is still untouched.
+    fit(before + oneChip - 100)
+    expect(state()).toEqual(['', 'compact'])
+    expect(texts(pill)).toEqual(['+3'])
+
+    // 4. Then the Project title is cut…
+    fit(before - 94 + minForm - 10)
+    expect(state()).toEqual(['135px', 'compact'])
+    expect(texts(pill)).toEqual(['+3'])
     // …then hidden (145 − 100 title − 6 gap = 39 for the icon and ticket ID).
-    fit(before + minForm - 95)
-    expect(state()).toEqual(['compact', ''])
-    // Then the first date is cut (Dates gets narrower, the arrow and second date stay)…
-    fit(before + minForm - 106 - 30)
-    expect(state()).toEqual(['compact', '170px'])
-    // …then hidden with the arrow, leaving the icon and the second date, never cut.
-    fit(before + minForm - 106 - 80)
+    fit(before - 94 + minForm - 105)
     expect(state()).toEqual(['compact', 'compact'])
     expect(status.style.width).toBe('')
 
     // Widening gives the room back in reverse.
+    fit(before + oneChip - 100)
+    expect(state()).toEqual(['', 'compact'])
+    fit(before + oneChip + 1)
+    expect(state()).toEqual(['', ''])
+    expect(texts(pill)).toEqual(['Backend', '+2'])
     fit(before + 1000)
     expect(state()).toEqual(['', ''])
     expect(texts(pill)).toEqual(labels)

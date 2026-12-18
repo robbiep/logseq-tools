@@ -45,6 +45,8 @@ import type {
   CustomPropertyType,
   CustomPropertyValue,
   EntityType,
+  ProjectRecord,
+  TaskRecord,
 } from './types'
 
 export const CUSTOM_PROPERTY_TYPES: ReadonlyArray<{ type: CustomPropertyType; label: string }> = [
@@ -475,6 +477,29 @@ export function countPopulatedCustomProperties(
   entity: { entityType: EntityType; customProperties: Readonly<Record<string, string>> }
 ): number {
   return listEntityCustomPropertyRows(defs, entity).filter((row) => !row.empty).length
+}
+
+/**
+ * How many rows of `entity`'s unified Properties table hold a value: the count on the compact
+ * header's `Properties (N)` section toggle (RED-9). Built-ins: `Status` (always set), `Priority`,
+ * `Project` (Tasks), `Dates` (one row, set when either date is) and `Labels` (one row, set when
+ * any label is); plus `countPopulatedCustomProperties`.
+ */
+export function countPopulatedEntityProperties(
+  defs: readonly CustomPropertyDef[] | undefined,
+  entity: TaskRecord | ProjectRecord
+): number {
+  const set = (value: string | null | undefined) => (value?.trim() ? 1 : 0)
+  const [first, second] =
+    entity.entityType === 'task' ? [entity.scheduled, entity.due] : [entity.startDate, entity.targetDate]
+  return (
+    1 +
+    set(entity.priority) +
+    (entity.entityType === 'task' ? set(entity.project) : 0) +
+    (set(first) || set(second)) +
+    (entity.labels.length > 0 ? 1 : 0) +
+    countPopulatedCustomProperties(defs, entity)
+  )
 }
 
 // =============================================================================

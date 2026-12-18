@@ -150,7 +150,7 @@ describe('compact ▸ Properties section (RED-4)', () => {
       const btn = sectionToggle()
       expect(region().firstElementChild).toBe(btn)
       expect(region().nextElementSibling!.classList.contains('latm-subtasks-card')).toBe(true)
-      expect(btn.textContent).toBe(PROPS_SECTION_LABEL)
+      expect(btn.textContent).toBe(`${PROPS_SECTION_LABEL}(7)`)
       expect(btn.getAttribute('data-latm-props-section-toggle')).toBe('collapsed')
       expect(btn.getAttribute('aria-expanded')).toBe('false')
       expect(btn.title).toBe(PROPS_SECTION_EXPAND_TITLE)
@@ -190,6 +190,54 @@ describe('compact ▸ Properties section (RED-4)', () => {
       expect(isShown(info)).toBe(true)
       info.click()
       expect(document.querySelector('[data-latm-mount="page-info-popover"]')).toBeTruthy()
+    })
+  })
+
+  describe('Properties (N) counter (RED-9)', () => {
+    const count = () => sectionToggle().querySelector<HTMLElement>('[data-latm-props-section-count]')!
+
+    it('counts every populated built-in and custom property, collapsed and expanded', () => {
+      renderTask()
+      // Status, Priority, Project, Dates, Labels + area, unmapped notes (estimate unset, docs unchecked).
+      expect(count().textContent).toBe('(7)')
+      expect(count().getAttribute('data-latm-props-section-count')).toBe('7')
+      expect(sectionToggle().getAttribute('aria-label')).toBe('Properties (7 properties set)')
+      expect(isShown(count())).toBe(true)
+      setExpanded(true)
+      expect(count().textContent).toBe('(7)')
+    })
+
+    it('counts a Project without a Project row: Status, Priority, Labels, sponsor', () => {
+      renderProject()
+      expect(count().textContent).toBe('(4)')
+      setExpanded(true, 'project')
+      expect(count().textContent).toBe('(4)')
+    })
+
+    it('updates as properties are set or cleared (the header re-renders on every edit)', () => {
+      const live = () => ctx.store.getTask(task.lowerName)!
+      ctx.store.upsertLocalEntity({ ...live(), priority: null, project: null, labels: [], scheduled: null })
+      renderTask()
+      // Due alone still counts Dates once; area + notes.
+      expect(count().textContent).toBe('(4)')
+      ctx.store.upsertLocalEntity({ ...live(), due: null, customProperties: { docs: 'true' } })
+      renderTask()
+      // Status + the checked checkbox.
+      expect(count().textContent).toBe('(2)')
+      expect(sectionToggle().getAttribute('aria-label')).toBe('Properties (2 properties set)')
+      ctx.store.upsertLocalEntity({ ...live(), customProperties: {} })
+      setExpanded(true)
+      expect(count().textContent).toBe('(1)')
+      expect(sectionToggle().getAttribute('aria-label')).toBe('Properties (1 property set)')
+    })
+
+    it('leaves the 350px-or-wider table toggle badge counting custom properties only', () => {
+      compactStyle.remove()
+      renderTask()
+      const badge = container.querySelector<HTMLElement>('[data-latm-props-toggle-count]')!
+      expect(isShown(badge)).toBe(true)
+      expect(badge.textContent).toBe('2')
+      expect(isShown(count())).toBe(false)
     })
   })
 
