@@ -1082,13 +1082,6 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   font-weight: 500;
 }
 
-.latm-breadcrumb-current-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 40ch;
-}
-
 /* Plain, non-interactive ticket ID pill in the detail-page breadcrumb (U-9). */
 .latm-ticket-pill {
   flex-shrink: 0;
@@ -1237,24 +1230,58 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   cursor: pointer;
 }
 
-.latm-timestamps-row {
+/* RED-1: the header's (i) Page Info popover (timestamps + U-19 clone source). */
+.latm-identity-row .latm-page-info-btn[data-latm-page-info-open] {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-primary-text-color, inherit);
+}
+
+.latm-page-info-popover {
+  width: 240px;
+}
+
+.latm-page-info {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.latm-page-info-title {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+  font-weight: 600;
+  color: var(--ls-primary-text-color, inherit);
+}
+
+.latm-page-info-row {
+  display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 10px;
-  font-size: 11.5px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.latm-page-info-row-clones {
+  padding-top: 6px;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-page-info-label {
   color: var(--ls-secondary-text-color, #64748b);
 }
 
-.latm-timestamp-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.latm-page-info-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--ls-primary-text-color, inherit);
 }
 
-/* U-19: the clone source's ticket ID pill in the timestamps row, a link to the source. */
-.latm-timestamps-row .latm-ticket-pill {
+.latm-page-info-empty {
+  color: var(--ls-secondary-text-color, #64748b);
+  opacity: 0.7;
+}
+
+.latm-page-info .latm-ticket-pill {
   font-size: 10.5px;
   padding: 0 6px;
 }
@@ -5173,10 +5200,6 @@ ${tableLayoutCss()}
   padding: 3px 7px;
   font-size: 11.5px;
   max-width: 100%;
-}
-
-.latm-entity-compact .latm-timestamps-row {
-  gap: 4px 10px;
 }
 
 /* Custom properties (F1.2): header pills, editor popovers, Settings tab */

@@ -46,6 +46,8 @@ export interface BasePopoverOptions {
    * popover leaves `Esc` and outside mousedowns to an open child (`hasOpenChildPopover`).
    */
   parent?: string
+  /** Close this popover when one opens under another key (`registerActivePopover`'s option). */
+  closeOnOtherOpen?: boolean
 }
 
 /**
@@ -147,7 +149,10 @@ export function createBasePopover(
   }
   reposition()
   pop.style.visibility = 'visible'
-  unregisterPopover = registerActivePopover(key, close, { parent: options.parent })
+  unregisterPopover = registerActivePopover(key, close, {
+    parent: options.parent,
+    closeOnOtherOpen: options.closeOnOtherOpen,
+  })
 
   return { pop, close, reposition, attachGlobalListeners, onClose }
 }
