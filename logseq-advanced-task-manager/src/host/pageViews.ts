@@ -1097,9 +1097,11 @@ export class PageViewsManager {
   /**
    * Keeps the main view's Wide-layout right rail (RED-6) mounted as the last child of `.page`, a
    * sibling of Logseq's own sections (nothing React-owned is moved or wrapped; CSS places it in
-   * the grid's second column at >= 860px and hides it below). Re-rendered on the header's
-   * cadence (`force`, or a new `store.version`), so unchanged scans touch no DOM; a rename keeps
-   * the same node (the view is re-keyed, `resolveMountedEntity`).
+   * the grid's second column while the side panel is open at >= 860px and hides it otherwise).
+   * While the panel is open it is re-rendered on the header's cadence (`force`, or a new
+   * `store.version`), so unchanged scans touch no DOM; while closed it is left empty / stale and
+   * `toggleSidePanel` renders it on open. A rename keeps the same node (the view is re-keyed,
+   * `resolveMountedEntity`).
    */
   private syncEntityRail(
     mounted: MountedView,
@@ -1117,6 +1119,9 @@ export class PageViewsManager {
       mounted.railRenderedVersion = undefined
     }
     if (el.parentElement !== pageEl) pageEl.appendChild(el)
+    // Rendered only while the side panel is open (it is `display: none` otherwise); opening the
+    // panel forces a render, so a closed rail never goes stale.
+    if (!this.sidePanelOpen) return
     if (force || mounted.railRenderedVersion !== this.ctx.store.version) {
       mounted.railRenderedVersion = this.ctx.store.version
       const viewState =
@@ -1127,8 +1132,11 @@ export class PageViewsManager {
 
   /**
    * Opens / closes the side panel (RED-6) from either side panel button: flips the class on the
-   * mounted main `.page` (CSS swaps the layouts, nothing re-renders) and moves keyboard focus to
-   * the other button, since the one used is hidden by the switch.
+   * mounted main `.page` and `#main-content-container` (CSS swaps the layouts) and brings the
+   * surface that becomes visible up to date: opening renders the rail; closing re-renders the
+   * header when its Properties table is expanded, since both tables share the per-view
+   * `propsShowEmpty` but each keeps its own copy once built. Keyboard focus then moves to the
+   * other button, since the one used is hidden by the switch.
    */
   private readonly toggleSidePanel = (): void => {
     this.sidePanelOpen = !this.sidePanelOpen
@@ -1138,6 +1146,14 @@ export class PageViewsManager {
     const hadFocus = Boolean(asHostElement(doc.activeElement)?.closest('[data-latm-side-panel-toggle]'))
     mounted.containerEl.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
     this.getMainContentContainer()?.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
+    const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
+    if (entity) {
+      if (this.sidePanelOpen) {
+        this.syncEntityRail(mounted, entity, this.mainEntityUi, true)
+      } else if (entity.propsExpanded) {
+        this.renderEntityView(mounted, entity, this.mainEntityUi, true)
+      }
+    }
     if (hadFocus) {
       const next = this.sidePanelOpen
         ? mounted.railEl?.querySelector<HTMLElement>('[data-latm-side-panel-toggle="close"]')

@@ -2445,6 +2445,11 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     setMainTitle(entity.originalName)
     await manager.sync()
   }
+  /** Opens the side panel from the header's button (the rail renders only while it is open). */
+  const openPanel = () => {
+    ;(document.querySelector('[data-latm-side-panel-toggle="open"]') as HTMLButtonElement).click()
+    expect(pageEl().classList.contains('latm-entity-side-panel')).toBe(true)
+  }
   const detailKeys = (root: ParentNode) =>
     Array.from(root.querySelectorAll('[data-latm-page-info]')).map((r) => r.getAttribute('data-latm-page-info'))
 
@@ -2538,8 +2543,19 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     expect(mainEl().classList.contains('latm-entity-main-container')).toBe(true)
   })
 
+  it('leaves the rail empty while the side panel is closed, rendering it only once opened', async () => {
+    await openMain(task)
+    const el = rail()!
+    expect(el.childElementCount).toBe(0)
+    store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, priority: 'Low' })
+    expect(el.childElementCount).toBe(0)
+    openPanel()
+    expect(el.querySelector('[data-latm-prop-row="priority"]')?.textContent).toContain('Low')
+  })
+
   it('renders the always-visible Properties table and the Details section', async () => {
     await openMain(task)
+    openPanel()
     const el = rail()!
 
     const props = el.querySelector('[data-latm-rail-section="properties"]') as HTMLElement
@@ -2575,6 +2591,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     store.upsertLocalEntity(source)
     store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, clones: source.originalName })
     await openMain(store.getTask(task.lowerName)!)
+    openPanel()
 
     const pill = rail()!.querySelector('[data-latm-page-info="clones"] .latm-ticket-pill') as HTMLElement
     expect(pill.tagName).toBe('BUTTON')
@@ -2590,6 +2607,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
 
   it('causes zero DOM churn on unchanged scans and re-renders on a store change', async () => {
     await openMain(task)
+    openPanel()
     const el = rail()!
     const firstSection = el.firstElementChild
 
@@ -2620,6 +2638,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
 
   it('keeps the same rail node and its UI state across a rename', async () => {
     await openMain(project)
+    openPanel()
     const el = rail()!
     ;(el.querySelector('[data-latm-props-empty-toggle]') as HTMLButtonElement).click()
     expect(el.querySelector('[data-latm-cprop-row="phase"]')).not.toBeNull()
@@ -2711,7 +2730,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       '.latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) { grid-column: 1; min-width: 0; }'
     )
     expect(wide).toMatch(
-      /\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; grid-row: 1 \/ span 20; align-self: start; --latm-rail-offset: 40px; margin-top: var\(--latm-rail-offset\); position: sticky; top: 16px;/
+      /\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; \/\*[^*]*\*\/ grid-row: 1 \/ span 20; align-self: start; --latm-rail-offset: 40px; margin-top: var\(--latm-rail-offset\); position: sticky; top: 16px;/
     )
     // Flat header without (i) or the inline properties region; Tasks without its top divider/padding.
     expect(wide).toContain(
@@ -2746,29 +2765,52 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       expect(btn).not.toBeNull()
       expect(btn.parentElement?.classList.contains('latm-header-props-toggle-cell')).toBe(true)
       expect(btn.previousElementSibling?.hasAttribute('data-latm-props-toggle')).toBe(true)
-      expect(btn.getAttribute('aria-pressed')).toBe('false')
+      expect(btn.getAttribute('aria-expanded')).toBe('false')
 
+      headerBtn().click()
       const close = railBtn()
       expect(close.parentElement?.classList.contains('latm-rail-heading-row')).toBe(true)
       expect(close.previousElementSibling?.textContent).toBe('Properties')
-      expect(close.getAttribute('aria-pressed')).toBe('true')
+      expect(close.getAttribute('aria-expanded')).toBe('true')
     })
 
-    it('opens and closes the two-pane layout without re-rendering, moving focus to the other button', async () => {
+    it('opens and closes the two-pane layout, moving focus to the other button', async () => {
       await openMain(task)
       const header = document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild
-      const railContent = rail()!.firstElementChild
 
       headerBtn().focus()
       headerBtn().click()
       expect(sidePanelOn()).toBe(true)
       expect(document.activeElement).toBe(railBtn())
+      // Opening renders the rail only; the header (collapsed properties) stays as is.
       expect(document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild).toBe(header)
-      expect(rail()!.firstElementChild).toBe(railContent)
 
       railBtn().click()
       expect(sidePanelOn()).toBe(false)
       expect(document.activeElement).toBe(headerBtn())
+      expect(document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild).toBe(header)
+    })
+
+    it('keeps "+ N empty" in step between the rail and the expanded header table across toggles', async () => {
+      store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, propsExpanded: true })
+      await openMain(store.getTask(task.lowerName)!)
+      const headerPhase = () =>
+        document.querySelector('[data-latm-mount="task-header"] [data-latm-cprop-row="phase"]')
+      const railPhase = () => rail()!.querySelector('[data-latm-cprop-row="phase"]')
+      expect(headerPhase()).toBeNull()
+
+      // Shown in the rail, then the panel closes: the header table shows them too.
+      headerBtn().click()
+      ;(rail()!.querySelector('[data-latm-props-empty-toggle]') as HTMLButtonElement).click()
+      expect(railPhase()).not.toBeNull()
+      railBtn().click()
+      expect(headerPhase()).not.toBeNull()
+
+      // Hidden in the header, then the panel opens: the rail hides them too.
+      ;(document.querySelector('[data-latm-mount="task-header"] [data-latm-props-empty-toggle]') as HTMLButtonElement).click()
+      expect(headerPhase()).toBeNull()
+      headerBtn().click()
+      expect(railPhase()).toBeNull()
     })
 
     it('stays open across entity pages and graph switches, and is removed with the view', async () => {

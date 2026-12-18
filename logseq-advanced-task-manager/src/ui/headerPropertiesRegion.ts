@@ -223,7 +223,7 @@ export function createSidePanelToggle(
   btn.type = 'button'
   btn.className = `latm-side-panel-toggle${action === 'close' ? ' latm-side-panel-toggle-active' : ''} forbid-edit`
   btn.setAttribute('data-latm-side-panel-toggle', action)
-  btn.setAttribute('aria-pressed', String(action === 'close'))
+  btn.setAttribute('aria-expanded', String(action === 'close'))
   btn.title = action === 'open' ? SIDE_PANEL_OPEN_TITLE : SIDE_PANEL_CLOSE_TITLE
   btn.setAttribute('aria-label', btn.title)
   btn.appendChild(createUiIcon(doc, 'openPanel', 14))

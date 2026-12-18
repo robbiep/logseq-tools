@@ -169,6 +169,9 @@ export const ENTITY_WIDE_RULES = `
 .latm-entity-page.latm-entity-side-panel > [data-latm-mount="entity-rail"] {
   display: flex;
   grid-column: 2;
+  /* Spans every row column 1 can have: .page has well under 20 direct children in Logseq OG.
+     A rail taller than column 1 only grows the trailing empty implicit rows (no gaps open
+     between the left column's children). */
   grid-row: 1 / span 20;
   align-self: start;
   --latm-rail-offset: 40px;
