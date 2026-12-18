@@ -785,7 +785,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   border-color: var(--ls-link-text-color, #3b82f6);
 }
 
-.latm-dp-input-wrap .latm-cprop-option-remove[hidden] {
+.latm-dp-input-wrap [data-latm-date-clear][hidden] {
   display: none;
 }
 
