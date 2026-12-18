@@ -32,7 +32,8 @@ import { findOpenTitleEdit } from './titleEditGuard'
  * metadata; collapsed, the default, omits the key). The toggle writes it through
  * `EntityMutations.updateEntityTasksExpanded` (one Block 1 write, no `edited::` stamp, reverted
  * with a toast on failure); its optimistic store update re-renders every mounted view of the
- * entity (main view and Right Sidebar), so this module never re-renders itself.
+ * entity (main view and Right Sidebar), so this module never re-renders itself. A toggle that had
+ * keyboard focus when used gets it back once its header (same `owner`) re-renders.
  *
  * The Display popover outlives header re-renders (a sort change persists graph state, whose store
  * notify re-renders the header): each render records its list renderer and Display sections for
@@ -96,6 +97,13 @@ interface LiveSection {
   /** Re-applies the Display button's sort indicator (`displaySortLabel`). */
   syncDisplayIndicator: () => void
 }
+
+/**
+ * The header container (`owner`) whose toggle had keyboard focus when it was used: that header's
+ * next render focuses its new toggle. Keyed by `owner`, not entity, so focus stays in the view
+ * the user toggled from when the same entity is also open in the other one.
+ */
+const pendingToggleFocus = new WeakMap<Document, HTMLElement>()
 
 /** The latest rendered section of each header container. */
 const liveSections = new WeakMap<HTMLElement, LiveSection>()
@@ -177,8 +185,23 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   toggle.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    toggleTasksExpanded(ctx, opts.owner, opts.entity)
+    if (doc.activeElement === toggle) pendingToggleFocus.set(doc, opts.owner)
+    const write = toggleTasksExpanded(ctx, opts.owner, opts.entity)
+    // The optimistic store update re-renders the header (consuming the entry) before the write
+    // settles. A no-op re-renders nothing, so drop an entry left once it settles: a stale one
+    // would pull focus to the toggle on some later, unrelated re-render.
+    const clearStale = () => {
+      if (pendingToggleFocus.get(doc) === opts.owner) pendingToggleFocus.delete(doc)
+    }
+    write.then(clearStale, clearStale)
   })
+  if (pendingToggleFocus.get(doc) === opts.owner) {
+    pendingToggleFocus.delete(doc)
+    // The header is attached when its render finishes: focus once it is in the document.
+    queueMicrotask(() => {
+      if (toggle.isConnected) toggle.focus()
+    })
+  }
   header.appendChild(toggle)
 
   // Right: Search + Display (expanded only), then Add.
@@ -361,7 +384,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
  * a blur commits it) and its deferred re-renders still run rather than being dropped with the
  * detached input (T-03).
  */
-function toggleTasksExpanded(ctx: UiContext, owner: HTMLElement, entity: EntityRecord): void {
+function toggleTasksExpanded(ctx: UiContext, owner: HTMLElement, entity: EntityRecord): Promise<void> {
   const openEdit = findOpenTitleEdit(owner)
   if (openEdit) {
     if (ctx.doc.activeElement === openEdit) openEdit.blur()
@@ -369,11 +392,9 @@ function toggleTasksExpanded(ctx: UiContext, owner: HTMLElement, entity: EntityR
   }
   // The closure's record may predate a rename, field edit or another view's toggle.
   const current = latestEntity(ctx, entity)
-  reportFailure(
-    ctx,
-    ctx.mutations.updateEntityTasksExpanded(current, !current.tasksExpanded),
-    `Could not save the ${current.entityType === 'project' ? 'Tasks' : 'Subtasks'} toggle`
-  )
+  const write = ctx.mutations.updateEntityTasksExpanded(current, !current.tasksExpanded)
+  reportFailure(ctx, write, `Could not save the ${current.entityType === 'project' ? 'Tasks' : 'Subtasks'} toggle`)
+  return write
 }
 
 /** A re-rendered header keeps an open Display popover: re-anchor it, or close it once collapsed. */

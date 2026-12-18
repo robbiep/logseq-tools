@@ -284,16 +284,6 @@ type ProjectFieldsPatch = Partial<{
 export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
 
 /**
- * Graph-switch safety: every multi-step write captures `store.graphEpoch` when it starts and
- * calls `assertGraph(epoch)` after each `await` and before each write, throwing
- * `GraphChangedError` once the user has switched graphs (the Logseq API would otherwise run
- * the remaining steps against the NEW graph). Existing entity pages are addressed only by
- * their cached page uuid, never by name: Logseq's `prependBlockInPage(name)` /
- * `appendBlockInPage(name)` create a missing page, which is how a bulk edit interrupted by a
- * graph switch used to recreate the old graph's tasks in the new one.
- */
-/** How long a plugin rename's old name stays marked as its own move (`noteOwnPageMove`). */
-/**
  * The detail page's section toggles persisted as booleans in Block 1's `latm` comment
  * (`EntityMutations.updateEntityBlock1Toggle`): the Properties table (RED-2) and the
  * Tasks / Subtasks section (RED-12).
@@ -306,6 +296,16 @@ const BLOCK1_TOGGLE_LABELS: Record<Block1ToggleField, string> = {
   tasksExpanded: 'Tasks section',
 }
 
+/**
+ * Graph-switch safety: every multi-step write captures `store.graphEpoch` when it starts and
+ * calls `assertGraph(epoch)` after each `await` and before each write, throwing
+ * `GraphChangedError` once the user has switched graphs (the Logseq API would otherwise run
+ * the remaining steps against the NEW graph). Existing entity pages are addressed only by
+ * their cached page uuid, never by name: Logseq's `prependBlockInPage(name)` /
+ * `appendBlockInPage(name)` create a missing page, which is how a bulk edit interrupted by a
+ * graph switch used to recreate the old graph's tasks in the new one.
+ */
+/** How long a plugin rename's old name stays marked as its own move (`noteOwnPageMove`). */
 const OWN_PAGE_MOVE_TTL_MS = 10_000
 /**
  * How long a renamed-away name stays "recent" (`wasRecentlyRenamedFrom`). Logseq re-creates a

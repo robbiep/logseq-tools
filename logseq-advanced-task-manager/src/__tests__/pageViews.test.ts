@@ -2074,6 +2074,23 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
     sideToggle().click()
     expect([expanded(mainToggle()), expanded(sideToggle())]).toEqual(['false', 'false'])
     expect(isPopoverOpen(POPOVER_KEYS.tasksDisplay)).toBe(false)
+
+    // A keyboard toggle keeps focus on the re-rendered toggle of the view it was used in.
+    sideToggle().focus()
+    sideToggle().click()
+    await Promise.resolve()
+    expect(expanded(sideToggle())).toBe('true')
+    expect(document.activeElement).toBe(sideToggle())
+    mainToggle().focus()
+    mainToggle().click()
+    await Promise.resolve()
+    expect(expanded(mainToggle())).toBe('false')
+    expect(document.activeElement).toBe(mainToggle())
+    // A mouse toggle (focus elsewhere) doesn't take focus.
+    ;(document.activeElement as HTMLElement).blur()
+    mainToggle().click()
+    await Promise.resolve()
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('keeps sidebar UI state separate from the main view of the same Task', async () => {
