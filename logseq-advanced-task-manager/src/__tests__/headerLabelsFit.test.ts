@@ -127,11 +127,12 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
       compact: [false, false, false, true],
       labelsRoom: 60,
     })
-    // 50 short after Dates: past the 35 the title cut gives, so the title goes (frees 85).
+    // 50 short after Dates: past the 35 the title cut gives, so the title goes (frees 85). The
+    // 35 it frees beyond the shortfall is not handed back: the labels stay `<tag> +N`.
     expect(planHeaderRow(fixed - 80, 8, pills, labels)).toEqual({
       widths: [100, 80, 60, 110],
       compact: [false, false, true, true],
-      labelsRoom: 95,
+      labelsRoom: 60,
     })
   })
 
@@ -173,55 +174,46 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
     expect(planHeaderRow(fixed + 50, 8, pills, short)).toEqual({ widths: [100, 80, 145, 190], compact: none, labelsRoom: 60 })
   })
 
-  it('5. past Dates and Project, Priority then Status drop their text (late, reverse row order)', () => {
-    // Status (100, icon only 30) and Priority (80, icon only 25) give way last.
-    const late = [
-      { natural: 100, min: 100, compact: 30, late: true },
-      { natural: 80, min: 80, compact: 25, late: true },
-      pills[2]!,
-      pills[3]!,
-    ]
-    // Project and Dates compact free 175: no late pill is touched yet.
-    expect(planHeaderRow(fixed - 115, 8, late, labels).compact).toEqual([false, false, true, true])
-    // 30 more: Priority goes icon only first (frees 55)…
-    expect(planHeaderRow(fixed - 145, 8, late, labels)).toEqual({
+  // Status (100, icon only 30) and Priority (80, icon only 25) are `late`; Dates (compact 110)
+  // may be cut down to 30 before it vanishes. Project and Dates compact cover `fixed - 115`.
+  const status2 = { natural: 100, min: 100, compact: 30, late: true }
+  const priority2 = { natural: 80, min: 80, compact: 25, late: true }
+
+  it('5. then Priority goes icon only, the labels staying `<tag> +N`', () => {
+    const row = [status2, priority2, pills[2]!, pills[3]!]
+    expect(planHeaderRow(fixed - 115, 8, row, labels).compact).toEqual([false, false, true, true])
+    // 30 more: Priority frees 55, the extra 25 is not handed back to the labels.
+    expect(planHeaderRow(fixed - 145, 8, row, labels)).toEqual({
       widths: [100, 25, 60, 110],
       compact: [false, true, true, true],
-      labelsRoom: 60 + 25,
-    })
-    // …then Status (frees 70): 300 short in all.
-    expect(planHeaderRow(fixed - 240, 8, late, labels)).toEqual({
-      widths: [30, 25, 60, 110],
-      compact: [true, true, true, true],
       labelsRoom: 60,
     })
-    // Below every smallest form the row clips.
-    expect(planHeaderRow(fixed - 300, 8, late, labels).labelsRoom).toBeLessThan(60)
   })
 
-  it('6. last, Dates is cut below its smallest form, then vanishes with its gap', () => {
-    // As above, Dates (compact 110) may be cut down to 30 before it vanishes.
-    const row = [
-      { natural: 100, min: 100, compact: 30, late: true },
-      { natural: 80, min: 80, compact: 25, late: true },
-      pills[2]!,
-      { ...pills[3]!, vanish: 30 },
-    ]
-    // 300 short: every other step taken, Dates untouched.
-    expect(planHeaderRow(fixed - 240, 8, row, labels).widths).toEqual([30, 25, 60, 110])
-    // 40 more: Dates is cut by 40.
-    expect(planHeaderRow(fixed - 280, 8, row, labels)).toEqual({
-      widths: [30, 25, 60, 70],
-      compact: [true, true, true, true],
+  it('6. then Dates is cut below its smallest form and vanishes; 7. Status goes icon only last', () => {
+    const row = [status2, priority2, pills[2]!, { ...pills[3]!, vanish: 30 }]
+    // 125 short past Project: Priority frees 55, Dates is cut by the other 70.
+    expect(planHeaderRow(fixed - 240, 8, row, labels)).toEqual({
+      widths: [100, 25, 60, 40],
+      compact: [false, true, true, true],
       labelsRoom: 60,
     })
-    // Past its 30px floor it vanishes, freeing its 110 and its gap.
+    // Past its 30px floor Dates vanishes (frees 110 and its gap); Status still shows its text.
+    expect(planHeaderRow(fixed - 280, 8, row, labels)).toEqual({
+      widths: [100, 25, 60, 0],
+      compact: [false, true, true, true],
+      labelsRoom: 60,
+      hidden: [false, false, false, true],
+    })
+    // Only then Status goes icon only.
     expect(planHeaderRow(fixed - 330, 8, row, labels)).toEqual({
       widths: [30, 25, 60, 0],
       compact: [true, true, true, true],
-      labelsRoom: 60 - 90 + 118,
+      labelsRoom: 60,
       hidden: [false, false, false, true],
     })
+    // Below every smallest form the row clips.
+    expect(planHeaderRow(fixed - 400, 8, row, labels).labelsRoom).toBeLessThan(60)
   })
 
   it('depends only on the row width: narrowing and widening again gives the same plan', () => {
@@ -501,17 +493,19 @@ describe('header labels pill fit (U-69)', () => {
         .join('')
     const before = 90 + 67 + 160 + 3 * 8
 
-    // Narrowing the row a pixel at a time: Dates goes compact first, then Priority, then Status,
-    // then Dates is cut further and vanishes (Status, Priority, Dates: 1 = compact, v = being cut
-    // below its smallest form, h = hidden). The labels never go below `<tag> +N`.
+    // Narrowing the row a pixel at a time: Dates goes compact first, then Priority, then Dates is
+    // cut further and vanishes, and Status goes last (Status, Priority, Dates: 1 = compact,
+    // v = being cut below its smallest form, h = hidden). The labels never go below `<tag> +N`.
     const seen: string[] = []
     for (let w = before + 200; w >= 1; w--) {
       fit(w)
       if (seen.at(-1) !== state()) seen.push(state())
       if (state() === '011') expect(priority.title).toBe('Priority: High')
       if (state() === '011') expect(status.title).toBe('')
+      // Past step 2 the labels hold `<tag> +N`: no chip comes back while later pills shrink.
+      if (state() !== '000' && state() !== '001') expect(pill.querySelector('.latm-label-chip')).toBeNull()
     }
-    expect(seen).toEqual(['000', '001', '011', '111', '11v', '11h'])
+    expect(seen).toEqual(['000', '001', '011', '01v', '01h', '11h'])
     expect(status.title).toBe('Status: Planned')
     expect(pill.querySelector('[data-latm-labels-more]')!.textContent).toBe('+1')
 

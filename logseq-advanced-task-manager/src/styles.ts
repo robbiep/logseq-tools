@@ -1532,8 +1532,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 /* Strictly one line, fitted by ui/headerLabelsFit.ts: no pill flex-shrinks; when the row is short
    room goes in this order (RED-9): Labels down to one chip + +N, Dates, Labels down to <tag> +N,
    then Project, each pill cut with an ellipsis, then switched to its compact form (the fit sets
-   their width); then Priority, then Status, drop their text (icon only); then Dates is cut
-   with an ellipsis until it is hidden. Anything that
+   their width); then Priority icon only, then Dates cut with an ellipsis until it is hidden,
+   and last Status icon only; the Labels stay <tag> +N from Project on. Anything that
    still overflows is clipped at the cell edge (never under the
    toggle); the clip margin keeps focus rings. */
 .latm-meta-bar-single {
