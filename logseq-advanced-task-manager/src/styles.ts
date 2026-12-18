@@ -3007,6 +3007,11 @@ body.latm-dragging-active,
   min-width: 0;
 }
 
+/* Shift/Cmd/Ctrl held (U-74): a click opens the page, so show a pointer (read-only rows too). */
+.latm-open-modifier-held .latm-row-title-area:not(.latm-row-title-area-editing) {
+  cursor: pointer;
+}
+
 .latm-row-title-input {
   width: 100%;
   min-width: 0;

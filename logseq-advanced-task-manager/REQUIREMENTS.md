@@ -568,7 +568,7 @@ logseq-advanced-task-manager/
     │   ├── pageAutocomplete.ts    # [[Page]] autocomplete for title inputs
     │   ├── entityPill.ts          # Inline pill content & tooltip rows
     │   ├── richTitle.ts           # Titles with clickable [[Page]] links
-    │   ├── inlineTitleCell.ts     # Inline title rename + Open button in list rows
+    │   ├── inlineTitleCell.ts     # Inline title rename + Open button + Cmd/Shift+Click open in list rows
     │   ├── ticketColumn.ts        # Aligned ticket-ID column
     │   ├── table.ts               # Shared Tasks/Projects table: column layouts, scroll region, header row, cells
     │   ├── groupedList.ts         # Grouped List / Table rows, drag-and-drop, quick-add, multi-select & bulk bar
