@@ -726,7 +726,9 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     const pill = row.querySelector('.latm-breadcrumb-current .latm-ticket-pill') as HTMLElement
     expect(pill.tagName).toBe('SPAN')
     expect(pill.textContent).toBe(task.ticketId)
-    expect(row.querySelector('.latm-breadcrumb-current-title')?.textContent).toBe(task.title)
+    // RED-1: the current crumb is the ticket pill only; the H1 is the title's only full display.
+    expect(row.querySelector('.latm-breadcrumb-current')?.textContent).toBe(task.ticketId)
+    expect(row.textContent).not.toContain(task.title)
     pill.click()
     expect(ctx.copyToClipboard).not.toHaveBeenCalled()
     // Title stays on its own line, below the breadcrumb.

@@ -31,7 +31,7 @@ import {
 } from './groupedList'
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
-import { createTimestampsRow } from './timestampsRow'
+import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
 import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
@@ -76,11 +76,12 @@ export function closeActiveProjectSortPopover(): void {
 
 /**
  * Destroy the autocomplete controllers (and their document listeners) and the Labels pill's
- * fit observer of a header rendered into `container`, and close its context menu. Runs on re-render; hosts must also call it before
+ * fit observer of a header rendered into `container`, and close its context menu and Page Info popover. Runs on re-render; hosts must also call it before
  * unmounting the container.
  */
 export function clearProjectHeaderControllers(container: HTMLElement): void {
   closeEntityContextMenuIn(container)
+  closePageInfoPopoverIn(container)
   const existing = projectHeaderControllers.get(container)
   if (existing) {
     for (const ctrl of existing) ctrl.destroy()
@@ -143,7 +144,8 @@ export function renderProjectHeader(
     }
   })
 
-  // Current-entity crumb (U-9): plain, non-interactive ticket pill + title.
+  // Current-entity crumb (U-9, RED-1): plain, non-interactive ticket pill only. The title is
+  // not repeated here: the H1 below is its only full display.
   const currentSep = doc.createElement('span')
   currentSep.className = 'latm-breadcrumb-sep'
   currentSep.textContent = '/'
@@ -152,10 +154,7 @@ export function renderProjectHeader(
   const ticketPill = doc.createElement('span')
   ticketPill.className = 'latm-ticket-pill'
   ticketPill.textContent = project.ticketId
-  const currentTitle = doc.createElement('span')
-  currentTitle.className = 'latm-breadcrumb-current-title'
-  currentTitle.textContent = project.title || '(Untitled Project)'
-  currentCrumb.append(ticketPill, currentTitle)
+  currentCrumb.appendChild(ticketPill)
 
   const progWrap = doc.createElement('div')
   progWrap.className = 'latm-progress-bar-wrap'
@@ -173,7 +172,16 @@ export function renderProjectHeader(
   const spacer = doc.createElement('div')
   spacer.className = 'latm-identity-spacer'
 
-  identityRow.append(projCrumb, currentSep, currentCrumb, spacer, progWrap, createEntityMenuButton(ctx, project))
+  // RED-1: `(i)` Page Info (timestamps + clone source) directly left of `•••`.
+  identityRow.append(
+    projCrumb,
+    currentSep,
+    currentCrumb,
+    spacer,
+    progWrap,
+    createPageInfoButton(ctx, project),
+    createEntityMenuButton(ctx, project)
+  )
   card.appendChild(identityRow)
 
   // 2. Editable Title Row
@@ -372,9 +380,6 @@ export function renderProjectHeader(
   const customBar = renderCustomPropertiesBar(ctx, project)
   if (customBar) metaBar.appendChild(customBar)
   card.appendChild(metaBar)
-
-  const tsRow = createTimestampsRow(ctx, project)
-  if (tsRow) card.appendChild(tsRow)
 
   // 4. Embedded Project Tasks View
   const tasksSection = doc.createElement('div')
