@@ -515,6 +515,8 @@ describe('section CSS (RED-5)', () => {
     const scroll = '.latm-subtasks-list-shell.latm-tasks-scroll'
     expect(rule(scroll)).toContain(`max-height: ${TASKS_SECTION_MAX_HEIGHT_PX}px;`)
     expect(rule(scroll)).toContain('overflow-y: auto;')
+    // No gray track column inside the rounded box (Logseq's :root track color is overridden).
+    expect(rule(scroll)).toMatch(/scrollbar-color: .+ transparent;/)
     // The shell's own `overflow: clip` must not win over the scroll box (it once did: no scrollbar).
     expect(rule('.latm-subtasks-list-shell')).toContain('overflow: clip;')
     expect(outranks(scroll, '.latm-subtasks-list-shell')).toBe(true)
@@ -524,10 +526,10 @@ describe('section CSS (RED-5)', () => {
     expect(outranks(dragging, '.latm-dragging-active .latm-subtasks-list-shell')).toBe(true)
   })
 
-  it('uses the shared 12.5px control text size for Search/Display and the count', () => {
+  it('uses the shared 12.5px control text size for Search/Display and a 11px count', () => {
     expect(rule('.latm-btn')).toContain('font-size: 12.5px;')
     expect(rule('.latm-tasks-ctl')).toContain('font-size: 12.5px;')
-    expect(rule('.latm-tasks-progress-count')).toContain('font-size: 12.5px;')
+    expect(rule('.latm-tasks-progress-count')).toContain('font-size: 11px;')
   })
 
   it('shrinks the progress track, never the count, when the row runs out of room', () => {

@@ -1686,7 +1686,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 .latm-tasks-progress-count {
   flex-shrink: 0;
-  font-size: 12.5px;
+  font-size: 11px;
   font-weight: 400;
   white-space: nowrap;
 }
@@ -1743,11 +1743,14 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 /* The expanded list is height-capped so the Logseq notes below stay in view; edge shadows come
    from bindScrollShadows (.latm-scroll-shadows). Keep in step with TASKS_SECTION_MAX_HEIGHT_PX.
    Qualified with .latm-subtasks-list-shell so it outranks that rule's overflow: clip (declared
-   later in STYLES), which would otherwise leave the capped list without a scrollbar. */
+   later in STYLES), which would otherwise leave the capped list without a scrollbar.
+   Logseq's :root scrollbar-color paints the track gray (--lx-gray-02), which showed as a
+   separate column inside the white, rounded box: keep Logseq's thumb, drop the track. */
 .latm-subtasks-list-shell.latm-tasks-scroll {
   max-height: 300px;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-color: var(--lx-gray-05, var(--ls-scrollbar-foreground-color, rgba(0, 0, 0, 0.1))) transparent;
 }
 
 .latm-progress-pill {
