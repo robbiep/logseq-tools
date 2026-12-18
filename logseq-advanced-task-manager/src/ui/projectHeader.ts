@@ -466,6 +466,8 @@ export function renderProjectHeader(
       // This closure's `project` may predate a rename or field edit: render the record as cached now.
       renderProjectHeader(container, ctx, latestEntity(ctx, project), viewState)
     },
+    // Always shown, `0 / 0` included: RED-5 hides the bar and count only on Task pages without
+    // subtasks; a Project is about its tasks, so an empty one still shows where progress goes.
     progress: prog,
     addControl: addTaskSplit,
     search: viewState.search,

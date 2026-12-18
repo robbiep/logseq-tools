@@ -249,6 +249,33 @@ describe('Display popover (RED-5)', () => {
     expect(displayPopover()).toBeNull()
   })
 
+  it('repositions an open Display popover against the moved button after a re-render', () => {
+    const ctx = ctxWith(tasks)
+    const state = projectState()
+    let btnTop = 100
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.matches('[data-latm-tasks-display-btn]')
+        ? new DOMRect(200, btnTop, 60, 26)
+        : new DOMRect(0, 0, 0, 0)
+    })
+    try {
+      renderProjectHeader(container, ctx, project, state)
+      displayBtn().click()
+      const pop = displayPopover()!
+      const firstTop = parseFloat(pop.style.top)
+
+      // e.g. the Properties table expands above the section and pushes the button down.
+      btnTop = 400
+      renderProjectHeader(container, ctx, project, state)
+      expect(displayPopover()).toBe(pop)
+      expect(parseFloat(pop.style.top) - firstTop).toBe(300)
+    } finally {
+      rect.mockRestore()
+    }
+  })
+
   it('offers only Show Completed on Task pages, keeping the hierarchy and manual order', () => {
     const parent = createTaskRecord({ numericId: 10 })
     const doneParent = createTaskRecord({

@@ -2,7 +2,7 @@ import type { UiContext } from './context'
 import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { closePopover, POPOVER_KEYS } from './popoverManager'
-import { keepPopoverScroll, stopEvents, toAnchorRect } from './popoverPosition'
+import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
 import { bindScrollShadows } from './scrollShadows'
 
 /**
@@ -83,8 +83,18 @@ interface LiveSection {
 /** The latest rendered section of each header container. */
 const liveSections = new WeakMap<HTMLElement, LiveSection>()
 
-let activeDisplay: { owner: HTMLElement; anchor: HTMLElement; close: () => void; render: () => void } | null =
-  null
+/**
+ * The open Display popover. `reposition` places it against the CURRENT `anchor`'s rect (the base
+ * popover's own `reposition` keeps the rect captured at open, stale once a re-render moves the
+ * Display button).
+ */
+let activeDisplay: {
+  owner: HTMLElement
+  anchor: HTMLElement
+  close: () => void
+  render: () => void
+  reposition: () => void
+} | null = null
 
 /** Closes the Display popover opened from the header rendered in `owner` (header unmount). */
 export function closeTasksDisplayPopoverIn(owner: HTMLElement): void {
@@ -322,6 +332,8 @@ function adoptDisplayPopover(owner: HTMLElement, displayBtn: HTMLElement | null)
   displayBtn.setAttribute(DISPLAY_OPEN_ATTR, 'true')
   displayBtn.setAttribute('aria-expanded', 'true')
   activeDisplay.render()
+  // The re-render may have moved the button (Properties table toggled, title or labels edited).
+  activeDisplay.reposition()
 }
 
 function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
@@ -331,7 +343,7 @@ function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
   }
   const anchorBtn = liveSections.get(owner)?.displayBtn
   if (!anchorBtn) return
-  const { pop, close, attachGlobalListeners, onClose, reposition } = createBasePopover(
+  const { pop, close, attachGlobalListeners, onClose } = createBasePopover(
     ctx.doc,
     toAnchorRect(anchorBtn),
     'Display options',
@@ -363,7 +375,15 @@ function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
     pop.appendChild(body)
     restoreScroll()
   }
-  const state = { owner, anchor: anchorBtn, close, render }
+  const state = {
+    owner,
+    anchor: anchorBtn,
+    close,
+    render,
+    reposition: () => {
+      if (pop.isConnected) positionAnchoredElement(ctx.doc, pop, toAnchorRect(state.anchor))
+    },
+  }
   activeDisplay = state
   anchorBtn.setAttribute(DISPLAY_OPEN_ATTR, 'true')
   anchorBtn.setAttribute('aria-expanded', 'true')
@@ -373,7 +393,7 @@ function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
     state.anchor.setAttribute('aria-expanded', 'false')
   })
   render()
-  reposition()
+  state.reposition()
   attachGlobalListeners()
 }
 
