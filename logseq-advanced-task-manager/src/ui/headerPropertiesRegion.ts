@@ -1,5 +1,5 @@
 /**
- * The Default-width properties region of a Task / Project detail header (RED-3): a two-cell grid
+ * The properties region of a Task / Project detail header. Default width (RED-3): a two-cell grid
  * row (`.latm-header-props[data-latm-header-props="collapsed" | "expanded"]`,
  * `grid-template-columns: minmax(0, 1fr) auto; align-items: start`).
  *
@@ -17,8 +17,17 @@
  *     the built-in AND custom properties. Its `+ N empty` / `Hide N empty` state is session-only
  *     and lives in the caller's per-view state (`propsShowEmpty`), so re-renders keep it.
  *
- * The Right Sidebar / narrow (`▸ Properties`, RED-4) and Wide (right rail, RED-6) layouts are
- * not handled here.
+ * **Compact form (RED-4)**, whenever the entity mount is below 350px wide, in the main view or the
+ * Right Sidebar alike (`ENTITY_COMPACT_HEADER_QUERY` / `ENTITY_COMPACT_HEADER_RULES` in
+ * `styles.ts`; the sidebar is responsive, never compact by itself): the same region DOM is
+ * restyled, so crossing the breakpoint never re-renders. A full-width `▸ Properties` /
+ * `▾ Properties` arrow toggle (`.latm-props-section-toggle`, the region's first child, hidden at
+ * Default width) replaces the pills row and the table toggle (both hidden). Collapsed, every
+ * property (built-in and custom) is hidden behind it; expanded, the left cell's unified table
+ * shows below it with a narrower label column (`--latm-header-props-label-width`: 124px at
+ * Default, 96px compact). Both toggles flip the same persisted `propsExpanded`.
+ *
+ * The Wide (right rail, RED-6) layout is not handled here.
  */
 
 import { countPopulatedCustomProperties } from '../model/customProperties'
@@ -34,6 +43,18 @@ type Entity = TaskRecord | ProjectRecord
 
 /** Label column width of the expanded Default-width table (spec: 124px). */
 export const HEADER_PROPS_TABLE_LABEL_WIDTH = '124px'
+
+/**
+ * The expanded table's label column width as set on the table: read from the region's
+ * `--latm-header-props-label-width` (124px at Default, 96px in the compact form, `styles.ts`), so
+ * the breakpoint is CSS-only. Falls back to the Default width.
+ */
+export const HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE = `var(--latm-header-props-label-width, ${HEADER_PROPS_TABLE_LABEL_WIDTH})`
+
+/** Compact `▸ Properties` section toggle: its label and tooltips. */
+export const PROPS_SECTION_LABEL = 'Properties'
+export const PROPS_SECTION_EXPAND_TITLE = 'Show all properties'
+export const PROPS_SECTION_COLLAPSE_TITLE = 'Hide all properties'
 
 /** Toggle tooltip while collapsed / expanded (spec copy). */
 export const PROPS_TOGGLE_EXPAND_TITLE = 'Expand all properties into Notion table'
@@ -51,13 +72,50 @@ export interface HeaderPropertiesRegionOptions {
   viewState: HeaderPropertiesViewState
 }
 
+/** Which of the region's two `propsExpanded` toggles a button is. */
+type PropsToggleKind = 'table' | 'section'
+
 /**
- * Entities whose toggle had keyboard focus when it was used, so the re-rendered header can give
- * the new toggle focus back (the old button is dropped with the rest of the header).
+ * The entity and toggle that had keyboard focus when it was used, so the re-rendered header can
+ * give the matching new toggle focus back (the old button is dropped with the rest of the header).
  */
 const pendingToggleFocus = new WeakMap<Document, string>()
 
-const focusKey = (entity: Entity) => `${entity.entityType}:${entity.lowerName}`
+const focusKey = (entity: Entity, kind: PropsToggleKind) => `${kind}:${entity.entityType}:${entity.lowerName}`
+
+/**
+ * Makes `btn` flip the entity's persisted `propsExpanded` on click (RED-2,
+ * `EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp), and
+ * takes focus back if this toggle had it when the previous header was clicked.
+ */
+function bindPropsExpandedToggle(ctx: UiContext, entity: Entity, btn: HTMLButtonElement, kind: PropsToggleKind): void {
+  const { doc } = ctx
+  stopEvents(btn, ['mousedown', 'mouseup'])
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const current = latestEntity(ctx, entity)
+    const key = focusKey(current, kind)
+    if (doc.activeElement === btn) pendingToggleFocus.set(doc, key)
+    const write = ctx.mutations.updateEntityPropsExpanded(current, !current.propsExpanded)
+    // The optimistic store update re-renders the header (consuming the entry) before the write
+    // settles. A no-op toggle re-renders nothing, so drop any entry left once it settles: a stale
+    // one would pull focus to the toggle on some later, unrelated re-render.
+    const clearStale = () => {
+      if (pendingToggleFocus.get(doc) === key) pendingToggleFocus.delete(doc)
+    }
+    write.then(clearStale, clearStale)
+    reportFailure(ctx, write, 'Could not save the Properties toggle')
+  })
+
+  if (pendingToggleFocus.get(doc) === focusKey(entity, kind)) {
+    pendingToggleFocus.delete(doc)
+    // The header is built detached; focus once it is in the document.
+    queueMicrotask(() => {
+      if (btn.isConnected) btn.focus()
+    })
+  }
+}
 
 /** The Properties table toggle (see the module comment). */
 export function createPropsTableToggle(ctx: UiContext, entity: Entity): HTMLButtonElement {
@@ -81,35 +139,32 @@ export function createPropsTableToggle(ctx: UiContext, entity: Entity): HTMLButt
   badge.textContent = String(count)
   btn.append(createUiIcon(doc, 'table', 13), badge)
 
-  stopEvents(btn, ['mousedown', 'mouseup'])
-  btn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const current = latestEntity(ctx, entity)
-    const key = focusKey(current)
-    if (doc.activeElement === btn) pendingToggleFocus.set(doc, key)
-    const write = ctx.mutations.updateEntityPropsExpanded(current, !current.propsExpanded)
-    // The optimistic store update re-renders the header (consuming the entry) before the write
-    // settles. A no-op toggle re-renders nothing, so drop any entry left once it settles: a stale
-    // one would pull focus to the toggle on some later, unrelated re-render.
-    const clearStale = () => {
-      if (pendingToggleFocus.get(doc) === key) pendingToggleFocus.delete(doc)
-    }
-    write.then(clearStale, clearStale)
-    reportFailure(ctx, write, 'Could not save the Properties toggle')
-  })
-
-  if (pendingToggleFocus.get(doc) === focusKey(entity)) {
-    pendingToggleFocus.delete(doc)
-    // The header is built detached; focus once it is in the document.
-    queueMicrotask(() => {
-      if (btn.isConnected) btn.focus()
-    })
-  }
+  bindPropsExpandedToggle(ctx, entity, btn, 'table')
   return btn
 }
 
-/** Renders `entity`'s Default-width properties region (see the module comment). */
+/**
+ * The compact form's full-width `▸ Properties` / `▾ Properties` arrow toggle (see the module
+ * comment); hidden by CSS at Default width.
+ */
+export function createPropsSectionToggle(ctx: UiContext, entity: Entity): HTMLButtonElement {
+  const { doc } = ctx
+  const expanded = entity.propsExpanded
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-props-section-toggle forbid-edit'
+  btn.setAttribute('data-latm-props-section-toggle', expanded ? 'expanded' : 'collapsed')
+  btn.setAttribute('aria-expanded', String(expanded))
+  btn.title = expanded ? PROPS_SECTION_COLLAPSE_TITLE : PROPS_SECTION_EXPAND_TITLE
+  const label = doc.createElement('span')
+  label.className = 'latm-props-section-label'
+  label.textContent = PROPS_SECTION_LABEL
+  btn.append(createUiIcon(doc, expanded ? 'chevronDown' : 'chevronRight', 13), label)
+  bindPropsExpandedToggle(ctx, entity, btn, 'section')
+  return btn
+}
+
+/** Renders `entity`'s properties region, Default and compact forms (see the module comment). */
 export function renderHeaderPropertiesRegion(
   ctx: UiContext,
   entity: Entity,
@@ -126,7 +181,7 @@ export function renderHeaderPropertiesRegion(
   main.appendChild(
     expanded
       ? renderEntityPropertiesTable(ctx, entity, {
-          labelWidth: HEADER_PROPS_TABLE_LABEL_WIDTH,
+          labelWidth: HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE,
           showEmpty: opts.viewState.propsShowEmpty === true,
           onToggleShowEmpty: (showEmpty) => {
             opts.viewState.propsShowEmpty = showEmpty
@@ -139,6 +194,6 @@ export function renderHeaderPropertiesRegion(
   toggleCell.className = 'latm-header-props-toggle-cell'
   toggleCell.appendChild(createPropsTableToggle(ctx, entity))
 
-  region.append(main, toggleCell)
+  region.append(createPropsSectionToggle(ctx, entity), main, toggleCell)
   return region
 }

@@ -1004,7 +1004,8 @@ export class PageViewsManager {
    * Inserts an empty Task/Project header mount directly above `.page-blocks-inner` in `pageEl`
    * (or at its top when the blocks aren't rendered). Shared by the main view and Right Sidebar
    * items; render it with `renderEntityView(..., true)`. `compact` adds `latm-entity-compact`
-   * (narrow-width layout rules in `styles.ts`).
+   * (Right Sidebar list-row and overflow rules in `styles.ts`; the header's compact form is
+   * width-based only, RED-4).
    */
   private createEntityView(
     pageEl: HTMLElement,
