@@ -1,6 +1,7 @@
 import type { CustomPropertyDef } from '../model/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { closeActiveDatePicker } from '../ui/datePicker'
+import { createUiIcon } from '../ui/icons'
 import { closeActivePicker, openPriorityPicker } from '../ui/pickers'
 import { renderProjectHeader } from '../ui/projectHeader'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
@@ -84,16 +85,24 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     expect(ctx.openPage).toHaveBeenLastCalledWith(project.originalName, false)
   })
 
-  it('date dialog: the input row holds the input, × and an arrow to the journal page', () => {
+  it('date dialog: the input row holds the input, an arrow to the journal page, then × (U-78)', () => {
     const { ctx, container } = mountTask({ due: '[[Dec 4th, 2025]]' })
     pill(container, 'Dec 4').click()
     expect(document.querySelector('.latm-prop-actions-bar')).toBeNull()
     const row = document.querySelector<HTMLElement>('.latm-dp-input-wrap')!
-    expect(row.querySelector('.latm-dp-input')).not.toBeNull()
-    const x = row.querySelector<HTMLElement>('.latm-cprop-option-remove')!
-    expect(x.textContent).toBe('×')
+    const input = row.querySelector<HTMLElement>('.latm-dp-input')!
+    const arrow = action('open', row)!.closest<HTMLElement>('.latm-prop-actions')!
+    const x = row.querySelector<HTMLElement>('[data-latm-date-clear]')!
+    expect([...row.children]).toEqual([input, arrow, x])
+    // Same close-icon remove button as the option picker's Selected rows.
+    expect(x.classList.contains('latm-prop-action-btn')).toBe(true)
+    expect(x.classList.contains('latm-labels-remove-btn')).toBe(true)
+    expect(x.classList.contains('latm-cprop-option-remove')).toBe(false)
+    expect(x.textContent).toBe('')
+    expect(x.innerHTML).toBe(createUiIcon(document, 'close', 12).outerHTML)
     expect(x.hidden).toBe(false)
     expect(x.getAttribute('aria-label')).toBe('Remove Dec 4th, 2025')
+    expect(x.title).toBe('Remove Dec 4th, 2025')
     expect(x.classList.contains('latm-text-danger')).toBe(false)
     expect(document.querySelector('.latm-dp-preview')).toBeNull()
     expect(action('filter')).toBeNull()
@@ -104,7 +113,7 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
   it('date dialog: × clears the date and keeps the picker open (U-52)', () => {
     const { ctx, container } = mountTask({ due: '[[Dec 4th, 2025]]' })
     pill(container, 'Dec 4').click()
-    document.querySelector<HTMLElement>('.latm-dp-input-wrap .latm-cprop-option-remove')!.click()
+    document.querySelector<HTMLElement>('.latm-dp-input-wrap [data-latm-date-clear]')!.click()
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(expect.anything(), { due: null })
     expect(document.querySelector('.latm-date-popover')).not.toBeNull()
     expect(document.querySelector<HTMLInputElement>('.latm-dp-input')!.value).toBe('')

@@ -1910,6 +1910,53 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
     expect(regular.querySelector('[data-latm-mount]')).toBeNull()
   })
 
+  it('gives the sidebar Status Change History a toggle-arrow gutter and toggles it there, leaving the main view alone (U-81)', async () => {
+    const style = document.createElement('style')
+    style.textContent = STYLES
+    document.head.appendChild(style)
+    try {
+      currentPage = { originalName: task.originalName, name: task.lowerName }
+      for (const name of [task.originalName, project.originalName]) {
+        sidebarList().prepend(
+          buildSidebarPageItem(name, `sidebar-panel-content-${name === task.originalName ? 0 : 1}`)
+        )
+      }
+      await manager.sync()
+
+      const sideSections = Array.from(
+        document.querySelectorAll<HTMLElement>('#right-sidebar [data-latm-mount="status-history"]')
+      )
+      expect(sideSections.length).toBe(2)
+      for (const section of sideSections) {
+        // Same 28px side margin Logseq OG gives sidebar `.references`, so the arrow at
+        // margin-left -30px is not clipped by the sidebar's scroll container.
+        expect(getComputedStyle(section).marginLeft).toBe('28px')
+        expect(getComputedStyle(section).marginRight).toBe('28px')
+        const control = section.querySelector('.block-control') as HTMLElement
+        expect(control.style.marginLeft).toBe('-30px')
+
+        const header = () => section.querySelector('.latm-status-history-header') as HTMLElement
+        expect(header().getAttribute('aria-expanded')).toBe('false')
+        expect(section.querySelector('.rotating-arrow.collapsed')).not.toBeNull()
+        ;(section.querySelector('.rotating-arrow') as HTMLElement).click()
+        expect(header().getAttribute('aria-expanded')).toBe('true')
+        expect(section.querySelector('.rotating-arrow.not-collapsed')).not.toBeNull()
+        expect(section.querySelector('.latm-status-history-list')).not.toBeNull()
+        header().click()
+        expect(section.querySelector('.rotating-arrow.collapsed')).not.toBeNull()
+        expect(section.querySelector('.latm-status-history-list')).toBeNull()
+      }
+
+      const mainSection = document.querySelector(
+        '#main-content-container [data-latm-mount="status-history"]'
+      ) as HTMLElement
+      expect(mainSection).not.toBeNull()
+      expect(getComputedStyle(mainSection).marginLeft).not.toBe('28px')
+    } finally {
+      style.remove()
+    }
+  })
+
   it('mounts the compact Project header in a sidebar Project item', async () => {
     const item = buildSidebarPageItem(project.originalName)
     sidebarList().prepend(item)

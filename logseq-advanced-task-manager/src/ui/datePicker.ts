@@ -1,7 +1,6 @@
 import {
   formatJournalDateLink,
   formatLogseqDate,
-  formatShortDateDisplay,
   getMonthCalendarGrid,
   getMonthTitle,
   getWeekdayShortHeaders,
@@ -35,7 +34,7 @@ export interface DatePickerOptions {
  */
 export type DateSide = 'first' | 'second'
 
-/** One side of the range picker: its default label (shown while unset) and stored value. */
+/** One side of the range picker: its fixed selector label and stored value. */
 export interface DateRangePickerSide {
   label: string
   currentRaw: string | null
@@ -43,8 +42,9 @@ export interface DateRangePickerSide {
 
 /**
  * The dual-date picker (U-67): the single picker below, headed by two side selectors bridged by
- * `→` (`[data-latm-date-side]`, the active one `aria-pressed="true"`). Each selector shows its
- * date shorthand, or its label while unset. Switching sides points the input, open button,
+ * `→` (`[data-latm-date-side]`, the active one `aria-pressed="true"`). Each selector always shows
+ * its fixed label (U-85), muted (`latm-dp-side-empty`) while that side is unset; the active
+ * side's date appears only in the input. Switching sides points the input, open button,
  * grid, quick actions and the `×` clear button at that side. Picking a date closes the picker;
  * `×` clears the active side and keeps the picker open (U-52). Both report the side.
  */
@@ -153,7 +153,11 @@ function openPicker(
       btn.className = 'latm-dp-side-btn forbid-edit'
       btn.setAttribute('data-latm-date-side', side)
       btn.title = range[side].label
-      paintSideButton(btn, side, range[side].currentRaw)
+      const txt = doc.createElement('span')
+      txt.className = 'latm-truncate'
+      txt.textContent = range[side].label
+      btn.append(createUiIcon(doc, 'calendar', 12), txt)
+      markSideEmpty(btn, !range[side].currentRaw)
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -168,16 +172,9 @@ function openPicker(
     sidesEl.append(sideButtons.get('first')!, arrow, sideButtons.get('second')!)
     pop.appendChild(sidesEl)
   }
-  /** Unset: calendar icon + label; set: the date shorthand alone, so a full date fits. */
-  function paintSideButton(btn: HTMLButtonElement, side: DateSide, raw: string | null) {
-    if (!range) return
-    btn.textContent = ''
-    btn.classList.toggle('latm-dp-side-empty', !raw)
-    const txt = doc.createElement('span')
-    txt.className = 'latm-truncate'
-    txt.textContent = raw ? formatShortDateDisplay(raw, today, opts.dateFormat) : range[side].label
-    if (!raw) btn.appendChild(createUiIcon(doc, 'calendar', 12))
-    btn.appendChild(txt)
+  /** U-85: the label never changes; only the muted unset styling follows the stored value. */
+  function markSideEmpty(btn: HTMLButtonElement, empty: boolean) {
+    btn.classList.toggle('latm-dp-side-empty', empty)
   }
   let activeSide: DateSide | null = range ? range.initialSide : null
   const markActiveSide = (active: DateSide) => {
@@ -200,16 +197,20 @@ function openPicker(
 
   /**
    * U-52: `×` clears the stored date (active side in range mode) without closing the picker.
-   * Same remove button as custom-property options; shown only while a date is stored,
-   * regardless of what is typed in the input (see `syncClearBtn`).
+   * U-78: same close-icon remove button as the option picker's Selected rows
+   * (`latm-labels-remove-btn`, see `openOptionPicker`), placed after the `→` (`[input] [→] [×]`);
+   * shown only while a date is stored, regardless of what is typed in the input (see `syncClearBtn`).
    */
   const clearBtn = doc.createElement('button')
   clearBtn.type = 'button'
-  clearBtn.className = 'latm-cprop-option-remove forbid-edit'
-  clearBtn.textContent = '×'
+  clearBtn.className = 'latm-prop-action-btn latm-labels-remove-btn forbid-edit'
+  clearBtn.setAttribute('data-latm-date-clear', '')
+  clearBtn.appendChild(createUiIcon(doc, 'close', 12))
   const syncClearBtn = () => {
     clearBtn.hidden = !currentRaw
-    clearBtn.setAttribute('aria-label', currentRaw ? `Remove ${rawInputValue(currentRaw)}` : 'Remove date')
+    const label = currentRaw ? `Remove ${rawInputValue(currentRaw)}` : 'Remove date'
+    clearBtn.setAttribute('aria-label', label)
+    clearBtn.title = label
   }
   syncClearBtn()
   clearBtn.addEventListener('click', (e) => {
@@ -236,8 +237,9 @@ function openPicker(
         () => close()
       )
     : null
-  inputWrap.append(input, clearBtn)
+  inputWrap.appendChild(input)
   if (openBtn) inputWrap.appendChild(openBtn)
+  inputWrap.appendChild(clearBtn)
   pop.appendChild(inputWrap)
 
   const headerEl = doc.createElement('div')
@@ -306,7 +308,7 @@ function openPicker(
     inputEdited = false
     input.value = ''
     updateOpenBtn(null, '')
-    if (activeSide) paintSideButton(sideButtons.get(activeSide)!, activeSide, null)
+    if (activeSide) markSideEmpty(sideButtons.get(activeSide)!, true)
     renderGrid()
     input.focus()
   }

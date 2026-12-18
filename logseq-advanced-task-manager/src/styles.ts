@@ -1042,7 +1042,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   border-color: var(--ls-link-text-color, #3b82f6);
 }
 
-.latm-dp-input-wrap .latm-cprop-option-remove[hidden] {
+.latm-dp-input-wrap [data-latm-date-clear][hidden] {
   display: none;
 }
 
@@ -1756,6 +1756,17 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 /* ---------- Status Change History (above Linked References) ---------- */
 [data-latm-mount="status-history"] {
   user-select: none;
+}
+
+/* U-81: the fold arrow sits in the left gutter (\`.block-control\` margin-left: -30px, as in
+   Logseq's own foldable). The main page has that gutter; the Right Sidebar does not, and its
+   scroll container clips the arrow. Logseq OG gives its sidebar \`.references\` a 28px side
+   margin for exactly this reason; mirror it so the arrow and heading line up with the
+   native Linked References header below. Main view is unaffected. */
+:is(#right-sidebar, .cp__right-sidebar) [data-latm-mount="status-history"] {
+  margin-left: 28px;
+  margin-right: 28px;
+  min-width: 0;
 }
 
 .latm-status-history-count {
@@ -3590,6 +3601,11 @@ body.latm-dragging-active,
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+/* Shift/Cmd/Ctrl held (U-74): a click opens the page, so show a pointer (read-only rows too). */
+.latm-open-modifier-held .latm-row-title-area:not(.latm-row-title-area-editing) {
+  cursor: pointer;
 }
 
 .latm-row-title-input {
