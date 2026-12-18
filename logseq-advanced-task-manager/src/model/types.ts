@@ -347,6 +347,12 @@ export interface TaskRecord {
    */
   statusHistory: StatusTransition[]
   /**
+   * Whether the detail page's Properties section is expanded (RED-2), from Block 1's
+   * `<!-- latm: {"propsExpanded":true} -->` comment; `false` (the default) when absent. Set
+   * together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  propsExpanded: boolean
+  /**
    * Raw Block 1 values of every non-reserved property (F1.2), keyed by lower-case key
    * (`parseCustomPropertyRawValues`). Kept independent of the current definitions, which are
    * applied when read (`readCustomPropertyValue`), so a definition change needs no re-read.
@@ -386,6 +392,12 @@ export interface ProjectRecord {
    * Like `rawBlock1Content` / `hasPropertiesBlock`, set together via `block1RecordFields`.
    */
   statusHistory: StatusTransition[]
+  /**
+   * Whether the detail page's Properties section is expanded (RED-2), from Block 1's
+   * `<!-- latm: {"propsExpanded":true} -->` comment; `false` (the default) when absent. Set
+   * together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  propsExpanded: boolean
   /**
    * Raw Block 1 values of every non-reserved property (F1.2), keyed by lower-case key
    * (`parseCustomPropertyRawValues`). Kept independent of the current definitions, which are

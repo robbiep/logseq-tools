@@ -17,7 +17,9 @@ import {
   formatCustomPropertyDisplay,
   getCustomPropertyFilterChoices,
   getUnmappedCustomPropertyKeys,
+  isCustomPropertyValueEmpty,
   isReservedPropertyKey,
+  listEntityCustomPropertyRows,
   MAX_CUSTOM_PROPERTY_OPTIONS,
   matchesCustomPropertyFilter,
   matchesPageFilter,
@@ -203,6 +205,42 @@ describe('custom property values', () => {
       formatCustomPropertyDisplay({ type: 'page-link', multiple: true }, '[[Projects/(P-2) Alpha]], [[Ann]]', opts)
     ).toBe('P-2 Alpha, Ann')
     expect(formatCustomFilterTokenLabel(def('owner'), 'Tasks/(T-7) Fix login')).toBe('T-7 Fix login')
+  })
+})
+
+describe('Properties table rows (RED-2)', () => {
+  it('treats unset, blank, unreadable-to-nothing and unchecked checkbox values as empty', () => {
+    expect(isCustomPropertyValueEmpty(def('client'), null)).toBe(true)
+    expect(isCustomPropertyValueEmpty(def('client'), '   ')).toBe(true)
+    expect(isCustomPropertyValueEmpty(def('client'), 'Acme')).toBe(false)
+    expect(isCustomPropertyValueEmpty(def('areas'), 'UI')).toBe(false)
+    // Present but unreadable: shown as written, so not empty.
+    expect(isCustomPropertyValueEmpty(def('budget'), 'lots')).toBe(false)
+    expect(isCustomPropertyValueEmpty(def('billable'), 'true')).toBe(false)
+    for (const raw of ['false', 'no', 'maybe', '', null]) {
+      expect(isCustomPropertyValueEmpty(def('billable'), raw)).toBe(true)
+    }
+  })
+
+  it('lists applicable definitions in order, then unmapped keys, each flagged empty', () => {
+    const task = createTaskRecord({
+      customProperties: { client: 'Acme', billable: 'false', owner: '[[Ada]]', notes: 'hand-typed', budget: '3' },
+    })
+    const rows = listEntityCustomPropertyRows(DEFS, task)
+    expect(rows.map((r) => [r.def.key, r.unmapped, r.empty])).toEqual([
+      ['budget', false, false],
+      ['size', false, true],
+      ['areas', false, true],
+      ['review', false, true],
+      ['billable', false, true],
+      ['client', false, false],
+      // `owner` applies to projects only: on a task it is an unmapped Text property (U-43).
+      ['owner', true, false],
+      ['notes', true, false],
+    ])
+    expect(rows.find((r) => r.def.key === 'notes')!.def.type).toBe('text')
+    expect(rows.find((r) => r.def.key === 'client')!.raw).toBe('Acme')
+    expect(listEntityCustomPropertyRows(undefined, createProjectRecord())).toEqual([])
   })
 })
 

@@ -5264,7 +5264,8 @@ ${tableLayoutCss()}
 }
 
 /* Each page gets a light tint of the link color, so adjacent pages read as separate items. */
-.latm-meta-pill a.latm-cprop-page-link {
+.latm-meta-pill a.latm-cprop-page-link,
+.latm-props-table a.latm-cprop-page-link {
   flex: 0 0 auto;
   padding: 0 3px;
   border-radius: 3px;
@@ -5273,11 +5274,14 @@ ${tableLayoutCss()}
 }
 
 .latm-meta-pill a.latm-cprop-page-link:hover,
-.latm-meta-pill a.latm-cprop-page-link:focus-visible {
+.latm-meta-pill a.latm-cprop-page-link:focus-visible,
+.latm-props-table a.latm-cprop-page-link:hover,
+.latm-props-table a.latm-cprop-page-link:focus-visible {
   background: color-mix(in srgb, var(--ls-link-text-color, #2563eb) 18%, transparent);
 }
 
-.latm-meta-pill a.latm-cprop-page-link-last {
+.latm-meta-pill a.latm-cprop-page-link-last,
+.latm-props-table a.latm-cprop-page-link-last {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -5286,6 +5290,183 @@ ${tableLayoutCss()}
 
 .latm-cprop-page-more {
   flex: 0 0 auto;
+}
+
+/*
+ * RED-2: unified single-column Properties table (ui/entityPropertiesTable.ts). Two-column
+ * key–value rows (label width from --latm-props-label-width), built-in rows, a hairline
+ * divider, custom rows, then the "+ N empty" toggle. Values stay on one line (ellipsis), except
+ * Labels, which wrap.
+ */
+.latm-props-table {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.latm-props-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.latm-props-row {
+  display: grid;
+  grid-template-columns: var(--latm-props-label-width, 120px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.latm-props-row:hover {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
+}
+
+.latm-props-row[data-latm-prop-row="labels"] {
+  align-items: start;
+}
+
+.latm-props-row-empty {
+  opacity: 0.65;
+}
+
+.latm-props-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.latm-props-row[data-latm-prop-row="labels"] .latm-props-label {
+  padding-top: 3px;
+}
+
+.latm-props-label > svg {
+  flex: 0 0 auto;
+}
+
+.latm-props-label-text,
+.latm-props-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-props-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ls-primary-text-color, inherit);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.latm-props-value > svg {
+  flex: 0 0 auto;
+}
+
+.latm-props-value-strong {
+  font-weight: 500;
+}
+
+.latm-props-value-wrap {
+  flex-wrap: wrap;
+  gap: 4px;
+  white-space: normal;
+}
+
+.latm-props-value-wrap .latm-label-chip {
+  max-width: 115px;
+}
+
+.latm-props-value-overdue {
+  color: #ef4444;
+  font-weight: 500;
+}
+
+.latm-props-empty-value {
+  color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);
+}
+
+.latm-props-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.latm-props-chips .latm-label-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 96px;
+}
+
+.latm-props-more {
+  flex: 0 0 auto;
+}
+
+.latm-props-table a.latm-props-link {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ls-link-text-color, #2563eb);
+  text-decoration: none;
+}
+
+.latm-props-table a.latm-props-link:hover {
+  text-decoration: underline;
+}
+
+.latm-props-table .latm-cprop-page-links {
+  max-width: 100%;
+}
+
+.latm-props-divider {
+  height: 0;
+  margin: 4px 0;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+}
+
+.latm-props-empty-toggle {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.latm-props-empty-toggle:hover,
+.latm-props-empty-toggle:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
+  color: var(--ls-primary-text-color, inherit);
 }
 
 .latm-cprop-popover {

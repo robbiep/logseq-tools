@@ -423,6 +423,7 @@ export class EntityMutations {
     this.recentRenameSources.clear()
     this.ownPageMoves.clear()
     this.suppressedEditedPages.clear()
+    this.propsExpandedWrites.clear()
   }
 
   /**
@@ -1207,6 +1208,94 @@ export class EntityMutations {
       throw new Error(`Could not save the order of "${entity.originalName}".`)
     }
     return block1Content
+  }
+
+  /**
+   * Persists a detail page's Properties toggle (RED-2): `propsExpanded` in the entity's Block 1
+   * `latm` comment (`true` is written, `false` drops the key), with exactly ONE `updateBlock`,
+   * so Logseq's native `Cmd+Z` reverts it and the undo's page refresh carries the toggle back.
+   *
+   * Like a manual-order write (`writeEntityOrder`), this is not an entity edit: `edited::` /
+   * `status-changed::` are never stamped, the page's own-write suppression keeps
+   * `DbChangeProcessor` from stamping them on the echo, the page is addressed by cached uuid and
+   * the graph is re-checked around the write. A Block 1 that is not a properties block cannot
+   * hold the toggle: the write fails.
+   *
+   * Optimistic: the new value shows at once (one notify); on failure it goes back to the
+   * previous value unless something newer replaced it, and the error is rethrown. A no-op (the
+   * record already holds `expanded`, or the entity is gone) writes nothing.
+   */
+  public updateEntityPropsExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
+    const epoch = this.store.graphEpoch
+    const existing = this.liveRecord(entity)
+    if (!existing) return Promise.resolve()
+    const key = existing.uuid ?? existing.lowerName
+    const pending = this.propsExpandedWrites.get(key)
+    if (!pending && existing.propsExpanded === expanded) return Promise.resolve()
+    const previous = existing.propsExpanded
+
+    // Synchronous (before the first await), so the header re-renders right away.
+    if (previous !== expanded) this.store.upsertLocalEntity({ ...existing, propsExpanded: expanded })
+    // Toggles of one page are written one after another, so a quick expand → collapse never
+    // lands out of order: each write reads what the previous one wrote.
+    const run = (pending ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => this.writeEntityPropsExpanded(existing, expanded, previous, epoch))
+    this.propsExpandedWrites.set(key, run)
+    const cleanup = () => {
+      if (this.propsExpandedWrites.get(key) === run) this.propsExpandedWrites.delete(key)
+    }
+    run.then(cleanup, cleanup)
+    return run
+  }
+
+  /** In-flight Properties toggle writes per page (uuid, else lower name); see `updateEntityPropsExpanded`. */
+  private readonly propsExpandedWrites = new Map<string, Promise<void>>()
+
+  private async writeEntityPropsExpanded(
+    existing: EntityRecord,
+    expanded: boolean,
+    previous: boolean,
+    epoch: number
+  ): Promise<void> {
+    try {
+      this.assertGraph(epoch)
+      this.suppressEditedTouch(existing.originalName)
+      const block1Content = await this.patchPageBlock1(existing, {}, epoch, {
+        onlyExistingPropertiesBlock: true,
+        meta: (current) => ({ ...current, propsExpanded: expanded }),
+      })
+      if (block1Content === null) {
+        const page = await logseq.Editor.getPage(existing.uuid ?? existing.originalName)
+        this.assertGraph(epoch)
+        if (!page) throw new Error(`Page "${existing.originalName}" no longer exists.`)
+        throw new Error(`Could not save the Properties toggle of "${existing.originalName}".`)
+      }
+      // The write landed in this graph; never mirror it into a newer graph's store.
+      this.assertGraphAfterWrite(epoch)
+      const latest = this.liveRecord(existing)
+      // No notify: the toggle already shows; this only syncs the raw Block 1 fields. A newer
+      // toggle made while this write was queued or in flight keeps its own (optimistic) value.
+      if (latest) {
+        this.store.upsertLocalEntity(
+          {
+            ...latest,
+            ...block1RecordFields(block1Content),
+            ...(latest.propsExpanded !== expanded ? { propsExpanded: latest.propsExpanded } : {}),
+          },
+          false
+        )
+      }
+    } catch (err) {
+      if (this.store.graphEpoch === epoch) {
+        const latest = this.liveRecord(existing)
+        // Only undo our own optimistic value, never a newer change.
+        if (latest && latest.propsExpanded === expanded && previous !== expanded) {
+          this.store.upsertLocalEntity({ ...latest, propsExpanded: previous })
+        }
+      }
+      throw err
+    }
   }
 
   private async applyTaskFields(

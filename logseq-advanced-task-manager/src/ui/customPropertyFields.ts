@@ -259,12 +259,25 @@ function createPageLinksPill(
   def: CustomPropertyDef,
   raw: string | null
 ): HTMLSpanElement | null {
-  const { doc } = ctx
   const pages = raw === null ? [] : readNodePages(def, raw)
   if (pages.length === 0) return null
-  const { shown, hidden } = fitPageLinks(pages)
 
   const pill = createLinksPillShell(ctx, entity, def, 'latm-cprop-link-pill latm-cprop-page-pill')
+  pill.appendChild(createPageLinksList(ctx, pages))
+  return pill
+}
+
+/**
+ * The `.latm-cprop-page-links` list of a non-empty Page link value, shared by the header pill
+ * (U-62) and the unified Properties table (RED-2): the pages `fitPageLinks` keeps, each an
+ * `a.latm-cprop-page-link` (`data-latm-cprop-page-link="<page>"`, tooltip: the full name) that
+ * opens the page with `ctx.openPage` (Shift+Click: right sidebar) and keeps the click to itself,
+ * then a `+N` button (`data-latm-cprop-page-more`, tooltip: the hidden pages) whose clicks
+ * bubble to the surrounding control, which opens the editor.
+ */
+export function createPageLinksList(ctx: UiContext, pages: readonly string[]): HTMLSpanElement {
+  const { doc } = ctx
+  const { shown, hidden } = fitPageLinks(pages)
   const links = doc.createElement('span')
   links.className = 'latm-cprop-page-links'
   shown.forEach(({ name, text }, i) => {
@@ -289,7 +302,7 @@ function createPageLinksPill(
     links.appendChild(a)
   })
   if (hidden.length > 0) {
-    // Clicks bubble to the pill, which opens the editor.
+    // Clicks bubble to the surrounding pill / table row, which opens the editor.
     const more = doc.createElement('button')
     more.type = 'button'
     more.className = 'latm-progress-pill latm-labels-more-btn latm-cprop-page-more forbid-edit'
@@ -299,8 +312,7 @@ function createPageLinksPill(
     more.setAttribute('data-latm-cprop-page-more', String(hidden.length))
     links.appendChild(more)
   }
-  pill.appendChild(links)
-  return pill
+  return links
 }
 
 /** How many recently updated pages an empty Page link input suggests. */
@@ -949,7 +961,7 @@ function removeOption(ctx: UiContext, key: string, value: string): CustomPropert
 }
 
 /** The page(s) a Page link value holds, as chips of the `page-link` picker: at most one unless `multiple`. */
-function readNodePages(def: CustomPropertyDef, raw: string): string[] {
+export function readNodePages(def: CustomPropertyDef, raw: string): string[] {
   const value = readCustomPropertyValue(def, raw)
   if (Array.isArray(value)) return value.map(String)
   return value ? [String(value)] : []

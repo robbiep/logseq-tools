@@ -417,6 +417,53 @@ export function unmappedTextPropertyDef(key: string, entityType: EntityType): Cu
   return { key: key.trim().toLowerCase(), label: key.trim().toLowerCase(), type: 'text', appliesTo: entityType }
 }
 
+/** One custom property row of an entity's unified Properties table (RED-2). */
+export interface EntityCustomPropertyRow {
+  /** The configured definition, or the ad-hoc Text one of an unmapped key (U-43). */
+  def: CustomPropertyDef
+  /** An unmapped Block 1 property (no applicable definition, U-43). */
+  unmapped: boolean
+  /** The raw Block 1 value (`null` when unset). */
+  raw: string | null
+  /** Collapsed behind the table's `+ N empty` toggle (`isCustomPropertyValueEmpty`). */
+  empty: boolean
+}
+
+/**
+ * Whether a custom property value counts as empty in the Properties table (RED-2): unset or
+ * blank, a value that shows nothing, or a checkbox that is not checked (unchecked, unset or
+ * unreadable). A present but unreadable value (e.g. `budget:: lots`) is not empty: it is shown.
+ */
+export function isCustomPropertyValueEmpty(
+  def: Pick<CustomPropertyDef, 'type' | 'multiple'>,
+  raw: string | null | undefined
+): boolean {
+  if (def.type === 'checkbox') return readCustomPropertyValue(def, raw) !== true
+  if (typeof raw !== 'string' || !raw.trim()) return true
+  return formatCustomPropertyDisplay(def, raw).trim() === ''
+}
+
+/**
+ * The custom property rows of `entity` in the unified Properties table (RED-2): every
+ * definition that applies to its type (definition order), then its unmapped Block 1 properties
+ * as Text (U-43, Block 1 order), each flagged `empty` by `isCustomPropertyValueEmpty`.
+ */
+export function listEntityCustomPropertyRows(
+  defs: readonly CustomPropertyDef[] | undefined,
+  entity: { entityType: EntityType; customProperties: Readonly<Record<string, string>> }
+): EntityCustomPropertyRow[] {
+  const row = (def: CustomPropertyDef, unmapped: boolean): EntityCustomPropertyRow => {
+    const raw = entity.customProperties[def.key] ?? null
+    return { def, unmapped, raw, empty: isCustomPropertyValueEmpty(def, raw) }
+  }
+  return [
+    ...getCustomPropertyDefsFor(defs, entity.entityType).map((def) => row(def, false)),
+    ...getUnmappedCustomPropertyKeys(defs, entity.entityType, entity.customProperties).map((key) =>
+      row(unmappedTextPropertyDef(key, entity.entityType), true)
+    ),
+  ]
+}
+
 // =============================================================================
 // Values
 // =============================================================================
