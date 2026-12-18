@@ -109,6 +109,18 @@ describe('propsExpanded persistence (RED-2)', () => {
     expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
   })
 
+  it('a write landing after a newer toggle keeps the newer value in the store', async () => {
+    const task = store.getTask(TASK)!
+    const expand = mutations.updateEntityPropsExpanded(task, true)
+    const collapse = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, false)
+    expect(store.getTask(TASK)!.propsExpanded).toBe(false)
+    await expand
+    expect(store.getTask(TASK)!.propsExpanded).toBe(false)
+    await collapse
+    expect(store.getTask(TASK)!.propsExpanded).toBe(false)
+    expect(block1(TASK)).not.toContain('propsExpanded')
+  })
+
   it('survives a refresh and a fresh hydration of the page', async () => {
     await mutations.updateEntityPropsExpanded(store.getTask(TASK)!, true)
     await store.refreshPages([TASK])

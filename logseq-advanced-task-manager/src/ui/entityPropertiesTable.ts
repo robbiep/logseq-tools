@@ -118,9 +118,12 @@ export function renderEntityPropertiesTable(
   stopEvents(table, ['mousedown', 'mouseup'])
 
   let showEmpty = opts.showEmpty === true
+  let current = entity
   const render = () => {
-    table.replaceChildren(...buildTableContent(ctx, entity, showEmpty, () => {
+    table.replaceChildren(...buildTableContent(ctx, current, showEmpty, () => {
       showEmpty = !showEmpty
+      // Re-rendered from the record as cached now: it may have changed since the table was built.
+      current = latestEntity(ctx, entity)
       render()
       table.querySelector<HTMLElement>('[data-latm-props-empty-toggle]')?.focus()
       opts.onToggleShowEmpty?.(showEmpty)

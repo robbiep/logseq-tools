@@ -423,6 +423,7 @@ export class EntityMutations {
     this.recentRenameSources.clear()
     this.ownPageMoves.clear()
     this.suppressedEditedPages.clear()
+    this.propsExpandedWrites.clear()
   }
 
   /**
@@ -1224,14 +1225,41 @@ export class EntityMutations {
    * previous value unless something newer replaced it, and the error is rethrown. A no-op (the
    * record already holds `expanded`, or the entity is gone) writes nothing.
    */
-  public async updateEntityPropsExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
+  public updateEntityPropsExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
     const epoch = this.store.graphEpoch
     const existing = this.liveRecord(entity)
-    if (!existing || existing.propsExpanded === expanded) return
+    if (!existing) return Promise.resolve()
+    const key = existing.uuid ?? existing.lowerName
+    const pending = this.propsExpandedWrites.get(key)
+    if (!pending && existing.propsExpanded === expanded) return Promise.resolve()
+    const previous = existing.propsExpanded
 
     // Synchronous (before the first await), so the header re-renders right away.
-    this.store.upsertLocalEntity({ ...existing, propsExpanded: expanded })
+    if (previous !== expanded) this.store.upsertLocalEntity({ ...existing, propsExpanded: expanded })
+    // Toggles of one page are written one after another, so a quick expand → collapse never
+    // lands out of order: each write reads what the previous one wrote.
+    const run = (pending ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => this.writeEntityPropsExpanded(existing, expanded, previous, epoch))
+    this.propsExpandedWrites.set(key, run)
+    const cleanup = () => {
+      if (this.propsExpandedWrites.get(key) === run) this.propsExpandedWrites.delete(key)
+    }
+    run.then(cleanup, cleanup)
+    return run
+  }
+
+  /** In-flight Properties toggle writes per page (uuid, else lower name); see `updateEntityPropsExpanded`. */
+  private readonly propsExpandedWrites = new Map<string, Promise<void>>()
+
+  private async writeEntityPropsExpanded(
+    existing: EntityRecord,
+    expanded: boolean,
+    previous: boolean,
+    epoch: number
+  ): Promise<void> {
     try {
+      this.assertGraph(epoch)
       this.suppressEditedTouch(existing.originalName)
       const block1Content = await this.patchPageBlock1(existing, {}, epoch, {
         onlyExistingPropertiesBlock: true,
@@ -1246,14 +1274,24 @@ export class EntityMutations {
       // The write landed in this graph; never mirror it into a newer graph's store.
       this.assertGraphAfterWrite(epoch)
       const latest = this.liveRecord(existing)
-      // No notify: the toggle already shows; this only syncs the raw Block 1 fields.
-      if (latest) this.store.upsertLocalEntity({ ...latest, ...block1RecordFields(block1Content) }, false)
+      // No notify: the toggle already shows; this only syncs the raw Block 1 fields. A newer
+      // toggle made while this write was queued or in flight keeps its own (optimistic) value.
+      if (latest) {
+        this.store.upsertLocalEntity(
+          {
+            ...latest,
+            ...block1RecordFields(block1Content),
+            ...(latest.propsExpanded !== expanded ? { propsExpanded: latest.propsExpanded } : {}),
+          },
+          false
+        )
+      }
     } catch (err) {
       if (this.store.graphEpoch === epoch) {
         const latest = this.liveRecord(existing)
         // Only undo our own optimistic value, never a newer change.
-        if (latest && latest.propsExpanded === expanded) {
-          this.store.upsertLocalEntity({ ...latest, propsExpanded: existing.propsExpanded })
+        if (latest && latest.propsExpanded === expanded && previous !== expanded) {
+          this.store.upsertLocalEntity({ ...latest, propsExpanded: previous })
         }
       }
       throw err

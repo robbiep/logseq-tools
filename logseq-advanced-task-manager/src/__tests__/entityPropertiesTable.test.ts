@@ -205,6 +205,13 @@ describe('unified Properties table (RED-2)', () => {
       expect(row(table, 'cprop:qa')).toBeNull()
     })
 
+    it('re-renders from the record as the store holds it now', () => {
+      const table = render(task)
+      ctx.store.upsertLocalEntity({ ...task, customProperties: { ...task.customProperties, estimate: '8' } })
+      toggle(table)!.click()
+      expect(value(table, 'cprop:estimate').textContent).toBe('8')
+    })
+
     it('starts expanded when the view says so; a checked checkbox is populated', () => {
       const checked = { ...task, customProperties: { ...task.customProperties, docs: 'true' } }
       const table = render(checked, { showEmpty: true })
