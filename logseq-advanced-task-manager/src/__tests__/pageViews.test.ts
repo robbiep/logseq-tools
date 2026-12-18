@@ -10,7 +10,7 @@ import { serializeBlock1MetaComment } from '../model/latmBlock1'
 import { block1RecordFields } from '../model/properties'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
-import { STYLES } from '../styles'
+import { ENTITY_WIDE_QUERY, ENTITY_WIDE_RULES, STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
 import { closeAllPopovers } from '../ui/popoverManager'
 import {
@@ -1965,7 +1965,9 @@ describe('PageViewsManager (Task/Project detail views in Right Sidebar, B2.5)', 
 
     const regions = (state: 'collapsed' | 'expanded') =>
       document.querySelectorAll(`[data-latm-header-props="${state}"]`).length
-    const tables = (type: 'task' | 'project') => document.querySelectorAll(`[data-latm-props-table="${type}"]`).length
+    // Header tables only: the main view's Wide right rail (RED-6) always holds one more.
+    const tables = (type: 'task' | 'project') =>
+      document.querySelectorAll(`.latm-header-props [data-latm-props-table="${type}"]`).length
     // Default collapsed: single-line pills and a toggle in each of the 3 headers; no custom pills.
     expect(regions('collapsed')).toBe(3)
     expect(document.querySelectorAll('[data-latm-header-pills]').length).toBe(3)
@@ -2419,5 +2421,382 @@ describe('PageViewsManager (DT-4: background re-render during a title edit)', ()
     expect(document.querySelector('.latm-entity-title-input')).toBeNull()
     expect(document.querySelector('.latm-entity-title')?.textContent).toContain(task.title)
     expect(ctx.mutations.renameEntity).not.toHaveBeenCalled()
+  })
+})
+
+describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () => {
+  const OLD = 'Projects/(P-5) Q4 Launch'
+  const NEW = 'Projects/(P-5) Q4 Relaunch'
+  let currentPage: { originalName?: string; name?: string } | null
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let store: TaskManagerStore
+  let task: TaskRecord
+  let project: ProjectRecord
+
+  const mainEl = () => document.querySelector('#main-content-container') as HTMLElement
+  const pageEl = () => document.querySelector('#main-content-container .page') as HTMLElement
+  const rail = () => document.querySelector('[data-latm-mount="entity-rail"]') as HTMLElement | null
+  const setMainTitle = (name: string) => {
+    pageEl().querySelector('.ls-page-title .title')!.textContent = name
+  }
+  const openMain = async (entity: TaskRecord | ProjectRecord) => {
+    currentPage = { originalName: entity.originalName, name: entity.lowerName }
+    setMainTitle(entity.originalName)
+    await manager.sync()
+  }
+  const detailKeys = (root: ParentNode) =>
+    Array.from(root.querySelectorAll('[data-latm-page-info]')).map((r) => r.getAttribute('data-latm-page-info'))
+
+  beforeEach(() => {
+    task = createTaskRecord({
+      numericId: 42,
+      title: 'Call dad',
+      status: 'Todo',
+      project: OLD,
+      priority: 'High',
+      createdAt: 'Dec 12th, 2026 09:41',
+      editedAt: 'Dec 18th, 2026 14:03',
+      statusChangedAt: 'Dec 12th, 2026 14:52',
+      rawBlock1Content: 'status:: Todo',
+    })
+    project = createProjectRecord({
+      numericId: 5,
+      title: 'Q4 Launch',
+      uuid: 'page-p5',
+      status: 'Active',
+      rawBlock1Content: 'status:: Active',
+    })
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: { getCurrentPage: vi.fn(async () => currentPage), exitEditingMode: vi.fn() },
+    }
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="cp__sidebar-main-content">
+          <div class="page relative">
+            <div class="relative">
+              <div class="ls-page-title"><span class="title">Daily Notes</span></div>
+              <div class="page-blocks-inner"><div class="ls-block">Notes</div></div>
+              <div class="add-block">Add a block</div>
+            </div>
+            <div class="references page-linked"><div class="foldable-title"><h2>Linked References</h2></div></div>
+          </div>
+        </div>
+      </div>
+      <div id="right-sidebar">
+        <div class="sidebar-item-list"></div>
+      </div>`
+    store = createMockStore({
+      tasks: [task],
+      projects: [project],
+      settings: {
+        customProperties: [{ key: 'phase', label: 'Phase', type: 'text', appliesTo: 'both' }],
+      },
+      version: 1,
+    })
+    ctx = createMockUiContext({ store })
+    manager = new PageViewsManager(ctx)
+    // Same wiring as main.ts.
+    store.subscribe(() => manager.refreshMounted())
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    window.location.hash = ''
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('mounts the rail as a forbid-edit <aside> directly inside .page without moving Logseq nodes', async () => {
+    const page = pageEl()
+    const blocksInner = page.querySelector('.page-blocks-inner') as HTMLElement
+    const blocksParent = blocksInner.parentElement
+    const refs = page.querySelector('.references') as HTMLElement
+    const nativeChildren = Array.from(page.children)
+
+    await openMain(task)
+
+    const el = rail()!
+    expect(el).not.toBeNull()
+    expect(el.tagName).toBe('ASIDE')
+    expect(el.classList.contains('forbid-edit')).toBe(true)
+    expect(el.classList.contains('latm-entity-rail')).toBe(true)
+    expect(el.parentElement).toBe(page)
+    expect(page.lastElementChild).toBe(el)
+    // Non-destructive: Logseq's own nodes keep their parents and order.
+    expect(blocksInner.parentElement).toBe(blocksParent)
+    expect(refs.parentElement).toBe(page)
+    expect(Array.from(page.children).filter((c) => !c.hasAttribute('data-latm-mount'))).toEqual(nativeChildren)
+    // Left column order: header → notes → Status Change History → Linked References.
+    const header = page.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+    expect(header.nextElementSibling).toBe(blocksInner)
+    expect(refs.previousElementSibling?.getAttribute('data-latm-mount')).toBe('status-history')
+
+    // Host classes of the Wide layout.
+    expect(page.classList.contains('latm-entity-page')).toBe(true)
+    expect(mainEl().classList.contains('latm-entity-main-container')).toBe(true)
+  })
+
+  it('renders the always-visible Properties table and the Details section', async () => {
+    await openMain(task)
+    const el = rail()!
+
+    const props = el.querySelector('[data-latm-rail-section="properties"]') as HTMLElement
+    expect(props.querySelector('.latm-rail-heading')?.textContent).toBe('Properties')
+    const table = props.querySelector('[data-latm-props-table="task"]') as HTMLElement
+    expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('96px')
+    const rows = Array.from(table.querySelectorAll('[data-latm-prop-row]')).map((r) =>
+      r.getAttribute('data-latm-prop-row')
+    )
+    expect(rows.slice(0, 5)).toEqual(['status', 'priority', 'project', 'dates', 'labels'])
+    // Always visible, whatever the header's propsExpanded is.
+    expect(task.propsExpanded).toBeFalsy()
+    // The empty custom property hides behind `+ 1 empty`; the choice survives a re-render.
+    const toggle = props.querySelector('[data-latm-props-empty-toggle]') as HTMLButtonElement
+    expect(toggle).not.toBeNull()
+    expect(props.querySelector('[data-latm-cprop-row="phase"]')).toBeNull()
+    toggle.click()
+    expect(el.querySelector('[data-latm-cprop-row="phase"]')).not.toBeNull()
+    store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, priority: 'Low' })
+    expect(el.querySelector('[data-latm-cprop-row="phase"]')).not.toBeNull()
+
+    const details = el.querySelector('[data-latm-rail-section="details"]') as HTMLElement
+    expect(details.querySelector('.latm-rail-heading')?.textContent).toBe('Details')
+    // Not a clone: no Clones row.
+    expect(detailKeys(details)).toEqual(['created', 'edited', 'status-changed'])
+    expect(details.querySelector('[data-latm-page-info="created"] .latm-page-info-value')?.getAttribute('title')).toBe(
+      'Created: Dec 12th, 2026 09:41'
+    )
+  })
+
+  it('shows Clones as a clickable source pill, or a plain pill when the source is gone', async () => {
+    const source = createTaskRecord({ numericId: 1, title: 'Alpha', rawBlock1Content: 'status:: Todo' })
+    store.upsertLocalEntity(source)
+    store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, clones: source.originalName })
+    await openMain(store.getTask(task.lowerName)!)
+
+    const pill = rail()!.querySelector('[data-latm-page-info="clones"] .latm-ticket-pill') as HTMLElement
+    expect(pill.tagName).toBe('BUTTON')
+    expect(pill.textContent).toBe('T-1')
+    pill.click()
+    expect(ctx.openPage).toHaveBeenCalledWith(source.originalName, false)
+
+    store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, clones: 'Tasks/(T-9) Gone' })
+    const missing = rail()!.querySelector('[data-latm-page-info="clones"] .latm-ticket-pill') as HTMLElement
+    expect(missing.tagName).toBe('SPAN')
+    expect(missing.textContent).toBe('T-9')
+  })
+
+  it('causes zero DOM churn on unchanged scans and re-renders on a store change', async () => {
+    await openMain(task)
+    const el = rail()!
+    const firstSection = el.firstElementChild
+
+    const observer = new MutationObserver(() => {})
+    observer.observe(pageEl(), { subtree: true, childList: true, attributes: true, characterData: true })
+    await manager.sync()
+    manager.syncMainRoute()
+    await manager.sync()
+    expect(observer.takeRecords()).toEqual([])
+    observer.disconnect()
+    expect(rail()).toBe(el)
+    expect(el.firstElementChild).toBe(firstSection)
+
+    store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, status: 'Done' })
+    expect(rail()).toBe(el)
+    expect(el.firstElementChild).not.toBe(firstSection)
+    expect(el.querySelector('[data-latm-prop-row="status"]')?.textContent).toContain('Done')
+  })
+
+  it('re-attaches a rail that Logseq dropped from .page', async () => {
+    await openMain(task)
+    const el = rail()!
+    el.remove()
+    await manager.sync()
+    expect(rail()).toBe(el)
+    expect(el.parentElement).toBe(pageEl())
+  })
+
+  it('keeps the same rail node and its UI state across a rename', async () => {
+    await openMain(project)
+    const el = rail()!
+    ;(el.querySelector('[data-latm-props-empty-toggle]') as HTMLButtonElement).click()
+    expect(el.querySelector('[data-latm-cprop-row="phase"]')).not.toBeNull()
+
+    store.renameLocalEntity(OLD, NEW)
+    expect(rail()).toBe(el)
+    currentPage = { originalName: NEW, name: NEW.toLowerCase() }
+    setMainTitle(NEW)
+    await manager.sync()
+    expect(rail()).toBe(el)
+    expect(document.querySelectorAll('[data-latm-mount="entity-rail"]').length).toBe(1)
+    expect(el.querySelector('[data-latm-cprop-row="phase"]')).not.toBeNull()
+    expect(pageEl().classList.contains('latm-entity-page')).toBe(true)
+  })
+
+  it('never mounts a rail or Wide host classes for Right Sidebar items', async () => {
+    const item = buildSidebarPageItem(task.originalName)
+    ;(document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement).prepend(item)
+    await manager.sync()
+
+    expect(item.querySelector('[data-latm-mount="task-header"]')).not.toBeNull()
+    expect(rail()).toBeNull()
+    expect(document.querySelector('.latm-entity-page')).toBeNull()
+    expect(mainEl().classList.contains('latm-entity-main-container')).toBe(false)
+  })
+
+  it('removes the rail and host classes when navigating away, to the Hub, on graph switch and on destroy', async () => {
+    const isClean = () =>
+      rail() === null &&
+      !pageEl().classList.contains('latm-entity-page') &&
+      !mainEl().classList.contains('latm-entity-main-container')
+
+    await openMain(task)
+    currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+    setMainTitle('Daily Notes')
+    await manager.sync()
+    expect(isClean()).toBe(true)
+
+    await openMain(task)
+    currentPage = { originalName: 'Tasks Hub', name: 'tasks hub' }
+    setMainTitle('Tasks Hub')
+    await manager.sync()
+    expect(isClean()).toBe(true)
+    expect(mainEl().classList.contains('latm-hub-main-container')).toBe(true)
+
+    await openMain(task)
+    expect(rail()).not.toBeNull()
+    manager.resetForGraphChange()
+    expect(isClean()).toBe(true)
+
+    await openMain(project)
+    expect(rail()).not.toBeNull()
+    manager.destroy()
+    expect(isClean()).toBe(true)
+  })
+
+  it('removes stray rails and Wide host classes on destroy', () => {
+    const stray = document.createElement('aside')
+    stray.setAttribute('data-latm-mount', 'entity-rail')
+    pageEl().appendChild(stray)
+    pageEl().classList.add('latm-entity-page')
+    mainEl().classList.add('latm-entity-main-container')
+    manager.destroy()
+    expect(rail()).toBeNull()
+    expect(document.querySelector('.latm-entity-page, .latm-entity-main-container')).toBeNull()
+  })
+
+  it('ships the Wide container query, auto-widening and the hidden-by-default rail and button CSS', () => {
+    expect(STYLES).toContain(`${ENTITY_WIDE_QUERY} {`)
+    expect(ENTITY_WIDE_QUERY).toBe('@container latm-entity-page (min-width: 860px)')
+    const css = STYLES.replace(/\s+/g, ' ')
+    // The whole pane is measured; Logseq's default content width (810px) is kept until the panel opens.
+    expect(css).toContain('.latm-entity-main-container { container: latm-entity-page / inline-size; }')
+    expect(css).not.toMatch(/(^|\} )\.latm-entity-main-container \.cp__sidebar-main-content \{/)
+    expect(css).toMatch(/\[data-latm-mount="entity-rail"\] \{ display: none;/)
+    expect(css).toMatch(/\.latm-side-panel-toggle \{ display: none;/)
+    const wide = ENTITY_WIDE_RULES.replace(/\s+/g, ' ')
+    expect(wide).toContain(
+      '.latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content { width: 100%; max-width: min(1000px, 100%); }'
+    )
+    expect(wide).toContain('.ls-wide-mode .latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content')
+    // >= 860px: the header's side panel button shows; the two-pane layout needs the open panel.
+    expect(wide).toContain('.latm-entity-page .latm-header-props-toggle-cell .latm-side-panel-toggle { display: inline-flex; }')
+    expect(wide).toContain(
+      '.latm-entity-page.latm-entity-side-panel { display: grid; grid-template-columns: minmax(0, 1fr) 295px; column-gap: 28px; align-items: start; }'
+    )
+    expect(wide).not.toMatch(/\.latm-entity-page \{/)
+    expect(wide).toContain(
+      '.latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) { grid-column: 1; min-width: 0; }'
+    )
+    expect(wide).toMatch(
+      /\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; grid-row: 1 \/ span 20; align-self: start; --latm-rail-offset: 40px; margin-top: var\(--latm-rail-offset\); position: sticky; top: 16px;/
+    )
+    // Flat header without (i) or the inline properties region; Tasks without its top divider/padding.
+    expect(wide).toContain(
+      '.latm-entity-page.latm-entity-side-panel .latm-entity-header { padding: 0; border: none; border-radius: 0; background: transparent; }'
+    )
+    expect(wide).toContain(
+      '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn, .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props { display: none; }'
+    )
+    expect(wide).toContain(
+      '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card { padding-top: 0; border-top: none; }'
+    )
+    // Never scoped to the Right Sidebar's compact items.
+    expect(ENTITY_WIDE_RULES).not.toContain('latm-entity-compact')
+  })
+
+  describe('side panel toggle', () => {
+    const sidePanelOn = () => {
+      const onPage = pageEl().classList.contains('latm-entity-side-panel')
+      // The main pane carries it too (widening); both always agree.
+      expect(mainEl().classList.contains('latm-entity-side-panel')).toBe(onPage)
+      return onPage
+    }
+    const headerBtn = () =>
+      document.querySelector('[data-latm-mount="task-header"] [data-latm-side-panel-toggle="open"]') as HTMLButtonElement
+    const railBtn = () => rail()!.querySelector('[data-latm-side-panel-toggle="close"]') as HTMLButtonElement
+
+    it('is off by default, with the open button right of the table toggle and the close button in the rail heading', async () => {
+      await openMain(task)
+      expect(sidePanelOn()).toBe(false)
+
+      const btn = headerBtn()
+      expect(btn).not.toBeNull()
+      expect(btn.parentElement?.classList.contains('latm-header-props-toggle-cell')).toBe(true)
+      expect(btn.previousElementSibling?.hasAttribute('data-latm-props-toggle')).toBe(true)
+      expect(btn.getAttribute('aria-pressed')).toBe('false')
+
+      const close = railBtn()
+      expect(close.parentElement?.classList.contains('latm-rail-heading-row')).toBe(true)
+      expect(close.previousElementSibling?.textContent).toBe('Properties')
+      expect(close.getAttribute('aria-pressed')).toBe('true')
+    })
+
+    it('opens and closes the two-pane layout without re-rendering, moving focus to the other button', async () => {
+      await openMain(task)
+      const header = document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild
+      const railContent = rail()!.firstElementChild
+
+      headerBtn().focus()
+      headerBtn().click()
+      expect(sidePanelOn()).toBe(true)
+      expect(document.activeElement).toBe(railBtn())
+      expect(document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild).toBe(header)
+      expect(rail()!.firstElementChild).toBe(railContent)
+
+      railBtn().click()
+      expect(sidePanelOn()).toBe(false)
+      expect(document.activeElement).toBe(headerBtn())
+    })
+
+    it('stays open across entity pages and graph switches, and is removed with the view', async () => {
+      await openMain(task)
+      headerBtn().click()
+      await openMain(project)
+      expect(sidePanelOn()).toBe(true)
+
+      currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+      setMainTitle('Daily Notes')
+      await manager.sync()
+      expect(sidePanelOn()).toBe(false)
+
+      manager.resetForGraphChange()
+      await openMain(task)
+      expect(sidePanelOn()).toBe(true)
+
+      manager.destroy()
+      expect(sidePanelOn()).toBe(false)
+    })
+
+    it('has no side panel button in Right Sidebar headers', async () => {
+      const item = buildSidebarPageItem(task.originalName)
+      ;(document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement).prepend(item)
+      await manager.sync()
+      expect(item.querySelector('[data-latm-mount="task-header"]')).not.toBeNull()
+      expect(item.querySelector('[data-latm-side-panel-toggle]')).toBeNull()
+    })
+
   })
 })

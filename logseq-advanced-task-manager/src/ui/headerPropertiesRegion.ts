@@ -27,7 +27,12 @@
  * shows below it with a narrower label column (`--latm-header-props-label-width`: 124px at
  * Default, 96px compact). Both toggles flip the same persisted `propsExpanded`.
  *
- * The Wide (right rail, RED-6) layout is not handled here.
+ * **Side panel toggle (RED-6, main view only):** when the view state has `onToggleSidePanel`, the
+ * right cell also holds the side panel button (`createSidePanelToggle`), right of the table toggle.
+ * CSS shows it only while the page is at least 860px wide (`ENTITY_WIDE_RULES` in `styles.ts`).
+ * With the side panel open, the whole region is hidden by CSS and the right rail
+ * (`ui/entityRail.ts`) shows the always visible Properties table instead; the region stays
+ * rendered, so opening/closing the panel or crossing 860px never re-renders.
  */
 
 import { countPopulatedCustomProperties } from '../model/customProperties'
@@ -64,6 +69,8 @@ export const PROPS_TOGGLE_COLLAPSE_TITLE = 'Collapse properties back to pills'
 export interface HeaderPropertiesViewState {
   /** Whether the expanded table shows empty custom properties (session-only, per view). */
   propsShowEmpty?: boolean
+  /** Main view only (RED-6): toggles the side panel; adds the side panel button when set. */
+  onToggleSidePanel?: () => void
 }
 
 export interface HeaderPropertiesRegionOptions {
@@ -198,6 +205,37 @@ export function createPropsSectionToggle(ctx: UiContext, entity: Entity): HTMLBu
   return btn
 }
 
+/** Side panel button tooltips (RED-6). */
+export const SIDE_PANEL_OPEN_TITLE = 'Show properties in side panel'
+export const SIDE_PANEL_CLOSE_TITLE = 'Hide side panel'
+
+/**
+ * The side panel button (RED-6): `open` in the header's table toggle cell (panel closed), `close`
+ * in the right rail's Properties heading (panel open). Each is only shown in its own state (CSS),
+ * so neither re-renders on a toggle; `onToggle` flips the main view's panel.
+ */
+export function createSidePanelToggle(
+  doc: Document,
+  action: 'open' | 'close',
+  onToggle: () => void
+): HTMLButtonElement {
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = `latm-side-panel-toggle${action === 'close' ? ' latm-side-panel-toggle-active' : ''} forbid-edit`
+  btn.setAttribute('data-latm-side-panel-toggle', action)
+  btn.setAttribute('aria-pressed', String(action === 'close'))
+  btn.title = action === 'open' ? SIDE_PANEL_OPEN_TITLE : SIDE_PANEL_CLOSE_TITLE
+  btn.setAttribute('aria-label', btn.title)
+  btn.appendChild(createUiIcon(doc, 'openPanel', 14))
+  stopEvents(btn, ['mousedown', 'mouseup'])
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    onToggle()
+  })
+  return btn
+}
+
 /** Renders `entity`'s properties region, Default and compact forms (see the module comment). */
 export function renderHeaderPropertiesRegion(
   ctx: UiContext,
@@ -227,6 +265,9 @@ export function renderHeaderPropertiesRegion(
   const toggleCell = doc.createElement('div')
   toggleCell.className = 'latm-header-props-toggle-cell'
   toggleCell.appendChild(createPropsTableToggle(ctx, entity))
+  if (opts.viewState.onToggleSidePanel) {
+    toggleCell.appendChild(createSidePanelToggle(doc, 'open', opts.viewState.onToggleSidePanel))
+  }
 
   region.append(createPropsSectionToggle(ctx, entity), main, toggleCell)
   return region

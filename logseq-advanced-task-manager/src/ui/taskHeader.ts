@@ -66,6 +66,11 @@ export interface TaskViewState {
   showCompleted?: boolean
   /** Session-only (per view): the expanded Properties table shows empty custom properties (RED-3). */
   propsShowEmpty?: boolean
+  /**
+   * Main view only (RED-6): toggles the Wide layout's side panel (right rail). Set, the header's
+   * table toggle cell and the rail's Properties heading get a side panel toggle button.
+   */
+  onToggleSidePanel?: () => void
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
   selectionAnchor?: { current: string | null }
@@ -204,7 +209,8 @@ export function renderTaskHeader(
   const spacer = doc.createElement('div')
   spacer.className = 'latm-identity-spacer'
 
-  // RED-1: `(i)` Page Info (timestamps + clone source) directly left of `•••`.
+  // RED-1: `(i)` Page Info (timestamps + clone source) directly left of `•••`. Hidden by CSS in
+  // the Wide layout (RED-6), whose right rail shows the same Details.
   identityRow.append(
     currentSep,
     currentCrumb,
@@ -346,7 +352,8 @@ export function renderTaskHeader(
   renderTitleDisplay()
   card.appendChild(titleRow)
 
-  // 3. Properties region (RED-3): the single-line built-in pills (collapsed) or the unified
+  // 3. Properties region (RED-3; hidden by CSS in the Wide layout, RED-6, where the right rail holds
+  // the Properties table): the single-line built-in pills (collapsed) or the unified
   // Properties table (expanded), with the table toggle anchored in the top-right cell.
   card.appendChild(
     renderHeaderPropertiesRegion(ctx, task, {

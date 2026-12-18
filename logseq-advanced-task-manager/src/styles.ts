@@ -106,6 +106,99 @@ export const ENTITY_COMPACT_HEADER_RULES = `
 }
 `
 
+/**
+ * RED-6: the container query of the Wide (>= 860px) Task/Project detail layout. The container is
+ * the main pane, `#main-content-container`, while a detail view is mounted there
+ * (`.latm-entity-main-container`, set by `PageViewsManager`), so the query measures the whole
+ * pane (not Logseq's default content width) and never matches in the Right Sidebar.
+ */
+export const ENTITY_WIDE_QUERY = '@container latm-entity-page (min-width: 860px)'
+
+/**
+ * The Wide layout (RED-6), inside `ENTITY_WIDE_QUERY` only:
+ *
+ * - The header's side panel button (`[data-latm-side-panel-toggle="open"]`, right of the table
+ *   toggle) is shown; it is hidden below 860px.
+ * - With the side panel open (`.latm-entity-side-panel` on the page and on
+ *   `#main-content-container`, off by default), `.cp__sidebar-main-content` is auto-widened like
+ *   the Hub (up to 1000px, full width in Logseq Wide Mode; Logseq's default width otherwise) and
+ *   `.latm-entity-page` (Logseq's main `.page`) becomes a `minmax(0, 1fr) 295px` grid. Every
+ *   other direct child (the `.relative` wrapper with the header, `.page-blocks-inner` and
+ *   `.add-block`, the Status Change History mount, `.references`) flows in column 1 in DOM order;
+ *   the `entity-rail` mount sits in column 2 across the rows, pushed down by `--latm-rail-offset`
+ *   (40px) so it starts level with the Tasks/Subtasks row, and sticky
+ *   while `#main-content-container` scrolls. The header goes flat (no card border, background or
+ *   padding), hides its `(i)` button and properties region (the rail holds the Properties table
+ *   and Details instead), and the Tasks/Subtasks section loses its top divider and top padding.
+ *
+ * Nothing here re-renders: toggling the panel or crossing 860px only changes which rules apply.
+ */
+export const ENTITY_WIDE_RULES = `
+.latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content {
+  width: 100%;
+  max-width: min(1000px, 100%);
+}
+
+.latm-entity-main-container.latm-entity-side-panel .latm-entity-page,
+.latm-entity-main-container.latm-entity-side-panel .latm-entity-page .page-inner {
+  max-width: 100%;
+}
+
+.ls-wide-mode .latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content,
+.is-wide-mode .latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content,
+.latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content.wide {
+  max-width: 100%;
+}
+
+.latm-entity-page .latm-header-props-toggle-cell .latm-side-panel-toggle {
+  display: inline-flex;
+}
+
+.latm-entity-page.latm-entity-side-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 295px;
+  column-gap: 28px;
+  align-items: start;
+}
+
+.latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) {
+  grid-column: 1;
+  min-width: 0;
+}
+
+.latm-entity-page.latm-entity-side-panel > [data-latm-mount="entity-rail"] {
+  display: flex;
+  grid-column: 2;
+  grid-row: 1 / span 20;
+  align-self: start;
+  --latm-rail-offset: 40px;
+  margin-top: var(--latm-rail-offset);
+  position: sticky;
+  top: 16px;
+}
+
+.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-side-panel-toggle {
+  display: inline-flex;
+}
+
+.latm-entity-page.latm-entity-side-panel .latm-entity-header {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn,
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props {
+  display: none;
+}
+
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card {
+  padding-top: 0;
+  border-top: none;
+}
+`
+
 export const STYLES = `
 /* ==========================================================================
    logseq-advanced-task-manager scoped styles (.latm-*)
@@ -205,6 +298,70 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 .is-wide-mode .latm-hub-main-container .cp__sidebar-main-content,
 .latm-hub-main-container .cp__sidebar-main-content.wide {
   max-width: 100%;
+}
+
+/* RED-6: while a Task/Project detail view is mounted, the main pane is the size container of the
+   Wide layout (ENTITY_WIDE_QUERY), so the 860px check sees the whole pane, not Logseq's default
+   content width (which stays as is until the side panel opens, see ENTITY_WIDE_RULES). */
+.latm-entity-main-container {
+  container: latm-entity-page / inline-size;
+}
+
+/* RED-6: the Wide layout's right rail (ui/entityRail.ts). Hidden unless ENTITY_WIDE_RULES show
+   it (side panel open, >= 860px main view). Taller than the window, it scrolls on its own while
+   it sticks. */
+[data-latm-mount="entity-rail"] {
+  display: none;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-left: 20px;
+  border-left: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
+  font-size: 12px;
+  color: var(--ls-primary-text-color, inherit);
+}
+
+.latm-rail-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 0 6px 6px;
+}
+
+.latm-rail-heading {
+  padding: 0 6px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-rail-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 6px 0;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-rail-heading-row .latm-rail-heading,
+.latm-rail-details .latm-rail-heading {
+  padding: 0 0 2px;
+}
+
+.latm-rail-details .latm-page-info-row-clones {
+  padding-top: 4px;
+  border-top: none;
+}
+
+.latm-rail-details .latm-ticket-pill {
+  font-size: 10.5px;
+  padding: 0 6px;
 }
 
 /* ---------- Inline Task & Project Pills ---------- */
@@ -1325,6 +1482,49 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 .latm-header-props-toggle-cell {
   display: flex;
+  gap: 6px;
+}
+
+/* RED-6: the side panel button (headerPropertiesRegion.ts createSidePanelToggle). Hidden unless
+   ENTITY_WIDE_RULES show it (>= 860px main view: in the header while the panel is closed, in the
+   rail's Properties heading while it is open). Same height and frame as the table toggle. */
+.latm-side-panel-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--latm-header-pill-height, 30px);
+  min-width: var(--latm-header-pill-height, 30px);
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+}
+
+.latm-side-panel-toggle:hover {
+  border-color: var(--ls-link-text-color, #3b82f6);
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
+  color: var(--ls-primary-text-color, #0f172a);
+}
+
+.latm-side-panel-toggle:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
+}
+
+.latm-side-panel-toggle-active,
+.latm-side-panel-toggle-active:hover {
+  border-color: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 45%, transparent);
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 12%, transparent);
+  color: var(--ls-link-text-color, #3b82f6);
+}
+
+.latm-rail-heading-row .latm-side-panel-toggle {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
 }
 
 /* Strictly one line, fitted by ui/headerLabelsFit.ts: no pill flex-shrinks; when the row is short
@@ -5962,6 +6162,12 @@ ${tableLayoutCss()}
 .latm-cprop-options .latm-cprop-option-input {
   flex: 1 1 140px;
   min-width: 120px;
+}
+
+/* RED-6: the Wide layout (side panel button, two-pane layout while the panel is open). Its
+   selectors out-rank the base rules they override, so its place in STYLES does not matter. */
+${ENTITY_WIDE_QUERY} {
+${ENTITY_WIDE_RULES}
 }
 
 /* RED-5: the narrow Tasks/Subtasks header row. After the base rules it overrides (same
