@@ -12,6 +12,7 @@ import { createUiIcon } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
+import { blurFocusedTextEntry } from './textSelectionGuard'
 import { beginTitleEdit } from './titleEditGuard'
 import { showErrorMessageToast } from '../reportFailure'
 
@@ -215,16 +216,21 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
     }
   }
 
-  // Targets that keep their own click behavior (links, Open button, the rename input).
+  // Targets that keep their own click behavior (links, Open button, the rename input). Any
+  // button inside the area, current or future, opts out of modifier-click opening too.
   const ownClickSelector = '.latm-title-page-link, .latm-row-open-btn, input, button'
 
   // A modifier mousedown on the display text would start (or extend) a text selection; block
   // it so Shift+Click opens the sidebar without highlighting. The rename input is skipped (it
   // also stops its own mousedown), so Shift+Click still extends text selection while editing.
+  // Cancelling mousedown also keeps focus where it is, so a rename open in another row is
+  // blurred here: its commit-on-blur runs before this click navigates away.
   area.addEventListener('mousedown', (e) => {
     if (editing || e.button !== 0 || !getTitleModifierOpenTarget(e)) return
-    if (asHostElement(e.target)?.closest(ownClickSelector)) return
+    const target = asHostElement(e.target)
+    if (!target || target.closest(ownClickSelector)) return
     e.preventDefault()
+    blurFocusedTextEntry(doc, target)
   })
 
   area.addEventListener('click', (e) => {

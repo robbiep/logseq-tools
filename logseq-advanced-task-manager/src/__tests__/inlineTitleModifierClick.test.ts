@@ -149,6 +149,44 @@ describe('inline title area modifier-click (U-74)', () => {
     expect(input()).toBe(el)
   })
 
+  it.each([
+    ['Cmd', { metaKey: true }, false],
+    ['Shift', { shiftKey: true }, true],
+  ] as const)(
+    '%s+Click on another title commits a rename open in this row before opening',
+    (_label, mods, sidebar) => {
+      const renameSpy = vi
+        .spyOn(ctx.mutations, 'renameEntity')
+        .mockResolvedValue({ renamed: true, titleChanged: true, newPageName: 'Tasks/(T-5) Renamed' })
+      const { titleEl, input } = mount()
+      click(titleEl)
+      const el = input()!
+      el.value = 'Renamed'
+
+      const rowB = document.createElement('div')
+      document.body.appendChild(rowB)
+      const areaB = createInlineTitleArea({
+        doc: document,
+        ctx,
+        entityType: 'task',
+        ticketId: 'T-6',
+        originalName: 'Tasks/(T-6) Other',
+        title: 'Other',
+        titleClassName: 'latm-row-title',
+        rowEl: rowB,
+      })
+      rowB.appendChild(areaB)
+      const titleB = areaB.querySelector('.latm-row-title') as HTMLElement
+
+      expect(document.activeElement).toBe(el)
+      expect(mousedown(titleB, mods).defaultPrevented).toBe(true)
+      expect(document.activeElement).not.toBe(el)
+      expect(renameSpy).toHaveBeenCalledExactlyOnceWith('Tasks/(T-5) Original', 'Renamed')
+      click(titleB, mods)
+      expect(openPage).toHaveBeenCalledExactlyOnceWith('Tasks/(T-6) Other', sidebar)
+    }
+  )
+
   it('bulk row selection keeps precedence over modifier-click navigation', () => {
     const root = document.createElement('div')
     document.body.appendChild(root)

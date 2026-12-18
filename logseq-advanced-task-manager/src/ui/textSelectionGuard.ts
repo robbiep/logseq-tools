@@ -13,7 +13,20 @@ import { asHostElement } from './dom'
  * Cancelling `mousedown` also keeps focus where it is, so a focused text field (e.g. an inline
  * title edit) is blurred explicitly to keep its commit-on-blur behavior.
  */
-const TEXT_ENTRY_SELECTOR = 'input, textarea, select, [contenteditable="true"], [contenteditable=""]'
+export const TEXT_ENTRY_SELECTOR =
+  'input, textarea, select, [contenteditable="true"], [contenteditable=""]'
+
+/**
+ * After a cancelled `mousedown` (which keeps focus where it is), blur the focused text field
+ * unless it is the click `target`, so its commit-on-blur still runs. With `within`, only a field
+ * inside that element is blurred.
+ */
+export function blurFocusedTextEntry(doc: Document, target: Element, within?: Element): void {
+  const active = asHostElement(doc.activeElement)
+  if (!active || active === target || !active.matches(TEXT_ENTRY_SELECTOR)) return
+  if (within && !within.contains(active)) return
+  active.blur()
+}
 
 /** Binds the guard to `root`; returns its cleanup. */
 export function bindHubTextSelectionGuard(root: HTMLElement): () => void {
@@ -22,10 +35,7 @@ export function bindHubTextSelectionGuard(root: HTMLElement): () => void {
     const target = asHostElement(e.target)
     if (!target || target.closest(TEXT_ENTRY_SELECTOR)) return
     e.preventDefault()
-    const active = asHostElement(root.ownerDocument.activeElement)
-    if (active && active !== target && root.contains(active) && active.matches(TEXT_ENTRY_SELECTOR)) {
-      active.blur()
-    }
+    blurFocusedTextEntry(root.ownerDocument, target, root)
   }
   root.addEventListener('mousedown', onMouseDown, true)
   return () => root.removeEventListener('mousedown', onMouseDown, true)
