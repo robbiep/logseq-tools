@@ -68,7 +68,7 @@ export function renderEntityRail(
   const details = doc.createElement('section')
   details.className = 'latm-rail-section latm-rail-details'
   details.setAttribute('data-latm-rail-section', 'details')
-  details.append(createHeading(doc, 'Details'), ...createEntityDetailRows(ctx, entity, { omitClonesWhenNone: true }))
+  details.append(createHeading(doc, 'Details'), ...createEntityDetailRows(ctx, entity))
 
   container.replaceChildren(props, details)
 }
