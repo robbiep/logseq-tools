@@ -13,9 +13,11 @@
  *    `+N` badge), down to `<tag> +N` (every label in the badge, `headerLabelsMinWidth`), which is
  *    never cut further.
  * 2. Then Project, then Dates, each down to its CSS `min-width` (their text cut with `…`): the
- *    fit gives them an inline `width`. Status and Priority (no length `min-width`) never shrink.
- * 3. Only below all of those minimums (narrower than the Default layout's 560px) does the row
- *    clip at its edge.
+ *    fit gives them an inline `width`; then each switches to its compact form.
+ * 3. Then Priority, then Status (`markHeaderTextFit`, last to give way, in reverse row order)
+ *    drop their text and keep only their icon (their name stays in `aria-label`, and in the
+ *    tooltip while compact). They are never cut with `…`.
+ * 4. Only below all of those smallest forms does the row clip at its edge.
  *
  * Everything is read from the live DOM, so the CSS stays the one source of truth: the row's
  * content box and gap, each earlier pill's full width (any width a previous fit gave it is
@@ -122,6 +124,11 @@ export interface HeaderRowPill {
    * after `min`; `min` for a pill with no such form.
    */
   compact: number
+  /**
+   * Gives way only after every other pill (`markHeaderTextFit`: Status, Priority); late pills
+   * give way in reverse row order.
+   */
+  late?: boolean
 }
 
 export interface HeaderRowPlan {
@@ -138,7 +145,8 @@ export interface HeaderRowPlan {
  * module comment): the labels pill gives way first, down to `labelsMin` (`<tag> +N`); then each
  * shrinkable pill in row order (Project, then Dates): first cut down to its `min`, then, if that
  * is still not enough, switched to its `compact` form (any room that frees beyond the shortfall
- * goes to the labels). Status and Priority (`min === compact === natural`) never shrink. `gap` is
+ * goes to the labels); then the `late` pills in reverse row order (Priority, then Status), each
+ * switched to its compact form. A pill with `min === compact === natural` never shrinks. `gap` is
  * the row's gap, one after each of `pills`.
  */
 export function planHeaderRow(
@@ -150,7 +158,10 @@ export function planHeaderRow(
   const widths = pills.map((p) => p.natural)
   const compact = pills.map(() => false)
   let deficit = labelsMin - (lineWidth - widths.reduce((sum, w) => sum + w + gap, 0))
-  for (let i = 0; i < pills.length && deficit > 0; i++) {
+  const indices = pills.map((_, i) => i)
+  const order = [...indices.filter((i) => !pills[i]!.late), ...indices.filter((i) => pills[i]!.late).reverse()]
+  for (const i of order) {
+    if (deficit <= 0) break
     const { natural, min, compact: compactWidth } = pills[i]!
     const cut = Math.max(0, natural - min)
     if (deficit <= cut) {
@@ -175,6 +186,23 @@ const FIT_SHRINK_ATTR = 'data-latm-fit-shrink'
 const FIT_DROP_ATTR = 'data-latm-fit-drop'
 /** Set on a header pill shown in its compact form (CSS hides its `FIT_DROP_ATTR` parts). */
 export const FIT_COMPACT_ATTR = 'data-latm-fit-compact'
+/** Marks a header pill that gives way after all the others (`HeaderRowPill.late`). */
+const FIT_LATE_ATTR = 'data-latm-fit-late'
+/** A header pill's tooltip while it is in its compact form (its text is hidden then). */
+const FIT_COMPACT_TITLE_ATTR = 'data-latm-fit-compact-title'
+
+/**
+ * Header Status / Priority pill: the last to give way (`late`, Priority before Status); its text
+ * is then hidden, leaving its icon, never cut with `…`. Its name (`<name>: <text>`) is its
+ * `aria-label`, and its tooltip while compact.
+ */
+export function markHeaderTextFit(pill: HTMLElement, text: HTMLElement, name: string): void {
+  text.setAttribute(FIT_DROP_ATTR, '')
+  pill.setAttribute(FIT_LATE_ATTR, '')
+  const label = `${name}: ${text.textContent ?? ''}`
+  pill.setAttribute('aria-label', label)
+  pill.setAttribute(FIT_COMPACT_TITLE_ATTR, label)
+}
 
 /**
  * Header Project pill (Tasks): when the row is short the title is cut with `…` down to one
@@ -243,7 +271,10 @@ export function readHeaderLabelsLayout(
   }
   for (const el of before) {
     if (el.style.width) el.style.width = ''
-    if (el.hasAttribute(FIT_COMPACT_ATTR)) el.removeAttribute(FIT_COMPACT_ATTR)
+    if (el.hasAttribute(FIT_COMPACT_ATTR)) {
+      el.removeAttribute(FIT_COMPACT_ATTR)
+      if (el.hasAttribute(FIT_COMPACT_TITLE_ATTR)) el.removeAttribute('title')
+    }
   }
   const barStyle = win.getComputedStyle(bar)
   const barRect = bar.getBoundingClientRect()
@@ -271,7 +302,7 @@ export function readHeaderLabelsLayout(
       const gap = px(win.getComputedStyle(el).columnGap)
       compact = Math.ceil(natural - drops.reduce((sum, d) => sum + d.getBoundingClientRect().width + gap, 0))
     }
-    return { el, natural, min, compact: Math.min(compact, min) }
+    return { el, natural, min, compact: Math.min(compact, min), late: el.hasAttribute(FIT_LATE_ATTR) }
   })
   const pillStyle = win.getComputedStyle(pill)
   const gap = px(pillStyle.columnGap) || HEADER_CHIP_GAP
@@ -366,8 +397,11 @@ export function bindHeaderLabelsFit(
     // The earlier pills were read at full width; give the ones that must give way their width.
     layout.pills.forEach(({ el, natural }, i) => {
       const width = row.widths[i]!
-      if (row.compact[i]) el.setAttribute(FIT_COMPACT_ATTR, '')
-      else if (width < natural) el.style.width = `${width}px`
+      if (row.compact[i]) {
+        el.setAttribute(FIT_COMPACT_ATTR, '')
+        const title = el.getAttribute(FIT_COMPACT_TITLE_ATTR)
+        if (title) el.title = title
+      } else if (width < natural) el.style.width = `${width}px`
     })
     if (labels.length === 0) return
     const plan = planHeaderLabels(labels, measure, { ...layout, rowRoom: row.labelsRoom })

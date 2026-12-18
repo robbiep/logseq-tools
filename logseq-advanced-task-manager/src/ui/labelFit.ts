@@ -10,6 +10,10 @@
  * short when it alone is wider than the column), so `Short`, `Long label name`, `QA` renders as
  * `(Short) (Long…) (+1)` (where the `…` falls depends on the font).
  *
+ * The Task/Project Properties table (RED-8, `ui/propsRowFit.ts`) uses the same rule for its
+ * Labels, select, multi-select and Page link rows, with a stricter `minChars` of
+ * `PROPS_FIT_MIN_CHARS` (10) and the room read from the live row instead of a fixed width.
+ *
  * Widths are computed from the label text (`LabelTextMeasurer`), not read from the DOM, so a
  * table of thousands of rows (built detached, `content-visibility: auto`) needs no layout pass.
  * The CSS still truncates the last shown pill (`.latm-label-pill-shrink`), so a small measuring
@@ -31,6 +35,13 @@ export interface LabelFitMetrics {
   pillChrome: number
   /** The `+N` badge's horizontal padding + border, px. */
   badgeChrome: number
+  /**
+   * Fewest characters of a cut-short pill's name worth showing (default `MIN_VISIBLE_CHARS`);
+   * a pill whose name has no more than this many characters is shown whole or not at all.
+   */
+  minChars?: number
+  /** Measures the `+N` badge's text when its font differs from the pills' (default: `measure`). */
+  measureBadge?: LabelTextMeasurer
 }
 
 export interface LabelFit {
@@ -42,13 +53,18 @@ export interface LabelFit {
 
 /**
  * Narrowest a pill for `label` is worth showing: its full width when the name has at most
- * `MIN_VISIBLE_CHARS` characters, else those characters plus `…`.
+ * `minChars` characters, else those characters plus `…`.
  */
-export function minLabelPillWidth(label: string, measure: LabelTextMeasurer, pillChrome: number): number {
+export function minLabelPillWidth(
+  label: string,
+  measure: LabelTextMeasurer,
+  pillChrome: number,
+  minChars: number = MIN_VISIBLE_CHARS
+): number {
   const chars = Array.from(label)
-  return chars.length <= MIN_VISIBLE_CHARS
+  return chars.length <= minChars
     ? measure(label) + pillChrome
-    : measure(`${chars.slice(0, MIN_VISIBLE_CHARS).join('')}…`) + pillChrome
+    : measure(`${chars.slice(0, minChars).join('')}…`) + pillChrome
 }
 
 /** Decides how many of `labels` fit as pills (see the module comment). */
@@ -59,8 +75,9 @@ export function fitLabelPills(
 ): LabelFit {
   const n = labels.length
   if (n === 0) return { shown: 0, truncated: false }
-  const { available, gap, pillChrome, badgeChrome } = metrics
-  const badge = (hidden: number) => (hidden > 0 ? gap + measure(`+${hidden}`) + badgeChrome : 0)
+  const { available, gap, pillChrome, badgeChrome, minChars = MIN_VISIBLE_CHARS } = metrics
+  const measureBadge = metrics.measureBadge ?? measure
+  const badge = (hidden: number) => (hidden > 0 ? gap + measureBadge(`+${hidden}`) + badgeChrome : 0)
   let used = 0
   for (let i = 0; i < n; i++) {
     const label = labels[i]!
@@ -72,7 +89,7 @@ export function fitLabelPills(
       continue
     }
     if (i === 0) return { shown: 1, truncated: true }
-    return minLabelPillWidth(label, measure, pillChrome) <= room
+    return minLabelPillWidth(label, measure, pillChrome, minChars) <= room
       ? { shown: i + 1, truncated: true }
       : { shown: i, truncated: false }
   }
@@ -86,25 +103,32 @@ const PILL_FONT_SIZE = 11
 const FALLBACK_EM_PER_CHAR = 0.6
 const CACHE_LIMIT = 4000
 
-const measurers = new WeakMap<Document, Map<number, LabelTextMeasurer>>()
+/** Per document, keyed by `<weight> <size>`. */
+const measurers = new WeakMap<Document, Map<string, LabelTextMeasurer>>()
 
 type MeasureContext = Pick<OffscreenCanvasRenderingContext2D, 'font' | 'measureText'>
 
 /**
- * A cached text measurer for `doc` at weight 600 and `fontSize` px (default: the Hub row/table
- * pill font; the header Labels pill passes its chips' computed font size): canvas `measureText` (`OffscreenCanvas`,
+ * A cached text measurer for `doc` at `fontWeight` (default 600) and `fontSize` px (default: the
+ * Hub row/table pill font; the header Labels pill and the Properties table fit pass their items'
+ * computed font): canvas `measureText` (`OffscreenCanvas`,
  * present in Logseq's Electron), else an average-glyph estimate (e.g. jsdom). The font family
  * is read from `doc.body`. Widths are cached per text; the cache is dropped and the family
  * re-read whenever `doc.fonts` finishes loading fonts (`loadingdone`), so widths measured with
  * a fallback font before a web/theme font arrived are not reused.
  */
-export function getLabelTextMeasurer(doc: Document, fontSize: number = PILL_FONT_SIZE): LabelTextMeasurer {
-  let bySize = measurers.get(doc)
-  if (!bySize) {
-    bySize = new Map()
-    measurers.set(doc, bySize)
+export function getLabelTextMeasurer(
+  doc: Document,
+  fontSize: number = PILL_FONT_SIZE,
+  fontWeight: number = PILL_FONT_WEIGHT
+): LabelTextMeasurer {
+  let byFont = measurers.get(doc)
+  if (!byFont) {
+    byFont = new Map()
+    measurers.set(doc, byFont)
   }
-  const existing = bySize.get(fontSize)
+  const key = `${fontWeight} ${fontSize}`
+  const existing = byFont.get(key)
   if (existing) return existing
   const win = doc.defaultView as (Window & { OffscreenCanvas?: typeof OffscreenCanvas }) | null
   const Offscreen = win?.OffscreenCanvas ?? (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas
@@ -121,7 +145,7 @@ export function getLabelTextMeasurer(doc: Document, fontSize: number = PILL_FONT
     cache.clear()
     if (!ctx) return
     const family = (doc.body && win?.getComputedStyle(doc.body).fontFamily) || 'sans-serif'
-    ctx.font = `${PILL_FONT_WEIGHT} ${fontSize}px ${family}`
+    ctx.font = `${fontWeight} ${fontSize}px ${family}`
   }
   applyFont()
   if (ctx) doc.fonts?.addEventListener?.('loadingdone', applyFont)
@@ -135,6 +159,6 @@ export function getLabelTextMeasurer(doc: Document, fontSize: number = PILL_FONT
     cache.set(text, width)
     return width
   }
-  bySize.set(fontSize, measure)
+  byFont.set(key, measure)
   return measure
 }

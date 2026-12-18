@@ -45,8 +45,9 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelsPill, markHeaderDatesFit } from './headerLabelsFit'
+import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderTextFit } from './headerLabelsFit'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
+import { destroyPropsTableFitsIn } from './propsRowFit'
 import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closeActivePicker } from './pickers'
@@ -70,10 +71,11 @@ const projectHeaderControllers = new WeakMap<HTMLElement, Array<Pick<PageAutocom
 
 /**
  * Destroy the autocomplete controllers (and their document listeners), the Labels pill's fit
- * observer and the Tasks section's scroll shadows of a header rendered into `container`, and
- * close its context menu, Page Info and Tasks Display popovers. Hosts must call it before
- * unmounting the container; a re-render runs `releaseProjectHeader` instead, which keeps an open
- * Display popover (the new render re-anchors it, RED-5).
+ * observer, the expanded Properties table's fit observer (RED-8) and the Tasks section's
+ * scroll shadows of a header rendered into `container`, and close its context menu, Page Info and
+ * Tasks Display popovers. Hosts must call it before unmounting the container; a re-render runs
+ * `releaseProjectHeader` instead, which keeps an open Display popover (the new render re-anchors it,
+ * RED-5).
  */
 export function clearProjectHeaderControllers(container: HTMLElement): void {
   closeTasksDisplayPopoverIn(container)
@@ -83,6 +85,8 @@ export function clearProjectHeaderControllers(container: HTMLElement): void {
 function releaseProjectHeader(container: HTMLElement): void {
   closeEntityContextMenuIn(container)
   closePageInfoPopoverIn(container)
+  // The expanded Properties table's responsive fit observer (RED-8).
+  destroyPropsTableFitsIn(container)
   const existing = projectHeaderControllers.get(container)
   if (existing) {
     for (const ctrl of existing) ctrl.destroy()
@@ -592,6 +596,8 @@ function renderProjectPills(
     onEdit: (anchor) => openEntityStatusDialog(ctx, project, anchor),
   })
   statusPill.setAttribute('data-latm-header-pill', 'status')
+  // Last to give way on a short row: then icon only (after Priority).
+  markHeaderTextFit(statusPill, stLbl, 'Status')
   metaBar.appendChild(statusPill)
 
   const prioLbl = doc.createElement('span')
@@ -603,6 +609,8 @@ function renderProjectPills(
     onEdit: (anchor) => openEntityPriorityDialog(ctx, project, anchor),
   })
   prioPill.setAttribute('data-latm-header-pill', 'priority')
+  // Gives way after Project and Dates: then icon only.
+  markHeaderTextFit(prioPill, prioLbl, 'Priority')
   metaBar.appendChild(prioPill)
 
   // Dates (U-67): one `<first> → <second>` pill; a click on a side opens the dual picker there.

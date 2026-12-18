@@ -2892,7 +2892,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
   /**
    * RED-7: unload, graph switch and layout changes leave nothing behind: no plugin mount, no
    * host class, no open popover and no connected `ResizeObserver` (header Labels fit, Tasks
-   * section scroll shadows).
+   * section scroll shadows, the Properties tables' responsive row fit, RED-8).
    */
   describe('lifecycle hygiene (RED-7)', () => {
     /** Records every ResizeObserver; `live()` are those observing and not disconnected. */
@@ -2938,15 +2938,22 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     const header = () => document.querySelector('[data-latm-mount="project-header"]') as HTMLElement
     const sidebarList = () => document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
 
-    /** Main project page with the side panel open, plus the same project in the Right Sidebar. */
+    /** Observers of a Properties table's fitted rows (RED-8). */
+    const tableFits = () => live().filter((o) => o.targets.some((t) => t.closest('[data-latm-props-table]')))
+    /**
+     * Main project page with the side panel open, plus the same project in the Right Sidebar; the
+     * expanded tables' Labels rows are fitted (RED-8).
+     */
     const mountEverything = async () => {
-      store.upsertLocalEntity({ ...store.getProject(project.lowerName)!, propsExpanded: true })
+      store.upsertLocalEntity({ ...store.getProject(project.lowerName)!, propsExpanded: true, labels: ['ui', 'launch'] })
       sidebarList().prepend(buildSidebarPageItem(project.originalName))
       await openMain(store.getProject(project.lowerName)!)
       openPanel()
       expect(rail()!.childElementCount).toBeGreaterThan(0)
       expect(document.querySelectorAll('[data-latm-mount="project-header"]')).toHaveLength(2)
       expect(live().length).toBeGreaterThan(0)
+      // One per table: main header, sidebar header and rail.
+      expect(tableFits()).toHaveLength(3)
     }
     /** Opens a popover from the rail's Properties table (Status row) and the header's (i) / Display. */
     const openPopovers = () => {
@@ -2977,6 +2984,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
         store.upsertLocalEntity({ ...store.getProject(project.lowerName)!, priority: i % 2 ? 'Low' : 'High' })
       }
       expect(live()).toHaveLength(baseline)
+      expect(tableFits()).toHaveLength(3)
 
       // Crossing Wide / Default / Sidebar widths is CSS-only: observers re-fit, nothing re-renders.
       const headerRoot = header().firstElementChild
