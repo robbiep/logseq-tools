@@ -1217,6 +1217,9 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
  * the table toggle, anchored top-right in both states.
  */
 .latm-header-props {
+  /* One height for every pill on the row and the table toggle, so they line up whatever they
+     hold (the Dates sides and the Labels chips are taller than plain text). */
+  --latm-header-pill-height: 30px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
@@ -1243,7 +1246,24 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 .latm-meta-bar-single > .latm-meta-pill {
   flex: 0 0 auto;
+  box-sizing: border-box;
+  height: var(--latm-header-pill-height);
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1;
   white-space: nowrap;
+}
+
+/* Inner chips / date sides are centered inside the fixed pill height, never stretching it. */
+.latm-meta-bar-single > .latm-meta-pill-labels .latm-label-chip {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  line-height: 1.2;
+}
+
+.latm-meta-bar-single > .latm-meta-pill.latm-date-range .latm-date-range-side {
+  padding-top: 3px;
+  padding-bottom: 3px;
 }
 
 .latm-meta-bar-single > .latm-meta-pill-project {
@@ -1272,7 +1292,10 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 5px 8px;
+  box-sizing: border-box;
+  height: var(--latm-header-pill-height, 30px);
+  padding: 0 8px;
+  line-height: 1;
   border-radius: 7px;
   border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
   background: var(--ls-primary-background-color, transparent);
@@ -5299,6 +5322,10 @@ ${tableLayoutCss()}
   padding: 3px 7px;
   font-size: 11.5px;
   max-width: 100%;
+}
+
+.latm-entity-compact .latm-header-props {
+  --latm-header-pill-height: 26px;
 }
 
 /* Custom properties (F1.2): value links in the Properties table, editor popovers, Settings tab */

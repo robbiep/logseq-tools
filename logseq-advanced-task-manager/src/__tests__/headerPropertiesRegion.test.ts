@@ -323,6 +323,12 @@ describe('header properties region (RED-3)', () => {
       expect(rule('.latm-meta-pill-project > .latm-meta-pill-text')).toContain('text-overflow: ellipsis;')
     })
 
+    it('gives every pill on the row and the toggle one shared height', () => {
+      expect(rule('.latm-header-props')).toContain('--latm-header-pill-height: 30px;')
+      expect(rule('.latm-meta-bar-single > .latm-meta-pill')).toContain('height: var(--latm-header-pill-height);')
+      expect(rule('.latm-props-toggle')).toContain('height: var(--latm-header-pill-height, 30px);')
+    })
+
     it('has no styles left for the retired custom property pill bar', () => {
       expect(STYLES).not.toContain('.latm-cprop-bar')
       expect(STYLES).not.toContain('.latm-cprop-link-edit')

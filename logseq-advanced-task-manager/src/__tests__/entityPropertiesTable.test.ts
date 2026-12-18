@@ -197,7 +197,10 @@ describe('unified Properties table (RED-2)', () => {
         expect(row(table, key).getAttribute('data-latm-cprop-empty')).toBe('true')
       }
       expect(value(table, 'cprop:qa').textContent).toBe('Empty')
-      expect(value(table, 'cprop:docs').textContent).toBe('Unchecked')
+      // Just the box, no text next to it.
+      expect(value(table, 'cprop:docs').textContent).toBe('')
+      expect(value(table, 'cprop:docs').querySelector('.latm-cprop-checkbox')).toBeTruthy()
+      expect(value(table, 'cprop:docs').querySelector('.latm-cprop-checkbox-checked')).toBeNull()
 
       toggle(table)!.click()
       expect(onToggleShowEmpty).toHaveBeenLastCalledWith(false)
@@ -217,7 +220,10 @@ describe('unified Properties table (RED-2)', () => {
       const table = render(checked, { showEmpty: true })
       expect(toggle(table)!.textContent).toBe('Hide 1 empty')
       expect(row(table, 'cprop:docs').hasAttribute('data-latm-cprop-empty')).toBe(false)
-      expect(value(table, 'cprop:docs').textContent).toBe('Checked')
+      // Just the box, no text next to it.
+      expect(value(table, 'cprop:docs').textContent).toBe('')
+      expect(value(table, 'cprop:docs').querySelector('.latm-cprop-checkbox')).toBeTruthy()
+      expect(value(table, 'cprop:docs').querySelector('.latm-cprop-checkbox-checked')).toBeTruthy()
       expect(row(table, 'cprop:docs').querySelector('.latm-props-label')!.getAttribute('aria-checked')).toBe('true')
     })
   })
