@@ -602,6 +602,12 @@ describe('section CSS (RED-5)', () => {
     expect(outranks(dragging, '.latm-dragging-active .latm-subtasks-list-shell')).toBe(true)
   })
 
+  it('sizes the shared Hub / Tasks section sort dot at 5px', () => {
+    const dot = rule('.latm-icon-action-dot')
+    expect(dot).toContain('width: 5px;')
+    expect(dot).toContain('height: 5px;')
+  })
+
   it('uses the shared 12.5px control text size for Search/Display and a 11px count', () => {
     expect(rule('.latm-btn')).toContain('font-size: 12.5px;')
     expect(rule('.latm-tasks-ctl')).toContain('font-size: 12.5px;')
