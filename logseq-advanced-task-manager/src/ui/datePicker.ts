@@ -197,16 +197,20 @@ function openPicker(
 
   /**
    * U-52: `×` clears the stored date (active side in range mode) without closing the picker.
-   * Same remove button as custom-property options; shown only while a date is stored,
-   * regardless of what is typed in the input (see `syncClearBtn`).
+   * U-78: same close-icon remove button as the option picker's Selected rows
+   * (`latm-labels-remove-btn`, see `openOptionPicker`), placed after the `→` (`[input] [→] [×]`);
+   * shown only while a date is stored, regardless of what is typed in the input (see `syncClearBtn`).
    */
   const clearBtn = doc.createElement('button')
   clearBtn.type = 'button'
-  clearBtn.className = 'latm-cprop-option-remove forbid-edit'
-  clearBtn.textContent = '×'
+  clearBtn.className = 'latm-prop-action-btn latm-labels-remove-btn forbid-edit'
+  clearBtn.setAttribute('data-latm-date-clear', '')
+  clearBtn.appendChild(createUiIcon(doc, 'close', 12))
   const syncClearBtn = () => {
     clearBtn.hidden = !currentRaw
-    clearBtn.setAttribute('aria-label', currentRaw ? `Remove ${rawInputValue(currentRaw)}` : 'Remove date')
+    const label = currentRaw ? `Remove ${rawInputValue(currentRaw)}` : 'Remove date'
+    clearBtn.setAttribute('aria-label', label)
+    clearBtn.title = label
   }
   syncClearBtn()
   clearBtn.addEventListener('click', (e) => {
@@ -233,8 +237,9 @@ function openPicker(
         () => close()
       )
     : null
-  inputWrap.append(input, clearBtn)
+  inputWrap.appendChild(input)
   if (openBtn) inputWrap.appendChild(openBtn)
+  inputWrap.appendChild(clearBtn)
   pop.appendChild(inputWrap)
 
   const headerEl = doc.createElement('div')

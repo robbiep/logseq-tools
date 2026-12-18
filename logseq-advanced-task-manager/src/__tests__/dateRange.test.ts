@@ -21,7 +21,7 @@ const FMT = 'MMM do, yyyy'
 const sideBtn = (side: 'first' | 'second') =>
   document.querySelector<HTMLButtonElement>(`.latm-dp-side-btn[data-latm-date-side="${side}"]`)!
 const activeSide = () => document.querySelector('.latm-dp-side-active')?.getAttribute('data-latm-date-side')
-const clearBtn = () => document.querySelector<HTMLElement>('.latm-dp-input-wrap .latm-cprop-option-remove')!
+const clearBtn = () => document.querySelector<HTMLElement>('.latm-dp-input-wrap [data-latm-date-clear]')!
 const input = () => document.querySelector<HTMLInputElement>('.latm-dp-input')!
 const quick = (label: string) =>
   Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-dp-quick-btn')).find((b) => b.textContent === label)!
@@ -196,8 +196,15 @@ describe('dual-date picker (U-67)', () => {
     expect(input().value).toBe('Dec 31st, 2025')
     expect(document.querySelector('.latm-dp-selected')!.textContent).toBe('31')
 
+    // U-78: `[input] [→] [×]`, the same order on either side.
+    const rowOrder = () => [...document.querySelector('.latm-dp-input-wrap')!.children]
+    const arrowGroup = () => document.querySelector<HTMLElement>('.latm-dp-input-wrap .latm-prop-actions')!
+    expect(rowOrder()).toEqual([input(), arrowGroup(), clearBtn()])
+    expect(clearBtn().querySelector('svg')).not.toBeNull()
+
     sideBtn('first').click()
     expect(activeSide()).toBe('first')
+    expect(rowOrder()).toEqual([input(), arrowGroup(), clearBtn()])
     expect(input().value).toBe('Dec 15th, 2025')
     expect(document.querySelector('.latm-dp-selected')!.textContent).toBe('15')
     clearBtn().click()
