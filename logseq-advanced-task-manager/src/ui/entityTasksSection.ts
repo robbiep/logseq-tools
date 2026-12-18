@@ -1,0 +1,400 @@
+import type { UiContext } from './context'
+import { createUiIcon } from './icons'
+import { createBasePopover } from './pickers'
+import { closePopover, POPOVER_KEYS } from './popoverManager'
+import { keepPopoverScroll, stopEvents, toAnchorRect } from './popoverPosition'
+import { bindScrollShadows } from './scrollShadows'
+
+/**
+ * The Tasks (Project page) / Subtasks (Task page) section of the detail header (RED-5), shared by
+ * `projectHeader.ts` and `taskHeader.ts`.
+ *
+ * One header row that never wraps (`.latm-tasks-section-header`, `flex-wrap: nowrap`):
+ * - left, the toggle button: chevron + `Tasks` / `Subtasks` (no count, no Show/Hide verb), then a
+ *   progress bar with `completed / total` to its right (`progress: null` hides both);
+ * - right, while expanded, a Search icon button (toggles the inline filter row below the header)
+ *   and a `Display` button (anchored popover under `POPOVER_KEYS.tasksDisplay`, its sections
+ *   supplied by the header), then the header's Add control, which shows collapsed too.
+ * Below 560px (`@container latm-entity`, `styles.ts`) the progress track narrows and the
+ * Display / Add labels hide, leaving icons, so the row still fits on one line.
+ *
+ * Expanded, the list renders into a height-capped scroll box (`.latm-tasks-scroll`,
+ * `TASKS_SECTION_MAX_HEIGHT_PX`) with `bindScrollShadows` edge shadows; it also observes the list
+ * itself, so the shadows follow the list's own re-renders (group / subtask toggles, row patches).
+ * `destroy()` (registered in the header's controllers) unbinds them.
+ *
+ * The Display popover outlives header re-renders (a sort change persists graph state, whose store
+ * notify re-renders the header): each render records its list renderer and Display sections for
+ * its `owner` (the header container), and an open popover re-anchors to the new Display button
+ * and re-renders from the latest ones. It closes when the section collapses, on `Esc`, an outside
+ * mousedown, a second click on Display, `closeTasksDisplayPopoverIn(owner)` (header unmount) and
+ * `closeAllPopovers()`.
+ */
+
+/** Height cap of the expanded Tasks/Subtasks list (mirrored in `styles.ts`). */
+export const TASKS_SECTION_MAX_HEIGHT_PX = 300
+
+/** Set on the Display button while its popover is open (mousedowns on it are not "outside"). */
+const DISPLAY_OPEN_ATTR = 'data-latm-tasks-display-open'
+
+export interface TasksSectionProgress {
+  completed: number
+  total: number
+  percent: number
+}
+
+export interface EntityTasksSectionOptions {
+  /** The header container: owns the Display popover across re-renders of the header. */
+  owner: HTMLElement
+  kind: 'project' | 'task'
+  collapsed: boolean
+  /** Flip the collapsed state and re-render the header. */
+  onToggleCollapsed: () => void
+  /** `null` hides the progress bar and count. */
+  progress: TasksSectionProgress | null
+  /** The Add control, shown collapsed and expanded (rightmost). */
+  addControl: HTMLElement
+  search: string
+  searchOpen: boolean
+  searchPlaceholder: string
+  /** Store the query (the section re-renders the list). */
+  onSearchChange: (value: string) => void
+  /** Store whether the filter row is open (closing also clears the query). */
+  onSearchOpenChange: (open: boolean) => void
+  /** Fills the Display popover's body; call `refresh()` after a change (list + popover). */
+  renderDisplayBody: (body: HTMLElement, refresh: () => void) => void
+  /** Renders the (filtered) list into `listWrap`. */
+  renderList: (listWrap: HTMLElement) => void
+}
+
+export interface EntityTasksSection {
+  el: HTMLElement
+  /** Unbinds the scroll shadows (re-render / unmount). */
+  destroy: () => void
+}
+
+interface LiveSection {
+  displayBtn: HTMLElement | null
+  renderDisplayBody: (body: HTMLElement, refresh: () => void) => void
+  refreshList: () => void
+}
+
+/** The latest rendered section of each header container. */
+const liveSections = new WeakMap<HTMLElement, LiveSection>()
+
+let activeDisplay: { owner: HTMLElement; anchor: HTMLElement; close: () => void; render: () => void } | null =
+  null
+
+/** Closes the Display popover opened from the header rendered in `owner` (header unmount). */
+export function closeTasksDisplayPopoverIn(owner: HTMLElement): void {
+  if (activeDisplay && (activeDisplay.owner === owner || owner.contains(activeDisplay.owner))) {
+    activeDisplay.close()
+  }
+}
+
+/** Closes any open Tasks/Subtasks Display popover. */
+export function closeActiveTasksDisplayPopover(): void {
+  closePopover(POPOVER_KEYS.tasksDisplay)
+}
+
+const stopMouse = (el: HTMLElement) => {
+  el.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+}
+
+export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectionOptions): EntityTasksSection {
+  const { doc } = ctx
+  const noun = opts.kind === 'project' ? 'tasks' : 'subtasks'
+
+  const section = doc.createElement('div')
+  section.className = 'latm-subtasks-card latm-tasks-section'
+  section.setAttribute('data-latm-tasks-section', opts.kind)
+
+  const header = doc.createElement('div')
+  header.className = 'latm-subtasks-header latm-tasks-section-header forbid-edit'
+
+  // Left: toggle (chevron + label) with the progress bar and count beside it.
+  const toggle = doc.createElement('button')
+  toggle.type = 'button'
+  toggle.className = 'latm-tasks-toggle forbid-edit'
+  toggle.setAttribute('data-latm-tasks-toggle', opts.kind)
+  toggle.setAttribute('aria-expanded', String(!opts.collapsed))
+  toggle.appendChild(createUiIcon(doc, opts.collapsed ? 'chevronRight' : 'chevronDown', 13))
+  const label = doc.createElement('span')
+  label.className = 'latm-tasks-toggle-label'
+  label.textContent = opts.kind === 'project' ? 'Tasks' : 'Subtasks'
+  toggle.appendChild(label)
+  if (opts.progress) {
+    const { completed, total, percent } = opts.progress
+    const prog = doc.createElement('span')
+    prog.className = 'latm-tasks-progress'
+    prog.setAttribute('data-latm-tasks-progress', '')
+    prog.title = `${percent}% completed`
+    const track = doc.createElement('span')
+    track.className = 'latm-progress-track latm-tasks-progress-track'
+    const fill = doc.createElement('span')
+    fill.className = 'latm-progress-fill'
+    fill.style.width = `${percent}%`
+    track.appendChild(fill)
+    const count = doc.createElement('span')
+    count.className = 'latm-tasks-progress-count latm-tabular-nums'
+    count.textContent = `${completed} / ${total}`
+    prog.append(track, count)
+    toggle.appendChild(prog)
+  }
+  stopMouse(toggle)
+  toggle.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    opts.onToggleCollapsed()
+  })
+  header.appendChild(toggle)
+
+  // Right: Search + Display (expanded only), then Add.
+  const controls = doc.createElement('div')
+  controls.className = 'latm-tasks-controls'
+  let displayBtn: HTMLButtonElement | null = null
+  let searchBtn: HTMLButtonElement | null = null
+  if (!opts.collapsed) {
+    searchBtn = doc.createElement('button')
+    searchBtn.type = 'button'
+    searchBtn.className = 'latm-tasks-ctl forbid-edit'
+    searchBtn.setAttribute('data-latm-tasks-search-btn', '')
+    searchBtn.title = `Filter ${noun}`
+    searchBtn.setAttribute('aria-label', `Filter ${noun}`)
+    searchBtn.appendChild(createUiIcon(doc, 'search', 13))
+    stopMouse(searchBtn)
+
+    displayBtn = doc.createElement('button')
+    displayBtn.type = 'button'
+    displayBtn.className = 'latm-tasks-ctl forbid-edit'
+    displayBtn.setAttribute('data-latm-tasks-display-btn', '')
+    displayBtn.title = opts.kind === 'project' ? 'Group, sort & completed' : 'Show completed'
+    displayBtn.setAttribute('aria-label', 'Display options')
+    displayBtn.setAttribute('aria-haspopup', 'dialog')
+    displayBtn.setAttribute('aria-expanded', 'false')
+    displayBtn.appendChild(createUiIcon(doc, 'sliders', 13))
+    const displayLbl = doc.createElement('span')
+    displayLbl.className = 'latm-tasks-btn-label'
+    displayLbl.textContent = 'Display'
+    displayBtn.appendChild(displayLbl)
+    stopMouse(displayBtn)
+    displayBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      toggleDisplayPopover(ctx, opts.owner)
+    })
+    controls.append(searchBtn, displayBtn)
+  }
+  controls.appendChild(opts.addControl)
+  header.appendChild(controls)
+  section.appendChild(header)
+
+  let refreshList = () => {}
+  let destroy = () => {}
+
+  if (!opts.collapsed) {
+    let searchRow: HTMLElement | null = null
+    let query = opts.search
+    const shell = doc.createElement('div')
+    shell.className = 'latm-subtasks-list-shell latm-tasks-scroll'
+    shell.setAttribute('data-latm-tasks-scroll', '')
+    const listWrap = doc.createElement('div')
+    shell.appendChild(listWrap)
+    const shadows = bindScrollShadows(shell, { content: listWrap })
+    refreshList = () => {
+      opts.renderList(listWrap)
+      shadows.update()
+    }
+
+    const syncSearchBtn = (open: boolean) => {
+      searchBtn!.classList.toggle('latm-tasks-ctl-active', open)
+      searchBtn!.setAttribute('aria-pressed', String(open))
+    }
+
+    const buildSearchRow = (): { row: HTMLElement; input: HTMLInputElement } => {
+      const row = doc.createElement('div')
+      row.className = 'latm-search-box latm-tasks-search-row'
+      row.setAttribute('data-latm-tasks-search-row', '')
+      row.appendChild(createUiIcon(doc, 'search', 13))
+      const input = doc.createElement('input')
+      input.type = 'text'
+      input.className = 'latm-search-input forbid-edit'
+      input.setAttribute('data-latm-tasks-search-input', '')
+      input.placeholder = opts.searchPlaceholder
+      input.setAttribute('aria-label', `Filter ${noun}`)
+      input.value = query
+      stopEvents(input, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup'])
+      const clearBtn = doc.createElement('button')
+      clearBtn.type = 'button'
+      clearBtn.className = 'latm-link-btn latm-tasks-search-clear forbid-edit'
+      clearBtn.setAttribute('data-latm-tasks-search-clear', '')
+      clearBtn.textContent = 'Clear'
+      clearBtn.hidden = !query
+      stopMouse(clearBtn)
+      const setQuery = (value: string) => {
+        query = value
+        opts.onSearchChange(value)
+        clearBtn.hidden = !value
+        refreshList()
+      }
+      input.addEventListener('input', () => setQuery(input.value))
+      input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return
+        e.preventDefault()
+        closeSearch()
+      })
+      clearBtn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        input.value = ''
+        setQuery('')
+        input.focus()
+      })
+      row.append(input, clearBtn)
+      return { row, input }
+    }
+
+    const openSearch = () => {
+      opts.onSearchOpenChange(true)
+      const { row, input } = buildSearchRow()
+      searchRow = row
+      section.insertBefore(row, shell)
+      syncSearchBtn(true)
+      input.focus()
+    }
+    // Closing resets the query: the list shows every task again.
+    const closeSearch = () => {
+      const hadQuery = Boolean(query)
+      query = ''
+      opts.onSearchOpenChange(false)
+      if (hadQuery) opts.onSearchChange('')
+      searchRow?.remove()
+      searchRow = null
+      syncSearchBtn(false)
+      if (hadQuery) refreshList()
+      searchBtn?.focus()
+    }
+    searchBtn!.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (searchRow) closeSearch()
+      else openSearch()
+    })
+
+    if (opts.searchOpen) {
+      searchRow = buildSearchRow().row
+      section.appendChild(searchRow)
+    }
+    syncSearchBtn(opts.searchOpen)
+    section.appendChild(shell)
+    refreshList()
+    destroy = () => shadows.destroy()
+  }
+
+  const live: LiveSection = { displayBtn, renderDisplayBody: opts.renderDisplayBody, refreshList }
+  liveSections.set(opts.owner, live)
+  adoptDisplayPopover(opts.owner, displayBtn)
+
+  return {
+    el: section,
+    destroy: () => {
+      destroy()
+      if (liveSections.get(opts.owner) === live) liveSections.delete(opts.owner)
+    },
+  }
+}
+
+/** A re-rendered header keeps an open Display popover: re-anchor it, or close it once collapsed. */
+function adoptDisplayPopover(owner: HTMLElement, displayBtn: HTMLElement | null): void {
+  if (!activeDisplay || activeDisplay.owner !== owner) return
+  if (!displayBtn) {
+    activeDisplay.close()
+    return
+  }
+  if (activeDisplay.anchor !== displayBtn) {
+    activeDisplay.anchor.removeAttribute(DISPLAY_OPEN_ATTR)
+    activeDisplay.anchor = displayBtn
+  }
+  displayBtn.setAttribute(DISPLAY_OPEN_ATTR, 'true')
+  displayBtn.setAttribute('aria-expanded', 'true')
+  activeDisplay.render()
+}
+
+function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
+  if (activeDisplay?.owner === owner) {
+    activeDisplay.close()
+    return
+  }
+  const anchorBtn = liveSections.get(owner)?.displayBtn
+  if (!anchorBtn) return
+  const { pop, close, attachGlobalListeners, onClose, reposition } = createBasePopover(
+    ctx.doc,
+    toAnchorRect(anchorBtn),
+    'Display options',
+    'latm-hub-display-popover latm-tasks-display-popover',
+    {
+      key: POPOVER_KEYS.tasksDisplay,
+      mount: 'tasks-display-popover',
+      keepOpenOnSelector: `[${DISPLAY_OPEN_ATTR}]`,
+    }
+  )
+  const render = () => {
+    const live = liveSections.get(owner)
+    if (!live?.displayBtn) {
+      close()
+      return
+    }
+    const restoreScroll = keepPopoverScroll(pop)
+    pop.textContent = ''
+    const hdr = ctx.doc.createElement('div')
+    hdr.className = 'latm-popover-header'
+    hdr.textContent = 'Display Options'
+    pop.appendChild(hdr)
+    const body = ctx.doc.createElement('div')
+    body.className = 'latm-hub-pop-body'
+    live.renderDisplayBody(body, () => {
+      liveSections.get(owner)?.refreshList()
+      if (activeDisplay?.close === close) render()
+    })
+    pop.appendChild(body)
+    restoreScroll()
+  }
+  const state = { owner, anchor: anchorBtn, close, render }
+  activeDisplay = state
+  anchorBtn.setAttribute(DISPLAY_OPEN_ATTR, 'true')
+  anchorBtn.setAttribute('aria-expanded', 'true')
+  onClose(() => {
+    if (activeDisplay === state) activeDisplay = null
+    state.anchor.removeAttribute(DISPLAY_OPEN_ATTR)
+    state.anchor.setAttribute('aria-expanded', 'false')
+  })
+  render()
+  reposition()
+  attachGlobalListeners()
+}
+
+/**
+ * The Display popover's `Show Completed` row (Project and Task pages): a checkbox toggle that
+ * calls `onChange` with the new value.
+ */
+export function createShowCompletedToggle(
+  doc: Document,
+  checked: boolean,
+  onChange: (next: boolean) => void
+): HTMLElement {
+  const row = doc.createElement('label')
+  row.className = 'latm-pop-toggle-row'
+  const txt = doc.createElement('span')
+  txt.textContent = 'Show Completed'
+  const chk = doc.createElement('input')
+  chk.type = 'checkbox'
+  chk.className = 'forbid-edit'
+  chk.setAttribute('data-latm-tasks-show-completed', '')
+  chk.checked = checked
+  chk.addEventListener('change', () => onChange(chk.checked))
+  row.append(txt, chk)
+  return row
+}

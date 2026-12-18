@@ -24,7 +24,8 @@ export const POPOVER_KEYS = {
   optionEdit: 'optionEdit',
   hub: 'hub',
   hubSub: 'hubSub',
-  projectSort: 'projectSort',
+  /** The Task/Project header's Tasks/Subtasks `Display` popover (RED-5, `ui/entityTasksSection.ts`). */
+  tasksDisplay: 'tasksDisplay',
   /** The Task/Project header's `(i)` Page Info popover (RED-1, `ui/pageInfoPopover.ts`). */
   pageInfo: 'pageInfo',
 } as const

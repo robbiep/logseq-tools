@@ -12,6 +12,7 @@ import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
+import { closeAllPopovers } from '../ui/popoverManager'
 import {
   createMockStore,
   createMockUiContext,
@@ -39,6 +40,25 @@ function makeProject(): ProjectRecord {
     rawBlock1Content: 'status:: Active',
   })
 }
+
+/** RED-5: the Tasks section's `Show Completed` lives in its Display popover (main view header). */
+function withDisplayShowCompleted<T>(fn: (chk: HTMLInputElement) => T): T {
+  const btn = document.querySelector<HTMLButtonElement>(
+    '[data-latm-mount="project-header"] [data-latm-tasks-display-btn]'
+  )!
+  btn.click()
+  try {
+    return fn(document.querySelector<HTMLInputElement>('[data-latm-tasks-show-completed]')!)
+  } finally {
+    closeAllPopovers()
+  }
+}
+const isShowCompleted = () => withDisplayShowCompleted((chk) => chk.checked)
+const setShowCompleted = (on: boolean) =>
+  withDisplayShowCompleted((chk) => {
+    chk.checked = on
+    chk.dispatchEvent(new Event('change'))
+  })
 
 describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
   let currentPage: { originalName?: string; name?: string } | null
@@ -203,17 +223,13 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     // Customize per-project UI state (Show Completed on).
     currentPage = { originalName: project.originalName, name: project.lowerName }
     await manager.sync()
-    const showDoneBtn = () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-toggle-pill')).find(
-        (b) => b.textContent === 'Show Completed'
-      )!
-    showDoneBtn().click()
-    expect(showDoneBtn().classList.contains('latm-toggle-pill-active')).toBe(true)
+    setShowCompleted(true)
+    expect(isShowCompleted()).toBe(true)
 
     // Customize per-task UI state (subtasks collapsed, status history expanded).
     currentPage = { originalName: task.originalName, name: task.lowerName }
     await manager.sync()
-    ;(document.querySelector('.latm-subtasks-header') as HTMLElement).click()
+    ;(document.querySelector('[data-latm-tasks-toggle]') as HTMLElement).click()
     expect(document.querySelector('.latm-subtasks-list-shell')).toBeNull()
     ;(document.querySelector('.latm-status-history-header') as HTMLElement).click()
     expect(
@@ -237,7 +253,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
 
     currentPage = { originalName: project.originalName, name: project.lowerName }
     await manager.sync()
-    expect(showDoneBtn().classList.contains('latm-toggle-pill-active')).toBe(false)
+    expect(isShowCompleted()).toBe(false)
   })
 
   it('includes CSS rules hiding hierarchy on managed pages and references/editor on Tasks Hub', () => {
@@ -1734,7 +1750,7 @@ describe('PageViewsManager (B2.4: first task on an empty Project page)', () => {
 
   function expectRenderedInProgress(ticketId: string): void {
     expect(renderedGroupOf(ticketId)).toBe('status:In Progress')
-    expect(header()?.textContent).toContain('0 / 1 tasks completed')
+    expect(header()?.querySelector('.latm-tasks-progress-count')?.textContent).toBe('0 / 1')
   }
 
   it('keeps the new status when a graph read that started before the change lands afterwards', async () => {
@@ -2157,11 +2173,7 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     const header = mainHeader() as HTMLElement
     expect(header).not.toBeNull()
     const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
-    const showDoneBtn = () =>
-      Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-toggle-pill')).find(
-        (b) => b.textContent === 'Show Completed'
-      )!
-    showDoneBtn().click()
+    setShowCompleted(true)
 
     // The store moves first (renameEntity), while Logseq still shows the old route.
     store.renameLocalEntity(OLD, NEW)
@@ -2176,7 +2188,7 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     await manager.sync()
     expect(mainHeader()).toBe(header)
     expect(document.querySelectorAll('[data-latm-mount="project-header"]').length).toBe(1)
-    expect(showDoneBtn().classList.contains('latm-toggle-pill-active')).toBe(true)
+    expect(isShowCompleted()).toBe(true)
   })
 
   it('keeps the page visible when Logseq redirects before the store has moved (DT-7 pre-hide)', async () => {

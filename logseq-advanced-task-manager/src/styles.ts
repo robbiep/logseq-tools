@@ -9,6 +9,37 @@ import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/t
 const NATIVE_MAIN_PAGE_SECTIONS =
   '#main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .dummy-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *)'
 
+/**
+ * RED-5: the container query below which the Tasks/Subtasks header row switches to its narrow
+ * form (any entity mount below 560px: the Right Sidebar and narrow main panes).
+ */
+export const TASKS_SECTION_NARROW_QUERY = '@container latm-entity (max-width: 559.98px)'
+
+/**
+ * The narrow Tasks/Subtasks header row (RED-5), inside `TASKS_SECTION_NARROW_QUERY` only: a
+ * ~44px progress track and icon-only Display and Add buttons (the split chevron stays), so the
+ * row stays on one line collapsed and expanded.
+ */
+export const TASKS_SECTION_NARROW_RULES = `
+.latm-tasks-progress .latm-tasks-progress-track {
+  width: 44px;
+}
+
+.latm-tasks-btn-label {
+  display: none;
+}
+
+.latm-tasks-controls .latm-btn {
+  padding-left: 7px;
+  padding-right: 7px;
+}
+
+.latm-tasks-controls .latm-split-btn > .latm-btn:last-child {
+  padding-left: 4px;
+  padding-right: 4px;
+}
+`
+
 /** RED-4: the container query of the compact Task/Project header (any entity mount below 350px). */
 export const ENTITY_COMPACT_HEADER_QUERY = '@container latm-entity (max-width: 349.98px)'
 
@@ -56,7 +87,7 @@ export const ENTITY_COMPACT_HEADER_RULES = `
 }
 
 /* Tasks/Subtasks row right under the Properties row: smaller divider gaps (spacing only; the
-   section itself is RED-5's). */
+   row's own narrow form is TASKS_SECTION_NARROW_RULES, RED-5). */
 .latm-subtasks-card {
   margin-top: 6px;
   padding-top: 6px;
@@ -1166,12 +1197,6 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   flex: 1;
 }
 
-/* Project header: progress bar sits beside the delete button, after the spacer. */
-.latm-identity-row .latm-progress-bar-wrap {
-  margin-right: 4px;
-}
-
-.latm-identity-row .latm-progress-bar-wrap,
 .latm-identity-row .latm-icon-btn {
   flex-shrink: 0;
 }
@@ -1602,22 +1627,120 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   user-select: none;
 }
 
-/* Project page: the toggle fills the row, right-justifying the Add Task split button (U-27). */
-.latm-project-tasks-header {
+/* RED-5 Tasks/Subtasks header row (ui/entityTasksSection.ts): never wraps. The toggle (chevron +
+   label + progress) fills the row and gives way first; the controls (Search, Display, Add) keep
+   their size on the right. Below 560px TASKS_SECTION_NARROW_RULES narrows the track and drops
+   the button labels, leaving icons. */
+.latm-tasks-section-header {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
   cursor: default;
 }
 
-.latm-project-tasks-toggle {
-  display: flex;
+.latm-tasks-toggle {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
 }
 
-.latm-project-tasks-toolbar {
-  margin-top: 10px;
+.latm-tasks-toggle > svg,
+.latm-tasks-toggle-label {
+  flex-shrink: 0;
+}
+
+.latm-tasks-toggle:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
+}
+
+.latm-tasks-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.latm-tasks-progress .latm-tasks-progress-track {
+  width: 80px;
+}
+
+.latm-tasks-progress-count {
+  font-size: 12px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.latm-tasks-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.latm-tasks-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.latm-tasks-ctl:hover,
+.latm-tasks-ctl-active,
+.latm-tasks-ctl[aria-expanded="true"] {
+  color: var(--ls-primary-text-color, #0f172a);
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
+}
+
+.latm-tasks-controls .latm-btn {
+  height: 26px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.latm-tasks-section .latm-tasks-search-row {
+  display: flex;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.latm-tasks-search-clear[hidden] {
+  display: none;
+}
+
+/* The expanded list is height-capped so the Logseq notes below stay in view; edge shadows come
+   from bindScrollShadows (.latm-scroll-shadows). Keep in step with TASKS_SECTION_MAX_HEIGHT_PX. */
+.latm-tasks-scroll {
+  max-height: 300px;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .latm-progress-pill {
@@ -3030,6 +3153,13 @@ body.latm-dragging-active,
 .latm-dragging-active .latm-hub-shell,
 .latm-dragging-active .latm-subtasks-list-shell {
   overflow: visible;
+}
+
+/* RED-5: the capped Tasks/Subtasks list stays a scroller while dragging (the drag engine
+   auto-scrolls it, and the drop line and ghost mount on <body>). */
+.latm-dragging-active .latm-subtasks-list-shell.latm-tasks-scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .latm-sr-only {
@@ -5821,6 +5951,12 @@ ${tableLayoutCss()}
 .latm-cprop-options .latm-cprop-option-input {
   flex: 1 1 140px;
   min-width: 120px;
+}
+
+/* RED-5: the narrow Tasks/Subtasks header row. After the base rules it overrides (same
+   specificity), before the compact header query. */
+${TASKS_SECTION_NARROW_QUERY} {
+${TASKS_SECTION_NARROW_RULES}
 }
 
 /* RED-4: the compact header container query. Keep it LAST in STYLES: its rules have the same

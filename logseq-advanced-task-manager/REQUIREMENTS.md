@@ -221,7 +221,7 @@ The status flagged **Default** in Settings; otherwise, for Tasks, the first `uns
 #### How Groups & Categories Are Used
 - **Hub status-group tabs:** `Active` / `Backlog` / `Closed` / `All` tabs filter Tasks and Projects by status group (Section 6.4).
 - **Closed items:** A status is "closed" when it is in the Closed group or its category is `completed`/`canceled`. Closed items are de-emphasized, never overdue, and count as done in progress rollups.
-- **Project progress bars:** done tasks ÷ non-`canceled` tasks (e.g. `4 / 7 tasks completed`).
+- **Project progress bars:** done tasks ÷ non-`canceled` tasks (e.g. `4 / 7`).
 - **Overdue calculation:** A task (`due`) or project (`target-date`) is overdue if the date is before today and the status is not closed.
 - **Unknown statuses:** A `status::` value not in the configured list renders with a neutral grey badge in the Active group and can be switched to any configured status.
 - **Linked `TODO` 2-way marker sync:** Maps categories deterministically to Logseq markers (see Section 5.3).
@@ -378,10 +378,10 @@ When the user navigates to any Task page in the main viewport:
      - **Dates** pill (U-67): `Scheduled → Due` as one control (`<calendar> Dates` when both are unset, `—` for an unset side, red if Due is overdue). It opens the dual-date picker: two selectors (`Scheduled` / `Due`, showing the date shorthand when set) bridged by `→` above the calendar popover + natural-language text input (`today`, `tomorrow`, `+3d`, `Dec 1`) and Today/Tomorrow/+1w/Clear, all acting on the active selector. It opens on the side clicked, or on `Due` from an empty pill.
      - **Labels** multi-select pill editor (pick existing labels or type to create new ones with auto-assigned colors). The pill is the last one on the single metadata row (U-69, RED-3): it shows as many colored chips as fit the room left on that row (the next cut short with `…` when at least 3 characters fit, full name in each chip's tooltip), then the shared `+N` overflow badge naming the hidden labels; it re-fits on resize and, when the row cannot hold even one short chip and `+N`, shows only `<tag> +N`, which is never cut further: when the row is shorter still, the Project pill gives way next (its title cut with `…`, then hidden, the ticket ID always kept), then the Dates pill (the first date cut with `…` down to 3 characters, then hidden with the arrow, leaving the icon and the second date, which is never cut; an empty Dates pill has no extra width); Status and Priority keep their width. It never wraps to a second line.
      - Read-only **Created**, **Edited**, and **Status changed** timestamps.
-  4. **Subtasks Section:**
-     - Collapsible card showing progress (`2/4 done`) and listing all descendant tasks with the same Grouped List rows used in the Hub (status, ticket, title, inline metadata, nested subtask expansion, multi-select + bulk bar).
-     - Rows can be drag-reordered; the order is persisted in graph state under `viewSorts["task:<T-N>"]`.
-     - Inline **`Add subtask...`** quick-add input (creates a new Task with `parent-task::` set to this task and `project::` inherited from this task).
+  4. **Subtasks Section (RED-5):**
+     - One header row that never wraps: a `▾ Subtasks` toggle (no count) with a progress bar and `completed / total` beside it (canceled subtasks left out; no bar or count when the task has no subtasks), then, while expanded, a **Search** icon button (opens a `Filter subtasks...` row below the header that filters live; closing it or `Esc` clears the filter) and a **Display** button (popover with a **Show Completed** toggle, on by default, per page for the session), then a **`+ Add Subtask`** button, shown collapsed and expanded, that opens the Create Task modal with `parent-task::` set to this task and `project::` inherited from it. Below 560px the bar narrows and Display / Add show icons only.
+     - The expanded list shows all descendant tasks with the same Grouped List rows used in the Hub (status, ticket, title, inline metadata, nested subtask expansion, multi-select + bulk bar), always in manual order; a subtask hidden by the filters stays as a dimmed context row when a descendant matches. It scrolls inside a box capped at 300px (edge shadows show more above/below), so the notes below stay in view. No quick-add rows.
+     - Rows can be drag-reordered (manual order in each task's Block 1 `latm` comment).
 - **Body below header:** Standard Logseq outliner blocks (user writes arbitrary notes, checklists, tables, images), then the **Status Change History** section, then Logseq's native Linked References.
 - **Status Change History section:** A read-only, collapsible section (collapsed by default, styled like Linked References with Logseq's rotating fold arrow) mounted directly above Linked References (falling back to after the page blocks until Logseq renders references). Lists the entity's status transitions newest-first as `from → to` (or `Created as <status>`) with timestamps (Section 4.4). Shown on both Task and Project pages.
 - **Right sidebar:** Task/Project pages opened in the right sidebar get the same custom header and Status Change History as the main view, in a compact layout for narrow widths (the sidebar item's own title bar stays). The plugin also hides their Hierarchy section and (per `hideRawPropertiesOnEntityPages`) raw Block 1 properties. Each sidebar item keeps its own UI state (collapsed sections, filters, selection); edits go through the store, so the main view, the Hub and other sidebar items update live.
@@ -395,7 +395,6 @@ When the user navigates to any Project page:
   1. **Breadcrumb / Identity Row:**
      - `Projects` breadcrumb (opens the Hub's **Projects** pane; `Shift+Click` opens it in the right sidebar).
      - Distinct **`P-5`** ticket chip (click to copy `[[Projects/(P-5) Q4 Launch]]`).
-     - Completion progress bar & count (e.g., `4 / 7 tasks completed`, Section 4.1).
      - **`...`** button opening the context menu (Section 6.2).
   2. **Editable Title Row:**
      - Displays **only** `"Q4 Launch"`; editing renames to `Projects/(P-5) <NewTitle>` and repairs `project::` links on child tasks.
@@ -403,12 +402,13 @@ When the user navigates to any Project page:
      - **Project Status** picker, **Priority** picker, **Dates** pill (`Start → Target`, same dual-date picker as Tasks, opening on `Target` when empty; red if Target is overdue), **Labels** multi-select editor (fitted to the first row with `+N` overflow, as on Tasks), and read-only **Created** / **Edited** / **Status changed** timestamps.
   4. **Embedded Project Tasks View:**
      - Uses the same **Grouped List** component as `[[Tasks]]`, pre-filtered to tasks belonging to this Project.
-     - The header row has a toggle with a chevron, reading **Hide Tasks (N)** when open and **Show Tasks (N)** when closed, that opens/closes the section (expanded by default); collapsing hides the toolbar controls and the list. `N` counts every task and subtask assigned to the Project, regardless of the list's filters. The state is per page for the session (not persisted), and adding a task never changes it.
-     - Controls: search box (`Filter project tasks...`), grouping select (`Status` default, `Status Group`, `Priority`, `None`), **Show Completed** toggle (initially `showCompletedByDefault`), and a sort popover.
+     - One header row that never wraps (RED-5): a `▾ Tasks` toggle (no count) that opens/closes the section (expanded by default; collapsing hides the controls and the list; per page for the session, not persisted; adding a task never changes it), with the Project's completion progress bar and `completed / total` beside it (Section 4.1).
+     - Controls while expanded: a **Search** icon button (opens a `Filter tasks...` row below the header that filters live; closing it clears the filter) and a **Display** button whose popover holds **Group** (`Status` default, `Status Group`, `Priority`, `None`), **Sort** and **Show Completed** (initially `showCompletedByDefault`). Below 560px the bar narrows and Display / Add show icons only.
+     - The expanded list scrolls inside a box capped at 300px (edge shadows show more above/below), so the notes below stay in view.
      - An **Add Task** split button, right-justified in the header row and available whether the section is open or closed:
        - **Add Task** opens the Create Task modal pre-assigned to this Project.
        - The chevron opens a task picker: search by ticket ID or title over every task not already in this Project (open tasks first, then newest), each row showing its status icon, `[T-N] <Title>` and, if it belongs to another Project, that Project. Picking a task sets its `project::` to this Project (reassigning it, and its subtasks, if needed). A bottom row creates a new task in this Project from the typed text unless a task with exactly that title or ticket ID exists.
-     - Supports drag-and-drop between groups and manual reordering (persisted under `viewSorts["project:<P-N>"]`), multi-select with a bulk-edit bar, and inline quick-add.
+     - Supports drag-and-drop between groups and manual reordering (the sort persisted under `viewSorts["project:<P-N>"]`), and multi-select with a bulk-edit bar. No quick-add rows; each group header's `+` opens the Create Task modal for that group.
 - **Body below header:** Standard Logseq outliner blocks (project specs, meeting notes, links), then the Status Change History section, then native Linked References.
 
 ---
