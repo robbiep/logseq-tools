@@ -333,8 +333,13 @@ describe('header properties region (RED-3)', () => {
       expect(rule('.latm-header-props')).toContain('align-items: start;')
       expect(rule('.latm-meta-bar-single')).toContain('flex-wrap: nowrap;')
       expect(rule('.latm-meta-bar-single > .latm-meta-pill-project')).toContain('max-width: 145px;')
-      // Labels absorb overflow before the capped Project pill shrinks.
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill-labels')).toContain('flex: 0 1000 auto;')
+      // No pill flex-shrinks; the row fit cuts Project then Dates down to these minimums.
+      expect(rule('.latm-meta-bar-single > .latm-meta-pill')).toContain('flex: 0 0 auto;')
+      expect(rule('.latm-meta-bar-single > .latm-meta-pill-project')).toContain('min-width: 72px;')
+      expect(rule('.latm-meta-bar-single > .latm-meta-pill.latm-date-range')).toContain('min-width: 112px;')
+      expect(rule('.latm-meta-bar-single > .latm-meta-pill.latm-date-range > .latm-date-range-side')).toContain(
+        'text-overflow: ellipsis;'
+      )
       expect(rule('.latm-meta-pill-project > .latm-meta-pill-text')).toContain('text-overflow: ellipsis;')
     })
 

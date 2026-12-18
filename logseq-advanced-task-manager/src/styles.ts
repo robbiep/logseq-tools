@@ -1234,9 +1234,11 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   display: flex;
 }
 
-/* Strictly one line: Status, Priority and Dates keep their width, the Project pill is capped and
-   ellipsized, the Labels pill is fitted to the rest (ui/headerLabelsFit.ts). Anything that still
-   overflows is clipped at the cell edge (never under the toggle); the clip margin keeps focus rings. */
+/* Strictly one line, fitted by ui/headerLabelsFit.ts: no pill flex-shrinks; when the row is short
+   the Labels pill gives way first (down to <tag> +N), then Project, then Dates, each down to its
+   min-width below (the fit sets their width). Status and Priority keep their width. Anything that
+   still overflows (below the Default layout) is clipped at the cell edge (never under the
+   toggle); the clip margin keeps focus rings. */
 .latm-meta-bar-single {
   flex-wrap: nowrap;
   min-width: 0;
@@ -1266,16 +1268,26 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   padding-bottom: 3px;
 }
 
+/* Project: capped, and down to its icon + ticket ID (P-3…) when the row is short. */
 .latm-meta-bar-single > .latm-meta-pill-project {
-  flex: 0 1 auto;
-  min-width: 0;
+  min-width: 72px;
   max-width: 145px;
 }
 
-/* Labels absorb any overflow before the capped Project pill gives up width, so the labels fit
-   (which measures the room right of the Dates pill) never eats into Project. */
-.latm-meta-bar-single > .latm-meta-pill-labels {
-  flex: 0 1000 auto;
+/* Dates: when the row is short, both dates are cut with an ellipsis; the icon and arrow stay. */
+.latm-meta-bar-single > .latm-meta-pill.latm-date-range {
+  min-width: 112px;
+}
+
+.latm-meta-bar-single > .latm-meta-pill.latm-date-range > * {
+  flex-shrink: 0;
+}
+
+.latm-meta-bar-single > .latm-meta-pill.latm-date-range > .latm-date-range-side {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .latm-meta-pill-project > svg {
