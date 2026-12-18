@@ -259,7 +259,7 @@ describe('header dates pill (U-67)', () => {
     const ctx = createMockUiContext({ store })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set() })
 
     const pills = container.querySelectorAll<HTMLElement>('.latm-meta-pill.latm-date-range')
     expect(pills).toHaveLength(1)

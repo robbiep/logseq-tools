@@ -50,6 +50,7 @@ describe('create modals: interactive property pickers', () => {
         hasPropertiesBlock: true,
         statusHistory: [],
         propsExpanded: false,
+        tasksExpanded: false,
         customProperties: {},
       },
       titleChanged: false,
@@ -73,6 +74,7 @@ describe('create modals: interactive property pickers', () => {
         hasPropertiesBlock: true,
         statusHistory: [],
         propsExpanded: false,
+        tasksExpanded: false,
         customProperties: {},
       }
       store.upsertLocalEntity(created)

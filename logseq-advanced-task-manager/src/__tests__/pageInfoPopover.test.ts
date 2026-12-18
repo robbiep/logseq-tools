@@ -8,7 +8,7 @@ import { createMockStore, createMockUiContext, createProjectRecord, createTaskRe
 
 /** RED-1: de-duplicated detail breadcrumbs and the consolidated `(i)` Page Info popover. */
 
-const taskViewState = () => ({ subtasksCollapsed: true, expandedSubtasks: new Set<string>() })
+const taskViewState = () => ({ expandedSubtasks: new Set<string>() })
 const projectViewState = (): ProjectViewState => ({
   search: '',
   groupBy: 'none',

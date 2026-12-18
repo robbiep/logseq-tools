@@ -182,6 +182,34 @@ describe('Block 1 latm metadata comment (B2.6)', () => {
     expect(block1RecordFields('status:: Todo').propsExpanded).toBe(false)
   })
 
+  it('RED-12: round-trips tasksExpanded: true beside propsExpanded, omits it when false', () => {
+    const line = serializeBlock1MetaComment({ order: 'a0V', history: [], propsExpanded: true, tasksExpanded: true })!
+    expect(line).toBe('<!-- latm: {"v":1,"order":"a0V","propsExpanded":true,"tasksExpanded":true} -->')
+    expect(parseBlock1Meta(`status:: Todo\n${line}`)).toStrictEqual({
+      order: 'a0V',
+      history: [],
+      propsExpanded: true,
+      tasksExpanded: true,
+    })
+    // Collapsed (the default) is never written.
+    expect(serializeBlock1MetaComment({ order: null, history: [], tasksExpanded: false })).toBeNull()
+    expect(serializeBlock1MetaComment({ order: null, history: [], tasksExpanded: true })).toBe(
+      '<!-- latm: {"v":1,"tasksExpanded":true} -->'
+    )
+    // Anything but a literal `true` (hand edits) reads as collapsed.
+    for (const v of ['"true"', '1', 'false', 'null', '{}']) {
+      expect(parseBlock1Meta(`<!-- latm: {"v":1,"tasksExpanded":${v}} -->`).tasksExpanded).toBeUndefined()
+    }
+    expect(block1RecordFields('status:: Todo\n<!-- latm: {broken -->').tasksExpanded).toBe(false)
+    // The patcher keeps the flag when other metadata changes.
+    const patched = patchPropertiesContent(`status:: Todo\n${line}`, { priority: 'High' }, {
+      ...parseBlock1Meta(`status:: Todo\n${line}`),
+      order: 'a1',
+    })
+    expect(block1RecordFields(patched)).toMatchObject({ propsExpanded: true, tasksExpanded: true })
+    expect(block1RecordFields('status:: Todo').tasksExpanded).toBe(false)
+  })
+
   it('treats malformed or missing metadata as empty without throwing', () => {
     expect(parseBlock1Meta('status:: Todo\n<!-- latm: {not json -->')).toEqual({ order: null, history: [] })
     expect(parseBlock1Meta('status:: Todo\n<!-- latm: [1,2] -->')).toEqual({ order: null, history: [] })

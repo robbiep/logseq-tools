@@ -67,6 +67,7 @@ function makeProject(id: number, title: string, status = 'Active'): ProjectRecor
     hasPropertiesBlock: false,
     statusHistory: [],
     propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
   }
 }
@@ -92,6 +93,7 @@ function makeTask(id: number, title: string, overrides: Partial<TaskRecord> = {}
     hasPropertiesBlock: false,
     statusHistory: [],
     propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...overrides,
   }

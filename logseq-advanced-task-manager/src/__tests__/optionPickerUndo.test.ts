@@ -448,7 +448,7 @@ describe('custom multi-select dialog undo/redo of a created option (U-34)', () =
     const ctx = createMockUiContext({ store })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set(), propsShowEmpty: true })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
     container.querySelector<HTMLElement>('[data-latm-cprop-row="areas"]')!.click()
     const options = () => store.settings.customProperties.find((d) => d.key === 'areas')!.options
     return { ctx, task, options }

@@ -97,14 +97,13 @@ describe('compact ▸ Properties section (RED-4)', () => {
       dateFormat: 'MMM do, yyyy',
     })
     ctx = createMockUiContext({ store })
-    taskView = { subtasksCollapsed: true, expandedSubtasks: new Set() }
+    taskView = { expandedSubtasks: new Set() }
     projectView = {
       search: '',
       groupBy: 'status',
       sortBy: 'custom',
       sortDir: 'asc',
       showCompleted: false,
-      tasksCollapsed: true,
       collapsedGroups: new Set(),
       expandedSubtasks: new Set(),
     }
@@ -292,7 +291,7 @@ describe('compact ▸ Properties section (RED-4)', () => {
       mainView.setAttribute('data-latm-mount', 'task-header')
       hidden.appendChild(mainView)
       document.body.prepend(hidden)
-      const mainState: TaskViewState = { subtasksCollapsed: true, expandedSubtasks: new Set() }
+      const mainState: TaskViewState = { expandedSubtasks: new Set() }
       renderTaskHeader(mainView, ctx, ctx.store.getTask(task.lowerName)!, mainState)
       renderTask()
 

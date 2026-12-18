@@ -63,6 +63,7 @@ export function createTaskRecord(overrides: Partial<TaskRecord> = {}): TaskRecor
     hasPropertiesBlock: true,
     statusHistory: [],
     propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...overrides,
   }
@@ -90,6 +91,7 @@ export function createProjectRecord(overrides: Partial<ProjectRecord> = {}): Pro
     hasPropertiesBlock: true,
     statusHistory: [],
     propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...overrides,
   }
@@ -362,6 +364,7 @@ export function createMockMutations(
       updateProjectFields: noop,
       updateCustomProperty: noop,
       updateEntityPropsExpanded: noop,
+      updateEntityTasksExpanded: noop,
       prepareNodePage: async () => null,
       renameCustomPropertyKeys: async () => ({ updatedCount: 0, failedPages: [], conflictPages: [] }),
       renameEntity: async (oldPageName, newRawTitle) => {

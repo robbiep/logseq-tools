@@ -568,7 +568,6 @@ describe('header labels pill fit (U-69)', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     renderTaskHeader(container, createMockUiContext({ store }), task, {
-      subtasksCollapsed: true,
       expandedSubtasks: new Set(),
     })
     const ro = FakeResizeObserver.instances.at(-1)!
@@ -594,7 +593,6 @@ describe('header labels pill fit (U-69)', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     renderTaskHeader(container, createMockUiContext({ store }), task, {
-      subtasksCollapsed: true,
       expandedSubtasks: new Set(),
     })
     const pill = container.querySelector<HTMLElement>('.latm-meta-pill-labels')!

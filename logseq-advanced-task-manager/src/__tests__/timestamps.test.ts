@@ -50,6 +50,7 @@ function makeTask(
     hasPropertiesBlock: true,
     statusHistory: [],
     propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...extra,
   }
@@ -81,6 +82,7 @@ function makeProject(
     hasPropertiesBlock: true,
     statusHistory: [],
     propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...extra,
   }
@@ -782,6 +784,7 @@ describe('Created and Edited timestamps', () => {
       expect(sortLabels).toContain('Edited Time')
 
       const project = makeProject(1, 'UI Project', {
+        tasksExpanded: true,
         createdAt: 'Nov 25th, 2026 09:00',
         editedAt: 'Nov 27th, 2026 18:00',
       })
@@ -811,7 +814,6 @@ describe('Created and Edited timestamps', () => {
 
       const taskContainer = document.createElement('div')
       const taskUiState: TaskViewState = {
-        subtasksCollapsed: true,
         expandedSubtasks: new Set(),
       }
       renderTaskHeader(taskContainer, ctx, task, taskUiState)
@@ -867,7 +869,6 @@ describe('Created and Edited timestamps', () => {
       })
       const statusHeader = document.createElement('div')
       renderTaskHeader(statusHeader, ctx, statusTask, {
-        subtasksCollapsed: true,
         expandedSubtasks: new Set(),
       })
       expect(infoValue(openPageInfo(statusHeader), 'status-changed')?.getAttribute('title')).toBe(
