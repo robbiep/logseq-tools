@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildMergedSettings,
   buildStatusMigrationPlan,
   countEntitiesMatchingStatuses,
   DEFAULT_SETTINGS,
@@ -86,11 +87,12 @@ describe('workflows', () => {
       defaultHubGroupBy: 'statusGroup',
       showCompletedByDefault: true,
       enableLinkedTodoSync: false,
+      // Retired in RED-3: an old settings file still holding it loads fine and drops it.
       customPropertiesLayout: 'Vertical',
     })
-    expect(parsed.customPropertiesLayout).toBe('Vertical')
-    expect(parseSettings({}).customPropertiesLayout).toBe('Wrap')
-    expect(parseSettings({ customPropertiesLayout: 'grid' }).customPropertiesLayout).toBe('Wrap')
+    expect(parsed).not.toHaveProperty('customPropertiesLayout')
+    expect(buildMergedSettings({ customPropertiesLayout: 'Vertical' }, null)).not.toHaveProperty('customPropertiesLayout')
+    expect(buildMergedSettings({ customPropertiesLayout: 'Vertical' }, {})).not.toHaveProperty('customPropertiesLayout')
 
     // Status groups remain fixed
     expect(parsed.taskStatusGroups.map((g) => g.id)).toEqual(['active', 'backlog', 'closed'])

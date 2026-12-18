@@ -30,7 +30,6 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
 import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
-import { renderCustomPropertiesBar } from './customPropertyFields'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
   applyDateRangeTitle,
@@ -40,8 +39,9 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelsPill } from './headerLabelsFit'
-import { createMetaPill, truncateHeaderText } from './metaPill'
+import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderProjectFit } from './headerLabelsFit'
+import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
+import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
@@ -52,6 +52,8 @@ import { showErrorMessageToast } from '../reportFailure'
 
 export interface TaskViewState {
   subtasksCollapsed: boolean
+  /** Session-only (per view): the expanded Properties table shows empty custom properties (RED-3). */
+  propsShowEmpty?: boolean
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
   selectionAnchor?: { current: string | null }
@@ -83,7 +85,6 @@ export function renderTaskHeader(
 ): void {
   const { doc, store, mutations } = ctx
   const settings = store.settings
-  const statusDef = resolveStatusDefinition('task', task.status, settings)
 
   clearTaskHeaderControllers(container)
   container
@@ -326,80 +327,14 @@ export function renderTaskHeader(
   renderTitleDisplay()
   card.appendChild(titleRow)
 
-  // 3. Interactive Metadata Bar
-  const metaBar = doc.createElement('div')
-  metaBar.className = 'latm-meta-bar'
-
-  // Status (property dialogs are shared with the Tasks Hub rows: `entityPropertyDialogs.ts`)
-  const stLbl = doc.createElement('span')
-  stLbl.textContent = statusDef.name
-  const statusPill = createMetaPill(doc, {
-    content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
-    onEdit: (anchor) => openEntityStatusDialog(ctx, task, anchor),
-  })
-  metaBar.appendChild(statusPill)
-
-  // Project
-  const currentProj = task.project ? store.getProject(task.project) : null
-  const projIcon = createUiIcon(doc, 'project', 13)
-  const projLbl = doc.createElement('span')
-  projLbl.textContent = currentProj ? `${currentProj.ticketId} ${truncateHeaderText(currentProj.title)}` : 'No Project'
-  const projPill = createMetaPill(doc, {
-    modifierClass: currentProj ? '' : 'latm-meta-pill-muted',
-    content: [projIcon, projLbl],
-    onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
-  })
-  if (currentProj) projPill.title = `${currentProj.ticketId} ${currentProj.title}`
-  metaBar.appendChild(projPill)
-
-  // Priority
-  const prioLbl = doc.createElement('span')
-  prioLbl.textContent = task.priority ?? 'Priority'
-  if (task.priority) prioLbl.style.color = PRIORITY_COLORS[task.priority]
-  const prioPill = createMetaPill(doc, {
-    modifierClass: task.priority ? '' : 'latm-meta-pill-muted',
-    content: [createPriorityIcon(doc, task.priority, 13), prioLbl],
-    onEdit: (anchor) => openEntityPriorityDialog(ctx, task, anchor),
-  })
-  metaBar.appendChild(prioPill)
-
-  // Dates (U-67): one `<first> → <second>` pill; a click on a side opens the dual picker there.
-  const dueOverdue = isDateOverdue(
-    task.due,
-    isStatusClosed('task', statusDef, settings),
-    undefined,
-    store.dateFormat
+  // 3. Properties region (RED-3): the single-line built-in pills (collapsed) or the unified
+  // Properties table (expanded), with the table toggle anchored in the top-right cell.
+  card.appendChild(
+    renderHeaderPropertiesRegion(ctx, task, {
+      viewState: uiState,
+      renderPills: () => renderTaskPills(ctx, task, activeControllers),
+    })
   )
-  const dateValues = { first: task.scheduled, second: task.due }
-  const datesPill = createMetaPill(doc, {
-    modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : isDateRangeEmpty(dateValues) ? 'latm-meta-pill-muted' : '',
-    content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, fields: dateRangeFieldsFor('task') }),
-    onEdit: (anchor, e) => openEntityDatesDialog(ctx, task, anchor, dateSideFromEvent(e)),
-  })
-  datesPill.classList.add('latm-date-range')
-  applyDateRangeTitle(datesPill, dateRangeFieldsFor('task'), dateValues, store.dateFormat)
-  bindDateRangeHalves(datesPill)
-  metaBar.appendChild(datesPill)
-
-  // Labels
-  /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
-  const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, task, anchor)
-
-  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips,
-  // fitted to the room left on the first meta row with a `+N` for the rest (U-69).
-  const { pill: labelsPill, destroy: destroyLabelsFit } = createHeaderLabelsPill(doc, {
-    labels: task.labels,
-    colorOf: (label) => getLabelColor(label, settings.labelColors),
-    onEdit: openEntityLabelsPicker,
-  })
-  activeControllers.push({ destroy: destroyLabelsFit })
-  metaBar.appendChild(labelsPill)
-
-  // Custom properties (F1.2): one editable pill per definition that applies to tasks. The
-  // bar nests inside the meta bar, inline with the standard pills or as a column below them.
-  const customBar = renderCustomPropertiesBar(ctx, task)
-  if (customBar) metaBar.appendChild(customBar)
-  card.appendChild(metaBar)
 
   // 4. Subtasks Section (shared Grouped List subsection for this task)
   const allTasks = store.getAllTasks()
@@ -500,4 +435,106 @@ export function renderTaskHeader(
   card.appendChild(subCard)
   container.appendChild(card)
   flushPendingKeyboardGrabFocus(container)
+}
+
+/**
+ * The collapsed header's single-line built-in pills row (RED-3): `Status → Priority → Project →
+ * Dates → Labels`, never wrapping (`.latm-meta-bar-single`). The Project pill is capped and cut
+ * with an ellipsis (full name in its tooltip); the Labels pill is fitted to the room left beside
+ * the others (`createHeaderLabelsPill`, U-69), its fit observer registered in `activeControllers`.
+ * Every pill opens the shared single-entity dialog (`entityPropertyDialogs.ts`, F1.6.1).
+ */
+function renderTaskPills(
+  ctx: UiContext,
+  task: TaskRecord,
+  activeControllers: Array<Pick<PageAutocompleteController, 'destroy'>>
+): HTMLDivElement {
+  const { doc, store } = ctx
+  const settings = store.settings
+  const statusDef = resolveStatusDefinition('task', task.status, settings)
+  const metaBar = doc.createElement('div')
+  metaBar.className = 'latm-meta-bar latm-meta-bar-single'
+  metaBar.setAttribute('data-latm-header-pills', 'task')
+
+  // Status
+  const stLbl = doc.createElement('span')
+  stLbl.textContent = statusDef.name
+  const statusPill = createMetaPill(doc, {
+    content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
+    onEdit: (anchor) => openEntityStatusDialog(ctx, task, anchor),
+  })
+  statusPill.setAttribute('data-latm-header-pill', 'status')
+  metaBar.appendChild(statusPill)
+
+  // Priority
+  const prioLbl = doc.createElement('span')
+  prioLbl.textContent = task.priority ?? 'Priority'
+  if (task.priority) prioLbl.style.color = PRIORITY_COLORS[task.priority]
+  const prioPill = createMetaPill(doc, {
+    modifierClass: task.priority ? '' : 'latm-meta-pill-muted',
+    content: [createPriorityIcon(doc, task.priority, 13), prioLbl],
+    onEdit: (anchor) => openEntityPriorityDialog(ctx, task, anchor),
+  })
+  prioPill.setAttribute('data-latm-header-pill', 'priority')
+  metaBar.appendChild(prioPill)
+
+  // Project: capped width; the title is cut with an ellipsis, then hidden, leaving the ticket ID
+  // (`markHeaderProjectFit`, fitted by the row fit in `headerLabelsFit.ts`).
+  const currentProj = task.project ? store.getProject(task.project) : null
+  const projContent: Node[] = [createUiIcon(doc, 'project', 13)]
+  if (currentProj) {
+    const ticket = doc.createElement('span')
+    ticket.className = 'latm-meta-pill-ticket'
+    ticket.textContent = currentProj.ticketId
+    const title = doc.createElement('span')
+    title.className = 'latm-meta-pill-text'
+    title.textContent = currentProj.title
+    markHeaderProjectFit(title)
+    projContent.push(ticket, title)
+  } else {
+    const none = doc.createElement('span')
+    none.textContent = 'No Project'
+    projContent.push(none)
+  }
+  const projPill = createMetaPill(doc, {
+    modifierClass: `latm-meta-pill-project${currentProj ? '' : ' latm-meta-pill-muted'}`,
+    content: projContent,
+    onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
+  })
+  projPill.setAttribute('data-latm-header-pill', 'project')
+  if (currentProj) projPill.title = `${currentProj.ticketId} ${currentProj.title}`
+  metaBar.appendChild(projPill)
+
+  // Dates (U-67): one `<first> → <second>` pill; a click on a side opens the dual picker there.
+  const dueOverdue = isDateOverdue(
+    task.due,
+    isStatusClosed('task', statusDef, settings),
+    undefined,
+    store.dateFormat
+  )
+  const dateValues = { first: task.scheduled, second: task.due }
+  const datesPill = createMetaPill(doc, {
+    modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : isDateRangeEmpty(dateValues) ? 'latm-meta-pill-muted' : '',
+    content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, fields: dateRangeFieldsFor('task') }),
+    onEdit: (anchor, e) => openEntityDatesDialog(ctx, task, anchor, dateSideFromEvent(e)),
+  })
+  datesPill.classList.add('latm-date-range')
+  datesPill.setAttribute('data-latm-header-pill', 'dates')
+  applyDateRangeTitle(datesPill, dateRangeFieldsFor('task'), dateValues, store.dateFormat)
+  bindDateRangeHalves(datesPill)
+  markHeaderDatesFit(datesPill)
+  metaBar.appendChild(datesPill)
+
+  // Labels: one button (F1.6), `<tag> +` when empty, else `<tag>` followed by the colored chips,
+  // fitted to the room left on the row with a `+N` for the rest (U-69); selected label rows in
+  // its dialog have filter/open buttons.
+  const { pill: labelsPill, destroy: destroyLabelsFit } = createHeaderLabelsPill(doc, {
+    labels: task.labels,
+    colorOf: (label) => getLabelColor(label, settings.labelColors),
+    onEdit: (anchor) => openEntityLabelsDialog(ctx, task, anchor),
+  })
+  labelsPill.setAttribute('data-latm-header-pill', 'labels')
+  activeControllers.push({ destroy: destroyLabelsFit })
+  metaBar.appendChild(labelsPill)
+  return metaBar
 }

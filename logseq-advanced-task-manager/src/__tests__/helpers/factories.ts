@@ -361,6 +361,7 @@ export function createMockMutations(
       updateProjectOrders: noop,
       updateProjectFields: noop,
       updateCustomProperty: noop,
+      updateEntityPropsExpanded: noop,
       prepareNodePage: async () => null,
       renameCustomPropertyKeys: async () => ({ updatedCount: 0, failedPages: [], conflictPages: [] }),
       renameEntity: async (oldPageName, newRawTitle) => {

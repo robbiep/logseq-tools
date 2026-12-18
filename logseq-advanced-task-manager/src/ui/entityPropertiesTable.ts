@@ -26,7 +26,7 @@
  *   (`button.latm-date-range`): a click on its left / right half opens that side; overdue
  *   delivery dates turn it red. Labels show the colored label chips.
  * - Custom rows open `openCustomPropertyEditor` (`hubFilter: false` for unmapped ones); a
- *   checkbox row toggles directly. `multi-select` shows at most `MULTI_SELECT_VISIBLE_CHIPS` chips
+ *   checkbox row shows only the box (no text) and toggles directly. `multi-select` shows at most `MULTI_SELECT_VISIBLE_CHIPS` chips
  *   and a `+N` badge (tooltip: every value); `text` / `number` / `date` / `link` cut to one line
  *   with an ellipsis (tooltip: the full value / URL). A safe `link` is a real `<a>` that opens the
  *   URL; `page-link` values are page links (`createPageLinksList`: `ctx.openPage`, Shift+Click for
@@ -372,13 +372,8 @@ function createCustomValueContent(ctx: UiContext, row: EntityCustomPropertyRow):
   const { doc, store } = ctx
   const { def, raw } = row
 
-  if (def.type === 'checkbox') {
-    const checked = readCustomPropertyValue(def, raw) === true
-    const text = doc.createElement('span')
-    text.className = checked ? '' : 'latm-props-empty-value'
-    text.textContent = checked ? 'Checked' : 'Unchecked'
-    return [createCheckboxBox(doc, checked), text]
-  }
+  // Just the box, no text: its state is the box (and the label button's `aria-checked`).
+  if (def.type === 'checkbox') return [createCheckboxBox(doc, readCustomPropertyValue(def, raw) === true)]
   if (row.empty || raw === null) return [createEmptyValue(doc)]
 
   switch (def.type) {

@@ -189,6 +189,9 @@ export function dateRangeControlOf(target: EventTarget | null | undefined): HTML
  */
 function sideAtPoint(control: HTMLElement, clientX: number): DateSide | null {
   if (!control.querySelector(`[${DATE_SIDE_ATTR}]`)) return null
+  // A header Dates pill in its compact form (`data-latm-fit-compact`, ui/headerLabelsFit.ts)
+  // shows only the second date: all of it is that side.
+  if (control.hasAttribute('data-latm-fit-compact')) return 'second'
   const rect = control.getBoundingClientRect()
   if (rect.width <= 0) return null
   return clientX < rect.left + rect.width / 2 ? 'first' : 'second'

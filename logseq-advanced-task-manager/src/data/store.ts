@@ -518,7 +518,6 @@ export class TaskManagerStore {
       defaultHubGroupBy: src.defaultHubGroupBy,
       showCompletedByDefault: src.showCompletedByDefault,
       enableLinkedTodoSync: src.enableLinkedTodoSync,
-      customPropertiesLayout: src.customPropertiesLayout,
       showNotifications: src.showNotifications,
       showErrorNotifications: src.showErrorNotifications,
       showInfoNotifications: src.showInfoNotifications,

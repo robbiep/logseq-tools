@@ -36,6 +36,8 @@ function makeTask(id: number, title: string, customProperties: Record<string, st
     title,
     status: 'Todo',
     customProperties,
+    // RED-3: custom properties are edited from the header's expanded Properties table.
+    propsExpanded: true,
   })
 }
 
@@ -83,6 +85,7 @@ describe('custom properties UI', () => {
       title: 'Launch',
       status: 'Active',
       customProperties: { sponsor: 'Ada' },
+      propsExpanded: true,
     })
     const store = createMockStore({
       tasks,
@@ -169,29 +172,31 @@ describe('custom properties UI', () => {
     })
   })
 
-  describe('entity header editors', () => {
-    it('renders pills for task-applicable definitions and writes through updateCustomProperty', () => {
-      const task = tasks[0]
-      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
-      const pills = Array.from(container.querySelectorAll('[data-latm-cprop-pill]')).map((el) =>
-        el.getAttribute('data-latm-cprop-pill')
-      )
-      expect(pills).toEqual(['phase', 'budget', 'billable'])
-      expect(container.querySelector('[data-latm-cprop-pill="phase"]')!.textContent).toContain(
-        'Phase: Alpha'
-      )
+  describe('entity header editors (expanded Properties table, RED-3)', () => {
+    const value = (key: string) =>
+      container.querySelector(`[data-latm-cprop-row="${key}"] .latm-props-value`)!.textContent
 
-      // Checkbox: the name and an (unchecked) box, no "Yes"/"No"; toggles immediately.
-      const billable = container.querySelector('[data-latm-cprop-pill="billable"]') as HTMLButtonElement
-      expect(billable.textContent).toBe('Billable:')
-      expect(billable.lastElementChild!.classList.contains('latm-cprop-checkbox')).toBe(true)
-      expect(billable.getAttribute('aria-checked')).toBe('false')
+    it('lists task-applicable definitions as table rows and writes through updateCustomProperty', () => {
+      const task = tasks[0]
+      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      // No header custom property pills any more: only the table rows.
+      expect(container.querySelector('[data-latm-cprop-pill]')).toBeNull()
+      const rows = Array.from(container.querySelectorAll('[data-latm-cprop-row]')).map((el) =>
+        el.getAttribute('data-latm-cprop-row')
+      )
+      expect(rows).toEqual(['phase', 'budget', 'billable'])
+      expect(value('phase')).toBe('Alpha')
+
+      // Checkbox: an (unchecked) box; the row toggles immediately.
+      const billable = container.querySelector('[data-latm-cprop-row="billable"]') as HTMLElement
+      expect(billable.querySelector('.latm-props-label')!.getAttribute('aria-checked')).toBe('false')
+      expect(billable.querySelector('.latm-cprop-checkbox')).toBeTruthy()
       expect(billable.querySelector('.latm-cprop-checkbox-checked')).toBeNull()
       billable.click()
       expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(task, 'billable', true)
 
       // Select opens an options popover.
-      ;(container.querySelector('[data-latm-cprop-pill="phase"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="phase"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       ;(pop.querySelector('[data-latm-cprop-option="Beta"]') as HTMLButtonElement).click()
       expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(task, 'phase', 'Beta')
@@ -199,8 +204,8 @@ describe('custom properties UI', () => {
 
     it('recolors a select option from its dialog without closing it or changing the value (F1.3)', () => {
       const task = tasks[0]
-      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
-      ;(container.querySelector('[data-latm-cprop-pill="phase"]') as HTMLButtonElement).click()
+      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      ;(container.querySelector('[data-latm-cprop-row="phase"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       ;(pop.querySelector('[data-latm-option-edit="Beta"]') as HTMLButtonElement).click()
       const palette = document.querySelector('[data-latm-label-color-palette="Beta"]')!
@@ -219,18 +224,16 @@ describe('custom properties UI', () => {
     })
 
     it('shows a checked box for a checked checkbox property', () => {
-      renderTaskHeader(container, ctx, tasks[1], { subtasksCollapsed: false, expandedSubtasks: new Set() })
-      const billable = container.querySelector('[data-latm-cprop-pill="billable"]') as HTMLButtonElement
-      expect(billable.textContent).toBe('Billable:')
-      expect(billable.lastElementChild!.classList.contains('latm-cprop-checkbox')).toBe(true)
-      expect(billable.getAttribute('aria-checked')).toBe('true')
+      renderTaskHeader(container, ctx, tasks[1], { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      const billable = container.querySelector('[data-latm-cprop-row="billable"]') as HTMLElement
+      expect(billable.querySelector('.latm-props-label')!.getAttribute('aria-checked')).toBe('true')
       expect(billable.querySelector('.latm-cprop-checkbox-checked svg')).toBeTruthy()
     })
 
     it('validates number input before saving', () => {
       const task = tasks[0]
-      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
-      ;(container.querySelector('[data-latm-cprop-pill="budget"]') as HTMLButtonElement).click()
+      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      ;(container.querySelector('[data-latm-cprop-row="budget"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       const input = pop.querySelector('[data-latm-cprop-input="budget"]') as HTMLInputElement
       expect(input.value).toBe('10')
@@ -249,10 +252,10 @@ describe('custom properties UI', () => {
 
   describe('unmapped page properties (U-43)', () => {
     const renderTask = (task: TaskRecord) =>
-      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
     const pillKeys = () =>
-      Array.from(container.querySelectorAll('[data-latm-cprop-pill]')).map((el) => [
-        el.getAttribute('data-latm-cprop-pill'),
+      Array.from(container.querySelectorAll('[data-latm-cprop-row]')).map((el) => [
+        el.getAttribute('data-latm-cprop-row'),
         el.hasAttribute('data-latm-cprop-unmapped'),
       ])
 
@@ -267,24 +270,20 @@ describe('custom properties UI', () => {
         ['sponsor', true],
         ['notes', true],
       ])
-      const notes = container.querySelector('[data-latm-cprop-pill="notes"]')!
-      expect(notes.textContent).toBe('notes: hand typed')
+      const notes = container.querySelector('[data-latm-cprop-row="notes"]')!
+      expect(notes.querySelector('.latm-props-label')!.textContent).toBe('notes')
+      expect(notes.querySelector('.latm-props-value')!.textContent).toBe('hand typed')
       // Not registered, and other tasks don't get it.
       expect(ctx.store.settings.customProperties).toEqual(DEFS)
       renderTask(tasks[0])
       expect(container.querySelector('[data-latm-cprop-unmapped]')).toBeNull()
     })
 
-    it('renders the bar when only unmapped properties exist, in either layout', () => {
+    it('lists unmapped properties when no definition applies', () => {
       ctx.store.updateGraphState({ customProperties: [] }, { persist: false })
       const task = makeTask(4, 'Odd task', { notes: 'x' })
       renderTask(task)
       expect(pillKeys()).toEqual([['notes', true]])
-      ctx.store.updateSettings({ customPropertiesLayout: 'Vertical' })
-      renderTask(task)
-      const bar = container.querySelector('[data-latm-custom-properties]')!
-      expect(bar.classList.contains('latm-cprop-bar-column')).toBe(true)
-      expect(bar.querySelector('[data-latm-cprop-pill="notes"]')).toBeTruthy()
     })
 
     it('opens the Text editor without the Hub filter button; saves and clears through updateCustomProperty', () => {
@@ -292,11 +291,11 @@ describe('custom properties UI', () => {
       const task = makeTask(4, 'Odd task', { budget: '5', notes: 'old' })
       renderTask(task)
       // A configured value gets the filter button...
-      ;(container.querySelector('[data-latm-cprop-pill="budget"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="budget"]') as HTMLButtonElement).click()
       let pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       expect(pop.querySelector('[data-latm-prop-action="filter"]')).toBeTruthy()
       // ...an unmapped one doesn't.
-      ;(container.querySelector('[data-latm-cprop-pill="notes"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="notes"]') as HTMLButtonElement).click()
       pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       expect(pop.querySelector('[data-latm-cprop-input="notes"]')).toBeTruthy()
       expect(pop.querySelector('[data-latm-prop-action]')).toBeNull()
@@ -306,7 +305,7 @@ describe('custom properties UI', () => {
       ;(Array.from(pop.querySelectorAll('button')).find((b) => b.textContent === 'Save') as HTMLButtonElement).click()
       expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(task, 'notes', 'new')
 
-      ;(container.querySelector('[data-latm-cprop-pill="notes"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="notes"]') as HTMLButtonElement).click()
       pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       ;(Array.from(pop.querySelectorAll('button')).find((b) => b.textContent === 'Clear') as HTMLButtonElement).click()
       expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(task, 'notes', null)
@@ -319,68 +318,27 @@ describe('custom properties UI', () => {
         { persist: false }
       )
       renderTask(task)
-      const pills = container.querySelectorAll('[data-latm-cprop-pill="notes"]')
-      expect(pills.length).toBe(1)
-      expect(pills[0].hasAttribute('data-latm-cprop-unmapped')).toBe(false)
-      expect(pills[0].textContent).toBe('Notes: x')
+      const rows = container.querySelectorAll('[data-latm-cprop-row="notes"]')
+      expect(rows.length).toBe(1)
+      expect(rows[0].hasAttribute('data-latm-cprop-unmapped')).toBe(false)
+      expect(rows[0].querySelector('.latm-props-label')!.textContent).toBe('Notes')
+      expect(rows[0].querySelector('.latm-props-value')!.textContent).toBe('x')
     })
   })
 
-  describe('header layout setting (U-26)', () => {
-    const renderTask = () =>
-      renderTaskHeader(container, ctx, tasks[0], { subtasksCollapsed: false, expandedSubtasks: new Set() })
-    const bar = () => container.querySelector('[data-latm-custom-properties]')
-
-    it('keeps pills inline by default and stacks them after the built-in ones in Vertical mode', () => {
-      renderTask()
-      expect(bar()!.classList.contains('latm-cprop-bar-column')).toBe(false)
-
+  describe('retired customPropertiesLayout setting (RED-3)', () => {
+    it('is gone from the Settings drawer and is never saved', () => {
       ctx.store.updateSettings({ customPropertiesLayout: 'Vertical' })
-      renderTask()
-      expect(bar()!.classList.contains('latm-cprop-bar-column')).toBe(true)
-      // Last in the meta bar, whose built-in pills stay its direct children.
-      const metaBar = bar()!.parentElement!
-      expect(metaBar.classList.contains('latm-cprop-bar-column')).toBe(false)
-      expect(metaBar.lastElementChild).toBe(bar())
-      expect(metaBar.querySelectorAll(':scope > .latm-meta-pill').length).toBeGreaterThan(0)
-
-      // Pills keep their editors.
-      ;(bar()!.querySelector('[data-latm-cprop-pill="billable"]') as HTMLButtonElement).click()
-      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(tasks[0], 'billable', true)
-    })
-
-    it('renders no bar in Vertical mode when no definition applies and no property is unmapped', () => {
-      ctx.store.updateSettings({ customPropertiesLayout: 'Vertical' })
-      ctx.store.updateGraphState(
-        { customProperties: DEFS.filter((d) => d.appliesTo === 'project') },
-        { persist: false }
-      )
-      renderTaskHeader(container, ctx, tasks[2], { subtasksCollapsed: false, expandedSubtasks: new Set() })
-      expect(bar()).toBeNull()
-    })
-
-    it('is saved from the Settings drawer, and Reset Defaults restores the inline layout', () => {
-      const select = () =>
-        document.querySelector('[data-latm-setting="customPropertiesLayout"]') as HTMLSelectElement
+      expect(ctx.store.settings).not.toHaveProperty('customPropertiesLayout')
       openSettingsDrawer(ctx)
-      expect(select().value).toBe('Wrap')
-      select().value = 'Vertical'
-      select().dispatchEvent(new Event('change'))
+      expect(document.querySelector('[data-latm-setting="customPropertiesLayout"]')).toBeNull()
+      expect(document.querySelector('[data-latm-setting="defaultHubGroupBy"]')).toBeTruthy()
       ;(document.querySelector('[data-latm-save-settings]') as HTMLButtonElement).click()
-      expect(ctx.store.settings.customPropertiesLayout).toBe('Vertical')
-
-      closeActiveSettingsDrawer()
-      openSettingsDrawer(ctx)
-      expect(select().value).toBe('Vertical')
-      const reset = Array.from(document.querySelectorAll('button')).find(
-        (b) => b.textContent === 'Reset Defaults'
-      )!
-      reset.click()
-      expect(select().value).toBe('Wrap')
+      expect(ctx.store.settings).not.toHaveProperty('customPropertiesLayout')
     })
   })
 
-  describe('Page link header pill (U-62)', () => {
+  describe('Page links in the expanded header Properties table (U-62, RED-3)', () => {
     const OWNERS: CustomPropertyDef = {
       key: 'owners',
       label: 'Owners',
@@ -396,49 +354,46 @@ describe('custom properties UI', () => {
       showCompleted: false,
       collapsedGroups: new Set<string>(),
       expandedSubtasks: new Set<string>(),
+      propsShowEmpty: true,
     }
-    const render = (
-      type: 'task' | 'project',
-      props: Record<string, string>,
-      layout: 'Wrap' | 'Vertical' = 'Wrap'
-    ) => {
+    const render = (type: 'task' | 'project', props: Record<string, string>) => {
       const task = makeTask(9, 'Linked task', props)
-      const proj = createProjectRecord({ numericId: 9, title: 'Linked', status: 'Active', customProperties: props })
+      const proj = createProjectRecord({
+        numericId: 9,
+        title: 'Linked',
+        status: 'Active',
+        customProperties: props,
+        propsExpanded: true,
+      })
       const store = createMockStore({
         tasks: [task],
         projects: [proj],
-        settings: { customProperties: [...DEFS, OWNERS], customPropertiesLayout: layout },
+        settings: { customProperties: [...DEFS, OWNERS] },
       })
       ctx = createMockUiContext({ store })
       container.textContent = ''
       if (type === 'task') {
-        renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+        renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
         return task
       }
       renderProjectHeader(container, ctx, proj, PROJECT_OPTS)
       return proj
     }
-    const pill = (key = 'owners') => container.querySelector(`[data-latm-cprop-pill="${key}"]`) as HTMLElement
+    const row = (key = 'owners') => container.querySelector(`[data-latm-cprop-row="${key}"]`) as HTMLElement
     const links = (key = 'owners') =>
-      Array.from(pill(key).querySelectorAll<HTMLAnchorElement>('[data-latm-cprop-page-link]'))
+      Array.from(row(key).querySelectorAll<HTMLAnchorElement>('[data-latm-cprop-page-link]'))
     const popover = () => document.querySelector('[data-latm-mount="custom-property-popover"]')
     const click = (el: Element, init: MouseEventInit = {}) =>
       el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }))
 
-    it.each([
-      ['task', 'Wrap'],
-      ['task', 'Vertical'],
-      ['project', 'Wrap'],
-      ['project', 'Vertical'],
-    ] as const)('renders each page as a link that opens it on a %s header (%s)', (type, layout) => {
-      render(type, { owners: '[[Ada Lovelace]], [[Tasks/(T-3) Ship it]]' }, layout)
-      expect(pill().parentElement!.classList.contains('latm-cprop-bar-column')).toBe(layout === 'Vertical')
+    it.each(['task', 'project'] as const)('renders each page as a link that opens it on a %s header', (type) => {
+      render(type, { owners: '[[Ada Lovelace]], [[Tasks/(T-3) Ship it]]' })
       expect(links().map((a) => [a.getAttribute('data-latm-cprop-page-link'), a.textContent])).toEqual([
         ['Ada Lovelace', 'Ada Lovelace'],
         ['Tasks/(T-3) Ship it', 'T-3 Ship it'],
       ])
       expect(links()[1]!.title).toBe('Tasks/(T-3) Ship it')
-      expect(pill().textContent).toBe('Owners:Ada LovelaceT-3 Ship it')
+      expect(row().querySelector('.latm-props-value')!.textContent).toBe('Ada LovelaceT-3 Ship it')
 
       const outer = vi.fn()
       container.addEventListener('click', outer)
@@ -457,13 +412,13 @@ describe('custom properties UI', () => {
       expect(popover()).toBeNull()
     })
 
-    it('opens the editor from the label and from the pill background', () => {
+    it('opens the editor from the label and from the row background', () => {
       render('project', { client: '[[Acme Corp]]' })
       expect(links('client').map((a) => a.textContent)).toEqual(['Acme Corp'])
-      click(pill('client').querySelector('.latm-cprop-link-edit')!)
+      click(row('client').querySelector('.latm-props-label')!)
       expect(popover()!.querySelector('[data-latm-cprop-page="Acme Corp"]')).toBeTruthy()
       closeActivePicker()
-      click(pill('client'))
+      click(row('client'))
       expect(popover()).toBeTruthy()
       expect(ctx.openPage).not.toHaveBeenCalled()
     })
@@ -473,7 +428,7 @@ describe('custom properties UI', () => {
       const [a] = links('client')
       expect(a!.textContent).toBe('A very long client p…')
       expect(a!.title).toBe('A very long client page name indeed')
-      expect(pill('client').querySelector('[data-latm-cprop-page-more]')).toBeNull()
+      expect(row('client').querySelector('[data-latm-cprop-page-more]')).toBeNull()
     })
 
     it('collapses pages past the width budget into +N, which opens the editor', () => {
@@ -482,7 +437,7 @@ describe('custom properties UI', () => {
       })
       expect(links().map((a) => a.textContent)).toEqual(['Long name truncated…', 'Another name truncat…', 'Tra…'])
       expect(links()[2]!.title).toBe('Tracking page')
-      const more = pill().querySelector('[data-latm-cprop-page-more]') as HTMLButtonElement
+      const more = row().querySelector('[data-latm-cprop-page-more]') as HTMLButtonElement
       expect(more.textContent).toBe('+2')
       expect(more.title).toBe('Fourth\nFifth')
       click(more)
@@ -490,13 +445,12 @@ describe('custom properties UI', () => {
       expect(ctx.openPage).not.toHaveBeenCalled()
     })
 
-    it('keeps the muted pill that opens the editor when empty', () => {
+    it('shows a muted Empty row that opens the editor when empty', () => {
       render('task', {})
-      expect(pill().tagName).toBe('BUTTON')
-      expect(pill().classList.contains('latm-meta-pill-muted')).toBe(true)
-      expect(pill().textContent).toBe('Owners')
+      expect(row().hasAttribute('data-latm-cprop-empty')).toBe(true)
+      expect(row().querySelector('.latm-props-value')!.textContent).toBe('Empty')
       expect(links()).toEqual([])
-      click(pill())
+      click(row())
       expect(popover()).toBeTruthy()
     })
   })
@@ -516,8 +470,9 @@ describe('custom properties UI', () => {
         showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
       })
-      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
       expect(input.value).toBe('')
@@ -553,8 +508,9 @@ describe('custom properties UI', () => {
         showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
       })
-      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
       await vi.waitFor(() => {
         expect(document.querySelector('[data-latm-mount="page-autocomplete"]')).toBeTruthy()
       })
@@ -600,8 +556,9 @@ describe('custom properties UI', () => {
         showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
       })
-      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
       input.value = 'SomePage'
@@ -634,8 +591,9 @@ describe('custom properties UI', () => {
         showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
       })
-      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
       input.value = 'Tasks/(T-4) Old title'
@@ -668,8 +626,9 @@ describe('custom properties UI', () => {
         showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
       })
-      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       return pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
     }
@@ -714,6 +673,7 @@ describe('custom properties UI', () => {
     )) => {
       ctx = createMockUiContext({ store: ctx.store, searchPages })
       const held = { ...project, customProperties: { ...project.customProperties, client: '[[Acme]]' } }
+      ctx.store.upsertLocalEntity(held, false)
       renderProjectHeader(container, ctx, held, {
         search: '',
         groupBy: 'status',
@@ -722,8 +682,9 @@ describe('custom properties UI', () => {
         showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
       })
-      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
       await vi.waitFor(() => {
@@ -778,6 +739,7 @@ describe('custom properties UI', () => {
       const defs = DEFS.map((d) => (d.key === 'client' ? { ...d, multiple: true as const } : d))
       ctx.store.updateGraphState({ customProperties: defs }, { persist: false })
       const multiProject = { ...project, customProperties: { ...project.customProperties, client: '[[Acme]]' } }
+      ctx.store.upsertLocalEntity(multiProject, false)
       renderProjectHeader(container, ctx, multiProject, {
         search: '',
         groupBy: 'status',
@@ -786,8 +748,9 @@ describe('custom properties UI', () => {
         showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
       })
-      ;(container.querySelector('[data-latm-cprop-pill="client"]') as HTMLButtonElement).click()
+      ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       const chips = () => Array.from(pop.querySelectorAll('[data-latm-cprop-page]')).map((el) => el.getAttribute('data-latm-cprop-page'))
       expect(chips()).toEqual(['Acme'])
