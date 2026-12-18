@@ -1272,8 +1272,10 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   max-width: 145px;
 }
 
+/* Labels absorb any overflow before the capped Project pill gives up width, so the labels fit
+   (which measures the room right of the Dates pill) never eats into Project. */
 .latm-meta-bar-single > .latm-meta-pill-labels {
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
 }
 
 .latm-meta-pill-project > svg {

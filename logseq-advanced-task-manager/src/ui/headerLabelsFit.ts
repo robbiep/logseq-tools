@@ -40,7 +40,10 @@ const ROOM_SLACK = 1
 
 /** Live layout the header labels pill is fitted to, px. */
 export interface HeaderLabelsLayout {
-  /** Room left on the row: row content right edge − previous pill's right − row gap. */
+  /**
+   * Room left on the row: row content right edge − previous pill's right − row gap (the full
+   * row content width when the labels pill is first on the row).
+   */
   rowRoom: number
   /** The pill's own horizontal padding + border + tag icon + the gap after the icon. */
   pillChrome: number

@@ -86,12 +86,17 @@ export function createPropsTableToggle(ctx: UiContext, entity: Entity): HTMLButt
     e.preventDefault()
     e.stopPropagation()
     const current = latestEntity(ctx, entity)
-    if (doc.activeElement === btn) pendingToggleFocus.set(doc, focusKey(current))
-    reportFailure(
-      ctx,
-      ctx.mutations.updateEntityPropsExpanded(current, !current.propsExpanded),
-      'Could not save the Properties toggle'
-    )
+    const key = focusKey(current)
+    if (doc.activeElement === btn) pendingToggleFocus.set(doc, key)
+    const write = ctx.mutations.updateEntityPropsExpanded(current, !current.propsExpanded)
+    // The optimistic store update re-renders the header (consuming the entry) before the write
+    // settles. A no-op toggle re-renders nothing, so drop any entry left once it settles: a stale
+    // one would pull focus to the toggle on some later, unrelated re-render.
+    const clearStale = () => {
+      if (pendingToggleFocus.get(doc) === key) pendingToggleFocus.delete(doc)
+    }
+    write.then(clearStale, clearStale)
+    reportFailure(ctx, write, 'Could not save the Properties toggle')
   })
 
   if (pendingToggleFocus.get(doc) === focusKey(entity)) {

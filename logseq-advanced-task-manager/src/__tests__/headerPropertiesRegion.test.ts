@@ -230,6 +230,19 @@ describe('header properties region (RED-3)', () => {
       expect(toggle().getAttribute('data-latm-props-toggle')).toBe('expanded')
     })
 
+    it('does not pull focus to the toggle on a later re-render after a no-op toggle', async () => {
+      renderTask()
+      toggle().focus()
+      // The default mock write changes nothing in the store, so nothing re-renders.
+      toggle().click()
+      await Promise.resolve()
+      await Promise.resolve()
+      ;(document.activeElement as HTMLElement).blur()
+      renderTask()
+      await Promise.resolve()
+      expect(document.activeElement).toBe(document.body)
+    })
+
     it('does not steal focus when the toggle was not focused', async () => {
       renderTask()
       toggle().click()
@@ -320,6 +333,8 @@ describe('header properties region (RED-3)', () => {
       expect(rule('.latm-header-props')).toContain('align-items: start;')
       expect(rule('.latm-meta-bar-single')).toContain('flex-wrap: nowrap;')
       expect(rule('.latm-meta-bar-single > .latm-meta-pill-project')).toContain('max-width: 145px;')
+      // Labels absorb overflow before the capped Project pill shrinks.
+      expect(rule('.latm-meta-bar-single > .latm-meta-pill-labels')).toContain('flex: 0 1000 auto;')
       expect(rule('.latm-meta-pill-project > .latm-meta-pill-text')).toContain('text-overflow: ellipsis;')
     })
 
