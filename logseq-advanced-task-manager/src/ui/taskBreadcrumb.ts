@@ -161,11 +161,12 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
       if (plan.ellipsis) {
         wrapper.insertBefore(ellipsis, parentSeg.el)
         // The deepest ancestor folded into `…`: the parent once it is hidden too.
-        let deepest = 0
+        // (None hidden: the measuring pass, which only reads the `…` width.)
+        let deepest = -1
         plan.crumbs.forEach((fit, i) => {
           if (fit.mode === 'hidden') deepest = i
         })
-        ellipsisCrumb!.retarget(ancestors[deepest]!)
+        if (deepest >= 0) ellipsisCrumb!.retarget(ancestors[deepest]!)
       } else ellipsis.remove()
     }
     if (plan.collapsed) wrapper.setAttribute(COLLAPSED_ATTR, '')
@@ -216,7 +217,8 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
     const crumbs: BreadcrumbCrumbMeasure[] = segments.map((seg) => {
       const full = seg.el.getBoundingClientRect().width
       const label = seg.label.getBoundingClientRect().width
-      return { full, pill: full - label + (seg.hasPill ? 0 : Math.min(label, BREADCRUMB_MIN_LABEL_PX)) }
+      const chrome = full - label
+      return { full, chrome, pill: chrome + (seg.hasPill ? 0 : Math.min(label, BREADCRUMB_MIN_LABEL_PX)) }
     })
     const input: BreadcrumbFitInput = {
       available,

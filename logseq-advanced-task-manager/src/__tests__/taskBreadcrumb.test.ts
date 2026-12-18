@@ -74,6 +74,17 @@ describe('resolveTaskAncestors (RED-10)', () => {
     expect(summary(self, [self])).toEqual([])
   })
 
+  it('stops when a lookup resolves an alias back to a task already in the chain', () => {
+    const b = createTaskRecord({ numericId: 52, title: 'B', parentTask: 'alias of b' })
+    const child = createTaskRecord({ numericId: 53, title: 'C', parentTask: b.originalName })
+    const lookups = {
+      getTask: (name: string) => (name === 'alias of b' ? b : lookupsFor([b, child]).getTask(name)),
+      getProject: () => null,
+    }
+    // Without the resolved-record guard, B would be listed twice.
+    expect(resolveTaskAncestors(child, lookups).map((x) => x.ticketId)).toEqual(['T-52'])
+  })
+
   it('keeps unresolved project and parent references by raw name, without ticket IDs', () => {
     const child = createTaskRecord({ numericId: 31, title: 'Orphan', project: 'Some Missing Project', parentTask: 'Missing Parent' })
     expect(resolveTaskAncestors(child, lookupsFor([child]))).toEqual([
@@ -112,6 +123,17 @@ describe('planBreadcrumbFit (RED-10)', () => {
     expect(planBreadcrumbFit(base([crumb(200)], 150)).crumbs).toEqual([{ mode: 'truncate', labelWidth: 90 }])
     expect(planBreadcrumbFit(base([crumb(200)], 89)).crumbs).toEqual([{ mode: 'pill' }])
     expect(planBreadcrumbFit(base([crumb(200)], 10)).crumbs).toEqual([{ mode: 'pill' }])
+  })
+
+  it('truncates a crumb without a ticket pill from its chrome, not its fallback-title pill width', () => {
+    // chrome 60 + 32px fallback title = pill 92: a cut title gets all 150 - 60 = 90px.
+    expect(planBreadcrumbFit(base([{ full: 200, pill: 92, chrome: 60 }], 150)).crumbs).toEqual([
+      { mode: 'truncate', labelWidth: 90 },
+    ])
+    // Not cut early: 60 + 120 = 180 < 200 still truncates.
+    expect(planBreadcrumbFit(base([{ full: 200, pill: 92, chrome: 60 }], 180)).crumbs).toEqual([
+      { mode: 'truncate', labelWidth: 120 },
+    ])
   })
 
   it('2 ancestors: the grandparent truncates and drops to its pill before the parent gives way', () => {
@@ -404,6 +426,9 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     const [seg] = segments(wrapper)
     expect(seg!.hasAttribute('data-latm-crumb-no-pill')).toBe(true)
     expect(seg!.querySelector('.latm-ticket-pill')).toBeNull()
+    // 'Missing' (49px) + 60 chrome = 109; at 100px the cut title gets 100 - 60 = 40px, no gap.
+    resize(ROW_FIXED_PX + 100)
+    expect(state(seg!)).toBe('truncate:40px')
     resize(ROW_FIXED_PX + 80)
     expect(state(seg!)).toBe('pill')
     expect(seg!.querySelector<HTMLElement>('.latm-breadcrumb-label')!.style.maxWidth).toBe('32px')

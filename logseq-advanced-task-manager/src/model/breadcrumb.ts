@@ -42,6 +42,9 @@ export function resolveTaskAncestors(task: TaskRecord, lookups: BreadcrumbLookup
       chain.push({ kind: 'task', pageName: ref, ticketId: null, title: ref })
       break
     }
+    // Also guard on the resolved record, in case a lookup ever resolves aliases to it.
+    if (parent.lowerName !== lower && seen.has(parent.lowerName)) break
+    seen.add(parent.lowerName)
     chain.push({ kind: 'task', pageName: parent.originalName, ticketId: parent.ticketId, title: parent.title })
     ref = parent.parentTask?.trim() || null
   }
@@ -63,8 +66,13 @@ export function resolveTaskAncestors(task: TaskRecord, lookups: BreadcrumbLookup
 export interface BreadcrumbCrumbMeasure {
   /** With the full title. */
   full: number
-  /** Without the title: icon + ticket ID pill (+ separator). */
+  /** In `pill` mode: icon + ticket ID pill (+ separator), or a short fallback title when there is no pill. */
   pill: number
+  /**
+   * Without any title: the base a truncated title is added to. Defaults to `pill`; differs only
+   * for a crumb without a ticket pill, whose `pill` width includes its fallback title.
+   */
+  chrome?: number
 }
 
 export interface BreadcrumbFitInput {
@@ -112,7 +120,7 @@ function planWidth(plan: BreadcrumbFitPlan, input: BreadcrumbFitInput): number {
     const c = input.crumbs[i]!
     if (fit.mode === 'full') widths.push(c.full)
     else if (fit.mode === 'pill') widths.push(c.pill)
-    else if (fit.mode === 'truncate') widths.push(c.pill + fit.labelWidth)
+    else if (fit.mode === 'truncate') widths.push((c.chrome ?? c.pill) + fit.labelWidth)
   })
   if (plan.ellipsis) widths.push(input.ellipsis)
   return sumWithGaps(widths, input.gap)
@@ -136,9 +144,10 @@ export function listBreadcrumbFits(input: BreadcrumbFitInput): BreadcrumbFitPlan
   const plans: BreadcrumbFitPlan[] = [{ collapsed: false, ellipsis: false, crumbs: crumbs.map(() => FULL) }]
   /** A plan with crumb `i` cut to the room the plan's other parts leave, if that is enough. */
   const truncated = (base: BreadcrumbFitPlan, i: number): BreadcrumbFitPlan | null => {
-    const rest = planWidth({ ...base, crumbs: base.crumbs.map((f, j) => (j === i ? PILL : f)) }, input)
+    const c = crumbs[i]!
+    const rest = planWidth({ ...base, crumbs: base.crumbs.map((f, j) => (j === i ? { mode: 'truncate', labelWidth: 0 } : f)) }, input)
     const labelWidth = Math.floor(available - rest)
-    if (labelWidth < minLabel || crumbs[i]!.pill + labelWidth >= crumbs[i]!.full) return null
+    if (labelWidth < minLabel || (c.chrome ?? c.pill) + labelWidth >= c.full) return null
     return { ...base, crumbs: base.crumbs.map((f, j) => (j === i ? { mode: 'truncate', labelWidth } : f)) }
   }
   const push = (plan: BreadcrumbFitPlan | null) => {
@@ -168,8 +177,8 @@ export function listBreadcrumbFits(input: BreadcrumbFitInput): BreadcrumbFitPlan
 /**
  * Fits the ancestor crumbs into `available` px on one line (RED-10): the richest layout of
  * `listBreadcrumbFits` whose estimated width fits, else the poorest (a lone `…` for 2+
- * ancestors, the parent's pill for one, which the bar clips when even that does not fit). The UI then checks the real layout
- * and steps further down the list while anything still overflows.
+ * ancestors, the parent's pill for one, which the bar clips when even that does not fit). The UI
+ * then checks the real layout and steps further down the list while anything still overflows.
  */
 export function planBreadcrumbFit(input: BreadcrumbFitInput): BreadcrumbFitPlan {
   const plans = listBreadcrumbFits(input)
