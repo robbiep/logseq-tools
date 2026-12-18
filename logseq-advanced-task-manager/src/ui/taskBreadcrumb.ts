@@ -1,0 +1,229 @@
+import {
+  firstFittingBreadcrumbIndex,
+  listBreadcrumbFits,
+  resolveTaskAncestors,
+  type BreadcrumbAncestor,
+  type BreadcrumbCrumbMeasure,
+  type BreadcrumbFitInput,
+  type BreadcrumbFitPlan,
+} from '../model/breadcrumb'
+import type { TaskRecord } from '../model/types'
+import type { UiContext } from './context'
+import { createUiIcon } from './icons'
+
+/**
+ * Task detail breadcrumb ancestors (RED-10): `Tasks / <Project> / … / <Parent> / T-N`.
+ *
+ * Renders the task's whole cycle-safe ancestor chain (`resolveTaskAncestors`: `project::` on top
+ * of the `parent-task::` chain) as one `.latm-breadcrumb-ancestors` element between the `Tasks`
+ * crumb and the current ticket pill. Each ancestor is a `.latm-breadcrumb-segment` (`/` + crumb
+ * button: ticket pill and title; the Project crumb also has its icon, task crumbs have none); the
+ * direct parent's carries `data-latm-crumb-parent`. With 2+ ancestors a `…` segment
+ * (`[data-latm-breadcrumb-ellipsis]`: opens the grandparent, `Shift+Click` in the sidebar) is
+ * inserted before the parent's only while the fit shows it.
+ *
+ * A `ResizeObserver` on the identity row re-fits on every width change: it resets the segments to
+ * their full width, measures them and the row's other children (`Tasks`, current pill, `(i)`,
+ * `•••`), applies the layout `planBreadcrumbFit` estimates, then checks the real layout and steps down
+ * `listBreadcrumbFits` while anything still overflows (wrapper, a segment or the row), ending at
+ * the direct parent's pill alone, so crumbs never overlap or spill. Titles are cut via an inline
+ * `max-width` (`data-latm-crumb-fit="truncate"`), crumbs reduced to their pill (`="pill"`; a crumb
+ * with no ticket ID keeps a `BREADCRUMB_MIN_LABEL_PX` title instead), higher ancestors hidden
+ * (`data-latm-crumb-hidden`, wrapper `data-latm-breadcrumb-collapsed`). Without a
+ * `ResizeObserver` (tests) the full chain stays; segments never shrink past their content (only
+ * the parent's clips). The header registers `destroy` in its controllers, so re-renders and
+ * unmounts disconnect the observer.
+ */
+
+/** Narrowest truncated title worth showing (px); below it a crumb drops to its ticket pill. */
+export const BREADCRUMB_MIN_LABEL_PX = 32
+
+const FIT_ATTR = 'data-latm-crumb-fit'
+const HIDDEN_ATTR = 'data-latm-crumb-hidden'
+const NO_PILL_ATTR = 'data-latm-crumb-no-pill'
+const MEASURING_ATTR = 'data-latm-crumb-measuring'
+const COLLAPSED_ATTR = 'data-latm-breadcrumb-collapsed'
+/** Overflow below this (px) is sub-pixel rounding, not a spill. */
+const OVERFLOW_TOLERANCE_PX = 1
+
+export interface TaskBreadcrumbAncestors {
+  el: HTMLElement
+  /** Re-measures and re-fits now (no-op while detached). */
+  refit: () => void
+  /** Disconnects the resize observer. */
+  destroy: () => void
+}
+
+interface Segment {
+  el: HTMLElement
+  label: HTMLElement
+  hasPill: boolean
+}
+
+const crumbTitle = (a: BreadcrumbAncestor) => (a.ticketId ? `${a.ticketId} ${a.title}` : a.title)
+
+function bindOpen(ctx: UiContext, btn: HTMLElement, pageName: string): void {
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    ctx.openPage(pageName, e.shiftKey)
+  })
+}
+
+function createSeparator(doc: Document): HTMLElement {
+  const sep = doc.createElement('span')
+  sep.className = 'latm-breadcrumb-sep'
+  sep.textContent = '/'
+  return sep
+}
+
+function createAncestorSegment(ctx: UiContext, ancestor: BreadcrumbAncestor, index: number): Segment {
+  const { doc } = ctx
+  const seg = doc.createElement('span')
+  seg.className = 'latm-breadcrumb-segment'
+  seg.setAttribute('data-latm-crumb-index', String(index))
+  seg.setAttribute('data-latm-crumb-kind', ancestor.kind)
+  if (!ancestor.ticketId) seg.setAttribute(NO_PILL_ATTR, '')
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-breadcrumb-btn latm-breadcrumb-entity forbid-edit'
+  btn.title = crumbTitle(ancestor)
+  if (ancestor.kind === 'project') btn.appendChild(createUiIcon(doc, 'project', 12))
+  if (ancestor.ticketId) {
+    const pill = doc.createElement('span')
+    pill.className = 'latm-ticket-pill'
+    pill.textContent = ancestor.ticketId
+    btn.appendChild(pill)
+  }
+  const label = doc.createElement('span')
+  label.className = 'latm-breadcrumb-label'
+  label.textContent = ancestor.title
+  btn.appendChild(label)
+  bindOpen(ctx, btn, ancestor.pageName)
+  seg.append(createSeparator(doc), btn)
+  return { el: seg, label, hasPill: Boolean(ancestor.ticketId) }
+}
+
+function createEllipsisSegment(ctx: UiContext, grandparent: BreadcrumbAncestor): HTMLElement {
+  const { doc } = ctx
+  const seg = doc.createElement('span')
+  seg.className = 'latm-breadcrumb-segment latm-breadcrumb-ellipsis-seg'
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-breadcrumb-btn latm-breadcrumb-ellipsis forbid-edit'
+  btn.setAttribute('data-latm-breadcrumb-ellipsis', '')
+  btn.textContent = '…'
+  btn.title = `Open ${crumbTitle(grandparent)}`
+  btn.setAttribute('aria-label', `Open ${crumbTitle(grandparent)} (hidden ancestors)`)
+  bindOpen(ctx, btn, grandparent.pageName)
+  seg.append(createSeparator(doc), btn)
+  return seg
+}
+
+/** Builds the ancestor crumbs for `task`, or `null` when it has none (`Tasks / T-N`). */
+export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord): TaskBreadcrumbAncestors | null {
+  const { doc, store } = ctx
+  const ancestors = resolveTaskAncestors(task, {
+    getTask: (name) => store.getTask(name),
+    getProject: (name) => store.getProject(name),
+  })
+  if (ancestors.length === 0) return null
+
+  const wrapper = doc.createElement('div')
+  wrapper.className = 'latm-breadcrumb-ancestors'
+  wrapper.setAttribute('data-latm-breadcrumb-ancestors', String(ancestors.length))
+  const segments = ancestors.map((a, i) => createAncestorSegment(ctx, a, i))
+  const parentSeg = segments[segments.length - 1]!
+  parentSeg.el.setAttribute('data-latm-crumb-parent', '')
+  for (const seg of segments) wrapper.appendChild(seg.el)
+  const ellipsis = ancestors.length >= 2 ? createEllipsisSegment(ctx, ancestors[ancestors.length - 2]!) : null
+
+  const apply = (plan: BreadcrumbFitPlan) => {
+    if (ellipsis) {
+      if (plan.ellipsis) wrapper.insertBefore(ellipsis, parentSeg.el)
+      else ellipsis.remove()
+    }
+    if (plan.collapsed) wrapper.setAttribute(COLLAPSED_ATTR, '')
+    else wrapper.removeAttribute(COLLAPSED_ATTR)
+    plan.crumbs.forEach((fit, i) => {
+      const seg = segments[i]!
+      seg.el.removeAttribute(FIT_ATTR)
+      seg.el.removeAttribute(HIDDEN_ATTR)
+      seg.label.style.maxWidth = ''
+      if (fit.mode === 'hidden') seg.el.setAttribute(HIDDEN_ATTR, '')
+      else if (fit.mode === 'pill') {
+        seg.el.setAttribute(FIT_ATTR, 'pill')
+        // No ticket pill to fall back on: keep a short cut title instead of an empty button.
+        if (!seg.hasPill) seg.label.style.maxWidth = `${BREADCRUMB_MIN_LABEL_PX}px`
+      } else if (fit.mode === 'truncate') {
+        seg.el.setAttribute(FIT_ATTR, 'truncate')
+        seg.label.style.maxWidth = `${fit.labelWidth}px`
+      }
+    })
+  }
+
+  const overflows = (row: HTMLElement) => {
+    const spills = (el: Element) => el.scrollWidth - el.clientWidth > OVERFLOW_TOLERANCE_PX
+    return spills(row) || spills(wrapper) || segments.some((seg) => !seg.el.hasAttribute(HIDDEN_ATTR) && spills(seg.el))
+  }
+
+  const refit = () => {
+    const row = wrapper.parentElement
+    const win = doc.defaultView
+    if (!row || !wrapper.isConnected || !win) return
+    const px = (v: string) => Number.parseFloat(v) || 0
+
+    // Back to the natural (full) layout, so every width below is the unconstrained one.
+    wrapper.setAttribute(MEASURING_ATTR, '')
+    apply({ collapsed: false, ellipsis: Boolean(ellipsis), crumbs: segments.map(() => ({ mode: 'full' })) })
+
+    const rowStyle = win.getComputedStyle(row)
+    const rowGap = px(rowStyle.columnGap)
+    let others = 0
+    let gaps = 0
+    for (const child of Array.from(row.children)) {
+      if (child === wrapper || win.getComputedStyle(child).display === 'none') continue
+      gaps += rowGap
+      // The spacer only takes what is left over.
+      if (!child.classList.contains('latm-identity-spacer')) others += child.getBoundingClientRect().width
+    }
+    const available = row.clientWidth - px(rowStyle.paddingLeft) - px(rowStyle.paddingRight) - others - gaps
+    const crumbs: BreadcrumbCrumbMeasure[] = segments.map((seg) => {
+      const full = seg.el.getBoundingClientRect().width
+      const label = seg.label.getBoundingClientRect().width
+      return { full, pill: full - label + (seg.hasPill ? 0 : Math.min(label, BREADCRUMB_MIN_LABEL_PX)) }
+    })
+    const input: BreadcrumbFitInput = {
+      available,
+      crumbs,
+      ellipsis: ellipsis?.getBoundingClientRect().width ?? 0,
+      gap: px(win.getComputedStyle(wrapper).columnGap),
+      minLabel: BREADCRUMB_MIN_LABEL_PX,
+    }
+    wrapper.removeAttribute(MEASURING_ATTR)
+
+    // The estimate first, then poorer layouts while the real layout still overflows.
+    const plans = listBreadcrumbFits(input)
+    for (let i = firstFittingBreadcrumbIndex(plans, input); i < plans.length; i++) {
+      apply(plans[i]!)
+      if (!overflows(row)) return
+    }
+  }
+
+  // The plugin runs in an iframe but renders into the host document: use the wrapper's realm.
+  const Observer = doc.defaultView?.ResizeObserver
+  if (!Observer) return { el: wrapper, refit, destroy: () => {} }
+  let observingRow = false
+  const observer = new Observer(() => {
+    if (!wrapper.isConnected) return
+    if (!observingRow && wrapper.parentElement) {
+      // Built detached: once placed, follow the row's width (container resizes) instead.
+      observingRow = true
+      observer.unobserve(wrapper)
+      observer.observe(wrapper.parentElement)
+    }
+    refit()
+  })
+  observer.observe(wrapper)
+  return { el: wrapper, refit, destroy: () => observer.disconnect() }
+}

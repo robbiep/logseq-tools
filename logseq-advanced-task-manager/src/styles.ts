@@ -1302,8 +1302,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   cursor: pointer;
 }
 
-/* Project crumb title truncates to the same length as the current entity title. */
-/* Entity crumbs (project / parent task) shrink and truncate; root crumbs never do. */
+/* Entity crumbs (project / ancestor tasks) shrink and truncate; root crumbs never do. */
 .latm-breadcrumb-entity {
   min-width: 0;
   flex-shrink: 1;
@@ -1314,7 +1313,58 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 40ch;
+}
+
+/*
+ * Task ancestor crumbs (RED-10, ui/taskBreadcrumb.ts): one segment ("/" + crumb) per ancestor.
+ * A ResizeObserver fit cuts titles (inline max-width), drops crumbs to their pill
+ * ([data-latm-crumb-fit="pill"]) and folds higher ancestors into "…" ([data-latm-crumb-hidden]),
+ * checking the real layout for overflow. Segments never shrink past their content (a squeezed
+ * segment let its "/" and crumb paint over the previous one); only the direct parent's shrinks,
+ * clipping its own content.
+ */
+.latm-breadcrumb-ancestors {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.latm-breadcrumb-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.latm-breadcrumb-segment[data-latm-crumb-parent] {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+}
+
+.latm-breadcrumb-segment[data-latm-crumb-hidden] {
+  display: none;
+}
+
+.latm-breadcrumb-segment[data-latm-crumb-fit="pill"]:not([data-latm-crumb-no-pill]) .latm-breadcrumb-label {
+  display: none;
+}
+
+/* While measuring, every segment keeps its natural width. */
+.latm-breadcrumb-ancestors[data-latm-crumb-measuring] > .latm-breadcrumb-segment {
+  flex-shrink: 0;
+}
+
+.latm-breadcrumb-ellipsis {
+  letter-spacing: 0.05em;
+}
+
+/* Ancestor ticket pills are part of a clickable crumb; the current page's pill stays default. */
+.latm-breadcrumb-entity .latm-ticket-pill {
+  cursor: pointer;
 }
 
 .latm-breadcrumb-btn:hover {
@@ -1335,6 +1385,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   /* Same horizontal padding as .latm-breadcrumb-btn so every crumb sits evenly beside "/". */
   padding: 3px 6px;
   min-width: 0;
+  /* The current ticket pill always stays whole (RED-10). */
+  flex-shrink: 0;
   color: var(--ls-primary-text-color, inherit);
   font-weight: 500;
 }
@@ -1360,8 +1412,11 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   flex: 1;
 }
 
+/* Compact breadcrumb-bar actions ((i), •••): leave the room to the crumbs (RED-10). */
 .latm-identity-row .latm-icon-btn {
   flex-shrink: 0;
+  padding: 2px 4px;
+  gap: 3px;
 }
 
 .latm-icon-btn {
