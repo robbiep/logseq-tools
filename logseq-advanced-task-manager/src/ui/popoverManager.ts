@@ -75,7 +75,12 @@ export function registerActivePopover(
   if (opts.closeOnOtherOpen) closeOnOtherOpenKeys.add(key)
   else closeOnOtherOpenKeys.delete(key)
   return () => {
-    if (activePopovers.get(key) === close) activePopovers.delete(key)
+    // Also runs after `closePopover` / `closeAllPopovers` already dropped the entry; a newer
+    // registration under the same key keeps both its entry and its flag.
+    const current = activePopovers.get(key)
+    if (current !== undefined && current !== close) return
+    activePopovers.delete(key)
+    closeOnOtherOpenKeys.delete(key)
   }
 }
 

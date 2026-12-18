@@ -201,6 +201,29 @@ describe('(i) Page Info popover (RED-1)', () => {
     expect(isPopoverOpen('passive')).toBe(false)
   })
 
+  it('moves focus into the popover and back to (i) on Esc', () => {
+    const { container } = mountTaskHeader()
+    const btn = infoButton(container)
+    btn.focus()
+    btn.click()
+    const pop = infoPopover()!
+    expect(document.activeElement).toBe(pop)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(document.activeElement).toBe(btn)
+  })
+
+  it('leaves focus alone when closed by an outside click on a focusable element', async () => {
+    const { container } = mountTaskHeader()
+    const other = document.createElement('button')
+    document.body.appendChild(other)
+    infoButton(container).click()
+    await tick()
+    other.focus()
+    other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(infoPopover()).toBeNull()
+    expect(document.activeElement).toBe(other)
+  })
+
   it('is replaced by the ••• menu', () => {
     const { container } = mountTaskHeader()
     infoButton(container).click()

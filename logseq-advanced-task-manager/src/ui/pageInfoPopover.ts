@@ -77,15 +77,31 @@ export function togglePageInfoPopover(ctx: UiContext, rendered: EntityRecord, an
   activeInfo = { anchor, close }
   anchor.setAttribute(OPEN_ATTR, 'true')
   anchor.setAttribute('aria-expanded', 'true')
+  // Keyboard access: focus moves into the popover on open (Tab then reaches the Clones link) and
+  // back to `(i)` when it closes while focus was inside it (e.g. `Esc`). An outside click keeps
+  // the focus it gives to whatever was clicked.
+  let focusInside = false
+  pop.addEventListener('focusin', () => {
+    focusInside = true
+  })
+  pop.addEventListener('focusout', (e) => {
+    const next = e.relatedTarget as Node | null
+    if (next && !pop.contains(next)) focusInside = false
+  })
   onClose(() => {
     if (activeInfo?.close === close) activeInfo = null
     anchor.removeAttribute(OPEN_ATTR)
     anchor.setAttribute('aria-expanded', 'false')
+    const active = ctx.doc.activeElement
+    const focusLost = !active || active === ctx.doc.body || pop.contains(active)
+    if (focusInside && focusLost && anchor.isConnected) anchor.focus()
   })
 
+  pop.tabIndex = -1
   pop.appendChild(createPageInfoContent(ctx, entity, close))
   reposition()
   attachGlobalListeners()
+  pop.focus()
 }
 
 function createPageInfoContent(ctx: UiContext, entity: EntityRecord, close: () => void): HTMLElement {
