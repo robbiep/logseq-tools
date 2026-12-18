@@ -20,6 +20,9 @@
  * - `order`: manual ("custom") sort rank, a `model/fractionalIndex.ts` key (Tasks only).
  * - `history`: status transitions, oldest first, capped at `MAX_STATUS_HISTORY_ENTRIES`
  *   (`model/statusHistory.ts`).
+ * - `propsExpanded`: the detail page's Properties toggle (RED-2), emitted as `true` only;
+ *   collapsed (the default) is stored by omitting the key. Written alone, like `order`, without
+ *   stamping `edited::` / `status-changed::` (`EntityMutations.updateEntityPropsExpanded`).
  *
  * Serialized via `stringifyForHtmlComment` (no wiki-links, `-->` escaped). Block 1 is editable
  * by hand, so its contents are untrusted: malformed JSON parses as empty metadata and is
@@ -38,6 +41,11 @@ export interface Block1Meta {
   order: string | null
   /** Status transitions, oldest first. */
   history: StatusTransition[]
+  /**
+   * Whether the entity page's Properties section is expanded (RED-2). Optional: absent and
+   * `false` both mean collapsed, and only `true` is ever serialized.
+   */
+  propsExpanded?: boolean
 }
 
 export const EMPTY_BLOCK1_META: Readonly<Block1Meta> = Object.freeze({ order: null, history: [] })
@@ -52,10 +60,13 @@ function parsePayload(json: string): Block1Meta {
     const parsed = JSON.parse(json) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return emptyMeta()
     const src = parsed as Record<string, unknown>
-    return {
+    const meta: Block1Meta = {
       order: sanitizeOrderKey(src.order),
       history: sanitizeStatusHistoryEntries(src.history),
     }
+    // Only a literal `true` counts (hand-edited values such as `"true"` or `1` read as collapsed).
+    if (src.propsExpanded === true) meta.propsExpanded = true
+    return meta
   } catch {
     return emptyMeta()
   }
@@ -85,6 +96,7 @@ export function serializeBlock1MetaComment(meta: Readonly<Block1Meta>): string |
   if (order) payload.order = order
   const history = sanitizeStatusHistoryEntries(meta.history)
   if (history.length > 0) payload.history = history
+  if (meta.propsExpanded === true) payload.propsExpanded = true
   if (Object.keys(payload).length === 1) return null
   return `<!-- latm: ${stringifyForHtmlComment(payload)} -->`
 }

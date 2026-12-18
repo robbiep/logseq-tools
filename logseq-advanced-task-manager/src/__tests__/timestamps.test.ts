@@ -49,6 +49,7 @@ function makeTask(
     rawBlock1Content: 'status:: TODO',
     hasPropertiesBlock: true,
     statusHistory: [],
+    propsExpanded: false,
     customProperties: {},
     ...extra,
   }
@@ -79,6 +80,7 @@ function makeProject(
     rawBlock1Content: 'status:: Active',
     hasPropertiesBlock: true,
     statusHistory: [],
+    propsExpanded: false,
     customProperties: {},
     ...extra,
   }

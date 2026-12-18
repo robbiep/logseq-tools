@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  block1RecordFields,
   isPropertiesBlock,
   parseProjectProperties,
   parseTaskProperties,
@@ -150,6 +151,35 @@ describe('Block 1 latm metadata comment (B2.6)', () => {
     expect(tricky).not.toContain('[[')
     expect(tricky.match(/-->/g)).toHaveLength(1)
     expect(parseBlock1Meta(tricky).history[0].to).toBe('x-->y')
+  })
+
+  it('RED-2: round-trips propsExpanded: true, omits it when false, keeps order and history', () => {
+    const line = serializeBlock1MetaComment({ order: 'a0V', history: [T1], propsExpanded: true })!
+    expect(line).toBe(
+      '<!-- latm: {"v":1,"order":"a0V","history":[{"at":"2026-12-04 16:35","from":null,"to":"Todo"}],"propsExpanded":true} -->'
+    )
+    expect(parseBlock1Meta(`status:: Todo\n${line}`)).toStrictEqual({ order: 'a0V', history: [T1], propsExpanded: true })
+    // Collapsed is the default: `false` is never written, and alone it leaves nothing to store.
+    expect(serializeBlock1MetaComment({ order: 'a0V', history: [T1], propsExpanded: false })).toBe(
+      comment({ order: 'a0V', history: [T1] })
+    )
+    expect(serializeBlock1MetaComment({ order: null, history: [], propsExpanded: false })).toBeNull()
+    expect(serializeBlock1MetaComment({ order: null, history: [], propsExpanded: true })).toBe(
+      '<!-- latm: {"v":1,"propsExpanded":true} -->'
+    )
+    // Absent, or anything but a literal `true` (hand edits), reads as collapsed (key omitted).
+    expect(parseBlock1Meta(`status:: Todo\n${comment({ order: 'a0' })}`)).toStrictEqual({ order: 'a0', history: [] })
+    for (const v of ['"true"', '1', 'false', 'null']) {
+      expect(parseBlock1Meta(`<!-- latm: {"v":1,"propsExpanded":${v}} -->`).propsExpanded).toBeUndefined()
+    }
+    // The patcher keeps the flag when other metadata changes (e.g. a reorder or a status change).
+    const patched = patchPropertiesContent(`status:: Todo\n${line}`, { priority: 'High' }, {
+      ...parseBlock1Meta(`status:: Todo\n${line}`),
+      order: 'a1',
+    })
+    expect(parseBlock1Meta(patched)).toStrictEqual({ order: 'a1', history: [T1], propsExpanded: true })
+    expect(block1RecordFields(patched).propsExpanded).toBe(true)
+    expect(block1RecordFields('status:: Todo').propsExpanded).toBe(false)
   })
 
   it('treats malformed or missing metadata as empty without throwing', () => {

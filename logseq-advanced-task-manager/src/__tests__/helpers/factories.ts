@@ -62,6 +62,7 @@ export function createTaskRecord(overrides: Partial<TaskRecord> = {}): TaskRecor
     rawBlock1Content: null,
     hasPropertiesBlock: true,
     statusHistory: [],
+    propsExpanded: false,
     customProperties: {},
     ...overrides,
   }
@@ -88,6 +89,7 @@ export function createProjectRecord(overrides: Partial<ProjectRecord> = {}): Pro
     rawBlock1Content: null,
     hasPropertiesBlock: true,
     statusHistory: [],
+    propsExpanded: false,
     customProperties: {},
     ...overrides,
   }

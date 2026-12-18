@@ -1209,6 +1209,57 @@ export class EntityMutations {
     return block1Content
   }
 
+  /**
+   * Persists a detail page's Properties toggle (RED-2): `propsExpanded` in the entity's Block 1
+   * `latm` comment (`true` is written, `false` drops the key), with exactly ONE `updateBlock`,
+   * so Logseq's native `Cmd+Z` reverts it and the undo's page refresh carries the toggle back.
+   *
+   * Like a manual-order write (`writeEntityOrder`), this is not an entity edit: `edited::` /
+   * `status-changed::` are never stamped, the page's own-write suppression keeps
+   * `DbChangeProcessor` from stamping them on the echo, the page is addressed by cached uuid and
+   * the graph is re-checked around the write. A Block 1 that is not a properties block cannot
+   * hold the toggle: the write fails.
+   *
+   * Optimistic: the new value shows at once (one notify); on failure it goes back to the
+   * previous value unless something newer replaced it, and the error is rethrown. A no-op (the
+   * record already holds `expanded`, or the entity is gone) writes nothing.
+   */
+  public async updateEntityPropsExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
+    const epoch = this.store.graphEpoch
+    const existing = this.liveRecord(entity)
+    if (!existing || existing.propsExpanded === expanded) return
+
+    // Synchronous (before the first await), so the header re-renders right away.
+    this.store.upsertLocalEntity({ ...existing, propsExpanded: expanded })
+    try {
+      this.suppressEditedTouch(existing.originalName)
+      const block1Content = await this.patchPageBlock1(existing, {}, epoch, {
+        onlyExistingPropertiesBlock: true,
+        meta: (current) => ({ ...current, propsExpanded: expanded }),
+      })
+      if (block1Content === null) {
+        const page = await logseq.Editor.getPage(existing.uuid ?? existing.originalName)
+        this.assertGraph(epoch)
+        if (!page) throw new Error(`Page "${existing.originalName}" no longer exists.`)
+        throw new Error(`Could not save the Properties toggle of "${existing.originalName}".`)
+      }
+      // The write landed in this graph; never mirror it into a newer graph's store.
+      this.assertGraphAfterWrite(epoch)
+      const latest = this.liveRecord(existing)
+      // No notify: the toggle already shows; this only syncs the raw Block 1 fields.
+      if (latest) this.store.upsertLocalEntity({ ...latest, ...block1RecordFields(block1Content) }, false)
+    } catch (err) {
+      if (this.store.graphEpoch === epoch) {
+        const latest = this.liveRecord(existing)
+        // Only undo our own optimistic value, never a newer change.
+        if (latest && latest.propsExpanded === expanded) {
+          this.store.upsertLocalEntity({ ...latest, propsExpanded: existing.propsExpanded })
+        }
+      }
+      throw err
+    }
+  }
+
   private async applyTaskFields(
     taskPageName: string,
     patch: TaskFieldsPatch,
