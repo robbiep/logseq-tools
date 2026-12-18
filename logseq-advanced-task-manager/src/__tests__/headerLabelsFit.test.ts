@@ -164,6 +164,12 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
     expect(planHeaderRow(base2 - 100, 8, row2, empty).widths).toEqual([100, 80, 90, 110])
   })
 
+  it('with one short label (one chip narrower than `<tag> +1`), Dates shrinks only down to `<tag> +1`', () => {
+    const short = { oneChip: 50, min: 60 }
+    // 50 short of `<tag> +1` (not of the one chip): Dates is cut by exactly 10, Project untouched.
+    expect(planHeaderRow(fixed + 50, 8, pills, short)).toEqual({ widths: [100, 80, 145, 190], compact: none, labelsRoom: 60 })
+  })
+
   it('depends only on the row width: narrowing and widening again gives the same plan', () => {
     const widths = [fixed + 300, fixed - 50, fixed + 20, fixed - 120, fixed - 50, fixed + 300]
     const plans = widths.map((w) => planHeaderRow(w, 8, pills, labels))

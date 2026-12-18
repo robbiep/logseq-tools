@@ -21,8 +21,8 @@
  * Right Sidebar alike (`ENTITY_COMPACT_HEADER_QUERY` / `ENTITY_COMPACT_HEADER_RULES` in
  * `styles.ts`; the sidebar is responsive, never compact by itself): the same region DOM is
  * restyled, so crossing the breakpoint never re-renders. A full-width `▸ Properties (N)` /
- * `▾ Properties (N)` arrow toggle (`N`: every populated built-in and custom property, RED-9) (`.latm-props-section-toggle`, the region's first child, hidden at
- * Default width) replaces the pills row and the table toggle (both hidden). Collapsed, every
+ * `▾ Properties (N)` arrow toggle (`.latm-props-section-toggle`, the region's first child, hidden
+ * at Default width; `N` counts every populated built-in and custom property, RED-9) replaces the pills row and the table toggle (both hidden). Collapsed, every
  * property (built-in and custom) is hidden behind it; expanded, the left cell's unified table
  * shows below it with a narrower label column (`--latm-header-props-label-width`: 124px at
  * Default, 96px compact). Both toggles flip the same persisted `propsExpanded`.

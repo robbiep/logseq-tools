@@ -1663,7 +1663,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   flex-shrink: 0;
 }
 
-/* RED-9: the populated-property count after the label, "Properties (3)". */
+/* RED-9: the populated-property count after the label, "Properties (3)". The -4px halves the
+   toggle's 8px gap (.latm-props-section-toggle above): change them together. */
 .latm-props-section-toggle > .latm-props-section-count {
   margin-left: -4px;
   font-weight: 500;

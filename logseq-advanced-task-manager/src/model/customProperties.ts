@@ -489,14 +489,15 @@ export function countPopulatedEntityProperties(
   defs: readonly CustomPropertyDef[] | undefined,
   entity: TaskRecord | ProjectRecord
 ): number {
-  const set = (value: string | null | undefined) => (value?.trim() ? 1 : 0)
+  // Plain truthiness, the same rule the table uses for its built-in rows (`isDateRangeEmpty` etc.).
+  const set = (value: string | null | undefined) => (value ? 1 : 0)
   const [first, second] =
     entity.entityType === 'task' ? [entity.scheduled, entity.due] : [entity.startDate, entity.targetDate]
   return (
     1 +
     set(entity.priority) +
     (entity.entityType === 'task' ? set(entity.project) : 0) +
-    (set(first) || set(second)) +
+    (first || second ? 1 : 0) +
     (entity.labels.length > 0 ? 1 : 0) +
     countPopulatedCustomProperties(defs, entity)
   )
