@@ -284,7 +284,7 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     const ctx = createMockUiContext({ store })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set() })
     const row = container.querySelector('.latm-identity-row') as HTMLElement
     let width = rowWidth
     Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => width })
@@ -447,7 +447,7 @@ describe('Task header breadcrumb fit (RED-10)', () => {
   it('disconnects the observer on re-render and on unmount', () => {
     const { ctx, container, observer } = mount(leaf, 2000)
     expect(observer.targets.size).toBe(1)
-    renderTaskHeader(container, ctx, leaf, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, leaf, { expandedSubtasks: new Set() })
     expect(observer.disconnected).toBe(true)
     const next = FakeResizeObserver.instances.find(
       (o) => !o.disconnected && [...o.targets].some((t) => t.hasAttribute('data-latm-breadcrumb-ancestors'))
