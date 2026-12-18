@@ -200,6 +200,13 @@ export interface GroupedListOptions {
   rootParentTaskName?: string | null
   quickAddPlaceholder?: string
   defaultStatusForQuickAdd?: string
+  /**
+   * Omit the quick-add footer rows: each group's `+ Add task to <Group>...` row and the
+   * `Add subtask...` row under expanded subtasks (RED-5: embedded Project/Task detail lists, whose
+   * header carries the Add control). Group header `+` buttons stay and open the New Task dialog.
+   * Default `false` (Tasks Hub).
+   */
+  hideQuickAddRows?: boolean
   emptyMessage?: string
   collapsedGroups: Set<string>
   expandedSubtasks: Set<string>
@@ -844,6 +851,7 @@ export function renderGroupedList(
     hideProjectPill: hideProjectColumn,
     lockedProjectName: opts.lockedProjectName ?? null,
     defaultStatusForQuickAdd: opts.defaultStatusForQuickAdd,
+    hideQuickAddRows: Boolean(opts.hideQuickAddRows),
     expandedSubtasks: opts.expandedSubtasks,
     canDrag: canDragRows,
     activeControllers,
@@ -1221,100 +1229,102 @@ export function renderGroupedList(
         }
       }
 
-      // Inline Quick-Add Hairline Row
-      const quickRow = doc.createElement('div')
-      quickRow.className = 'latm-quick-add-row forbid-edit'
-      const plusBtn = doc.createElement('button')
-      plusBtn.type = 'button'
-      plusBtn.className = 'latm-icon-btn latm-quick-add-icon forbid-edit'
-      plusBtn.setAttribute('data-latm-quick-add-modal-btn', group.key)
-      plusBtn.title = rootParentOriginalName
-        ? 'Open New Subtask dialog'
-        : `Open New Task dialog for ${group.label}`
-      plusBtn.setAttribute('aria-label', plusBtn.title)
-      plusBtn.appendChild(createUiIcon(doc, 'plus', 12))
-      plusBtn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      plusBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        const defaults = getGroupDefaults(
-          group,
-          opts.lockedProjectName ?? null,
-          settings,
-          opts.defaultStatusForQuickAdd
-        )
-        ctx.openCreateTaskModal({
-          project: defaults.project,
-          status: defaults.status,
-          priority: defaults.priority,
-          parentTask: rootParentOriginalName ?? undefined,
+      // Inline Quick-Add Hairline Row (not in embedded detail lists, RED-5)
+      if (!opts.hideQuickAddRows) {
+        const quickRow = doc.createElement('div')
+        quickRow.className = 'latm-quick-add-row forbid-edit'
+        const plusBtn = doc.createElement('button')
+        plusBtn.type = 'button'
+        plusBtn.className = 'latm-icon-btn latm-quick-add-icon forbid-edit'
+        plusBtn.setAttribute('data-latm-quick-add-modal-btn', group.key)
+        plusBtn.title = rootParentOriginalName
+          ? 'Open New Subtask dialog'
+          : `Open New Task dialog for ${group.label}`
+        plusBtn.setAttribute('aria-label', plusBtn.title)
+        plusBtn.appendChild(createUiIcon(doc, 'plus', 12))
+        plusBtn.addEventListener('mousedown', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
         })
-      })
+        plusBtn.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          const defaults = getGroupDefaults(
+            group,
+            opts.lockedProjectName ?? null,
+            settings,
+            opts.defaultStatusForQuickAdd
+          )
+          ctx.openCreateTaskModal({
+            project: defaults.project,
+            status: defaults.status,
+            priority: defaults.priority,
+            parentTask: rootParentOriginalName ?? undefined,
+          })
+        })
 
-      const quickInput = doc.createElement('input')
-      quickInput.type = 'text'
-      quickInput.className = 'latm-quick-add-input forbid-edit'
-      quickInput.placeholder =
-        opts.quickAddPlaceholder ??
-        (rootParentOriginalName ? 'Add subtask...' : `Add task to ${group.label}...`)
-      quickInputRef = quickInput
-      const quickAc = ctx.searchPages
-        ? new PageAutocompleteController({
-          doc,
-          input: quickInput,
-          searchPages: ctx.searchPages,
-        })
-        : null
-      if (quickAc) activeControllers.push(quickAc)
-      quickInput.addEventListener('mousedown', (e) => e.stopPropagation())
-      quickInput.addEventListener('click', (e) => e.stopPropagation())
-      const onQuickAddKeydown = async (e: KeyboardEvent) => {
-        e.stopPropagation()
-        if (quickAc?.handleKeyDown(e)) return
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          quickInput.blur()
-          return
-        }
-        if (e.key === 'Enter') {
-          e.preventDefault()
-          const rawTitle = quickInput.value.trim()
-          if (!rawTitle) return
-          // Invalid input is a warning, not a failed create (`createTask` would throw for it).
-          if (!sanitizeTitleForPageName(rawTitle).sanitized) {
-            ctx.showToast('Please enter a valid task title.', 'warning')
+        const quickInput = doc.createElement('input')
+        quickInput.type = 'text'
+        quickInput.className = 'latm-quick-add-input forbid-edit'
+        quickInput.placeholder =
+          opts.quickAddPlaceholder ??
+          (rootParentOriginalName ? 'Add subtask...' : `Add task to ${group.label}...`)
+        quickInputRef = quickInput
+        const quickAc = ctx.searchPages
+          ? new PageAutocompleteController({
+            doc,
+            input: quickInput,
+            searchPages: ctx.searchPages,
+          })
+          : null
+        if (quickAc) activeControllers.push(quickAc)
+        quickInput.addEventListener('mousedown', (e) => e.stopPropagation())
+        quickInput.addEventListener('click', (e) => e.stopPropagation())
+        const onQuickAddKeydown = async (e: KeyboardEvent) => {
+          e.stopPropagation()
+          if (quickAc?.handleKeyDown(e)) return
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            quickInput.blur()
             return
           }
-          try {
-            const defaults = getGroupDefaults(
-              group,
-              opts.lockedProjectName ?? null,
-              settings,
-              opts.defaultStatusForQuickAdd
-            )
-            quickInput.disabled = true
-            const res = await mutations.createTask({
-              title: rawTitle,
-              ...defaults,
-              ...(rootParentOriginalName ? { parentTask: rootParentOriginalName } : {}),
-            })
-            quickInput.value = ''
-            if (res.titleChanged) {
-              ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            const rawTitle = quickInput.value.trim()
+            if (!rawTitle) return
+            // Invalid input is a warning, not a failed create (`createTask` would throw for it).
+            if (!sanitizeTitleForPageName(rawTitle).sanitized) {
+              ctx.showToast('Please enter a valid task title.', 'warning')
+              return
             }
-          } catch (err) {
-            showFailureToast(ctx, err, 'Could not create task')
-          } finally {
-            quickInput.disabled = false
+            try {
+              const defaults = getGroupDefaults(
+                group,
+                opts.lockedProjectName ?? null,
+                settings,
+                opts.defaultStatusForQuickAdd
+              )
+              quickInput.disabled = true
+              const res = await mutations.createTask({
+                title: rawTitle,
+                ...defaults,
+                ...(rootParentOriginalName ? { parentTask: rootParentOriginalName } : {}),
+              })
+              quickInput.value = ''
+              if (res.titleChanged) {
+                ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
+              }
+            } catch (err) {
+              showFailureToast(ctx, err, 'Could not create task')
+            } finally {
+              quickInput.disabled = false
+            }
           }
         }
+        quickInput.addEventListener('keydown', (e) => void onQuickAddKeydown(e))
+        quickRow.append(plusBtn, quickInput)
+        body.appendChild(quickRow)
       }
-      quickInput.addEventListener('keydown', (e) => void onQuickAddKeydown(e))
-      quickRow.append(plusBtn, quickInput)
-      body.appendChild(quickRow)
 
       groupEl.appendChild(body)
     }
@@ -1722,6 +1732,7 @@ function listConfigKey(o: GroupedListOptions): string {
     o.rootParentTaskName ?? null,
     o.quickAddPlaceholder ?? null,
     o.defaultStatusForQuickAdd ?? null,
+    Boolean(o.hideQuickAddRows),
     o.emptyMessage ?? null,
     Boolean(o.dismissSelectionOnOutsideClick),
     Boolean(o.selectRowsOnClickWhenSelecting),
@@ -1753,6 +1764,8 @@ interface TaskRowRenderOptions {
   hideProjectPill: boolean
   lockedProjectName: string | null
   defaultStatusForQuickAdd?: string
+  /** `GroupedListOptions.hideQuickAddRows`: no `Add subtask...` row under expanded subtasks. */
+  hideQuickAddRows: boolean
   expandedSubtasks: Set<string>
   canDrag: boolean
   activeControllers: PageAutocompleteController[]
@@ -2143,7 +2156,7 @@ function renderTaskRowAndSubtasks(
       })
     }
 
-    if (isContext) return
+    if (isContext || opts.hideQuickAddRows) return
 
     const addSubRow = doc.createElement('div')
     addSubRow.className = 'latm-quick-add-row latm-subtask-quick-add-row forbid-edit'

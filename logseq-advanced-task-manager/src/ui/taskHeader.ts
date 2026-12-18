@@ -7,7 +7,7 @@ import {
   UNCLOSED_WIKILINK_CANCEL_MESSAGE,
   UNCLOSED_WIKILINK_WARNING_MESSAGE,
 } from '../model/naming'
-import { sortTasks } from '../model/query'
+import { createDefaultFilterState, filterTasks } from '../model/query'
 import type { TaskRecord } from '../model/types'
 import {
   getLabelColor,
@@ -17,6 +17,7 @@ import {
 } from '../model/workflows'
 import type { UiContext } from './context'
 import {
+  latestEntity,
   openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
@@ -30,6 +31,11 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
 import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
+import {
+  closeTasksDisplayPopoverIn,
+  createEntityTasksSection,
+  createShowCompletedToggle,
+} from './entityTasksSection'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
   applyDateRangeTitle,
@@ -47,11 +53,17 @@ import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
-import { beginTitleEdit } from './titleEditGuard'
+import { beginTitleEdit, findOpenTitleEdit } from './titleEditGuard'
 import { showErrorMessageToast } from '../reportFailure'
 
 export interface TaskViewState {
   subtasksCollapsed: boolean
+  /** Session-only (RED-5): the Subtasks filter query. */
+  search?: string
+  /** Session-only (RED-5): the Subtasks filter row is open (a non-empty `search` opens it too). */
+  searchOpen?: boolean
+  /** Session-only (RED-5): the Subtasks list shows completed/canceled subtasks (default `true`). */
+  showCompleted?: boolean
   /** Session-only (per view): the expanded Properties table shows empty custom properties (RED-3). */
   propsShowEmpty?: boolean
   expandedSubtasks: Set<string>
@@ -63,11 +75,18 @@ export interface TaskViewState {
 const taskHeaderControllers = new WeakMap<HTMLElement, Array<Pick<PageAutocompleteController, 'destroy'>>>()
 
 /**
- * Destroy the autocomplete controllers (and their document listeners) and the Labels pill's
- * fit observer of a header rendered into `container`, and close its context menu and Page Info popover. Runs on re-render; hosts must also call it before
- * unmounting the container.
+ * Destroy the autocomplete controllers (and their document listeners), the Labels pill's fit
+ * observer and the Subtasks section's scroll shadows of a header rendered into `container`, and
+ * close its context menu, Page Info and Subtasks Display popovers. Hosts must call it before
+ * unmounting the container; a re-render runs `releaseTaskHeader` instead, which keeps an open
+ * Display popover (the new render re-anchors it, RED-5).
  */
 export function clearTaskHeaderControllers(container: HTMLElement): void {
+  closeTasksDisplayPopoverIn(container)
+  releaseTaskHeader(container)
+}
+
+function releaseTaskHeader(container: HTMLElement): void {
   closeEntityContextMenuIn(container)
   closePageInfoPopoverIn(container)
   const existing = taskHeaderControllers.get(container)
@@ -86,7 +105,7 @@ export function renderTaskHeader(
   const { doc, store, mutations } = ctx
   const settings = store.settings
 
-  clearTaskHeaderControllers(container)
+  releaseTaskHeader(container)
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
     .forEach((el) => clearGroupedListResources(el as HTMLElement))
@@ -336,103 +355,141 @@ export function renderTaskHeader(
     })
   )
 
-  // 4. Subtasks Section (shared Grouped List subsection for this task)
-  const allTasks = store.getAllTasks()
-  const prog = getSubtaskProgress(task.lowerName, allTasks, settings)
+  // 4. Subtasks section (RED-5): `▾ Subtasks` + progress toggle, Search / Display / Add Subtask
+  // controls and the height-capped list of this task's descendants (`entityTasksSection.ts`).
+  const prog = getSubtaskProgress(task.lowerName, store.getAllTasks(), settings)
 
-  const subCard = doc.createElement('div')
-  subCard.className = 'latm-subtasks-card'
-
-  const subHeader = doc.createElement('div')
-  subHeader.className = 'latm-subtasks-header'
-  subHeader.appendChild(
-    createUiIcon(doc, uiState.subtasksCollapsed ? 'chevronRight' : 'chevronDown', 13)
-  )
-  const subTitle = doc.createElement('span')
-  subTitle.textContent = 'Subtasks'
-  subHeader.appendChild(subTitle)
-
-  if (prog.allCount > 0) {
-    const pill = doc.createElement('span')
-    pill.className = 'latm-progress-pill'
-    pill.textContent = `${prog.completed}/${prog.total} done`
-    subHeader.appendChild(pill)
-  }
-
-  subHeader.addEventListener('click', (e) => {
+  // `+ Add Subtask` (shown collapsed and expanded): the New Task dialog for a child of this task.
+  const addSubtaskBtn = doc.createElement('button')
+  addSubtaskBtn.type = 'button'
+  addSubtaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
+  addSubtaskBtn.setAttribute('data-latm-add-subtask-btn', '')
+  addSubtaskBtn.title = 'Add Subtask'
+  addSubtaskBtn.setAttribute('aria-label', 'Add Subtask')
+  addSubtaskBtn.appendChild(createUiIcon(doc, 'plus', 13))
+  const addTxt = doc.createElement('span')
+  addTxt.className = 'latm-tasks-btn-label'
+  addTxt.textContent = 'Add Subtask'
+  addSubtaskBtn.appendChild(addTxt)
+  addSubtaskBtn.addEventListener('mousedown', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    uiState.subtasksCollapsed = !uiState.subtasksCollapsed
-    renderTaskHeader(container, ctx, task, uiState)
   })
-  subCard.appendChild(subHeader)
+  addSubtaskBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    // This closure's `task` may predate a rename or field edit: use the record as cached now.
+    const latest = latestEntity(ctx, task)
+    ctx.openCreateTaskModal({ parentTask: latest.originalName, project: latest.project })
+  })
 
-  if (!uiState.subtasksCollapsed) {
-    if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
-    if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
+  if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
+  if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
 
-    const listShell = doc.createElement('div')
-    listShell.className = 'latm-subtasks-list-shell'
-    const listWrap = doc.createElement('div')
-    listShell.appendChild(listWrap)
-
-    const renderSubtasksList = () => {
-      const latestTasks = store.getAllTasks()
-      const latestSettings = store.settings
-      const descendants = getDescendantTasks(task.lowerName, latestTasks)
-      const sortedDescendants = sortTasks(descendants, latestSettings, {
+  const renderSubtasksList = (listWrap: HTMLElement) => {
+    const latestSettings = store.settings
+    // Search and Show Completed filter the descendants; `renderGroupedList` keeps a match's
+    // filtered-out ancestors as context rows, so the nested hierarchy stays. Always custom
+    // (manual, Block 1 `latm` rank) order.
+    const visibleDescendants = filterTasks(
+      getDescendantTasks(task.lowerName, store.getAllTasks()),
+      {
+        ...createDefaultFilterState(latestSettings),
+        search: uiState.search ?? '',
+        showCompleted: uiState.showCompleted !== false,
         sortBy: 'custom',
         sortDir: 'asc',
-        dateFormat: store.dateFormat,
-      })
-      const projects = store.getAllProjects()
-      const collapsedGroups = new Set<string>()
+      },
+      latestSettings,
+      store.projectsByLower,
+      undefined,
+      store.dateFormat
+    )
+    const projects = store.getAllProjects()
+    const collapsedGroups = new Set<string>()
 
-      renderGroupedList(listWrap, ctx, {
-        groupBy: 'none',
-        tasks: sortedDescendants,
-        projects,
-        showCompleted: true,
-        showSubtasks: true,
-        hideGroupHeader: true,
-        hideEmptyGroupMessage: true,
-        hideProjectPillOnRows: true,
-        lockedProjectName: task.project,
-        rootParentTaskName: task.originalName,
-        quickAddPlaceholder: 'Add subtask...',
-        collapsedGroups,
-        expandedSubtasks: uiState.expandedSubtasks,
-        selectedTasks: uiState.selectedTasks,
-        selectionAnchor: uiState.selectionAnchor,
-        dismissSelectionOnOutsideClick: true,
-        selectRowsOnClickWhenSelecting: true,
-        onReorderTasks: (req) => {
-          void handleTaskListReorder({
-            ctx,
-            groupBy: 'none',
-            sortBy: 'custom',
-            sortDir: 'asc',
-            visibleTasks: sortedDescendants,
-            projects,
-            showSubtasks: true,
-            collapsedGroups,
-            expandedSubtasks: uiState.expandedSubtasks,
-            rootParentTaskName: task.originalName,
-            req,
-            selectedTasks: uiState.selectedTasks!,
-            selectionAnchor: uiState.selectionAnchor!,
-            // Subtasks are always custom-sorted (global per-task Block 1 `latm` rank): never prompts to remove a sort.
-            onApplyCustomSort: () => {},
-          })
-        },
-      })
-    }
-
-    renderSubtasksList()
-    subCard.appendChild(listShell)
+    renderGroupedList(listWrap, ctx, {
+      groupBy: 'none',
+      tasks: visibleDescendants,
+      projects,
+      search: uiState.search ?? '',
+      showCompleted: uiState.showCompleted !== false,
+      showSubtasks: true,
+      hideGroupHeader: true,
+      hideEmptyGroupMessage: true,
+      hideProjectPillOnRows: true,
+      hideQuickAddRows: true,
+      lockedProjectName: task.project,
+      rootParentTaskName: task.originalName,
+      collapsedGroups,
+      expandedSubtasks: uiState.expandedSubtasks,
+      selectedTasks: uiState.selectedTasks,
+      selectionAnchor: uiState.selectionAnchor,
+      dismissSelectionOnOutsideClick: true,
+      selectRowsOnClickWhenSelecting: true,
+      emptyMessage: uiState.search || uiState.showCompleted === false
+        ? 'No subtasks match the current filters.'
+        : 'No subtasks yet.',
+      onReorderTasks: (req) => {
+        void handleTaskListReorder({
+          ctx,
+          groupBy: 'none',
+          sortBy: 'custom',
+          sortDir: 'asc',
+          visibleTasks: visibleDescendants,
+          projects,
+          showSubtasks: true,
+          collapsedGroups,
+          expandedSubtasks: uiState.expandedSubtasks,
+          rootParentTaskName: task.originalName,
+          req,
+          selectedTasks: uiState.selectedTasks!,
+          selectionAnchor: uiState.selectionAnchor!,
+          // Subtasks are always custom-sorted (global per-task Block 1 `latm` rank): never prompts to remove a sort.
+          onApplyCustomSort: () => {},
+        })
+      },
+    })
   }
 
-  card.appendChild(subCard)
+  const subtasksSection = createEntityTasksSection(ctx, {
+    owner: container,
+    kind: 'task',
+    collapsed: uiState.subtasksCollapsed,
+    onToggleCollapsed: () => {
+      uiState.subtasksCollapsed = !uiState.subtasksCollapsed
+      // The re-render replaces the title input too: end an open title edit first (T-03).
+      const openEdit = findOpenTitleEdit(container)
+      if (openEdit) {
+        if (doc.activeElement === openEdit) openEdit.blur()
+        else openEdit.dispatchEvent(new FocusEvent('blur'))
+      }
+      renderTaskHeader(container, ctx, latestEntity(ctx, task), uiState)
+    },
+    // No subtasks at all: no progress bar or count.
+    progress: prog.allCount > 0 ? prog : null,
+    addControl: addSubtaskBtn,
+    search: uiState.search ?? '',
+    searchOpen: Boolean(uiState.searchOpen || uiState.search),
+    searchPlaceholder: 'Filter subtasks...',
+    onSearchChange: (value) => {
+      uiState.search = value
+    },
+    onSearchOpenChange: (open) => {
+      uiState.searchOpen = open
+    },
+    renderDisplayBody: (body, refresh) => {
+      body.appendChild(
+        createShowCompletedToggle(doc, uiState.showCompleted !== false, (next) => {
+          uiState.showCompleted = next
+          refresh()
+        })
+      )
+    },
+    renderList: renderSubtasksList,
+  })
+  activeControllers.push(subtasksSection)
+  card.appendChild(subtasksSection.el)
   container.appendChild(card)
   flushPendingKeyboardGrabFocus(container)
 }

@@ -14,8 +14,8 @@ import {
 } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 
-describe('project page task list toggle (U-2-1)', () => {
-  it('collapses the toolbar and list together and re-expands them', () => {
+describe('project page task list toggle (U-2-1, RED-5)', () => {
+  it('collapses the controls and list together and re-expands them', () => {
     const ctx = createMockUiContext()
     const project = createProjectRecord()
     const container = document.createElement('div')
@@ -30,28 +30,29 @@ describe('project page task list toggle (U-2-1)', () => {
       expandedSubtasks: new Set(),
     }
     renderProjectHeader(container, ctx, project, state)
-    const toggle = () =>
-      container.querySelector<HTMLElement>('[data-latm-project-tasks-toggle="true"]')!
+    const toggle = () => container.querySelector<HTMLElement>('[data-latm-tasks-toggle="project"]')!
     expect(toggle().getAttribute('aria-expanded')).toBe('true')
-    expect(toggle().textContent).toBe('Hide Tasks (0)')
-    expect(container.querySelector('.latm-search-input')).not.toBeNull()
+    expect(toggle().querySelector('.latm-tasks-toggle-label')!.textContent).toBe('Tasks')
+    expect(container.querySelector('[data-latm-tasks-search-btn]')).not.toBeNull()
+    expect(container.querySelector('[data-latm-tasks-display-btn]')).not.toBeNull()
     expect(container.querySelector('[data-latm-grouped-list="true"]')).not.toBeNull()
 
     toggle().click()
     expect(state.tasksCollapsed).toBe(true)
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
-    expect(toggle().textContent).toBe('Show Tasks (0)')
-    expect(container.querySelector('.latm-toolbar')).toBeNull()
+    expect(toggle().querySelector('.latm-tasks-toggle-label')!.textContent).toBe('Tasks')
+    expect(container.querySelector('[data-latm-tasks-search-btn]')).toBeNull()
+    expect(container.querySelector('[data-latm-tasks-display-btn]')).toBeNull()
     expect(container.querySelector('[data-latm-grouped-list="true"]')).toBeNull()
 
     toggle().click()
-    expect(container.querySelector('.latm-search-input')).not.toBeNull()
+    expect(container.querySelector('[data-latm-tasks-search-btn]')).not.toBeNull()
     expect(container.querySelector('[data-latm-grouped-list="true"]')).not.toBeNull()
     container.remove()
   })
 })
 
-describe('project page tasks header: Add Task and count (U-27)', () => {
+describe('project page tasks header: Add Task and progress (U-27, RED-5)', () => {
   const project = createProjectRecord({ numericId: 1, title: 'Alpha' })
   const inProject = { project: project.originalName }
   let container: HTMLElement
@@ -73,15 +74,14 @@ describe('project page tasks header: Add Task and count (U-27)', () => {
   })
   afterEach(() => closeActivePicker())
 
-  const toggle = () =>
-    container.querySelector<HTMLElement>('[data-latm-project-tasks-toggle="true"]')!
+  const toggle = () => container.querySelector<HTMLElement>('[data-latm-tasks-toggle="project"]')!
   const addBtn = () => container.querySelector<HTMLElement>('.latm-split-btn > .latm-btn')!
   const chevron = () => container.querySelector<HTMLElement>('[data-latm-link-task-btn]')!
   const picker = () => document.querySelector<HTMLElement>('[data-latm-mount="task-link-picker"]')
-  const expectCollapsed = (count: number) => {
+  const progressCount = () => container.querySelector('.latm-tasks-progress-count')?.textContent
+  const expectCollapsed = (count: string) => {
     expect(state.tasksCollapsed).toBe(true)
-    expect(toggle().textContent).toBe(`Show Tasks (${count})`)
-    expect(container.querySelector('.latm-toolbar')).toBeNull()
+    expect(progressCount()).toBe(count)
     expect(container.querySelector('[data-latm-grouped-list="true"]')).toBeNull()
   }
 
@@ -91,9 +91,10 @@ describe('project page tasks header: Add Task and count (U-27)', () => {
       state.tasksCollapsed = collapsed
       const ctx = createMockUiContext({ store: createMockStore({ projects: [project] }) })
       renderProjectHeader(container, ctx, project, state)
-      const header = container.querySelector('.latm-subtasks-header')!
+      const header = container.querySelector('.latm-tasks-section-header')!
       expect(container.querySelectorAll('.latm-split-btn')).toHaveLength(1)
-      expect(header.lastElementChild!.className).toBe('latm-split-btn')
+      // The Add control is the last control on the row.
+      expect(header.querySelector('.latm-tasks-controls')!.lastElementChild!.className).toBe('latm-split-btn')
       expect(toggle().contains(addBtn())).toBe(false)
 
       addBtn().click()
@@ -108,26 +109,27 @@ describe('project page tasks header: Add Task and count (U-27)', () => {
     }
   )
 
-  it('counts every assigned task and subtask, whatever the filters hide', () => {
+  it('shows completed / total of the assigned tasks beside the label, whatever the filters hide', () => {
     const parent = createTaskRecord({ numericId: 1, ...inProject })
     const tasks = [
       parent,
       createTaskRecord({ numericId: 2, ...inProject, parentTask: parent.originalName }),
-      createTaskRecord({ numericId: 3, ...inProject, status: 'Done' }),
+      createTaskRecord({ numericId: 3, ...inProject, status: 'Complete' }),
       createTaskRecord({ numericId: 4, ...inProject, status: 'Canceled' }),
-      createTaskRecord({ numericId: 5, project: 'Projects/(P-1) Old name' }),
       createTaskRecord({ numericId: 6, project: 'Projects/(P-2) Beta' }),
       createTaskRecord({ numericId: 7 }),
     ]
     state.search = 'matches nothing'
     const ctx = createMockUiContext({ store: createMockStore({ tasks, projects: [project] }) })
     renderProjectHeader(container, ctx, project, state)
-    expect(toggle().textContent).toBe('Hide Tasks (5)')
+    // Canceled tasks are left out of the total.
+    expect(progressCount()).toBe('1 / 3')
+    expect(container.querySelector('.latm-tasks-progress')!.getAttribute('title')).toBe('33% completed')
     toggle().click()
-    expectCollapsed(5)
+    expectCollapsed('1 / 3')
   })
 
-  it('stays collapsed and recounts as tasks are linked, created and removed', async () => {
+  it('stays collapsed and updates its progress as tasks are linked, created and removed', async () => {
     const fake = createFakeLogseq({
       pages: [
         { name: project.originalName, uuid: 'p1', blocks: ['status:: Backlog'] },
@@ -153,12 +155,12 @@ describe('project page tasks header: Add Task and count (U-27)', () => {
       store.subscribe(render)
       state.tasksCollapsed = true
       render()
-      expectCollapsed(0)
+      expectCollapsed('0 / 0')
 
       // Linking a task brings its subtask along.
       chevron().click()
       picker()!.querySelector<HTMLElement>('[data-latm-link-task="T-1"]')!.click()
-      await vi.waitFor(() => expectCollapsed(2))
+      await vi.waitFor(() => expectCollapsed('0 / 2'))
 
       // Inline create from the picker.
       chevron().click()
@@ -166,14 +168,14 @@ describe('project page tasks header: Add Task and count (U-27)', () => {
       input.value = 'Brand new'
       input.dispatchEvent(new Event('input', { bubbles: true }))
       picker()!.querySelector<HTMLElement>('[data-latm-create-task]')!.click()
-      await vi.waitFor(() => expectCollapsed(3))
+      await vi.waitFor(() => expectCollapsed('0 / 3'))
 
       // What the Create Task modal submits.
       const { task: created } = await mutations.createTask({ title: 'From modal', ...inProject })
-      expectCollapsed(4)
+      expectCollapsed('0 / 4')
 
       await mutations.updateTaskFields(created.originalName, { project: null })
-      expectCollapsed(3)
+      expectCollapsed('0 / 3')
     } finally {
       restore()
     }

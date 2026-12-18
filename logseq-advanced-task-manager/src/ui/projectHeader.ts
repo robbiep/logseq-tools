@@ -8,7 +8,7 @@ import {
   UNCLOSED_WIKILINK_CANCEL_MESSAGE,
   UNCLOSED_WIKILINK_WARNING_MESSAGE,
 } from '../model/naming'
-import { countProjectTasks, createDefaultFilterState, filterTasks } from '../model/query'
+import { createDefaultFilterState, filterTasks } from '../model/query'
 import type { HubGroupBy, ProjectRecord, SortDirection, TaskSortBy } from '../model/types'
 import {
   getLabelColor,
@@ -24,7 +24,6 @@ import {
   openEntityPriorityDialog,
   openEntityStatusDialog,
 } from './entityPropertyDialogs'
-import { asHostElement } from './dom'
 import {
   clearGroupedListResources,
   renderGroupedList,
@@ -32,6 +31,11 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
 import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
+import {
+  closeTasksDisplayPopoverIn,
+  createEntityTasksSection,
+  createShowCompletedToggle,
+} from './entityTasksSection'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
   applyDateRangeTitle,
@@ -46,13 +50,7 @@ import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
 import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closeActivePicker } from './pickers'
-import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
-import {
-  keepPopoverScroll,
-  positionAnchoredElement,
-  stopEvents,
-  toAnchorRect,
-} from './popoverPosition'
+import { stopEvents, toAnchorRect } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import {
   formatSortChipLabel,
@@ -70,16 +68,19 @@ import { beginTitleEdit, findOpenTitleEdit } from './titleEditGuard'
 /** Per rendered header: its title autocomplete and the Labels pill fit (U-69), torn down together. */
 const projectHeaderControllers = new WeakMap<HTMLElement, Array<Pick<PageAutocompleteController, 'destroy'>>>()
 
-export function closeActiveProjectSortPopover(): void {
-  closePopover(POPOVER_KEYS.projectSort)
-}
-
 /**
- * Destroy the autocomplete controllers (and their document listeners) and the Labels pill's
- * fit observer of a header rendered into `container`, and close its context menu and Page Info popover. Runs on re-render; hosts must also call it before
- * unmounting the container.
+ * Destroy the autocomplete controllers (and their document listeners), the Labels pill's fit
+ * observer and the Tasks section's scroll shadows of a header rendered into `container`, and
+ * close its context menu, Page Info and Tasks Display popovers. Hosts must call it before
+ * unmounting the container; a re-render runs `releaseProjectHeader` instead, which keeps an open
+ * Display popover (the new render re-anchors it, RED-5).
  */
 export function clearProjectHeaderControllers(container: HTMLElement): void {
+  closeTasksDisplayPopoverIn(container)
+  releaseProjectHeader(container)
+}
+
+function releaseProjectHeader(container: HTMLElement): void {
   closeEntityContextMenuIn(container)
   closePageInfoPopoverIn(container)
   const existing = projectHeaderControllers.get(container)
@@ -95,8 +96,10 @@ export interface ProjectViewState {
   sortBy: TaskSortBy
   sortDir: SortDirection
   showCompleted: boolean
-  /** Session-only (per page, not persisted): hides the toolbar and list, leaving the tasks header (U-2-1). */
+  /** Session-only (per page, not persisted): hides the controls and list, leaving the tasks header (U-2-1). */
   tasksCollapsed?: boolean
+  /** Session-only: the Tasks filter row is open (RED-5; a non-empty `search` opens it too). */
+  searchOpen?: boolean
   /** Session-only (per view): the expanded Properties table shows empty custom properties (RED-3). */
   propsShowEmpty?: boolean
   collapsedGroups: Set<string>
@@ -116,7 +119,7 @@ export function renderProjectHeader(
   const allTasks = store.getAllTasks()
   const prog = getProjectProgress(project.lowerName, allTasks, settings)
 
-  clearProjectHeaderControllers(container)
+  releaseProjectHeader(container)
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
     .forEach((el) => clearGroupedListResources(el as HTMLElement))
@@ -157,19 +160,6 @@ export function renderProjectHeader(
   ticketPill.textContent = project.ticketId
   currentCrumb.appendChild(ticketPill)
 
-  const progWrap = doc.createElement('div')
-  progWrap.className = 'latm-progress-bar-wrap'
-  const track = doc.createElement('div')
-  track.className = 'latm-progress-track'
-  const fill = doc.createElement('div')
-  fill.className = 'latm-progress-fill'
-  fill.style.width = `${prog.percent}%`
-  track.appendChild(fill)
-  const progLabel = doc.createElement('span')
-  progLabel.style.cssText = 'font-size:12px;color:var(--ls-secondary-text-color,#64748b);'
-  progLabel.textContent = `${prog.completed} / ${prog.total} tasks completed`
-  progWrap.append(track, progLabel)
-
   const spacer = doc.createElement('div')
   spacer.className = 'latm-identity-spacer'
 
@@ -179,7 +169,6 @@ export function renderProjectHeader(
     currentSep,
     currentCrumb,
     spacer,
-    progWrap,
     createPageInfoButton(ctx, project),
     createEntityMenuButton(ctx, project)
   )
@@ -331,56 +320,18 @@ export function renderProjectHeader(
     })
   )
 
-  // 4. Embedded Project Tasks View
-  const tasksSection = doc.createElement('div')
-  tasksSection.className = 'latm-subtasks-card'
-
-  // Header row: the show/hide toggle, and the Add Task split button, which stays available while
-  // collapsed (U-27). They are siblings, so using the button never toggles the section.
-  const tasksHeader = doc.createElement('div')
-  tasksHeader.className = 'latm-subtasks-header latm-project-tasks-header forbid-edit'
-
-  // Dropdown toggle: collapsing hides search/group/sort/show-completed and the list itself.
-  const tasksToggle = doc.createElement('div')
-  tasksToggle.className = 'latm-project-tasks-toggle'
-  tasksToggle.setAttribute('role', 'button')
-  tasksToggle.setAttribute('aria-expanded', String(!viewState.tasksCollapsed))
-  tasksToggle.setAttribute('data-latm-project-tasks-toggle', 'true')
-  tasksToggle.appendChild(
-    createUiIcon(doc, viewState.tasksCollapsed ? 'chevronRight' : 'chevronDown', 13)
-  )
-  const tasksTitle = doc.createElement('span')
-  // Every assigned task and subtask, whatever the list filters hide. Matched by ticket ID like the
-  // list itself, so tasks still holding a stale project name count too.
-  const taskCount = countProjectTasks(allTasks, project.ticketId, store.projectsByLower)
-  tasksTitle.textContent = `${viewState.tasksCollapsed ? 'Show' : 'Hide'} Tasks (${taskCount})`
-  tasksToggle.appendChild(tasksTitle)
-  tasksToggle.addEventListener('mousedown', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-  })
-  tasksToggle.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    viewState.tasksCollapsed = !viewState.tasksCollapsed
-    // The re-render below replaces the header, title input included. End an open title edit
-    // first (as clicking elsewhere would: a blur commits it), so its deferred re-renders still
-    // run rather than being dropped with the detached input (T-03).
-    const openEdit = findOpenTitleEdit(container)
-    if (openEdit) {
-      if (doc.activeElement === openEdit) openEdit.blur()
-      else openEdit.dispatchEvent(new FocusEvent('blur'))
-    }
-    // This closure's `project` may predate a rename or field edit: render the record as cached now.
-    renderProjectHeader(container, ctx, latestEntity(ctx, project), viewState)
-  })
-  tasksHeader.appendChild(tasksToggle)
-
+  // 4. Tasks section (RED-5): `▾ Tasks` + progress toggle, Search / Display / Add Task controls
+  // and the height-capped list (`entityTasksSection.ts`).
+  // Add Task split button (U-25/U-27): the chevron links an existing task instead of opening the
+  // modal. Shown collapsed and expanded; a sibling of the toggle, so it never toggles the section.
   const addTaskBtn = doc.createElement('button')
   addTaskBtn.type = 'button'
   addTaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
+  addTaskBtn.title = 'Add Task'
+  addTaskBtn.setAttribute('aria-label', 'Add Task')
   addTaskBtn.appendChild(createUiIcon(doc, 'plus', 13))
   const addTxt = doc.createElement('span')
+  addTxt.className = 'latm-tasks-btn-label'
   addTxt.textContent = 'Add Task'
   addTaskBtn.appendChild(addTxt)
   addTaskBtn.addEventListener('click', (e) => {
@@ -389,7 +340,6 @@ export function renderProjectHeader(
     ctx.openCreateTaskModal({ project: project.originalName })
   })
 
-  // Split button (U-25): the chevron links an existing task instead of opening the modal.
   const linkTaskBtn = doc.createElement('button')
   linkTaskBtn.type = 'button'
   linkTaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
@@ -423,64 +373,6 @@ export function renderProjectHeader(
       onCreateNewTask: (title) => void createTaskInline(ctx, title, project.originalName),
     })
   })
-  tasksHeader.appendChild(addTaskSplit)
-  tasksSection.appendChild(tasksHeader)
-
-  const toolbar = doc.createElement('div')
-  toolbar.className = 'latm-toolbar latm-project-tasks-toolbar'
-
-  const searchBox = doc.createElement('div')
-  searchBox.className = 'latm-search-box'
-  searchBox.appendChild(createUiIcon(doc, 'search', 13))
-  const searchInput = doc.createElement('input')
-  searchInput.type = 'text'
-  searchInput.className = 'latm-search-input forbid-edit'
-  searchInput.placeholder = 'Filter project tasks...'
-  searchInput.value = viewState.search
-  stopEvents(searchInput, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup'])
-  searchBox.appendChild(searchInput)
-
-  const groupSel = doc.createElement('select')
-  groupSel.className = 'latm-select forbid-edit'
-  for (const [val, label] of [
-    ['status', 'Group: Status'],
-    ['statusGroup', 'Group: Status Group'],
-    ['priority', 'Group: Priority'],
-    ['none', 'Group: None'],
-  ] as const) {
-    const opt = doc.createElement('option')
-    opt.value = val
-    opt.textContent = label
-    if (viewState.groupBy === val) opt.selected = true
-    groupSel.appendChild(opt)
-  }
-
-  const showDoneBtn = doc.createElement('button')
-  showDoneBtn.type = 'button'
-  showDoneBtn.className = `latm-toggle-pill forbid-edit ${viewState.showCompleted ? 'latm-toggle-pill-active' : ''}`
-  showDoneBtn.textContent = 'Show Completed'
-
-  const sortBtn = doc.createElement('button')
-  sortBtn.type = 'button'
-  sortBtn.className = 'latm-toggle-pill forbid-edit'
-  sortBtn.setAttribute('data-latm-proj-sort-btn', 'true')
-  const updateSortBtnLabel = () => {
-    sortBtn.textContent = ''
-    sortBtn.appendChild(createUiIcon(doc, 'sort', 12))
-    const lbl = doc.createElement('span')
-    lbl.textContent =
-      viewState.sortBy === 'custom'
-        ? 'Sort'
-        : `Sort: ${formatSortChipLabel(viewState.sortBy, viewState.sortDir, store.settings.customProperties)}`
-    sortBtn.appendChild(lbl)
-    sortBtn.classList.toggle('latm-toggle-pill-active', viewState.sortBy !== 'custom')
-  }
-
-  toolbar.append(searchBox, groupSel, sortBtn, showDoneBtn)
-  tasksSection.appendChild(toolbar)
-
-  const listWrap = doc.createElement('div')
-  tasksSection.appendChild(listWrap)
 
   if (!viewState.selectedTasks) viewState.selectedTasks = new Set<string>()
   if (!viewState.selectionAnchor) viewState.selectionAnchor = { current: null }
@@ -489,7 +381,6 @@ export function renderProjectHeader(
   const storedProjectSort = settings.viewSorts?.[sortKey] ?? DEFAULT_VIEW_SORT
   viewState.sortBy = storedProjectSort.sortBy
   viewState.sortDir = storedProjectSort.sortDir
-  updateSortBtnLabel()
 
   const persistProjectSort = (nextSortBy: TaskSortBy, nextSortDir: SortDirection) => {
     viewState.sortBy = nextSortBy
@@ -499,10 +390,9 @@ export function renderProjectHeader(
       [sortKey]: { sortBy: nextSortBy, sortDir: nextSortDir },
     })
     persistGraphStatePatch(ctx, { viewSorts: nextMap })
-    updateSortBtnLabel()
   }
 
-  const renderList = () => {
+  const renderList = (listWrap: HTMLElement) => {
     const filter = {
       ...createDefaultFilterState(settings),
       search: viewState.search,
@@ -529,6 +419,7 @@ export function renderProjectHeader(
       activeSortBy: viewState.sortBy,
       hideProjectPillOnRows: true,
       hideUnassignedIfEmpty: true,
+      hideQuickAddRows: true,
       lockedProjectName: project.originalName,
       collapsedGroups: viewState.collapsedGroups,
       expandedSubtasks: viewState.expandedSubtasks,
@@ -552,138 +443,120 @@ export function renderProjectHeader(
           selectionAnchor: viewState.selectionAnchor!,
           onApplyCustomSort: () => {
             persistProjectSort('custom', 'asc')
-            if (listWrap.isConnected) renderList()
+            if (listWrap.isConnected) renderList(listWrap)
           },
         })
       },
     })
   }
 
-  sortBtn.addEventListener('mousedown', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-  })
-  sortBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    if (doc.querySelector('[data-latm-mount="project-sort-popover"]')) {
-      closeActiveProjectSortPopover()
-      return
-    }
-    closeActiveProjectSortPopover()
-
-    const pop = doc.createElement('div')
-    pop.className = 'latm-popover latm-hub-display-popover forbid-edit'
-    pop.setAttribute('data-latm-mount', 'project-sort-popover')
-    stopEvents(pop, ['mousedown', 'mouseup', 'click'])
-
-    let closed = false
-    let unregisterPopover = (): void => {}
-    const onOutside = (ev: MouseEvent) => {
-      const target = ev.target as Node | null
-      const targetEl = asHostElement(target)
-      if (
-        target &&
-        (pop.contains(target) ||
-          sortBtn.contains(target) ||
-          Boolean(targetEl?.closest?.('[data-latm-proj-sort-btn="true"]')))
-      ) {
-        return
+  const tasksSection = createEntityTasksSection(ctx, {
+    owner: container,
+    kind: 'project',
+    collapsed: Boolean(viewState.tasksCollapsed),
+    onToggleCollapsed: () => {
+      viewState.tasksCollapsed = !viewState.tasksCollapsed
+      // The re-render below replaces the header, title input included. End an open title edit
+      // first (as clicking elsewhere would: a blur commits it), so its deferred re-renders still
+      // run rather than being dropped with the detached input (T-03).
+      const openEdit = findOpenTitleEdit(container)
+      if (openEdit) {
+        if (doc.activeElement === openEdit) openEdit.blur()
+        else openEdit.dispatchEvent(new FocusEvent('blur'))
       }
-      close()
-    }
-    const onEsc = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape') {
-        ev.preventDefault()
-        ev.stopPropagation()
-        close()
-      }
-    }
-    const close = () => {
-      if (closed) return
-      closed = true
-      doc.removeEventListener('mousedown', onOutside, true)
-      doc.removeEventListener('keydown', onEsc, true)
-      pop.remove()
-      unregisterPopover()
-    }
-
-    const renderBody = () => {
-      const restoreScroll = keepPopoverScroll(pop)
-      pop.textContent = ''
-      const hdr = doc.createElement('div')
-      hdr.className = 'latm-popover-header'
-      hdr.textContent = 'Sort Project Tasks'
-      pop.appendChild(hdr)
-
-      const body = doc.createElement('div')
-      body.className = 'latm-hub-pop-body'
+      // This closure's `project` may predate a rename or field edit: render the record as cached now.
+      renderProjectHeader(container, ctx, latestEntity(ctx, project), viewState)
+    },
+    // Always shown, `0 / 0` included: RED-5 hides the bar and count only on Task pages without
+    // subtasks; a Project is about its tasks, so an empty one still shows where progress goes.
+    progress: prog,
+    addControl: addTaskSplit,
+    search: viewState.search,
+    searchOpen: Boolean(viewState.searchOpen || viewState.search),
+    searchPlaceholder: 'Filter tasks...',
+    onSearchChange: (value) => {
+      viewState.search = value
+    },
+    onSearchOpenChange: (open) => {
+      viewState.searchOpen = open
+    },
+    renderDisplayBody: (body, refresh) => {
+      body.appendChild(createProjectGroupSection(doc, viewState, refresh))
       body.appendChild(
         renderSortOptionsSection(doc, {
           sortBy: viewState.sortBy,
           sortDir: viewState.sortDir,
           options: withCustomPropertySortOptions(TASK_SORT_OPTIONS, store.settings.customProperties, 'task'),
           onSelectSortBy: (nextSortBy) => {
-            const nextDir = nextSortBy === 'custom' ? 'asc' : viewState.sortDir
-            persistProjectSort(nextSortBy, nextDir)
-            if (listWrap.isConnected) renderList()
-            renderBody()
+            persistProjectSort(nextSortBy, nextSortBy === 'custom' ? 'asc' : viewState.sortDir)
+            refresh()
           },
           onSelectSortDir: (nextDir) => {
             persistProjectSort(viewState.sortBy, nextDir)
-            if (listWrap.isConnected) renderList()
-            renderBody()
+            refresh()
           },
           onRemoveSort: () => {
             persistProjectSort('custom', 'asc')
-            if (listWrap.isConnected) renderList()
-            renderBody()
+            refresh()
           },
         })
       )
-      pop.appendChild(body)
-      restoreScroll()
-    }
-
-    renderBody()
-    doc.body.appendChild(pop)
-    positionAnchoredElement(doc, pop, toAnchorRect(sortBtn))
-    setTimeout(() => {
-      if (!closed) {
-        doc.addEventListener('mousedown', onOutside, true)
-        doc.addEventListener('keydown', onEsc, true)
-      }
-    }, 0)
-    unregisterPopover = registerActivePopover(POPOVER_KEYS.projectSort, close)
+      body.appendChild(
+        createShowCompletedToggle(doc, viewState.showCompleted, (next) => {
+          viewState.showCompleted = next
+          refresh()
+        })
+      )
+    },
+    // Like the Tasks Hub's Display button: the blue dot marks a non-default (non-manual) sort.
+    displaySortLabel: () =>
+      viewState.sortBy !== 'custom'
+        ? formatSortChipLabel(viewState.sortBy, viewState.sortDir, store.settings.customProperties)
+        : null,
+    renderList,
   })
-
-  searchInput.addEventListener('input', () => {
-    viewState.search = searchInput.value
-    renderList()
-  })
-
-  groupSel.addEventListener('change', () => {
-    viewState.groupBy = groupSel.value as ProjectViewState['groupBy']
-    renderList()
-  })
-
-  showDoneBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    viewState.showCompleted = !viewState.showCompleted
-    showDoneBtn.classList.toggle('latm-toggle-pill-active', viewState.showCompleted)
-    renderList()
-  })
-
-  if (viewState.tasksCollapsed) {
-    toolbar.remove()
-    listWrap.remove()
-  } else {
-    renderList()
-  }
-  card.appendChild(tasksSection)
+  activeControllers.push(tasksSection)
+  card.appendChild(tasksSection.el)
   container.appendChild(card)
   flushPendingKeyboardGrabFocus(container)
+}
+
+/** The Display popover's `Group by` choices on a Project page (RED-5). */
+const PROJECT_TASK_GROUP_CHOICES: ReadonlyArray<[ProjectViewState['groupBy'], string]> = [
+  ['status', 'Status'],
+  ['statusGroup', 'Status Group'],
+  ['priority', 'Priority'],
+  ['none', 'None'],
+]
+
+function createProjectGroupSection(
+  doc: Document,
+  viewState: ProjectViewState,
+  refresh: () => void
+): HTMLElement {
+  const sec = doc.createElement('div')
+  sec.className = 'latm-hub-pop-section'
+  const lbl = doc.createElement('div')
+  lbl.className = 'latm-hub-pop-label'
+  lbl.textContent = 'Group by'
+  sec.appendChild(lbl)
+  const grid = doc.createElement('div')
+  grid.className = 'latm-pop-grid-2'
+  for (const [val, label] of PROJECT_TASK_GROUP_CHOICES) {
+    const btn = doc.createElement('button')
+    btn.type = 'button'
+    btn.setAttribute('data-latm-tasks-group-opt', val)
+    btn.className = `latm-pop-grid-btn forbid-edit ${viewState.groupBy === val ? 'latm-pop-grid-btn-active' : ''}`
+    btn.setAttribute('aria-pressed', String(viewState.groupBy === val))
+    btn.textContent = label
+    btn.addEventListener('click', () => {
+      viewState.groupBy = val
+      refresh()
+    })
+    grid.appendChild(btn)
+  }
+  sec.appendChild(grid)
+  return sec
 }
 
 /**

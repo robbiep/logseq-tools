@@ -21,7 +21,6 @@ import { asHostElement, isEditableElement } from '../ui/dom'
 import { stopEvents } from '../ui/popoverPosition'
 import {
   clearProjectHeaderControllers,
-  closeActiveProjectSortPopover,
   renderProjectHeader,
   type ProjectViewState,
 } from '../ui/projectHeader'
@@ -43,6 +42,7 @@ import {
   type TasksHubState,
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
+import { closeActiveTasksDisplayPopover } from '../ui/entityTasksSection'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
 import { TASKS_HUB_PAGE_LOWER } from '../hubPage'
 import {
@@ -1716,7 +1716,7 @@ export class PageViewsManager {
 
   private unmountMain(): void {
     closeActiveHubPopover()
-    closeActiveProjectSortPopover()
+    closeActiveTasksDisplayPopover()
     this.detachHubReadOnlyGuards()
     if (this.mountedMain?.mountEl) {
       this.clearMountResources(this.mountedMain.mountEl)

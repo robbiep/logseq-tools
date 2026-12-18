@@ -99,11 +99,11 @@ describe('Task/Project header title edit (T-03)', () => {
     const deferred = vi.fn()
     expect(deferRenderWhileTitleEditing(container, deferred)).toBe(true)
 
-    ;(container.querySelector('[data-latm-project-tasks-toggle="true"]') as HTMLElement).click()
+    ;(container.querySelector('[data-latm-tasks-toggle="project"]') as HTMLElement).click()
 
     expect(deferred).toHaveBeenCalledTimes(1)
     expect(findOpenTitleEdit(container)).toBeNull()
-    expect(container.querySelector('.latm-toolbar')).toBeNull()
+    expect(container.querySelector("[data-latm-tasks-display-btn]")).toBeNull()
   })
 
   it('the Project tasks toggle renders the project as cached now', () => {
@@ -116,7 +116,7 @@ describe('Task/Project header title edit (T-03)', () => {
 
     // Renamed in the store; this header's closure still holds the old record.
     ctx.store.renameLocalEntity(project.originalName, 'Projects/(P-5) Relaunch')
-    ;(container.querySelector('[data-latm-project-tasks-toggle="true"]') as HTMLElement).click()
+    ;(container.querySelector('[data-latm-tasks-toggle="project"]') as HTMLElement).click()
 
     expect(container.querySelector('.latm-entity-title')?.textContent).toContain('Relaunch')
   })
