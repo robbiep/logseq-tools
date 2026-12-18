@@ -15,7 +15,7 @@ import { toAnchorRect } from './popoverPosition'
  * toggles an anchored `createBasePopover` registered under `POPOVER_KEYS.pageInfo` that lists
  * `Created`, `Edited` and `Last changed` (`status-changed::`), each shortened with
  * `formatShortTimestampDisplay(…, store.dateFormat)` and carrying the raw stamp as its tooltip,
- * then `Clones` (U-19): the clone source's ticket-ID pill, or a muted `None`. This popover is the
+ * then, only for a clone, `Clones` (U-19, RED-11): the clone source's ticket-ID pill. This popover is the
  * only place the header shows timestamps or the clone source.
  *
  * The popover closes on `Esc`, an outside mousedown, a second click on its button, when any
@@ -113,28 +113,26 @@ function createPageInfoContent(ctx: UiContext, entity: EntityRecord, close: () =
   title.className = 'latm-page-info-title'
   title.textContent = 'Page Info'
   body.appendChild(title)
-  body.append(...createEntityDetailRows(ctx, entity, { onOpenSource: close, omitClonesWhenNone: false }))
+  body.append(...createEntityDetailRows(ctx, entity, { onOpenSource: close }))
   return body
 }
 
 export interface EntityDetailRowsOptions {
   /** Called right before a click on the clone source pill opens it (e.g. to close the popover). */
   onOpenSource?: () => void
-  /** Leave out the `Clones` row when the entity is not a clone (Wide right rail, RED-6). */
-  omitClonesWhenNone: boolean
 }
 
 /**
  * The `Created`, `Edited`, `Last changed` and `Clones` rows (`.latm-page-info-row`,
  * `[data-latm-page-info="created" | "edited" | "status-changed" | "clones"]`), shared by the
  * `(i)` Page Info popover and the Wide layout's right rail Details section (RED-6), so both show
- * the same shortened stamps, tooltips and clone source pill. Not a clone: a muted `None`, or no
- * row with `omitClonesWhenNone`.
+ * the same shortened stamps, tooltips and clone source pill. The `Clones` row is left out when the
+ * entity is not a clone (RED-11).
  */
 export function createEntityDetailRows(
   ctx: UiContext,
   entity: EntityRecord,
-  opts: EntityDetailRowsOptions
+  opts: EntityDetailRowsOptions = {}
 ): HTMLElement[] {
   const { doc } = ctx
   const rows: HTMLElement[] = []
@@ -156,8 +154,9 @@ export function createEntityDetailRows(
     rows.push(createRow(doc, key, label, value))
   }
 
-  if (entity.clones?.trim() || !opts.omitClonesWhenNone) {
-    const clonesRow = createRow(doc, 'clones', 'Clones', createClonesValue(ctx, entity, opts.onOpenSource))
+  const sourceName = entity.clones?.trim()
+  if (sourceName) {
+    const clonesRow = createRow(doc, 'clones', 'Clones', createClonesValue(ctx, sourceName, opts.onOpenSource))
     clonesRow.classList.add('latm-page-info-row-clones')
     rows.push(clonesRow)
   }
@@ -182,17 +181,10 @@ function createRow(doc: Document, key: string, label: string, value: HTMLElement
  * finds the renamed page. A resolved source renders a `<button>` that opens it (`Shift+Click`
  * opens it in the sidebar, like the breadcrumbs) and closes the popover (`onOpen`); a source that no longer
  * exists renders a plain, non-clickable pill with the ticket ID parsed from the stored name,
- * because routing to a missing page would make Logseq create it again. Not a clone: muted `None`.
+ * because routing to a missing page would make Logseq create it again.
  */
-function createClonesValue(ctx: UiContext, entity: EntityRecord, onOpen?: () => void): HTMLElement {
+function createClonesValue(ctx: UiContext, sourceName: string, onOpen?: () => void): HTMLElement {
   const { doc } = ctx
-  const sourceName = entity.clones?.trim()
-  if (!sourceName) {
-    const none = doc.createElement('span')
-    none.className = 'latm-page-info-value latm-page-info-empty'
-    none.textContent = 'None'
-    return none
-  }
   const source = ctx.store.getLiveEntity(sourceName)
   const pill: HTMLElement = doc.createElement(source ? 'button' : 'span')
   pill.className = 'latm-ticket-pill'
