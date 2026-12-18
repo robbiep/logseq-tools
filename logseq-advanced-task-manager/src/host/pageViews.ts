@@ -44,6 +44,7 @@ import {
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
 import { closeActiveTasksDisplayPopover } from '../ui/entityTasksSection'
+import { closeAllPopovers } from '../ui/popoverManager'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
 import { TASKS_HUB_PAGE_LOWER } from '../hubPage'
 import {
@@ -337,14 +338,18 @@ export class PageViewsManager {
 
   /**
    * Drops every graph-scoped view: the mounted main view (Hub / Task / Project
-   * header + status history), sidebar Hubs, and per-entity UI state keyed by page
+   * header + status history + right rail), sidebar views, and per-entity UI state keyed by page
    * name, so nothing from the previous graph leaks into the next one (page names
    * like `tasks/(t-1) ...` routinely collide across graphs). Call AFTER
    * `store.resetForGraphChange()` so the fresh Hub state derives its default
    * status tabs from the reset settings rather than the old graph's workflow.
-   * The next `sync()` remounts views for the new graph.
+   * The next `sync()` remounts views for the new graph. Also removes every host class
+   * (`clearHostClasses`, Right Sidebar items included) and closes every open popover: each was
+   * opened from the old graph's UI (a header pill, a rail Properties row, a Hub control) and would
+   * otherwise stay on screen and act on an entity of the previous graph (RED-7).
    */
   public resetForGraphChange(): void {
+    closeAllPopovers()
     this.unmountMain()
     this.entityRouteFallbackLower = null
     this.hasHydratedHubViewState = false
@@ -357,6 +362,7 @@ export class PageViewsManager {
     for (const itemEl of Array.from(this.mountedSidebarEntities.keys())) {
       this.unmountSidebarEntity(itemEl)
     }
+    this.clearHostClasses()
     this.taskSubtaskState.clear()
     this.projectViewState.clear()
     this.statusHistoryViewState.clear()
@@ -842,6 +848,9 @@ export class PageViewsManager {
   public destroy(): void {
     // In-flight `sync()`/`mountHub()` awaits check this and never remount after teardown (T-03).
     this.destroyed = true
+    // Popovers opened from these views (header pills, rail Properties rows, Hub controls) render
+    // on <body>, outside the mounts removed below (`main.ts` also calls it for other modules).
+    closeAllPopovers()
     this.ctx.doc.documentElement?.classList.remove(TASKS_HUB_ROUTE_CLASS, ENTITY_ROUTE_PENDING_CLASS)
     this.unmountMain()
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
@@ -855,6 +864,15 @@ export class PageViewsManager {
         '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"], [data-latm-mount="status-history"], [data-latm-mount="entity-rail"]'
       )
       .forEach((el) => el.remove())
+    this.clearHostClasses()
+  }
+
+  /**
+   * Removes every host class this manager adds (page / sidebar item / section markers and the
+   * RED-6 `latm-entity-*` layout classes) anywhere in the document. Used once nothing is mounted:
+   * `destroy()` and `resetForGraphChange()` (the next `sync()` re-applies them for the new graph).
+   */
+  private clearHostClasses(): void {
     this.ctx.doc
       .querySelectorAll(
         `.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .${ENTITY_MAIN_CONTAINER_CLASS}, .${ENTITY_PAGE_CLASS}, .${ENTITY_SIDE_PANEL_CLASS}`

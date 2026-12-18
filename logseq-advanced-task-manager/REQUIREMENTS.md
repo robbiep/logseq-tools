@@ -366,7 +366,8 @@ When the user navigates to any Task page in the main viewport:
   1. **Breadcrumb / Identity Row:**
      - `Tasks` clickable breadcrumb (opens `[[Tasks Hub]]` on the Tasks pane; `Shift+Click` opens it in the right sidebar).
      - **Project breadcrumb** (if assigned — opens the Project page) and **Parent Task breadcrumb** (if this task is a subtask); `Shift+Click` opens either in the right sidebar.
-     - Distinct **`T-42`** ticket chip (clicking copies `[[Tasks/(T-42) Call dad]]` to the clipboard with toast feedback).
+     - The current page, named only by a plain, non-interactive **`T-42`** ticket pill (RED-1): the title is not repeated, the heading below is its only full display (copy the page reference from `...`).
+     - **`(i)` Page Info** button directly left of `...` (RED-1): its popover lists read-only `Created`, `Edited` and `Last changed` (`status-changed::`) timestamps, then `Clones` (the clone source's ticket pill, or `None`). It is the only place the header shows timestamps; it closes on `Esc`, an outside click, a second click, or when another popover opens.
      - **`...`** button opening the **context menu**, shared by Tasks and Projects: **Show / Hide raw properties**, **Copy page reference** (copies `[[Tasks/(T-42) Call dad]]`), **Clone**, **Convert to Project** / **Convert to Task** and **Convert to Page** (Section 3.4), and **Delete** (opens the delete confirmation). Clicking a drag handle in any list without dragging opens the same menu with **Edit properties ›** instead of the raw properties toggle: a submenu of every editable built-in property plus the custom properties that apply, each opening its existing dialog (checkboxes toggle directly).
   2. **Editable Title Row:**
      - Displays **only** the human title (`Call dad`) in large page-title typography — no `Tasks/(T-42)` prefix; `[[Page]]` links in the title are clickable.
@@ -377,13 +378,16 @@ When the user navigates to any Task page in the main viewport:
      - **Project** picker (searchable list of all Projects + `"No Project"` + `"New Project..."` / `Create "<query>"`); the pill's width is capped and a long name is cut with `…` (full name in its tooltip).
      - **Dates** pill (U-67): `Scheduled → Due` as one control (`<calendar> Dates` when both are unset, `—` for an unset side, red if Due is overdue). It opens the dual-date picker: two selectors (`Scheduled` / `Due`, showing the date shorthand when set) bridged by `→` above the calendar popover + natural-language text input (`today`, `tomorrow`, `+3d`, `Dec 1`) and Today/Tomorrow/+1w/Clear, all acting on the active selector. It opens on the side clicked, or on `Due` from an empty pill.
      - **Labels** multi-select pill editor (pick existing labels or type to create new ones with auto-assigned colors). The pill is the last one on the single metadata row (U-69, RED-3): it shows as many colored chips as fit the room left on that row (the next cut short with `…` when at least 3 characters fit, full name in each chip's tooltip), then the shared `+N` overflow badge naming the hidden labels; it re-fits on resize and, when the row cannot hold even one short chip and `+N`, shows only `<tag> +N`, which is never cut further: when the row is shorter still, the Project pill gives way next (its title cut with `…`, then hidden, the ticket ID always kept), then the Dates pill (the first date cut with `…` down to 3 characters, then hidden with the arrow, leaving the icon and the second date, which is never cut; an empty Dates pill has no extra width); Status and Priority keep their width. It never wraps to a second line.
-     - Read-only **Created**, **Edited**, and **Status changed** timestamps.
   4. **Subtasks Section (RED-5):**
      - One header row that never wraps: a `▾ Subtasks` toggle (no count) with a progress bar and `completed / total` beside it (canceled subtasks left out; no bar or count when the task has no subtasks), then, while expanded, a **Search** icon button (opens a `Filter subtasks...` row below the header that filters live; closing it or `Esc` clears the filter) and a **Display** button (popover with a **Show Completed** toggle, on by default, per page for the session), then a **`+ Add Subtask`** button, shown collapsed and expanded, that opens the Create Task modal with `parent-task::` set to this task and `project::` inherited from it. Below 560px Display / Add show icons only; in the compact header (below 350px) the bar narrows; when the row runs out of room the bar shrinks away before the count is cut.
      - The expanded list shows all descendant tasks with the same Grouped List rows used in the Hub (status, ticket, title, inline metadata, nested subtask expansion, multi-select + bulk bar), always in manual order; a subtask hidden by the filters stays as a dimmed context row when a descendant matches. It scrolls inside a box capped at 300px (edge shadows show more above/below), so the notes below stay in view. No quick-add rows.
      - Rows can be drag-reordered (manual order in each task's Block 1 `latm` comment).
 - **Body below header:** Standard Logseq outliner blocks (user writes arbitrary notes, checklists, tables, images), then the **Status Change History** section, then Logseq's native Linked References.
 - **Status Change History section:** A read-only, collapsible section (collapsed by default, styled like Linked References with Logseq's rotating fold arrow) mounted directly above Linked References (falling back to after the page blocks until Logseq renders references). Lists the entity's status transitions newest-first as `from → to` (or `Created as <status>`) with timestamps (Section 4.4). Shown on both Task and Project pages.
+- **Responsive layouts:** the header picks its layout from the width it has, by CSS alone (crossing a width never re-renders it; the Labels fit re-runs on resize):
+  - **Default:** the header card above, with the single-line pills and the table toggle (and, in the main view at 860px or more, the side panel button right of it).
+  - **Compact (RED-4, header below 350px wide, main view or right sidebar):** the pills row and table toggle are replaced by a full-width `▸ Properties` toggle directly above Subtasks; it collapses all built-in and custom properties and flips the same persisted `propsExpanded`; expanded, it shows the Properties table with a narrow label column.
+  - **Side panel (RED-6, main view only, main pane at least 860px wide):** opt-in from the side panel button (off by default; session-only, kept across entity pages and graph switches, never persisted). The page widens to `min(1000px, 100%)` (full width in Logseq Wide Mode) and becomes two columns: on the left a flat header (breadcrumb with `...` but no `(i)`, title, Subtasks; no card border, no properties region), then the notes, Status Change History and Linked References; on the right a sticky ~295px rail with the always-visible Properties table (`+ N empty` included) and **Details** (`Created`, `Edited`, `Last changed`, and `Clones` only for a clone). The rail's Properties heading holds the button that closes the panel. Below 860px the rail hides and the Default or Compact header returns. The rail is a plugin sibling inside Logseq's page; Logseq's own blocks and references are never moved.
 - **Right sidebar:** Task/Project pages opened in the right sidebar get the same custom header and Status Change History as the main view, in a compact layout for narrow widths (the sidebar item's own title bar stays). The plugin also hides their Hierarchy section and (per `hideRawPropertiesOnEntityPages`) raw Block 1 properties. Each sidebar item keeps its own UI state (collapsed sections, filters, selection); edits go through the store, so the main view, the Hub and other sidebar items update live.
 
 ---
@@ -394,12 +398,12 @@ When the user navigates to any Project page:
 - **Header layout:**
   1. **Breadcrumb / Identity Row:**
      - `Projects` breadcrumb (opens the Hub's **Projects** pane; `Shift+Click` opens it in the right sidebar).
-     - Distinct **`P-5`** ticket chip (click to copy `[[Projects/(P-5) Q4 Launch]]`).
-     - **`...`** button opening the context menu (Section 6.2).
+     - The current page, named only by a plain, non-interactive **`P-5`** ticket pill (RED-1).
+     - **`(i)` Page Info** button and **`...`** button opening the context menu (Section 6.2).
   2. **Editable Title Row:**
      - Displays **only** `"Q4 Launch"`; editing renames to `Projects/(P-5) <NewTitle>` and repairs `project::` links on child tasks.
-  3. **Interactive Metadata Bar:**
-     - **Project Status** picker, **Priority** picker, **Dates** pill (`Start → Target`, same dual-date picker as Tasks, opening on `Target` when empty; red if Target is overdue), **Labels** multi-select editor (fitted to the first row with `+N` overflow, as on Tasks), and read-only **Created** / **Edited** / **Status changed** timestamps.
+  3. **Properties region (RED-3):** the same two-cell row as on Tasks (single-line pills, table toggle, unified Properties table, persisted `propsExpanded`), without a Project pill:
+     - **Project Status** picker, **Priority** picker, **Dates** pill (`Start → Target`, same dual-date picker as Tasks, opening on `Target` when empty; red if Target is overdue), **Labels** multi-select editor (fitted to the first row with `+N` overflow, as on Tasks). Timestamps are in the `(i)` Page Info popover.
   4. **Embedded Project Tasks View:**
      - Uses the same **Grouped List** component as `[[Tasks]]`, pre-filtered to tasks belonging to this Project.
      - One header row that never wraps (RED-5): a `▾ Tasks` toggle (no count) that opens/closes the section (expanded by default; collapsing hides the controls and the list; per page for the session, not persisted; adding a task never changes it), with the Project's completion progress bar and `completed / total` beside it (Section 4.1).
@@ -410,6 +414,7 @@ When the user navigates to any Project page:
        - The chevron opens a task picker: search by ticket ID or title over every task not already in this Project (open tasks first, then newest), each row showing its status icon, `[T-N] <Title>` and, if it belongs to another Project, that Project. Picking a task sets its `project::` to this Project (reassigning it, and its subtasks, if needed). A bottom row creates a new task in this Project from the typed text unless a task with exactly that title or ticket ID exists.
      - Supports drag-and-drop between groups and manual reordering (the sort persisted under `viewSorts["project:<P-N>"]`), and multi-select with a bulk-edit bar. No quick-add rows; each group header's `+` opens the Create Task modal for that group.
 - **Body below header:** Standard Logseq outliner blocks (project specs, meeting notes, links), then the Status Change History section, then native Linked References.
+- **Responsive layouts:** Default, Compact and Side panel, as on Task pages (Section 6.2).
 
 ---
 
@@ -551,7 +556,7 @@ logseq-advanced-task-manager/
     ├── host/                      # Host DOM observers & safe mounting
     │   ├── observer.ts            # Debounced MutationObserver on the host document body
     │   ├── inlinePills.ts         # Enhances rendered a.page-ref links into interactive Task/Project pills
-    │   ├── pageViews.ts           # Mounts Tasks Hub, Task Header, Project Header, Status History; compact sidebar Hub
+    │   ├── pageViews.ts           # Mounts Tasks Hub, Task Header, Project Header, Status History, side panel rail; compact sidebar Hub
     │   ├── projectsRedirect.ts    # Replaces the main-view [[Tasks]] / [[Projects]] route with [[Tasks Hub]]
     │   ├── searchResults.ts       # Task/Project rendering in Logseq search (Cmd+K) and autocomplete
     │   └── sidebar.ts             # Injects "Tasks" shortcut into Logseq's left sidebar
@@ -575,6 +580,11 @@ logseq-advanced-task-manager/
     │   ├── savedViewsBar.ts       # Saved view tabs, context menus & overflow picker
     │   ├── taskHeader.ts          # Task Page Header + editable title + subtasks section
     │   ├── projectHeader.ts       # Project Page Header + progress bar + embedded tasks
+    │   ├── headerPropertiesRegion.ts # Header pills / table toggle / ▸ Properties region, side panel button
+    │   ├── entityPropertiesTable.ts  # Unified single-column Properties table (+ N empty)
+    │   ├── pageInfoPopover.ts     # (i) Page Info popover and shared Details rows
+    │   ├── entityTasksSection.ts  # Tasks/Subtasks toggle bar, progress, Search/Display toolbar, scroll box
+    │   ├── entityRail.ts          # Side panel's sticky right rail (Properties + Details)
     │   ├── statusHistory.ts       # Collapsible Status Change History section
     │   ├── tasksHub.ts            # [[Tasks]] Hub: top bar, Tasks / Projects / Logseq TODOs panes, filters, display
     │   ├── projectSelection.ts    # Projects pane multi-select + bulk bar
