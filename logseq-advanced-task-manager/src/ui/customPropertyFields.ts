@@ -64,7 +64,7 @@ import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
 import { createUiIcon, type UiIconName } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
-import { fitPageLinks } from './pageLinkFit'
+import { createPropsFitRow } from './propsRowFit'
 import { createRemovableChip } from './chips'
 import { createBasePopover, openOptionPicker, type LiveOptionValuesSource } from './pickers'
 import { customOptionEditHandlers } from './optionEditActions'
@@ -101,25 +101,27 @@ export function createCheckboxBox(doc: Document, checked: boolean): HTMLSpanElem
 
 /**
  * The `.latm-cprop-page-links` list of a non-empty Page link value in the unified Properties
- * table (RED-2; formerly also the header pill, U-62): the pages `fitPageLinks` keeps, each an
- * `a.latm-cprop-page-link` (`data-latm-cprop-page-link="<page>"`, tooltip: the full name) that
- * opens the page with `ctx.openPage` (Shift+Click: right sidebar) and keeps the click to itself,
- * then a `+N` button (`data-latm-cprop-page-more`, tooltip: the hidden pages) whose clicks
- * bubble to the surrounding table row, which opens the editor.
+ * table (RED-2; formerly also the header pill, U-62): every page, in value order, as an
+ * `a.latm-cprop-page-link` (`data-latm-cprop-page-link="<page>"`, text: its full display name,
+ * tooltip: the canonical name) that opens the page with `ctx.openPage` (Shift+Click: right
+ * sidebar) and keeps the click to itself, then a `+N` badge (`data-latm-cprop-page-more`,
+ * tooltip and `aria-label`: the hidden pages; a `<span>`, so no host button styling or animation)
+ * whose clicks bubble to the table row, which opens the editor. The list is a RED-8 fitted row
+ * (`ui/propsRowFit.ts`).
  */
 export function createPageLinksList(ctx: UiContext, pages: readonly string[]): HTMLSpanElement {
   const { doc } = ctx
-  const { shown, hidden } = fitPageLinks(pages)
   const links = doc.createElement('span')
   links.className = 'latm-cprop-page-links'
-  shown.forEach(({ name, text }, i) => {
+  const texts = pages.map((name) => formatPageDisplayName(name))
+  const items = pages.map((name, i) => {
     // No `href` (nothing for the host to navigate to): focusable as a link, opened by click/Enter.
     const a = doc.createElement('a')
-    a.className = `latm-cprop-link latm-cprop-page-link${i === shown.length - 1 ? ' latm-cprop-page-link-last' : ''} forbid-edit`
+    a.className = 'latm-cprop-link latm-cprop-page-link forbid-edit'
     a.setAttribute('data-latm-cprop-page-link', name)
     a.setAttribute('role', 'link')
     a.tabIndex = 0
-    a.textContent = text
+    a.textContent = texts[i]!
     a.title = name
     const open = (e: MouseEvent | KeyboardEvent) => {
       e.preventDefault()
@@ -131,20 +133,15 @@ export function createPageLinksList(ctx: UiContext, pages: readonly string[]): H
     a.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') open(e)
     })
-    links.appendChild(a)
+    return a
   })
-  if (hidden.length > 0) {
-    // Clicks bubble to the surrounding table row, which opens the editor.
-    const more = doc.createElement('button')
-    more.type = 'button'
-    more.className = 'latm-progress-pill latm-labels-more-btn latm-cprop-page-more forbid-edit'
-    more.textContent = `+${hidden.length}`
-    more.title = hidden.join('\n')
-    more.setAttribute('aria-label', `${hidden.length} more pages: ${hidden.join(', ')}`)
-    more.setAttribute('data-latm-cprop-page-more', String(hidden.length))
-    links.appendChild(more)
-  }
-  return links
+  return createPropsFitRow(links, {
+    kind: 'page-link',
+    items,
+    texts,
+    names: [...pages],
+    badge: { extraClass: 'latm-cprop-page-more', noun: 'pages', countAttr: 'data-latm-cprop-page-more', titleSeparator: '\n' },
+  })
 }
 
 /** How many recently updated pages an empty Page link input suggests. */
