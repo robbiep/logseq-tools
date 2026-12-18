@@ -20,9 +20,9 @@
  * **Compact form (RED-4)**, whenever the entity mount is below 350px wide, in the main view or the
  * Right Sidebar alike (`ENTITY_COMPACT_HEADER_QUERY` / `ENTITY_COMPACT_HEADER_RULES` in
  * `styles.ts`; the sidebar is responsive, never compact by itself): the same region DOM is
- * restyled, so crossing the breakpoint never re-renders. A full-width `▸ Properties` /
- * `▾ Properties` arrow toggle (`.latm-props-section-toggle`, the region's first child, hidden at
- * Default width) replaces the pills row and the table toggle (both hidden). Collapsed, every
+ * restyled, so crossing the breakpoint never re-renders. A full-width `▸ Properties (N)` /
+ * `▾ Properties (N)` arrow toggle (`.latm-props-section-toggle`, the region's first child, hidden
+ * at Default width; `N` counts every populated built-in and custom property, RED-9) replaces the pills row and the table toggle (both hidden). Collapsed, every
  * property (built-in and custom) is hidden behind it; expanded, the left cell's unified table
  * shows below it with a narrower label column (`--latm-header-props-label-width`: 124px at
  * Default, 96px compact). Both toggles flip the same persisted `propsExpanded`.
@@ -35,7 +35,7 @@
  * rendered, so opening/closing the panel or crossing 860px never re-renders.
  */
 
-import { countPopulatedCustomProperties } from '../model/customProperties'
+import { countPopulatedCustomProperties, countPopulatedEntityProperties } from '../model/customProperties'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
@@ -185,12 +185,15 @@ export function createPropsTableToggle(ctx: UiContext, entity: Entity): HTMLButt
 }
 
 /**
- * The compact form's full-width `▸ Properties` / `▾ Properties` arrow toggle (see the module
- * comment); hidden by CSS at Default width.
+ * The compact form's full-width `▸ Properties (N)` / `▾ Properties (N)` arrow toggle (see the
+ * module comment); hidden by CSS at Default width. `N` counts every populated row of the unified
+ * table, built-ins included (`countPopulatedEntityProperties`, RED-9), unlike the Default-width
+ * table toggle's custom-only badge. Any property edit re-renders the header, so it stays current.
  */
 export function createPropsSectionToggle(ctx: UiContext, entity: Entity): HTMLButtonElement {
-  const { doc } = ctx
+  const { doc, store } = ctx
   const expanded = entity.propsExpanded
+  const count = countPopulatedEntityProperties(store.settings.customProperties, entity)
   const btn = doc.createElement('button')
   btn.type = 'button'
   btn.className = 'latm-props-section-toggle forbid-edit'
@@ -200,7 +203,12 @@ export function createPropsSectionToggle(ctx: UiContext, entity: Entity): HTMLBu
   const label = doc.createElement('span')
   label.className = 'latm-props-section-label'
   label.textContent = PROPS_SECTION_LABEL
-  btn.append(createUiIcon(doc, expanded ? 'chevronDown' : 'chevronRight', 13), label)
+  const countEl = doc.createElement('span')
+  countEl.className = 'latm-props-section-count'
+  countEl.setAttribute('data-latm-props-section-count', String(count))
+  countEl.textContent = `(${count})`
+  btn.setAttribute('aria-label', `${PROPS_SECTION_LABEL} (${count} ${count === 1 ? 'property' : 'properties'} set)`)
+  btn.append(createUiIcon(doc, expanded ? 'chevronDown' : 'chevronRight', 13), label, countEl)
   bindPropsExpandedToggle(ctx, entity, btn, 'section')
   return btn
 }
