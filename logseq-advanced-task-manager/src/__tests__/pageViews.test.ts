@@ -12,7 +12,7 @@ import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { ENTITY_WIDE_QUERY, ENTITY_WIDE_RULES, STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
-import { closeAllPopovers } from '../ui/popoverManager'
+import { closeAllPopovers, hasAnyActivePopover, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
 import {
   createMockStore,
   createMockUiContext,
@@ -2840,5 +2840,144 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       expect(item.querySelector('[data-latm-side-panel-toggle]')).toBeNull()
     })
 
+  })
+
+  /**
+   * RED-7: unload, graph switch and layout changes leave nothing behind: no plugin mount, no
+   * host class, no open popover and no connected `ResizeObserver` (header Labels fit, Tasks
+   * section scroll shadows).
+   */
+  describe('lifecycle hygiene (RED-7)', () => {
+    /** Records every ResizeObserver; `live()` are those observing and not disconnected. */
+    class FakeResizeObserver {
+      static all: FakeResizeObserver[] = []
+      targets: Element[] = []
+      disconnected = false
+      constructor(readonly cb: () => void) {
+        FakeResizeObserver.all.push(this)
+      }
+      observe(el: Element) {
+        this.targets.push(el)
+      }
+      unobserve() {}
+      disconnect() {
+        this.disconnected = true
+      }
+    }
+    const live = () => FakeResizeObserver.all.filter((o) => !o.disconnected && o.targets.length > 0)
+    /** Fires every live observer, as a pane resize across a breakpoint would. */
+    const fireResize = () => live().forEach((o) => o.cb())
+
+    const HOST_CLASSES = [
+      'latm-entity-main-container',
+      'latm-entity-page',
+      'latm-entity-side-panel',
+      'latm-hidden-native-title',
+      'latm-hide-page-props',
+      'latm-hide-raw-props',
+      'latm-hide-hierarchy',
+      'latm-hub-page',
+      'latm-hub-main-container',
+      'latm-hidden-hierarchy-section',
+      'latm-hidden-raw-props-block',
+    ]
+    const expectNothingLeft = () => {
+      expect(Array.from(document.querySelectorAll('[data-latm-mount]')).map((e) => e.getAttribute('data-latm-mount'))).toEqual([])
+      expect(HOST_CLASSES.filter((cls) => document.querySelector(`.${cls}`))).toEqual([])
+      expect(hasAnyActivePopover()).toBe(false)
+      expect(document.querySelectorAll('.latm-popover')).toHaveLength(0)
+      expect(live()).toHaveLength(0)
+    }
+    const header = () => document.querySelector('[data-latm-mount="project-header"]') as HTMLElement
+    const sidebarList = () => document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement
+
+    /** Main project page with the side panel open, plus the same project in the Right Sidebar. */
+    const mountEverything = async () => {
+      store.upsertLocalEntity({ ...store.getProject(project.lowerName)!, propsExpanded: true })
+      sidebarList().prepend(buildSidebarPageItem(project.originalName))
+      await openMain(store.getProject(project.lowerName)!)
+      openPanel()
+      expect(rail()!.childElementCount).toBeGreaterThan(0)
+      expect(document.querySelectorAll('[data-latm-mount="project-header"]')).toHaveLength(2)
+      expect(live().length).toBeGreaterThan(0)
+    }
+    /** Opens a popover from the rail's Properties table (Status row) and the header's (i) / Display. */
+    const openPopovers = () => {
+      ;(rail()!.querySelector('[data-latm-prop-row="status"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.status) || isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
+      ;(header().querySelector('[data-latm-tasks-display-btn]') as HTMLButtonElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.tasksDisplay)).toBe(true)
+    }
+
+    beforeEach(() => {
+      FakeResizeObserver.all = []
+      vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    })
+
+    afterEach(() => {
+      closeAllPopovers()
+      vi.unstubAllGlobals()
+    })
+
+    it('keeps one set of observers across re-renders, side panel toggles and breakpoint resizes', async () => {
+      await mountEverything()
+      const baseline = live().length
+
+      for (let i = 0; i < 4; i++) {
+        // Closing re-renders the expanded header (RED-6); opening renders the rail.
+        ;(rail()!.querySelector('[data-latm-side-panel-toggle="close"]') as HTMLButtonElement).click()
+        ;(header().querySelector('[data-latm-side-panel-toggle="open"]') as HTMLButtonElement).click()
+        store.upsertLocalEntity({ ...store.getProject(project.lowerName)!, priority: i % 2 ? 'Low' : 'High' })
+      }
+      expect(live()).toHaveLength(baseline)
+
+      // Crossing Wide / Default / Sidebar widths is CSS-only: observers re-fit, nothing re-renders.
+      const headerRoot = header().firstElementChild
+      const railRoot = rail()!.firstElementChild
+      fireResize()
+      fireResize()
+      expect(header().firstElementChild).toBe(headerRoot)
+      expect(rail()!.firstElementChild).toBe(railRoot)
+      expect(live()).toHaveLength(baseline)
+
+      // Navigating away releases the main view's observers; the sidebar item keeps its own.
+      const sidebarLive = live().filter((o) => o.targets.some((t) => t.closest('#right-sidebar')))
+      expect(sidebarLive.length).toBeGreaterThan(0)
+      currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+      setMainTitle('Daily Notes')
+      await manager.sync()
+      expect(live()).toEqual(sidebarLive)
+      expect(rail()).toBeNull()
+    })
+
+    it('destroy() (plugin unload) leaves no mount, host class, popover or observer', async () => {
+      await mountEverything()
+      openPopovers()
+      manager.destroy()
+      expectNothingLeft()
+    })
+
+    it('resetForGraphChange() leaves no mount, host class, popover or observer until the next sync', async () => {
+      await mountEverything()
+      openPopovers()
+      manager.resetForGraphChange()
+      expectNothingLeft()
+
+      // The next sync remounts the new graph's views (the side panel preference is kept).
+      await manager.sync()
+      expect(rail()!.childElementCount).toBeGreaterThan(0)
+      expect(pageEl().classList.contains('latm-entity-side-panel')).toBe(true)
+    })
+
+    it('closeAllPopovers() closes popovers opened from the header and the rail, keeping the views', async () => {
+      await mountEverything()
+      const railRoot = rail()!.firstElementChild
+      openPopovers()
+      closeAllPopovers()
+      expect(hasAnyActivePopover()).toBe(false)
+      expect(document.querySelectorAll('.latm-popover')).toHaveLength(0)
+      expect(rail()!.firstElementChild).toBe(railRoot)
+      expect(header().isConnected).toBe(true)
+    })
   })
 })
