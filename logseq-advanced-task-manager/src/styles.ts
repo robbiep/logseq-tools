@@ -1532,7 +1532,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 /* Strictly one line, fitted by ui/headerLabelsFit.ts: no pill flex-shrinks; when the row is short
    room goes in this order (RED-9): Labels down to one chip + +N, Dates, Labels down to <tag> +N,
    then Project, each pill cut with an ellipsis, then switched to its compact form (the fit sets
-   their width); then Priority, then Status, drop their text (icon only). Anything that
+   their width); then Priority icon only, Labels to <tag> N, and last Status icon only. Anything that
    still overflows is clipped at the cell edge (never under the
    toggle); the clip margin keeps focus rings. */
 .latm-meta-bar-single {
@@ -5901,11 +5901,8 @@ ${tableLayoutCss()}
 }
 
 /*
- * RED-8: responsive single-row fit (ui/propsRowFit.ts) of the Labels, select, multi-select and
- * Page link values: one line that never wraps, filling the value cell to its right edge. The fit
- * hides the items that don't fit and counts them in the +N badge; every shown item keeps its full
- * width except the last one (.latm-props-fit-shrink), which CSS cuts with an ellipsis. No
- * per-item max-width: the fit reads gap, padding/border and font from these rules at runtime.
+ * RED-8 fitted rows (rule: ui/propsRowFit.ts). Only the last shown item (.latm-props-fit-shrink)
+ * may shrink with an ellipsis; no per-item max-width (the fit reads gap, chrome and font here).
  */
 .latm-props-fit {
   display: flex;

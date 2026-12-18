@@ -30,7 +30,8 @@
  *
  * Lifecycle: `bindPropsTableFit(table)` watches every fitted row's value cell with ONE
  * `ResizeObserver` per table (window / sidebar / compact / rail width changes re-fit) and is
- * called by the table on each (re-)render; calling it again disconnects the previous observer.
+ * called by the table on each (re-)render (it also re-fits once fonts finish loading); calling
+ * it again disconnects the previous observer.
  * Hosts drop a table's observer with `destroyPropsTableFitsIn(root)` before re-rendering or
  * unmounting the DOM holding it (task/project header release, rail re-render, main unmount, which
  * graph switch and plugin unload go through). As a backstop the observer disconnects itself when
@@ -82,7 +83,7 @@ export function planPropsRowFit(
   layout: PropsRowLayout,
   measureBadge: LabelTextMeasurer = measure
 ): LabelFit {
-  const { shown, truncated } = fitLabelPills(texts, measure, {
+  return fitLabelPills(texts, measure, {
     available: Math.max(0, layout.available - ROOM_SLACK),
     gap: layout.gap,
     pillChrome: layout.itemChrome,
@@ -90,7 +91,6 @@ export function planPropsRowFit(
     minChars: PROPS_FIT_MIN_CHARS,
     measureBadge,
   })
-  return { shown, truncated }
 }
 
 /** What a fitted row needs to re-fit itself, kept per row container. */
@@ -101,13 +101,32 @@ interface PropsFitRowState {
   /** What each item stands for in the `+M` badge's tooltip / `aria-label`. */
   names: string[]
   badge: HTMLElement
-  /** Updates the badge's text, tooltip and attributes for the hidden `names`. */
-  describeHidden: (badge: HTMLElement, hidden: string[]) => void
+  badgeSpec: PropsMoreBadgeSpec
   /** Last applied `shown` (skips DOM writes when a resize changes nothing). */
   applied: number | null
 }
 
 const rowStates = new WeakMap<HTMLElement, PropsFitRowState>()
+
+/** How a row's `+M` badge (a `<span>`: clicks bubble to the row) describes the hidden items. */
+export interface PropsMoreBadgeSpec {
+  /** Classes besides `latm-progress-pill latm-labels-more-btn forbid-edit`. */
+  extraClass?: string
+  /** Noun in the `aria-label` (`<M> more <noun>: …`); none: `<M> more: …`. */
+  noun?: string
+  /** Attribute holding the hidden count (`data-latm-labels-more`, ...). */
+  countAttr: string
+  /** Joins the hidden items in the tooltip (default `, `). */
+  titleSeparator?: string
+}
+
+/** Fills `badge` in for the `hidden` items (see `PropsMoreBadgeSpec`). */
+function describeHidden(badge: HTMLElement, spec: PropsMoreBadgeSpec, hidden: string[]): void {
+  badge.textContent = `+${hidden.length}`
+  badge.title = hidden.join(spec.titleSeparator ?? ', ')
+  badge.setAttribute('aria-label', `${hidden.length} more${spec.noun ? ` ${spec.noun}` : ''}: ${hidden.join(', ')}`)
+  badge.setAttribute(spec.countAttr, String(hidden.length))
+}
 
 export interface PropsFitRowOptions {
   /** Row kind, the value of `PROPS_FIT_ATTR`. */
@@ -116,9 +135,8 @@ export interface PropsFitRowOptions {
   texts: string[]
   /** Defaults to `texts`. */
   names?: string[]
-  /** The `+M` badge (kept in the row; hidden while nothing is hidden). */
-  badge: HTMLElement
-  describeHidden: (badge: HTMLElement, hidden: string[]) => void
+  /** The `+M` badge, built here and kept in the row (hidden while nothing is hidden). */
+  badge: PropsMoreBadgeSpec
 }
 
 /**
@@ -126,7 +144,9 @@ export interface PropsFitRowOptions {
  * Every item is shown, the last one shrinkable, until the first fit.
  */
 export function createPropsFitRow<T extends HTMLElement>(container: T, opts: PropsFitRowOptions): T {
-  const { items, badge } = opts
+  const { items } = opts
+  const badge = container.ownerDocument.createElement('span')
+  badge.className = `latm-progress-pill latm-labels-more-btn${opts.badge.extraClass ? ` ${opts.badge.extraClass}` : ''} forbid-edit`
   container.classList.add(PROPS_FIT_CLASS)
   container.setAttribute(PROPS_FIT_ATTR, opts.kind)
   for (const item of items) item.setAttribute(PROPS_FIT_ITEM_ATTR, '')
@@ -139,7 +159,7 @@ export function createPropsFitRow<T extends HTMLElement>(container: T, opts: Pro
     texts: opts.texts,
     names: opts.names ?? opts.texts,
     badge,
-    describeHidden: opts.describeHidden,
+    badgeSpec: opts.badge,
     applied: null,
   })
   return container
@@ -207,7 +227,7 @@ export function applyPropsRowFit(container: HTMLElement, shown: number): void {
     return
   }
   state.badge.style.display = ''
-  state.describeHidden(state.badge, hidden)
+  describeHidden(state.badge, state.badgeSpec, hidden)
 }
 
 /** Disconnects each table's fit observer (see `bindPropsTableFit`). */
@@ -234,7 +254,15 @@ export function bindPropsTableFit(table: HTMLElement): void {
     rows.forEach(fitPropsRow)
   })
   for (const row of rows) observer.observe(cellOf(row))
-  tableFits.set(table, () => observer.disconnect())
+  // Re-fit once web/theme fonts load: `getLabelTextMeasurer` drops its widths on the same event,
+  // so fit in a microtask, after every `loadingdone` listener has run.
+  const fonts = table.ownerDocument.fonts
+  const onFontsLoaded = () => queueMicrotask(() => rows.forEach(fitPropsRow))
+  fonts?.addEventListener?.('loadingdone', onFontsLoaded)
+  tableFits.set(table, () => {
+    observer.disconnect()
+    fonts?.removeEventListener?.('loadingdone', onFontsLoaded)
+  })
 }
 
 /** Stops re-fitting `table`'s rows (disconnects its observer); safe to call more than once. */

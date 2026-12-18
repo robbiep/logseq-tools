@@ -105,11 +105,9 @@ export function createCheckboxBox(doc: Document, checked: boolean): HTMLSpanElem
  * `a.latm-cprop-page-link` (`data-latm-cprop-page-link="<page>"`, text: its full display name,
  * tooltip: the canonical name) that opens the page with `ctx.openPage` (Shift+Click: right
  * sidebar) and keeps the click to itself, then a `+N` badge (`data-latm-cprop-page-more`,
- * tooltip and `aria-label`: the hidden pages; a `<span>` like the table's other `+N` badges, so it
- * picks up no host button styling or animation) whose clicks bubble to the surrounding table row,
- * which opens the editor (keyboard: the row's label button). The list is a responsive fitted row (RED-8, `createPropsFitRow`): how
- * many links show, which one is cut with `…` and the `+N` count follow the row's width, fitted
- * by the table (`bindPropsTableFit`).
+ * tooltip and `aria-label`: the hidden pages; a `<span>`, so no host button styling or animation)
+ * whose clicks bubble to the table row, which opens the editor. The list is a RED-8 fitted row
+ * (`ui/propsRowFit.ts`).
  */
 export function createPageLinksList(ctx: UiContext, pages: readonly string[]): HTMLSpanElement {
   const { doc } = ctx
@@ -137,21 +135,12 @@ export function createPageLinksList(ctx: UiContext, pages: readonly string[]): H
     })
     return a
   })
-  // Clicks bubble to the surrounding table row, which opens the editor.
-  const more = doc.createElement('span')
-  more.className = 'latm-progress-pill latm-labels-more-btn latm-cprop-page-more forbid-edit'
   return createPropsFitRow(links, {
     kind: 'page-link',
     items,
     texts,
     names: [...pages],
-    badge: more,
-    describeHidden: (badge, hidden) => {
-      badge.textContent = `+${hidden.length}`
-      badge.title = hidden.join('\n')
-      badge.setAttribute('aria-label', `${hidden.length} more pages: ${hidden.join(', ')}`)
-      badge.setAttribute('data-latm-cprop-page-more', String(hidden.length))
-    },
+    badge: { extraClass: 'latm-cprop-page-more', noun: 'pages', countAttr: 'data-latm-cprop-page-more', titleSeparator: '\n' },
   })
 }
 

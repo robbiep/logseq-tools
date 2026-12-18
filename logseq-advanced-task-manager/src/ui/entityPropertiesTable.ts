@@ -33,19 +33,13 @@
  *   the sidebar, `+N` overflow) — those links keep their clicks to themselves, while the label,
  *   an empty value or the `+N` opens the editor.
  *
- * Responsive single-row fit (RED-8, `ui/propsRowFit.ts`): the `Labels`, `select`,
- * `multi-select` and `page-link` values are one line each that never wraps. Items show whole
- * while they fit the row; the next one is cut with `…` when at least `PROPS_FIT_MIN_CHARS` (10)
- * characters fit, else it and the rest go into a `+M` badge (tooltip / `aria-label`: the hidden
- * items, a click opens the editor like the row); the first item is always shown. Full names stay
- * on each item's tooltip. There is no per-chip width, chip count or character budget.
+ * The `Labels`, `select`, `multi-select` and `page-link` values are responsive single-line rows
+ * (RED-8: rule and lifecycle in `ui/propsRowFit.ts`).
  *
  * The table is plugin-owned DOM (`forbid-edit`, mousedown/click kept from Logseq's outliner).
- * Its only resource is the fit's `ResizeObserver` (`bindPropsTableFit`, one per table, replaced
- * on each in-place re-render); hosts drop it with `destroyPropsTableFitsIn` before re-rendering
- * or removing the DOM holding the table, and it disconnects itself if it fires after the table
- * left the document. Popovers it opens are registered in `popoverManager.ts` by the dialogs
- * themselves.
+ * Its only resource is the row fit's observer (`bindPropsTableFit`); hosts drop it with
+ * `destroyPropsTableFitsIn`. Popovers it opens are registered in `popoverManager.ts` by the
+ * dialogs themselves.
  */
 
 import { isDateOverdue } from '../model/dates'
@@ -81,7 +75,7 @@ import {
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
-import { createLabelsMoreBadge, createRowLabelPill } from './metaPill'
+import { createRowLabelPill } from './metaPill'
 import { stopEvents } from './popoverPosition'
 import { bindPropsTableFit, createPropsFitRow } from './propsRowFit'
 
@@ -331,15 +325,13 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
       const labels = entity.labels
       const value = createValueCell(doc, 'button', labels.length > 0 ? [] : [createEmptyValue(doc)])
       if (labels.length > 0) {
-        // One fitted line (RED-8); the `+N` is a <span>: the value cell is already a <button>.
         createPropsFitRow(value, {
           kind: 'labels',
           items: labels.map((label) =>
             createRowLabelPill(doc, 'span', label, getLabelColor(label, settings.labelColors), 'header')
           ),
           texts: [...labels],
-          badge: createHiddenLabelsBadge(doc),
-          describeHidden: describeHiddenLabels,
+          badge: { noun: 'labels', countAttr: 'data-latm-labels-more' },
         })
       }
       return createRow(doc, {
@@ -351,24 +343,6 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
       })
     }
   }
-}
-
-/** The Labels row's `+N`: the shared labels badge, filled in by the fit once labels are hidden. */
-function createHiddenLabelsBadge(doc: Document): HTMLSpanElement {
-  const badge = createLabelsMoreBadge(doc, 'span', [])
-  badge.removeAttribute('data-latm-labels-more')
-  badge.removeAttribute('aria-label')
-  badge.textContent = ''
-  badge.title = ''
-  return badge
-}
-
-/** `+N` of the Labels row: the shared labels badge's text, tooltip and attributes. */
-function describeHiddenLabels(badge: HTMLElement, hidden: string[]): void {
-  badge.textContent = `+${hidden.length}`
-  badge.title = hidden.join(', ')
-  badge.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
-  badge.setAttribute('data-latm-labels-more', String(hidden.length))
 }
 
 function coloredText(doc: Document, text: string, color: string): HTMLSpanElement {
@@ -442,20 +416,11 @@ function createCustomValueContent(ctx: UiContext, row: EntityCustomPropertyRow):
       const shownValues = def.type === 'multi-select' ? values : values.slice(0, 1)
       const wrap = doc.createElement('span')
       wrap.className = 'latm-props-chips'
-      // One fitted line (RED-8); clicks on the `+N` bubble to the row, which opens the editor.
-      const more = doc.createElement('span')
-      more.className = 'latm-progress-pill latm-labels-more-btn latm-props-more forbid-edit'
       createPropsFitRow(wrap, {
         kind: def.type,
         items: shownValues.map((v) => createRowLabelPill(doc, 'span', v, customOptionColor(def, v), 'header')),
         texts: shownValues,
-        badge: more,
-        describeHidden: (badge, hidden) => {
-          badge.textContent = `+${hidden.length}`
-          badge.title = hidden.join(', ')
-          badge.setAttribute('aria-label', `${hidden.length} more: ${hidden.join(', ')}`)
-          badge.setAttribute('data-latm-cprop-more', String(hidden.length))
-        },
+        badge: { extraClass: 'latm-props-more', countAttr: 'data-latm-cprop-more' },
       })
       return [wrap]
     }

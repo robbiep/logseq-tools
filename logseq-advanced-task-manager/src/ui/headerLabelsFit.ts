@@ -18,8 +18,11 @@
  *    further.
  * 4. Project (Tasks, fit stage 2, `markHeaderProjectFit`): the title is cut with `…`, then
  *    hidden, leaving the icon and the ticket ID.
- * 5. Priority, then Status (`markHeaderTextFit`, `late`: reverse row order): their text is
- *    hidden, leaving the icon (name kept in `aria-label`, and in the tooltip while compact).
+ * 5. Priority (`markHeaderTextFit`, `late`): its text is hidden, leaving the icon (name kept in
+ *    `aria-label`, and in the tooltip while compact).
+ * 6. Labels down to `<tag> N` (the tag icon and a plain count, no `+N` badge,
+ *    `headerLabelsCountWidth`), never cut further.
+ * 7. Status (`late`, the last pill to give way): icon only, like Priority.
  * A shrinking pill gets an inline `width` (or `data-latm-fit-compact`). A step that does not apply (no labels, one label, no second date, no
  * project) frees nothing and the next one follows. Only past every step does the row clip at its
  * edge.
@@ -72,8 +75,22 @@ export interface HeaderLabelsLayout {
 export interface HeaderLabelsPlan {
   /** Labels shown as chips (the first `shown`); the rest go in the `+N` badge. */
   shown: number
-  /** Outer width the pill is capped at (its inline `max-width`); never below `<tag> +N`. */
+  /** Outer width the pill is capped at (its inline `max-width`); never below `<tag> N`. */
   maxWidth: number
+  /** Set when even `<tag> +N` doesn't fit: the pill shows `<tag> N` (a plain count). */
+  countOnly?: true
+}
+
+/**
+ * Width of the pill's last form, `<tag> N`: the tag icon and the plain label count, px. Nothing on
+ * the row ever makes the pill narrower than this (`planHeaderRow` shrinks the other pills).
+ */
+export function headerLabelsCountWidth(
+  labels: readonly string[],
+  measure: LabelTextMeasurer,
+  layout: Pick<HeaderLabelsLayout, 'pillChrome'>
+): number {
+  return Math.ceil(layout.pillChrome + measure(String(labels.length)))
 }
 
 /**
@@ -115,7 +132,11 @@ export function planHeaderLabels(
   const { rowRoom, pillChrome, gap, badgeChrome } = layout
   const room = Math.max(0, Math.floor(rowRoom) - ROOM_SLACK)
   if (labels.length === 0) return { shown: 0, maxWidth: room }
-  // `<tag> +N` is never cut: past the row's edge it is clipped with the row instead of crushed.
+  // `<tag> +N` is the floor while it fits; past it `<tag> N`, which is never cut: past the row's
+  // edge it is clipped with the row instead of crushed.
+  if (rowRoom < headerLabelsMinWidth(labels, measure, layout)) {
+    return { shown: 0, maxWidth: Math.max(room, headerLabelsCountWidth(labels, measure, layout)), countOnly: true }
+  }
   const maxWidth = Math.max(room, headerLabelsMinWidth(labels, measure, layout))
   // Too little room even for the first label cut short plus `+N`: `<tag> +N` (every label in the
   // badge), never a second line.
@@ -165,6 +186,8 @@ export interface HeaderRowLabels {
   oneChip: number
   /** `<tag> +N`: `headerLabelsMinWidth` (the rendered pill's width when it holds no labels). */
   min: number
+  /** `<tag> N`: `headerLabelsCountWidth`; the floor before Status gives way (default `min`). */
+  count?: number
 }
 
 export interface HeaderRowPlan {
@@ -182,7 +205,8 @@ export interface HeaderRowPlan {
  * pill (Dates) in row order; then the labels, down to `labels.min` (`<tag> +N`); then each stage-2
  * pill (Project). A pill is first cut down to its `min`, then, if that is still not enough,
  * switched to its `compact` form (any room that frees beyond the shortfall goes to the labels).
- * Last, the `late` pills (Priority, then Status) in reverse row order. A pill with
+ * Last, the `late` pills in reverse row order (Priority), then the labels down to `labels.count`
+ * (`<tag> N`) before the row's first late pill (Status) gives way. A pill with
  * `min === compact === natural` never shrinks. `gap` is the row's gap, one
  * after each of `pills`. The plan depends only on `lineWidth`, so widening undoes it in reverse.
  */
@@ -195,15 +219,20 @@ export function planHeaderRow(
   const widths = pills.map((p) => p.natural)
   const compact = pills.map(() => false)
   const roomLeft = () => lineWidth - widths.reduce((sum, w) => sum + w + gap, 0)
-  const shrinkStage = (stage: HeaderFitStage | 'late', floor: number) => {
+  const late = pills.map((_, i) => i).filter((i) => pills[i]!.late)
+  // Status: the row's first late pill, the very last to give way.
+  const last = late[0]
+  const shrinkStage = (stage: HeaderFitStage | 'late' | 'last', floor: number) => {
     // Whole pixels, rounded up: a fractional floor (measured text) must never leave the labels a
     // float-noise hair short of it (they would drop to `<tag> +N` after a pill already gave way).
     let deficit = Math.ceil(floor - roomLeft() - 1e-6)
     const indices = pills.map((_, i) => i)
     const order =
-      stage === 'late'
-        ? indices.filter((i) => pills[i]!.late).reverse()
-        : indices.filter((i) => !pills[i]!.late && (pills[i]!.stage ?? 1) === stage)
+      stage === 'last'
+        ? late.slice(0, 1)
+        : stage === 'late'
+          ? late.filter((i) => i !== last).reverse()
+          : indices.filter((i) => !pills[i]!.late && (pills[i]!.stage ?? 1) === stage)
     for (const i of order) {
       if (deficit <= 0) break
       const { natural, min, compact: compactWidth } = pills[i]!
@@ -225,8 +254,10 @@ export function planHeaderRow(
   // Stage-1 pills are now at their smallest unless the labels still have one label; either way
   // the labels may now go down to `<tag> +N` before the stage-2 pills give way.
   shrinkStage(2, labels.min)
-  // Past every staged pill: Priority, then Status, go icon only.
+  // Past every staged pill: Priority goes icon only, then the labels may drop to `<tag> N`, and
+  // only then Status goes icon only.
   shrinkStage('late', labels.min)
+  shrinkStage('last', labels.count ?? labels.min)
   return { widths, compact, labelsRoom: roomLeft() }
 }
 
@@ -454,7 +485,11 @@ export function bindHeaderLabelsFit(
       layout.rowGap,
       layout.pills,
       labels.length > 0
-        ? { oneChip: headerLabelsOneChipWidth(labels, measure, layout), min: headerLabelsMinWidth(labels, measure, layout) }
+        ? {
+            oneChip: headerLabelsOneChipWidth(labels, measure, layout),
+            min: headerLabelsMinWidth(labels, measure, layout),
+            count: headerLabelsCountWidth(labels, measure, layout),
+          }
         : { oneChip: layout.pillWidth, min: layout.pillWidth }
     )
     // The earlier pills were read at full width; give the ones that must give way their width.
@@ -468,13 +503,20 @@ export function bindHeaderLabelsFit(
     })
     if (labels.length === 0) return
     const plan = planHeaderLabels(labels, measure, { ...layout, rowRoom: row.labelsRoom })
-    const key = `${plan.shown}|${plan.maxWidth}`
+    const key = `${plan.shown}|${plan.maxWidth}|${plan.countOnly ? 'n' : ''}`
     if (key === applied) return
     applied = key
     pill.style.maxWidth = `${plan.maxWidth}px`
     const icon = pill.firstElementChild
     while (icon?.nextSibling) icon.nextSibling.remove()
-    pill.append(...createHeaderLabelChips(doc, labels, colorOf, plan.shown))
+    if (plan.countOnly) {
+      // `<tag> N`: the pill's `aria-label` and the dialog name the labels.
+      const count = doc.createElement('span')
+      count.className = 'latm-labels-count'
+      count.setAttribute('data-latm-labels-count', String(labels.length))
+      count.textContent = String(labels.length)
+      pill.append(count)
+    } else pill.append(...createHeaderLabelChips(doc, labels, colorOf, plan.shown))
   }
   // The plugin runs in an iframe but renders into the host document: use the pill's realm.
   const Observer = doc.defaultView?.ResizeObserver

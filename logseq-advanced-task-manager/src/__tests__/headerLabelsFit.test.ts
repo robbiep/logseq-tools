@@ -6,6 +6,7 @@ import {
   HEADER_CHIP_CHROME,
   HEADER_CHIP_GAP,
   FIT_COMPACT_ATTR,
+  headerLabelsCountWidth,
   headerLabelsMinWidth,
   headerLabelsOneChipWidth,
   markHeaderDatesFit,
@@ -69,13 +70,17 @@ describe('planHeaderLabels (U-69, RED-3 single line)', () => {
     expect(elided).toEqual({ shown: 0, maxWidth: smallest - 2 })
   })
 
-  it('with no room left beside the other pills, shows only +N and never cuts `<tag> +N` itself', () => {
+  it('with no room for one chip shows `<tag> +N`; below that `<tag> N`, never cut itself', () => {
     const minForm = pillChrome + measure('+2') + HEADER_BADGE_CHROME
     expect(headerLabelsMinWidth(['alpha', 'beta'], measure, chrome)).toBe(minForm)
-    expect(planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: -40, ...chrome })).toEqual({ shown: 0, maxWidth: minForm })
-    expect(planHeaderLabels(['alpha'], measure, { rowRoom: 10, ...chrome })).toEqual({
+    expect(planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: minForm, ...chrome })).toEqual({ shown: 0, maxWidth: minForm })
+    // Below `<tag> +2`: the plain count, kept at its own width past the row's edge.
+    const countForm = pillChrome + measure('2')
+    expect(headerLabelsCountWidth(['alpha', 'beta'], measure, chrome)).toBe(countForm)
+    expect(planHeaderLabels(['alpha', 'beta'], measure, { rowRoom: -40, ...chrome })).toEqual({
       shown: 0,
-      maxWidth: pillChrome + measure('+1') + HEADER_BADGE_CHROME,
+      maxWidth: countForm,
+      countOnly: true,
     })
   })
 })
@@ -195,6 +200,19 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
     })
     // Below every smallest form the row clips.
     expect(planHeaderRow(fixed - 300, 8, late, labels).labelsRoom).toBeLessThan(60)
+
+    // With a `<tag> N` floor (30): after Priority, the labels drop to it before Status gives way.
+    const withCount = { ...labels, count: 30 }
+    expect(planHeaderRow(fixed - 190, 8, late, withCount)).toEqual({
+      widths: [100, 25, 60, 110],
+      compact: [false, true, true, true],
+      labelsRoom: 40,
+    })
+    expect(planHeaderRow(fixed - 205, 8, late, withCount)).toEqual({
+      widths: [30, 25, 60, 110],
+      compact: [true, true, true, true],
+      labelsRoom: 25 + 70,
+    })
   })
 
   it('depends only on the row width: narrowing and widening again gives the same plan', () => {
@@ -304,13 +322,17 @@ describe('header labels pill fit (U-69)', () => {
     expect(pill.style.maxWidth).toBe(`${600 - 380 - 8 - 1}px`)
   })
 
-  it('stays on the row when it has no room: every label elided into +N, never a second line (RED-3)', () => {
+  it('stays on the row when it has no room: `<tag> +N`, then `<tag> N`, never a second line (RED-3)', () => {
     const { pill, layout } = mount(['Backend', 'Security'])
-    layout(300, 290)
-    // `<tag> +2` keeps its own width (the row clips past it), never crushed to the 1px left.
-    expect(parseFloat(pill.style.maxWidth)).toBeGreaterThan(12 + 5)
+    layout(300, 300 - 8 - 80)
     expect(texts(pill)).toEqual(['+2'])
     expect(pill.querySelector<HTMLElement>('[data-latm-labels-more]')!.title).toBe('Backend, Security')
+    layout(300, 290)
+    // `<tag> 2` keeps its own width (the row clips past it), never crushed to the 1px left.
+    expect(parseFloat(pill.style.maxWidth)).toBeGreaterThan(12 + 5)
+    expect(texts(pill)).toEqual([])
+    expect(pill.querySelector('[data-latm-labels-count]')!.textContent).toBe('2')
+    expect(pill.getAttribute('aria-label')).toBe('Labels: Backend, Security')
     // Room comes back: the chips return.
     layout(800, 100)
     expect(texts(pill)).toEqual(['Backend', 'Security'])
@@ -472,13 +494,17 @@ describe('header labels pill fit (U-69)', () => {
     // Narrowing the row a pixel at a time: Dates goes compact first, then Priority, then Status
     // (Status, Priority and Dates: 1 = compact).
     const seen: string[] = []
+    let sawCountBeforeStatus = false
     for (let w = before + 200; w >= 1; w--) {
       fit(w)
       if (seen.at(-1) !== state()) seen.push(state())
       if (state() === '011') expect(priority.title).toBe('Priority: High')
       if (state() === '011') expect(status.title).toBe('')
+      // Labels drop to `<tag> N` while Status still shows its text.
+      if (state() === '011' && pill.querySelector('[data-latm-labels-count]')) sawCountBeforeStatus = true
     }
     expect(seen).toEqual(['000', '001', '011', '111'])
+    expect(sawCountBeforeStatus).toBe(true)
     expect(status.title).toBe('Status: Planned')
 
     // Widening restores the text and drops the compact tooltips.
