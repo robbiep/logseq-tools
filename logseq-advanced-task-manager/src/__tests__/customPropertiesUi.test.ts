@@ -40,6 +40,7 @@ function makeTask(id: number, title: string, customProperties: Record<string, st
     customProperties,
     // RED-3: custom properties are edited from the header's expanded Properties table.
     propsExpanded: true,
+    tasksExpanded: false,
   })
 }
 
@@ -88,6 +89,7 @@ describe('custom properties UI', () => {
       status: 'Active',
       customProperties: { sponsor: 'Ada' },
       propsExpanded: true,
+      tasksExpanded: false,
     })
     const store = createMockStore({
       tasks,
@@ -180,7 +182,7 @@ describe('custom properties UI', () => {
 
     it('lists task-applicable definitions as table rows and writes through updateCustomProperty', () => {
       const task = tasks[0]
-      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
       // No header custom property pills any more: only the table rows.
       expect(container.querySelector('[data-latm-cprop-pill]')).toBeNull()
       const rows = Array.from(container.querySelectorAll('[data-latm-cprop-row]')).map((el) =>
@@ -206,7 +208,7 @@ describe('custom properties UI', () => {
 
     it('recolors a select option from its dialog without closing it or changing the value (F1.3)', () => {
       const task = tasks[0]
-      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
       ;(container.querySelector('[data-latm-cprop-row="phase"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       ;(pop.querySelector('[data-latm-option-edit="Beta"]') as HTMLButtonElement).click()
@@ -226,7 +228,7 @@ describe('custom properties UI', () => {
     })
 
     it('shows a checked box for a checked checkbox property', () => {
-      renderTaskHeader(container, ctx, tasks[1], { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      renderTaskHeader(container, ctx, tasks[1], { expandedSubtasks: new Set(), propsShowEmpty: true })
       const billable = container.querySelector('[data-latm-cprop-row="billable"]') as HTMLElement
       expect(billable.querySelector('.latm-props-label')!.getAttribute('aria-checked')).toBe('true')
       expect(billable.querySelector('.latm-cprop-checkbox-checked svg')).toBeTruthy()
@@ -234,7 +236,7 @@ describe('custom properties UI', () => {
 
     it('validates number input before saving', () => {
       const task = tasks[0]
-      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
       ;(container.querySelector('[data-latm-cprop-row="budget"]') as HTMLButtonElement).click()
       const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
       const input = pop.querySelector('[data-latm-cprop-input="budget"]') as HTMLInputElement
@@ -254,7 +256,7 @@ describe('custom properties UI', () => {
 
   describe('unmapped page properties (U-43)', () => {
     const renderTask = (task: TaskRecord) =>
-      renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+      renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
     const pillKeys = () =>
       Array.from(container.querySelectorAll('[data-latm-cprop-row]')).map((el) => [
         el.getAttribute('data-latm-cprop-row'),
@@ -366,6 +368,7 @@ describe('custom properties UI', () => {
         status: 'Active',
         customProperties: props,
         propsExpanded: true,
+        tasksExpanded: false,
       })
       const store = createMockStore({
         tasks: [task],
@@ -375,7 +378,7 @@ describe('custom properties UI', () => {
       ctx = createMockUiContext({ store })
       container.textContent = ''
       if (type === 'task') {
-        renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+        renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
         return task
       }
       renderProjectHeader(container, ctx, proj, PROJECT_OPTS)

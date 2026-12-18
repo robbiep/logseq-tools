@@ -1,9 +1,13 @@
+import type { EntityRecord } from '../model/types'
+import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
+import { latestEntity } from './entityPropertyDialogs'
 import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { closePopover, POPOVER_KEYS } from './popoverManager'
 import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
 import { bindScrollShadows } from './scrollShadows'
+import { findOpenTitleEdit } from './titleEditGuard'
 
 /**
  * The Tasks (Project page) / Subtasks (Task page) section of the detail header (RED-5), shared by
@@ -23,6 +27,13 @@ import { bindScrollShadows } from './scrollShadows'
  * `TASKS_SECTION_MAX_HEIGHT_PX`) with `bindScrollShadows` edge shadows; it also observes the list
  * itself, so the shadows follow the list's own re-renders (group / subtask toggles, row patches).
  * `destroy()` (registered in the header's controllers) unbinds them.
+ *
+ * Expanded / collapsed is the entity's persisted `tasksExpanded` (RED-12, Block 1 `latm`
+ * metadata; collapsed, the default, omits the key). The toggle writes it through
+ * `EntityMutations.updateEntityTasksExpanded` (one Block 1 write, no `edited::` stamp, reverted
+ * with a toast on failure); its optimistic store update re-renders every mounted view of the
+ * entity (main view and Right Sidebar), so this module never re-renders itself. A toggle that had
+ * keyboard focus when used gets it back once its header (same `owner`) re-renders.
  *
  * The Display popover outlives header re-renders (a sort change persists graph state, whose store
  * notify re-renders the header): each render records its list renderer and Display sections for
@@ -48,9 +59,8 @@ export interface EntityTasksSectionOptions {
   /** The header container: owns the Display popover across re-renders of the header. */
   owner: HTMLElement
   kind: 'project' | 'task'
-  collapsed: boolean
-  /** Flip the collapsed state and re-render the header. */
-  onToggleCollapsed: () => void
+  /** The Project / Task the section belongs to: its `tasksExpanded` decides the state (RED-12). */
+  entity: EntityRecord
   /** `null` hides the progress bar and count. */
   progress: TasksSectionProgress | null
   /** The Add control, shown collapsed and expanded (rightmost). */
@@ -87,6 +97,13 @@ interface LiveSection {
   /** Re-applies the Display button's sort indicator (`displaySortLabel`). */
   syncDisplayIndicator: () => void
 }
+
+/**
+ * The header container (`owner`) whose toggle had keyboard focus when it was used: that header's
+ * next render focuses its new toggle. Keyed by `owner`, not entity, so focus stays in the view
+ * the user toggled from when the same entity is also open in the other one.
+ */
+const pendingToggleFocus = new WeakMap<Document, HTMLElement>()
 
 /** The latest rendered section of each header container. */
 const liveSections = new WeakMap<HTMLElement, LiveSection>()
@@ -126,6 +143,7 @@ const stopMouse = (el: HTMLElement) => {
 export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectionOptions): EntityTasksSection {
   const { doc } = ctx
   const noun = opts.kind === 'project' ? 'tasks' : 'subtasks'
+  const collapsed = !opts.entity.tasksExpanded
 
   const section = doc.createElement('div')
   section.className = 'latm-subtasks-card latm-tasks-section'
@@ -139,8 +157,8 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   toggle.type = 'button'
   toggle.className = 'latm-tasks-toggle forbid-edit'
   toggle.setAttribute('data-latm-tasks-toggle', opts.kind)
-  toggle.setAttribute('aria-expanded', String(!opts.collapsed))
-  toggle.appendChild(createUiIcon(doc, opts.collapsed ? 'chevronRight' : 'chevronDown', 13))
+  toggle.setAttribute('aria-expanded', String(!collapsed))
+  toggle.appendChild(createUiIcon(doc, collapsed ? 'chevronRight' : 'chevronDown', 13))
   const label = doc.createElement('span')
   label.className = 'latm-tasks-toggle-label'
   label.textContent = opts.kind === 'project' ? 'Tasks' : 'Subtasks'
@@ -167,8 +185,23 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   toggle.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    opts.onToggleCollapsed()
+    if (doc.activeElement === toggle) pendingToggleFocus.set(doc, opts.owner)
+    const write = toggleTasksExpanded(ctx, opts.owner, opts.entity)
+    // The optimistic store update re-renders the header (consuming the entry) before the write
+    // settles. A no-op re-renders nothing, so drop an entry left once it settles: a stale one
+    // would pull focus to the toggle on some later, unrelated re-render.
+    const clearStale = () => {
+      if (pendingToggleFocus.get(doc) === opts.owner) pendingToggleFocus.delete(doc)
+    }
+    write.then(clearStale, clearStale)
   })
+  if (pendingToggleFocus.get(doc) === opts.owner) {
+    pendingToggleFocus.delete(doc)
+    // The header is attached when its render finishes: focus once it is in the document.
+    queueMicrotask(() => {
+      if (toggle.isConnected) toggle.focus()
+    })
+  }
   header.appendChild(toggle)
 
   // Right: Search + Display (expanded only), then Add.
@@ -176,7 +209,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   controls.className = 'latm-tasks-controls'
   let displayBtn: HTMLButtonElement | null = null
   let searchBtn: HTMLButtonElement | null = null
-  if (!opts.collapsed) {
+  if (!collapsed) {
     searchBtn = doc.createElement('button')
     searchBtn.type = 'button'
     searchBtn.className = 'latm-tasks-ctl forbid-edit'
@@ -216,7 +249,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   let refreshList = () => {}
   let destroy = () => {}
 
-  if (!opts.collapsed) {
+  if (!collapsed) {
     let searchRow: HTMLElement | null = null
     let query = opts.search
     const shell = doc.createElement('div')
@@ -343,6 +376,25 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       if (liveSections.get(opts.owner) === live) liveSections.delete(opts.owner)
     },
   }
+}
+
+/**
+ * Flips the entity's persisted `tasksExpanded` (RED-12). The store update re-renders the header,
+ * title input included, so an open title edit in `owner` ends first (as clicking elsewhere would:
+ * a blur commits it) and its deferred re-renders still run rather than being dropped with the
+ * detached input (T-03).
+ */
+function toggleTasksExpanded(ctx: UiContext, owner: HTMLElement, entity: EntityRecord): Promise<void> {
+  const openEdit = findOpenTitleEdit(owner)
+  if (openEdit) {
+    if (ctx.doc.activeElement === openEdit) openEdit.blur()
+    else openEdit.dispatchEvent(new FocusEvent('blur'))
+  }
+  // The closure's record may predate a rename, field edit or another view's toggle.
+  const current = latestEntity(ctx, entity)
+  const write = ctx.mutations.updateEntityTasksExpanded(current, !current.tasksExpanded)
+  reportFailure(ctx, write, `Could not save the ${current.entityType === 'project' ? 'Tasks' : 'Subtasks'} toggle`)
+  return write
 }
 
 /** A re-rendered header keeps an open Display popover: re-anchor it, or close it once collapsed. */

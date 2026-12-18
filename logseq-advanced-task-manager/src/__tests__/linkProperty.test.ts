@@ -188,6 +188,7 @@ describe('link property UI', () => {
       status: 'Active',
       customProperties,
       propsExpanded: true,
+      tasksExpanded: false,
     })
     ctx = createMockUiContext({
       store: createMockStore({ tasks: [task], projects: [project], settings: { customProperties: [DOCS] } }),
@@ -205,7 +206,7 @@ describe('link property UI', () => {
       })
       return project
     }
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set(), propsShowEmpty: true })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
     return task
   }
   const row = () => container.querySelector('[data-latm-cprop-row="docs"]') as HTMLElement

@@ -397,7 +397,8 @@ export function replacePageLinkListTarget(
 /**
  * The entity-record fields derived from Block 1's content. Spread into a record whenever its
  * Block 1 is (re)written or re-read, so the content, its properties-block flag, the status
- * history and Properties toggle (RED-2 `propsExpanded`) from its `latm` comment, the custom
+ * history and Properties / Tasks section toggles (RED-2 `propsExpanded`, RED-12 `tasksExpanded`)
+ * from its `latm` comment, the custom
  * property values and the `clones::` source never disagree.
  */
 export function block1RecordFields(
@@ -408,6 +409,7 @@ export function block1RecordFields(
   | 'hasPropertiesBlock'
   | 'statusHistory'
   | 'propsExpanded'
+  | 'tasksExpanded'
   | 'customProperties'
   | 'clones'
 > {
@@ -417,6 +419,7 @@ export function block1RecordFields(
     hasPropertiesBlock: isPropertiesBlock(content),
     statusHistory: meta.history,
     propsExpanded: meta.propsExpanded === true,
+    tasksExpanded: meta.tasksExpanded === true,
     ...parseBlock1PropertyFields(content),
   }
 }

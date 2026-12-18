@@ -1573,6 +1573,7 @@ export class TaskManagerStore {
         hasPropertiesBlock,
         statusHistory: meta.history,
         propsExpanded: meta.propsExpanded === true,
+        tasksExpanded: meta.tasksExpanded === true,
         customProperties,
         clones,
       }
@@ -1600,6 +1601,7 @@ export class TaskManagerStore {
       hasPropertiesBlock,
       statusHistory: meta.history,
       propsExpanded: meta.propsExpanded === true,
+      tasksExpanded: meta.tasksExpanded === true,
       customProperties,
       clones,
     }

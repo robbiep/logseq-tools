@@ -95,7 +95,6 @@ interface MountedSidebarEntity extends MountedView {
 
 function createTaskViewState(): TaskViewState {
   return {
-    subtasksCollapsed: false,
     expandedSubtasks: new Set(),
     selectedTasks: new Set(),
     selectionAnchor: { current: null },

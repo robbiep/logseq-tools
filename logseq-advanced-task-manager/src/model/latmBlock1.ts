@@ -23,6 +23,9 @@
  * - `propsExpanded`: the detail page's Properties toggle (RED-2), emitted as `true` only;
  *   collapsed (the default) is stored by omitting the key. Written alone, like `order`, without
  *   stamping `edited::` / `status-changed::` (`EntityMutations.updateEntityPropsExpanded`).
+ * - `tasksExpanded`: the detail page's Tasks (Project) / Subtasks (Task) section toggle (RED-12),
+ *   same rules as `propsExpanded`: `true` only, collapsed (the default) omits the key
+ *   (`EntityMutations.updateEntityTasksExpanded`).
  *
  * Serialized via `stringifyForHtmlComment` (no wiki-links, `-->` escaped). Block 1 is editable
  * by hand, so its contents are untrusted: malformed JSON parses as empty metadata and is
@@ -46,6 +49,11 @@ export interface Block1Meta {
    * `false` both mean collapsed, and only `true` is ever serialized.
    */
   propsExpanded?: boolean
+  /**
+   * Whether the entity page's Tasks / Subtasks section is expanded (RED-12). Optional: absent and
+   * `false` both mean collapsed, and only `true` is ever serialized.
+   */
+  tasksExpanded?: boolean
 }
 
 export const EMPTY_BLOCK1_META: Readonly<Block1Meta> = Object.freeze({ order: null, history: [] })
@@ -66,6 +74,7 @@ function parsePayload(json: string): Block1Meta {
     }
     // Only a literal `true` counts (hand-edited values such as `"true"` or `1` read as collapsed).
     if (src.propsExpanded === true) meta.propsExpanded = true
+    if (src.tasksExpanded === true) meta.tasksExpanded = true
     return meta
   } catch {
     return emptyMeta()
@@ -97,6 +106,7 @@ export function serializeBlock1MetaComment(meta: Readonly<Block1Meta>): string |
   const history = sanitizeStatusHistoryEntries(meta.history)
   if (history.length > 0) payload.history = history
   if (meta.propsExpanded === true) payload.propsExpanded = true
+  if (meta.tasksExpanded === true) payload.tasksExpanded = true
   if (Object.keys(payload).length === 1) return null
   return `<!-- latm: ${stringifyForHtmlComment(payload)} -->`
 }

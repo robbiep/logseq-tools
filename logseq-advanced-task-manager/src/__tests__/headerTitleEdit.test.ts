@@ -51,7 +51,6 @@ describe('Task/Project header title edit (T-03)', () => {
     const container = document.createElement('div')
     document.body.appendChild(container)
     renderTaskHeader(container, ctx, createTaskRecord({ numericId: 5, title: 'Original' }), {
-      subtasksCollapsed: false,
       expandedSubtasks: new Set(),
     })
 
@@ -106,7 +105,7 @@ describe('Task/Project header title edit (T-03)', () => {
     expect(container.querySelector("[data-latm-tasks-display-btn]")).toBeNull()
   })
 
-  it('the Project tasks toggle renders the project as cached now', () => {
+  it('the Project tasks toggle persists the project as cached now (RED-12)', () => {
     const ctx = ctxWith(notRenamed)
     const project = createProjectRecord({ numericId: 5, title: 'Original', uuid: 'page-p5' })
     ctx.store.upsertLocalEntity(project, false)
@@ -118,6 +117,9 @@ describe('Task/Project header title edit (T-03)', () => {
     ctx.store.renameLocalEntity(project.originalName, 'Projects/(P-5) Relaunch')
     ;(container.querySelector('[data-latm-tasks-toggle="project"]') as HTMLElement).click()
 
-    expect(container.querySelector('.latm-entity-title')?.textContent).toContain('Relaunch')
+    expect(ctx.mutations.updateEntityTasksExpanded).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ originalName: 'Projects/(P-5) Relaunch' }),
+      true
+    )
   })
 })

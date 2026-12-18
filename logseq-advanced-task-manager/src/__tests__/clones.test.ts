@@ -16,7 +16,7 @@ const makeTask = (numericId: number, title: string, extra: Partial<TaskRecord> =
 const makeProject = (numericId: number, title: string, extra: Partial<ProjectRecord> = {}) =>
   createProjectRecord({ numericId, title, ...extra })
 
-const taskViewState = () => ({ subtasksCollapsed: true, expandedSubtasks: new Set<string>() })
+const taskViewState = () => ({ expandedSubtasks: new Set<string>() })
 const projectViewState = (): ProjectViewState => ({
   search: '',
   groupBy: 'none',

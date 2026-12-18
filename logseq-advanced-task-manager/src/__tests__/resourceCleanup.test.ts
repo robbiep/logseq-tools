@@ -92,7 +92,6 @@ describe('Autocomplete controller teardown on unmount', () => {
 
   it('clearTaskHeaderControllers destroys the active title editor controller', () => {
     renderTaskHeader(container, ctx, task, {
-      subtasksCollapsed: false,
       expandedSubtasks: new Set(),
     })
     const destroyCount = startTitleEdit(container, 'h1')

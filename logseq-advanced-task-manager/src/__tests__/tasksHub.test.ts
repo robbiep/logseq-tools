@@ -2011,7 +2011,8 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
   })
 
   it('sorts Project header tasks from the Display popover and persists the sort per project (RED-5)', () => {
-    const proj = ctx.store.getAllProjects()[0]
+    // Saved expanded (RED-12 `tasksExpanded`), so the Display button shows.
+    const proj = { ...ctx.store.getAllProjects()[0], tasksExpanded: true }
     const projContainer = document.createElement('div')
     document.body.appendChild(projContainer)
 
@@ -3454,6 +3455,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
   it('renders Task Page subtasks using shared GroupedList with subtask dropdowns, no quick-add rows, and drag-and-drop', () => {
     const parentTask = makeTask(10, 'Task 2', {
+      tasksExpanded: true,
       status: 'In Progress',
       project: 'Projects/(P-1) Linear Redesign',
     })
@@ -3505,7 +3507,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const taskContainer = document.createElement('div')
     document.body.appendChild(taskContainer)
     const uiState: TaskViewState = {
-      subtasksCollapsed: false,
       expandedSubtasks: new Set(),
       selectedTasks: new Set(),
       selectionAnchor: { current: null },

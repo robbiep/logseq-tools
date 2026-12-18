@@ -64,7 +64,7 @@ import {
 import { createTaskInline, openTaskLinkPicker, TASK_LINK_PICKER_MOUNT } from './taskLinkPicker'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { reportFailure, showErrorMessageToast } from '../reportFailure'
-import { beginTitleEdit, findOpenTitleEdit } from './titleEditGuard'
+import { beginTitleEdit } from './titleEditGuard'
 
 /** Per rendered header: its title autocomplete and the Labels pill fit (U-69), torn down together. */
 const projectHeaderControllers = new WeakMap<HTMLElement, Array<Pick<PageAutocompleteController, 'destroy'>>>()
@@ -100,8 +100,6 @@ export interface ProjectViewState {
   sortBy: TaskSortBy
   sortDir: SortDirection
   showCompleted: boolean
-  /** Session-only (per page, not persisted): hides the controls and list, leaving the tasks header (U-2-1). */
-  tasksCollapsed?: boolean
   /** Session-only: the Tasks filter row is open (RED-5; a non-empty `search` opens it too). */
   searchOpen?: boolean
   /** Session-only (per view): the expanded Properties table shows empty custom properties (RED-3). */
@@ -464,20 +462,7 @@ export function renderProjectHeader(
   const tasksSection = createEntityTasksSection(ctx, {
     owner: container,
     kind: 'project',
-    collapsed: Boolean(viewState.tasksCollapsed),
-    onToggleCollapsed: () => {
-      viewState.tasksCollapsed = !viewState.tasksCollapsed
-      // The re-render below replaces the header, title input included. End an open title edit
-      // first (as clicking elsewhere would: a blur commits it), so its deferred re-renders still
-      // run rather than being dropped with the detached input (T-03).
-      const openEdit = findOpenTitleEdit(container)
-      if (openEdit) {
-        if (doc.activeElement === openEdit) openEdit.blur()
-        else openEdit.dispatchEvent(new FocusEvent('blur'))
-      }
-      // This closure's `project` may predate a rename or field edit: render the record as cached now.
-      renderProjectHeader(container, ctx, latestEntity(ctx, project), viewState)
-    },
+    entity: project,
     // Always shown, `0 / 0` included: RED-5 hides the bar and count only on Task pages without
     // subtasks; a Project is about its tasks, so an empty one still shows where progress goes.
     progress: prog,
