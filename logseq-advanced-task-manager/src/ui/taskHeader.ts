@@ -51,6 +51,7 @@ import { destroyPropsTableFitsIn } from './propsRowFit'
 import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
+import { createTaskBreadcrumbAncestors } from './taskBreadcrumb'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
@@ -143,58 +144,12 @@ export function renderTaskHeader(
   })
   identityRow.appendChild(tasksCrumb)
 
-  if (task.project) {
-    const sep = doc.createElement('span')
-    sep.className = 'latm-breadcrumb-sep'
-    sep.textContent = '/'
-    const proj = store.getProject(task.project)
-    const projCrumb = doc.createElement('button')
-    projCrumb.type = 'button'
-    projCrumb.className = 'latm-breadcrumb-btn latm-breadcrumb-entity forbid-edit'
-    projCrumb.appendChild(createUiIcon(doc, 'project', 12))
-    if (proj) {
-      const pPill = doc.createElement('span')
-      pPill.className = 'latm-ticket-pill'
-      pPill.textContent = proj.ticketId
-      projCrumb.appendChild(pPill)
-    }
-    const pTxt = doc.createElement('span')
-    pTxt.className = 'latm-breadcrumb-label'
-    pTxt.textContent = proj ? proj.title : task.project
-    projCrumb.appendChild(pTxt)
-    projCrumb.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      ctx.openPage(proj ? proj.originalName : task.project!, e.shiftKey)
-    })
-    identityRow.append(sep, projCrumb)
-  }
-
-  if (task.parentTask) {
-    const sep = doc.createElement('span')
-    sep.className = 'latm-breadcrumb-sep'
-    sep.textContent = '/'
-    const parent = store.getTask(task.parentTask)
-    const parentCrumb = doc.createElement('button')
-    parentCrumb.type = 'button'
-    parentCrumb.className = 'latm-breadcrumb-btn latm-breadcrumb-entity forbid-edit'
-    parentCrumb.appendChild(createUiIcon(doc, 'subtask', 12))
-    if (parent) {
-      const ptPill = doc.createElement('span')
-      ptPill.className = 'latm-ticket-pill'
-      ptPill.textContent = parent.ticketId
-      parentCrumb.appendChild(ptPill)
-    }
-    const ptTxt = doc.createElement('span')
-    ptTxt.className = 'latm-breadcrumb-label'
-    ptTxt.textContent = parent ? parent.title : task.parentTask
-    parentCrumb.appendChild(ptTxt)
-    parentCrumb.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      ctx.openPage(parent ? parent.originalName : task.parentTask!, e.shiftKey)
-    })
-    identityRow.append(sep, parentCrumb)
+  // Ancestors (RED-10): `<Project> / … / <Parent>`, fitted to the row's width on resize
+  // (`taskBreadcrumb.ts`); its observer is torn down with the header's other controllers.
+  const ancestors = createTaskBreadcrumbAncestors(ctx, task)
+  if (ancestors) {
+    identityRow.appendChild(ancestors.el)
+    activeControllers.push(ancestors)
   }
 
   // Current-entity crumb (U-9, RED-1): plain, non-interactive ticket pill only. The title is
