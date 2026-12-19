@@ -226,10 +226,14 @@ describe('stale page names (DT-2)', () => {
       const release = holdNextWrite(fake)
       const pending = edit(mutations)
       await settle()
-      await mutations.renameEntity(PROJECT, 'Core V2')
+      // `renameEntity`'s trailing `edited::` Block 1 write serializes behind `pending`, while its
+      // `renamePage` + `renameLocalEntity` already move the page and store record before `release()`.
+      const renaming = mutations.renameEntity(PROJECT, 'Core V2')
+      await settle()
+      expect(namesOf('P-1')).toEqual([RENAMED])
 
       release()
-      await pending
+      await Promise.all([pending, renaming])
 
       expect(namesOf('P-1')).toEqual([RENAMED])
     })
@@ -245,10 +249,12 @@ describe('stale page names (DT-2)', () => {
       const release = holdNextWrite(fake)
       const pending = edit(mutations)
       await settle()
-      await mutations.renameEntity(SUB, 'Sub V2')
+      const renaming = mutations.renameEntity(SUB, 'Sub V2')
+      await settle()
+      expect(namesOf('T-2')).toEqual(['Tasks/(T-2) Sub V2'])
 
       release()
-      await pending
+      await Promise.all([pending, renaming])
 
       expect(namesOf('T-2')).toEqual(['Tasks/(T-2) Sub V2'])
     })
@@ -258,13 +264,27 @@ describe('stale page names (DT-2)', () => {
       const release = holdNextWrite(fake)
       const pending = mutations.updateTaskFields(PARENT, { project: OTHER })
       await settle()
-      await mutations.renameEntity(PARENT, 'Parent V2')
+      const renaming = mutations.renameEntity(PARENT, 'Parent V2')
+      await settle()
+      expect(namesOf('T-1')).toEqual([PARENT_RENAMED])
 
       release()
-      await pending
+      await Promise.all([pending, renaming])
 
       expect(namesOf('T-1')).toEqual([PARENT_RENAMED])
       expect(store.getTask(SUB)?.project).toBe(OTHER)
+    })
+
+    it('emits a full store change when renaming a parent task repairs subtask references', async () => {
+      const { store, mutations } = await setup()
+      const seenKinds: string[] = []
+      store.subscribe(() => seenKinds.push(store.lastChange.kind))
+
+      await mutations.renameEntity(PARENT, 'Parent V2')
+
+      expect(store.getTask(SUB)?.parentTask).toBe(PARENT_RENAMED)
+      expect(store.lastChange.kind).toBe('full')
+      expect(seenKinds.at(-1)).toBe('full')
     })
 
     it('keeps another edit that landed while it was in flight', async () => {

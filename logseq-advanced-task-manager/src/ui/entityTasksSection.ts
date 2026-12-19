@@ -7,7 +7,7 @@ import { createBasePopover } from './pickers'
 import { closePopover, POPOVER_KEYS } from './popoverManager'
 import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
 import { bindScrollShadows } from './scrollShadows'
-import { findOpenTitleEdit } from './titleEditGuard'
+import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuard'
 
 /**
  * The Tasks (Project page) / Subtasks (Task page) section of the detail header (RED-5), shared by
@@ -381,11 +381,19 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   }
 }
 
+/** Resolves once the open inline title edit inside `owner` ends (at once if none is open). */
+function waitForOpenTitleEdit(owner: HTMLElement): Promise<void> {
+  return new Promise((resolve) => {
+    if (!deferRenderWhileTitleEditing(owner, resolve)) resolve()
+  })
+}
+
 /**
  * Flips the entity's persisted `tasksExpanded` (RED-12). The store update re-renders the header,
  * title input included, so an open title edit in `owner` ends first (as clicking elsewhere would:
  * a blur commits it) and its deferred re-renders still run rather than being dropped with the
- * detached input (T-03).
+ * detached input (T-03). When that blur starts an async rename, wait for the edit and rename to
+ * settle before toggling so the toggle writes to the renamed page instead of racing with it.
  */
 function toggleTasksExpanded(ctx: UiContext, owner: HTMLElement, entity: EntityRecord): Promise<void> {
   const openEdit = findOpenTitleEdit(owner)
@@ -393,11 +401,24 @@ function toggleTasksExpanded(ctx: UiContext, owner: HTMLElement, entity: EntityR
     if (ctx.doc.activeElement === openEdit) openEdit.blur()
     else openEdit.dispatchEvent(new FocusEvent('blur'))
   }
-  // The closure's record may predate a rename, field edit or another view's toggle.
-  const current = latestEntity(ctx, entity)
-  const write = ctx.mutations.updateEntityTasksExpanded(current, !current.tasksExpanded)
-  reportFailure(ctx, write, `Could not save the ${current.entityType === 'project' ? 'Tasks' : 'Subtasks'} toggle`)
-  return write
+  const epoch = ctx.store.graphEpoch
+  const runToggle = (): Promise<void> => {
+    if (ctx.store.graphEpoch !== epoch) return Promise.resolve()
+    // The closure's record may predate a rename, field edit or another view's toggle.
+    const current = latestEntity(ctx, entity)
+    const write = ctx.mutations.updateEntityTasksExpanded(current, !current.tasksExpanded)
+    reportFailure(ctx, write, `Could not save the ${current.entityType === 'project' ? 'Tasks' : 'Subtasks'} toggle`)
+    return write
+  }
+  const stillEditing = findOpenTitleEdit(owner) !== null
+  const renaming = ctx.mutations.isRenaming(entity.ticketId)
+  if (stillEditing || renaming) {
+    const waits: Promise<void>[] = []
+    if (stillEditing) waits.push(waitForOpenTitleEdit(owner))
+    if (renaming) waits.push(ctx.mutations.whenRenameSettled(entity.ticketId))
+    return Promise.all(waits).then(runToggle)
+  }
+  return runToggle()
 }
 
 /** A re-rendered header keeps an open Display popover: re-anchor it, or close it once collapsed. */

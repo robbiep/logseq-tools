@@ -1263,8 +1263,11 @@ export class TaskManagerStore {
 
   public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
     this.markLocalWrite(record.lowerName, record, record.originalName)
-    this.noteEntityReplaced(this.applyLocalUpsert(record), record)
-    if (notifyListeners) this.deliver()
+    const prev = this.applyLocalUpsert(record)
+    if (notifyListeners) {
+      this.noteEntityReplaced(prev, record)
+      this.deliver()
+    }
   }
 
   /** Caches `pageName` as its just-written `block1` describes it; ignores regular pages. */
@@ -1283,10 +1286,12 @@ export class TaskManagerStore {
       this.markLocalWrite(record.lowerName, record, record.originalName)
       const prev = this.applyLocalUpsert(record)
       // One record is a single-task change; several are always `full` (see `StoreChange`).
-      if (records.length === 1) this.noteEntityReplaced(prev, record)
+      if (notifyListeners && records.length === 1) this.noteEntityReplaced(prev, record)
     }
-    if (records.length > 1) this.noteChange(FULL_CHANGE)
-    if (notifyListeners) this.deliver()
+    if (notifyListeners) {
+      if (records.length > 1) this.noteChange(FULL_CHANGE)
+      this.deliver()
+    }
   }
 
   public removeLocalEntity(pageName: string, notifyListeners = true): boolean {

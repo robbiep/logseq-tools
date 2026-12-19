@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { serializeCustomPropertyValue } from '../model/customProperties'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
@@ -785,6 +786,74 @@ describe('custom properties UI', () => {
       ;(pop.querySelector('[data-latm-cprop-page="Acme"] .latm-cprop-option-remove') as HTMLButtonElement).click()
       expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(multiProject, 'client', ['Globex'])
       expect(chips()).toEqual(['Globex'])
+    })
+
+    it('normalizes multi-link lists and #tags without nested brackets, deduplicates case-insensitively, and repositions', () => {
+      const multiDef: CustomPropertyDef = { key: 'client', label: 'Client', type: 'page-link', appliesTo: 'project', multiple: true }
+      const defs = DEFS.map((d) => (d.key === 'client' ? multiDef : d))
+      ctx.store.updateGraphState({ customProperties: defs }, { persist: false })
+      const multiProject = { ...project, customProperties: { ...project.customProperties, client: '' } }
+      ctx.store.upsertLocalEntity(multiProject, false)
+      renderProjectHeader(container, ctx, multiProject, {
+        search: '',
+        groupBy: 'status',
+        sortBy: 'custom',
+        sortDir: 'asc',
+        showCompleted: false,
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
+      })
+
+      // Anchor in the lower half so initial popover fits below, and growing it with chips forces a reposition upward.
+      const prevInnerHeight = window.innerHeight
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 400 })
+      let popHeight = 80
+      const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.matches('[data-latm-mount="custom-property-popover"]')) return new DOMRect(40, 250, 220, popHeight)
+        if (this.closest('[data-latm-cprop-row="client"]')) return new DOMRect(40, 250, 120, 24)
+        return new DOMRect(0, 0, 0, 0)
+      })
+      try {
+        ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
+        const pop = document.querySelector<HTMLElement>('[data-latm-mount="custom-property-popover"]')!
+        const chips = () =>
+          Array.from(pop.querySelectorAll('[data-latm-cprop-page]')).map((el) => el.getAttribute('data-latm-cprop-page'))
+        const input = pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement
+        const topBefore = parseFloat(pop.style.top)
+
+        // Adding chips increases the popover height; reposition must move it upward to stay in-viewport.
+        popHeight = 220
+        input.value = '[[Page A]], [[Page B]]'
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(multiProject, 'client', ['Page A', 'Page B'])
+        expect(serializeCustomPropertyValue(multiDef, ['Page A', 'Page B'])).toBe('[[Page A]], [[Page B]]')
+        expect(chips()).toEqual(['Page A', 'Page B'])
+        expect(parseFloat(pop.style.top)).toBeLessThan(topBefore)
+
+        // Duplicate (case-insensitive) plus `#Tag` adds only normalized `Tag`.
+        input.value = '[[page a]], #Tag'
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(multiProject, 'client', [
+          'Page A',
+          'Page B',
+          'Tag',
+        ])
+        expect(serializeCustomPropertyValue(multiDef, ['Page A', 'Page B', 'Tag'])).toBe(
+          '[[Page A]], [[Page B]], [[Tag]]'
+        )
+        expect(chips()).toEqual(['Page A', 'Page B', 'Tag'])
+
+        // Submitting only an already-held page (case-insensitive) does not trigger a redundant write.
+        vi.mocked(ctx.mutations.updateCustomProperty).mockClear()
+        input.value = '#tag'
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+        expect(input.value).toBe('')
+      } finally {
+        rectSpy.mockRestore()
+        Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevInnerHeight })
+      }
     })
   })
 

@@ -598,38 +598,59 @@ function openNodePopover(
     })
   }
 
-  /** Saves a checked page: replaces a single value (and closes), or adds to a multiple Page link. */
-  const accept = (value: string) => {
+  /**
+   * Saves checked, normalized page name(s): replaces a single value (and closes), or appends each
+   * case-insensitively new page to a multiple Page link and repositions the popover.
+   */
+  const accept = (incoming: readonly string[]) => {
+    if (incoming.length === 0) return
     if (!multi) {
       close()
-      pages = [value]
+      pages = [incoming[0]]
       savePages()
       return
     }
-    if (!pages.some((p) => p.toLowerCase() === value.toLowerCase())) {
-      pages = [...pages, value]
+    const held = new Set(pages.map((p) => p.toLowerCase()))
+    const added: string[] = []
+    for (const page of incoming) {
+      const lower = page.toLowerCase()
+      if (held.has(lower)) continue
+      held.add(lower)
+      added.push(page)
+    }
+    if (added.length > 0) {
+      pages = [...pages, ...added]
       savePages()
       renderChips()
+      reposition()
     }
     input.value = ''
     input.focus()
-    void ac?.refresh()
+    void ac?.refresh().then(reposition)
   }
 
   let checking = false
   const submit = () => {
     const typed = input.value.trim()
-    const value = stripWikiLink(typed)
-    if (value && serializeCustomPropertyValue(def, value) === null) {
+    // Enter on the empty input closes (a page is removed with its chip's ×).
+    if (!typed) {
+      close()
+      return
+    }
+    // The pages the save will actually link: `splitPageLinkValue` drops leading `#`, splits
+    // comma lists (`[[A]], [[B]]`), and deduplicates case-insensitively; single Page links keep
+    // only the first.
+    const candidates = splitPageLinkValue(typed)
+    const pagesToCheck = multi ? candidates : candidates.slice(0, 1)
+    if (
+      pagesToCheck.length === 0 ||
+      serializeCustomPropertyValue(def, multi ? pagesToCheck : pagesToCheck[0]) === null
+    ) {
       error.show('Enter a value.')
       input.focus()
       return
     }
-    // The pages the save will actually link: `serializeCustomPropertyValue` drops a leading `#`
-    // and splits comma lists (`[[A]], [[B]]`), keeping only the first for a single Page link.
-    const candidates = splitPageLinkValue(typed)
-    const pagesToCheck = multi ? candidates : candidates.slice(0, 1)
-    if (value && (def.pageFilter || pagesToCheck.some((p) => parseEntityPageName(p)))) {
+    if (def.pageFilter || pagesToCheck.some((p) => parseEntityPageName(p))) {
       // A filtered Page link may only link a page that matches the filter; a missing page is
       // created with the matching tag/property first. Any Page link is refused a missing
       // Task/Project name whose ticket ID already exists (DT-5).
@@ -654,7 +675,7 @@ function openNodePopover(
               input.focus()
               return
             }
-            accept(value)
+            accept(pagesToCheck)
           },
           (err: unknown) => {
             checking = false
@@ -665,12 +686,7 @@ function openNodePopover(
       )
       return
     }
-    // Enter on the empty input closes (a page is removed with its chip's ×).
-    if (!value) {
-      close()
-      return
-    }
-    accept(value)
+    accept(pagesToCheck)
   }
   wireEditorInput(input, {
     hideError: error.hide,
