@@ -6113,7 +6113,13 @@ ${tableLayoutCss()}
 }
 
 .latm-props-empty-toggle {
-  align-self: flex-start;
+  /* Full-width row footprint (click target + hover/focus) like the rows above; the 6px
+     inline padding matches .latm-props-row so the label stays aligned with row labels. */
+  display: block;
+  align-self: stretch;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
   margin-top: 4px;
   padding: 2px 6px;
   border: none;
