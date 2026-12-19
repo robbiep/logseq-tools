@@ -36,6 +36,54 @@ export const TASKS_SECTION_NARROW_RULES = `
 }
 `
 
+/**
+ * RED-14: the container query below which List view task rows take their minimal single-line
+ * form. The container is the List view grouped list itself (`latm-task-list`, see
+ * `TASK_LIST_CONTAINER_SELECTOR`): the Tasks Hub Tasks pane and the Project Tasks / Task Subtasks
+ * sections, in the main view and the Right Sidebar alike. Table view lists are never this
+ * container, so the query never matches inside them.
+ */
+export const TASK_LIST_NARROW_QUERY = '@container latm-task-list (max-width: 459.98px)'
+
+/**
+ * RED-14: the List view grouped list (`renderGroupedList` toggles `latm-grouped-list-table` in
+ * Table view, which stays horizontally scrollable and is never measured).
+ */
+export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-grouped-list-table)'
+
+/**
+ * RED-14: what the narrow List view hides (`display: none`, so it takes no width): row and group
+ * select-all checkboxes, the subtask progress pill, and the whole right cluster (labels, project
+ * pill / `+ Project`, dates / ghost `Dates`, sort timestamp). Drag handle, subtask chevron,
+ * priority, task ID, status and title stay.
+ */
+export const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
+  '.latm-grouped-list .latm-row-select',
+  '.latm-grouped-list .latm-task-row-left > .latm-progress-pill',
+  '.latm-grouped-list .latm-task-row-right',
+] as const
+
+/**
+ * The narrow List view rows (RED-14), inside `TASK_LIST_NARROW_QUERY` only: one line, the left
+ * cluster shrinks to zero so the title ellipsizes into the remaining width. The
+ * `.latm-grouped-list` prefix out-ranks the compact rows (`:is(.latm-hub-compact,
+ * .latm-entity-compact) .latm-task-row`, which wrap and keep a 150px left cluster).
+ */
+export const TASK_LIST_NARROW_RULES = `
+${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
+  display: none;
+}
+
+.latm-grouped-list .latm-task-row {
+  flex-wrap: nowrap;
+}
+
+.latm-grouped-list .latm-task-row-left {
+  min-width: 0;
+  flex: 1 1 0%;
+}
+`
+
 /** RED-4: the container query of the compact Task/Project header (any entity mount below 350px). */
 export const ENTITY_COMPACT_HEADER_QUERY = '@container latm-entity (max-width: 349.98px)'
 
@@ -3308,6 +3356,13 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   --latm-drop-marker-color: var(--ls-link-text-color, #3b82f6);
 }
 
+/* RED-14: List view lists are the size container of the narrow row layout
+   (TASK_LIST_NARROW_QUERY, rules at the end of STYLES). Inline-size containment only: popovers,
+   drag overlays and the drop line mount on <body>, so it never clips them. */
+${TASK_LIST_CONTAINER_SELECTOR} {
+  container: latm-task-list / inline-size;
+}
+
 /* Drop line: one fixed element on <body>, moved with transform during drag (S6.4), so no
    inherited custom properties invalidate the list's descendants on every pointermove. */
 .latm-drop-indicator {
@@ -6251,6 +6306,11 @@ ${ENTITY_WIDE_RULES}
    specificity), before the compact header query. */
 ${TASKS_SECTION_NARROW_QUERY} {
 ${TASKS_SECTION_NARROW_RULES}
+}
+
+/* RED-14: the narrow List view rows. After the base and compact row rules it overrides. */
+${TASK_LIST_NARROW_QUERY} {
+${TASK_LIST_NARROW_RULES}
 }
 
 /* RED-4: the compact header container query. Keep it LAST in STYLES: its rules have the same
