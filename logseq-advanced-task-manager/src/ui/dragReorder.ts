@@ -565,6 +565,7 @@ export function bindDragReorder<TDrop>(
       if (ticketColWidth) overlay.style.setProperty('--latm-ticket-col-width', ticketColWidth)
       const taskListEl = container.closest<HTMLElement>(TASK_LIST_CONTAINER_SELECTOR)
       if (taskListEl) {
+        // `.latm-grouped-list` has no border/padding, so border-box width matches `@container latm-task-list`.
         const listRectWidth = taskListEl.getBoundingClientRect().width
         const listWidth = listRectWidth > 0 ? listRectWidth : taskListEl.clientWidth
         if (listWidth > 0 && listWidth <= TASK_LIST_NARROW_MAX_WIDTH_PX) {

@@ -718,6 +718,14 @@ describe('RED-CLEAN-2 selection parity, bulk bar clipping, and scroll/search pre
     expect(state.selectedTasks?.has(tasks[1].lowerName)).toBe(true)
     expect(q('[data-latm-bulk-bar="true"]')?.textContent).toContain('2 selected')
 
+    // Clicking a bulk bar control (mounted outside the list) must keep selection alive.
+    const statusBulkBtn = q<HTMLButtonElement>('[data-latm-bulk-action="status"]')!
+    statusBulkBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    statusBulkBtn.click()
+    expect(state.selectedTasks?.size).toBe(2)
+    expect(q('[data-latm-bulk-bar="true"]')).not.toBeNull()
+    closeAllPopovers()
+
     // Clicking outside the list dismisses selection (matches Task Subtasks & Tasks Hub).
     const outside = document.createElement('div')
     document.body.appendChild(outside)

@@ -93,11 +93,9 @@ ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
  * (plus compact/selection classes) onto the overlay so ghosts match source visibility without
  * overflowing their fixed box.
  */
-export const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = [
-  '.latm-drag-overlay.latm-task-list-narrow:not(.latm-has-selection) .latm-row-select',
-  '.latm-drag-overlay.latm-task-list-narrow .latm-task-row-left > .latm-progress-pill',
-  '.latm-drag-overlay.latm-task-list-narrow .latm-task-row-right',
-] as const
+export const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = TASK_LIST_NARROW_HIDDEN_SELECTORS.map((sel) =>
+  sel.replace(/^\.latm-grouped-list\b/, '.latm-drag-overlay.latm-task-list-narrow')
+)
 
 export const TASK_LIST_NARROW_GHOST_RULES = `
 ${TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(',\n')} {
