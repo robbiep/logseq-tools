@@ -551,6 +551,7 @@ describe('EntityMutations.renameEntity hardening', () => {
       let renamingDuringRepair: boolean | null = null
       vi.spyOn(mutations, 'repairReferencesAfterRename').mockImplementation(async () => {
         renamingDuringRepair = mutations.isRenaming('P-1')
+        return false
       })
 
       await mutations.repairReferencesAfterPageMove({

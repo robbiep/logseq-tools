@@ -1283,13 +1283,16 @@ export class EntityMutations {
     // shares `block1Writes` (`withBlock1WriteLock`), so expanding a section and immediately
     // editing a property/status never reads a stale Block 1 or clobbers either change. When a
     // rename of this ticket is in flight, wait for it outside the Block 1 lock (lock order:
-    // `renameLocks` → `block1Writes`) so the toggle targets the renamed page.
+    // `renameLocks` → `block1Writes`) so the toggle targets the renamed page. Resolve a missing
+    // `uuid` before taking the lock so uuid-less records share the same `pageUuid` queue as
+    // `patchPageBlock1`.
     const run = (async () => {
       try {
         if (this.isRenaming(existing.ticketId)) {
           await this.whenRenameSettled(existing.ticketId)
         }
-        await this.withBlock1WriteLock(pageKey, epoch, async () => {
+        const lockKey = existing.uuid ?? (await this.resolveEntityPageUuid(existing, epoch))
+        await this.withBlock1WriteLock(lockKey, epoch, async () => {
           try {
             await this.writeEntityBlock1Toggle(existing, field, expanded, epoch, pageKey, fieldKey)
           } finally {
@@ -1321,7 +1324,8 @@ export class EntityMutations {
   /**
    * Runs `fn` after every earlier Block 1 write queued for `pageKey` has settled, so concurrent
    * Block 1 read-modify-writes on one page never interleave or clobber each other. A rejection
-   * propagates to the caller without poisoning the queue. Not reentrant.
+   * propagates to the caller without poisoning the queue. Not reentrant. Lock order: always
+   * acquire `renameLocks` before `block1Writes` (never await a rename while holding this lock).
    */
   private withBlock1WriteLock<T>(
     pageKey: string,
@@ -1786,7 +1790,7 @@ export class EntityMutations {
 
     // Verify & repair property references on child tasks (project:: or parent-task::)
     // in case Logseq OG did not automatically rewrite wiki-links inside page properties.
-    await this.repairReferencesAfterRename(
+    const repairedRefs = await this.repairReferencesAfterRename(
       existing.entityType,
       existing.originalName,
       newPageName,
@@ -1808,11 +1812,26 @@ export class EntityMutations {
 
     const renamedEntity = this.store.getEntityByPageName(newPageName)
     if (renamedEntity) {
-      this.store.upsertLocalEntity({
-        ...renamedEntity,
-        editedAt: nowTs,
-        ...this.block1FieldsForStore(renamedEntity, nextBlock1),
-      })
+      // `repairReferencesAfterRename` silently updated other entities (subtasks / linked pages);
+      // force a `full` notification when it did so mounted Hubs refresh those rows too.
+      if (repairedRefs) {
+        await this.store.batch(async () => {
+          this.store.upsertLocalEntity({
+            ...renamedEntity,
+            editedAt: nowTs,
+            ...this.block1FieldsForStore(renamedEntity, nextBlock1),
+          })
+          this.store.notify()
+        })
+      } else {
+        this.store.upsertLocalEntity({
+          ...renamedEntity,
+          editedAt: nowTs,
+          ...this.block1FieldsForStore(renamedEntity, nextBlock1),
+        })
+      }
+    } else if (repairedRefs) {
+      this.store.notify()
     }
   }
 
@@ -2450,7 +2469,7 @@ export class EntityMutations {
     oldPageName: string,
     newPageName: string,
     epoch = this.store.graphEpoch
-  ): Promise<void> {
+  ): Promise<boolean> {
     const oldLower = oldPageName.trim().toLowerCase()
     if (oldLower !== newPageName.trim().toLowerCase()) {
       const now = Date.now()
@@ -2495,6 +2514,7 @@ export class EntityMutations {
 
     // Block 1s written here are re-parsed by that write: `reparseStalePropertyLinks` skips them.
     const writtenUuids = new Set<string>()
+    let updatedStoreRecords = false
     for (const { entity, linkKey: hasLinkKey, nodeKeys } of targets.values()) {
       // One unreadable or failing page must not abort the other repairs (or report a rename
       // that landed as failed); only a graph switch stops everything.
@@ -2523,7 +2543,10 @@ export class EntityMutations {
             next = { ...(next as TaskRecord), parentTask: newPageName }
           }
         }
-        if (next !== live) this.store.upsertLocalEntity(next, false)
+        if (next !== live) {
+          this.store.upsertLocalEntity(next, false)
+          updatedStoreRecords = true
+        }
       } catch (err) {
         if (isGraphChangedError(err)) throw err
         console.warn(
@@ -2533,6 +2556,7 @@ export class EntityMutations {
       }
     }
     await this.reparseStalePropertyLinks(oldPageName, newPageName, epoch, writtenUuids)
+    return updatedStoreRecords
   }
 
   /**

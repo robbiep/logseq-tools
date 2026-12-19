@@ -275,6 +275,18 @@ describe('stale page names (DT-2)', () => {
       expect(store.getTask(SUB)?.project).toBe(OTHER)
     })
 
+    it('emits a full store change when renaming a parent task repairs subtask references', async () => {
+      const { store, mutations } = await setup()
+      const seenKinds: string[] = []
+      store.subscribe(() => seenKinds.push(store.lastChange.kind))
+
+      await mutations.renameEntity(PARENT, 'Parent V2')
+
+      expect(store.getTask(SUB)?.parentTask).toBe(PARENT_RENAMED)
+      expect(store.lastChange.kind).toBe('full')
+      expect(seenKinds.at(-1)).toBe('full')
+    })
+
     it('keeps another edit that landed while it was in flight', async () => {
       const { fake, store, mutations } = await setup()
       const release = holdNextWrite(fake)

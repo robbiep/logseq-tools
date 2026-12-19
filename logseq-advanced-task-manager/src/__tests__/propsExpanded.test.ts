@@ -257,4 +257,30 @@ describe('propsExpanded persistence (RED-2)', () => {
     expect(parseBlock1Meta(block1(PROJECT)).propsExpanded).toBe(true)
     expect(parseRawProperties(block1(PROJECT)).priority).toBe('High')
   })
+
+  it('serializes a toggle with applyTaskFields even when the cached record has no uuid', async () => {
+    // Strip uuid from the cached record to exercise the resolved-pageUuid lock key path.
+    const withoutUuid = { ...store.getTask(TASK)!, uuid: undefined }
+    store.upsertLocalEntity(withoutUuid, false)
+
+    const realUpdate = fake.Editor.updateBlock.getMockImplementation()!
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((r) => (releaseFirst = r))
+    fake.Editor.updateBlock.mockImplementationOnce(async (...args: Parameters<typeof realUpdate>) => {
+      await firstGate
+      return realUpdate(...args)
+    })
+
+    const toggle = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, true)
+    const fieldEdit = mutations.updateTaskFields(TASK, { priority: 'High' }, { syncTodos: false })
+
+    await new Promise((r) => setTimeout(r, 10))
+    releaseFirst()
+    await Promise.all([toggle, fieldEdit])
+
+    expect(store.getTask(TASK)!.propsExpanded).toBe(true)
+    expect(store.getTask(TASK)!.priority).toBe('High')
+    expect(parseBlock1Meta(block1(TASK)).propsExpanded).toBe(true)
+    expect(parseRawProperties(block1(TASK)).priority).toBe('High')
+  })
 })
