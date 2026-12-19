@@ -2482,10 +2482,11 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   z-index: 2;
 }
 
-/* One row height for every header and row in both List and Table (U-55), so switching views
+/* One row height for every header and row in both List and Table (U-55), plus the active-filters
+   strip (U-87), so switching views
    never jitters. Headers are fixed to it (border included); rows use it as a minimum so long
    titles can still wrap. Compact mode overrides it below. */
-:is(.latm-group-header, .latm-table-header, .latm-task-row, .latm-proj-list-row, .latm-table-row, .latm-quick-add-row) {
+:is(.latm-group-header, .latm-table-header, .latm-task-row, .latm-proj-list-row, .latm-table-row, .latm-quick-add-row, .latm-hub-filters-strip) {
   --latm-row-height: 39px;
   box-sizing: border-box;
 }
@@ -2504,7 +2505,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 .latm-task-row,
 .latm-proj-list-row,
-.latm-table-row {
+.latm-table-row,
+.latm-hub-filters-strip {
   min-block-size: var(--latm-row-height);
 }
 
@@ -5097,7 +5099,7 @@ ${tableLayoutCss()}
 }
 
 /* Compact row height shared by every header and row (U-55; see --latm-row-height). */
-:is(.latm-hub-compact, .latm-entity-compact) :is(.latm-group-header, .latm-table-header, .latm-task-row, .latm-proj-list-row, .latm-table-row, .latm-quick-add-row) {
+:is(.latm-hub-compact, .latm-entity-compact) :is(.latm-group-header, .latm-table-header, .latm-task-row, .latm-proj-list-row, .latm-table-row, .latm-quick-add-row, .latm-hub-filters-strip) {
   --latm-row-height: 35px;
 }
 
