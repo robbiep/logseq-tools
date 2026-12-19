@@ -24,8 +24,7 @@ import {
   renderProjectHeader,
   type ProjectViewState,
 } from '../ui/projectHeader'
-import { renderEntityRail } from '../ui/entityRail'
-import { destroyPropsTableFitsIn } from '../ui/propsRowFit'
+import { releaseEntityRail, renderEntityRail } from '../ui/entityRail'
 import { renderStatusHistorySection, type StatusHistoryViewState } from '../ui/statusHistory'
 import {
   clearTaskHeaderControllers,
@@ -46,6 +45,7 @@ import {
 import { clearGroupedListResources } from '../ui/groupedList'
 import { closeActiveTasksDisplayPopover } from '../ui/entityTasksSection'
 import { closeAllPopovers } from '../ui/popoverManager'
+import { closeEntityContextMenuIn } from '../ui/entityContextMenu'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
 import { TASKS_HUB_PAGE_LOWER } from '../hubPage'
 import {
@@ -1154,7 +1154,8 @@ export class PageViewsManager {
    * surface that becomes visible up to date: opening renders the rail; closing re-renders the
    * header when its Properties table is expanded, since both tables share the per-view
    * `propsShowEmpty` but each keeps its own copy once built. Keyboard focus then moves to the
-   * other button, since the one used is hidden by the switch.
+   * other button, since the one used is hidden by the switch. A `...` menu open on the side that
+   * hides (header or rail, RED-15) is closed first.
    */
   private readonly toggleSidePanel = (): void => {
     this.sidePanelOpen = !this.sidePanelOpen
@@ -1162,6 +1163,10 @@ export class PageViewsManager {
     if (!mounted || mounted.kind === 'hub' || !mounted.mountEl.isConnected) return
     const { doc } = this.ctx
     const hadFocus = Boolean(asHostElement(doc.activeElement)?.closest('[data-latm-side-panel-toggle]'))
+    // The `...` button that becomes hidden (RED-15: the header's while the panel is open, the
+    // rail's once closed) drops any menu anchored to it.
+    if (this.sidePanelOpen) closeEntityContextMenuIn(mounted.mountEl)
+    else if (mounted.railEl) releaseEntityRail(mounted.railEl)
     mounted.containerEl.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
     this.getMainContentContainer()?.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
     const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
@@ -1900,8 +1905,8 @@ export class PageViewsManager {
     this.mountedMain.mountEl.remove()
     this.mountedMain.historyEl?.remove()
     if (this.mountedMain.railEl) {
-      // Its Properties table's responsive fit observer (RED-8).
-      destroyPropsTableFitsIn(this.mountedMain.railEl)
+      // An open `...` menu (RED-15) and its Properties table's responsive fit observer (RED-8).
+      releaseEntityRail(this.mountedMain.railEl)
       this.mountedMain.railEl.remove()
     }
     this.mountedMain = null

@@ -124,11 +124,14 @@ export const ENTITY_WIDE_QUERY = '@container latm-entity-page (min-width: 860px)
  *   `.latm-entity-page` (Logseq's main `.page`) becomes a `minmax(0, 1fr) 295px` grid. Every
  *   other direct child (the `.relative` wrapper with the header, `.page-blocks-inner` and
  *   `.add-block`, the Status Change History mount, `.references`) flows in column 1 in DOM order;
- *   the `entity-rail` mount sits in column 2 across the rows, pushed down by `--latm-rail-offset`
- *   (40px) so it starts level with the Tasks/Subtasks row, and sticky
- *   while `#main-content-container` scrolls. The header goes flat (no card border, background or
- *   padding), hides its `(i)` button and properties region (the rail holds the Properties table
- *   and Details instead), and the Tasks/Subtasks section loses its top divider and top padding.
+ *   the `entity-rail` mount sits in column 2 across the rows, starting at the top
+ *   (`--latm-rail-offset: 0px`) so its actions row (`...` menu + close button, RED-15) is level
+ *   with the breadcrumb row, and sticky while `#main-content-container` scrolls. The header goes
+ *   flat (no card border, background or padding), hides its `(i)` and `...` buttons and its
+ *   properties region (the rail holds the actions, the Properties table and Details instead), and
+ *   the Tasks/Subtasks section loses its top divider and top padding; collapsed
+ *   (`data-latm-tasks-state="collapsed"`), it gains a bottom divider above the page blocks
+ *   (RED-15; expanded, the list's own box separates it).
  *
  * Nothing here re-renders: toggling the panel or crossing 860px only changes which rules apply.
  */
@@ -173,7 +176,7 @@ export const ENTITY_WIDE_RULES = `
      between the left column's children). */
   grid-row: 1 / span 20;
   align-self: start;
-  --latm-rail-offset: 40px;
+  --latm-rail-offset: 0px;
   margin-top: var(--latm-rail-offset);
   position: sticky;
   top: 16px;
@@ -191,6 +194,7 @@ export const ENTITY_WIDE_RULES = `
 }
 
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn,
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-entity-menu-btn,
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props {
   display: none;
 }
@@ -198,6 +202,11 @@ export const ENTITY_WIDE_RULES = `
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card {
   padding-top: 0;
   border-top: none;
+}
+
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card[data-latm-tasks-state="collapsed"] {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22));
 }
 `
 
@@ -326,12 +335,21 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   color: var(--ls-primary-text-color, inherit);
 }
 
-.latm-rail-heading-row {
+/* RED-15: top-right actions row (••• menu + side panel close), as tall as the breadcrumb row it
+   lines up with (one 24px control; the rail's 16px gap stands in for the row's bottom margin). */
+.latm-rail-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 0 6px 6px;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 24px;
+}
+
+.latm-rail-actions .latm-entity-menu-btn {
+  flex-shrink: 0;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
 }
 
 .latm-rail-heading {
@@ -351,7 +369,6 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
-.latm-rail-heading-row .latm-rail-heading,
 .latm-rail-details .latm-rail-heading {
   padding: 0 0 2px;
 }
@@ -1544,7 +1561,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 /* RED-6: the side panel button (headerPropertiesRegion.ts createSidePanelToggle). Hidden unless
    ENTITY_WIDE_RULES show it (>= 860px main view: in the header while the panel is closed, in the
-   rail's Properties heading while it is open). Same height and frame as the table toggle. */
+   rail's top-right actions row while it is open). Same height and frame as the table toggle. */
 .latm-side-panel-toggle {
   display: none;
   align-items: center;
@@ -1578,7 +1595,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   color: var(--ls-link-text-color, #3b82f6);
 }
 
-.latm-rail-heading-row .latm-side-panel-toggle {
+.latm-rail-actions .latm-side-panel-toggle {
   height: 24px;
   min-width: 24px;
   padding: 0 4px;
