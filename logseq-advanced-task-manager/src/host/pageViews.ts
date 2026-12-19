@@ -19,6 +19,12 @@ import { getDefaultStatusGroupTab, normalizeStatusGroupTab } from '../model/work
 import type { UiContext } from '../ui/context'
 import { asHostElement, isEditableElement } from '../ui/dom'
 import { stopEvents } from '../ui/popoverPosition'
+import { reportFailure } from '../reportFailure'
+import {
+  clearDescriptionPlaceholderMarks,
+  createDescriptionPlaceholderRow,
+  syncDescriptionPlaceholder,
+} from './descriptionPlaceholder'
 import {
   clearProjectHeaderControllers,
   closeActiveProjectSortPopover,
@@ -65,6 +71,8 @@ interface MountedView {
   historyRenderedVersion?: number
   /** Task/Project views only: the page uuid, which a rename keeps (see `resolveMountedEntity`). */
   pageUuid?: string
+  /** Task/Project views only: the U-94 `Add description...` row shown on a page with no body block. */
+  descriptionEl?: HTMLDivElement
 }
 
 /**
@@ -173,6 +181,8 @@ export class PageViewsManager {
   private syncing = false
   /** Set by `destroy()` (plugin unload): later syncs and refreshes are no-ops. */
   private destroyed = false
+  /** Detail views whose `Add description...` activation is in flight (U-94). */
+  private readonly descriptionStarts = new WeakSet<MountedView>()
   /**
    * Lowercased Task/Project page name that `sync()` found no record for (or failed on): its
    * native page is shown instead of being pre-hidden (`ENTITY_ROUTE_PENDING_CLASS`). Cleared once
@@ -572,6 +582,25 @@ export class PageViewsManager {
    * (`syncEntityRoute`). `HostDomObserver` calls this from its MutationObserver callback, a
    * microtask that runs before the browser paints, and `main.ts` on every route change.
    */
+  /**
+   * U-94: re-checks the `Add description...` placeholder of every mounted Task/Project view.
+   * `HostDomObserver` calls it synchronously on each mutation batch (pre-paint), so a page that
+   * just gained a body block (Enter or click in the blank first bullet) never paints the
+   * placeholder for a frame before the debounced `sync()` runs. Cheap: reads at most the first
+   * three top-level blocks per view.
+   */
+  public syncDescriptionPlaceholders(): void {
+    if (this.destroyed) return
+    const views: MountedView[] = []
+    if (this.mountedMain) views.push(this.mountedMain)
+    for (const entry of this.mountedSidebarEntities.values()) views.push(entry)
+    for (const mounted of views) {
+      if (mounted.kind === 'hub' || !mounted.mountEl.isConnected) continue
+      const entity = this.ctx.store.getEntityByPageName(mounted.pageLower)
+      if (entity) this.syncDescriptionPlaceholder(mounted, entity)
+    }
+  }
+
   public syncMainRoute(): void {
     if (this.destroyed) return
     const routeName = this.readRoutePageName()
@@ -825,9 +854,10 @@ export class PageViewsManager {
     }
     this.ctx.doc
       .querySelectorAll(
-        '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"], [data-latm-mount="status-history"]'
+        '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"], [data-latm-mount="status-history"], [data-latm-mount="description-placeholder"]'
       )
       .forEach((el) => el.remove())
+    clearDescriptionPlaceholderMarks(this.ctx.doc)
     this.ctx.doc
       .querySelectorAll(
         '.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block'
@@ -861,7 +891,7 @@ export class PageViewsManager {
   }
 
   private createMountElement(
-    mountType: 'tasks-hub' | 'task-header' | 'project-header' | 'status-history'
+    mountType: 'tasks-hub' | 'task-header' | 'project-header' | 'status-history' | 'description-placeholder'
   ): HTMLDivElement {
     const mountEl = this.ctx.doc.createElement('div')
     mountEl.setAttribute('data-latm-mount', mountType)
@@ -1056,6 +1086,48 @@ export class PageViewsManager {
       }
     }
     this.syncStatusHistory(mounted, entity, ui)
+    this.syncDescriptionPlaceholder(mounted, entity)
+  }
+
+  /**
+   * U-94: shows `Add description...` where the first body bullet would be while the page has
+   * no body content beyond Block 1 (see `host/descriptionPlaceholder.ts`). Runs on every sync;
+   * touches the DOM only when the empty state changed.
+   */
+  private syncDescriptionPlaceholder(mounted: MountedView, entity: EntityRecord): void {
+    if (mounted.kind === 'hub') return
+    mounted.descriptionEl = syncDescriptionPlaceholder(
+      mounted.containerEl,
+      entity.hasPropertiesBlock,
+      mounted.descriptionEl,
+      () =>
+        createDescriptionPlaceholderRow(
+          () => this.createMountElement('description-placeholder'),
+          () => this.startDescription(mounted)
+        )
+    )
+  }
+
+  /**
+   * Opens the editor on the description's first block, adding a blank one when the page has
+   * only Block 1. Ignored while a previous activation of the same view is still in flight (a
+   * click both focuses and clicks the row).
+   */
+  private startDescription(mounted: MountedView): void {
+    if (this.descriptionStarts.has(mounted)) return
+    const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
+    if (!entity) return
+    this.descriptionStarts.add(mounted)
+    const work = (async () => {
+      const uuid = await this.ctx.mutations.ensureDescriptionBlock(entity)
+      if (this.destroyed) return
+      await logseq.Editor.editBlock(uuid)
+    })()
+    reportFailure(
+      this.ctx,
+      work.finally(() => this.descriptionStarts.delete(mounted)),
+      'Could not start the description'
+    )
   }
 
   /**
@@ -1441,6 +1513,8 @@ export class PageViewsManager {
     this.clearMountResources(entry.mountEl)
     entry.mountEl.remove()
     entry.historyEl?.remove()
+    entry.descriptionEl?.remove()
+    clearDescriptionPlaceholderMarks(entry.containerEl)
     entry.containerEl.classList.remove('latm-hidden-native-title')
     this.mountedSidebarEntities.delete(itemEl)
   }
@@ -1747,6 +1821,8 @@ export class PageViewsManager {
       })
     this.mountedMain.mountEl.remove()
     this.mountedMain.historyEl?.remove()
+    this.mountedMain.descriptionEl?.remove()
+    clearDescriptionPlaceholderMarks(this.mountedMain.containerEl)
     this.mountedMain = null
   }
 

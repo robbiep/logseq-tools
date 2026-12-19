@@ -1,0 +1,316 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EntityMutations } from '../data/mutations'
+import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
+import {
+  DESCRIPTION_EMPTY_BLOCK_CLASS,
+  DESCRIPTION_PLACEHOLDER_TEXT,
+  isDomBlockBlank,
+  resolveDescriptionPlaceholder,
+} from '../host/descriptionPlaceholder'
+import { InlinePillsManager } from '../host/inlinePills'
+import { HostDomObserver } from '../host/observer'
+import { PageViewsManager } from '../host/pageViews'
+import { SidebarShortcutManager } from '../host/sidebar'
+import type { ProjectRecord, TaskRecord } from '../model/types'
+import { STYLES } from '../styles'
+import type { UiContext } from '../ui/context'
+import {
+  createMockStore,
+  createMockUiContext,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
+import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
+
+const PROPS = `<div class="ls-block pre-block" blockid="props"><div class="block-content"><div class="page-properties">status:: Todo</div></div></div>`
+const blank = (id = 'note') => `<div class="ls-block" blockid="${id}"><div class="block-content"></div></div>`
+const text = (t: string, id = 'note') =>
+  `<div class="ls-block" blockid="${id}"><div class="block-content">${t}</div></div>`
+
+function root(html: string): HTMLElement {
+  const el = document.createElement('div')
+  el.className = 'page-blocks-inner'
+  el.innerHTML = html
+  return el
+}
+
+describe('resolveDescriptionPlaceholder (U-94)', () => {
+  it('marks a single blank body block below Block 1', () => {
+    const r = root(PROPS + blank())
+    const state = resolveDescriptionPlaceholder(r, true)
+    expect(state.kind).toBe('block')
+    expect(state.kind === 'block' && state.blockEl.getAttribute('blockid')).toBe('note')
+  })
+
+  it('asks for the row when the page holds only Block 1', () => {
+    expect(resolveDescriptionPlaceholder(root(PROPS), true).kind).toBe('no-body')
+    // A `.pre-block` counts as Block 1 even before the record knows it.
+    expect(resolveDescriptionPlaceholder(root(PROPS), false).kind).toBe('no-body')
+  })
+
+  it('shows nothing once the page has any body content', () => {
+    expect(resolveDescriptionPlaceholder(root(PROPS + text('Hello')), true).kind).toBe('none')
+    expect(resolveDescriptionPlaceholder(root(PROPS + blank('a') + blank('b')), true).kind).toBe('none')
+    const nested = `<div class="ls-block" blockid="p"><div class="block-content"></div>
+      <div class="block-children-container"><div class="ls-block" blockid="c"><div class="block-content">child</div></div></div></div>`
+    expect(resolveDescriptionPlaceholder(root(PROPS + nested), true).kind).toBe('none')
+    const collapsed = `<div class="ls-block" blockid="p" haschild="true" data-collapsed="true"><div class="block-content"></div></div>`
+    expect(resolveDescriptionPlaceholder(root(PROPS + collapsed), true).kind).toBe('none')
+    expect(resolveDescriptionPlaceholder(root(PROPS + text('<img src="x.png">')), true).kind).toBe('none')
+  })
+
+  it('treats a prose Block 1 as body, and an unrendered page as nothing', () => {
+    expect(resolveDescriptionPlaceholder(root(text('Prose')), false).kind).toBe('none')
+    expect(resolveDescriptionPlaceholder(root(''), true).kind).toBe('none')
+    expect(resolveDescriptionPlaceholder(null, true).kind).toBe('none')
+  })
+
+  it('ignores blocks of embeds and plugin mounts', () => {
+    const embed = `<div class="ls-block" blockid="e"><div class="block-content"><div class="embed-page">
+      <div class="ls-block" blockid="x"><div class="block-content">Embedded</div></div></div></div></div>`
+    expect(resolveDescriptionPlaceholder(root(PROPS + embed), true).kind).toBe('none')
+  })
+
+  it('reads an edited block from its textarea', () => {
+    const r = root(PROPS + `<div class="ls-block" blockid="note"><div class="editor-wrapper"><textarea></textarea></div></div>`)
+    const block = r.querySelector('[blockid="note"]') as HTMLElement
+    expect(isDomBlockBlank(block)).toBe(true)
+    ;(block.querySelector('textarea') as HTMLTextAreaElement).value = 'typing'
+    expect(isDomBlockBlank(block)).toBe(false)
+  })
+
+  it('never treats a block without rendered content as blank', () => {
+    expect(isDomBlockBlank(root(`<div class="ls-block"></div>`).firstElementChild as HTMLElement)).toBe(false)
+  })
+
+  it('ships the placeholder text and the add-button rule in the stylesheet', () => {
+    // Text and hidden bullet only while no block of the page is edited (no flash on Enter).
+    expect(STYLES).toContain(
+      `.page-blocks-inner:not(:has(.editor-wrapper)) .ls-block.${DESCRIPTION_EMPTY_BLOCK_CLASS} .block-content::before`
+    )
+    expect(STYLES).toContain(`content: '${DESCRIPTION_PLACEHOLDER_TEXT}'`)
+    expect(STYLES).toContain('[data-latm-mount="description-placeholder"] ~ .add-button-link-wrap')
+    // 35% opacity, the bullet hidden while the placeholder shows, the row's text hidden on focus.
+    expect(STYLES).toMatch(/\.block-content::before \{[^}]*opacity: 0\.35;/)
+    expect(STYLES).toContain(
+      `.page-blocks-inner:not(:has(.editor-wrapper)) .ls-block.${DESCRIPTION_EMPTY_BLOCK_CLASS} .bullet-container`
+    )
+    expect(STYLES).toMatch(/\.latm-description-placeholder:focus \.latm-description-placeholder-text \{\s*visibility: hidden;/)
+  })
+})
+
+describe('PageViewsManager description placeholder (U-94)', () => {
+  let ctx: UiContext
+  let manager: PageViewsManager
+  let task: TaskRecord
+  let project: ProjectRecord
+  let editBlock: ReturnType<typeof vi.fn>
+  let currentPage: { originalName: string; name: string }
+
+  function setPage(blocksHtml: string, sidebarHtml = '') {
+    document.body.innerHTML = `
+      <div id="main-content-container">
+        <div class="page">
+          <div class="relative">
+            <div class="page-blocks-inner">${blocksHtml}</div>
+            <div class="add-button-link-wrap"></div>
+          </div>
+          <div class="references page-linked"><div class="ls-block" blockid="ref"><div class="block-content"></div></div></div>
+        </div>
+      </div>
+      <div id="right-sidebar">${sidebarHtml}</div>`
+  }
+
+  const blocksInner = () => document.querySelector('#main-content-container .page-blocks-inner') as HTMLElement
+  const row = () => document.querySelector('[data-latm-mount="description-placeholder"]') as HTMLElement | null
+  const marked = () => Array.from(document.querySelectorAll(`.${DESCRIPTION_EMPTY_BLOCK_CLASS}`))
+
+  beforeEach(() => {
+    task = createTaskRecord({ numericId: 7, title: 'Write docs', uuid: 'page-t7', rawBlock1Content: 'status:: Todo' })
+    project = createProjectRecord({ numericId: 3, title: 'Launch', uuid: 'page-p3', rawBlock1Content: 'status:: Active' })
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    editBlock = vi.fn(async () => {})
+    ;(globalThis as unknown as { logseq: unknown }).logseq = {
+      Editor: { getCurrentPage: vi.fn(async () => currentPage), exitEditingMode: vi.fn(), editBlock },
+    }
+    const store = createMockStore({ tasks: [task], projects: [project], version: 1 })
+    ctx = createMockUiContext({ store })
+    manager = new PageViewsManager(ctx)
+  })
+
+  afterEach(() => {
+    manager.destroy()
+    document.body.innerHTML = ''
+    delete (globalThis as unknown as { logseq?: unknown }).logseq
+  })
+
+  it('marks the blank first body bullet, follows content changes, and leaves references alone', async () => {
+    setPage(PROPS + blank())
+    await manager.sync()
+    expect(marked().map((el) => el.getAttribute('blockid'))).toEqual(['note'])
+    expect(row()).toBeNull()
+
+    // Text typed and saved: hidden.
+    ;(blocksInner().querySelector('[blockid="note"] .block-content') as HTMLElement).textContent = 'Hello'
+    await manager.sync()
+    expect(marked()).toEqual([])
+
+    // All content cleared again: back.
+    ;(blocksInner().querySelector('[blockid="note"] .block-content') as HTMLElement).textContent = ''
+    await manager.sync()
+    expect(marked().map((el) => el.getAttribute('blockid'))).toEqual(['note'])
+  })
+
+  it('never sets a placeholder on the editor, and keeps the class (CSS hides text and bullet only when not editing)', async () => {
+    setPage(PROPS + `<div class="ls-block" blockid="note"><div class="editor-wrapper"><textarea></textarea></div></div>`)
+    await manager.sync()
+    const textarea = blocksInner().querySelector('textarea') as HTMLTextAreaElement
+    expect(textarea.hasAttribute('placeholder')).toBe(false)
+    expect(marked().length).toBe(1)
+    textarea.value = 'x'
+    await manager.sync()
+    expect(marked()).toEqual([])
+  })
+
+  it('drops the placeholder before paint when Enter in the blank first bullet adds a block', async () => {
+    setPage(PROPS + `<div class="ls-block" blockid="note"><div class="editor-wrapper"><textarea></textarea></div></div>`)
+    await manager.sync()
+    expect(marked().length).toBe(1)
+    const inlinePills = new InlinePillsManager(document, {
+      getEntity: () => null,
+      getEntityByUuid: () => null,
+      getEntitiesByTicketId: () => [],
+      getProject: () => null,
+      getSettings: () => ctx.store.settings,
+      getDateFormat: () => ctx.store.dateFormat,
+      updateStatus: vi.fn(),
+      openPage: vi.fn(),
+    })
+    const observer = new HostDomObserver(document, inlinePills, manager, new SidebarShortcutManager(document, vi.fn()))
+    observer.start()
+    try {
+      // Logseq's Enter: the blank block leaves edit mode and the new block opens in the editor.
+      const note = blocksInner().querySelector('[blockid="note"]') as HTMLElement
+      note.innerHTML = '<div class="block-content"></div>'
+      blocksInner().insertAdjacentHTML(
+        'beforeend',
+        `<div class="ls-block" blockid="next"><div class="editor-wrapper"><textarea></textarea></div></div>`
+      )
+      // The observer callback (a microtask, before paint) already dropped it; no debounce.
+      await Promise.resolve()
+      expect(marked()).toEqual([])
+
+      // Backspace removes the new block: the blank first bullet is the whole body again.
+      blocksInner().querySelector('[blockid="next"]')?.remove()
+      await Promise.resolve()
+      expect(marked().map((el) => el.getAttribute('blockid'))).toEqual(['note'])
+    } finally {
+      observer.destroy()
+      inlinePills.destroy()
+    }
+  })
+
+  it('shows the row on a page with only Block 1, hides the add button, and opens a blank note block', async () => {
+    setPage(PROPS)
+    const ensure = vi.spyOn(ctx.mutations, 'ensureDescriptionBlock').mockResolvedValue('new-note')
+    await manager.sync()
+    const r = row()!
+    expect(r.textContent).toBe(DESCRIPTION_PLACEHOLDER_TEXT)
+    expect(r.children.length).toBe(1) // text only, no bullet
+    expect(blocksInner().nextElementSibling).toBe(r)
+    expect(STYLES).toContain('[data-latm-mount="description-placeholder"] ~ .add-button-link-wrap')
+
+    // Zero churn on unchanged scans.
+    await manager.sync()
+    expect(row()).toBe(r)
+
+    // A click focuses and clicks: one write, then the editor opens on the returned block.
+    r.dispatchEvent(new Event('focus'))
+    r.click()
+    await vi.waitFor(() => expect(editBlock).toHaveBeenCalledWith('new-note'))
+    expect(ensure).toHaveBeenCalledTimes(1)
+    expect(ensure.mock.calls[0][0].originalName).toBe(task.originalName)
+
+    // Logseq renders the new block: the row gives way to the marked blank bullet.
+    blocksInner().insertAdjacentHTML('beforeend', blank('new-note'))
+    await manager.sync()
+    expect(row()).toBeNull()
+    expect(marked().map((el) => el.getAttribute('blockid'))).toEqual(['new-note'])
+  })
+
+  it('works with raw Block 1 shown', async () => {
+    ctx.store.updateSettings({ hideRawPropertiesOnEntityPages: false })
+    setPage(PROPS + blank())
+    await manager.sync()
+    expect(marked().length).toBe(1)
+  })
+
+  it('never appears on regular pages or the Tasks Hub, and is cleaned up on unmount', async () => {
+    setPage(PROPS + blank())
+    currentPage = { originalName: 'Some note', name: 'some note' }
+    await manager.sync()
+    expect(marked()).toEqual([])
+
+    currentPage = { originalName: task.originalName, name: task.lowerName }
+    await manager.sync()
+    expect(marked().length).toBe(1)
+    manager.destroy()
+    expect(marked()).toEqual([])
+  })
+
+  it('covers Task and Project items in the Right Sidebar', async () => {
+    const item = (name: string, blocks: string) => `
+      <div class="sidebar-item item-type-page">
+        <div class="sidebar-item-header"><a class="page-ref" data-ref="${name.toLowerCase()}">${name}</a></div>
+        <div class="sidebar-item-content"><div class="page"><div class="page-blocks-inner">${blocks}</div></div></div>
+      </div>`
+    setPage(PROPS + text('Body'), item(project.originalName, PROPS) + item(task.originalName, PROPS + blank('s-note')))
+    await manager.sync()
+    manager.syncRightSidebarPages()
+    const sidebar = document.querySelector('#right-sidebar') as HTMLElement
+    expect(sidebar.querySelectorAll('[data-latm-mount="description-placeholder"]').length).toBe(1)
+    expect(Array.from(sidebar.querySelectorAll(`.${DESCRIPTION_EMPTY_BLOCK_CLASS}`)).map((el) => el.getAttribute('blockid'))).toEqual(['s-note'])
+    // The main page has a body: nothing there.
+    expect(row()?.closest('#right-sidebar')).toBeTruthy()
+    expect(blocksInner().querySelector(`.${DESCRIPTION_EMPTY_BLOCK_CLASS}`)).toBeNull()
+  })
+})
+
+describe('EntityMutations.ensureDescriptionBlock (U-94)', () => {
+  let restore: (() => void) | null = null
+  afterEach(() => {
+    restore?.()
+    restore = null
+  })
+
+  function setup(blocks: string[]) {
+    const fake = createFakeLogseq({ pages: [{ name: 'Tasks/(T-1) A', uuid: 'page-t1', blocks }] })
+    restore = installFakeLogseq(fake)
+    const store = new TaskManagerStore()
+    const mutations = new EntityMutations(store, new TodoSyncManager(store))
+    const entity = { uuid: 'page-t1', originalName: 'Tasks/(T-1) A', lowerName: 'tasks/(t-1) a' }
+    return { fake, mutations, entity }
+  }
+
+  it('returns the existing first note block without writing', async () => {
+    const { fake, mutations, entity } = setup(['status:: Todo', ''])
+    const uuid = await mutations.ensureDescriptionBlock(entity)
+    expect(uuid).toBe(fake.inspect.blocks('page-t1')[1].uuid)
+    expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+  })
+
+  it('appends one blank note block below Block 1, never the placeholder text', async () => {
+    const { fake, mutations, entity } = setup(['status:: Todo'])
+    const uuid = await mutations.ensureDescriptionBlock(entity)
+    expect(fake.inspect.contents('page-t1')).toEqual(['status:: Todo', ''])
+    expect(fake.inspect.blocks('page-t1')[1].uuid).toBe(uuid)
+    expect(mutations.isEditedTouchSuppressed(entity.originalName)).toBe(true)
+  })
+
+  it('refuses a page that reads with no blocks (transient read)', async () => {
+    const { fake, mutations, entity } = setup([])
+    await expect(mutations.ensureDescriptionBlock(entity)).rejects.toThrow(/loading/)
+    expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+  })
+})

@@ -486,6 +486,11 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     exitEditingMode: vi.fn((_selectBlock?: boolean): void => {
       state.editingBlockUuid = null
     }),
+    editBlock: vi.fn(async (ref: BlockRef): Promise<void> => {
+      const block = findBlock(ref)
+      if (!block) throw new Error('[fake logseq] editBlock: block not found')
+      state.editingBlockUuid = block.uuid
+    }),
   }
 
   // ---------- DB / App / UI / settings ----------

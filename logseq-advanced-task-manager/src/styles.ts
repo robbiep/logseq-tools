@@ -44,6 +44,46 @@ export const STYLES = `
   display: none !important;
 }
 
+/* U-94: "Add description..." on Task/Project pages with no body content beyond Block 1
+   (host/descriptionPlaceholder.ts). Visual only: a pseudo-element on the blank first body
+   block (Logseq's own click-to-edit still applies), or a plugin row when there is no body
+   block, which replaces Logseq's "+" add button beside it. The text and the block's bullet
+   show only while no block of the page is being edited: Logseq swaps .block-content for the
+   editor, and on Enter / click-away it re-renders the blank block before the new block's editor
+   moves the page out of the empty state, which would otherwise flash the text for a frame. */
+.page-blocks-inner:not(:has(.editor-wrapper)) .ls-block.latm-description-empty .block-content::before {
+  content: 'Add description...';
+  color: var(--ls-primary-text-color, currentColor);
+  opacity: 0.35;
+  cursor: text;
+}
+
+.page-blocks-inner:not(:has(.editor-wrapper)) .ls-block.latm-description-empty .bullet-container {
+  visibility: hidden;
+}
+
+[data-latm-mount="description-placeholder"] ~ .add-button-link-wrap {
+  display: none !important;
+}
+
+.latm-description-placeholder {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 2px 0 2px 29px;
+  cursor: text;
+  outline: none;
+}
+
+.latm-description-placeholder-text {
+  color: var(--ls-primary-text-color, currentColor);
+  opacity: 0.35;
+}
+
+.latm-description-placeholder:focus .latm-description-placeholder-text {
+  visibility: hidden;
+}
+
 /* Hide native Logseq Hierarchy section on Tasks Management, Task, and Project pages */
 .latm-hide-hierarchy .page-hierarchy,
 .latm-hide-hierarchy .page-hierarchy-links,

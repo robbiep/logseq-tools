@@ -116,6 +116,8 @@ export class HostDomObserver {
         // Pre-hide / mount the main-view Tasks Hub or Task/Project view before paint (no
         // debounce, no IPC).
         this.pageViews.syncMainRoute()
+        // U-94: drop/show the "Add description..." placeholder before paint (no flicker).
+        this.pageViews.syncDescriptionPlaceholders()
         // Hide Task/Project Block 1 in Linked/Unlinked References before paint (U-19).
         syncReferenceEntityProps(this.doc)
         if (mutations.some(mutationTouchesRightSidebar)) {
