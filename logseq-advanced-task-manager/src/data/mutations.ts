@@ -436,8 +436,9 @@ export class EntityMutations {
     this.recentRenameSources.clear()
     this.ownPageMoves.clear()
     this.suppressedEditedPages.clear()
-    this.block1ToggleWrites.clear()
+    this.block1Writes.clear()
     this.block1TogglePending.clear()
+    this.block1ToggleConfirmed.clear()
   }
 
   /**
@@ -1159,35 +1160,26 @@ export class EntityMutations {
     this.store.upsertLocalEntities(targets.map(({ before, order }) => ({ ...before, order })))
 
     let written = 0
-    const landed = new Map<T, string>()
-    // Mirrors the written Block 1 into the store (no notify: the ranks already show). Looked up
-    // by uuid (`liveRecord`): the entity may have been renamed while its rank was written.
-    const syncLanded = () => {
-      if (this.store.graphEpoch !== epoch) return
-      const synced: T[] = []
-      for (const [before, block1Content] of landed) {
-        const latest = this.liveRecord(before)
-        if (!latest) continue
-        synced.push({
-          ...latest,
-          ...block1RecordFields(block1Content),
-        })
-      }
-      this.store.upsertLocalEntities(synced, false)
-    }
     try {
       for (const { before, order } of targets) {
         this.assertGraph(epoch)
-        this.suppressEditedTouch(before.originalName)
-        const block1Content = await this.writeEntityOrder(before, order, epoch)
+        const target = this.liveRecord(before) ?? before
+        this.suppressEditedTouch(target.originalName)
+        const block1Content = await this.writeEntityOrder(target, order, epoch)
         written++
-        landed.set(before, block1Content)
         // The write landed in this graph; never mirror it into a newer graph's store.
         this.assertGraphAfterWrite(epoch)
+        // Mirror the written Block 1 into the store right away (no notify: the ranks already
+        // show) so a later write on this page cannot be overwritten by a deferred sync.
+        const latest = this.liveRecord(before)
+        if (latest) {
+          this.store.upsertLocalEntity(
+            { ...latest, ...this.block1FieldsForStore(latest, block1Content) },
+            false
+          )
+        }
       }
-      syncLanded()
     } catch (err) {
-      syncLanded()
       if (this.store.graphEpoch === epoch) {
         const reverted: T[] = []
         for (const { before, order } of targets.slice(written)) {
@@ -1252,87 +1244,179 @@ export class EntityMutations {
    * the graph is re-checked around the write. A Block 1 that is not a properties block cannot
    * hold the toggle: the write fails.
    *
-   * Optimistic: the new value shows at once (one notify); on failure it goes back to the
-   * previous value unless something newer replaced it, and the error is rethrown. A no-op (the
-   * record already holds `expanded` with no write of this toggle pending, or the entity is gone)
-   * writes nothing.
+   * Optimistic: the new value shows at once (one notify); on failure, once no newer write of the
+   * same toggle is queued behind it, it reverts to the last confirmed (pre-optimistic or
+   * last-persisted) value rather than a failed optimistic value, and the error is rethrown. A
+   * no-op (the record already holds `expanded` with no write of this toggle pending, or the entity
+   * is gone) writes nothing.
    */
   private updateEntityBlock1Toggle(entity: EntityRecord, field: Block1ToggleField, expanded: boolean): Promise<void> {
     const epoch = this.store.graphEpoch
     const existing = this.liveRecord(entity)
     if (!existing) return Promise.resolve()
-    const pageKey = existing.uuid ?? existing.lowerName
+    const pageKey = this.block1PageKey(existing)
     const fieldKey = `${field}:${pageKey}`
-    if (!this.block1TogglePending.has(fieldKey) && existing[field] === expanded) return Promise.resolve()
-    const previous = existing[field]
+    const pendingCount = this.block1TogglePending.get(fieldKey) ?? 0
+    if (pendingCount === 0 && existing[field] === expanded) return Promise.resolve()
+    if (!this.block1ToggleConfirmed.has(fieldKey)) {
+      this.block1ToggleConfirmed.set(fieldKey, existing[field])
+    }
 
     // Synchronous (before the first await), so the header re-renders right away.
-    if (previous !== expanded) this.store.upsertLocalEntity({ ...existing, [field]: expanded })
-    // Every toggle write of one page (either field) is queued behind the previous one, so a quick
-    // expand → collapse never lands out of order and each read-modify-write of Block 1 sees what
-    // the previous one wrote.
-    const tail = this.block1ToggleWrites.get(pageKey)
-    const run = (tail ?? Promise.resolve())
-      .catch(() => {})
-      .then(() => this.writeEntityBlock1Toggle(existing, field, expanded, previous, epoch))
-    this.block1ToggleWrites.set(pageKey, run)
-    this.block1TogglePending.set(fieldKey, (this.block1TogglePending.get(fieldKey) ?? 0) + 1)
+    if (existing[field] !== expanded) this.store.upsertLocalEntity({ ...existing, [field]: expanded })
+    this.block1TogglePending.set(fieldKey, pendingCount + 1)
+
+    let cleaned = false
     const cleanup = () => {
-      if (this.block1ToggleWrites.get(pageKey) === run) this.block1ToggleWrites.delete(pageKey)
+      if (cleaned) return
+      cleaned = true
+      if (this.store.graphEpoch !== epoch) return
       const left = (this.block1TogglePending.get(fieldKey) ?? 1) - 1
       if (left > 0) this.block1TogglePending.set(fieldKey, left)
-      else this.block1TogglePending.delete(fieldKey)
+      else {
+        this.block1TogglePending.delete(fieldKey)
+        this.block1ToggleConfirmed.delete(fieldKey)
+      }
     }
-    run.then(cleanup, cleanup)
+
+    // Every Block 1 write of one page (toggles, field edits, custom properties, orders, renames)
+    // shares `block1Writes` (`withBlock1WriteLock`), so expanding a section and immediately
+    // editing a property/status never reads a stale Block 1 or clobbers either change. When a
+    // rename of this ticket is in flight, wait for it outside the Block 1 lock (lock order:
+    // `renameLocks` → `block1Writes`) so the toggle targets the renamed page.
+    const run = (async () => {
+      try {
+        if (this.isRenaming(existing.ticketId)) {
+          await this.whenRenameSettled(existing.ticketId)
+        }
+        await this.withBlock1WriteLock(pageKey, epoch, async () => {
+          try {
+            await this.writeEntityBlock1Toggle(existing, field, expanded, epoch, pageKey, fieldKey)
+          } finally {
+            cleanup()
+          }
+        })
+      } finally {
+        cleanup()
+      }
+    })()
     return run
   }
 
-  /** Tail of each page's queued section toggle writes (uuid, else lower name); see `updateEntityBlock1Toggle`. */
-  private readonly block1ToggleWrites = new Map<string, Promise<void>>()
+  /** Tail of each page's queued Block 1 writes (lower-cased page uuid, else lower name). */
+  private readonly block1Writes = new Map<string, Promise<void>>()
   /** Queued/in-flight toggle writes per `<field>:<page key>`. */
   private readonly block1TogglePending = new Map<string, number>()
+  /**
+   * Last confirmed (pre-optimistic or last-persisted) value per `<field>:<page key>` while at
+   * least one toggle write is pending, so rapid double-toggle failures revert to the true
+   * confirmed value instead of an earlier failed optimistic value.
+   */
+  private readonly block1ToggleConfirmed = new Map<string, boolean>()
+
+  private block1PageKey(entity: Pick<EntityRecord, 'uuid' | 'lowerName'>): string {
+    return (entity.uuid ?? entity.lowerName).toLowerCase()
+  }
+
+  /**
+   * Runs `fn` after every earlier Block 1 write queued for `pageKey` has settled, so concurrent
+   * Block 1 read-modify-writes on one page never interleave or clobber each other. A rejection
+   * propagates to the caller without poisoning the queue. Not reentrant.
+   */
+  private withBlock1WriteLock<T>(
+    pageKey: string,
+    epoch: number,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const key = pageKey.toLowerCase()
+    const prev = this.block1Writes.get(key) ?? Promise.resolve()
+    const run = prev.then(fn)
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    )
+    this.block1Writes.set(key, tail)
+    void tail.then(() => {
+      if (this.store.graphEpoch === epoch && this.block1Writes.get(key) === tail) {
+        this.block1Writes.delete(key)
+      }
+    })
+    return run
+  }
+
+  /**
+   * `block1RecordFields(content)` with any still-pending optimistic section toggle
+   * (`propsExpanded` / `tasksExpanded`) preserved from `live`, so an earlier Block 1 write
+   * mirroring its result into the store never clobbers a newer queued toggle.
+   */
+  private block1FieldsForStore(
+    live: EntityRecord,
+    content: string
+  ): ReturnType<typeof block1RecordFields> {
+    const fields = block1RecordFields(content)
+    const pageKey = this.block1PageKey(live)
+    for (const f of BLOCK1_TOGGLE_FIELDS) {
+      if (this.block1TogglePending.has(`${f}:${pageKey}`)) fields[f] = live[f]
+    }
+    return fields
+  }
 
   private async writeEntityBlock1Toggle(
     existing: EntityRecord,
     field: Block1ToggleField,
     expanded: boolean,
-    previous: boolean,
-    epoch: number
+    epoch: number,
+    pageKey: string,
+    fieldKey: string
   ): Promise<void> {
-    const pageKey = existing.uuid ?? existing.lowerName
     try {
       this.assertGraph(epoch)
-      this.suppressEditedTouch(existing.originalName)
-      const block1Content = await this.patchPageBlock1(existing, {}, epoch, {
+      const target = this.liveRecord(existing)
+      if (!target) return
+      this.suppressEditedTouch(target.originalName)
+      const pageUuid = target.uuid ?? (await this.resolveEntityPageUuid(target, epoch))
+      const block1Content = await this.patchPageBlock1Locked(pageUuid, target, {}, epoch, {
         onlyExistingPropertiesBlock: true,
         meta: (current) => ({ ...current, [field]: expanded }),
       })
       if (block1Content === null) {
-        const page = await logseq.Editor.getPage(existing.uuid ?? existing.originalName)
+        const page = await logseq.Editor.getPage(target.uuid ?? target.originalName)
         this.assertGraph(epoch)
-        if (!page) throw new Error(`Page "${existing.originalName}" no longer exists.`)
-        throw new Error(`Could not save the ${BLOCK1_TOGGLE_LABELS[field]} toggle of "${existing.originalName}".`)
+        if (!page) throw new Error(`Page "${target.originalName}" no longer exists.`)
+        throw new Error(`Could not save the ${BLOCK1_TOGGLE_LABELS[field]} toggle of "${target.originalName}".`)
       }
       // The write landed in this graph; never mirror it into a newer graph's store.
       this.assertGraphAfterWrite(epoch)
-      const latest = this.liveRecord(existing)
+      this.block1ToggleConfirmed.set(fieldKey, expanded)
+      const latest = this.liveRecord(target)
       // No notify: the toggle already shows; this only syncs the raw Block 1 fields. A newer
       // toggle (of this or the other field) still queued or in flight keeps its own optimistic
       // value instead of the one just read back.
       if (latest) {
+        if (latest.lowerName !== target.lowerName) this.suppressEditedTouch(latest.originalName)
         const keep: Partial<Record<Block1ToggleField, boolean>> = {}
         for (const f of BLOCK1_TOGGLE_FIELDS) {
-          const newer = f === field ? latest[f] !== expanded : this.block1TogglePending.has(`${f}:${pageKey}`)
+          const count = this.block1TogglePending.get(`${f}:${pageKey}`) ?? 0
+          const newer = f === field ? count > 1 || latest[f] !== expanded : count > 0
           if (newer) keep[f] = latest[f]
         }
         this.store.upsertLocalEntity({ ...latest, ...block1RecordFields(block1Content), ...keep }, false)
       }
     } catch (err) {
       if (this.store.graphEpoch === epoch) {
+        const hasNewerForField = (this.block1TogglePending.get(fieldKey) ?? 1) > 1
+        const confirmed = this.block1ToggleConfirmed.get(fieldKey)
         const latest = this.liveRecord(existing)
-        // Only undo our own optimistic value, never a newer change.
-        if (latest && latest[field] === expanded && previous !== expanded) {
-          this.store.upsertLocalEntity({ ...latest, [field]: previous })
+        // Only undo our own optimistic value when no newer write of this toggle is queued behind
+        // us, reverting to the last confirmed value (never a failed optimistic value).
+        if (
+          !hasNewerForField &&
+          latest &&
+          latest[field] === expanded &&
+          confirmed !== undefined &&
+          confirmed !== expanded
+        ) {
+          this.store.upsertLocalEntity({ ...latest, [field]: confirmed })
         }
       }
       throw err
@@ -1444,6 +1528,10 @@ export class EntityMutations {
     // The block write landed in this graph; never mirror it into a newer graph's store.
     this.assertGraphAfterWrite(epoch)
 
+    const live = this.liveRecord(existing)
+    // Deleted while the write was in flight: nothing to mirror.
+    if (!live) return
+
     // Only what this edit changed, applied to the record as it is now (see `liveRecord`).
     const changes: Partial<TaskRecord> = {
       ...(patch.status !== undefined ? { status: patch.status } : {}),
@@ -1457,12 +1545,8 @@ export class EntityMutations {
         : {}),
       ...(shouldTouchEdited ? { editedAt: nextEditedAt } : {}),
       ...(statusChanged ? { statusChangedAt: nextStatusChangedAt } : {}),
-      ...block1RecordFields(nextBlock1),
+      ...this.block1FieldsForStore(live, nextBlock1),
     }
-
-    const live = this.liveRecord(existing)
-    // Deleted while the write was in flight: nothing to mirror.
-    if (!live) return
 
     const cascadeProject =
       opts.cascadeProject !== false &&
@@ -1637,7 +1721,7 @@ export class EntityMutations {
         : {}),
       ...(shouldTouchEdited ? { editedAt: nextEditedAt } : {}),
       ...(statusChanged ? { statusChangedAt: nextStatusChangedAt } : {}),
-      ...block1RecordFields(nextBlock1),
+      ...this.block1FieldsForStore(live, nextBlock1),
     })
   }
 
@@ -1727,7 +1811,7 @@ export class EntityMutations {
       this.store.upsertLocalEntity({
         ...renamedEntity,
         editedAt: nowTs,
-        ...block1RecordFields(nextBlock1),
+        ...this.block1FieldsForStore(renamedEntity, nextBlock1),
       })
     }
   }
@@ -2431,7 +2515,7 @@ export class EntityMutations {
         let next: EntityRecord =
           repaired === null || repaired.content === live.rawBlock1Content
             ? live
-            : { ...live, ...block1RecordFields(repaired.content) }
+            : { ...live, ...this.block1FieldsForStore(live, repaired.content) }
         if (hasLinkKey && live.entityType === 'task') {
           if (entityType === 'project' && (live.project ?? '').toLowerCase() === oldLower) {
             next = { ...(next as TaskRecord), project: newPageName }
@@ -2870,7 +2954,7 @@ export class EntityMutations {
         this.assertGraph(epoch)
         const fields = block1RecordFields(nextBlock1)
         const live = this.liveRecord(entity)
-        if (live) this.store.upsertLocalEntity({ ...live, ...fields }, false)
+        if (live) this.store.upsertLocalEntity({ ...live, ...this.block1FieldsForStore(live, nextBlock1) }, false)
         // An old key still present (and not re-created by a swap) was skipped: the page already
         // had the new key.
         const targetsOfRename = new Set(map.values())
@@ -2965,7 +3049,10 @@ export class EntityMutations {
         this.assertGraph(epoch)
         const live = this.liveRecord(entity)
         if (live) {
-          this.store.upsertLocalEntity({ ...live, ...planned.fields, ...block1RecordFields(nextBlock1) } as EntityRecord, false)
+          this.store.upsertLocalEntity(
+            { ...live, ...planned.fields, ...this.block1FieldsForStore(live, nextBlock1) } as EntityRecord,
+            false
+          )
         }
         result.updatedCount++
       } catch (err) {
@@ -3012,7 +3099,7 @@ export class EntityMutations {
           const live = this.liveRecord(task)
           if (live) {
             this.store.upsertLocalEntity(
-              { ...live, status: nextStatus, ...block1RecordFields(nextBlock1) },
+              { ...live, status: nextStatus, ...this.block1FieldsForStore(live, nextBlock1) },
               false
             )
           }
@@ -3050,7 +3137,7 @@ export class EntityMutations {
           const live = this.liveRecord(project)
           if (live) {
             this.store.upsertLocalEntity(
-              { ...live, status: nextStatus, ...block1RecordFields(nextBlock1) },
+              { ...live, status: nextStatus, ...this.block1FieldsForStore(live, nextBlock1) },
               false
             )
           }
@@ -3225,7 +3312,28 @@ export class EntityMutations {
     } = {}
   ): Promise<string | null> {
     this.assertGraph(epoch)
-    const pageUuid = await this.resolveEntityPageUuid(entity, epoch)
+    const pageUuid = entity.uuid ?? (await this.resolveEntityPageUuid(entity, epoch))
+    return this.withBlock1WriteLock(pageUuid, epoch, () =>
+      this.patchPageBlock1Locked(pageUuid, entity, updates, epoch, opts)
+    )
+  }
+
+  /**
+   * Inner read-modify-write of `patchPageBlock1`. Callers MUST hold `withBlock1WriteLock(pageUuid)`
+   * so no two Block 1 writes for the same page interleave.
+   */
+  private async patchPageBlock1Locked(
+    pageUuid: string,
+    entity: PageIdentity,
+    updates: Block1Updates,
+    epoch: number,
+    opts: {
+      onlyExistingPropertiesBlock?: boolean
+      meta?: Block1MetaUpdate
+      renameKeys?: ReadonlyMap<string, string>
+    } = {}
+  ): Promise<string | null> {
+    this.assertGraph(epoch)
     const blocks = await logseq.Editor.getPageBlocksTree(pageUuid)
     this.assertGraph(epoch)
 
@@ -3374,7 +3482,7 @@ export class EntityMutations {
       ...current,
       editedAt: nowTs,
       ...(stampStatus ? { statusChangedAt: nowTs } : {}),
-      ...(current === existing ? block1RecordFields(nextBlock1) : {}),
+      ...(current === existing ? this.block1FieldsForStore(current, nextBlock1) : {}),
     })
     return true
   }
@@ -3401,7 +3509,7 @@ export class EntityMutations {
     this.assertGraphAfterWrite(epoch)
     if (nextBlock1 === null) return
     const latest = this.liveRecord(entity)
-    if (latest) this.store.upsertLocalEntity({ ...latest, ...block1RecordFields(nextBlock1) })
+    if (latest) this.store.upsertLocalEntity({ ...latest, ...this.block1FieldsForStore(latest, nextBlock1) })
   }
 
   /**

@@ -122,4 +122,45 @@ describe('Task/Project header title edit (T-03)', () => {
       true
     )
   })
+
+  it('the Tasks toggle waits for a blur-triggered rename before writing tasksExpanded', async () => {
+    const store = createMockStore()
+    const project = createProjectRecord({ numericId: 5, title: 'Original', uuid: 'page-p5' })
+    store.upsertLocalEntity(project, false)
+
+    let releaseRename!: () => void
+    const renameGate = new Promise<void>((r) => (releaseRename = r))
+    const renameEntity = vi.fn(async (_oldName: string, newTitle: string) => {
+      await renameGate
+      const nextName = `Projects/(P-5) ${newTitle.trim()}`
+      store.renameLocalEntity(project.originalName, nextName)
+      return { newPageName: nextName, titleChanged: false, renamed: true }
+    })
+    const ctx = createMockUiContext({
+      store,
+      mutations: createMockMutations({ renameEntity }, { store }),
+    })
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderProjectHeader(container, ctx, project, projectState())
+
+    const input = openTitleEdit(container)
+    input.focus()
+    input.value = 'Renamed'
+
+    ;(container.querySelector('[data-latm-tasks-toggle="project"]') as HTMLElement).click()
+
+    // Blur started the rename; the toggle must NOT race ahead before the rename finishes.
+    await vi.waitFor(() => expect(renameEntity).toHaveBeenCalledWith(project.originalName, 'Renamed'))
+    expect(ctx.mutations.updateEntityTasksExpanded).not.toHaveBeenCalled()
+
+    releaseRename()
+    await vi.waitFor(() =>
+      expect(ctx.mutations.updateEntityTasksExpanded).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ originalName: 'Projects/(P-5) Renamed' }),
+        true
+      )
+    )
+  })
 })
