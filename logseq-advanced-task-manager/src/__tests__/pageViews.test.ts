@@ -2977,7 +2977,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       '.latm-entity-wide .latm-entity-page .latm-header-props-toggle-cell .latm-side-panel-toggle { display: inline-flex; }'
     )
     expect(wide).toContain(
-      '.latm-entity-wide .latm-entity-page.latm-entity-side-panel { display: grid; grid-template-columns: minmax(0, 1fr) 295px; grid-template-rows: repeat(8, max-content) 1fr; column-gap: 28px; align-items: start; }'
+      '.latm-entity-wide .latm-entity-page.latm-entity-side-panel { display: grid; grid-template-columns: minmax(0, 1fr) 295px; grid-template-rows: repeat(16, max-content) 1fr; column-gap: 28px; align-items: start; }'
     )
     expect(wide).not.toMatch(/\.latm-entity-page \{/)
     expect(wide).toContain(

@@ -169,7 +169,7 @@ export const ENTITY_COMPACT_HEADER_RULES = `
  *   `#main-content-container`, off by default), `.cp__sidebar-main-content` is auto-widened like
  *   the Hub (up to 1000px, full width in Logseq Wide Mode; Logseq's default width otherwise) and
  *   `.latm-entity-page` (Logseq's main `.page`) becomes a `minmax(0, 1fr) 295px` grid with
- *   `repeat(8, max-content) 1fr` rows. Every other direct child (the `.relative` wrapper with the
+ *   `repeat(16, max-content) 1fr` rows. Every other direct child (the `.relative` wrapper with the
  *   header, `.page-blocks-inner` and `.add-block`, the Status Change History mount, `.references`)
  *   flows in column 1 in DOM order; the `entity-rail` mount sits in column 2 spanning `1 / -1`
  *   (so excess rail height is absorbed solely by the trailing `1fr` track rather than opening gaps
@@ -209,7 +209,7 @@ export const ENTITY_WIDE_RULES = `
 .latm-entity-wide .latm-entity-page.latm-entity-side-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 295px;
-  grid-template-rows: repeat(8, max-content) 1fr;
+  grid-template-rows: repeat(16, max-content) 1fr;
   column-gap: 28px;
   align-items: start;
 }
