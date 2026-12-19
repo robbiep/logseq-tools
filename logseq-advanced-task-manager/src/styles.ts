@@ -244,13 +244,8 @@ export const ENTITY_WIDE_RULES = `
   display: inline-flex;
 }
 
-.latm-entity-page.latm-entity-side-panel .latm-entity-header {
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-}
-
+/* RED-18: the left header keeps the single-column card (border, radius, padding, background);
+   only its (i), ... and properties region move to the rail. */
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn,
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-entity-menu-btn,
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props {
@@ -260,11 +255,6 @@ export const ENTITY_WIDE_RULES = `
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card {
   padding-top: 0;
   border-top: none;
-}
-
-.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card[data-latm-tasks-state="collapsed"] {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22));
 }
 `
 

@@ -2974,22 +2974,18 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     expect(wide).toContain(
       '.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body { margin-top: 16px; }'
     )
-    // Flat header without (i) or the inline properties region; Tasks without its top divider/padding.
-    expect(wide).toContain(
-      '.latm-entity-page.latm-entity-side-panel .latm-entity-header { padding: 0; border: none; border-radius: 0; background: transparent; }'
-    )
+    // RED-18: the header keeps the single-column card styling (no flattening override), minus
+    // (i), ... and the inline properties region; Tasks without its top divider/padding.
+    expect(wide).not.toMatch(/latm-entity-side-panel \.latm-entity-header \{/)
     expect(wide).toContain(
       '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn, .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-entity-menu-btn, .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props { display: none; }'
     )
     expect(wide).toContain(
       '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card { padding-top: 0; border-top: none; }'
     )
-    // RED-15: a bottom divider only while Tasks/Subtasks is collapsed (expanded: none).
-    expect(wide).toContain(
-      '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card[data-latm-tasks-state="collapsed"] { padding-bottom: 10px; border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22)); }'
-    )
-    expect(wide).not.toContain('[data-latm-tasks-state="expanded"]')
-    expect((wide.match(/border-bottom/g) ?? []).length).toBe(1)
+    // RED-18: the card border separates the header from the notes, so no Tasks/Subtasks divider.
+    expect(wide).not.toContain('data-latm-tasks-state')
+    expect(wide).not.toContain('border-bottom')
     // The base (Default / compact) styles never key on the section state.
     expect(STYLES.replace(ENTITY_WIDE_RULES, '')).not.toContain('data-latm-tasks-state')
     // Never scoped to the Right Sidebar's compact items.
