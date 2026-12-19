@@ -32,9 +32,11 @@ import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
 import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
 import {
+  captureEntityTasksSectionState,
   closeTasksDisplayPopoverIn,
   createEntityTasksSection,
   createShowCompletedToggle,
+  restoreEntityTasksSectionState,
 } from './entityTasksSection'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
@@ -114,6 +116,7 @@ export function renderTaskHeader(
   const { doc, store, mutations } = ctx
   const settings = store.settings
 
+  const tasksSectionSnapshot = captureEntityTasksSectionState(container, task)
   releaseTaskHeader(container)
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
@@ -351,7 +354,7 @@ export function renderTaskHeader(
   if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
   if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
 
-  const renderSubtasksList = (listWrap: HTMLElement) => {
+  const renderSubtasksList = (listWrap: HTMLElement, bulkBarHost: HTMLElement) => {
     const latestSettings = store.settings
     // Search and Show Completed filter the descendants; `renderGroupedList` keeps a match's
     // filtered-out ancestors as context rows, so the nested hierarchy stays. Always custom
@@ -390,6 +393,7 @@ export function renderTaskHeader(
       expandedSubtasks: uiState.expandedSubtasks,
       selectedTasks: uiState.selectedTasks,
       selectionAnchor: uiState.selectionAnchor,
+      bulkBarHost,
       dismissSelectionOnOutsideClick: true,
       selectRowsOnClickWhenSelecting: true,
       emptyMessage: uiState.search || uiState.showCompleted === false
@@ -446,6 +450,7 @@ export function renderTaskHeader(
   activeControllers.push(subtasksSection)
   card.appendChild(subtasksSection.el)
   container.appendChild(card)
+  restoreEntityTasksSectionState(container, tasksSectionSnapshot)
   flushPendingKeyboardGrabFocus(container)
 }
 

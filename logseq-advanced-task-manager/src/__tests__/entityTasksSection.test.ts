@@ -696,3 +696,176 @@ describe('section CSS (RED-5)', () => {
     expect(narrowAt).toBeLessThan(STYLES.indexOf(`${ENTITY_COMPACT_HEADER_QUERY} {`))
   })
 })
+
+describe('RED-CLEAN-2 selection parity, bulk bar clipping, and scroll/search preservation', () => {
+  it('gives Project Tasks selection parity: row-click selection and outside-click dismissal', () => {
+    const tasks = [
+      createTaskRecord({ numericId: 1, ...inProject, title: 'One' }),
+      createTaskRecord({ numericId: 2, ...inProject, title: 'Two' }),
+    ]
+    const state = projectState()
+    renderProjectHeader(container, ctxWith(tasks), project, state)
+
+    // Select T-1 via checkbox.
+    const chk1 = q<HTMLInputElement>('[data-latm-row-select="T-1"]')!
+    chk1.click()
+    expect(state.selectedTasks?.has(tasks[0].lowerName)).toBe(true)
+    expect(q('[data-latm-bulk-bar="true"]')?.textContent).toContain('1 selected')
+
+    // While selecting, clicking row T-2's title adds T-2 instead of opening inline edit.
+    const row2Title = q('[data-latm-task-ticket="T-2"] .latm-row-title-area')!
+    row2Title.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    expect(state.selectedTasks?.has(tasks[1].lowerName)).toBe(true)
+    expect(q('[data-latm-bulk-bar="true"]')?.textContent).toContain('2 selected')
+
+    // Clicking a bulk bar control (mounted outside the list) must keep selection alive.
+    const statusBulkBtn = q<HTMLButtonElement>('[data-latm-bulk-action="status"]')!
+    statusBulkBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    statusBulkBtn.click()
+    expect(state.selectedTasks?.size).toBe(2)
+    expect(q('[data-latm-bulk-bar="true"]')).not.toBeNull()
+    closeAllPopovers()
+
+    // Clicking outside the list dismisses selection (matches Task Subtasks & Tasks Hub).
+    const outside = document.createElement('div')
+    document.body.appendChild(outside)
+    outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    expect(state.selectedTasks?.size).toBe(0)
+    expect(q('[data-latm-bulk-bar="true"]')).toBeNull()
+  })
+
+  it.each(['project', 'task'] as const)(
+    '%s: mounts the bulk bar above .latm-tasks-scroll so a 1-row list never clips or obscures the row',
+    (kind) => {
+      const parent = createTaskRecord({ tasksExpanded: true, numericId: 10, ...inProject })
+      const single = createTaskRecord({
+        numericId: 11,
+        title: 'Only row',
+        ...(kind === 'project' ? inProject : { parentTask: parent.originalName }),
+      })
+      const ctx = ctxWith(kind === 'project' ? [single] : [parent, single])
+      if (kind === 'project') renderProjectHeader(container, ctx, project, projectState())
+      else renderTaskHeader(container, ctx, parent, taskState())
+
+      const scrollBox = q('[data-latm-tasks-scroll]')!
+      const bulkHost = q<HTMLElement>('.latm-tasks-section > .latm-bulk-bar-host.latm-tasks-bulk-bar-host')!
+      expect(bulkHost).not.toBeNull()
+      expect(scrollBox.contains(bulkHost)).toBe(false)
+      expect(bulkHost.nextElementSibling).toBe(scrollBox)
+      expect(bulkHost.style.display).toBe('none')
+
+      q<HTMLInputElement>('[data-latm-row-select="T-11"]')!.click()
+      expect(bulkHost.style.display).toBe('flex')
+      expect(bulkHost.querySelector('[data-latm-bulk-bar="true"]')?.textContent).toContain('1 selected')
+      // No zero-height floating bulk bar inside the scroll container covering the single row.
+      expect(scrollBox.querySelector('[data-latm-bulk-bar="true"]')).toBeNull()
+      expect(scrollBox.querySelector('[data-latm-task-ticket="T-11"]')).not.toBeNull()
+
+      // Filtering to 0 matches clears and hides the external bulk bar cleanly.
+      q<HTMLButtonElement>('[data-latm-tasks-search-btn]')!.click()
+      typeSearch('no-such-task')
+      expect(bulkHost.style.display).toBe('none')
+      expect(bulkHost.querySelector('[data-latm-bulk-bar="true"]')).toBeNull()
+    }
+  )
+
+  it('styles the detail-page bulk bar host in-flow (height: auto, position: static) above the scroll box', () => {
+    const start = STYLES.indexOf('\n.latm-tasks-section > .latm-bulk-bar-host.latm-tasks-bulk-bar-host {')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const rule = STYLES.slice(start, STYLES.indexOf('}', start))
+    expect(rule).toContain('position: static;')
+    expect(rule).toContain('height: auto;')
+    expect(rule).toContain('block-size: auto;')
+  })
+
+  it.each(['project', 'task'] as const)(
+    '%s: preserves [data-latm-tasks-scroll] scrollTop and edge shadows across header re-renders',
+    (kind) => {
+      const parent = createTaskRecord({ tasksExpanded: true, numericId: 10, ...inProject })
+      const children = Array.from({ length: 12 }, (_, i) =>
+        createTaskRecord({
+          numericId: 20 + i,
+          title: `Task ${i}`,
+          ...(kind === 'project' ? inProject : { parentTask: parent.originalName }),
+        })
+      )
+      const ctx = ctxWith(kind === 'project' ? children : [parent, ...children])
+      const pState = projectState()
+      const tState = taskState()
+      const render = () => {
+        if (kind === 'project') renderProjectHeader(container, ctx, project, pState)
+        else renderTaskHeader(container, ctx, parent, tState)
+      }
+
+      render()
+      const firstBox = q('[data-latm-tasks-scroll]')!
+      firstBox.scrollTop = 145
+
+      // Simulate a store-triggered header re-render after editing a task.
+      render()
+      const rebuiltBox = q('[data-latm-tasks-scroll]')!
+      expect(rebuiltBox).not.toBe(firstBox)
+      expect(rebuiltBox.scrollTop).toBe(145)
+      expect(rebuiltBox.hasAttribute('data-latm-scroll-up')).toBe(true)
+    }
+  )
+
+  it.each(['project', 'task'] as const)(
+    '%s: preserves active search input focus and cursor selection across header re-renders',
+    (kind) => {
+      const parent = createTaskRecord({ tasksExpanded: true, numericId: 10, ...inProject })
+      const child = createTaskRecord({
+        numericId: 11,
+        title: 'Beta docs',
+        ...(kind === 'project' ? inProject : { parentTask: parent.originalName }),
+      })
+      const ctx = ctxWith(kind === 'project' ? [child] : [parent, child])
+      const pState = projectState()
+      const tState = taskState()
+      const render = () => {
+        if (kind === 'project') renderProjectHeader(container, ctx, project, pState)
+        else renderTaskHeader(container, ctx, parent, tState)
+      }
+
+      render()
+      q<HTMLButtonElement>('[data-latm-tasks-search-btn]')!.click()
+      typeSearch('beta')
+      const firstInput = q<HTMLInputElement>('[data-latm-tasks-search-input]')!
+      firstInput.focus()
+      firstInput.setSelectionRange(1, 3)
+
+      // Store update re-renders the header while typing in the search input.
+      render()
+      const rebuiltInput = q<HTMLInputElement>('[data-latm-tasks-search-input]')!
+      expect(rebuiltInput).not.toBe(firstInput)
+      expect(document.activeElement).toBe(rebuiltInput)
+      expect(rebuiltInput.value).toBe('beta')
+      expect(rebuiltInput.selectionStart).toBe(1)
+      expect(rebuiltInput.selectionEnd).toBe(3)
+
+      // When search input is NOT focused, a re-render must not steal focus back to it.
+      rebuiltInput.blur()
+      expect(document.activeElement).not.toBe(rebuiltInput)
+      render()
+      expect(document.activeElement).not.toBe(q('[data-latm-tasks-search-input]'))
+    }
+  )
+
+  it('does not leak scrollTop or search focus when rendering a different entity into the same container', () => {
+    const otherProject = createProjectRecord({ numericId: 2, title: 'Beta', tasksExpanded: true })
+    const tasks = [
+      createTaskRecord({ numericId: 1, ...inProject, title: 'One' }),
+      createTaskRecord({ numericId: 2, project: otherProject.originalName, title: 'Two' }),
+    ]
+    const ctx = ctxWith(tasks, [project, otherProject])
+    const state1 = projectState()
+    renderProjectHeader(container, ctx, project, state1)
+    q('[data-latm-tasks-scroll]')!.scrollTop = 120
+    q<HTMLButtonElement>('[data-latm-tasks-search-btn]')!.click()
+    q<HTMLInputElement>('[data-latm-tasks-search-input]')!.focus()
+
+    renderProjectHeader(container, ctx, otherProject, projectState({ searchOpen: true }))
+    expect(q('[data-latm-tasks-scroll]')!.scrollTop).toBe(0)
+    expect(document.activeElement).not.toBe(q('[data-latm-tasks-search-input]'))
+  })
+})

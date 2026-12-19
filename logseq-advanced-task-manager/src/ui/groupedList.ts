@@ -212,6 +212,11 @@ export interface GroupedListOptions {
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
   selectionAnchor?: { current: string | null }
+  /**
+   * Optional external `.latm-bulk-bar-host` mounted outside the list (e.g., above
+   * `.latm-tasks-scroll` in detail pages so short lists never clip the bulk bar or hide rows).
+   */
+  bulkBarHost?: HTMLElement
   dismissSelectionOnOutsideClick?: boolean
   selectRowsOnClickWhenSelecting?: boolean
   onSelectionChange?: () => void
@@ -465,6 +470,10 @@ export function renderGroupedList(
 
   if (groups.length === 0) {
     container.classList.remove('latm-has-selection')
+    if (opts.bulkBarHost) {
+      opts.bulkBarHost.textContent = ''
+      opts.bulkBarHost.style.display = 'none'
+    }
     clearKeyboardGrab(doc, TASK_DRAG_SCOPE)
     const empty = doc.createElement('div')
     empty.className = 'latm-empty-state'
@@ -473,9 +482,19 @@ export function renderGroupedList(
     return
   }
 
-  const bulkBarHost = doc.createElement('div')
-  bulkBarHost.className = 'latm-bulk-bar-host'
-  container.appendChild(bulkBarHost)
+  let bulkBarHost: HTMLElement
+  if (opts.bulkBarHost) {
+    bulkBarHost = opts.bulkBarHost
+    const externalHost = opts.bulkBarHost
+    activeCleanups.push(() => {
+      externalHost.textContent = ''
+      externalHost.style.display = 'none'
+    })
+  } else {
+    bulkBarHost = doc.createElement('div')
+    bulkBarHost.className = 'latm-bulk-bar-host'
+    container.appendChild(bulkBarHost)
+  }
 
   // U-46/U-53: Table view renders each expanded group as its own scroll region with its own
   // header row on the shared table layout (see ui/table.ts); group headers stay at the top level.
@@ -1508,7 +1527,8 @@ export function renderGroupedList(
       nextOpts.collapsedGroups !== opts.collapsedGroups ||
       nextOpts.expandedSubtasks !== opts.expandedSubtasks ||
       nextOpts.selectedTasks !== opts.selectedTasks ||
-      nextOpts.selectionAnchor !== opts.selectionAnchor
+      nextOpts.selectionAnchor !== opts.selectionAnchor ||
+      nextOpts.bulkBarHost !== opts.bulkBarHost
     ) {
       return false
     }
