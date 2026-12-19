@@ -147,10 +147,12 @@ interface MountedSidebarHub {
 }
 
 /**
- * Host classes of a mounted main-view Task/Project detail view (RED-6): on
- * `#main-content-container` (widens `.cp__sidebar-main-content` like the Hub and makes it the
- * `latm-entity-page` size container) and on its `.page` (the Wide two-column grid). Removed by
- * `unmountMain()` and `destroy()`.
+ * Host classes of a mounted main-view Task/Project detail view (RED-6, RED-CLEAN-3): on
+ * `#main-content-container` (widens `.cp__sidebar-main-content` like the Hub; `.latm-entity-wide`
+ * is toggled by a `ResizeObserver` at `>= 860px` instead of a CSS container query so Logseq's
+ * `#main-content-container` never gains layout containment or a stacking context) and on its
+ * `.page` (the Wide two-column grid). Removed by `unmountMain()`, `resetForGraphChange()`, and
+ * `destroy()`.
  */
 const ENTITY_MAIN_CONTAINER_CLASS = 'latm-entity-main-container'
 const ENTITY_PAGE_CLASS = 'latm-entity-page'
@@ -159,6 +161,9 @@ const ENTITY_PAGE_CLASS = 'latm-entity-page'
  * two-pane layout's CSS (`ENTITY_WIDE_RULES`) only applies with it.
  */
 const ENTITY_SIDE_PANEL_CLASS = 'latm-entity-side-panel'
+/** On `#main-content-container` while a main detail view is mounted and the container is `>= 860px` wide. */
+const ENTITY_WIDE_CLASS = 'latm-entity-wide'
+const ENTITY_WIDE_MIN_WIDTH = 860
 
 const PLUGIN_UI_SELECTOR =
   '[data-latm-mount], .latm-hub, .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer-backdrop'
@@ -228,6 +233,9 @@ export class PageViewsManager {
    * navigation and graph switches, never persisted).
    */
   private sidePanelOpen = false
+  /** Observes `#main-content-container` width while a main detail view is mounted (`>= 860px`). */
+  private entityWideObserver: ResizeObserver | null = null
+  private entityWideObservedEl: HTMLElement | null = null
 
   constructor(ctx: UiContext) {
     this.ctx = ctx
@@ -925,7 +933,7 @@ export class PageViewsManager {
   private clearHostClasses(): void {
     this.ctx.doc
       .querySelectorAll(
-        `.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .${ENTITY_MAIN_CONTAINER_CLASS}, .${ENTITY_PAGE_CLASS}, .${ENTITY_SIDE_PANEL_CLASS}`
+        `.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .${ENTITY_MAIN_CONTAINER_CLASS}, .${ENTITY_PAGE_CLASS}, .${ENTITY_SIDE_PANEL_CLASS}, .${ENTITY_WIDE_CLASS}`
       )
       .forEach((el) => {
         el.classList.remove(
@@ -939,7 +947,8 @@ export class PageViewsManager {
           'latm-hidden-raw-props-block',
           ENTITY_MAIN_CONTAINER_CLASS,
           ENTITY_PAGE_CLASS,
-          ENTITY_SIDE_PANEL_CLASS
+          ENTITY_SIDE_PANEL_CLASS,
+          ENTITY_WIDE_CLASS
         )
       })
   }
@@ -1409,6 +1418,7 @@ export class PageViewsManager {
       pageEl.classList.remove(ENTITY_PAGE_CLASS, ENTITY_SIDE_PANEL_CLASS)
     }
     this.syncPagePropertiesBlocks(pageEl, false, false)
+    this.detachEntityWideObserver()
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
       if (!mainEl.classList.contains('latm-hide-hierarchy')) {
@@ -1417,8 +1427,16 @@ export class PageViewsManager {
       if (!mainEl.classList.contains('latm-hub-main-container')) {
         mainEl.classList.add('latm-hub-main-container')
       }
-      if (mainEl.classList.contains(ENTITY_MAIN_CONTAINER_CLASS) || mainEl.classList.contains(ENTITY_SIDE_PANEL_CLASS)) {
-        mainEl.classList.remove(ENTITY_MAIN_CONTAINER_CLASS, ENTITY_SIDE_PANEL_CLASS)
+      if (
+        mainEl.classList.contains(ENTITY_MAIN_CONTAINER_CLASS) ||
+        mainEl.classList.contains(ENTITY_SIDE_PANEL_CLASS) ||
+        mainEl.classList.contains(ENTITY_WIDE_CLASS)
+      ) {
+        mainEl.classList.remove(
+          ENTITY_MAIN_CONTAINER_CLASS,
+          ENTITY_SIDE_PANEL_CLASS,
+          ENTITY_WIDE_CLASS
+        )
       }
       this.markHierarchySections(mainEl)
     } else {
@@ -1428,7 +1446,8 @@ export class PageViewsManager {
 
   /**
    * Host classes of the main view's Task/Project page (main view only: Right Sidebar items go
-   * through `syncRightSidebarPages`), incl. RED-6's `latm-entity-page` / `latm-entity-main-container`.
+   * through `syncRightSidebarPages`), incl. RED-6's `latm-entity-page` / `latm-entity-main-container`
+   * and RED-CLEAN-3's `ResizeObserver`-managed `latm-entity-wide` (`>= 860px`).
    * Each is touched only when it changes (zero churn on unchanged scans).
    */
   private applyPageClasses(pageEl: HTMLElement, entity: TaskRecord | ProjectRecord): void {
@@ -1472,9 +1491,65 @@ export class PageViewsManager {
       if (mainEl.classList.contains(ENTITY_SIDE_PANEL_CLASS) !== this.sidePanelOpen) {
         mainEl.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
       }
+      this.syncEntityWideObserver(mainEl)
       this.markHierarchySections(mainEl)
     } else {
+      this.detachEntityWideObserver()
       this.markHierarchySections(pageEl)
+    }
+  }
+
+  private readMainContainerWidth(mainEl: HTMLElement, entries?: ResizeObserverEntry[]): number {
+    const entry = entries?.find((e) => e.target === mainEl) ?? entries?.[0]
+    const box = Array.isArray(entry?.contentBoxSize)
+      ? entry.contentBoxSize[0]
+      : (entry?.contentBoxSize as ResizeObserverSize | undefined)
+    if (typeof box?.inlineSize === 'number' && Number.isFinite(box.inlineSize)) {
+      return box.inlineSize
+    }
+    const rectWidth = entry?.contentRect?.width
+    if (typeof rectWidth === 'number' && Number.isFinite(rectWidth)) {
+      return rectWidth
+    }
+    if (mainEl.clientWidth > 0) return mainEl.clientWidth
+    return mainEl.getBoundingClientRect?.().width ?? 0
+  }
+
+  private applyEntityWideClass(mainEl: HTMLElement, entries?: ResizeObserverEntry[]): void {
+    const isWide = this.readMainContainerWidth(mainEl, entries) >= ENTITY_WIDE_MIN_WIDTH
+    if (mainEl.classList.contains(ENTITY_WIDE_CLASS) !== isWide) {
+      mainEl.classList.toggle(ENTITY_WIDE_CLASS, isWide)
+    }
+  }
+
+  private syncEntityWideObserver(mainEl: HTMLElement): void {
+    if (this.entityWideObservedEl === mainEl && this.entityWideObserver) return
+    if (this.entityWideObservedEl !== mainEl) this.detachEntityWideObserver()
+    this.entityWideObservedEl = mainEl
+    this.applyEntityWideClass(mainEl)
+    // The plugin runs in an iframe but renders into the host document: use the container's realm.
+    const Observer = this.ctx.doc.defaultView?.ResizeObserver
+    if (typeof Observer !== 'function') return
+    const observer = new Observer((entries) => {
+      if (this.destroyed || this.entityWideObserver !== observer || !mainEl.isConnected) {
+        observer.disconnect()
+        if (this.entityWideObserver === observer) this.detachEntityWideObserver()
+        return
+      }
+      this.applyEntityWideClass(mainEl, entries)
+    })
+    this.entityWideObserver = observer
+    observer.observe(mainEl)
+  }
+
+  private detachEntityWideObserver(): void {
+    if (this.entityWideObserver) {
+      this.entityWideObserver.disconnect()
+      this.entityWideObserver = null
+    }
+    if (this.entityWideObservedEl) {
+      this.entityWideObservedEl.classList.remove(ENTITY_WIDE_CLASS)
+      this.entityWideObservedEl = null
     }
   }
 
@@ -2012,6 +2087,7 @@ export class PageViewsManager {
     closeActiveHubPopover()
     closeActiveTasksDisplayPopover()
     this.detachHubReadOnlyGuards()
+    this.detachEntityWideObserver()
     if (this.mountedMain?.mountEl) {
       this.clearMountResources(this.mountedMain.mountEl)
     }
@@ -2021,7 +2097,8 @@ export class PageViewsManager {
         'latm-hide-hierarchy',
         'latm-hub-main-container',
         ENTITY_MAIN_CONTAINER_CLASS,
-        ENTITY_SIDE_PANEL_CLASS
+        ENTITY_SIDE_PANEL_CLASS,
+        ENTITY_WIDE_CLASS
       )
       mainEl
         .querySelectorAll('.latm-hidden-hierarchy-section')

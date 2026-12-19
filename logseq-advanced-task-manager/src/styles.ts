@@ -155,76 +155,77 @@ export const ENTITY_COMPACT_HEADER_RULES = `
 `
 
 /**
- * RED-6: the container query of the Wide (>= 860px) Task/Project detail layout. The container is
- * the main pane, `#main-content-container`, while a detail view is mounted there
- * (`.latm-entity-main-container`, set by `PageViewsManager`), so the query measures the whole
- * pane (not Logseq's default content width) and never matches in the Right Sidebar.
- */
-export const ENTITY_WIDE_QUERY = '@container latm-entity-page (min-width: 860px)'
-
-/**
- * The Wide layout (RED-6), inside `ENTITY_WIDE_QUERY` only:
+ * The Wide layout (RED-6, RED-CLEAN-3), gated on `.latm-entity-wide` on `#main-content-container`:
  *
+ * - `PageViewsManager` toggles `.latm-entity-wide` via a `ResizeObserver` on
+ *   `#main-content-container` (`>= 860px`) instead of a CSS container query, so Logseq's
+ *   `#main-content-container` never gets `container-type: inline-size` (which creates layout
+ *   containment and a stacking context that breaks `position: fixed` overlays inside it and traps
+ *   z-indexed elements below `#head`/`#left-sidebar`/`#right-sidebar`). It never matches in the
+ *   Right Sidebar.
  * - The header's side panel button (`[data-latm-side-panel-toggle="open"]`, right of the table
  *   toggle) is shown; it is hidden below 860px.
  * - With the side panel open (`.latm-entity-side-panel` on the page and on
  *   `#main-content-container`, off by default), `.cp__sidebar-main-content` is auto-widened like
  *   the Hub (up to 1000px, full width in Logseq Wide Mode; Logseq's default width otherwise) and
- *   `.latm-entity-page` (Logseq's main `.page`) becomes a `minmax(0, 1fr) 295px` grid. Every
- *   other direct child (the `.relative` wrapper with the header, `.page-blocks-inner` and
- *   `.add-block`, the Status Change History mount, `.references`) flows in column 1 in DOM order;
- *   the `entity-rail` mount sits in column 2 across the rows, starting at the top
- *   (`--latm-rail-offset: 0px`, sticky at `top: 0` so stickiness never pushes it down at rest,
- *   RED-17), and sticky while `#main-content-container` scrolls. The rail body (Properties, Details
- *   and the left divider) gets a 17px top margin (the header card's border + top padding) so its
- *   first row, "Properties" with the `...` menu + close button on the right, is level with the
- *   header's 24px identity row (RED-18). The header keeps its single-column card styling but
- *   hides its `(i)` and `...` buttons and its properties region (the rail holds the actions, the
- *   Properties table and Details instead), and the Tasks/Subtasks section loses its top divider
- *   and top padding (RED-18: no bottom divider either; the card border separates it).
+ *   `.latm-entity-page` (Logseq's main `.page`) becomes a `minmax(0, 1fr) 295px` grid with
+ *   `repeat(16, max-content) 1fr` rows. Every other direct child (the `.relative` wrapper with the
+ *   header, `.page-blocks-inner` and `.add-block`, the Status Change History mount, `.references`)
+ *   flows in column 1 in DOM order; the `entity-rail` mount sits in column 2 spanning `1 / -1`
+ *   (so excess rail height is absorbed solely by the trailing `1fr` track rather than opening gaps
+ *   between column 1 rows), starting at the top (`--latm-rail-offset: 0px`, sticky at `top: 0` so
+ *   stickiness never pushes it down at rest, RED-17), and sticky while `#main-content-container`
+ *   scrolls. The rail body (Properties, Details and the left divider) gets a 17px top margin (the
+ *   header card's border + top padding) so its first row, "Properties" with the `...` menu + close
+ *   button on the right, is level with the header's 24px identity row (RED-18). The header keeps
+ *   its single-column card styling but hides its `(i)` and `...` buttons and its properties region
+ *   (the rail holds the actions, the Properties table and Details instead), and the Tasks/Subtasks
+ *   section loses its top divider and top padding (RED-18: no bottom divider either; the card
+ *   border separates it).
  *
  * Nothing here re-renders: toggling the panel or crossing 860px only changes which rules apply.
  */
 export const ENTITY_WIDE_RULES = `
-.latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content {
+.latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .cp__sidebar-main-content {
   width: 100%;
   max-width: min(1000px, 100%);
 }
 
-.latm-entity-main-container.latm-entity-side-panel .latm-entity-page,
-.latm-entity-main-container.latm-entity-side-panel .latm-entity-page .page-inner {
+.latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .latm-entity-page,
+.latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .latm-entity-page .page-inner {
   max-width: 100%;
 }
 
-.ls-wide-mode .latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content,
-.is-wide-mode .latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content,
-.latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content.wide {
+.ls-wide-mode .latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .cp__sidebar-main-content,
+.is-wide-mode .latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .cp__sidebar-main-content,
+.latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .cp__sidebar-main-content.wide {
   max-width: 100%;
 }
 
-.latm-entity-page .latm-header-props-toggle-cell .latm-side-panel-toggle {
+.latm-entity-wide .latm-entity-page .latm-header-props-toggle-cell .latm-side-panel-toggle {
   display: inline-flex;
 }
 
-.latm-entity-page.latm-entity-side-panel {
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 295px;
+  grid-template-rows: repeat(16, max-content) 1fr;
   column-gap: 28px;
   align-items: start;
 }
 
-.latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) {
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) {
   grid-column: 1;
   min-width: 0;
 }
 
-.latm-entity-page.latm-entity-side-panel > [data-latm-mount="entity-rail"] {
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel > [data-latm-mount="entity-rail"] {
   display: flex;
   grid-column: 2;
-  /* Spans every row column 1 can have: .page has well under 20 direct children in Logseq OG.
-     A rail taller than column 1 only grows the trailing empty implicit rows (no gaps open
-     between the left column's children). */
-  grid-row: 1 / span 20;
+  /* Spans the explicit max-content rows plus the trailing 1fr track so excess rail height is
+     absorbed solely by the trailing 1fr track instead of opening gaps between column 1 rows
+     (CSS Grid §11.5). */
+  grid-row: 1 / -1;
   align-self: start;
   --latm-rail-offset: 0px;
   margin-top: var(--latm-rail-offset);
@@ -237,27 +238,27 @@ export const ENTITY_WIDE_RULES = `
 /* RED-18: the rail body starts 17px down (the header card's 1px border + 16px top padding), and
    the identity row and the rail's Properties/actions row are both 24px tall with centered
    content, so "Properties" and the actions sit level with the breadcrumb row. */
-.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body {
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body {
   margin-top: 17px;
 }
 
-.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-identity-row {
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-identity-row {
   min-height: 24px;
 }
 
-.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-side-panel-toggle {
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-side-panel-toggle {
   display: inline-flex;
 }
 
 /* RED-18: the left header keeps the single-column card (border, radius, padding, background);
    only its (i), ... and properties region move to the rail. */
-.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn,
-.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-entity-menu-btn,
-.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props {
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn,
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-entity-menu-btn,
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props {
   display: none;
 }
 
-.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card {
+.latm-entity-wide .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card {
   padding-top: 0;
   border-top: none;
 }
@@ -441,13 +442,6 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 .is-wide-mode .latm-hub-main-container .cp__sidebar-main-content,
 .latm-hub-main-container .cp__sidebar-main-content.wide {
   max-width: 100%;
-}
-
-/* RED-6: while a Task/Project detail view is mounted, the main pane is the size container of the
-   Wide layout (ENTITY_WIDE_QUERY), so the 860px check sees the whole pane, not Logseq's default
-   content width (which stays as is until the side panel opens, see ENTITY_WIDE_RULES). */
-.latm-entity-main-container {
-  container: latm-entity-page / inline-size;
 }
 
 /* RED-6: the Wide layout's right rail (ui/entityRail.ts). Hidden unless ENTITY_WIDE_RULES show
@@ -6449,11 +6443,10 @@ ${tableLayoutCss()}
   min-width: 120px;
 }
 
-/* RED-6: the Wide layout (side panel button, two-pane layout while the panel is open). Its
-   selectors out-rank the base rules they override, so its place in STYLES does not matter. */
-${ENTITY_WIDE_QUERY} {
+/* RED-6 / RED-CLEAN-3: the Wide layout (side panel button, two-pane layout while the panel is
+   open and #main-content-container has .latm-entity-wide). Its selectors out-rank the base
+   rules they override, so its place in STYLES does not matter. */
 ${ENTITY_WIDE_RULES}
-}
 
 /* RED-5: the narrow Tasks/Subtasks header row. After the base rules it overrides (same
    specificity), before the compact header query. */
