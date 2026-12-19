@@ -173,8 +173,10 @@ export const ENTITY_WIDE_QUERY = '@container latm-entity-page (min-width: 860px)
  *   other direct child (the `.relative` wrapper with the header, `.page-blocks-inner` and
  *   `.add-block`, the Status Change History mount, `.references`) flows in column 1 in DOM order;
  *   the `entity-rail` mount sits in column 2 across the rows, starting at the top
- *   (`--latm-rail-offset: 0px`) so its actions row (`...` menu + close button, RED-15) is level
- *   with the breadcrumb row, and sticky while `#main-content-container` scrolls. The header goes
+ *   (`--latm-rail-offset: 0px`, sticky at `top: 0` so stickiness never pushes it down at rest,
+ *   RED-17) so its actions row (`...` menu + close button, RED-15) is level with the breadcrumb
+ *   row, and sticky while `#main-content-container` scrolls. The rail body (Properties, Details
+ *   and the left divider) gets a 16px top margin so it stays where it sat before RED-17. The header goes
  *   flat (no card border, background or padding), hides its `(i)` and `...` buttons and its
  *   properties region (the rail holds the actions, the Properties table and Details instead), and
  *   the Tasks/Subtasks section loses its top divider and top padding; collapsed
@@ -226,8 +228,16 @@ export const ENTITY_WIDE_RULES = `
   align-self: start;
   --latm-rail-offset: 0px;
   margin-top: var(--latm-rail-offset);
+  /* RED-17: sticks at the scrollport top. A non-zero top pushed the rail down at rest whenever
+     .page starts closer than that to the top, so the actions row sat below the breadcrumb row. */
   position: sticky;
-  top: 16px;
+  top: 0;
+}
+
+/* RED-17: the 16px the sticky top used to add at rest moves below the actions row, so the
+   Properties section and the rail's left divider never sit higher than before. */
+.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body {
+  margin-top: 16px;
 }
 
 .latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-side-panel-toggle {
