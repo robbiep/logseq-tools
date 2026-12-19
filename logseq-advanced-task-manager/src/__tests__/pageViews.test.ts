@@ -2706,21 +2706,28 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       document.querySelector(`[data-latm-mount="${kind}-header"] .latm-entity-menu-btn`) as HTMLButtonElement
 
     it.each(['task', 'project'] as const)(
-      'puts the ••• and close buttons top-right above a label-only Properties heading (%s)',
+      'puts the ••• and close buttons on the Properties heading row (%s)',
       async (kind) => {
         await openMain(kind === 'task' ? task : project)
         openPanel()
         const el = rail()!
-        const actions = el.firstElementChild as HTMLElement
-        expect(actions.hasAttribute('data-latm-rail-actions')).toBe(true)
-        // The left divider sits on the body, so it starts at Properties, below the actions row.
-        const body = actions.nextElementSibling as HTMLElement
-        expect(el.childElementCount).toBe(2)
+        // RED-18: the body (with the left divider) is the rail's only child.
+        expect(el.childElementCount).toBe(1)
+        const body = el.firstElementChild as HTMLElement
         expect(body.hasAttribute('data-latm-rail-body')).toBe(true)
         expect(Array.from(body.children).map((c) => c.getAttribute('data-latm-rail-section'))).toEqual([
           'properties',
           'details',
         ])
+        const props = el.querySelector('[data-latm-rail-section="properties"]') as HTMLElement
+        const head = props.firstElementChild as HTMLElement
+        expect(head.className).toBe('latm-rail-props-head')
+        const [heading, actions] = Array.from(head.children) as HTMLElement[]
+        expect(head.childElementCount).toBe(2)
+        expect(heading.className).toBe('latm-rail-heading')
+        expect(heading.textContent).toBe('Properties')
+        expect(heading.childElementCount).toBe(0)
+        expect(actions.hasAttribute('data-latm-rail-actions')).toBe(true)
         expect(Array.from(actions.children).map((c) => c.className.split(' ')[0])).toEqual([
           'latm-icon-btn',
           'latm-side-panel-toggle',
@@ -2728,13 +2735,6 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
         expect(actions.firstElementChild?.classList.contains('latm-entity-menu-btn')).toBe(true)
         expect(actions.lastElementChild?.getAttribute('data-latm-side-panel-toggle')).toBe('close')
         expect(railMenuBtn().getAttribute('aria-label')).toBe(kind === 'task' ? 'Task actions' : 'Project actions')
-
-        const props = el.querySelector('[data-latm-rail-section="properties"]') as HTMLElement
-        const heading = props.firstElementChild as HTMLElement
-        expect(heading.className).toBe('latm-rail-heading')
-        expect(heading.textContent).toBe('Properties')
-        expect(heading.childElementCount).toBe(0)
-        expect(props.querySelector('button[data-latm-side-panel-toggle], .latm-entity-menu-btn')).toBeNull()
 
         // The header keeps its own ••• (CSS hides it in split view; it shows again once closed).
         expect(headerMenuBtn(kind)).not.toBeNull()
@@ -2968,12 +2968,16 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     expect(wide).toMatch(
       /\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; \/\*[^*]*\*\/ grid-row: 1 \/ span 20; align-self: start; --latm-rail-offset: 0px; margin-top: var\(--latm-rail-offset\); \/\*[^*]*\*\/ position: sticky; top: 0;/
     )
-    // RED-17: the rail sticks at top 0 (level with the breadcrumb at rest); its body takes the 16px
-    // the sticky top used to add, so Properties and the left divider never move up.
+    // RED-17: the rail sticks at top 0. RED-18: its body starts below the header card's border +
+    // top padding, and both rows are 24px, so Properties/actions sit level with the identity row.
     expect(wide).not.toMatch(/entity-rail"\] \{[^}]*top: 16px/)
     expect(wide).toContain(
-      '.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body { margin-top: 16px; }'
+      '.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body { margin-top: 17px; }'
     )
+    expect(wide).toContain(
+      '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-identity-row { min-height: 24px; }'
+    )
+    expect(css).toMatch(/\.latm-rail-props-head \{ display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px;/)
     // RED-18: the header keeps the single-column card styling (no flattening override), minus
     // (i), ... and the inline properties region; Tasks without its top divider/padding.
     expect(wide).not.toMatch(/latm-entity-side-panel \.latm-entity-header \{/)
