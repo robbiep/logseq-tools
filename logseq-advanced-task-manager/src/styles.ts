@@ -59,29 +59,33 @@ export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-groupe
  * RED-14: what the narrow List view hides (`display: none`, so it takes no width): row and group
  * select-all checkboxes (while no selection is active, so narrowing below 460px with selected rows
  * never traps invisible click-to-select mode), the subtask progress pill, and the whole right
- * cluster (labels, project pill / `+ Project`, dates / ghost `Dates`, sort timestamp). Drag handle,
- * subtask chevron, priority, task ID, status and title stay.
+ * cluster (labels, project pill, dates, sort timestamp: the property slots of `ui/rowProps.ts`).
+ * Drag handle, subtask chevron, priority, task ID, status and title stay.
  */
 export const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
-  '.latm-grouped-list:not(.latm-has-selection) .latm-row-select',
-  '.latm-grouped-list .latm-task-row-left > .latm-progress-pill',
-  '.latm-grouped-list .latm-task-row-right',
+  `${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-row-select`,
+  `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left > .latm-progress-pill`,
+  `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-right`,
 ] as const
 
 /**
  * The narrow List view rows (RED-14), inside `TASK_LIST_NARROW_QUERY` only: one line, the left
- * cluster shrinks to zero so the title ellipsizes into the remaining width.
+ * cluster shrinks to zero so the title ellipsizes into the remaining width. Every selector is
+ * scoped by the List-only `TASK_LIST_CONTAINER_SELECTOR` (specificity 0,3,0 and up), so it
+ * out-ranks the compact row rules (`:is(.latm-hub-compact, .latm-entity-compact) .latm-task-row`,
+ * 0,2,0) and the fitted-list rules (`.latm-row-props-fit ...`, 0,2,0) wherever they appear in
+ * STYLES.
  */
 export const TASK_LIST_NARROW_RULES = `
 ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
   display: none;
 }
 
-.latm-grouped-list .latm-task-row {
+${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row {
   flex-wrap: nowrap;
 }
 
-.latm-grouped-list .latm-task-row-left {
+${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left {
   min-width: 0;
   flex: 1 1 0%;
 }
@@ -93,9 +97,12 @@ ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
  * (plus compact/selection classes) onto the overlay so ghosts match source visibility without
  * overflowing their fixed box.
  */
-export const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = TASK_LIST_NARROW_HIDDEN_SELECTORS.map((sel) =>
-  sel.replace(/^\.latm-grouped-list\b/, '.latm-drag-overlay.latm-task-list-narrow')
-)
+export const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = TASK_LIST_NARROW_HIDDEN_SELECTORS.map((sel) => {
+  // The whole List-only scope is swapped, so no `:not(.latm-grouped-list-table)` is left on the
+  // overlay; what follows it (`:not(.latm-has-selection)`, descendants) carries over.
+  if (!sel.startsWith(TASK_LIST_CONTAINER_SELECTOR)) throw new Error(`Unscoped narrow selector: ${sel}`)
+  return `.latm-drag-overlay.latm-task-list-narrow${sel.slice(TASK_LIST_CONTAINER_SELECTOR.length)}`
+})
 
 export const TASK_LIST_NARROW_GHOST_RULES = `
 ${TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(',\n')} {
@@ -4016,8 +4023,20 @@ body.latm-dragging-active,
 
 .latm-row-prop[data-latm-row-prop-fit="hidden"],
 .latm-row-prop[data-latm-row-prop-fit="compact"] > .latm-row-prop-full,
-.latm-row-prop:not([data-latm-row-prop-fit="compact"]) > .latm-row-prop-compact {
+.latm-row-prop:not([data-latm-row-prop-fit="compact"]) > .latm-row-prop-compact,
+.latm-row-prop > .latm-row-prop-min {
   display: none;
+}
+
+/* Shrunk: the full form inside the slot's inline max-width (never below its measured
+   .latm-row-prop-min cut), ellipsizing its text (e.g. the project name's .latm-truncate). */
+.latm-row-prop[data-latm-row-prop-fit="shrunk"] {
+  overflow: hidden;
+}
+
+.latm-row-prop[data-latm-row-prop-fit="shrunk"] > .latm-row-prop-full {
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 /* While a row is measured (one frame, before paint), every slot and variant is drawn. */

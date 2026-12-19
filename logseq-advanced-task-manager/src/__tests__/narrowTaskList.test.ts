@@ -93,8 +93,8 @@ describe('RED-14 narrow List view rows: stylesheet', () => {
   })
 
   it('keeps rows on one line and lets the left cluster shrink so the title truncates', () => {
-    expect(rule('.latm-grouped-list .latm-task-row', TASK_LIST_NARROW_RULES)).toContain('flex-wrap: nowrap;')
-    const left = rule('.latm-grouped-list .latm-task-row-left', TASK_LIST_NARROW_RULES)
+    expect(rule(`${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row`, TASK_LIST_NARROW_RULES)).toContain('flex-wrap: nowrap;')
+    const left = rule(`${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left`, TASK_LIST_NARROW_RULES)
     expect(left).toContain('min-width: 0;')
     expect(left).toContain('flex: 1 1 0%;')
     const title = rule('.latm-task-row-title')
@@ -116,6 +116,12 @@ describe('RED-14 narrow List view rows: rendered list', () => {
   it('makes a List view list the container, and a Table view list not', () => {
     expect(render('list').matches(TASK_LIST_CONTAINER_SELECTOR)).toBe(true)
     expect(render('table').matches(TASK_LIST_CONTAINER_SELECTOR)).toBe(false)
+  })
+
+  it('scopes every narrow selector to List view lists, so none matches in Table view', () => {
+    render('table')
+    expect(list.querySelectorAll('.latm-row-select').length).toBeGreaterThan(0)
+    expect(list.querySelectorAll(hiddenSelector)).toHaveLength(0)
   })
 
   it('hides every row and group select checkbox', () => {
