@@ -1414,7 +1414,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projRow.querySelector('.latm-proj-title')?.textContent).toBe('Ship API v3 Platform')
   })
 
-  it('list view dates control (U-67): empty shows hover-revealed calendar + dash; one unset side carries the calendar', () => {
+  it('list view dates control (U-67, RED-14): none while both are unset; one unset side carries the calendar', () => {
     const t1 = ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!
     ctx.store.upsertLocalEntity({ ...t1, due: '2026-01-05', scheduled: null })
     renderTasksHub(container, ctx, state)
@@ -1424,11 +1424,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         `[data-latm-task-ticket="${ticket}"] [data-latm-row-action="date"]`
       ) as HTMLButtonElement
 
-    const empty = dateBtnFor('T-4')
-    expect(empty.classList.contains('latm-hover-reveal')).toBe(true)
-    expect(empty.querySelector('svg')).toBeTruthy()
-    expect(empty.textContent).toBe('—')
-    expect(empty.title).toBe('Set dates')
+    // RED-14: no dates control (nor its slot) on a row without dates.
+    expect(dateBtnFor('T-4')).toBeNull()
+    expect(container.querySelector('[data-latm-task-ticket="T-4"] [data-latm-row-prop="dates"]')).toBeNull()
 
     const populated = dateBtnFor('T-1')
     expect(populated.classList.contains('latm-row-date-btn')).toBe(true)
@@ -1447,7 +1445,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ;(populated.querySelector('[data-latm-date-side="first"]') as HTMLElement).click()
     const active = () => document.querySelector('.latm-dp-side-active')?.getAttribute('data-latm-date-side')
     expect(active()).toBe('first')
-    ;(empty.querySelector('svg') as SVGElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    ;(populated.querySelector('[data-latm-date-side="second"]') as HTMLElement).click()
     expect(active()).toBe('second')
   })
 

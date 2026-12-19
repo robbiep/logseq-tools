@@ -2,11 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatShortTimestampDateDisplay } from '../model/dates'
 import { STYLES, TASK_LIST_NARROW_QUERY } from '../styles'
-import { renderGroupedList } from '../ui/groupedList'
+import { renderGroupedList, ROW_PROJECT_MIN_CHARS } from '../ui/groupedList'
+import { createUiIcon } from '../ui/icons'
 import {
   appendRowPropertySlots,
   ensureCompactVariant,
+  ensureShrinkVariant,
   hasCompactVariant,
+  hasShrinkVariant,
   ROW_PROP_FIT_ATTR,
   rowPropertySlotsOf,
   rowPropFitState,
@@ -33,7 +36,7 @@ import {
  */
 
 const plan = (items: RowPropWidths[], available: number, titleNatural = 400, gap = 0) =>
-  planRowPropsFit({ items, available, gap, titleNatural })
+  planRowPropsFit({ items, available, gap, titleNatural }).map((p) => p.state)
 
 describe('planRowPropsFit', () => {
   // Four slots, leftmost first: full / compact widths.
@@ -90,6 +93,24 @@ describe('planRowPropsFit', () => {
     ]
     expect(plan(two, room(108), 400, 8)).toEqual(['full', 'full'])
     expect(plan(two, room(107), 400, 8)).toEqual(['full', 'hidden'])
+  })
+
+  it('cuts a shrinkable slot only as far as needed, down to its floor, before going compact', () => {
+    const withShrink: RowPropWidths[] = [
+      { full: 100, compact: 30 },
+      { full: 130, min: 70, compact: 26 },
+    ]
+    const at = (cluster: number) => planRowPropsFit({ items: withShrink, available: room(cluster), gap: 0, titleNatural: 400 })
+    expect(at(230).map((p) => p.state)).toEqual(['full', 'full'])
+    // 20px short: the rightmost slot is cut by exactly 20px.
+    expect(at(210)).toEqual([
+      { state: 'full', width: 100 },
+      { state: 'shrunk', width: 110 },
+    ])
+    expect(at(170)[1]).toEqual({ state: 'shrunk', width: 70 })
+    // Below its floor it turns compact; only then does the slot to its left give way.
+    expect(at(169).map((p) => p.state)).toEqual(['full', 'compact'])
+    expect(at(125).map((p) => p.state)).toEqual(['compact', 'compact'])
   })
 })
 
@@ -196,20 +217,63 @@ describe('List row property slots (groupedList)', () => {
     expect(stamp.textContent).not.toMatch(/\d\d:\d\d/)
   })
 
-  it('gives the ghost project and dates no compact form', () => {
+  it('renders no dates slot without dates, and no compact form for the ghost project', () => {
     const list = renderList()
     const slots = slotsOf(list, bare.ticketId)
-    expect(slots.map((s) => s.getAttribute('data-latm-row-prop'))).toEqual(['project', 'dates'])
-    expect(slots.map((s) => hasCompactVariant(s))).toEqual([false, false])
+    expect(slots.map((s) => s.getAttribute('data-latm-row-prop'))).toEqual(['project'])
+    expect(hasCompactVariant(slots[0])).toBe(false)
+    expect(hasShrinkVariant(slots[0])).toBe(false)
+    expect(list.querySelector(`[data-latm-task-ticket="${bare.ticketId}"] [data-latm-row-action="date"]`)).toBeNull()
+  })
+
+  it('keeps the dates slot when only one date is set', () => {
+    const dueOnly = createTaskRecord({ numericId: 3, title: 'Due only', due: '2026-12-20' })
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [dueOnly] }) }), {
+      groupBy: 'none',
+      tasks: [dueOnly],
+      projects: [],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+      viewMode: 'list',
+    })
+    const [, dates] = slotsOf(list, dueOnly.ticketId)
+    expect(dates.getAttribute('data-latm-row-prop')).toBe('dates')
+    expect(ensureCompactVariant(dates)!.textContent).toContain('Dec 20')
+  })
+
+  it('cuts the project name to 10 characters, then shows the folder icon', () => {
+    const longProject = createProjectRecord({ numericId: 2, title: 'Platform Migration' })
+    const task = createTaskRecord({ numericId: 4, title: 'T', project: longProject.originalName })
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [task], projects: [longProject] }) }), {
+      groupBy: 'none',
+      tasks: [task],
+      projects: [longProject],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+      viewMode: 'list',
+    })
+    const [proj] = slotsOf(list, task.ticketId)
+    expect(ROW_PROJECT_MIN_CHARS).toBe(10)
+    expect(ensureShrinkVariant(proj)!.querySelector('.latm-truncate')!.textContent).toBe('Platform M…')
+    const compact = ensureCompactVariant(proj)!
+    expect(compact.querySelector('[data-latm-project-status-icon]')).toBeNull()
+    expect(compact.querySelector('svg')!.outerHTML).toBe(createUiIcon(document, 'project', 12).outerHTML)
   })
 })
 
 describe('bindRowPropsFit', () => {
   /** Laid-out widths, px. Room for title + cluster = list width - TITLE_LEFT (no gaps / paddings in jsdom). */
   const TITLE_LEFT = 200
-  const WIDTHS: Record<string, [number, number]> = {
+  /** Full, compact and (project only) narrowest-cut widths. */
+  const WIDTHS: Record<string, [number, number, number?]> = {
     labels: [120, 30],
-    project: [130, 26],
+    project: [130, 26, 70],
     dates: [110, 60],
     timestamp: [90, 40],
   }
@@ -278,7 +342,9 @@ describe('bindRowPropsFit', () => {
       if (this.classList.contains('latm-row-prop-variant')) {
         variantReads += 1
         const key = this.parentElement!.getAttribute('data-latm-row-prop')!
-        return rect(0, WIDTHS[key][this.classList.contains('latm-row-prop-compact') ? 1 : 0])
+        const [full, compact, min] = WIDTHS[key]
+        if (this.classList.contains('latm-row-prop-min')) return rect(0, min ?? full)
+        return rect(0, this.classList.contains('latm-row-prop-compact') ? compact : full)
       }
       return rect(0, 0)
     })
@@ -295,7 +361,7 @@ describe('bindRowPropsFit', () => {
     document.body.innerHTML = ''
   })
 
-  const project = createProjectRecord({ numericId: 1, title: 'Alpha' })
+  const project = createProjectRecord({ numericId: 1, title: 'Platform Migration' })
   const long = createTaskRecord({
     numericId: 1,
     title: 'A long title',
@@ -355,11 +421,18 @@ describe('bindRowPropsFit', () => {
     ro.resize(800) // room 600: cluster budget 399
     flush()
     expect(states(list, long.ticketId)).toEqual(['full', 'full', 'compact', 'compact'])
-    ro.resize(700) // budget 299
+    ro.resize(700) // budget 299: the project name is cut by 51px (130 -> 79, floor 70)
     flush()
-    expect(states(list, long.ticketId)).toEqual(['full', 'compact', 'compact', 'compact'])
+    expect(states(list, long.ticketId)).toEqual(['full', 'shrunk', 'compact', 'compact'])
+    const projSlot = () =>
+      list.querySelector<HTMLElement>(`[data-latm-task-ticket="${long.ticketId}"] [data-latm-row-prop="project"]`)!
+    expect(projSlot().style.maxWidth).toBe('79px')
     // The 50px title only claims 50px: budget 449.
     expect(states(list, shortTask.ticketId)).toEqual(['full', 'full', 'full', 'compact'])
+    ro.resize(650) // budget 249: below its 70px floor the project turns into its icon
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['full', 'compact', 'compact', 'compact'])
+    expect(projSlot().style.maxWidth).toBe('')
     ro.resize(600) // budget 199
     flush()
     expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'compact', 'compact'])
@@ -428,13 +501,14 @@ describe('row property fit stylesheet', () => {
   it('shows one variant per state and every variant while measuring', () => {
     expect(
       rule(
-        '.latm-row-prop[data-latm-row-prop-fit="hidden"],\n.latm-row-prop[data-latm-row-prop-fit="compact"] > .latm-row-prop-full,\n.latm-row-prop:not([data-latm-row-prop-fit="compact"]) > .latm-row-prop-compact'
+        '.latm-row-prop[data-latm-row-prop-fit="hidden"],\n.latm-row-prop[data-latm-row-prop-fit="compact"] > .latm-row-prop-full,\n.latm-row-prop:not([data-latm-row-prop-fit="compact"]) > .latm-row-prop-compact,\n.latm-row-prop > .latm-row-prop-min'
       )
     ).toContain('display: none;')
     expect(rule('.latm-row-props-measuring .latm-row-prop,\n.latm-row-props-measuring .latm-row-prop-variant')).toContain(
       'display: flex !important;'
     )
     expect(rule('.latm-row-prop,\n.latm-row-prop-variant')).toContain('flex-shrink: 0;')
+    expect(rule('.latm-row-prop[data-latm-row-prop-fit="shrunk"] > .latm-row-prop-full')).toContain('min-width: 0;')
   })
 
   it('keeps fitted rows on one line, after the compact rules that wrap them', () => {

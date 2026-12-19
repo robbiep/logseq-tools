@@ -1817,6 +1817,9 @@ function taskTableLayoutId(hideProjectColumn: boolean): TableLayoutId {
   return hideProjectColumn ? 'task-no-project' : 'task'
 }
 
+/** Fewest characters the List row project name is cut to before it becomes an icon (RED-14). */
+export const ROW_PROJECT_MIN_CHARS = 10
+
 /**
  * Builds one task row (plus, unless `rowOnly`, its expanded subtasks and add-subtask row)
  * into `parentEl`. Row controls carry no listeners of their own: they are tagged with
@@ -1933,32 +1936,38 @@ function renderTaskRowAndSubtasks(
     }
   }
 
-  /** The project pill (`compact`: status icon only, RED-14), or the `+ Project` / `—` ghost. */
-  const createProjectCellContent = (compact = false): HTMLElement => {
+  /**
+   * The project pill, or the `+ Project` / `—` ghost. RED-14 List forms: `full` (status icon +
+   * name), `min` (the narrowest the fit cuts `full` to: the name's first
+   * `ROW_PROJECT_MIN_CHARS` characters + `…`, measured only) and `compact` (the project folder
+   * icon of the Task page, no name).
+   */
+  const createProjectCellContent = (form: 'full' | 'min' | 'compact' = 'full'): HTMLElement => {
     const proj = task.project ? store.getProject(task.project) : null
     if (proj) {
       const projPill = doc.createElement('span')
-      projPill.className = compact
+      projPill.className = form === 'compact'
         ? 'latm-row-proj-pill latm-row-proj-pill-compact forbid-edit'
         : 'latm-row-proj-pill forbid-edit'
 
       // Like the Task page's project pill (F1.6.1): clicking anywhere opens the project dialog,
       // whose → opens the project page (no hover edit icon, no click-to-navigate).
-      const pSt = resolveStatusDefinition('project', proj.status, settings)
       const projBtn = doc.createElement('button')
       projBtn.type = 'button'
       projBtn.className = 'latm-row-proj-link forbid-edit'
       projBtn.title = `Project: ${proj.ticketId} ${proj.title}`
       projBtn.setAttribute('aria-label', `Project: ${proj.ticketId} ${proj.title}`)
-      // The project's resolved status icon (shape + color), like status pills elsewhere.
-      const icon = createStatusIcon(doc, pSt.icon, pSt.color, 12)
-      icon.setAttribute('data-latm-project-status-icon', pSt.name)
-      if (compact) {
-        projBtn.append(icon)
+      if (form === 'compact') {
+        projBtn.append(createUiIcon(doc, 'project', 12))
       } else {
+        // The project's resolved status icon (shape + color), like status pills elsewhere.
+        const pSt = resolveStatusDefinition('project', proj.status, settings)
+        const icon = createStatusIcon(doc, pSt.icon, pSt.color, 12)
+        icon.setAttribute('data-latm-project-status-icon', pSt.name)
         const txt = doc.createElement('span')
         txt.className = 'latm-truncate'
-        txt.textContent = formatTableBadgeLabel(proj.title)
+        const label = formatTableBadgeLabel(proj.title)
+        txt.textContent = form === 'min' ? `${label.slice(0, ROW_PROJECT_MIN_CHARS).trimEnd()}…` : label
         projBtn.append(icon, txt)
       }
       // Anchored on the whole pill (`.latm-row-proj-pill`), see `dispatchRowAction`.
@@ -2164,35 +2173,39 @@ function renderTaskRowAndSubtasks(
     }
 
     if (!opts.hideProjectPill) {
-      // Project: status icon + name; compact: the status icon only (the ghost has none).
+      // Project: status icon + name, cut down to ROW_PROJECT_MIN_CHARS characters as the row
+      // narrows, then the folder icon alone. The `+ Project` ghost has neither form.
+      const proj = task.project ? store.getProject(task.project) : null
+      const label = proj ? formatTableBadgeLabel(proj.title) : ''
       slots.push({
         key: 'project',
         full: [createProjectCellContent()],
-        compact: task.project && store.getProject(task.project) ? () => [createProjectCellContent(true)] : undefined,
+        shrinkTo: label.length > ROW_PROJECT_MIN_CHARS ? () => [createProjectCellContent('min')] : undefined,
+        compact: proj ? () => [createProjectCellContent('compact')] : undefined,
       })
     }
 
-    // Dates: Scheduled → Due (U-67), a ghost `Dates` on row hover while both are unset;
-    // compact: the Due date only (else Scheduled).
-    const dateOpts = {
-      ...dateValues,
-      fields: dateRangeFieldsFor('task'),
-      dateFormat: store.dateFormat,
-      overdue: dueOverdue,
+    // Dates: Scheduled → Due (U-67); compact: the Due date only (else Scheduled). No slot while
+    // both are unset (List rows show no empty-dates control).
+    if (!isDateRangeEmpty(dateValues)) {
+      const dateOpts = {
+        ...dateValues,
+        fields: dateRangeFieldsFor('task'),
+        dateFormat: store.dateFormat,
+        overdue: dueOverdue,
+      }
+      const dateBtn = createRowDateRangeButton(doc, dateOpts)
+      dateBtn.setAttribute('data-latm-row-action', 'date')
+      slots.push({
+        key: 'dates',
+        full: [dateBtn],
+        compact: () => {
+          const btn = createRowDateCompactButton(doc, dateOpts)!
+          btn.setAttribute('data-latm-row-action', 'date')
+          return [btn]
+        },
+      })
     }
-    const dateBtn = createRowDateRangeButton(doc, dateOpts)
-    dateBtn.setAttribute('data-latm-row-action', 'date')
-    slots.push({
-      key: 'dates',
-      full: [dateBtn],
-      compact: isDateRangeEmpty(dateValues)
-        ? undefined
-        : () => {
-            const btn = createRowDateCompactButton(doc, dateOpts)!
-            btn.setAttribute('data-latm-row-action', 'date')
-            return [btn]
-          },
-    })
 
     if (rawTs) {
       // Sort timestamp (created / edited / status changed); compact: the date without the time.

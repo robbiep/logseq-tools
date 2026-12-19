@@ -10,8 +10,10 @@
  * expense of a property, and with properties showing it gets more only when the row has room
  * to spare. When the floor would be violated, the properties give way strictly by position:
  *
- * 1. compress the rightmost slot, then the next one to its left, … until every slot that has a
- *    compact form is compact;
+ * 1. compress the rightmost slot, then the next one to its left, … : a slot whose full form can
+ *    be cut short (`RowPropWidths.min`, e.g. the project name down to 10 characters) is first
+ *    cut, only as far as needed (`shrunk`, an inline `max-width`), down to that width; if that
+ *    is not enough it switches to its compact form; then the next slot to the left;
  * 2. then hide the rightmost slot, then the next one, … until the rest fit (or none is left).
  *
  * The first state in that sequence that fits is applied. Slots know nothing of property types,
@@ -22,8 +24,9 @@
  *
  * - its fixed offset: the list width minus the room for title + properties (left controls,
  *   paddings, gaps, the subtask progress pill), read from the live layout;
- * - every slot's full and compact width (both drawn at once under `.latm-row-props-measuring`,
- *   the compact variant built on demand) and the title's natural width (`scrollWidth`).
+ * - every slot's full, narrowest-cut and compact width (all drawn at once under
+ *   `.latm-row-props-measuring`, the lazy variants built on demand) and the title's natural
+ *   width (`scrollWidth`).
  *
  * Re-fits after that (list resize) are arithmetic plus attribute writes: `room = list width -
  * offset`, with no per-row layout reads. Only rows near the viewport are fitted (an
@@ -34,7 +37,9 @@
 
 import {
   ensureCompactVariant,
+  ensureShrinkVariant,
   hasCompactVariant,
+  hasShrinkVariant,
   rowPropertySlotsOf,
   rowPropFitState,
   setRowPropFitState,
@@ -55,9 +60,13 @@ const ROOM_SLACK = 1
 /** Rows this far outside the viewport are fitted ahead of being scrolled into view. */
 const VIEWPORT_MARGIN_PX = 400
 
-/** Widths of one slot's renderings, px; `compact` is `null` when the slot has no compact form. */
+/**
+ * Widths of one slot's renderings, px: `min` is the narrowest cut of the full form (`null` when it
+ * cannot be cut short), `compact` the compact form (`null` when there is none).
+ */
 export interface RowPropWidths {
   full: number
+  min?: number | null
   compact: number | null
 }
 
@@ -72,37 +81,50 @@ export interface RowPropsFitInput {
   titleNatural: number
 }
 
-/** Width of the cluster drawn in `states`. */
-function clusterWidth(items: readonly RowPropWidths[], states: readonly RowPropFitState[], gap: number): number {
+/** A slot's planned state and drawn width, px (0 when hidden). */
+export interface RowPropPlan {
+  state: RowPropFitState
+  width: number
+}
+
+/** Width of the cluster drawn in `plans`. */
+function clusterWidth(plans: readonly RowPropPlan[], gap: number): number {
   let width = 0
   let shown = 0
-  states.forEach((state, i) => {
-    if (state === 'hidden') return
-    const item = items[i]
-    width += state === 'compact' && item.compact !== null ? item.compact : item.full
+  for (const p of plans) {
+    if (p.state === 'hidden') continue
+    width += p.width
     shown += 1
-  })
+  }
   return width + Math.max(0, shown - 1) * gap
 }
 
-/** Decides each slot's state (see the module comment). */
-export function planRowPropsFit(input: RowPropsFitInput): RowPropFitState[] {
+/** Decides each slot's state and width (see the module comment). */
+export function planRowPropsFit(input: RowPropsFitInput): RowPropPlan[] {
   const { items, gap } = input
   const budget = input.available - ROOM_SLACK - Math.min(Math.max(0, input.titleNatural), ROW_TITLE_FLOOR_PX)
-  const states: RowPropFitState[] = items.map(() => 'full')
-  const fits = () => clusterWidth(items, states, gap) <= budget
-  if (fits()) return states
+  const plans: RowPropPlan[] = items.map((item) => ({ state: 'full', width: item.full }))
+  const overflow = () => clusterWidth(plans, gap) - budget
+  if (overflow() <= 0) return plans
+  // 1. Compress rightmost first: cut the full form down to its narrowest, then go compact.
   for (let i = items.length - 1; i >= 0; i--) {
-    const compact = items[i].compact
-    if (compact === null || compact >= items[i].full) continue
-    states[i] = 'compact'
-    if (fits()) return states
+    const { full, compact } = items[i]
+    const min = items[i].min ?? null
+    if (min !== null && min < full) {
+      plans[i] = { state: 'shrunk', width: Math.max(min, full - overflow()) }
+      if (overflow() <= 0) return plans
+    }
+    if (compact !== null && compact < plans[i].width) {
+      plans[i] = { state: 'compact', width: compact }
+      if (overflow() <= 0) return plans
+    }
   }
+  // 2. Hide rightmost first.
   for (let i = items.length - 1; i >= 0; i--) {
-    states[i] = 'hidden'
-    if (fits()) return states
+    plans[i] = { state: 'hidden', width: 0 }
+    if (overflow() <= 0) return plans
   }
-  return states
+  return plans
 }
 
 /** What a measured row needs to re-fit, cached by row element. */
@@ -184,7 +206,10 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
     }
     // Write: draw every variant (compact ones built on first use).
     for (const r of reads) {
-      for (const slot of r.slots) ensureCompactVariant(slot)
+      for (const slot of r.slots) {
+        ensureCompactVariant(slot)
+        ensureShrinkVariant(slot)
+      }
       r.row.classList.add(ROW_PROPS_MEASURING_CLASS)
     }
     // Read B: variant widths and the title's natural width.
@@ -194,8 +219,10 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
         const compact = hasCompactVariant(slot)
           ? slot.querySelector<HTMLElement>(':scope > .latm-row-prop-compact')
           : null
+        const min = hasShrinkVariant(slot) ? slot.querySelector<HTMLElement>(':scope > .latm-row-prop-min') : null
         return {
           full: full ? full.getBoundingClientRect().width : 0,
+          min: min ? min.getBoundingClientRect().width : null,
           compact: compact ? compact.getBoundingClientRect().width : null,
         }
       })
@@ -240,14 +267,16 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
     for (const row of rows) {
       const m = metrics.get(row)
       if (!m || m.slots.length === 0) continue
-      const states = planRowPropsFit({
+      const plans = planRowPropsFit({
         items: m.widths,
         available: listWidth - m.offset,
         gap: gapOf(row),
         titleNatural: m.titleNatural,
       })
-      states.forEach((state, i) => {
-        if (rowPropFitState(m.slots[i]) !== state) setRowPropFitState(m.slots[i], state)
+      plans.forEach(({ state, width }, i) => {
+        const slot = m.slots[i]
+        if (state === 'shrunk') setRowPropFitState(slot, state, width)
+        else if (rowPropFitState(slot) !== state) setRowPropFitState(slot, state)
       })
     }
   }
