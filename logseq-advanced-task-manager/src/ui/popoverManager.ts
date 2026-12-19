@@ -24,7 +24,10 @@ export const POPOVER_KEYS = {
   optionEdit: 'optionEdit',
   hub: 'hub',
   hubSub: 'hubSub',
-  projectSort: 'projectSort',
+  /** The Task/Project header's Tasks/Subtasks `Display` popover (RED-5, `ui/entityTasksSection.ts`). */
+  tasksDisplay: 'tasksDisplay',
+  /** The Task/Project header's `(i)` Page Info popover (RED-1, `ui/pageInfoPopover.ts`). */
+  pageInfo: 'pageInfo',
 } as const
 
 export interface PopoverFilterOptions {
@@ -38,6 +41,8 @@ const MAX_CLOSE_ALL_PASSES = 10
 const activePopovers = new Map<string, () => void>()
 /** Parent key of each key last registered with `parent` (read only for open keys). */
 const parentKeys = new Map<string, string>()
+/** Open keys registered with `closeOnOtherOpen`: closed when a popover opens under another key. */
+const closeOnOtherOpenKeys = new Set<string>()
 
 /**
  * Registers `close` as the open popover for `key`, first closing a different popover already
@@ -47,18 +52,36 @@ const parentKeys = new Map<string, string>()
  * `parent`: the key of the popover this one belongs to (e.g. the option edit menu in a
  * `picker`). While a child is open its parent leaves `Esc` and outside clicks to it
  * (`hasOpenChildPopover`), and a modal's `Esc` closes only the child (`closeTopPopovers`).
+ *
+ * `closeOnOtherOpen`: a passive popover (the header's Page Info, RED-1) that closes as soon as a
+ * popover registers under any other key, even one opened from the keyboard (no outside click).
+ * A child registered with `parent: key` does not close it.
  */
-export function registerActivePopover(key: string, close: () => void, opts: { parent?: string } = {}): () => void {
+export function registerActivePopover(
+  key: string,
+  close: () => void,
+  opts: { parent?: string; closeOnOtherOpen?: boolean } = {}
+): () => void {
   const previous = activePopovers.get(key)
   if (previous && previous !== close) {
     activePopovers.delete(key)
     previous()
   }
+  for (const other of Array.from(closeOnOtherOpenKeys)) {
+    if (other !== key && other !== opts.parent) closePopover(other)
+  }
   activePopovers.set(key, close)
   if (opts.parent) parentKeys.set(key, opts.parent)
   else parentKeys.delete(key)
+  if (opts.closeOnOtherOpen) closeOnOtherOpenKeys.add(key)
+  else closeOnOtherOpenKeys.delete(key)
   return () => {
-    if (activePopovers.get(key) === close) activePopovers.delete(key)
+    // Also runs after `closePopover` / `closeAllPopovers` already dropped the entry; a newer
+    // registration under the same key keeps both its entry and its flag.
+    const current = activePopovers.get(key)
+    if (current !== undefined && current !== close) return
+    activePopovers.delete(key)
+    closeOnOtherOpenKeys.delete(key)
   }
 }
 

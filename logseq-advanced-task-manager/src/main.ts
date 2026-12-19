@@ -82,16 +82,6 @@ const SETTINGS_SCHEMA: SettingSchemaDesc[] = [
     description:
       'Sync native TODO/DOING/WAITING/DONE/CANCELED markers on blocks explicitly linking to [[Tasks/(T-N) ...]].',
   },
-  {
-    key: 'customPropertiesLayout',
-    type: 'enum',
-    enumChoices: ['Wrap', 'Vertical'],
-    enumPicker: 'select',
-    default: 'Wrap',
-    title: 'Custom properties layout',
-    description:
-      'How Task & Project page headers arrange custom properties. Wrap: on the same wrapping lines as the built-in ones. Vertical: one per line below them.',
-  },
   // Toast notification toggles (U-30, `model/notifications.ts`). Machine-local, all on by default.
   {
     key: 'notificationsHeading',

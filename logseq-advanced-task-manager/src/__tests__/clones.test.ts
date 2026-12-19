@@ -5,17 +5,18 @@ import { isReservedPropertyKey } from '../model/customProperties'
 import { block1RecordFields, parseBlock1PropertyFields } from '../model/properties'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
+import { closeAllPopovers } from '../ui/popoverManager'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 
-/** Clone source (U-19): `Clone of` titles, `clones::` parsing and the header `Clones:` pill. */
+/** Clone source (U-19): `Clone of` titles, `clones::` parsing and the Page Info `Clones` row (RED-1). */
 
 const makeTask = (numericId: number, title: string, extra: Partial<TaskRecord> = {}) =>
   createTaskRecord({ numericId, title, ...extra })
 const makeProject = (numericId: number, title: string, extra: Partial<ProjectRecord> = {}) =>
   createProjectRecord({ numericId, title, ...extra })
 
-const taskViewState = () => ({ subtasksCollapsed: true, expandedSubtasks: new Set<string>() })
+const taskViewState = () => ({ expandedSubtasks: new Set<string>() })
 const projectViewState = (): ProjectViewState => ({
   search: '',
   groupBy: 'none',
@@ -60,13 +61,20 @@ describe('clone naming and clones:: parsing (U-19)', () => {
   })
 })
 
-describe('header Clones: pill (U-19)', () => {
+/** Opens the header's (i) Page Info popover and returns it. */
+function openPageInfo(container: HTMLElement): HTMLElement {
+  ;(container.querySelector('[data-latm-page-info-btn]') as HTMLButtonElement).click()
+  return document.querySelector('[data-latm-mount="page-info-popover"]') as HTMLElement
+}
+
+describe('Page Info Clones row (U-19, RED-1)', () => {
   afterEach(() => {
+    closeAllPopovers()
     vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
 
-  it('renders Clones: [T-1] after Status changed on a cloned task and opens the source', () => {
+  it('shows Clones: [T-1] after Last changed on a cloned task and opens the source', () => {
     const source = makeTask(1, 'Alpha with a long title')
     const clone = makeTask(2, 'Clone of Alpha with a long title', {
       createdAt: 'Nov 26th, 2026 10:00',
@@ -76,31 +84,41 @@ describe('header Clones: pill (U-19)', () => {
     })
     const ctx = setupStore([source, clone])
     const container = document.createElement('div')
+    document.body.appendChild(container)
     renderTaskHeader(container, ctx, clone, taskViewState())
 
-    const row = container.querySelector('.latm-timestamps-row')!
-    const items = Array.from(row.children).map((c) => c.getAttribute('data-latm-timestamp'))
-    expect(items).toEqual(['created', 'edited', 'status-changed', 'clones'])
+    // Clones appears nowhere in the header itself.
+    expect(container.textContent).not.toContain('Clones')
+    expect(container.querySelector('.latm-timestamps-row')).toBeNull()
 
-    const item = row.querySelector('[data-latm-timestamp="clones"]')!
-    expect(item.textContent).toBe('Clones: T-1')
+    const pop = openPageInfo(container)
+    const rows = Array.from(pop.querySelectorAll('[data-latm-page-info]')).map((r) =>
+      r.getAttribute('data-latm-page-info')
+    )
+    expect(rows).toEqual(['created', 'edited', 'status-changed', 'clones'])
+
+    const item = pop.querySelector('[data-latm-page-info="clones"]')!
+    expect(item.textContent).toBe('ClonesT-1')
     const pill = item.querySelector('button.latm-ticket-pill') as HTMLButtonElement
     expect(pill.textContent).toBe('T-1')
     expect(pill.textContent).not.toContain('Alpha')
 
     pill.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     expect(ctx.openPage).toHaveBeenCalledWith(source.originalName, true)
+    // Following the link closes the popover.
+    expect(document.querySelector('[data-latm-mount="page-info-popover"]')).toBeNull()
   })
 
-  it('renders the Clones: pill on a cloned project, even without timestamps', () => {
+  it('shows the Clones pill for a cloned project, even without timestamps', () => {
     const source = makeProject(1, 'Launch')
     const clone = makeProject(2, 'Clone of Launch', { clones: source.originalName })
     const ctx = setupStore([source, clone])
     const container = document.createElement('div')
+    document.body.appendChild(container)
     renderProjectHeader(container, ctx, clone, projectViewState())
 
-    const item = container.querySelector('.latm-timestamps-row [data-latm-timestamp="clones"]')!
-    expect(item.textContent).toBe('Clones: P-1')
+    const item = openPageInfo(container).querySelector('[data-latm-page-info="clones"]')!
+    expect(item.querySelector('.latm-ticket-pill')?.textContent).toBe('P-1')
     ;(item.querySelector('button') as HTMLButtonElement).click()
     expect(ctx.openPage).toHaveBeenCalledWith(source.originalName, false)
   })
@@ -110,8 +128,9 @@ describe('header Clones: pill (U-19)', () => {
     const clone = makeTask(2, 'Clone of Old', { clones: 'Tasks/(T-1) Old' })
     const ctx = setupStore([source, clone])
     const container = document.createElement('div')
+    document.body.appendChild(container)
     renderTaskHeader(container, ctx, clone, taskViewState())
-    ;(container.querySelector('[data-latm-timestamp="clones"] button') as HTMLButtonElement).click()
+    ;(openPageInfo(container).querySelector('[data-latm-page-info="clones"] button') as HTMLButtonElement).click()
     expect(ctx.openPage).toHaveBeenCalledWith(source.originalName, false)
   })
 
@@ -119,24 +138,30 @@ describe('header Clones: pill (U-19)', () => {
     const clone = makeTask(2, 'Clone of Gone', { clones: 'Tasks/(T-9) Gone' })
     const ctx = setupStore([clone])
     const container = document.createElement('div')
+    document.body.appendChild(container)
     renderTaskHeader(container, ctx, clone, taskViewState())
-    const item = container.querySelector('[data-latm-timestamp="clones"]')!
-    expect(item.textContent).toBe('Clones: T-9')
+    const item = openPageInfo(container).querySelector('[data-latm-page-info="clones"]')!
+    const pill = item.querySelector('.latm-ticket-pill') as HTMLElement
+    expect(pill.tagName).toBe('SPAN')
+    expect(pill.textContent).toBe('T-9')
     expect(item.querySelector('button')).toBeNull()
   })
 
-  it('renders no Clones: item for tasks and projects without clones::', () => {
+  it('omits the Clones row for tasks and projects without clones::', () => {
     const task = makeTask(1, 'Plain', { createdAt: 'Nov 26th, 2026 10:00' })
     const project = makeProject(1, 'Plain', { createdAt: 'Nov 26th, 2026 10:00' })
     const ctx = setupStore([task, project])
     const tc = document.createElement('div')
-    renderTaskHeader(tc, ctx, task, taskViewState())
     const pc = document.createElement('div')
+    document.body.append(tc, pc)
+    renderTaskHeader(tc, ctx, task, taskViewState())
     renderProjectHeader(pc, ctx, project, projectViewState())
     for (const c of [tc, pc]) {
-      expect(c.querySelector('.latm-timestamps-row')).not.toBeNull()
-      expect(c.querySelector('[data-latm-timestamp="clones"]')).toBeNull()
-      expect(c.textContent).not.toContain('Clones:')
+      expect(c.textContent).not.toContain('Clones')
+      const pop = openPageInfo(c)
+      expect(pop.querySelector('[data-latm-page-info="clones"]')).toBeNull()
+      expect(pop.textContent).not.toContain('None')
+      closeAllPopovers()
     }
   })
 })

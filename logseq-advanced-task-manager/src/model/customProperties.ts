@@ -45,6 +45,8 @@ import type {
   CustomPropertyType,
   CustomPropertyValue,
   EntityType,
+  ProjectRecord,
+  TaskRecord,
 } from './types'
 
 export const CUSTOM_PROPERTY_TYPES: ReadonlyArray<{ type: CustomPropertyType; label: string }> = [
@@ -415,6 +417,90 @@ export function getUnmappedCustomPropertyKeys(
  */
 export function unmappedTextPropertyDef(key: string, entityType: EntityType): CustomPropertyDef {
   return { key: key.trim().toLowerCase(), label: key.trim().toLowerCase(), type: 'text', appliesTo: entityType }
+}
+
+/** One custom property row of an entity's unified Properties table (RED-2). */
+export interface EntityCustomPropertyRow {
+  /** The configured definition, or the ad-hoc Text one of an unmapped key (U-43). */
+  def: CustomPropertyDef
+  /** An unmapped Block 1 property (no applicable definition, U-43). */
+  unmapped: boolean
+  /** The raw Block 1 value (`null` when unset). */
+  raw: string | null
+  /** Collapsed behind the table's `+ N empty` toggle (`isCustomPropertyValueEmpty`). */
+  empty: boolean
+}
+
+/**
+ * Whether a custom property value counts as empty in the Properties table (RED-2): unset or
+ * blank, a value that shows nothing, or a checkbox that is not checked (unchecked, unset or
+ * unreadable). A present but unreadable value (e.g. `budget:: lots`) is not empty: it is shown.
+ */
+export function isCustomPropertyValueEmpty(
+  def: Pick<CustomPropertyDef, 'type' | 'multiple'>,
+  raw: string | null | undefined
+): boolean {
+  if (def.type === 'checkbox') return readCustomPropertyValue(def, raw) !== true
+  if (typeof raw !== 'string' || !raw.trim()) return true
+  return formatCustomPropertyDisplay(def, raw).trim() === ''
+}
+
+/**
+ * The custom property rows of `entity` in the unified Properties table (RED-2): every
+ * definition that applies to its type (definition order), then its unmapped Block 1 properties
+ * as Text (U-43, Block 1 order), each flagged `empty` by `isCustomPropertyValueEmpty`.
+ */
+export function listEntityCustomPropertyRows(
+  defs: readonly CustomPropertyDef[] | undefined,
+  entity: { entityType: EntityType; customProperties: Readonly<Record<string, string>> }
+): EntityCustomPropertyRow[] {
+  const row = (def: CustomPropertyDef, unmapped: boolean): EntityCustomPropertyRow => {
+    const raw = entity.customProperties[def.key] ?? null
+    return { def, unmapped, raw, empty: isCustomPropertyValueEmpty(def, raw) }
+  }
+  return [
+    ...getCustomPropertyDefsFor(defs, entity.entityType).map((def) => row(def, false)),
+    ...getUnmappedCustomPropertyKeys(defs, entity.entityType, entity.customProperties).map((key) =>
+      row(unmappedTextPropertyDef(key, entity.entityType), true)
+    ),
+  ]
+}
+
+/**
+ * How many of `entity`'s custom property rows (`listEntityCustomPropertyRows`: applicable
+ * definitions + unmapped Block 1 properties) hold a value: the count badge of the detail header's
+ * Properties table toggle (RED-3). Empty means `isCustomPropertyValueEmpty` (unset / blank, or an
+ * unchecked checkbox), the same rule as the table's `+ N empty` toggle.
+ */
+export function countPopulatedCustomProperties(
+  defs: readonly CustomPropertyDef[] | undefined,
+  entity: { entityType: EntityType; customProperties: Readonly<Record<string, string>> }
+): number {
+  return listEntityCustomPropertyRows(defs, entity).filter((row) => !row.empty).length
+}
+
+/**
+ * How many rows of `entity`'s unified Properties table hold a value: the count on the compact
+ * header's `Properties (N)` section toggle (RED-9). Built-ins: `Status` (always set), `Priority`,
+ * `Project` (Tasks), `Dates` (one row, set when either date is) and `Labels` (one row, set when
+ * any label is); plus `countPopulatedCustomProperties`.
+ */
+export function countPopulatedEntityProperties(
+  defs: readonly CustomPropertyDef[] | undefined,
+  entity: TaskRecord | ProjectRecord
+): number {
+  // Plain truthiness, the same rule the table uses for its built-in rows (`isDateRangeEmpty` etc.).
+  const set = (value: string | null | undefined) => (value ? 1 : 0)
+  const [first, second] =
+    entity.entityType === 'task' ? [entity.scheduled, entity.due] : [entity.startDate, entity.targetDate]
+  return (
+    1 +
+    set(entity.priority) +
+    (entity.entityType === 'task' ? set(entity.project) : 0) +
+    (first || second ? 1 : 0) +
+    (entity.labels.length > 0 ? 1 : 0) +
+    countPopulatedCustomProperties(defs, entity)
+  )
 }
 
 // =============================================================================

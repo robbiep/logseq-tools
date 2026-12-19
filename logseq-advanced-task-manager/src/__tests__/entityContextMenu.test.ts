@@ -60,9 +60,9 @@ describe('entity context menu (U-21)', () => {
     renderTasksHub(container, ctx, state)
   }
   const renderTask = () =>
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, { ...task, tasksExpanded: true }, { expandedSubtasks: new Set() })
   const renderProject = () =>
-    renderProjectHeader(container, ctx, project, {
+    renderProjectHeader(container, ctx, { ...project, tasksExpanded: true }, {
       search: '',
       groupBy: 'none',
       sortBy: 'custom',

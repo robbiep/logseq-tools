@@ -7,7 +7,7 @@ import {
   UNCLOSED_WIKILINK_CANCEL_MESSAGE,
   UNCLOSED_WIKILINK_WARNING_MESSAGE,
 } from '../model/naming'
-import { sortTasks } from '../model/query'
+import { createDefaultFilterState, filterTasks } from '../model/query'
 import type { TaskRecord } from '../model/types'
 import {
   getLabelColor,
@@ -17,6 +17,7 @@ import {
 } from '../model/workflows'
 import type { UiContext } from './context'
 import {
+  latestEntity,
   openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
@@ -29,8 +30,12 @@ import {
 } from './groupedList'
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
-import { createTimestampsRow } from './timestampsRow'
-import { renderCustomPropertiesBar } from './customPropertyFields'
+import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
+import {
+  closeTasksDisplayPopoverIn,
+  createEntityTasksSection,
+  createShowCompletedToggle,
+} from './entityTasksSection'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
   applyDateRangeTitle,
@@ -40,10 +45,13 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelsPill } from './headerLabelsFit'
-import { createMetaPill, truncateHeaderText } from './metaPill'
+import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderTextFit, markHeaderProjectFit } from './headerLabelsFit'
+import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
+import { destroyPropsTableFitsIn } from './propsRowFit'
+import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
+import { createTaskBreadcrumbAncestors } from './taskBreadcrumb'
 import { appendRichTitle } from './richTitle'
 import { handleTaskListReorder } from './sortUi'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
@@ -51,7 +59,19 @@ import { beginTitleEdit } from './titleEditGuard'
 import { showErrorMessageToast } from '../reportFailure'
 
 export interface TaskViewState {
-  subtasksCollapsed: boolean
+  /** Session-only (RED-5): the Subtasks filter query. */
+  search?: string
+  /** Session-only (RED-5): the Subtasks filter row is open (a non-empty `search` opens it too). */
+  searchOpen?: boolean
+  /** Session-only (RED-5): the Subtasks list shows completed/canceled subtasks (default `true`). */
+  showCompleted?: boolean
+  /** Session-only (per view): the expanded Properties table shows empty custom properties (RED-3). */
+  propsShowEmpty?: boolean
+  /**
+   * Main view only (RED-6): toggles the Wide layout's side panel (right rail). Set, the header's
+   * table toggle cell and the rail's Properties heading get a side panel toggle button.
+   */
+  onToggleSidePanel?: () => void
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
   selectionAnchor?: { current: string | null }
@@ -61,12 +81,23 @@ export interface TaskViewState {
 const taskHeaderControllers = new WeakMap<HTMLElement, Array<Pick<PageAutocompleteController, 'destroy'>>>()
 
 /**
- * Destroy the autocomplete controllers (and their document listeners) and the Labels pill's
- * fit observer of a header rendered into `container`, and close its context menu. Runs on re-render; hosts must also call it before
- * unmounting the container.
+ * Destroy the autocomplete controllers (and their document listeners), the Labels pill's fit
+ * observer, the expanded Properties table's fit observer (RED-8) and the Subtasks section's
+ * scroll shadows of a header rendered into `container`, and close its context menu, Page Info and
+ * Subtasks Display popovers. Hosts must call it before unmounting the container; a re-render runs
+ * `releaseTaskHeader` instead, which keeps an open Display popover (the new render re-anchors it,
+ * RED-5).
  */
 export function clearTaskHeaderControllers(container: HTMLElement): void {
+  closeTasksDisplayPopoverIn(container)
+  releaseTaskHeader(container)
+}
+
+function releaseTaskHeader(container: HTMLElement): void {
   closeEntityContextMenuIn(container)
+  closePageInfoPopoverIn(container)
+  // The expanded Properties table's responsive fit observer (RED-8).
+  destroyPropsTableFitsIn(container)
   const existing = taskHeaderControllers.get(container)
   if (existing) {
     for (const ctrl of existing) ctrl.destroy()
@@ -82,9 +113,8 @@ export function renderTaskHeader(
 ): void {
   const { doc, store, mutations } = ctx
   const settings = store.settings
-  const statusDef = resolveStatusDefinition('task', task.status, settings)
 
-  clearTaskHeaderControllers(container)
+  releaseTaskHeader(container)
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
     .forEach((el) => clearGroupedListResources(el as HTMLElement))
@@ -114,61 +144,16 @@ export function renderTaskHeader(
   })
   identityRow.appendChild(tasksCrumb)
 
-  if (task.project) {
-    const sep = doc.createElement('span')
-    sep.className = 'latm-breadcrumb-sep'
-    sep.textContent = '/'
-    const proj = store.getProject(task.project)
-    const projCrumb = doc.createElement('button')
-    projCrumb.type = 'button'
-    projCrumb.className = 'latm-breadcrumb-btn latm-breadcrumb-entity forbid-edit'
-    projCrumb.appendChild(createUiIcon(doc, 'project', 12))
-    if (proj) {
-      const pPill = doc.createElement('span')
-      pPill.className = 'latm-ticket-pill'
-      pPill.textContent = proj.ticketId
-      projCrumb.appendChild(pPill)
-    }
-    const pTxt = doc.createElement('span')
-    pTxt.className = 'latm-breadcrumb-label'
-    pTxt.textContent = proj ? proj.title : task.project
-    projCrumb.appendChild(pTxt)
-    projCrumb.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      ctx.openPage(proj ? proj.originalName : task.project!, e.shiftKey)
-    })
-    identityRow.append(sep, projCrumb)
+  // Ancestors (RED-10): `<Project> / … / <Parent>`, fitted to the row's width on resize
+  // (`taskBreadcrumb.ts`); its observer is torn down with the header's other controllers.
+  const ancestors = createTaskBreadcrumbAncestors(ctx, task)
+  if (ancestors) {
+    identityRow.appendChild(ancestors.el)
+    activeControllers.push(ancestors)
   }
 
-  if (task.parentTask) {
-    const sep = doc.createElement('span')
-    sep.className = 'latm-breadcrumb-sep'
-    sep.textContent = '/'
-    const parent = store.getTask(task.parentTask)
-    const parentCrumb = doc.createElement('button')
-    parentCrumb.type = 'button'
-    parentCrumb.className = 'latm-breadcrumb-btn latm-breadcrumb-entity forbid-edit'
-    parentCrumb.appendChild(createUiIcon(doc, 'subtask', 12))
-    if (parent) {
-      const ptPill = doc.createElement('span')
-      ptPill.className = 'latm-ticket-pill'
-      ptPill.textContent = parent.ticketId
-      parentCrumb.appendChild(ptPill)
-    }
-    const ptTxt = doc.createElement('span')
-    ptTxt.className = 'latm-breadcrumb-label'
-    ptTxt.textContent = parent ? parent.title : task.parentTask
-    parentCrumb.appendChild(ptTxt)
-    parentCrumb.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      ctx.openPage(parent ? parent.originalName : task.parentTask!, e.shiftKey)
-    })
-    identityRow.append(sep, parentCrumb)
-  }
-
-  // Current-entity crumb (U-9): plain, non-interactive ticket pill + title.
+  // Current-entity crumb (U-9, RED-1): plain, non-interactive ticket pill only. The title is
+  // not repeated here: the H1 below is its only full display.
   const currentSep = doc.createElement('span')
   currentSep.className = 'latm-breadcrumb-sep'
   currentSep.textContent = '/'
@@ -177,15 +162,20 @@ export function renderTaskHeader(
   const ticketPill = doc.createElement('span')
   ticketPill.className = 'latm-ticket-pill'
   ticketPill.textContent = task.ticketId
-  const currentTitle = doc.createElement('span')
-  currentTitle.className = 'latm-breadcrumb-current-title'
-  currentTitle.textContent = task.title || '(Untitled Task)'
-  currentCrumb.append(ticketPill, currentTitle)
+  currentCrumb.appendChild(ticketPill)
 
   const spacer = doc.createElement('div')
   spacer.className = 'latm-identity-spacer'
 
-  identityRow.append(currentSep, currentCrumb, spacer, createEntityMenuButton(ctx, task))
+  // RED-1: `(i)` Page Info (timestamps + clone source) directly left of `•••`. Hidden by CSS in
+  // the Wide layout (RED-6), whose right rail shows the same Details.
+  identityRow.append(
+    currentSep,
+    currentCrumb,
+    spacer,
+    createPageInfoButton(ctx, task),
+    createEntityMenuButton(ctx, task)
+  )
   card.appendChild(identityRow)
 
   // 2. Editable Title Row
@@ -320,31 +310,175 @@ export function renderTaskHeader(
   renderTitleDisplay()
   card.appendChild(titleRow)
 
-  // 3. Interactive Metadata Bar
-  const metaBar = doc.createElement('div')
-  metaBar.className = 'latm-meta-bar'
+  // 3. Properties region (RED-3; hidden by CSS in the Wide layout, RED-6, where the right rail holds
+  // the Properties table): the single-line built-in pills (collapsed) or the unified
+  // Properties table (expanded), with the table toggle anchored in the top-right cell.
+  card.appendChild(
+    renderHeaderPropertiesRegion(ctx, task, {
+      viewState: uiState,
+      renderPills: () => renderTaskPills(ctx, task, activeControllers),
+    })
+  )
 
-  // Status (property dialogs are shared with the Tasks Hub rows: `entityPropertyDialogs.ts`)
+  // 4. Subtasks section (RED-5): `▾ Subtasks` + progress toggle, Search / Display / Add Subtask
+  // controls and the height-capped list of this task's descendants (`entityTasksSection.ts`).
+  const prog = getSubtaskProgress(task.lowerName, store.getAllTasks(), settings)
+
+  // `+ Add Subtask` (shown collapsed and expanded): the New Task dialog for a child of this task.
+  const addSubtaskBtn = doc.createElement('button')
+  addSubtaskBtn.type = 'button'
+  addSubtaskBtn.className = 'latm-btn latm-btn-primary forbid-edit'
+  addSubtaskBtn.setAttribute('data-latm-add-subtask-btn', '')
+  addSubtaskBtn.title = 'Add Subtask'
+  addSubtaskBtn.setAttribute('aria-label', 'Add Subtask')
+  addSubtaskBtn.appendChild(createUiIcon(doc, 'plus', 13))
+  const addTxt = doc.createElement('span')
+  addTxt.className = 'latm-tasks-btn-label'
+  addTxt.textContent = 'Add Subtask'
+  addSubtaskBtn.appendChild(addTxt)
+  addSubtaskBtn.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  addSubtaskBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    // This closure's `task` may predate a rename or field edit: use the record as cached now.
+    const latest = latestEntity(ctx, task)
+    ctx.openCreateTaskModal({ parentTask: latest.originalName, project: latest.project })
+  })
+
+  if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
+  if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
+
+  const renderSubtasksList = (listWrap: HTMLElement) => {
+    const latestSettings = store.settings
+    // Search and Show Completed filter the descendants; `renderGroupedList` keeps a match's
+    // filtered-out ancestors as context rows, so the nested hierarchy stays. Always custom
+    // (manual, Block 1 `latm` rank) order.
+    const visibleDescendants = filterTasks(
+      getDescendantTasks(task.lowerName, store.getAllTasks()),
+      {
+        ...createDefaultFilterState(latestSettings),
+        search: uiState.search ?? '',
+        showCompleted: uiState.showCompleted !== false,
+        sortBy: 'custom',
+        sortDir: 'asc',
+      },
+      latestSettings,
+      store.projectsByLower,
+      undefined,
+      store.dateFormat
+    )
+    const projects = store.getAllProjects()
+    const collapsedGroups = new Set<string>()
+
+    renderGroupedList(listWrap, ctx, {
+      groupBy: 'none',
+      tasks: visibleDescendants,
+      projects,
+      search: uiState.search ?? '',
+      showCompleted: uiState.showCompleted !== false,
+      showSubtasks: true,
+      hideGroupHeader: true,
+      hideEmptyGroupMessage: true,
+      hideProjectPillOnRows: true,
+      hideQuickAddRows: true,
+      lockedProjectName: task.project,
+      rootParentTaskName: task.originalName,
+      collapsedGroups,
+      expandedSubtasks: uiState.expandedSubtasks,
+      selectedTasks: uiState.selectedTasks,
+      selectionAnchor: uiState.selectionAnchor,
+      dismissSelectionOnOutsideClick: true,
+      selectRowsOnClickWhenSelecting: true,
+      emptyMessage: uiState.search || uiState.showCompleted === false
+        ? 'No subtasks match the current filters.'
+        : 'No subtasks yet.',
+      onReorderTasks: (req) => {
+        void handleTaskListReorder({
+          ctx,
+          groupBy: 'none',
+          sortBy: 'custom',
+          sortDir: 'asc',
+          visibleTasks: visibleDescendants,
+          projects,
+          showSubtasks: true,
+          collapsedGroups,
+          expandedSubtasks: uiState.expandedSubtasks,
+          rootParentTaskName: task.originalName,
+          req,
+          selectedTasks: uiState.selectedTasks!,
+          selectionAnchor: uiState.selectionAnchor!,
+          // Subtasks are always custom-sorted (global per-task Block 1 `latm` rank): never prompts to remove a sort.
+          onApplyCustomSort: () => {},
+        })
+      },
+    })
+  }
+
+  const subtasksSection = createEntityTasksSection(ctx, {
+    owner: container,
+    kind: 'task',
+    entity: task,
+    // No subtasks at all: no progress bar or count.
+    progress: prog.allCount > 0 ? prog : null,
+    addControl: addSubtaskBtn,
+    search: uiState.search ?? '',
+    searchOpen: Boolean(uiState.searchOpen || uiState.search),
+    searchPlaceholder: 'Filter subtasks...',
+    onSearchChange: (value) => {
+      uiState.search = value
+    },
+    onSearchOpenChange: (open) => {
+      uiState.searchOpen = open
+    },
+    renderDisplayBody: (body, refresh) => {
+      body.appendChild(
+        createShowCompletedToggle(doc, uiState.showCompleted !== false, (next) => {
+          uiState.showCompleted = next
+          refresh()
+        })
+      )
+    },
+    renderList: renderSubtasksList,
+  })
+  activeControllers.push(subtasksSection)
+  card.appendChild(subtasksSection.el)
+  container.appendChild(card)
+  flushPendingKeyboardGrabFocus(container)
+}
+
+/**
+ * The collapsed header's single-line built-in pills row (RED-3): `Status → Priority → Project →
+ * Dates → Labels`, never wrapping (`.latm-meta-bar-single`). The Project pill is capped and cut
+ * with an ellipsis (full name in its tooltip); the Labels pill is fitted to the room left beside
+ * the others (`createHeaderLabelsPill`, U-69), its fit observer registered in `activeControllers`.
+ * Every pill opens the shared single-entity dialog (`entityPropertyDialogs.ts`, F1.6.1).
+ */
+function renderTaskPills(
+  ctx: UiContext,
+  task: TaskRecord,
+  activeControllers: Array<Pick<PageAutocompleteController, 'destroy'>>
+): HTMLDivElement {
+  const { doc, store } = ctx
+  const settings = store.settings
+  const statusDef = resolveStatusDefinition('task', task.status, settings)
+  const metaBar = doc.createElement('div')
+  metaBar.className = 'latm-meta-bar latm-meta-bar-single'
+  metaBar.setAttribute('data-latm-header-pills', 'task')
+
+  // Status
   const stLbl = doc.createElement('span')
   stLbl.textContent = statusDef.name
   const statusPill = createMetaPill(doc, {
     content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
     onEdit: (anchor) => openEntityStatusDialog(ctx, task, anchor),
   })
+  statusPill.setAttribute('data-latm-header-pill', 'status')
+  // Last to give way on a short row: then icon only (after Priority).
+  markHeaderTextFit(statusPill, stLbl, 'Status')
   metaBar.appendChild(statusPill)
-
-  // Project
-  const currentProj = task.project ? store.getProject(task.project) : null
-  const projIcon = createUiIcon(doc, 'project', 13)
-  const projLbl = doc.createElement('span')
-  projLbl.textContent = currentProj ? `${currentProj.ticketId} ${truncateHeaderText(currentProj.title)}` : 'No Project'
-  const projPill = createMetaPill(doc, {
-    modifierClass: currentProj ? '' : 'latm-meta-pill-muted',
-    content: [projIcon, projLbl],
-    onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
-  })
-  if (currentProj) projPill.title = `${currentProj.ticketId} ${currentProj.title}`
-  metaBar.appendChild(projPill)
 
   // Priority
   const prioLbl = doc.createElement('span')
@@ -355,7 +489,37 @@ export function renderTaskHeader(
     content: [createPriorityIcon(doc, task.priority, 13), prioLbl],
     onEdit: (anchor) => openEntityPriorityDialog(ctx, task, anchor),
   })
+  prioPill.setAttribute('data-latm-header-pill', 'priority')
+  // Gives way after Project and Dates: then icon only.
+  markHeaderTextFit(prioPill, prioLbl, 'Priority')
   metaBar.appendChild(prioPill)
+
+  // Project: capped width; the title is cut with an ellipsis, then hidden, leaving the ticket ID
+  // (`markHeaderProjectFit`, fitted by the row fit in `headerLabelsFit.ts`).
+  const currentProj = task.project ? store.getProject(task.project) : null
+  const projContent: Node[] = [createUiIcon(doc, 'project', 13)]
+  if (currentProj) {
+    const ticket = doc.createElement('span')
+    ticket.className = 'latm-meta-pill-ticket'
+    ticket.textContent = currentProj.ticketId
+    const title = doc.createElement('span')
+    title.className = 'latm-meta-pill-text'
+    title.textContent = currentProj.title
+    markHeaderProjectFit(title)
+    projContent.push(ticket, title)
+  } else {
+    const none = doc.createElement('span')
+    none.textContent = 'No Project'
+    projContent.push(none)
+  }
+  const projPill = createMetaPill(doc, {
+    modifierClass: `latm-meta-pill-project${currentProj ? '' : ' latm-meta-pill-muted'}`,
+    content: projContent,
+    onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
+  })
+  projPill.setAttribute('data-latm-header-pill', 'project')
+  if (currentProj) projPill.title = `${currentProj.ticketId} ${currentProj.title}`
+  metaBar.appendChild(projPill)
 
   // Dates (U-67): one `<first> → <second>` pill; a click on a side opens the dual picker there.
   const dueOverdue = isDateOverdue(
@@ -371,130 +535,22 @@ export function renderTaskHeader(
     onEdit: (anchor, e) => openEntityDatesDialog(ctx, task, anchor, dateSideFromEvent(e)),
   })
   datesPill.classList.add('latm-date-range')
+  datesPill.setAttribute('data-latm-header-pill', 'dates')
   applyDateRangeTitle(datesPill, dateRangeFieldsFor('task'), dateValues, store.dateFormat)
   bindDateRangeHalves(datesPill)
+  markHeaderDatesFit(datesPill)
   metaBar.appendChild(datesPill)
 
-  // Labels
-  /** Labels dialog; selected label rows have filter/open buttons (F1.6). */
-  const openEntityLabelsPicker = (anchor: HTMLElement) => openEntityLabelsDialog(ctx, task, anchor)
-
-  // One labels button (F1.6): `<tag> +` when empty, else `<tag>` followed by the colored chips,
-  // fitted to the room left on the first meta row with a `+N` for the rest (U-69).
+  // Labels: one button (F1.6), `<tag> +` when empty, else `<tag>` followed by the colored chips,
+  // fitted to the room left on the row with a `+N` for the rest (U-69); selected label rows in
+  // its dialog have filter/open buttons.
   const { pill: labelsPill, destroy: destroyLabelsFit } = createHeaderLabelsPill(doc, {
     labels: task.labels,
     colorOf: (label) => getLabelColor(label, settings.labelColors),
-    onEdit: openEntityLabelsPicker,
+    onEdit: (anchor) => openEntityLabelsDialog(ctx, task, anchor),
   })
+  labelsPill.setAttribute('data-latm-header-pill', 'labels')
   activeControllers.push({ destroy: destroyLabelsFit })
   metaBar.appendChild(labelsPill)
-
-  // Custom properties (F1.2): one editable pill per definition that applies to tasks. The
-  // bar nests inside the meta bar, inline with the standard pills or as a column below them.
-  const customBar = renderCustomPropertiesBar(ctx, task)
-  if (customBar) metaBar.appendChild(customBar)
-  card.appendChild(metaBar)
-
-  const tsRow = createTimestampsRow(ctx, task)
-  if (tsRow) card.appendChild(tsRow)
-
-  // 4. Subtasks Section (shared Grouped List subsection for this task)
-  const allTasks = store.getAllTasks()
-  const prog = getSubtaskProgress(task.lowerName, allTasks, settings)
-
-  const subCard = doc.createElement('div')
-  subCard.className = 'latm-subtasks-card'
-
-  const subHeader = doc.createElement('div')
-  subHeader.className = 'latm-subtasks-header'
-  subHeader.appendChild(
-    createUiIcon(doc, uiState.subtasksCollapsed ? 'chevronRight' : 'chevronDown', 13)
-  )
-  const subTitle = doc.createElement('span')
-  subTitle.textContent = 'Subtasks'
-  subHeader.appendChild(subTitle)
-
-  if (prog.allCount > 0) {
-    const pill = doc.createElement('span')
-    pill.className = 'latm-progress-pill'
-    pill.textContent = `${prog.completed}/${prog.total} done`
-    subHeader.appendChild(pill)
-  }
-
-  subHeader.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    uiState.subtasksCollapsed = !uiState.subtasksCollapsed
-    renderTaskHeader(container, ctx, task, uiState)
-  })
-  subCard.appendChild(subHeader)
-
-  if (!uiState.subtasksCollapsed) {
-    if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
-    if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
-
-    const listShell = doc.createElement('div')
-    listShell.className = 'latm-subtasks-list-shell'
-    const listWrap = doc.createElement('div')
-    listShell.appendChild(listWrap)
-
-    const renderSubtasksList = () => {
-      const latestTasks = store.getAllTasks()
-      const latestSettings = store.settings
-      const descendants = getDescendantTasks(task.lowerName, latestTasks)
-      const sortedDescendants = sortTasks(descendants, latestSettings, {
-        sortBy: 'custom',
-        sortDir: 'asc',
-        dateFormat: store.dateFormat,
-      })
-      const projects = store.getAllProjects()
-      const collapsedGroups = new Set<string>()
-
-      renderGroupedList(listWrap, ctx, {
-        groupBy: 'none',
-        tasks: sortedDescendants,
-        projects,
-        showCompleted: true,
-        showSubtasks: true,
-        hideGroupHeader: true,
-        hideEmptyGroupMessage: true,
-        hideProjectPillOnRows: true,
-        lockedProjectName: task.project,
-        rootParentTaskName: task.originalName,
-        quickAddPlaceholder: 'Add subtask...',
-        collapsedGroups,
-        expandedSubtasks: uiState.expandedSubtasks,
-        selectedTasks: uiState.selectedTasks,
-        selectionAnchor: uiState.selectionAnchor,
-        dismissSelectionOnOutsideClick: true,
-        selectRowsOnClickWhenSelecting: true,
-        onReorderTasks: (req) => {
-          void handleTaskListReorder({
-            ctx,
-            groupBy: 'none',
-            sortBy: 'custom',
-            sortDir: 'asc',
-            visibleTasks: sortedDescendants,
-            projects,
-            showSubtasks: true,
-            collapsedGroups,
-            expandedSubtasks: uiState.expandedSubtasks,
-            rootParentTaskName: task.originalName,
-            req,
-            selectedTasks: uiState.selectedTasks!,
-            selectionAnchor: uiState.selectionAnchor!,
-            // Subtasks are always custom-sorted (global per-task Block 1 `latm` rank): never prompts to remove a sort.
-            onApplyCustomSort: () => {},
-          })
-        },
-      })
-    }
-
-    renderSubtasksList()
-    subCard.appendChild(listShell)
-  }
-
-  card.appendChild(subCard)
-  container.appendChild(card)
-  flushPendingKeyboardGrabFocus(container)
+  return metaBar
 }

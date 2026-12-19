@@ -1,5 +1,4 @@
 import { DESCRIPTION_PLACEHOLDER_TEXT } from './host/descriptionPlaceholder'
-import { PAGE_LINKS_MAX_CHARS } from './ui/pageLinkFit'
 import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
 
 /**
@@ -9,6 +8,260 @@ import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/t
  */
 const NATIVE_MAIN_PAGE_SECTIONS =
   '#main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .dummy-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *)'
+
+/**
+ * RED-5: the container query below which the Tasks/Subtasks header row switches to its narrow
+ * form (any entity mount below 560px: the Right Sidebar and narrow main panes).
+ */
+export const TASKS_SECTION_NARROW_QUERY = '@container latm-entity (max-width: 559.98px)'
+
+/**
+ * The narrow Tasks/Subtasks header row (RED-5), inside `TASKS_SECTION_NARROW_QUERY` only:
+ * icon-only Display and Add buttons (the split chevron stays), so the row stays on one line
+ * collapsed and expanded. The ~44px progress track is the compact header's
+ * (`ENTITY_COMPACT_HEADER_RULES`), not this query's.
+ */
+export const TASKS_SECTION_NARROW_RULES = `
+.latm-tasks-btn-label {
+  display: none;
+}
+
+.latm-tasks-controls .latm-btn {
+  padding-left: 7px;
+  padding-right: 7px;
+}
+
+.latm-tasks-controls .latm-split-btn > .latm-btn:last-child {
+  padding-left: 4px;
+  padding-right: 4px;
+}
+`
+
+/**
+ * RED-14: the container query below which List view task rows take their minimal single-line
+ * form. The container is the List view grouped list itself (`latm-task-list`, see
+ * `TASK_LIST_CONTAINER_SELECTOR`): the Tasks Hub Tasks pane and the Project Tasks / Task Subtasks
+ * sections, in the main view and the Right Sidebar alike. Table view lists are never this
+ * container, so the query never matches inside them.
+ */
+export const TASK_LIST_NARROW_QUERY = '@container latm-task-list (max-width: 459.98px)'
+
+/**
+ * RED-14: the List view grouped list (`renderGroupedList` toggles `latm-grouped-list-table` in
+ * Table view, which stays horizontally scrollable and is never measured).
+ */
+export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-grouped-list-table)'
+
+/**
+ * RED-14: what the narrow List view hides (`display: none`, so it takes no width): row and group
+ * select-all checkboxes, the subtask progress pill, and the whole right cluster (labels, project
+ * pill / `+ Project`, dates / ghost `Dates`, sort timestamp). Drag handle, subtask chevron,
+ * priority, task ID, status and title stay.
+ */
+export const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
+  '.latm-grouped-list .latm-row-select',
+  '.latm-grouped-list .latm-task-row-left > .latm-progress-pill',
+  '.latm-grouped-list .latm-task-row-right',
+] as const
+
+/**
+ * The narrow List view rows (RED-14), inside `TASK_LIST_NARROW_QUERY` only: one line, the left
+ * cluster shrinks to zero so the title ellipsizes into the remaining width. The
+ * `.latm-grouped-list` prefix out-ranks the compact rows (`:is(.latm-hub-compact,
+ * .latm-entity-compact) .latm-task-row`, which wrap and keep a 150px left cluster).
+ */
+export const TASK_LIST_NARROW_RULES = `
+${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
+  display: none;
+}
+
+.latm-grouped-list .latm-task-row {
+  flex-wrap: nowrap;
+}
+
+.latm-grouped-list .latm-task-row-left {
+  min-width: 0;
+  flex: 1 1 0%;
+}
+`
+
+/** RED-4: the container query of the compact Task/Project header (any entity mount below 350px). */
+export const ENTITY_COMPACT_HEADER_QUERY = '@container latm-entity (max-width: 349.98px)'
+
+/**
+ * The compact Task/Project header (RED-4), applied inside `ENTITY_COMPACT_HEADER_QUERY` only: the
+ * Right Sidebar is responsive like the main view, never compact by itself. Compact padding,
+ * 18px title, and the properties region's compact form: the `▸ Properties` arrow toggle shown
+ * full width above Tasks/Subtasks, the pills row and the table toggle hidden, every property
+ * hidden while collapsed, and the expanded table below the arrow with a 96px label column. The
+ * Properties and Tasks/Subtasks rows are packed tighter (smaller divider gaps), and the
+ * Tasks/Subtasks progress track starts at ~44px (RED-5).
+ */
+export const ENTITY_COMPACT_HEADER_RULES = `
+.latm-entity-header {
+  margin: 0 0 10px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.latm-identity-row {
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+.latm-entity-title,
+.latm-entity-title-input {
+  font-size: 18px;
+}
+
+.latm-title-row {
+  margin-bottom: 8px;
+}
+
+.latm-header-props {
+  --latm-header-props-label-width: 96px;
+  display: block;
+  padding-top: 4px;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22));
+}
+
+.latm-props-section-toggle {
+  display: flex;
+  padding: 2px 0;
+}
+
+/* Tasks/Subtasks row right under the Properties row: smaller divider gaps (the row's icon-only
+   controls are TASKS_SECTION_NARROW_RULES, RED-5). */
+.latm-subtasks-card {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+/* RED-5: the narrow progress track. It still gives way to the count below 44px. */
+.latm-tasks-progress .latm-tasks-progress-track {
+  flex-basis: 44px;
+}
+
+.latm-header-props-toggle-cell,
+.latm-header-props[data-latm-header-props="collapsed"] > .latm-header-props-main {
+  display: none;
+}
+
+.latm-header-props[data-latm-header-props="expanded"] > .latm-header-props-main {
+  margin-top: 6px;
+}
+`
+
+/**
+ * RED-6: the container query of the Wide (>= 860px) Task/Project detail layout. The container is
+ * the main pane, `#main-content-container`, while a detail view is mounted there
+ * (`.latm-entity-main-container`, set by `PageViewsManager`), so the query measures the whole
+ * pane (not Logseq's default content width) and never matches in the Right Sidebar.
+ */
+export const ENTITY_WIDE_QUERY = '@container latm-entity-page (min-width: 860px)'
+
+/**
+ * The Wide layout (RED-6), inside `ENTITY_WIDE_QUERY` only:
+ *
+ * - The header's side panel button (`[data-latm-side-panel-toggle="open"]`, right of the table
+ *   toggle) is shown; it is hidden below 860px.
+ * - With the side panel open (`.latm-entity-side-panel` on the page and on
+ *   `#main-content-container`, off by default), `.cp__sidebar-main-content` is auto-widened like
+ *   the Hub (up to 1000px, full width in Logseq Wide Mode; Logseq's default width otherwise) and
+ *   `.latm-entity-page` (Logseq's main `.page`) becomes a `minmax(0, 1fr) 295px` grid. Every
+ *   other direct child (the `.relative` wrapper with the header, `.page-blocks-inner` and
+ *   `.add-block`, the Status Change History mount, `.references`) flows in column 1 in DOM order;
+ *   the `entity-rail` mount sits in column 2 across the rows, starting at the top
+ *   (`--latm-rail-offset: 0px`, sticky at `top: 0` so stickiness never pushes it down at rest,
+ *   RED-17), and sticky while `#main-content-container` scrolls. The rail body (Properties, Details
+ *   and the left divider) gets a 17px top margin (the header card's border + top padding) so its
+ *   first row, "Properties" with the `...` menu + close button on the right, is level with the
+ *   header's 24px identity row (RED-18). The header keeps its single-column card styling but
+ *   hides its `(i)` and `...` buttons and its properties region (the rail holds the actions, the
+ *   Properties table and Details instead), and the Tasks/Subtasks section loses its top divider
+ *   and top padding (RED-18: no bottom divider either; the card border separates it).
+ *
+ * Nothing here re-renders: toggling the panel or crossing 860px only changes which rules apply.
+ */
+export const ENTITY_WIDE_RULES = `
+.latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content {
+  width: 100%;
+  max-width: min(1000px, 100%);
+}
+
+.latm-entity-main-container.latm-entity-side-panel .latm-entity-page,
+.latm-entity-main-container.latm-entity-side-panel .latm-entity-page .page-inner {
+  max-width: 100%;
+}
+
+.ls-wide-mode .latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content,
+.is-wide-mode .latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content,
+.latm-entity-main-container.latm-entity-side-panel .cp__sidebar-main-content.wide {
+  max-width: 100%;
+}
+
+.latm-entity-page .latm-header-props-toggle-cell .latm-side-panel-toggle {
+  display: inline-flex;
+}
+
+.latm-entity-page.latm-entity-side-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 295px;
+  column-gap: 28px;
+  align-items: start;
+}
+
+.latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) {
+  grid-column: 1;
+  min-width: 0;
+}
+
+.latm-entity-page.latm-entity-side-panel > [data-latm-mount="entity-rail"] {
+  display: flex;
+  grid-column: 2;
+  /* Spans every row column 1 can have: .page has well under 20 direct children in Logseq OG.
+     A rail taller than column 1 only grows the trailing empty implicit rows (no gaps open
+     between the left column's children). */
+  grid-row: 1 / span 20;
+  align-self: start;
+  --latm-rail-offset: 0px;
+  margin-top: var(--latm-rail-offset);
+  /* RED-17: sticks at the scrollport top. A non-zero top pushed the rail down at rest whenever
+     .page starts closer than that to the top, so the actions row sat below the breadcrumb row. */
+  position: sticky;
+  top: 0;
+}
+
+/* RED-18: the rail body starts 17px down (the header card's 1px border + 16px top padding), and
+   the identity row and the rail's Properties/actions row are both 24px tall with centered
+   content, so "Properties" and the actions sit level with the breadcrumb row. */
+.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body {
+  margin-top: 17px;
+}
+
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-identity-row {
+  min-height: 24px;
+}
+
+.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-side-panel-toggle {
+  display: inline-flex;
+}
+
+/* RED-18: the left header keeps the single-column card (border, radius, padding, background);
+   only its (i), ... and properties region move to the rail. */
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn,
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-entity-menu-btn,
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props {
+  display: none;
+}
+
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card {
+  padding-top: 0;
+  border-top: none;
+}
+`
 
 export const STYLES = `
 /* ==========================================================================
@@ -188,6 +441,101 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 .is-wide-mode .latm-hub-main-container .cp__sidebar-main-content,
 .latm-hub-main-container .cp__sidebar-main-content.wide {
   max-width: 100%;
+}
+
+/* RED-6: while a Task/Project detail view is mounted, the main pane is the size container of the
+   Wide layout (ENTITY_WIDE_QUERY), so the 860px check sees the whole pane, not Logseq's default
+   content width (which stays as is until the side panel opens, see ENTITY_WIDE_RULES). */
+.latm-entity-main-container {
+  container: latm-entity-page / inline-size;
+}
+
+/* RED-6: the Wide layout's right rail (ui/entityRail.ts). Hidden unless ENTITY_WIDE_RULES show
+   it (side panel open, >= 860px main view). Taller than the window, it scrolls on its own while
+   it sticks. */
+[data-latm-mount="entity-rail"] {
+  display: none;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 12px;
+  color: var(--ls-primary-text-color, inherit);
+}
+
+/* RED-15: Properties and Details sit behind the rail's left divider, so the divider starts at
+   Properties, not at the actions row above it. */
+.latm-rail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding-left: 20px;
+  border-left: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
+}
+
+/* RED-18: the Properties heading (left) and the actions (right) share one 24px row, level with
+   the header's identity row. */
+.latm-rail-props-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 6px;
+}
+
+.latm-rail-props-head .latm-rail-heading {
+  padding: 0 6px;
+}
+
+/* RED-15: the actions (••• menu + side panel close), one 24px control tall. */
+.latm-rail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 24px;
+}
+
+.latm-rail-actions .latm-entity-menu-btn {
+  flex-shrink: 0;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+}
+
+.latm-rail-heading {
+  padding: 0 6px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-rail-details {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 6px 0;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-rail-details .latm-rail-heading {
+  padding: 0 0 2px;
+}
+
+.latm-rail-details .latm-page-info-row-clones {
+  padding-top: 4px;
+  border-top: none;
+}
+
+.latm-rail-details .latm-ticket-pill {
+  font-size: 10.5px;
+  padding: 0 6px;
 }
 
 /* ---------- Inline Task & Project Pills ---------- */
@@ -1146,8 +1494,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   cursor: pointer;
 }
 
-/* Project crumb title truncates to the same length as the current entity title. */
-/* Entity crumbs (project / parent task) shrink and truncate; root crumbs never do. */
+/* Entity crumbs (project / ancestor tasks) shrink and truncate; root crumbs never do. */
 .latm-breadcrumb-entity {
   min-width: 0;
   flex-shrink: 1;
@@ -1158,7 +1505,58 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 40ch;
+}
+
+/*
+ * Task ancestor crumbs (RED-10, ui/taskBreadcrumb.ts): one segment ("/" + crumb) per ancestor.
+ * A ResizeObserver fit cuts titles (inline max-width), drops crumbs to their pill
+ * ([data-latm-crumb-fit="pill"]) and folds higher ancestors into "…" ([data-latm-crumb-hidden]),
+ * checking the real layout for overflow. Segments never shrink past their content (a squeezed
+ * segment let its "/" and crumb paint over the previous one); only the direct parent's shrinks,
+ * clipping its own content.
+ */
+.latm-breadcrumb-ancestors {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.latm-breadcrumb-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.latm-breadcrumb-segment[data-latm-crumb-parent] {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+}
+
+.latm-breadcrumb-segment[data-latm-crumb-hidden] {
+  display: none;
+}
+
+.latm-breadcrumb-segment[data-latm-crumb-fit="pill"]:not([data-latm-crumb-no-pill]) .latm-breadcrumb-label {
+  display: none;
+}
+
+/* While measuring, every segment keeps its natural width. */
+.latm-breadcrumb-ancestors[data-latm-crumb-measuring] > .latm-breadcrumb-segment {
+  flex-shrink: 0;
+}
+
+.latm-breadcrumb-ellipsis {
+  letter-spacing: 0.05em;
+}
+
+/* Ancestor ticket pills are part of a clickable crumb; the current page's pill stays default. */
+.latm-breadcrumb-entity .latm-ticket-pill {
+  cursor: pointer;
 }
 
 .latm-breadcrumb-btn:hover {
@@ -1179,15 +1577,10 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   /* Same horizontal padding as .latm-breadcrumb-btn so every crumb sits evenly beside "/". */
   padding: 3px 6px;
   min-width: 0;
+  /* The current ticket pill always stays whole (RED-10). */
+  flex-shrink: 0;
   color: var(--ls-primary-text-color, inherit);
   font-weight: 500;
-}
-
-.latm-breadcrumb-current-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 40ch;
 }
 
 /* Plain, non-interactive ticket ID pill in the detail-page breadcrumb (U-9). */
@@ -1211,14 +1604,11 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   flex: 1;
 }
 
-/* Project header: progress bar sits beside the delete button, after the spacer. */
-.latm-identity-row .latm-progress-bar-wrap {
-  margin-right: 4px;
-}
-
-.latm-identity-row .latm-progress-bar-wrap,
+/* Compact breadcrumb-bar actions ((i), •••): leave the room to the crumbs (RED-10). */
 .latm-identity-row .latm-icon-btn {
   flex-shrink: 0;
+  padding: 2px 4px;
+  gap: 3px;
 }
 
 .latm-icon-btn {
@@ -1319,6 +1709,239 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: rgba(239, 68, 68, 0.08);
 }
 
+/*
+ * RED-3: Default-width header properties region (ui/headerPropertiesRegion.ts). Left cell: the
+ * single-line built-in pills (collapsed) or the unified Properties table (expanded); right cell:
+ * the table toggle, anchored top-right in both states.
+ */
+.latm-header-props {
+  /* One height for every pill on the row and the table toggle, so they line up whatever they
+     hold (the Dates sides and the Labels chips are taller than plain text). */
+  --latm-header-pill-height: 30px;
+  /* Label column of the expanded table (96px in the compact form). */
+  --latm-header-props-label-width: 124px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.latm-header-props-main {
+  min-width: 0;
+}
+
+.latm-header-props-toggle-cell {
+  display: flex;
+  gap: 6px;
+}
+
+/* RED-6: the side panel button (headerPropertiesRegion.ts createSidePanelToggle). Hidden unless
+   ENTITY_WIDE_RULES show it (>= 860px main view: in the header while the panel is closed, in the
+   rail's top-right actions row while it is open). Same height and frame as the table toggle. */
+.latm-side-panel-toggle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: var(--latm-header-pill-height, 30px);
+  min-width: var(--latm-header-pill-height, 30px);
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+}
+
+.latm-side-panel-toggle:hover {
+  border-color: var(--ls-link-text-color, #3b82f6);
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
+  color: var(--ls-primary-text-color, #0f172a);
+}
+
+.latm-side-panel-toggle:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
+}
+
+.latm-side-panel-toggle-active,
+.latm-side-panel-toggle-active:hover {
+  border-color: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 45%, transparent);
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 12%, transparent);
+  color: var(--ls-link-text-color, #3b82f6);
+}
+
+.latm-rail-actions .latm-side-panel-toggle {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+}
+
+/* Strictly one line, fitted by ui/headerLabelsFit.ts: no pill flex-shrinks; when the row is short
+   room goes in this order (RED-9): Labels down to one chip + +N, Dates, Labels down to <tag> +N,
+   then Project, each pill cut with an ellipsis, then switched to its compact form (the fit sets
+   their width); then Priority icon only, then Dates cut with an ellipsis until it is hidden,
+   and last Status icon only; the Labels stay <tag> +N from Project on. Anything that
+   still overflows is clipped at the cell edge (never under the
+   toggle); the clip margin keeps focus rings. */
+.latm-meta-bar-single {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: clip;
+  overflow-clip-margin: 3px;
+}
+
+.latm-meta-bar-single > .latm-meta-pill {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: var(--latm-header-pill-height);
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Inner chips / date sides are centered inside the fixed pill height, never stretching it. */
+.latm-meta-bar-single > .latm-meta-pill-labels .latm-label-chip {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  line-height: 1.2;
+}
+
+.latm-meta-bar-single > .latm-meta-pill.latm-date-range .latm-date-range-side {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+/* Project: capped at 145px (the title cut with an ellipsis); ticket ID and title are separate
+   spans so the row fit can cut, then hide, the title alone. */
+.latm-meta-bar-single > .latm-meta-pill-project {
+  max-width: 145px;
+}
+
+/* Row fit (ui/headerLabelsFit.ts): only the [data-latm-fit-shrink] part of a pill (the Project
+   title, the first date) is cut with an ellipsis when the fit narrows the pill; in the compact
+   form the [data-latm-fit-drop] parts (the title; the first date and the arrow; the Status /
+   Priority text) are hidden. */
+.latm-meta-bar-single > .latm-meta-pill:not(.latm-meta-pill-labels) > * {
+  flex-shrink: 0;
+}
+
+.latm-meta-bar-single > .latm-meta-pill > [data-latm-fit-shrink] {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-compact] > [data-latm-fit-drop] {
+  display: none;
+}
+
+/* Last step before the row clips (RED-8): Dates is cut with an ellipsis, then hidden. */
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] {
+  overflow: hidden;
+}
+
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] > span {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-hidden] {
+  display: none;
+}
+
+/* Properties table toggle: table icon + populated custom-property count. */
+.latm-props-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: var(--latm-header-pill-height, 30px);
+  padding: 0 8px;
+  line-height: 1;
+  border-radius: 7px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+  background: var(--ls-primary-background-color, transparent);
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.latm-props-toggle:hover {
+  border-color: var(--ls-link-text-color, #3b82f6);
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
+  color: var(--ls-primary-text-color, #0f172a);
+}
+
+.latm-props-toggle:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
+}
+
+.latm-props-toggle > svg {
+  flex-shrink: 0;
+}
+
+.latm-props-toggle-active,
+.latm-props-toggle-active:hover {
+  border-color: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 45%, transparent);
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 12%, transparent);
+  color: var(--ls-link-text-color, #3b82f6);
+}
+
+.latm-props-toggle-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* RED-4: the compact form's ▸ Properties arrow toggle; hidden at Default width (the compact
+   rules in ENTITY_COMPACT_HEADER_RULES show it). */
+.latm-props-section-toggle {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  /* Same text as the Tasks/Subtasks header row below it (.latm-subtasks-header). */
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.latm-props-section-toggle > svg {
+  flex-shrink: 0;
+}
+
+/* RED-9: the populated-property count after the label, "Properties (3)". The -4px halves the
+   toggle's 8px gap (.latm-props-section-toggle above): change them together. */
+.latm-props-section-toggle > .latm-props-section-count {
+  margin-left: -4px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.latm-props-section-toggle:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
+}
+
 .latm-labels-wrap {
   display: inline-flex;
   align-items: center;
@@ -1338,24 +1961,58 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   cursor: pointer;
 }
 
-.latm-timestamps-row {
+/* RED-1: the header's (i) Page Info popover (timestamps + U-19 clone source). */
+.latm-identity-row .latm-page-info-btn[data-latm-page-info-open] {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-primary-text-color, inherit);
+}
+
+.latm-page-info-popover {
+  width: 240px;
+}
+
+.latm-page-info {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.latm-page-info-title {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+  font-weight: 600;
+  color: var(--ls-primary-text-color, inherit);
+}
+
+.latm-page-info-row {
+  display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 10px;
-  font-size: 11.5px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.latm-page-info-row-clones {
+  padding-top: 6px;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-page-info-label {
   color: var(--ls-secondary-text-color, #64748b);
 }
 
-.latm-timestamp-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+.latm-page-info-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--ls-primary-text-color, inherit);
 }
 
-/* U-19: the clone source's ticket ID pill in the timestamps row, a link to the source. */
-.latm-timestamps-row .latm-ticket-pill {
+.latm-page-info-empty {
+  color: var(--ls-secondary-text-color, #64748b);
+  opacity: 0.7;
+}
+
+.latm-page-info .latm-ticket-pill {
   font-size: 10.5px;
   padding: 0 6px;
 }
@@ -1462,22 +2119,128 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   user-select: none;
 }
 
-/* Project page: the toggle fills the row, right-justifying the Add Task split button (U-27). */
-.latm-project-tasks-header {
+/* RED-5 Tasks/Subtasks header row (ui/entityTasksSection.ts): never wraps. The toggle (chevron +
+   label + progress) fills the row and gives way first; the controls (Search, Display, Add) keep
+   their size on the right. Inside the toggle only the progress track shrinks (down to nothing),
+   so the "c / t" count is never truncated. Below 560px TASKS_SECTION_NARROW_RULES drops the
+   button labels, leaving icons; the compact header (below 350px) starts the track at 44px. */
+.latm-tasks-section-header {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
   cursor: default;
 }
 
-.latm-project-tasks-toggle {
-  display: flex;
+.latm-tasks-toggle {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
 }
 
-.latm-project-tasks-toolbar {
-  margin-top: 10px;
+.latm-tasks-toggle > svg,
+.latm-tasks-toggle-label {
+  flex-shrink: 0;
+}
+
+.latm-tasks-toggle:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
+}
+
+.latm-tasks-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.latm-tasks-progress .latm-tasks-progress-track {
+  flex: 0 1 80px;
+  min-width: 0;
+}
+
+.latm-tasks-progress-count {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.latm-tasks-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.latm-tasks-ctl {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.latm-tasks-ctl:hover,
+.latm-tasks-ctl-active,
+.latm-tasks-ctl[aria-expanded="true"] {
+  color: var(--ls-primary-text-color, #0f172a);
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
+}
+
+.latm-tasks-controls .latm-btn {
+  height: 26px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.latm-tasks-section .latm-tasks-search-row {
+  display: flex;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.latm-tasks-search-clear[hidden] {
+  display: none;
+}
+
+/* The expanded list is height-capped so the Logseq notes below stay in view; edge shadows come
+   from bindScrollShadows (.latm-scroll-shadows). Keep in step with TASKS_SECTION_MAX_HEIGHT_PX.
+   Qualified with .latm-subtasks-list-shell so it outranks that rule's overflow: clip (declared
+   later in STYLES), which would otherwise leave the capped list without a scrollbar.
+   Logseq's :root scrollbar-color paints the track gray (--lx-gray-02), which showed as a
+   separate column inside the white, rounded box: keep Logseq's thumb, drop the track. */
+.latm-subtasks-list-shell.latm-tasks-scroll {
+  max-height: 300px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-color: var(--lx-gray-05, var(--ls-scrollbar-foreground-color, rgba(0, 0, 0, 0.1))) transparent;
 }
 
 .latm-progress-pill {
@@ -1742,8 +2505,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   position: absolute;
   top: 2px;
   right: 2px;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 999px;
   background: var(--ls-link-text-color, #3b82f6);
   pointer-events: none;
@@ -2740,6 +3503,13 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   --latm-drop-marker-color: var(--ls-link-text-color, #3b82f6);
 }
 
+/* RED-14: List view lists are the size container of the narrow row layout
+   (TASK_LIST_NARROW_QUERY, rules at the end of STYLES). Inline-size containment only: popovers,
+   drag overlays and the drop line mount on <body>, so it never clips them. */
+${TASK_LIST_CONTAINER_SELECTOR} {
+  container: latm-task-list / inline-size;
+}
+
 /* Drop line: one fixed element on <body>, moved with transform during drag (S6.4), so no
    inherited custom properties invalidate the list's descendants on every pointermove. */
 .latm-drop-indicator {
@@ -2892,6 +3662,13 @@ body.latm-dragging-active,
 .latm-dragging-active .latm-hub-shell,
 .latm-dragging-active .latm-subtasks-list-shell {
   overflow: visible;
+}
+
+/* RED-5: the capped Tasks/Subtasks list stays a scroller while dragging (the drag engine
+   auto-scrolls it, and the drop line and ghost mount on <body>). */
+.latm-dragging-active .latm-subtasks-list-shell.latm-tasks-scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .latm-sr-only {
@@ -5256,111 +6033,38 @@ ${tableLayoutCss()}
   padding: 0 8px;
 }
 
-/* ---------- Compact Task/Project detail view (Right Sidebar, B2.5) ---------- */
+/* ---------- Task/Project detail view in the Right Sidebar (B2.5) ---------- */
 #right-sidebar .latm-entity-compact {
   min-width: 0;
   max-width: 100%;
 }
 
-.latm-entity-compact .latm-entity-header {
-  margin: 0 0 10px 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+/* The Task/Project mount is the size container of the detail-view breakpoints. RED-4: below
+   350px the header takes its compact form, in the main view and the Right Sidebar alike (the
+   sidebar's .latm-entity-compact never forces it). Inline-size containment only: popovers, drag
+   overlays and tooltips mount on <body>, so it never clips them. The compact rules
+   themselves (ENTITY_COMPACT_HEADER_QUERY) are at the very end of STYLES. */
+:is([data-latm-mount="task-header"], [data-latm-mount="project-header"]) {
+  container: latm-entity / inline-size;
 }
 
-.latm-entity-compact .latm-identity-row {
-  gap: 4px;
-  margin-bottom: 6px;
-}
-
-.latm-entity-compact .latm-entity-title,
-.latm-entity-compact .latm-entity-title-input {
-  font-size: 18px;
-}
-
-.latm-entity-compact .latm-title-row {
-  margin-bottom: 8px;
-}
-
-.latm-entity-compact .latm-meta-bar {
-  gap: 5px;
-}
-
-.latm-entity-compact .latm-meta-pill {
-  padding: 3px 7px;
-  font-size: 11.5px;
-  max-width: 100%;
-}
-
-.latm-entity-compact .latm-timestamps-row {
-  gap: 4px 10px;
-}
-
-/* Custom properties (F1.2): header pills, editor popovers, Settings tab */
-/* Nested in the header meta bar: its pills join the parent flex row and wrap with it (U-16). */
-.latm-cprop-bar {
-  display: contents;
-}
-
-/* customPropertiesLayout "Vertical" (U-26): a full-width flex line below the built-in pills. */
-.latm-cprop-bar-column {
-  display: flex;
-  flex: 0 0 100%;
-  flex-flow: column nowrap;
-  align-items: flex-start;
-  min-width: 0;
-}
-
-/* Long values wrap inside their pill instead of overflowing the header. */
-.latm-cprop-bar-column > .latm-meta-pill {
-  max-width: 100%;
-  box-sizing: border-box;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-/* Link pill (U-24): a "Label:" edit button and the link side by side in one pill. */
-.latm-cprop-link-edit {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-
-.latm-meta-pill a.latm-cprop-link {
+/* Custom properties (F1.2): value links in the Properties table, editor popovers, Settings tab */
+.latm-props-table a.latm-cprop-link {
   color: var(--ls-link-text-color, #2563eb);
   text-decoration: none;
   white-space: nowrap;
 }
 
-.latm-meta-pill a.latm-cprop-link:hover {
+.latm-props-table a.latm-cprop-link:hover {
   text-decoration: underline;
 }
 
 /*
- * Page link pill (U-62): the page links and +N within a fixed width. fitPageLinks already cuts
- * the texts to PAGE_LINKS_MAX_CHARS characters; the width cap (and the last link shrinking with
- * an ellipsis) only catches glyphs wider than the average.
+ * Page links (U-62, in the Properties table since RED-3): the page links and +N on one fitted
+ * line (RED-8, .latm-props-fit below; the shown count follows the row's width).
  */
-.latm-cprop-page-links {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  /* + room for the links' own padding (a few links' worth), not counted by fitPageLinks */
-  max-width: calc(${PAGE_LINKS_MAX_CHARS}ch + 24px);
-  overflow: hidden;
-}
-
 /* Each page gets a light tint of the link color, so adjacent pages read as separate items. */
-.latm-meta-pill a.latm-cprop-page-link {
+.latm-props-table a.latm-cprop-page-link {
   flex: 0 0 auto;
   padding: 0 3px;
   border-radius: 3px;
@@ -5368,20 +6072,190 @@ ${tableLayoutCss()}
   cursor: pointer;
 }
 
-.latm-meta-pill a.latm-cprop-page-link:hover,
-.latm-meta-pill a.latm-cprop-page-link:focus-visible {
+.latm-props-table a.latm-cprop-page-link:hover,
+.latm-props-table a.latm-cprop-page-link:focus-visible {
   background: color-mix(in srgb, var(--ls-link-text-color, #2563eb) 18%, transparent);
 }
 
-.latm-meta-pill a.latm-cprop-page-link-last {
-  flex: 0 1 auto;
+/*
+ * RED-2: unified single-column Properties table (ui/entityPropertiesTable.ts). Two-column
+ * key–value rows (label width from --latm-props-label-width), built-in rows, a hairline
+ * divider, custom rows, then the "+ N empty" toggle. Values stay on one line (ellipsis); the
+ * Labels, select, multi-select and Page link rows are fitted lines (RED-8, .latm-props-fit).
+ */
+.latm-props-table {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.latm-props-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.latm-props-row {
+  display: grid;
+  grid-template-columns: var(--latm-props-label-width, 120px) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.latm-props-row:hover {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
+}
+
+.latm-props-row-empty {
+  opacity: 0.65;
+}
+
+.latm-props-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.latm-props-label > svg {
+  flex: 0 0 auto;
+}
+
+.latm-props-label-text,
+.latm-props-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-props-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--ls-primary-text-color, inherit);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.latm-props-value > svg {
+  flex: 0 0 auto;
+}
+
+.latm-props-value-strong {
+  font-weight: 500;
+}
+
+.latm-props-value-overdue {
+  color: #ef4444;
+  font-weight: 500;
+}
+
+.latm-props-empty-value {
+  color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);
+}
+
+/*
+ * RED-8 fitted rows (rule: ui/propsRowFit.ts). Only the last shown item (.latm-props-fit-shrink)
+ * may shrink with an ellipsis; no per-item max-width (the fit reads gap, chrome and font here).
+ */
+.latm-props-fit {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.latm-props-fit > [data-latm-props-fit-item] {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
+}
+
+.latm-props-fit > [data-latm-props-fit-item].latm-props-fit-shrink {
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.latm-cprop-page-more {
+.latm-props-fit > .latm-label-chip.latm-props-fit-shrink > .latm-truncate {
+  min-width: 0;
+}
+
+.latm-props-fit > [data-latm-props-fit-more] {
   flex: 0 0 auto;
+  /* Re-shown on every re-render / re-fit: never animate it in. */
+  transition: none;
+  animation: none;
+}
+
+.latm-props-table a.latm-props-link {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ls-link-text-color, #2563eb);
+  text-decoration: none;
+}
+
+.latm-props-table a.latm-props-link:hover {
+  text-decoration: underline;
+}
+
+.latm-props-divider {
+  height: 0;
+  margin: 4px 0;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+}
+
+.latm-props-empty-toggle {
+  /* Full-width row footprint (click target + hover/focus) like the rows above; the 6px
+     inline padding matches .latm-props-row so the label stays aligned with row labels. */
+  display: block;
+  align-self: stretch;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  margin-top: 4px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.latm-props-empty-toggle:hover,
+.latm-props-empty-toggle:focus-visible {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12));
+  color: var(--ls-primary-text-color, inherit);
 }
 
 .latm-cprop-popover {
@@ -5573,5 +6447,29 @@ ${tableLayoutCss()}
 .latm-cprop-options .latm-cprop-option-input {
   flex: 1 1 140px;
   min-width: 120px;
+}
+
+/* RED-6: the Wide layout (side panel button, two-pane layout while the panel is open). Its
+   selectors out-rank the base rules they override, so its place in STYLES does not matter. */
+${ENTITY_WIDE_QUERY} {
+${ENTITY_WIDE_RULES}
+}
+
+/* RED-5: the narrow Tasks/Subtasks header row. After the base rules it overrides (same
+   specificity), before the compact header query. */
+${TASKS_SECTION_NARROW_QUERY} {
+${TASKS_SECTION_NARROW_RULES}
+}
+
+/* RED-14: the narrow List view rows. After the base and compact row rules it overrides. */
+${TASK_LIST_NARROW_QUERY} {
+${TASK_LIST_NARROW_RULES}
+}
+
+/* RED-4: the compact header container query. Keep it LAST in STYLES: its rules have the same
+   specificity as the base rules they override, so they win only by coming after them
+   (guarded by compactPropertiesSection.test.ts). */
+${ENTITY_COMPACT_HEADER_QUERY} {
+${ENTITY_COMPACT_HEADER_RULES}
 }
 `

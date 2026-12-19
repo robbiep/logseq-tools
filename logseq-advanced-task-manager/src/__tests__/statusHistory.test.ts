@@ -60,6 +60,8 @@ describe('entity record status history (read from Block 1)', () => {
       rawBlock1Content: block1([A, B]),
       hasPropertiesBlock: true,
       statusHistory: [A, B],
+      propsExpanded: false,
+      tasksExpanded: false,
       customProperties: {},
       clones: null,
     })

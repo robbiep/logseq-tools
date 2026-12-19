@@ -180,8 +180,16 @@ describe('link property UI', () => {
 
   const render = (docs?: string, type: 'task' | 'project' = 'task'): EntityRecord => {
     const customProperties: Record<string, string> = docs ? { docs } : {}
-    const task = createTaskRecord({ numericId: 1, title: 'Alpha', status: 'Todo', customProperties })
-    const project = createProjectRecord({ numericId: 1, title: 'Launch', status: 'Active', customProperties })
+    // RED-3: custom properties show in the header's expanded Properties table.
+    const task = createTaskRecord({ numericId: 1, title: 'Alpha', status: 'Todo', customProperties, propsExpanded: true })
+    const project = createProjectRecord({
+      numericId: 1,
+      title: 'Launch',
+      status: 'Active',
+      customProperties,
+      propsExpanded: true,
+      tasksExpanded: false,
+    })
     ctx = createMockUiContext({
       store: createMockStore({ tasks: [task], projects: [project], settings: { customProperties: [DOCS] } }),
     })
@@ -194,17 +202,19 @@ describe('link property UI', () => {
         showCompleted: false,
         collapsedGroups: new Set(),
         expandedSubtasks: new Set(),
+        propsShowEmpty: true,
       })
       return project
     }
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
     return task
   }
-  const pill = () => container.querySelector('[data-latm-cprop-pill="docs"]') as HTMLElement
-  const anchor = () => pill().querySelector('a')
+  const row = () => container.querySelector('[data-latm-cprop-row="docs"]') as HTMLElement
+  const value = () => row().querySelector('.latm-props-value') as HTMLElement
+  const anchor = () => row().querySelector('a')
   const popover = () => document.querySelector('[data-latm-mount="custom-property-popover"]')
   const openEditor = () => {
-    ;(pill().querySelector('.latm-cprop-link-edit') ?? pill()).dispatchEvent(
+    row().querySelector('.latm-props-label')!.dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true })
     )
     const pop = popover()!
@@ -222,17 +232,15 @@ describe('link property UI', () => {
     expect(anchor()!.href).toBe('https://x.io/a')
     expect(anchor()!.target).toBe('_blank')
     expect(anchor()!.rel).toBe('noopener noreferrer')
-    expect(anchor()!.textContent).toBe('Design document for…')
-    expect(anchor()!.title).toContain('Design document for launch')
+    // One line, cut by CSS (`.latm-props-link`), the full title and URL in the tooltip.
+    expect(anchor()!.textContent).toBe('Design document for launch')
+    expect(anchor()!.title).toBe('Design document for launch\nhttps://x.io/a')
   })
 
-  it('falls back to the URL and truncates only past 20 characters', () => {
-    render('https://www.x.io/123456789012345') // 20 characters without `https://www.`
-    expect(anchor()!.textContent).toBe('x.io/123456789012345')
-    expect(anchor()!.href).toBe('https://www.x.io/123456789012345')
-    container.textContent = ''
+  it('falls back to the URL without `https://www.`', () => {
     render('https://www.x.io/1234567890123456')
-    expect(anchor()!.textContent).toBe('x.io/123456789012345…')
+    expect(anchor()!.textContent).toBe('x.io/1234567890123456')
+    expect(anchor()!.href).toBe('https://www.x.io/1234567890123456')
   })
 
   it('following the link does not open the editor or cancel navigation', () => {
@@ -252,11 +260,11 @@ describe('link property UI', () => {
     expect(popover()).toBeNull()
   })
 
-  it('shows the muted unset pill when empty and opens an empty editor', () => {
+  it('shows a muted Empty row when empty and opens an empty editor', () => {
     const task = render()
     expect(anchor()).toBeNull()
-    expect(pill().classList.contains('latm-meta-pill-muted')).toBe(true)
-    expect(pill().textContent).toBe('Docs')
+    expect(row().hasAttribute('data-latm-cprop-empty')).toBe(true)
+    expect(value().textContent).toBe('Empty')
     const ed = openEditor()
     ed.url.value = 'https://x.io'
     ed.title.value = 'Spec'
@@ -267,8 +275,8 @@ describe('link property UI', () => {
 
   it.each(UNSAFE)('shows %s as plain text, never as a link', (url) => {
     render(`[Click](${url})`)
-    expect(container.querySelector('[data-latm-cprop-pill] a')).toBeNull()
-    expect(pill().textContent).toBe('Docs: Click')
+    expect(row().querySelector('a')).toBeNull()
+    expect(value().textContent).toBe('Click')
   })
 
   it('edits the URL and title, and clears them', () => {

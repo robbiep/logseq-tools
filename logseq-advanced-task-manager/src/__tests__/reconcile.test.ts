@@ -53,6 +53,8 @@ function makeTask(
     rawBlock1Content: null,
     hasPropertiesBlock: false,
     statusHistory: [],
+    propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...overrides,
   }

@@ -17,8 +17,8 @@ All stories in this redesign follow these locked-in product and technical constr
 
 - **Target platform & DOM safety:** Logseq OG (`@logseq/libs` 0.0.17, vanilla TS DOM UI). **Never** destroy or reparent React-owned Logseq DOM nodes (`.page-blocks-inner`, `.references`, etc.). Mount plugin UI only as `forbid-edit` sibling containers tagged with `data-latm-mount="..."`, and keep zero DOM churn on unchanged observer scans.
 - **Responsive breakpoints:**
-  - **Sidebar / Compact (`< 560px` or `.latm-entity-compact` in Right Sidebar):** Subtle header card, `(i)` Info popover in breadcrumb bar, `▸ Properties` collapsible arrow section (collapsing *all* built-in + custom properties) above Tasks/Subtasks, and strictly single-line Tasks/Subtasks toggle header.
-  - **Default (`560px–859px`):** Subtle header card, `(i)` Info popover in breadcrumb bar, strictly single-line built-in pills (`Status → Priority → Project (Tasks only) → Dates → Labels`) + fixed top-right Notion-table icon toggle (`table` icon + populated custom-property count) that morphs *both* built-in and custom properties into a unified single-column Notion table.
+  - **Compact (`< 350px` container width, in the main view or the Right Sidebar alike; the sidebar is responsive like any other view and `.latm-entity-compact` never forces it):** Subtle header card, `(i)` Info popover in breadcrumb bar, `▸ Properties` collapsible arrow section (collapsing *all* built-in + custom properties) above Tasks/Subtasks, and strictly single-line Tasks/Subtasks toggle header.
+  - **Default (`350px–859px`):** Subtle header card, `(i)` Info popover in breadcrumb bar, strictly single-line built-in pills (`Status → Priority → Project (Tasks only) → Dates → Labels`) + fixed top-right Notion-table icon toggle (`table` icon + populated custom-property count) that morphs *both* built-in and custom properties into a unified single-column Notion table.
   - **Wide (`>= 860px` in main view):** Auto-widened main entity container (like Tasks Hub, up to `min(1200px, 100%)`, and `100%` in Logseq Wide Mode). Borderless flat left header (`Breadcrumb (•••, no (i)) → Title → Tasks/Subtasks → Page Body (.page-blocks-inner) → Status Change History → Linked References`) paired with a sticky ~295px Right Rail holding the always-visible unified Properties table + Details (`Created`, `Edited`, `Last changed`, `Clones`).
 - **Built-in property order (everywhere in detail headers & tables):** `Status → Priority → Project (Tasks only) → Dates → Labels`.
 - **Per-page Properties toggle persistence:** Stored in each entity page's Block 1 `<!-- latm: {...} -->` comment (`propsExpanded: true`, omitted when collapsed/default) via a single Block 1 write that does **not** stamp `edited::` or `status-changed::` (matching `order`). The `+ N empty` / `Hide N empty` toggle inside the table is session-only per view.
@@ -34,7 +34,7 @@ All stories in this redesign follow these locked-in product and technical constr
 | `RED-1` | `RED-1-header-chrome-breadcrumb-info-popover` | Header card chrome, de-duplicated breadcrumbs, and consolidated `(i)` Info popover | — |
 | `RED-2` | `RED-2-unified-properties-table-and-persistence` | Unified single-column Notion properties table & Block 1 `propsExpanded` persistence | — |
 | `RED-3` | `RED-3-default-single-line-pills-and-table-toggle` | Default-width single-line built-in pills, convert-all table toggle & retire `customPropertiesLayout` | `RED-1`, `RED-2` |
-| `RED-4` | `RED-4-right-sidebar-compact-properties-section` | Right Sidebar / `< 560px` compact layout with `▸ Properties` arrow toggle section | `RED-2`, `RED-3` |
+| `RED-4` | `RED-4-right-sidebar-compact-properties-section` | `< 350px` compact layout (main view and Right Sidebar) with `▸ Properties` arrow toggle section | `RED-2`, `RED-3` |
 | `RED-5` | `RED-5-tasks-subtasks-section-redesign` | Tasks & Subtasks toggle bar, progress bar, compact Search/Display toolbar, scroll cap & Sidebar 1-line rule | `RED-1` |
 | `RED-6` | `RED-6-wide-two-column-sticky-right-rail` | Wide (`>= 860px`) auto-widened container & non-destructive Two-Column Sticky Right Rail | `RED-1`, `RED-2`, `RED-3`, `RED-4`, `RED-5` |
 | `RED-7` | `RED-7-responsive-polish-cleanup-and-docs` | Cross-breakpoint polish, unload/graph-switch cleanup verification & docs sync | `RED-6` |
@@ -120,7 +120,7 @@ The redesigned Default (expanded), Sidebar (expanded), and Wide (right rail) vie
 Implement Default-width single-line built-in pills, convert-all table toggle, and retire `customPropertiesLayout`
 
 ### Story
-At Default width (`560px–859px`, ~780px), built-in pills and custom property pills currently wrap across multiple rows and push page content down.
+At Default width (`350px–859px`, ~780px), built-in pills and custom property pills currently wrap across multiple rows and push page content down.
 
 Update `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`, `src/ui/headerLabelsFit.ts`, `src/ui/customPropertyFields.ts`, and `src/styles.ts` to implement the Default-width properties region:
 - Reorder Task header built-in pills to `Status → Priority → Project → Dates → Labels` (matching Project's `Status → Priority → Dates → Labels`).
@@ -133,7 +133,7 @@ Update `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`, `src/ui/headerLabelsFi
   - Keep all custom property editor popovers and shared helpers in `customPropertyFields.ts` intact (used by the unified table and Create modals).
 
 ### Acceptance Criteria
-- At Default width (`560px–859px`), built-in pills render in exact order (`Status → Priority → Project (Tasks) → Dates → Labels`) on **one single line** beside the top-right table icon toggle, with no wrapping even with long project names and many labels.
+- At Default width (`350px–859px`), built-in pills render in exact order (`Status → Priority → Project (Tasks) → Dates → Labels`) on **one single line** beside the top-right table icon toggle, with no wrapping even with long project names and many labels.
 - The table toggle icon displays the populated custom-property count and stays anchored in the top-right cell when toggling between single-line built-in pills and the unified single-column Notion table.
 - Expanded/collapsed state persists across page revisits via Block 1 `latm` `propsExpanded` (default collapsed).
 - `customPropertiesLayout` is completely removed from Settings UI, schema, store, and model; existing graphs/settings containing the old key load without error.
@@ -147,12 +147,12 @@ Update `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`, `src/ui/headerLabelsFi
 `RED-4-right-sidebar-compact-properties-section`
 
 ### Title
-Add compact `▸ Properties` arrow toggle section for Right Sidebar and narrow views (`< 560px`)
+Add compact `▸ Properties` arrow toggle section for narrow views (`< 350px`, Right Sidebar included)
 
 ### Story
-In Logseq's Right Sidebar (~400px, `.latm-entity-compact`) or any narrow detail container (`< 560px`), a horizontal pill row + Notion table icon is too cramped.
+In any narrow detail container (`< 350px`, in the main view or Logseq's Right Sidebar), a horizontal pill row + Notion table icon is too cramped. The Right Sidebar is responsive like any other view: it is not compact by itself (`.latm-entity-compact` does not trigger the compact form).
 
-Update `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`, and `src/styles.ts` so that below `560px` container width (and whenever `.latm-entity-compact` is present):
+Update `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`, and `src/styles.ts` so that below `350px` container width (and only then):
 - The Default-width built-in pills row and Notion-table icon toggle are hidden.
 - A clean `▸ Properties` / `▾ Properties` full-width arrow toggle section renders directly above the Tasks/Subtasks section inside the subtle header card.
 - When collapsed (default), **all** properties (both built-in and custom) are collapsed inside `▸ Properties`.
@@ -161,7 +161,7 @@ Update `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts`, and `src/styles.ts` so
 - The breadcrumb bar keeps the `(i)` Info popover button beside `•••`, with compact header padding and 18px title typography.
 
 ### Acceptance Criteria
-- In Right Sidebar (`.latm-entity-compact`) and containers `< 560px` wide, no Notion-table icon or built-in pills row is shown; `▸ Properties` renders directly above Tasks/Subtasks.
+- In containers `< 350px` wide (main view or Right Sidebar), no Notion-table icon or built-in pills row is shown; `▸ Properties` renders directly above Tasks/Subtasks.
 - Expanding `▸ Properties` renders all built-in and custom properties in the unified single-column Notion table with compact spacing; collapsing hides all of them.
 - Clicking `▸ Properties` persists `propsExpanded` and keeps all interactive property dialogs/editors and `(i)` Info popover working cleanly inside `#right-sidebar`.
 - `npm run check` passes with jsdom coverage for compact/sidebar property toggling.
@@ -196,7 +196,7 @@ Redesign the Tasks section (`src/ui/projectHeader.ts`), Subtasks section (`src/u
 - **Bounded scroll height & scroll shadows:**
   - Cap the expanded Tasks/Subtasks list container (`max-height` ~ `270px`–`320px`, `overflow-y: auto`) so Logseq Notes stay immediately visible below across all widths.
   - Attach `bindScrollShadows` (`src/ui/scrollShadows.ts`), calling `update()` after list re-renders and registering `destroy()` in header controller teardown. Ensure drag-to-reorder still works smoothly inside the scrollable container.
-- **Strict single-line rule on Sidebar (`< 560px` / `.latm-entity-compact`):**
+- **Strict single-line rule in the compact layout (`< 350px`):**
   - The Tasks/Subtasks header row must **never wrap** onto a second line (whether collapsed or expanded): use a narrower progress track (~`44px`) and icon-only Search, Display, and `+` controls (keeping the split chevron on Project).
 
 ### Acceptance Criteria
@@ -204,7 +204,7 @@ Redesign the Tasks section (`src/ui/projectHeader.ts`), Subtasks section (`src/u
 - Expanding either section reveals Search (`🔍`), consolidated `Display` popover (Project: Group/Sort/Show Completed; Task: Show Completed), and keeps `+ Add Task | ▾` / `+ Add Subtask` available in both collapsed and expanded states.
 - Embedded Project and Task lists no longer render `.latm-quick-add-row` footers (Tasks Hub retains them), while Project group headers keep their `+` buttons.
 - Expanded Tasks/Subtasks lists are height-capped with `bindScrollShadows` edge indicators (cleaned up on re-render/unmount) and working drag-to-reorder.
-- At `< 560px` / `.latm-entity-compact`, the Tasks/Subtasks header stays strictly single-line in both collapsed and expanded states.
+- At `< 350px`, the Tasks/Subtasks header stays strictly single-line in both collapsed and expanded states.
 - Unit/jsdom tests cover the new controls, Display popovers, subtask filtering/show-completed, and scroll shadow cleanup; `npm run check` passes.
 
 ---
@@ -236,12 +236,12 @@ Update `src/host/pageViews.ts`, `src/ui/taskHeader.ts`, `src/ui/projectHeader.ts
     - All non-rail direct children of `.latm-entity-page` (`.relative` containing header + `.page-blocks-inner` + `.add-block`, `[data-latm-mount="status-history"]`, `.references`) flow in column 1 (`grid-column: 1; min-width: 0;`).
     - `[data-latm-mount="entity-rail"]` occupies column 2 (`grid-column: 2; grid-row: 1 / span 20; position: sticky; top: 16px;`) with a subtle left border and padding, remaining sticky while scrolling `#main-content-container`.
     - Left header switches to a borderless flat style (no card border/background, bottom divider only), hides the `(i)` Info icon and inline Properties section, and stacks `Breadcrumb (•••) → Title → Tasks/Subtasks` directly above `.page-blocks-inner` (Logseq Notes) → `Status Change History` → Linked References.
-  - Below `860px` (e.g. narrow main window or split pane), the rail hides (`display: none`), `.latm-entity-page` reverts to single-column, and the header automatically displays the Default (`560px–859px`) or Sidebar (`< 560px`) layout.
+  - Below `860px` (e.g. narrow main window or split pane), the rail hides (`display: none`), `.latm-entity-page` reverts to single-column, and the header automatically displays the Default (`350px–859px`) or Compact (`< 350px`) layout.
 
 ### Acceptance Criteria
 - Opening a Task or Project page in a wide main window (`>= 860px`) renders the Two-Column Rail layout automatically without requiring Logseq Wide Mode, and without reparenting `.page-blocks-inner` or `.references`.
 - Left column stacks borderless header (`Breadcrumb (•••, no (i)) → Title → Tasks/Subtasks`) → Logseq Notes → `Status Change History` → Linked References; right rail stays sticky while scrolling and displays always-visible Properties table + Details (`Created`, `Edited`, `Last changed`, `Clones`).
-- Resizing the main pane below `860px` cleanly transitions to the Default (`560px–859px`) or Sidebar (`< 560px`) header card layout with `(i)` Info popover and hides the right rail.
+- Resizing the main pane below `860px` cleanly transitions to the Default (`350px–859px`) or Compact (`< 350px`) header card layout with `(i)` Info popover and hides the right rail.
 - Navigating away, switching graphs, renaming the entity, or unloading the plugin cleanly removes `[data-latm-mount="entity-rail"]` and all added host classes (`latm-entity-main-container`, `latm-entity-page`).
 - Unit/jsdom tests in `pageViews.test.ts` cover rail mounting, non-destructive placement, rename survival, zero-churn sync, and cleanup; `npm run check` passes.
 
@@ -259,7 +259,7 @@ Verify cross-breakpoint polish, unload/graph-switch hygiene, and sync documentat
 Complete the Task & Project detail page redesign with an end-to-end polish, hygiene audit, and documentation update across `logseq-advanced-task-manager/`.
 
 - **Cross-breakpoint & interaction polish:**
-  - Verify `headerLabelsFit` cleanly re-fits single-line labels when transitioning between Wide (`>= 860px`), Default (`560px–859px`), and Sidebar (`< 560px`) widths, and that no ResizeObserver or ScrollShadows listener leaks across re-renders or unmounts.
+  - Verify `headerLabelsFit` cleanly re-fits single-line labels when transitioning between Wide (`>= 860px`), Default (`350px–859px`), and Compact (`< 350px`) widths, and that no ResizeObserver or ScrollShadows listener leaks across re-renders or unmounts.
   - Verify light and dark Logseq theme contrast (`--ls-*` variables with fallbacks) across subtle header card, borderless wide header, unified Notion table rows/dividers, `(i)` Info popover, Display popover, and sticky right rail.
   - Verify inline title editing (`titleEditGuard.ts`), single-write Block 1 undo/redo, F1.6 filter/open actions, U-43 unmapped properties, and keyboard navigation (`ListNavigation` / `Esc` popover precedence) have no regressions across all 3 layouts.
   - Verify `PageViewsManager.destroy()`, `resetForGraphChange()`, and `closeAllPopovers()` clean up every new mount, popover key, controller, and host CSS class.

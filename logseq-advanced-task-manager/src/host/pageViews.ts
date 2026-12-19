@@ -28,10 +28,10 @@ import {
 } from './descriptionPlaceholder'
 import {
   clearProjectHeaderControllers,
-  closeActiveProjectSortPopover,
   renderProjectHeader,
   type ProjectViewState,
 } from '../ui/projectHeader'
+import { releaseEntityRail, renderEntityRail } from '../ui/entityRail'
 import { renderStatusHistorySection, type StatusHistoryViewState } from '../ui/statusHistory'
 import {
   clearTaskHeaderControllers,
@@ -50,6 +50,9 @@ import {
   type TasksHubState,
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
+import { closeActiveTasksDisplayPopover } from '../ui/entityTasksSection'
+import { closeAllPopovers } from '../ui/popoverManager'
+import { closeEntityContextMenuIn } from '../ui/entityContextMenu'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
 import { TASKS_HUB_PAGE_LOWER } from '../hubPage'
 import {
@@ -72,6 +75,12 @@ interface MountedView {
   historyRenderedVersion?: number
   /** Task/Project views only: the page uuid, which a rename keeps (see `resolveMountedEntity`). */
   pageUuid?: string
+  /** Main-view Task/Project views only (RED-6): keep a Wide-layout right rail mounted. */
+  withRail?: boolean
+  /** The `entity-rail` mount, a sibling `<aside>` directly inside `.page` (RED-6). */
+  railEl?: HTMLElement
+  /** `store.version` the rail was last rendered at. */
+  railRenderedVersion?: number
   /** Task/Project views only: the U-94 `Add description...` row shown on a page with no body block. */
   descriptionEl?: HTMLDivElement
   /**
@@ -104,7 +113,6 @@ interface MountedSidebarEntity extends MountedView {
 
 function createTaskViewState(): TaskViewState {
   return {
-    subtasksCollapsed: false,
     expandedSubtasks: new Set(),
     selectedTasks: new Set(),
     selectionAnchor: { current: null },
@@ -137,6 +145,20 @@ interface MountedSidebarHub {
   renderedVersion: number
   cleanupReadOnly: () => void
 }
+
+/**
+ * Host classes of a mounted main-view Task/Project detail view (RED-6): on
+ * `#main-content-container` (widens `.cp__sidebar-main-content` like the Hub and makes it the
+ * `latm-entity-page` size container) and on its `.page` (the Wide two-column grid). Removed by
+ * `unmountMain()` and `destroy()`.
+ */
+const ENTITY_MAIN_CONTAINER_CLASS = 'latm-entity-main-container'
+const ENTITY_PAGE_CLASS = 'latm-entity-page'
+/**
+ * On the main `.page` and `#main-content-container` while the side panel is open (`PageViewsManager.sidePanelOpen`): the Wide
+ * two-pane layout's CSS (`ENTITY_WIDE_RULES`) only applies with it.
+ */
+const ENTITY_SIDE_PANEL_CLASS = 'latm-entity-side-panel'
 
 const PLUGIN_UI_SELECTOR =
   '[data-latm-mount], .latm-hub, .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer-backdrop'
@@ -200,6 +222,12 @@ export class PageViewsManager {
    */
   private entityRouteFallbackLower: string | null = null
   private resyncRequested = false
+  /**
+   * RED-6: whether the main view's Task/Project pages show the side panel (two-pane layout, at
+   * >= 860px). Off by default; session-only and shared by every entity page (kept across
+   * navigation and graph switches, never persisted).
+   */
+  private sidePanelOpen = false
 
   constructor(ctx: UiContext) {
     this.ctx = ctx
@@ -330,14 +358,22 @@ export class PageViewsManager {
 
   /**
    * Drops every graph-scoped view: the mounted main view (Hub / Task / Project
-   * header + status history), sidebar Hubs, and per-entity UI state keyed by page
+   * header + status history + right rail), sidebar views, and per-entity UI state keyed by page
    * name, so nothing from the previous graph leaks into the next one (page names
    * like `tasks/(t-1) ...` routinely collide across graphs). Call AFTER
    * `store.resetForGraphChange()` so the fresh Hub state derives its default
    * status tabs from the reset settings rather than the old graph's workflow.
-   * The next `sync()` remounts views for the new graph.
+   * The next `sync()` remounts views for the new graph. Also removes every host class
+   * (`clearHostClasses`, Right Sidebar items included) and closes every open popover: each was
+   * opened from the old graph's UI (a header pill, a rail Properties row, a Hub control) and would
+   * otherwise stay on screen and act on an entity of the previous graph (RED-7).
    */
   public resetForGraphChange(): void {
+    if (this.descriptionRecheckTimer) {
+      clearTimeout(this.descriptionRecheckTimer)
+      this.descriptionRecheckTimer = null
+    }
+    closeAllPopovers()
     this.unmountMain()
     this.entityRouteFallbackLower = null
     this.hasHydratedHubViewState = false
@@ -350,6 +386,8 @@ export class PageViewsManager {
     for (const itemEl of Array.from(this.mountedSidebarEntities.keys())) {
       this.unmountSidebarEntity(itemEl)
     }
+    clearDescriptionPlaceholderMarks(this.ctx.doc)
+    this.clearHostClasses()
     this.taskSubtaskState.clear()
     this.projectViewState.clear()
     this.statusHistoryViewState.clear()
@@ -855,6 +893,9 @@ export class PageViewsManager {
   public destroy(): void {
     // In-flight `sync()`/`mountHub()` awaits check this and never remount after teardown (T-03).
     this.destroyed = true
+    // Popovers opened from these views (header pills, rail Properties rows, Hub controls) render
+    // on <body>, outside the mounts removed below (`main.ts` also calls it for other modules).
+    closeAllPopovers()
     if (this.descriptionRecheckTimer) {
       clearTimeout(this.descriptionRecheckTimer)
       this.descriptionRecheckTimer = null
@@ -869,13 +910,22 @@ export class PageViewsManager {
     }
     this.ctx.doc
       .querySelectorAll(
-        '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"], [data-latm-mount="status-history"], [data-latm-mount="description-placeholder"]'
+        '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"], [data-latm-mount="status-history"], [data-latm-mount="entity-rail"], [data-latm-mount="description-placeholder"]'
       )
       .forEach((el) => el.remove())
     clearDescriptionPlaceholderMarks(this.ctx.doc)
+    this.clearHostClasses()
+  }
+
+  /**
+   * Removes every host class this manager adds (page / sidebar item / section markers and the
+   * RED-6 `latm-entity-*` layout classes) anywhere in the document. Used once nothing is mounted:
+   * `destroy()` and `resetForGraphChange()` (the next `sync()` re-applies them for the new graph).
+   */
+  private clearHostClasses(): void {
     this.ctx.doc
       .querySelectorAll(
-        '.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block'
+        `.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .${ENTITY_MAIN_CONTAINER_CLASS}, .${ENTITY_PAGE_CLASS}, .${ENTITY_SIDE_PANEL_CLASS}`
       )
       .forEach((el) => {
         el.classList.remove(
@@ -886,7 +936,10 @@ export class PageViewsManager {
           'latm-hub-page',
           'latm-hub-main-container',
           'latm-hidden-hierarchy-section',
-          'latm-hidden-raw-props-block'
+          'latm-hidden-raw-props-block',
+          ENTITY_MAIN_CONTAINER_CLASS,
+          ENTITY_PAGE_CLASS,
+          ENTITY_SIDE_PANEL_CLASS
         )
       })
   }
@@ -906,9 +959,16 @@ export class PageViewsManager {
   }
 
   private createMountElement(
-    mountType: 'tasks-hub' | 'task-header' | 'project-header' | 'status-history' | 'description-placeholder'
-  ): HTMLDivElement {
-    const mountEl = this.ctx.doc.createElement('div')
+    mountType:
+      | 'tasks-hub'
+      | 'task-header'
+      | 'project-header'
+      | 'status-history'
+      | 'description-placeholder'
+  ): HTMLDivElement
+  private createMountElement(mountType: 'entity-rail', tagName: 'aside'): HTMLElement
+  private createMountElement(mountType: string, tagName: 'div' | 'aside' = 'div'): HTMLElement {
+    const mountEl = this.ctx.doc.createElement(tagName)
     mountEl.setAttribute('data-latm-mount', mountType)
     mountEl.className = 'forbid-edit'
     // Keep mouse interactions inside plugin UI from bubbling into Logseq's outliner editor
@@ -977,6 +1037,8 @@ export class PageViewsManager {
 
     this.unmountMain()
     const mounted = this.createEntityView(pageEl, entity, { compact: false })
+    // RED-6: only the main view gets the Wide right rail, never a Right Sidebar item.
+    mounted.withRail = true
     this.mountedMain = mounted
     this.applyPageClasses(pageEl, entity)
     this.renderEntityView(mounted, entity, this.mainEntityUi, true)
@@ -1049,7 +1111,8 @@ export class PageViewsManager {
    * Inserts an empty Task/Project header mount directly above `.page-blocks-inner` in `pageEl`
    * (or at its top when the blocks aren't rendered). Shared by the main view and Right Sidebar
    * items; render it with `renderEntityView(..., true)`. `compact` adds `latm-entity-compact`
-   * (narrow-width layout rules in `styles.ts`).
+   * (Right Sidebar list-row and overflow rules in `styles.ts`; the header's compact form is
+   * width-based only, RED-4).
    */
   private createEntityView(
     pageEl: HTMLElement,
@@ -1080,7 +1143,7 @@ export class PageViewsManager {
   /**
    * Renders a mounted detail view's header (when `force`, or when `store.version` moved since
    * its last render, so unchanged scans cause zero DOM churn) and keeps its Status Change
-   * History section placed and current.
+   * History section (and, in the main view, its Wide right rail) placed and current.
    */
   private renderEntityView(
     mounted: MountedView,
@@ -1101,7 +1164,82 @@ export class PageViewsManager {
       }
     }
     this.syncStatusHistory(mounted, entity, ui)
+    if (mounted.withRail) this.syncEntityRail(mounted, entity, ui, force)
     this.syncDescriptionPlaceholder(mounted, entity)
+  }
+
+  /**
+   * Keeps the main view's Wide-layout right rail (RED-6) mounted as the last child of `.page`, a
+   * sibling of Logseq's own sections (nothing React-owned is moved or wrapped; CSS places it in
+   * the grid's second column while the side panel is open at >= 860px and hides it otherwise).
+   * While the panel is open it is re-rendered on the header's cadence (`force`, or a new
+   * `store.version`), so unchanged scans touch no DOM; while closed it is left empty / stale and
+   * `toggleSidePanel` renders it on open. A rename keeps the same node (the view is re-keyed,
+   * `resolveMountedEntity`).
+   */
+  private syncEntityRail(
+    mounted: MountedView,
+    entity: TaskRecord | ProjectRecord,
+    ui: EntityViewUiState,
+    force: boolean
+  ): void {
+    const pageEl = mounted.containerEl
+    let el = mounted.railEl
+    if (!el) {
+      el = this.createMountElement('entity-rail', 'aside')
+      el.classList.add('latm-entity-rail')
+      el.setAttribute('aria-label', 'Properties and details')
+      mounted.railEl = el
+      mounted.railRenderedVersion = undefined
+    }
+    if (el.parentElement !== pageEl) pageEl.appendChild(el)
+    // Rendered only while the side panel is open (it is `display: none` otherwise); opening the
+    // panel forces a render, so a closed rail never goes stale.
+    if (!this.sidePanelOpen) return
+    if (force || mounted.railRenderedVersion !== this.ctx.store.version) {
+      mounted.railRenderedVersion = this.ctx.store.version
+      const viewState =
+        entity.entityType === 'task' ? ui.task(entity.lowerName) : ui.project(entity.lowerName)
+      renderEntityRail(el, this.ctx, entity, viewState)
+    }
+  }
+
+  /**
+   * Opens / closes the side panel (RED-6) from either side panel button: flips the class on the
+   * mounted main `.page` and `#main-content-container` (CSS swaps the layouts) and brings the
+   * surface that becomes visible up to date: opening renders the rail; closing re-renders the
+   * header when its Properties table is expanded, since both tables share the per-view
+   * `propsShowEmpty` but each keeps its own copy once built. Keyboard focus then moves to the
+   * other button, since the one used is hidden by the switch. An entity menu open on the side
+   * that hides (RED-15: anywhere in the header, its `...` or a subtask row's, or in the rail) is
+   * closed first.
+   */
+  private readonly toggleSidePanel = (): void => {
+    this.sidePanelOpen = !this.sidePanelOpen
+    const mounted = this.mountedMain
+    if (!mounted || mounted.kind === 'hub' || !mounted.mountEl.isConnected) return
+    const { doc } = this.ctx
+    const hadFocus = Boolean(asHostElement(doc.activeElement)?.closest('[data-latm-side-panel-toggle]'))
+    // RED-15: opening closes any entity menu anchored in the header (its `...`, now hidden, or a
+    // subtask row's); closing drops the rail's.
+    if (this.sidePanelOpen) closeEntityContextMenuIn(mounted.mountEl)
+    else if (mounted.railEl) releaseEntityRail(mounted.railEl)
+    mounted.containerEl.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
+    this.getMainContentContainer()?.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
+    const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
+    if (entity) {
+      if (this.sidePanelOpen) {
+        this.syncEntityRail(mounted, entity, this.mainEntityUi, true)
+      } else if (entity.propsExpanded) {
+        this.renderEntityView(mounted, entity, this.mainEntityUi, true)
+      }
+    }
+    if (hadFocus) {
+      const next = this.sidePanelOpen
+        ? mounted.railEl?.querySelector<HTMLElement>('[data-latm-side-panel-toggle="close"]')
+        : mounted.mountEl.querySelector<HTMLElement>('[data-latm-side-panel-toggle="open"]')
+      next?.focus()
+    }
   }
 
   /**
@@ -1267,6 +1405,9 @@ export class PageViewsManager {
     if (pageEl.classList.contains('latm-hide-raw-props')) {
       pageEl.classList.remove('latm-hide-raw-props')
     }
+    if (pageEl.classList.contains(ENTITY_PAGE_CLASS) || pageEl.classList.contains(ENTITY_SIDE_PANEL_CLASS)) {
+      pageEl.classList.remove(ENTITY_PAGE_CLASS, ENTITY_SIDE_PANEL_CLASS)
+    }
     this.syncPagePropertiesBlocks(pageEl, false, false)
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
@@ -1276,13 +1417,27 @@ export class PageViewsManager {
       if (!mainEl.classList.contains('latm-hub-main-container')) {
         mainEl.classList.add('latm-hub-main-container')
       }
+      if (mainEl.classList.contains(ENTITY_MAIN_CONTAINER_CLASS) || mainEl.classList.contains(ENTITY_SIDE_PANEL_CLASS)) {
+        mainEl.classList.remove(ENTITY_MAIN_CONTAINER_CLASS, ENTITY_SIDE_PANEL_CLASS)
+      }
       this.markHierarchySections(mainEl)
     } else {
       this.markHierarchySections(pageEl)
     }
   }
 
+  /**
+   * Host classes of the main view's Task/Project page (main view only: Right Sidebar items go
+   * through `syncRightSidebarPages`), incl. RED-6's `latm-entity-page` / `latm-entity-main-container`.
+   * Each is touched only when it changes (zero churn on unchanged scans).
+   */
   private applyPageClasses(pageEl: HTMLElement, entity: TaskRecord | ProjectRecord): void {
+    if (!pageEl.classList.contains(ENTITY_PAGE_CLASS)) {
+      pageEl.classList.add(ENTITY_PAGE_CLASS)
+    }
+    if (pageEl.classList.contains(ENTITY_SIDE_PANEL_CLASS) !== this.sidePanelOpen) {
+      pageEl.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
+    }
     if (!pageEl.classList.contains('latm-hidden-native-title')) {
       pageEl.classList.add('latm-hidden-native-title')
     }
@@ -1310,6 +1465,12 @@ export class PageViewsManager {
       }
       if (mainEl.classList.contains('latm-hub-main-container')) {
         mainEl.classList.remove('latm-hub-main-container')
+      }
+      if (!mainEl.classList.contains(ENTITY_MAIN_CONTAINER_CLASS)) {
+        mainEl.classList.add(ENTITY_MAIN_CONTAINER_CLASS)
+      }
+      if (mainEl.classList.contains(ENTITY_SIDE_PANEL_CLASS) !== this.sidePanelOpen) {
+        mainEl.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
       }
       this.markHierarchySections(mainEl)
     } else {
@@ -1849,14 +2010,19 @@ export class PageViewsManager {
 
   private unmountMain(): void {
     closeActiveHubPopover()
-    closeActiveProjectSortPopover()
+    closeActiveTasksDisplayPopover()
     this.detachHubReadOnlyGuards()
     if (this.mountedMain?.mountEl) {
       this.clearMountResources(this.mountedMain.mountEl)
     }
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
-      mainEl.classList.remove('latm-hide-hierarchy', 'latm-hub-main-container')
+      mainEl.classList.remove(
+        'latm-hide-hierarchy',
+        'latm-hub-main-container',
+        ENTITY_MAIN_CONTAINER_CLASS,
+        ENTITY_SIDE_PANEL_CLASS
+      )
       mainEl
         .querySelectorAll('.latm-hidden-hierarchy-section')
         .forEach((el) => el.classList.remove('latm-hidden-hierarchy-section'))
@@ -1867,7 +2033,9 @@ export class PageViewsManager {
       'latm-hide-page-props',
       'latm-hide-raw-props',
       'latm-hide-hierarchy',
-      'latm-hub-page'
+      'latm-hub-page',
+      ENTITY_PAGE_CLASS,
+      ENTITY_SIDE_PANEL_CLASS
     )
     this.mountedMain.containerEl
       .querySelectorAll(
@@ -1881,6 +2049,11 @@ export class PageViewsManager {
       })
     this.mountedMain.mountEl.remove()
     this.mountedMain.historyEl?.remove()
+    if (this.mountedMain.railEl) {
+      // An open `...` menu (RED-15) and its Properties table's responsive fit observer (RED-8).
+      releaseEntityRail(this.mountedMain.railEl)
+      this.mountedMain.railEl.remove()
+    }
     this.mountedMain.descriptionEl?.remove()
     clearDescriptionPlaceholderMarks(this.mountedMain.containerEl)
     this.mountedMain = null
@@ -1890,6 +2063,7 @@ export class PageViewsManager {
     let state = this.taskSubtaskState.get(lowerName)
     if (!state) {
       state = createTaskViewState()
+      state.onToggleSidePanel = this.toggleSidePanel
       this.taskSubtaskState.set(lowerName, state)
     }
     return state
@@ -1899,6 +2073,7 @@ export class PageViewsManager {
     let state = this.projectViewState.get(lowerName)
     if (!state) {
       state = createProjectViewState(this.ctx.store.settings.showCompletedByDefault)
+      state.onToggleSidePanel = this.toggleSidePanel
       this.projectViewState.set(lowerName, state)
     }
     return state

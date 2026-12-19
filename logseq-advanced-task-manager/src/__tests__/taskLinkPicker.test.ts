@@ -218,7 +218,8 @@ describe('linking through the real mutations (U-25)', () => {
   it('reassigns project:: in one Block 1 write and updates the list and progress', async () => {
     const fake = createFakeLogseq({
       pages: [
-        { name: alpha.originalName, uuid: 'p1', blocks: ['status:: Backlog'] },
+        // Tasks section saved expanded (RED-12).
+        { name: alpha.originalName, uuid: 'p1', blocks: ['status:: Backlog\n<!-- latm: {"v":1,"tasksExpanded":true} -->'] },
         { name: beta.originalName, uuid: 'p2', blocks: ['status:: Backlog'] },
         {
           name: 'Tasks/(T-1) Ship',
@@ -233,6 +234,9 @@ describe('linking through the real mutations (U-25)', () => {
       const container = document.getElementById('root')!
       const store = new TaskManagerStore()
       await store.hydrate()
+      // The fake's Datalog returns no pre-blocks: load the project's Block 1 `latm` from its tree.
+      await store.refreshPages([alpha.originalName])
+      expect(store.getProject(alpha.originalName)!.tasksExpanded).toBe(true)
       const todoSync = new TodoSyncManager(store)
       const mutations = new EntityMutations(store, todoSync)
       const ctx = createMockUiContext({ store, todoSync, mutations })
