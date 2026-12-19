@@ -37,6 +37,9 @@ export const TASKS_SECTION_NARROW_RULES = `
 }
 `
 
+/** RED-14: narrow List view max-width (px), shared by `TASK_LIST_NARROW_QUERY` and drag ghosts. */
+export const TASK_LIST_NARROW_MAX_WIDTH_PX = 459.98
+
 /**
  * RED-14: the container query below which List view task rows take their minimal single-line
  * form. The container is the List view grouped list itself (`latm-task-list`, see
@@ -44,7 +47,7 @@ export const TASKS_SECTION_NARROW_RULES = `
  * sections, in the main view and the Right Sidebar alike. Table view lists are never this
  * container, so the query never matches inside them.
  */
-export const TASK_LIST_NARROW_QUERY = '@container latm-task-list (max-width: 459.98px)'
+export const TASK_LIST_NARROW_QUERY = `@container latm-task-list (max-width: ${TASK_LIST_NARROW_MAX_WIDTH_PX}px)`
 
 /**
  * RED-14: the List view grouped list (`renderGroupedList` toggles `latm-grouped-list-table` in
@@ -54,21 +57,20 @@ export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-groupe
 
 /**
  * RED-14: what the narrow List view hides (`display: none`, so it takes no width): row and group
- * select-all checkboxes, the subtask progress pill, and the whole right cluster (labels, project
- * pill / `+ Project`, dates / ghost `Dates`, sort timestamp). Drag handle, subtask chevron,
- * priority, task ID, status and title stay.
+ * select-all checkboxes (while no selection is active, so narrowing below 460px with selected rows
+ * never traps invisible click-to-select mode), the subtask progress pill, and the whole right
+ * cluster (labels, project pill / `+ Project`, dates / ghost `Dates`, sort timestamp). Drag handle,
+ * subtask chevron, priority, task ID, status and title stay.
  */
 export const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
-  '.latm-grouped-list .latm-row-select',
+  '.latm-grouped-list:not(.latm-has-selection) .latm-row-select',
   '.latm-grouped-list .latm-task-row-left > .latm-progress-pill',
   '.latm-grouped-list .latm-task-row-right',
 ] as const
 
 /**
  * The narrow List view rows (RED-14), inside `TASK_LIST_NARROW_QUERY` only: one line, the left
- * cluster shrinks to zero so the title ellipsizes into the remaining width. The
- * `.latm-grouped-list` prefix out-ranks the compact rows (`:is(.latm-hub-compact,
- * .latm-entity-compact) .latm-task-row`, which wrap and keep a 150px left cluster).
+ * cluster shrinks to zero so the title ellipsizes into the remaining width.
  */
 export const TASK_LIST_NARROW_RULES = `
 ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
@@ -80,6 +82,34 @@ ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
 }
 
 .latm-grouped-list .latm-task-row-left {
+  min-width: 0;
+  flex: 1 1 0%;
+}
+`
+
+/**
+ * Narrow-list selectors mirrored onto `.latm-drag-overlay.latm-task-list-narrow`: drag ghosts mount
+ * on `doc.body` outside `@container latm-task-list`, so `beginDrag` propagates the narrow state
+ * (plus compact/selection classes) onto the overlay so ghosts match source visibility without
+ * overflowing their fixed box.
+ */
+export const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = [
+  '.latm-drag-overlay.latm-task-list-narrow:not(.latm-has-selection) .latm-row-select',
+  '.latm-drag-overlay.latm-task-list-narrow .latm-task-row-left > .latm-progress-pill',
+  '.latm-drag-overlay.latm-task-list-narrow .latm-task-row-right',
+] as const
+
+export const TASK_LIST_NARROW_GHOST_RULES = `
+${TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(',\n')} {
+  display: none;
+}
+
+.latm-drag-overlay.latm-task-list-narrow .latm-task-row {
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.latm-drag-overlay.latm-task-list-narrow .latm-task-row-left {
   min-width: 0;
   flex: 1 1 0%;
 }
@@ -3567,6 +3597,7 @@ ${TASK_LIST_CONTAINER_SELECTOR} {
 .latm-drag-overlay {
   position: fixed;
   inset: 0;
+  margin: 0;
   pointer-events: none;
   z-index: 9998;
 }
@@ -5960,9 +5991,8 @@ ${tableLayoutCss()}
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-task-row {
   padding: 5px 10px;
-  gap: 4px 8px;
+  gap: 8px;
   font-size: 13px;
-  flex-wrap: wrap;
 }
 
 /* Compact Table view (Tasks and Projects alike, U-53): narrower inline padding on the header
@@ -5987,7 +6017,6 @@ ${tableLayoutCss()}
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left {
   gap: 5px;
-  min-width: 150px;
 }
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-title,
@@ -6003,8 +6032,6 @@ ${tableLayoutCss()}
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-right {
   gap: 4px;
-  margin-left: auto;
-  flex-wrap: wrap;
 }
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-row-proj-pill {
@@ -6031,6 +6058,40 @@ ${tableLayoutCss()}
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-bulk-bar-host {
   padding: 0 8px;
+}
+
+/* Keep the drag overlay flush with the viewport even when it carries .latm-hub-compact. */
+.latm-drag-overlay.latm-hub-compact {
+  margin: 0;
+}
+
+/* Detail-page Tasks/Subtasks bulk bar: mounted above .latm-tasks-scroll so short (1-2 row) lists
+   never clip the bar or obscure their rows; fallback rule also reserves flow space if a grouped
+   list mounts its own bulk bar host directly inside .latm-tasks-scroll. */
+.latm-tasks-section > .latm-bulk-bar-host.latm-tasks-bulk-bar-host {
+  position: static;
+  top: auto;
+  block-size: auto;
+  height: auto;
+  padding: 0;
+  margin-top: 8px;
+  overflow: visible;
+}
+
+.latm-tasks-section > .latm-bulk-bar-host.latm-tasks-bulk-bar-host .latm-bulk-bar {
+  margin-top: 0;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+}
+
+.latm-tasks-scroll .latm-bulk-bar-host {
+  top: 0;
+  block-size: auto;
+  height: auto;
+  padding: 6px 8px;
+}
+
+.latm-tasks-scroll .latm-bulk-bar-host .latm-bulk-bar {
+  margin-top: 0;
 }
 
 /* ---------- Task/Project detail view in the Right Sidebar (B2.5) ---------- */
@@ -6465,6 +6526,9 @@ ${TASKS_SECTION_NARROW_RULES}
 ${TASK_LIST_NARROW_QUERY} {
 ${TASK_LIST_NARROW_RULES}
 }
+
+/* Narrow drag ghosts mounted on <body> outside @container latm-task-list. */
+${TASK_LIST_NARROW_GHOST_RULES}
 
 /* RED-4: the compact header container query. Keep it LAST in STYLES: its rules have the same
    specificity as the base rules they override, so they win only by coming after them

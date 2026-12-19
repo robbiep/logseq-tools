@@ -1,3 +1,4 @@
+import { TASK_LIST_CONTAINER_SELECTOR, TASK_LIST_NARROW_MAX_WIDTH_PX } from '../styles'
 import { asHostElement } from './dom'
 import { createUiIcon } from './icons'
 
@@ -555,6 +556,21 @@ export function bindDragReorder<TDrop>(
       overlay.className = 'latm-drag-overlay forbid-edit'
       overlay.setAttribute('data-latm-mount', 'drag-overlay')
       overlay.setAttribute('aria-hidden', 'true')
+      // Propagate compact, selection, ticket-column, and narrow-list context onto the overlay:
+      // ghosts mount on `doc.body` outside those ancestor classes and `@container latm-task-list`.
+      if (container.closest('.latm-hub-compact')) overlay.classList.add('latm-hub-compact')
+      if (container.closest('.latm-entity-compact')) overlay.classList.add('latm-entity-compact')
+      if (container.closest('.latm-has-selection')) overlay.classList.add('latm-has-selection')
+      const ticketColWidth = container.style.getPropertyValue('--latm-ticket-col-width')
+      if (ticketColWidth) overlay.style.setProperty('--latm-ticket-col-width', ticketColWidth)
+      const taskListEl = container.closest<HTMLElement>(TASK_LIST_CONTAINER_SELECTOR)
+      if (taskListEl) {
+        const listRectWidth = taskListEl.getBoundingClientRect().width
+        const listWidth = listRectWidth > 0 ? listRectWidth : taskListEl.clientWidth
+        if (listWidth > 0 && listWidth <= TASK_LIST_NARROW_MAX_WIDTH_PX) {
+          overlay.classList.add('latm-task-list-narrow')
+        }
+      }
       // Cap the ghost at MAX_DRAG_GHOST_ITEMS clones plus a "+N more" pill, so a large
       // multi-select drag never deep-clones hundreds of rows (all still move on drop).
       const ghostItems: DragItem[] = []
