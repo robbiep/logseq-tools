@@ -4003,6 +4003,29 @@ body.latm-dragging-active,
   flex-shrink: 0;
 }
 
+/* RED-14: position-based property slots of a List row (ui/rowProps.ts). A slot and its
+   variants are flex boxes with the cluster's gap and never shrink, so each variant measures as
+   drawn; ROW_PROP_FIT_ATTR picks the variant shown (ui/rowPropsFit.ts decides it). */
+.latm-row-prop,
+.latm-row-prop-variant {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  flex-shrink: 0;
+}
+
+.latm-row-prop[data-latm-row-prop-fit="hidden"],
+.latm-row-prop[data-latm-row-prop-fit="compact"] > .latm-row-prop-full,
+.latm-row-prop:not([data-latm-row-prop-fit="compact"]) > .latm-row-prop-compact {
+  display: none;
+}
+
+/* While a row is measured (one frame, before paint), every slot and variant is drawn. */
+.latm-row-props-measuring .latm-row-prop,
+.latm-row-props-measuring .latm-row-prop-variant {
+  display: flex !important;
+}
+
 .latm-dot {
   width: 6px;
   height: 6px;
@@ -6518,6 +6541,23 @@ ${ENTITY_WIDE_RULES}
    specificity), before the compact header query. */
 ${TASKS_SECTION_NARROW_QUERY} {
 ${TASKS_SECTION_NARROW_RULES}
+}
+
+/* RED-14: a List whose rows are fitted (ROW_PROPS_FIT_CLASS, ui/rowPropsFit.ts): rows stay on
+   one line (properties compress / hide instead of wrapping, compact Hub and sidebar included)
+   and the controls left of the title never shrink, so the title starts at a fixed offset.
+   After the compact row rules (same specificity) it overrides. */
+.latm-row-props-fit .latm-task-row,
+.latm-row-props-fit .latm-task-row-right {
+  flex-wrap: nowrap;
+}
+
+.latm-row-props-fit .latm-task-row-left {
+  min-width: 0;
+}
+
+.latm-row-props-fit .latm-task-row-left > :not(.latm-row-title-area) {
+  flex-shrink: 0;
 }
 
 /* RED-14: the narrow List view rows. After the base and compact row rules it overrides. */

@@ -281,3 +281,27 @@ export function createRowDateRangeButton(doc: Document, opts: RowDateRangeButton
   btn.append(...createDateRangeContent(doc, { ...opts, iconSize: 11, emptyMarker: true }))
   return btn
 }
+
+/**
+ * The compact form of the List row dates button (RED-14, `ui/rowPropsFit.ts`): the calendar icon
+ * and one date, the delivery side (Due / Target) when set, else the first; same tooltip, overdue
+ * color and `data-latm-date-side` span as the full button, so clicks open the shown side. `null`
+ * while both dates are unset (the ghost button has no compact form).
+ */
+export function createRowDateCompactButton(doc: Document, opts: RowDateRangeButtonOptions): HTMLButtonElement | null {
+  if (isDateRangeEmpty(opts)) return null
+  const side: DateSide = opts.second ? 'second' : 'first'
+  const raw = (side === 'second' ? opts.second : opts.first) as string
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-row-date-btn latm-row-date-btn-compact latm-date-range forbid-edit'
+  if (opts.overdue) btn.classList.add('latm-text-danger')
+  applyDateRangeTitle(btn, opts.fields, opts, opts.dateFormat)
+  const el = doc.createElement('span')
+  el.className = 'latm-date-range-side latm-tabular-nums'
+  el.setAttribute(DATE_SIDE_ATTR, side)
+  el.setAttribute(DATE_LABEL_ATTR, `${side === 'first' ? opts.fields.firstLabel : opts.fields.secondLabel} Date`)
+  el.textContent = formatShortDateDisplay(raw, undefined, opts.dateFormat)
+  btn.append(createUiIcon(doc, 'calendar', 11), el)
+  return btn
+}

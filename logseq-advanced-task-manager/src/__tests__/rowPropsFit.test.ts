@@ -1,0 +1,449 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { formatShortTimestampDateDisplay } from '../model/dates'
+import { STYLES, TASK_LIST_NARROW_QUERY } from '../styles'
+import { renderGroupedList } from '../ui/groupedList'
+import {
+  appendRowPropertySlots,
+  ensureCompactVariant,
+  hasCompactVariant,
+  ROW_PROP_FIT_ATTR,
+  rowPropertySlotsOf,
+  rowPropFitState,
+  setRowPropFitState,
+} from '../ui/rowProps'
+import {
+  bindRowPropsFit,
+  planRowPropsFit,
+  ROW_PROPS_FIT_CLASS,
+  ROW_TITLE_FLOOR_PX,
+  TASK_LIST_NARROW_MAX_PX,
+  type RowPropWidths,
+} from '../ui/rowPropsFit'
+import {
+  createMockStore,
+  createMockUiContext,
+  createProjectRecord,
+  createTaskRecord,
+} from './helpers/factories'
+
+/**
+ * RED-14: List rows compress, then hide, their property slots rightmost first once the title
+ * would drop below min(its natural width, 200px); order is by slot position only.
+ */
+
+const plan = (items: RowPropWidths[], available: number, titleNatural = 400, gap = 0) =>
+  planRowPropsFit({ items, available, gap, titleNatural })
+
+describe('planRowPropsFit', () => {
+  // Four slots, leftmost first: full / compact widths.
+  const items: RowPropWidths[] = [
+    { full: 120, compact: 30 },
+    { full: 130, compact: 26 },
+    { full: 110, compact: 60 },
+    { full: 90, compact: 40 },
+  ]
+  // Room = title floor (200) + slack (1) + cluster width.
+  const room = (cluster: number) => ROW_TITLE_FLOOR_PX + 1 + cluster
+
+  it('shows every slot in full while the title keeps 200px', () => {
+    expect(ROW_TITLE_FLOOR_PX).toBe(200)
+    expect(plan(items, room(450))).toEqual(['full', 'full', 'full', 'full'])
+  })
+
+  it('compresses the rightmost slot first, then the next one to its left', () => {
+    expect(plan(items, room(449))).toEqual(['full', 'full', 'full', 'compact'])
+    expect(plan(items, room(350))).toEqual(['full', 'full', 'compact', 'compact'])
+    expect(plan(items, room(349))).toEqual(['full', 'compact', 'compact', 'compact'])
+    expect(plan(items, room(156))).toEqual(['compact', 'compact', 'compact', 'compact'])
+  })
+
+  it('hides slots rightmost first only once every slot is compressed', () => {
+    expect(plan(items, room(155))).toEqual(['compact', 'compact', 'compact', 'hidden'])
+    expect(plan(items, room(56))).toEqual(['compact', 'compact', 'hidden', 'hidden'])
+    expect(plan(items, room(30))).toEqual(['compact', 'hidden', 'hidden', 'hidden'])
+    expect(plan(items, room(29))).toEqual(['hidden', 'hidden', 'hidden', 'hidden'])
+  })
+
+  it('guarantees a short title only its natural width', () => {
+    // A 60px title: properties give way only when it would drop below 60px.
+    expect(plan(items, 60 + 1 + 450, 60)).toEqual(['full', 'full', 'full', 'full'])
+    expect(plan(items, 60 + 1 + 449, 60)).toEqual(['full', 'full', 'full', 'compact'])
+  })
+
+  it('skips slots without a (narrower) compact form when compressing', () => {
+    const mixed: RowPropWidths[] = [
+      { full: 100, compact: 40 },
+      { full: 80, compact: null },
+      { full: 50, compact: 50 },
+    ]
+    // 100 + 80 + 50 = 230 does not fit 200: the last two have nothing to compress.
+    expect(plan(mixed, room(200))).toEqual(['compact', 'full', 'full'])
+    // Compressed: 40 + 80 + 50 = 170; hiding then starts from the right.
+    expect(plan(mixed, room(169))).toEqual(['compact', 'full', 'hidden'])
+  })
+
+  it('counts the gap between shown slots', () => {
+    const two: RowPropWidths[] = [
+      { full: 50, compact: null },
+      { full: 50, compact: null },
+    ]
+    expect(plan(two, room(108), 400, 8)).toEqual(['full', 'full'])
+    expect(plan(two, room(107), 400, 8)).toEqual(['full', 'hidden'])
+  })
+})
+
+describe('row property slots', () => {
+  it('appends slots in order and builds the compact variant lazily, once', () => {
+    const cluster = document.createElement('div')
+    const factory = vi.fn(() => [document.createTextNode('c')])
+    appendRowPropertySlots(document, cluster, [
+      { key: 'b', full: [document.createTextNode('B')], compact: factory },
+      { key: 'a', full: [document.createTextNode('A')] },
+    ])
+    const [b, a] = rowPropertySlotsOf(cluster)
+    expect([b.getAttribute('data-latm-row-prop'), a.getAttribute('data-latm-row-prop')]).toEqual(['b', 'a'])
+    expect(b.querySelector('.latm-row-prop-compact')).toBeNull()
+    expect(hasCompactVariant(b)).toBe(true)
+    expect(hasCompactVariant(a)).toBe(false)
+    const compact = ensureCompactVariant(b)
+    expect(ensureCompactVariant(b)).toBe(compact)
+    expect(factory).toHaveBeenCalledTimes(1)
+    expect(ensureCompactVariant(a)).toBeNull()
+    setRowPropFitState(b, 'compact')
+    expect(b.getAttribute(ROW_PROP_FIT_ATTR)).toBe('compact')
+    setRowPropFitState(b, 'full')
+    expect(b.hasAttribute(ROW_PROP_FIT_ATTR)).toBe(false)
+    expect(rowPropFitState(b)).toBe('full')
+  })
+})
+
+describe('formatShortTimestampDateDisplay', () => {
+  const now = new Date(2026, 10, 27, 12, 0)
+  it('drops the time from the short timestamp', () => {
+    expect(formatShortTimestampDateDisplay('Nov 27th, 2026 09:05', now)).toBe('Today')
+    expect(formatShortTimestampDateDisplay('Nov 26th, 2026 14:15', now)).toBe('Yesterday')
+    expect(formatShortTimestampDateDisplay('Nov 20th, 2026 08:00', now)).toBe('Nov 20')
+    expect(formatShortTimestampDateDisplay('Nov 20th, 2025 08:00', now)).toBe('Nov 20, 2025')
+    expect(formatShortTimestampDateDisplay(null, now)).toBe('')
+  })
+})
+
+describe('List row property slots (groupedList)', () => {
+  const project = createProjectRecord({ numericId: 1, title: 'Alpha' })
+  const full = createTaskRecord({
+    numericId: 1,
+    title: 'Full',
+    project: project.originalName,
+    labels: ['a', 'b', 'c'],
+    scheduled: '2026-12-10',
+    due: '2026-12-20',
+    createdAt: '2026-12-01T10:00:00.000Z',
+  })
+  const bare = createTaskRecord({ numericId: 2, title: 'Bare' })
+
+  function renderList(): HTMLElement {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    const ctx = createMockUiContext({ store: createMockStore({ tasks: [full, bare], projects: [project] }) })
+    renderGroupedList(list, ctx, {
+      groupBy: 'none',
+      tasks: [full, bare],
+      projects: [project],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+      activeSortBy: 'created',
+      viewMode: 'list',
+    })
+    return list
+  }
+  const slotsOf = (list: HTMLElement, ticket: string) =>
+    rowPropertySlotsOf(list.querySelector(`[data-latm-task-ticket="${ticket}"] .latm-task-row-right`)!)
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  it('renders labels, project, dates and timestamp as slots, in that order', () => {
+    const list = renderList()
+    expect(slotsOf(list, full.ticketId).map((s) => s.getAttribute('data-latm-row-prop'))).toEqual([
+      'labels',
+      'project',
+      'dates',
+      'timestamp',
+    ])
+    // Full forms are unchanged: two chips + `+1`, the project pill, the range, the timestamp.
+    const [labels, proj, dates] = slotsOf(list, full.ticketId)
+    expect(labels.querySelectorAll('.latm-row-label-chip')).toHaveLength(2)
+    expect(labels.querySelector('[data-latm-labels-more]')?.textContent).toBe('+1')
+    expect(proj.querySelector('.latm-row-proj-pill')?.textContent).toContain('Alpha')
+    expect(dates.querySelector('.latm-date-range-arrow')).not.toBeNull()
+  })
+
+  it('builds interactive compact forms: tag + count, project icon, one date, date-only stamp', () => {
+    const list = renderList()
+    const [labels, proj, dates, stamp] = slotsOf(list, full.ticketId).map((s) => ensureCompactVariant(s)!)
+    const labelsBtn = labels.querySelector('[data-latm-row-action="labels"]')!
+    expect(labelsBtn.textContent).toBe('3')
+    expect(labelsBtn.getAttribute('title')).toBe('a, b, c')
+    const projBtn = proj.querySelector('.latm-row-proj-pill [data-latm-row-action="project-pick"]')!
+    expect(projBtn.textContent).toBe('')
+    expect(projBtn.getAttribute('title')).toContain('Alpha')
+    const dateBtn = dates.querySelector('[data-latm-row-action="date"]')!
+    expect(dateBtn.querySelectorAll('[data-latm-date-side]')).toHaveLength(1)
+    expect(dateBtn.querySelector('[data-latm-date-side]')?.getAttribute('data-latm-date-side')).toBe('second')
+    expect(stamp.textContent).not.toMatch(/\d\d:\d\d/)
+  })
+
+  it('gives the ghost project and dates no compact form', () => {
+    const list = renderList()
+    const slots = slotsOf(list, bare.ticketId)
+    expect(slots.map((s) => s.getAttribute('data-latm-row-prop'))).toEqual(['project', 'dates'])
+    expect(slots.map((s) => hasCompactVariant(s))).toEqual([false, false])
+  })
+})
+
+describe('bindRowPropsFit', () => {
+  /** Laid-out widths, px. Room for title + cluster = list width - TITLE_LEFT (no gaps / paddings in jsdom). */
+  const TITLE_LEFT = 200
+  const WIDTHS: Record<string, [number, number]> = {
+    labels: [120, 30],
+    project: [130, 26],
+    dates: [110, 60],
+    timestamp: [90, 40],
+  }
+  let listWidth = 1000
+  let variantReads = 0
+  let rowTop = 0
+  const titleNatural = new Map<string, number>()
+  const frames: FrameRequestCallback[] = []
+  const flush = () => {
+    while (frames.length > 0) frames.shift()!(0)
+  }
+
+  class FakeRO {
+    static all: FakeRO[] = []
+    disconnected = false
+    constructor(readonly cb: (entries: Array<{ contentRect: { width: number } }>) => void) {
+      FakeRO.all.push(this)
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {
+      this.disconnected = true
+    }
+    resize(width: number) {
+      listWidth = width
+      this.cb([{ contentRect: { width } }])
+    }
+  }
+  class FakeIO {
+    static all: FakeIO[] = []
+    targets = new Set<Element>()
+    constructor(readonly cb: (entries: Array<{ target: Element; isIntersecting: boolean }>) => void) {
+      FakeIO.all.push(this)
+    }
+    observe(el: Element) {
+      this.targets.add(el)
+    }
+    unobserve(el: Element) {
+      this.targets.delete(el)
+    }
+    disconnect() {
+      this.targets.clear()
+    }
+    show(els: Element[]) {
+      this.cb(els.map((target) => ({ target, isIntersecting: true })))
+    }
+  }
+
+  const rect = (left: number, width: number, top = 0) =>
+    ({ left, right: left + width, width, top, bottom: top + 30, height: 30, x: left, y: top }) as DOMRect
+
+  beforeEach(() => {
+    listWidth = 1000
+    variantReads = 0
+    rowTop = 0
+    FakeRO.all = []
+    FakeIO.all = []
+    vi.stubGlobal('ResizeObserver', FakeRO)
+    vi.stubGlobal('IntersectionObserver', FakeIO)
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('latm-grouped-list')) return rect(0, listWidth)
+      if (this.classList.contains('latm-task-row')) return rect(0, listWidth, rowTop)
+      if (this.classList.contains('latm-row-title-area')) return rect(TITLE_LEFT, 0)
+      if (this.classList.contains('latm-row-prop-variant')) {
+        variantReads += 1
+        const key = this.parentElement!.getAttribute('data-latm-row-prop')!
+        return rect(0, WIDTHS[key][this.classList.contains('latm-row-prop-compact') ? 1 : 0])
+      }
+      return rect(0, 0)
+    })
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      const ticket = this.closest('.latm-task-row')?.getAttribute('data-latm-task-ticket') ?? ''
+      return this.classList.contains('latm-task-row-title') ? titleNatural.get(ticket) ?? 400 : 0
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    frames.length = 0
+    document.body.innerHTML = ''
+  })
+
+  const project = createProjectRecord({ numericId: 1, title: 'Alpha' })
+  const long = createTaskRecord({
+    numericId: 1,
+    title: 'A long title',
+    project: project.originalName,
+    labels: ['a', 'b', 'c'],
+    scheduled: '2026-12-10',
+    due: '2026-12-20',
+    createdAt: '2026-12-01T10:00:00.000Z',
+  })
+  const shortTask = createTaskRecord({
+    numericId: 2,
+    title: 'Short',
+    project: project.originalName,
+    labels: ['a', 'b', 'c'],
+    scheduled: '2026-12-10',
+    due: '2026-12-20',
+    createdAt: '2026-12-01T10:00:00.000Z',
+  })
+
+  function renderList(): HTMLElement {
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    const tasks = [long, shortTask]
+    const ctx = createMockUiContext({ store: createMockStore({ tasks, projects: [project] }) })
+    renderGroupedList(list, ctx, {
+      groupBy: 'none',
+      tasks,
+      projects: [project],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+      activeSortBy: 'created',
+      viewMode: 'list',
+    })
+    return list
+  }
+  const states = (list: HTMLElement, ticket: string) =>
+    rowPropertySlotsOf(list.querySelector(`[data-latm-task-ticket="${ticket}"] .latm-task-row-right`)!).map((s) =>
+      rowPropFitState(s)
+    )
+
+  it('fits rows in view before paint and re-fits on resize without measuring again', () => {
+    titleNatural.set(shortTask.ticketId, 50)
+    const list = renderList()
+    expect(list.classList.contains(ROW_PROPS_FIT_CLASS)).toBe(true)
+    flush()
+    // 1000 - 200 = 800px room: the 450px cluster fits beside a 200px title.
+    expect(states(list, long.ticketId)).toEqual(['full', 'full', 'full', 'full'])
+    const reads = variantReads
+    expect(reads).toBeGreaterThan(0)
+
+    // The observer's first callback reports the rows in view (fitted already: nothing to do).
+    FakeIO.all[FakeIO.all.length - 1].show(Array.from(list.querySelectorAll('.latm-task-row')))
+    flush()
+    expect(variantReads).toBe(reads)
+    const ro = FakeRO.all[FakeRO.all.length - 1]
+    ro.resize(800) // room 600: cluster budget 399
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['full', 'full', 'compact', 'compact'])
+    ro.resize(700) // budget 299
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['full', 'compact', 'compact', 'compact'])
+    // The 50px title only claims 50px: budget 449.
+    expect(states(list, shortTask.ticketId)).toEqual(['full', 'full', 'full', 'compact'])
+    ro.resize(600) // budget 199
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'compact', 'compact'])
+    ro.resize(500) // budget 99: hiding, rightmost first
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'hidden', 'hidden'])
+    expect(variantReads).toBe(reads)
+
+    // Below 460px the narrow layout hides the cluster: states are left as they were.
+    expect(TASK_LIST_NARROW_MAX_PX).toBe(460)
+    expect(TASK_LIST_NARROW_QUERY).toContain(`${TASK_LIST_NARROW_MAX_PX - 0.02}px`)
+    ro.resize(455)
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'hidden', 'hidden'])
+    // And back: everything returns as the list widens.
+    ro.resize(1000)
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['full', 'full', 'full', 'full'])
+  })
+
+  it('fits rows rendered out of view once they scroll near it', () => {
+    rowTop = 5000
+    listWidth = 600
+    const list = renderList()
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['full', 'full', 'full', 'full'])
+    const io = FakeIO.all[FakeIO.all.length - 1]
+    io.show(Array.from(list.querySelectorAll('.latm-task-row')))
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'compact', 'compact'])
+  })
+
+  it('is replaced on re-render and torn down with the list resources', () => {
+    const list = renderList()
+    expect(FakeRO.all.filter((o) => !o.disconnected)).toHaveLength(1)
+    // Re-rendered as a Table: the List fitter is destroyed and none replaces it.
+    const before = FakeRO.all.length
+    renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [long], projects: [project] }) }), {
+      groupBy: 'none',
+      tasks: [long],
+      projects: [project],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+      viewMode: 'table',
+    })
+    expect(FakeRO.all.length).toBe(before)
+    expect(FakeRO.all[0].disconnected).toBe(true)
+    expect(list.classList.contains(ROW_PROPS_FIT_CLASS)).toBe(false)
+  })
+
+  it('does nothing without ResizeObserver / IntersectionObserver', () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const list = document.createElement('div')
+    expect(bindRowPropsFit(list)).toBeNull()
+  })
+})
+
+describe('row property fit stylesheet', () => {
+  const rule = (selector: string) => {
+    const start = STYLES.indexOf(`\n${selector} {`)
+    expect(start, selector).toBeGreaterThanOrEqual(0)
+    return STYLES.slice(start, STYLES.indexOf('}', start))
+  }
+
+  it('shows one variant per state and every variant while measuring', () => {
+    expect(
+      rule(
+        '.latm-row-prop[data-latm-row-prop-fit="hidden"],\n.latm-row-prop[data-latm-row-prop-fit="compact"] > .latm-row-prop-full,\n.latm-row-prop:not([data-latm-row-prop-fit="compact"]) > .latm-row-prop-compact'
+      )
+    ).toContain('display: none;')
+    expect(rule('.latm-row-props-measuring .latm-row-prop,\n.latm-row-props-measuring .latm-row-prop-variant')).toContain(
+      'display: flex !important;'
+    )
+    expect(rule('.latm-row-prop,\n.latm-row-prop-variant')).toContain('flex-shrink: 0;')
+  })
+
+  it('keeps fitted rows on one line, after the compact rules that wrap them', () => {
+    expect(rule('.latm-row-props-fit .latm-task-row,\n.latm-row-props-fit .latm-task-row-right')).toContain(
+      'flex-wrap: nowrap;'
+    )
+    expect(rule('.latm-row-props-fit .latm-task-row-left > :not(.latm-row-title-area)')).toContain('flex-shrink: 0;')
+    expect(STYLES.indexOf('\n.latm-row-props-fit .latm-task-row,')).toBeGreaterThan(
+      STYLES.indexOf(':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row {')
+    )
+  })
+})
