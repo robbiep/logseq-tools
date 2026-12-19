@@ -4,6 +4,7 @@ import { isPluginOnlyMutation } from '../host/observer'
 import { formatEntityPageName } from '../model/naming'
 import type { EntityRecord, ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
+import { STYLES } from '../styles'
 
 describe('InlinePillsManager (jsdom)', () => {
   let tasks: Map<string, TaskRecord>
@@ -569,5 +570,102 @@ describe('InlinePillsManager (jsdom)', () => {
     expect(renameEntity.mock.calls[0][1]).toBe('Call mom')
     expect(document.querySelector('[data-latm-mount="rename-popover"]')).toBeNull()
     mgrWithRename.destroy()
+  })
+})
+
+/** The declarations of the first STYLES rule whose selector list is exactly `selector`. */
+function ruleBody(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s*')
+  const match = STYLES.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`))
+  expect(match, `no CSS rule for ${selector}`).not.toBeNull()
+  return match![1]
+}
+
+describe('inline pills in Linked References stay inside narrow containers (U-88)', () => {
+  it('caps the pill at its container width so only the title shrinks', () => {
+    const pill = ruleBody('.latm-pill')
+    expect(pill).toMatch(/display:\s*inline-flex;/)
+    expect(pill).toMatch(/max-width:\s*100%;/)
+    expect(pill).toMatch(/min-width:\s*0;/)
+    expect(pill).toMatch(/box-sizing:\s*border-box;/)
+
+    const title = ruleBody('.latm-pill-title')
+    expect(title).toMatch(/flex:\s*0 1 auto;/)
+    expect(title).toMatch(/min-width:\s*0;/)
+    expect(title).toMatch(/overflow:\s*hidden;/)
+    expect(title).toMatch(/text-overflow:\s*ellipsis;/)
+    expect(title).toMatch(/white-space:\s*nowrap;/)
+  })
+
+  it('keeps the ticket badge, status button, project icon and rename button full size', () => {
+    for (const selector of [
+      '.latm-pill-ticket',
+      '.latm-pill-status-btn',
+      '.latm-pill-project-icon',
+      '.latm-pill-edit-btn',
+    ]) {
+      expect(ruleBody(selector), selector).toMatch(/flex-shrink:\s*0;/)
+    }
+  })
+
+  it('lets every reference container holding a pill shrink with the reference card', () => {
+    expect(ruleBody('.references:has(.latm-pill),\n.references :has(.latm-pill)')).toMatch(
+      /min-width:\s*0;/
+    )
+  })
+
+  it('mounts pills inside reference group headers and referenced blocks of the Right Sidebar', () => {
+    const title = 'A very long task title that cannot fit inside a narrow right sidebar card'
+    const lower = `tasks/(t-7) ${title.toLowerCase()}`
+    document.body.innerHTML = `
+      <div id="right-sidebar">
+        <div class="references page-linked">
+          <div class="references-blocks"><div class="content">
+            <div class="flex flex-row items-center foldable-title" id="group-header">
+              <span class="page-reference" data-ref="Tasks/(T-7) ${title}">
+                <a class="page-ref" data-ref="${lower}">Tasks/(T-7) ${title}</a>
+              </span>
+            </div>
+            <div class="ls-block"><div class="flex flex-row"><div class="block-content" id="ref-block">
+              see <span class="page-reference" data-ref="Tasks/(T-7) ${title}">
+                <a class="page-ref" data-ref="${lower}">Tasks/(T-7) ${title}</a>
+              </span>
+            </div></div></div>
+          </div></div>
+        </div>
+      </div>`
+    const manager = new InlinePillsManager(document, {
+      getEntity: () => null,
+      getEntityByUuid: () => null,
+      getEntitiesByTicketId: () => [],
+      getProject: () => null,
+      getSettings: () => DEFAULT_SETTINGS,
+      getDateFormat: () => 'MMM do, yyyy',
+      updateStatus: vi.fn(),
+      renameEntity: vi.fn(),
+      openPage: vi.fn(),
+    })
+    manager.scan()
+
+    for (const id of ['group-header', 'ref-block']) {
+      const pill = document.querySelector<HTMLElement>(`#${id} [data-latm-mount="inline-pill"]`)
+      expect(pill, id).not.toBeNull()
+      // Fixed controls around one shrinkable title, which carries the full text.
+      expect(Array.from(pill!.children).map((el) => el.className.split(' ')[0])).toEqual([
+        'latm-pill-ticket',
+        'latm-pill-status-btn',
+        'latm-pill-title',
+        'latm-pill-edit-btn',
+      ])
+      expect(pill!.querySelector('.latm-pill-title')?.textContent).toBe(title)
+      // Every ancestor up to the references section is matched by the shrink rule.
+      for (let el = pill!.parentElement; el && !el.matches('#right-sidebar'); el = el.parentElement) {
+        expect(
+          el.matches('.references:has(.latm-pill), .references :has(.latm-pill)'),
+          el.className || el.id
+        ).toBe(true)
+      }
+    }
+    manager.destroy()
   })
 })
