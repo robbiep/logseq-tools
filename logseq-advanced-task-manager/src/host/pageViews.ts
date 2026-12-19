@@ -23,6 +23,7 @@ import { reportFailure } from '../reportFailure'
 import {
   clearDescriptionPlaceholderMarks,
   createDescriptionPlaceholderRow,
+  DESCRIPTION_ACTIVATING_CLASS,
   syncDescriptionPlaceholder,
 } from './descriptionPlaceholder'
 import {
@@ -73,7 +74,16 @@ interface MountedView {
   pageUuid?: string
   /** Task/Project views only: the U-94 `Add description...` row shown on a page with no body block. */
   descriptionEl?: HTMLDivElement
+  /**
+   * U-94: set while the row's click is adding a block and opening its editor. `uuid` is `null`
+   * until the block exists (any blank-bullet placeholder is held back), then that block's uuid
+   * (held back until its editor shows). Dropped at `until` so a failed open never hides it for good.
+   */
+  descriptionPending?: { uuid: string | null; until: number }
 }
+
+/** How long a pending `Add description...` activation may hold the placeholder back (ms). */
+const DESCRIPTION_PENDING_MS = 2000
 
 /**
  * Supplies the UI state a Task/Project detail view renders with. The main view keys it by page
@@ -181,8 +191,8 @@ export class PageViewsManager {
   private syncing = false
   /** Set by `destroy()` (plugin unload): later syncs and refreshes are no-ops. */
   private destroyed = false
-  /** Detail views whose `Add description...` activation is in flight (U-94). */
-  private readonly descriptionStarts = new WeakSet<MountedView>()
+  /** Re-check after a U-94 `Add description...` activation's hold can have expired. */
+  private descriptionRecheckTimer: ReturnType<typeof setTimeout> | null = null
   /**
    * Lowercased Task/Project page name that `sync()` found no record for (or failed on): its
    * native page is shown instead of being pre-hidden (`ENTITY_ROUTE_PENDING_CLASS`). Cleared once
@@ -577,17 +587,11 @@ export class PageViewsManager {
   }
 
   /**
-   * Synchronous no-flash fast path for the main view, driven by the host URL hash instead of
-   * the `getCurrentPage()` IPC: the Tasks Hub (`syncHubRoute`) and Task/Project detail views
-   * (`syncEntityRoute`). `HostDomObserver` calls this from its MutationObserver callback, a
-   * microtask that runs before the browser paints, and `main.ts` on every route change.
-   */
-  /**
    * U-94: re-checks the `Add description...` placeholder of every mounted Task/Project view.
    * `HostDomObserver` calls it synchronously on each mutation batch (pre-paint), so a page that
    * just gained a body block (Enter or click in the blank first bullet) never paints the
-   * placeholder for a frame before the debounced `sync()` runs. Cheap: reads at most the first
-   * three top-level blocks per view.
+   * placeholder for a frame before the debounced `sync()` runs. Cheap: stops at the first top-level
+   * block that rules the placeholder out.
    */
   public syncDescriptionPlaceholders(): void {
     if (this.destroyed) return
@@ -596,11 +600,18 @@ export class PageViewsManager {
     for (const entry of this.mountedSidebarEntities.values()) views.push(entry)
     for (const mounted of views) {
       if (mounted.kind === 'hub' || !mounted.mountEl.isConnected) continue
-      const entity = this.ctx.store.getEntityByPageName(mounted.pageLower)
+      // Same lookup as the click path and `renderEntityView`: follows a just-renamed page.
+      const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
       if (entity) this.syncDescriptionPlaceholder(mounted, entity)
     }
   }
 
+  /**
+   * Synchronous no-flash fast path for the main view, driven by the host URL hash instead of
+   * the `getCurrentPage()` IPC: the Tasks Hub (`syncHubRoute`) and Task/Project detail views
+   * (`syncEntityRoute`). `HostDomObserver` calls this from its MutationObserver callback, a
+   * microtask that runs before the browser paints, and `main.ts` on every route change.
+   */
   public syncMainRoute(): void {
     if (this.destroyed) return
     const routeName = this.readRoutePageName()
@@ -844,6 +855,10 @@ export class PageViewsManager {
   public destroy(): void {
     // In-flight `sync()`/`mountHub()` awaits check this and never remount after teardown (T-03).
     this.destroyed = true
+    if (this.descriptionRecheckTimer) {
+      clearTimeout(this.descriptionRecheckTimer)
+      this.descriptionRecheckTimer = null
+    }
     this.ctx.doc.documentElement?.classList.remove(TASKS_HUB_ROUTE_CLASS, ENTITY_ROUTE_PENDING_CLASS)
     this.unmountMain()
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
@@ -1104,28 +1119,73 @@ export class PageViewsManager {
         createDescriptionPlaceholderRow(
           () => this.createMountElement('description-placeholder'),
           () => this.startDescription(mounted)
-        )
+        ),
+      (blockEl) => this.isDescriptionEditPending(mounted, blockEl)
     )
   }
 
   /**
+   * Whether `blockEl` is the block a pending row activation is about to edit (see
+   * `MountedView.descriptionPending`). Clears the pending state once that block shows its editor
+   * or the hold expires.
+   */
+  private isDescriptionEditPending(mounted: MountedView, blockEl: HTMLElement): boolean {
+    const pending = mounted.descriptionPending
+    if (!pending) return false
+    if (Date.now() > pending.until) {
+      mounted.descriptionPending = undefined
+      return false
+    }
+    if (pending.uuid === null) return true
+    if (blockEl.getAttribute('blockid') !== pending.uuid) return false
+    if (blockEl.querySelector('.editor-wrapper')) {
+      mounted.descriptionPending = undefined
+      return false
+    }
+    return true
+  }
+
+  /**
    * Opens the editor on the description's first block, adding a blank one when the page has
-   * only Block 1. Ignored while a previous activation of the same view is still in flight (a
-   * click both focuses and clicks the row).
+   * only Block 1. Ignored while a previous activation of the same view is still writing (double
+   * clicks). The placeholder stays hidden throughout (`descriptionPending`); on failure the row's
+   * text comes back.
    */
   private startDescription(mounted: MountedView): void {
-    if (this.descriptionStarts.has(mounted)) return
+    if (mounted.descriptionPending?.uuid === null && Date.now() <= mounted.descriptionPending.until) {
+      return
+    }
     const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
     if (!entity) return
-    this.descriptionStarts.add(mounted)
+    const pending: { uuid: string | null; until: number } = {
+      uuid: null,
+      until: Date.now() + DESCRIPTION_PENDING_MS,
+    }
+    mounted.descriptionPending = pending
     const work = (async () => {
       const uuid = await this.ctx.mutations.ensureDescriptionBlock(entity)
       if (this.destroyed) return
+      pending.uuid = uuid
+      pending.until = Date.now() + DESCRIPTION_PENDING_MS
       await logseq.Editor.editBlock(uuid)
     })()
+    const settle = () => {
+      if (this.destroyed) return
+      // Re-check once the hold can have expired (e.g. the editor never opened).
+      if (this.descriptionRecheckTimer) clearTimeout(this.descriptionRecheckTimer)
+      this.descriptionRecheckTimer = setTimeout(() => {
+        this.descriptionRecheckTimer = null
+        this.syncDescriptionPlaceholders()
+      }, DESCRIPTION_PENDING_MS + 50)
+    }
     reportFailure(
       this.ctx,
-      work.finally(() => this.descriptionStarts.delete(mounted)),
+      work.then(settle, (err: unknown) => {
+        if (mounted.descriptionPending === pending) mounted.descriptionPending = undefined
+        mounted.descriptionEl?.classList.remove(DESCRIPTION_ACTIVATING_CLASS)
+        settle()
+        throw err
+      }),
       'Could not start the description'
     )
   }

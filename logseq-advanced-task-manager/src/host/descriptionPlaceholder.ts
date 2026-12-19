@@ -11,16 +11,19 @@
  *   click-to-edit, so no write happens. Both go as soon as the block is edited (Logseq replaces
  *   `.block-content` with its editor), so the empty editor shows no placeholder.
  * - `no-body`: no body block at all. A `[data-latm-mount="description-placeholder"]` row is
- *   inserted right after `.page-blocks-inner`, text only, no bullet (CSS hides Logseq's `+` add
- *   button next to it, and the text while the row has focus);
- *   activating it asks `EntityMutations.ensureDescriptionBlock` for a blank note block and opens
- *   it in the editor (a blank block never stamps `edited::`, U-7).
+ *   inserted right after `.page-blocks-inner`, built from Logseq's block layout classes so its
+ *   text lines up with a block's, bullet hidden (CSS hides Logseq's `+` add button next to it);
+ *   clicking it or pressing Enter/Space on it (never mere focus) hides its text and asks `EntityMutations.ensureDescriptionBlock` for a blank note block and opens
+ *   it in the editor (a blank block never stamps `edited::`, U-7). Until that block shows its
+ *   editor, the caller passes `suppressBlock` so the blank-bullet placeholder doesn't flash on it.
  * Anything else (text, media, more than one body block, nested or collapsed children) is `none`.
  */
 
 export const DESCRIPTION_PLACEHOLDER_TEXT = 'Add description...'
 export const DESCRIPTION_EMPTY_BLOCK_CLASS = 'latm-description-empty'
 export const DESCRIPTION_PLACEHOLDER_MOUNT = 'description-placeholder'
+/** On the `no-body` row from the click / Enter that starts the edit: hides its text for good. */
+export const DESCRIPTION_ACTIVATING_CLASS = 'latm-description-placeholder-activating'
 
 /** Blocks that never belong to the page's own outline. */
 const FOREIGN_BLOCK_SCOPE = '[data-latm-mount], .embed-page, .embed-block, .custom-query, .references'
@@ -35,21 +38,20 @@ export type DescriptionPlaceholderState =
   | { kind: 'no-body' }
 
 /**
- * The page's own top-level `.ls-block`s under `blocksRoot`, in order, stopping after `limit`
- * (the placeholder needs at most Block 1 plus two body blocks; this runs before every paint).
+ * The page's own top-level `.ls-block`s under `blocksRoot`, in document order, yielded lazily so
+ * a caller that has seen enough stops before visiting the rest of the page.
  */
-export function findTopLevelBlocks(blocksRoot: HTMLElement, limit = Infinity): HTMLElement[] {
-  const result: HTMLElement[] = []
+export function* iterateTopLevelBlocks(blocksRoot: HTMLElement): Generator<HTMLElement> {
   const all = blocksRoot.querySelectorAll<HTMLElement>('.ls-block')
-  for (let i = 0; i < all.length && result.length < limit; i++) {
+  for (let i = 0; i < all.length; i++) {
     const el = all[i]
     if (el.closest(FOREIGN_BLOCK_SCOPE)) continue
     const parentBlock = el.parentElement?.closest('.ls-block')
     if (parentBlock && blocksRoot.contains(parentBlock)) continue
-    result.push(el)
+    yield el
   }
-  return result
 }
+
 
 /** The block's own editor textarea while it is being edited (not a child block's). */
 function ownEditorTextarea(blockEl: HTMLElement): HTMLTextAreaElement | null {
@@ -92,19 +94,24 @@ export function isDomBlockBlank(blockEl: HTMLElement): boolean {
  * block is Block 1 when it is a properties block (`hasPropertiesBlock` from the entity record,
  * or Logseq's `.pre-block`); every other top-level block is body. No rendered block at all is
  * `none` (not rendered yet), since entity pages always have Block 1.
+ *
+ * Runs before every paint, so it stops as soon as the answer is known: a first body block that
+ * is not blank (text, children: its subtree is never walked) or a second body block means `none`.
  */
 export function resolveDescriptionPlaceholder(
   blocksRoot: HTMLElement | null,
   hasPropertiesBlock: boolean
 ): DescriptionPlaceholderState {
   if (!blocksRoot) return { kind: 'none' }
-  const blocks = findTopLevelBlocks(blocksRoot, 3)
-  if (blocks.length === 0) return { kind: 'none' }
-  const first = blocks[0]
-  const body = hasPropertiesBlock || first.classList.contains('pre-block') ? blocks.slice(1) : blocks
-  if (body.length === 0) return { kind: 'no-body' }
-  if (body.length === 1 && isDomBlockBlank(body[0])) return { kind: 'block', blockEl: body[0] }
-  return { kind: 'none' }
+  const blocks = iterateTopLevelBlocks(blocksRoot)
+  const first = blocks.next()
+  if (first.done) return { kind: 'none' }
+  const firstIsBlock1 = hasPropertiesBlock || first.value.classList.contains('pre-block')
+  const body = firstIsBlock1 ? blocks.next() : first
+  if (body.done) return { kind: 'no-body' }
+  if (!isDomBlockBlank(body.value)) return { kind: 'none' }
+  if (!blocks.next().done) return { kind: 'none' }
+  return { kind: 'block', blockEl: body.value }
 }
 
 /** Removes every class this module put under `rootEl` (except the mount row). */
@@ -124,19 +131,45 @@ export function createDescriptionPlaceholderRow(
   row.setAttribute('role', 'button')
   row.setAttribute('tabindex', '0')
   row.setAttribute('aria-label', DESCRIPTION_PLACEHOLDER_TEXT)
+  // Same layout classes as a Logseq OG block (`block-main-container` > `block-control-wrap` with
+  // the fold control and bullet), whose CSS is global in OG, so the text starts exactly where a
+  // block's text (and the blank-bullet placeholder) does. The bullet is hidden by CSS. No
+  // `.ls-block` / `.block-content*` classes: Logseq's own code and this module look those up.
   const doc = row.ownerDocument
-  const text = doc.createElement('span')
-  text.className = 'latm-description-placeholder-text'
+  const el = (tag: string, className: string) => {
+    const node = doc.createElement(tag)
+    node.className = className
+    return node
+  }
+  const main = el('div', 'block-main-container flex flex-row pr-2')
+  const control = el('div', 'block-control-wrap flex flex-row items-center')
+  control.setAttribute('aria-hidden', 'true')
+  const bulletWrap = el('span', 'bullet-link-wrap')
+  const bulletContainer = el('span', 'bullet-container')
+  bulletContainer.append(el('span', 'bullet'))
+  bulletWrap.append(bulletContainer)
+  control.append(el('span', 'block-control'), bulletWrap)
+  const body = el('div', 'latm-description-placeholder-body')
+  const text = el('span', 'latm-description-placeholder-text')
   text.textContent = DESCRIPTION_PLACEHOLDER_TEXT
-  row.append(text)
-  row.addEventListener('click', onActivate)
-  // Keyboard focus starts editing too; a mouse click focuses first, so `onActivate` must be
-  // idempotent while its write is in flight.
-  row.addEventListener('focus', onActivate)
+  body.append(text)
+  main.append(control, body)
+  row.append(main)
+  // Activates on click and Enter/Space only (`role="button"`), never on focus: tabbing past the
+  // row, or focus restored to it by Logseq or the browser, must not write a block or trap focus.
+  // `onActivate` must stay idempotent while its write is in flight (double clicks). The text is
+  // hidden while pressed (CSS `:active`) and, from activation on, by the activating class, so it
+  // never reappears while the block is written and the editor opens (the caller removes the
+  // class only if the activation fails).
+  const activate = () => {
+    row.classList.add(DESCRIPTION_ACTIVATING_CLASS)
+    onActivate()
+  }
+  row.addEventListener('click', activate)
   row.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
-      onActivate()
+      activate()
     }
   })
   return row
@@ -145,18 +178,22 @@ export function createDescriptionPlaceholderRow(
 /**
  * Brings the placeholder of one mounted detail view up to date with zero DOM churn when nothing
  * changed. `rowEl` is the view's current `no-body` row (or `undefined`); returns the row to keep
- * (created by `createRow` when needed, removed when not).
+ * (created by `createRow` when needed, removed when not). `suppressBlock` keeps the blank-bullet
+ * placeholder off a block about to be edited (the block the row's click just added, rendered
+ * before Logseq opens its editor), so it never flashes there.
  */
 export function syncDescriptionPlaceholder(
   containerEl: HTMLElement,
   hasPropertiesBlock: boolean,
   rowEl: HTMLDivElement | undefined,
-  createRow: () => HTMLDivElement
+  createRow: () => HTMLDivElement,
+  suppressBlock?: (blockEl: HTMLElement) => boolean
 ): HTMLDivElement | undefined {
   const blocksRoot = containerEl.querySelector<HTMLElement>('.page-blocks-inner')
   const state = resolveDescriptionPlaceholder(blocksRoot, hasPropertiesBlock)
 
-  const target = state.kind === 'block' ? state.blockEl : null
+  const target =
+    state.kind === 'block' && !suppressBlock?.(state.blockEl) ? state.blockEl : null
   containerEl.querySelectorAll<HTMLElement>(`.${DESCRIPTION_EMPTY_BLOCK_CLASS}`).forEach((el) => {
     if (el !== target) el.classList.remove(DESCRIPTION_EMPTY_BLOCK_CLASS)
   })

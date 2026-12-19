@@ -3,6 +3,7 @@ import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import {
+  DESCRIPTION_ACTIVATING_CLASS,
   DESCRIPTION_EMPTY_BLOCK_CLASS,
   DESCRIPTION_PLACEHOLDER_TEXT,
   isDomBlockBlank,
@@ -66,6 +67,17 @@ describe('resolveDescriptionPlaceholder (U-94)', () => {
     expect(resolveDescriptionPlaceholder(null, true).kind).toBe('none')
   })
 
+  it('stops scanning once the first body block rules the placeholder out', () => {
+    const big = `<div class="ls-block" blockid="p"><div class="block-content">Text</div>
+      <div class="block-children-container">${Array.from({ length: 50 }, (_, i) => text('c', `c${i}`)).join('')}</div></div>`
+    const r = root(PROPS + big)
+    const closest = vi.spyOn(Element.prototype, 'closest')
+    expect(resolveDescriptionPlaceholder(r, true).kind).toBe('none')
+    // Block 1 and the first body block only (two `closest` calls each), never the 50 children.
+    expect(closest.mock.calls.length).toBeLessThanOrEqual(4)
+    closest.mockRestore()
+  })
+
   it('ignores blocks of embeds and plugin mounts', () => {
     const embed = `<div class="ls-block" blockid="e"><div class="block-content"><div class="embed-page">
       <div class="ls-block" blockid="x"><div class="block-content">Embedded</div></div></div></div></div>`
@@ -91,12 +103,24 @@ describe('resolveDescriptionPlaceholder (U-94)', () => {
     )
     expect(STYLES).toContain(`content: '${DESCRIPTION_PLACEHOLDER_TEXT}'`)
     expect(STYLES).toContain('[data-latm-mount="description-placeholder"] ~ .add-button-link-wrap')
-    // 35% opacity, the bullet hidden while the placeholder shows, the row's text hidden on focus.
+    // 35% opacity, the bullet hidden while the placeholder shows, the row's text hidden while
+    // pressed and once activated (keyboard focus shows a ring instead).
     expect(STYLES).toMatch(/\.block-content::before \{[^}]*opacity: 0\.35;/)
     expect(STYLES).toContain(
       `.page-blocks-inner:not(:has(.editor-wrapper)) .ls-block.${DESCRIPTION_EMPTY_BLOCK_CLASS} .bullet-container`
     )
-    expect(STYLES).toMatch(/\.latm-description-placeholder:focus \.latm-description-placeholder-text \{\s*visibility: hidden;/)
+    expect(STYLES).toMatch(
+      /\.latm-description-placeholder:active \.latm-description-placeholder-text,\s*\.latm-description-placeholder\.latm-description-placeholder-activating \.latm-description-placeholder-text \{\s*visibility: hidden;/
+    )
+    expect(STYLES).toContain('.latm-description-placeholder:focus-visible {')
+    expect(STYLES).not.toMatch(/\.latm-description-placeholder:focus[ :][^{]*\.latm-description-placeholder-text/)
+    // The row matches .page-blocks-inner's OG offset (-20px in the main view only, 0 with the
+    // fold button on the right) and hides its bullet.
+    expect(STYLES).toMatch(/#main-content-container \[data-latm-mount="description-placeholder"\] \{\s*margin-left: -20px;/)
+    expect(STYLES).toMatch(
+      /main\.ls-fold-button-on-right #main-content-container \[data-latm-mount="description-placeholder"\] \{\s*margin-left: 0;/
+    )
+    expect(STYLES).toMatch(/\.latm-description-placeholder \.bullet-container \{\s*visibility: hidden;/)
   })
 })
 
@@ -217,7 +241,11 @@ describe('PageViewsManager description placeholder (U-94)', () => {
     await manager.sync()
     const r = row()!
     expect(r.textContent).toBe(DESCRIPTION_PLACEHOLDER_TEXT)
-    expect(r.children.length).toBe(1) // text only, no bullet
+    // Logseq OG's block layout classes, so the text starts where a block's text does; no
+    // `.ls-block` / `.block-content` (Logseq's code and the emptiness check look those up).
+    expect(r.querySelector('.block-main-container > .block-control-wrap > .block-control')).not.toBeNull()
+    expect(r.querySelector('.block-control-wrap > .bullet-link-wrap > .bullet-container > .bullet')).not.toBeNull()
+    expect(r.querySelector('.ls-block, .block-content, .block-content-wrapper')).toBeNull()
     expect(blocksInner().nextElementSibling).toBe(r)
     expect(STYLES).toContain('[data-latm-mount="description-placeholder"] ~ .add-button-link-wrap')
 
@@ -225,18 +253,78 @@ describe('PageViewsManager description placeholder (U-94)', () => {
     await manager.sync()
     expect(row()).toBe(r)
 
-    // A click focuses and clicks: one write, then the editor opens on the returned block.
+    // Focus alone (tabbing past, focus restored by Logseq) never writes or opens the editor.
     r.dispatchEvent(new Event('focus'))
+    await Promise.resolve()
+    expect(ensure).not.toHaveBeenCalled()
+
+    // A double click: one write, then the editor opens on the returned block; the row's text is
+    // hidden from the click on.
     r.click()
+    r.click()
+    expect(r.classList.contains(DESCRIPTION_ACTIVATING_CLASS)).toBe(true)
     await vi.waitFor(() => expect(editBlock).toHaveBeenCalledWith('new-note'))
     expect(ensure).toHaveBeenCalledTimes(1)
     expect(ensure.mock.calls[0][0].originalName).toBe(task.originalName)
 
-    // Logseq renders the new block: the row gives way to the marked blank bullet.
+    // Logseq renders the new block before its editor opens: the row goes, and the blank-bullet
+    // placeholder is held back on it (no flash between the row and the editor).
     blocksInner().insertAdjacentHTML('beforeend', blank('new-note'))
     await manager.sync()
     expect(row()).toBeNull()
+    expect(marked()).toEqual([])
+
+    // The editor opens: the hold ends (CSS hides the placeholder while editing anyway).
+    const note = blocksInner().querySelector('[blockid="new-note"]') as HTMLElement
+    note.innerHTML = '<div class="editor-wrapper"><textarea></textarea></div>'
+    await manager.sync()
     expect(marked().map((el) => el.getAttribute('blockid'))).toEqual(['new-note'])
+
+    // Leaving it blank shows the placeholder again, as for any blank first bullet.
+    note.innerHTML = '<div class="block-content"></div>'
+    await manager.sync()
+    expect(marked().map((el) => el.getAttribute('blockid'))).toEqual(['new-note'])
+  })
+
+  it('holds the placeholder back while the block is being written, and restores the row on failure', async () => {
+    setPage(PROPS)
+    let finishWrite: (uuid: string) => void = () => {}
+    const ensure = vi
+      .spyOn(ctx.mutations, 'ensureDescriptionBlock')
+      .mockImplementationOnce(() => new Promise<string>((resolve) => (finishWrite = resolve)))
+    await manager.sync()
+    row()!.click()
+
+    // The block lands (DB echo) while the write call is still pending: no placeholder on it.
+    blocksInner().insertAdjacentHTML('beforeend', blank('pending-note'))
+    await manager.sync()
+    expect(marked()).toEqual([])
+    finishWrite('pending-note')
+    await vi.waitFor(() => expect(editBlock).toHaveBeenCalledWith('pending-note'))
+    expect(ensure).toHaveBeenCalledTimes(1)
+
+    // A failed activation: the error toast shows and the row's text comes back.
+    blocksInner().querySelector('[blockid="pending-note"]')?.remove()
+    manager.destroy()
+    manager = new PageViewsManager(ctx)
+    ensure.mockRejectedValueOnce(new Error('boom'))
+    await manager.sync()
+    const r = row()!
+    r.click()
+    await vi.waitFor(() => expect(ctx.showToast).toHaveBeenCalled())
+    expect(r.classList.contains(DESCRIPTION_ACTIVATING_CLASS)).toBe(false)
+  })
+
+  it('starts the edit from the keyboard with Enter or Space only', async () => {
+    setPage(PROPS)
+    const ensure = vi.spyOn(ctx.mutations, 'ensureDescriptionBlock').mockResolvedValue('new-note')
+    await manager.sync()
+    row()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    await Promise.resolve()
+    expect(ensure).not.toHaveBeenCalled()
+    row()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect(editBlock).toHaveBeenCalledWith('new-note'))
+    expect(ensure).toHaveBeenCalledTimes(1)
   })
 
   it('works with raw Block 1 shown', async () => {

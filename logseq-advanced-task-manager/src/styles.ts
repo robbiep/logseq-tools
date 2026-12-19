@@ -1,3 +1,4 @@
+import { DESCRIPTION_PLACEHOLDER_TEXT } from './host/descriptionPlaceholder'
 import { PAGE_LINKS_MAX_CHARS } from './ui/pageLinkFit'
 import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
 
@@ -52,7 +53,7 @@ export const STYLES = `
    editor, and on Enter / click-away it re-renders the blank block before the new block's editor
    moves the page out of the empty state, which would otherwise flash the text for a frame. */
 .page-blocks-inner:not(:has(.editor-wrapper)) .ls-block.latm-description-empty .block-content::before {
-  content: 'Add description...';
+  content: '${DESCRIPTION_PLACEHOLDER_TEXT}';
   color: var(--ls-primary-text-color, currentColor);
   opacity: 0.35;
   cursor: text;
@@ -67,12 +68,41 @@ export const STYLES = `
 }
 
 .latm-description-placeholder {
-  display: flex;
-  align-items: center;
-  min-height: 26px;
-  padding: 2px 0 2px 29px;
+  /* Same box as a Logseq OG .ls-block; inner layout comes from OG's global
+     .block-control-wrap / .block-control / .bullet-container rules. */
+  min-height: 24px;
+  padding: 2px 0;
+  border-bottom: 1px solid transparent;
   cursor: text;
   outline: none;
+}
+
+/* The row sits beside .page-blocks-inner, which Logseq OG shifts left 20px in the main view
+   only (inline style; 0 in the Right Sidebar and with the fold button on the right): match it so
+   the text lines up with block text. */
+#main-content-container [data-latm-mount="description-placeholder"] {
+  margin-left: -20px;
+}
+
+main.ls-fold-button-on-right #main-content-container [data-latm-mount="description-placeholder"] {
+  margin-left: 0;
+}
+
+/* Fold-button-on-right mode renders no fold control for a childless block. */
+main.ls-fold-button-on-right [data-latm-mount="description-placeholder"] .block-control {
+  display: none;
+}
+
+.latm-description-placeholder .bullet-container {
+  visibility: hidden;
+}
+
+.latm-description-placeholder-body {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 24px;
 }
 
 .latm-description-placeholder-text {
@@ -80,8 +110,18 @@ export const STYLES = `
   opacity: 0.35;
 }
 
-.latm-description-placeholder:focus .latm-description-placeholder-text {
+/* Hidden from the press (:active) and, once a click / Enter starts the edit, until the row is
+   gone (activating class), so it never flashes back while the block is added and opened.
+   Keyboard focus alone only shows a focus ring. */
+.latm-description-placeholder:active .latm-description-placeholder-text,
+.latm-description-placeholder.latm-description-placeholder-activating .latm-description-placeholder-text {
   visibility: hidden;
+}
+
+.latm-description-placeholder:focus-visible {
+  outline: 2px solid var(--ls-active-primary-color, #3b82f6);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 /* Hide native Logseq Hierarchy section on Tasks Management, Task, and Project pages */
