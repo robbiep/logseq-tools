@@ -127,7 +127,23 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   cursor: pointer;
   user-select: none;
   transition: background 0.12s ease, border-color 0.12s ease;
+  /* Never wider than the line box: when space is tight the title (the only shrinkable
+     part) truncates with an ellipsis, and the fixed controls below keep their size. */
   max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+/* U-88: Linked/Unlinked References (main view and Right Sidebar) nest pills (group headers,
+   inline links in referenced blocks) inside Logseq's flex rows, whose items default to
+   \`min-width: auto\` and so grow to the pill's full nowrap title instead of shrinking with
+   the reference card. Letting every reference container that holds a pill shrink makes the
+   pill's \`max-width: 100%\` resolve against the card's real width, so the title truncates
+   instead of overflowing the card or pane. \`min-width: 0\` is already the value for
+   non-flex/grid boxes, so wide layouts are unchanged. */
+.references:has(.latm-pill),
+.references :has(.latm-pill) {
+  min-width: 0;
 }
 
 .latm-pill:hover {
@@ -144,6 +160,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   padding: 2px;
   margin: 0;
   border: none;
@@ -174,6 +191,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 .latm-pill-project-icon {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   color: var(--ls-link-text-color, #3b82f6);
 }
 
@@ -198,6 +216,8 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 }
 
 .latm-pill-title {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -215,6 +235,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   padding: 2px;
   margin: 0 -2px 0 1px;
   border: none;
