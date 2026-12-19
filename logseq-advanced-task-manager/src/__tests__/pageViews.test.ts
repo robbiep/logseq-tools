@@ -2695,6 +2695,130 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     )
   })
 
+  describe('split view actions row (RED-15)', () => {
+    const menus = () => document.querySelectorAll('[data-latm-mount="entity-context-menu"]')
+    const menuItems = () =>
+      Array.from(menus()[0]?.querySelectorAll('[data-latm-menu-item]') ?? []).map((el) =>
+        el.getAttribute('data-latm-menu-item')
+      )
+    const railMenuBtn = () => rail()!.querySelector('[data-latm-rail-actions] .latm-entity-menu-btn') as HTMLButtonElement
+    const headerMenuBtn = (kind: 'task' | 'project') =>
+      document.querySelector(`[data-latm-mount="${kind}-header"] .latm-entity-menu-btn`) as HTMLButtonElement
+
+    it.each(['task', 'project'] as const)(
+      'puts the ••• and close buttons top-right above a label-only Properties heading (%s)',
+      async (kind) => {
+        await openMain(kind === 'task' ? task : project)
+        openPanel()
+        const el = rail()!
+        const actions = el.firstElementChild as HTMLElement
+        expect(actions.hasAttribute('data-latm-rail-actions')).toBe(true)
+        // The left divider sits on the body, so it starts at Properties, below the actions row.
+        const body = actions.nextElementSibling as HTMLElement
+        expect(el.childElementCount).toBe(2)
+        expect(body.hasAttribute('data-latm-rail-body')).toBe(true)
+        expect(Array.from(body.children).map((c) => c.getAttribute('data-latm-rail-section'))).toEqual([
+          'properties',
+          'details',
+        ])
+        expect(Array.from(actions.children).map((c) => c.className.split(' ')[0])).toEqual([
+          'latm-icon-btn',
+          'latm-side-panel-toggle',
+        ])
+        expect(actions.firstElementChild?.classList.contains('latm-entity-menu-btn')).toBe(true)
+        expect(actions.lastElementChild?.getAttribute('data-latm-side-panel-toggle')).toBe('close')
+        expect(railMenuBtn().getAttribute('aria-label')).toBe(kind === 'task' ? 'Task actions' : 'Project actions')
+
+        const props = el.querySelector('[data-latm-rail-section="properties"]') as HTMLElement
+        const heading = props.firstElementChild as HTMLElement
+        expect(heading.className).toBe('latm-rail-heading')
+        expect(heading.textContent).toBe('Properties')
+        expect(heading.childElementCount).toBe(0)
+        expect(props.querySelector('button[data-latm-side-panel-toggle], .latm-entity-menu-btn')).toBeNull()
+
+        // The header keeps its own ••• (CSS hides it in split view; it shows again once closed).
+        expect(headerMenuBtn(kind)).not.toBeNull()
+      }
+    )
+
+    it('opens the same detail-page context menu as the header ••• from the rail', async () => {
+      await openMain(task)
+      headerMenuBtn('task').click()
+      const headerItems = menuItems()
+      expect(headerItems).toContain('raw-props')
+      headerMenuBtn('task').click()
+      expect(menus()).toHaveLength(0)
+
+      openPanel()
+      railMenuBtn().click()
+      expect(menus()).toHaveLength(1)
+      expect(menuItems()).toEqual(headerItems)
+      expect(railMenuBtn().getAttribute('aria-expanded')).toBe('true')
+      railMenuBtn().click()
+      expect(menus()).toHaveLength(0)
+    })
+
+    it('closes a rail menu on rail re-render, panel close and navigation', async () => {
+      await openMain(task)
+      openPanel()
+
+      // Re-render on a store change: the menu closes with its discarded trigger.
+      railMenuBtn().click()
+      const oldBtn = railMenuBtn()
+      store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, priority: 'Low' })
+      expect(railMenuBtn()).not.toBe(oldBtn)
+      expect(menus()).toHaveLength(0)
+      expect(oldBtn.hasAttribute('data-latm-menu-open')).toBe(false)
+
+      // Panel close hides the rail: its menu closes, and focus still moves to the header toggle.
+      railMenuBtn().click()
+      expect(menus()).toHaveLength(1)
+      const close = rail()!.querySelector('[data-latm-side-panel-toggle="close"]') as HTMLButtonElement
+      close.focus()
+      close.click()
+      expect(menus()).toHaveLength(0)
+      expect(document.activeElement?.getAttribute('data-latm-side-panel-toggle')).toBe('open')
+
+      // Navigation unmounts the rail.
+      openPanel()
+      railMenuBtn().click()
+      expect(menus()).toHaveLength(1)
+      currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+      setMainTitle('Daily Notes')
+      await manager.sync()
+      expect(rail()).toBeNull()
+      expect(menus()).toHaveLength(0)
+    })
+
+    it('closes a header menu when the panel opens and hides its •••', async () => {
+      await openMain(task)
+      headerMenuBtn('task').click()
+      expect(menus()).toHaveLength(1)
+      openPanel()
+      expect(menus()).toHaveLength(0)
+    })
+  })
+
+  it.each([
+    ['project', true, 'expanded'],
+    ['project', false, 'collapsed'],
+    ['task', false, 'collapsed'],
+    ['task', true, 'expanded'],
+  ] as const)(
+    'marks the %s Tasks/Subtasks section state for the split view divider (tasksExpanded %s → %s)',
+    async (kind, expanded, state) => {
+      const entity = kind === 'task' ? task : project
+      store.upsertLocalEntity({ ...store.getEntityByPageName(entity.originalName)!, tasksExpanded: expanded })
+      await openMain(store.getEntityByPageName(entity.originalName)!)
+      openPanel()
+      const section = () => document.querySelector(`[data-latm-mount="${kind}-header"] [data-latm-tasks-section]`)!
+      expect(section().getAttribute('data-latm-tasks-state')).toBe(state)
+      // Toggling flips it (the header re-renders from the optimistic store update).
+      store.upsertLocalEntity({ ...store.getEntityByPageName(entity.originalName)!, tasksExpanded: !expanded })
+      expect(section().getAttribute('data-latm-tasks-state')).toBe(expanded ? 'collapsed' : 'expanded')
+    }
+  )
+
   it('shows Clones as a clickable source pill, or a plain pill when the source is gone', async () => {
     const source = createTaskRecord({ numericId: 1, title: 'Alpha', rawBlock1Content: 'status:: Todo' })
     store.upsertLocalEntity(source)
@@ -2823,6 +2947,9 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     expect(css).toContain('.latm-entity-main-container { container: latm-entity-page / inline-size; }')
     expect(css).not.toMatch(/(^|\} )\.latm-entity-main-container \.cp__sidebar-main-content \{/)
     expect(css).toMatch(/\[data-latm-mount="entity-rail"\] \{ display: none;/)
+    // RED-15: the left divider starts at Properties (the body), not at the rail's top.
+    expect(css).not.toMatch(/\[data-latm-mount="entity-rail"\] \{[^}]*border-left/)
+    expect(css).toMatch(/\.latm-rail-body \{[^}]*padding-left: 20px; border-left: 1px solid/)
     expect(css).toMatch(/\.latm-side-panel-toggle \{ display: none;/)
     const wide = ENTITY_WIDE_RULES.replace(/\s+/g, ' ')
     expect(wide).toContain(
@@ -2839,18 +2966,26 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       '.latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) { grid-column: 1; min-width: 0; }'
     )
     expect(wide).toMatch(
-      /\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; \/\*[^*]*\*\/ grid-row: 1 \/ span 20; align-self: start; --latm-rail-offset: 40px; margin-top: var\(--latm-rail-offset\); position: sticky; top: 16px;/
+      /\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; \/\*[^*]*\*\/ grid-row: 1 \/ span 20; align-self: start; --latm-rail-offset: 0px; margin-top: var\(--latm-rail-offset\); position: sticky; top: 16px;/
     )
     // Flat header without (i) or the inline properties region; Tasks without its top divider/padding.
     expect(wide).toContain(
       '.latm-entity-page.latm-entity-side-panel .latm-entity-header { padding: 0; border: none; border-radius: 0; background: transparent; }'
     )
     expect(wide).toContain(
-      '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn, .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props { display: none; }'
+      '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn, .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-entity-menu-btn, .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props { display: none; }'
     )
     expect(wide).toContain(
       '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card { padding-top: 0; border-top: none; }'
     )
+    // RED-15: a bottom divider only while Tasks/Subtasks is collapsed (expanded: none).
+    expect(wide).toContain(
+      '.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card[data-latm-tasks-state="collapsed"] { padding-bottom: 10px; border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22)); }'
+    )
+    expect(wide).not.toContain('[data-latm-tasks-state="expanded"]')
+    expect((wide.match(/border-bottom/g) ?? []).length).toBe(1)
+    // The base (Default / compact) styles never key on the section state.
+    expect(STYLES.replace(ENTITY_WIDE_RULES, '')).not.toContain('data-latm-tasks-state')
     // Never scoped to the Right Sidebar's compact items.
     expect(ENTITY_WIDE_RULES).not.toContain('latm-entity-compact')
   })
@@ -2866,7 +3001,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       document.querySelector('[data-latm-mount="task-header"] [data-latm-side-panel-toggle="open"]') as HTMLButtonElement
     const railBtn = () => rail()!.querySelector('[data-latm-side-panel-toggle="close"]') as HTMLButtonElement
 
-    it('is off by default, with the open button right of the table toggle and the close button in the rail heading', async () => {
+    it('is off by default, with the open button right of the table toggle and the close button in the rail actions row', async () => {
       await openMain(task)
       expect(sidePanelOn()).toBe(false)
 
@@ -2878,8 +3013,8 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
 
       headerBtn().click()
       const close = railBtn()
-      expect(close.parentElement?.classList.contains('latm-rail-heading-row')).toBe(true)
-      expect(close.previousElementSibling?.textContent).toBe('Properties')
+      expect(close.parentElement?.hasAttribute('data-latm-rail-actions')).toBe(true)
+      expect(close.previousElementSibling?.classList.contains('latm-entity-menu-btn')).toBe(true)
       expect(close.getAttribute('aria-expanded')).toBe('true')
     })
 

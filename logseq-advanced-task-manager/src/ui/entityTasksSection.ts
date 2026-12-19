@@ -33,7 +33,9 @@ import { findOpenTitleEdit } from './titleEditGuard'
  * `EntityMutations.updateEntityTasksExpanded` (one Block 1 write, no `edited::` stamp, reverted
  * with a toast on failure); its optimistic store update re-renders every mounted view of the
  * entity (main view and Right Sidebar), so this module never re-renders itself. A toggle that had
- * keyboard focus when used gets it back once its header (same `owner`) re-renders.
+ * keyboard focus when used gets it back once its header (same `owner`) re-renders. The section
+ * carries the state as `data-latm-tasks-state="collapsed" | "expanded"`, which the split view
+ * uses for its collapsed-only bottom divider (RED-15, `ENTITY_WIDE_RULES` in `styles.ts`).
  *
  * The Display popover outlives header re-renders (a sort change persists graph state, whose store
  * notify re-renders the header): each render records its list renderer and Display sections for
@@ -148,6 +150,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   const section = doc.createElement('div')
   section.className = 'latm-subtasks-card latm-tasks-section'
   section.setAttribute('data-latm-tasks-section', opts.kind)
+  section.setAttribute('data-latm-tasks-state', collapsed ? 'collapsed' : 'expanded')
 
   const header = doc.createElement('div')
   header.className = 'latm-subtasks-header latm-tasks-section-header forbid-edit'

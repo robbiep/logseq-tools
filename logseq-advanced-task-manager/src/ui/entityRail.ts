@@ -13,23 +13,30 @@
  * crossing the breakpoint never re-renders.
  *
  * Contents:
- * - **Properties** (`[data-latm-rail-section="properties"]`): its heading row carries the side
- *   panel's close button (`createSidePanelToggle(..., 'close', viewState.onToggleSidePanel)`),
- *   then the always-visible unified Properties
+ * - **Actions** (`[data-latm-rail-actions]`, RED-15): a top-right row, level with the left
+ *   column's breadcrumb row, holding the entity's `...` actions menu button
+ *   (`createEntityMenuButton`, the same detail-page context menu as the header's, whose button
+ *   CSS hides while the split view shows) and the side panel's close button
+ *   (`createSidePanelToggle(..., 'close', viewState.onToggleSidePanel)`).
+ * - **Body** (`[data-latm-rail-body]`, RED-15): the sections below, behind the rail's left
+ *   divider, which therefore starts at Properties rather than at the actions row.
+ * - **Properties** (`[data-latm-rail-section="properties"]`): a label-only heading, then the
+ *   always-visible unified Properties
  *   table (`renderEntityPropertiesTable`, RED-2: built-ins in order, custom properties, the
  *   `+ N empty` / `Hide N empty` toggle) with a 96px label column. The empty toggle's state is the
  *   caller's per-view `propsShowEmpty` (shared with the header's expanded table).
  * - **Details** (`[data-latm-rail-section="details"]`): `Created`, `Edited`, `Last changed` and,
  *   only for a clone, `Clones` (`createEntityDetailRows`, shared with the `(i)` Page Info popover).
  *
- * The rail holds no timers or popovers of its own (dialogs it opens register themselves in
- * `popoverManager.ts`). Its only resource is the Properties table's responsive fit observer
- * (RED-8): each render drops the previous table's first, and hosts call
- * `destroyPropsTableFitsIn` on the mount before removing it.
+ * The rail holds no timers of its own (dialogs it opens register themselves in
+ * `popoverManager.ts`). Its resources are the Properties table's responsive fit observer
+ * (RED-8) and an open `...` menu anchored to its button: each render drops both first, and hosts
+ * call `releaseEntityRail` on the mount before hiding (panel close) or removing it.
  */
 
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import type { UiContext } from './context'
+import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
 import { renderEntityPropertiesTable } from './entityPropertiesTable'
 import { createSidePanelToggle, type HeaderPropertiesViewState } from './headerPropertiesRegion'
 import { createEntityDetailRows } from './pageInfoPopover'
@@ -46,20 +53,22 @@ export function renderEntityRail(
   viewState: HeaderPropertiesViewState
 ): void {
   const { doc } = ctx
-  // The table being replaced stops re-fitting (RED-8).
-  destroyPropsTableFitsIn(container)
+  // The menu and table being replaced: the menu closes, the table stops re-fitting (RED-8).
+  releaseEntityRail(container)
+
+  const actions = doc.createElement('div')
+  actions.className = 'latm-rail-actions'
+  actions.setAttribute('data-latm-rail-actions', '')
+  actions.appendChild(createEntityMenuButton(ctx, entity))
+  if (viewState.onToggleSidePanel) {
+    actions.appendChild(createSidePanelToggle(doc, 'close', viewState.onToggleSidePanel))
+  }
 
   const props = doc.createElement('section')
   props.className = 'latm-rail-section'
   props.setAttribute('data-latm-rail-section', 'properties')
-  const headingRow = doc.createElement('div')
-  headingRow.className = 'latm-rail-heading-row'
-  headingRow.appendChild(createHeading(doc, 'Properties'))
-  if (viewState.onToggleSidePanel) {
-    headingRow.appendChild(createSidePanelToggle(doc, 'close', viewState.onToggleSidePanel))
-  }
   props.append(
-    headingRow,
+    createHeading(doc, 'Properties'),
     renderEntityPropertiesTable(ctx, entity, {
       labelWidth: ENTITY_RAIL_LABEL_WIDTH,
       showEmpty: viewState.propsShowEmpty === true,
@@ -74,7 +83,23 @@ export function renderEntityRail(
   details.setAttribute('data-latm-rail-section', 'details')
   details.append(createHeading(doc, 'Details'), ...createEntityDetailRows(ctx, entity))
 
-  container.replaceChildren(props, details)
+  // The sections sit in a body that carries the rail's left divider, so the divider starts at
+  // Properties, below the actions row (RED-15).
+  const body = doc.createElement('div')
+  body.className = 'latm-rail-body'
+  body.setAttribute('data-latm-rail-body', '')
+  body.append(props, details)
+
+  container.replaceChildren(actions, body)
+}
+
+/**
+ * Releases what a rendered rail holds: closes a `...` menu opened from its actions row and stops
+ * its Properties table's fit observer. Call before re-rendering, hiding or removing `container`.
+ */
+export function releaseEntityRail(container: HTMLElement): void {
+  closeEntityContextMenuIn(container)
+  destroyPropsTableFitsIn(container)
 }
 
 function createHeading(doc: Document, text: string): HTMLElement {
