@@ -19,17 +19,18 @@ import { createUiIcon } from './icons'
  * crumb and the current ticket pill. Each ancestor is a `.latm-breadcrumb-segment` (`/` + crumb
  * button: ticket pill and title; the Project crumb also has its icon, task crumbs have none); the
  * direct parent's carries `data-latm-crumb-parent`. With 2+ ancestors a `…` segment
- * (`[data-latm-breadcrumb-ellipsis]`: opens the deepest ancestor it holds, i.e. the grandparent, or
- * the parent once that is folded in too; `Shift+Click` in the sidebar) is
- * inserted before the parent's only while the fit shows it.
+ * (`[data-latm-breadcrumb-ellipsis]`) is attached only while the fit shows it, right after the
+ * crumbs it holds (a leftmost run of task ancestors, then the Project too), and opens the deepest
+ * of them (`Shift+Click` in the sidebar).
  *
  * A `ResizeObserver` on the identity row re-fits on every width change: it resets the segments to
  * their full width, measures them and the row's other children (`Tasks`, current pill, `(i)`,
  * `•••`), applies the layout `planBreadcrumbFit` estimates, then checks the real layout and steps down
- * `listBreadcrumbFits` while anything still overflows (wrapper, a segment or the row), ending at
- * a lone `…` holding every ancestor, so crumbs never overlap or spill. Titles are cut via an inline
+ * `listBreadcrumbFits` while anything still overflows (wrapper, a segment or the row), following the
+ * RED-10 order (task crumbs pill-reduced leftmost first, then the Project, then task pills folded
+ * into `…` leftmost first, the Project last) down to a lone `…` holding every ancestor, so crumbs never overlap or spill. Titles are cut via an inline
  * `max-width` (`data-latm-crumb-fit="truncate"`), crumbs reduced to their pill (`="pill"`; a crumb
- * with no ticket ID keeps a `BREADCRUMB_MIN_LABEL_PX` title instead), higher ancestors hidden
+ * with no ticket ID keeps a `BREADCRUMB_MIN_LABEL_PX` title instead), folded crumbs hidden
  * (`data-latm-crumb-hidden`, wrapper `data-latm-breadcrumb-collapsed`). Without a
  * `ResizeObserver` (tests) the full chain stays; segments never shrink past their content (only
  * the parent's clips). The header registers `destroy` in its controllers, so re-renders and
@@ -159,13 +160,14 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
   const apply = (plan: BreadcrumbFitPlan) => {
     if (ellipsis) {
       if (plan.ellipsis) {
-        wrapper.insertBefore(ellipsis, parentSeg.el)
-        // The deepest ancestor folded into `…`: the parent once it is hidden too.
+        // `…` stands in for the hidden crumbs (a leftmost run of task ancestors, plus the Project
+        // once it folds too): it sits right after the deepest of them and opens it.
         // (None hidden: the measuring pass, which only reads the `…` width.)
         let deepest = -1
         plan.crumbs.forEach((fit, i) => {
           if (fit.mode === 'hidden') deepest = i
         })
+        wrapper.insertBefore(ellipsis, segments[deepest + 1]?.el ?? null)
         if (deepest >= 0) ellipsisCrumb!.retarget(ancestors[deepest]!)
       } else ellipsis.remove()
     }
@@ -218,7 +220,12 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
       const full = seg.el.getBoundingClientRect().width
       const label = seg.label.getBoundingClientRect().width
       const chrome = full - label
-      return { full, chrome, pill: chrome + (seg.hasPill ? 0 : Math.min(label, BREADCRUMB_MIN_LABEL_PX)) }
+      return {
+        full,
+        chrome,
+        pill: chrome + (seg.hasPill ? 0 : Math.min(label, BREADCRUMB_MIN_LABEL_PX)),
+        project: seg.el.getAttribute('data-latm-crumb-kind') === 'project',
+      }
     })
     const input: BreadcrumbFitInput = {
       available,

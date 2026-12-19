@@ -73,6 +73,8 @@ export interface BreadcrumbCrumbMeasure {
    * for a crumb without a ticket pill, whose `pill` width includes its fallback title.
    */
   chrome?: number
+  /** The Project crumb (always first): it compresses and folds into `…` last. */
+  project?: boolean
 }
 
 export interface BreadcrumbFitInput {
@@ -98,9 +100,13 @@ export type BreadcrumbCrumbFit =
   | { mode: 'hidden' }
 
 export interface BreadcrumbFitPlan {
-  /** Every ancestor above the direct parent is folded into `…` (the parent too when its crumb is `hidden`). */
+  /** Some ancestors are folded into `…` (their crumbs are `hidden`). */
   collapsed: boolean
-  /** The `…` crumb is shown (only while `collapsed`); it opens the deepest hidden ancestor. */
+  /**
+   * The `…` crumb is shown (exactly while `collapsed`). It stands in for the hidden crumbs, a
+   * leftmost run of task ancestors (plus the Project once it folds too), sits where they were,
+   * and opens the deepest of them.
+   */
   ellipsis: boolean
   /** One per input crumb. */
   crumbs: BreadcrumbCrumbFit[]
@@ -127,57 +133,62 @@ function planWidth(plan: BreadcrumbFitPlan, input: BreadcrumbFitInput): number {
 }
 
 /**
- * Every layout of the chain from richest to poorest (RED-10). A truncated title takes exactly the
- * room the rest leaves it, and is left out when that is under `minLabel`.
- * - 1 ancestor: full → parent cut → parent pill;
- * - 2 ancestors: full → grandparent cut → grandparent pill → parent cut → parent pill;
- * - 3+ ancestors: full → `…` + parent (full → cut → pill);
- * then, for 2+ ancestors whenever even that overflows, `…` + parent pill and finally a lone `…`
- * holding every ancestor, parent included: the ancestor-count rules never win over overlap or
- * overflow. The `…` always opens the deepest ancestor it holds (the grandparent while the parent
- * shows, else the parent).
+ * Every layout of the chain from richest to poorest (RED-10). The ancestor count never forces a
+ * layout; crumbs give way one at a time, Project last:
+ * 1. task ancestors, leftmost first, each cut (a truncated title takes exactly the room the rest
+ *    leaves it, skipped when under `minLabel`) then reduced to its ticket pill;
+ * 2. then the Project, cut then reduced to its pill;
+ * 3. then (2+ ancestors) task pills fold into one `…`, leftmost first: the first fold takes two
+ *    pills (one when there is only one task ancestor), then one more per step, until every task
+ *    ancestor (direct parent included) is in it;
+ * 4. then the Project pill folds in too: a lone `…`.
+ * e.g. ancestors `P-1 Project 1 / T-1 Task 1 / T-2 Task 2` (current `T-3`): … →
+ * `P-1 Project 1 / T-1 / T-2` → `P-1 / T-1 / T-2` → `P-1 / …` → `…`. A single ancestor ends at
+ * its pill.
  */
 export function listBreadcrumbFits(input: BreadcrumbFitInput): BreadcrumbFitPlan[] {
   const { available, crumbs, minLabel } = input
   const n = crumbs.length
   if (n === 0) return [{ collapsed: false, ellipsis: false, crumbs: [] }]
-  const plans: BreadcrumbFitPlan[] = [{ collapsed: false, ellipsis: false, crumbs: crumbs.map(() => FULL) }]
+  let current: BreadcrumbFitPlan = { collapsed: false, ellipsis: false, crumbs: crumbs.map(() => FULL) }
+  const plans: BreadcrumbFitPlan[] = [current]
+  const withCrumb = (base: BreadcrumbFitPlan, i: number, fit: BreadcrumbCrumbFit): BreadcrumbFitPlan => ({
+    ...base,
+    crumbs: base.crumbs.map((f, j) => (j === i ? fit : f)),
+  })
   /** A plan with crumb `i` cut to the room the plan's other parts leave, if that is enough. */
   const truncated = (base: BreadcrumbFitPlan, i: number): BreadcrumbFitPlan | null => {
     const c = crumbs[i]!
-    const rest = planWidth({ ...base, crumbs: base.crumbs.map((f, j) => (j === i ? { mode: 'truncate', labelWidth: 0 } : f)) }, input)
+    const rest = planWidth(withCrumb(base, i, { mode: 'truncate', labelWidth: 0 }), input)
     const labelWidth = Math.floor(available - rest)
     if (labelWidth < minLabel || (c.chrome ?? c.pill) + labelWidth >= c.full) return null
-    return { ...base, crumbs: base.crumbs.map((f, j) => (j === i ? { mode: 'truncate', labelWidth } : f)) }
+    return withCrumb(base, i, { mode: 'truncate', labelWidth })
   }
-  const push = (plan: BreadcrumbFitPlan | null) => {
-    if (plan) plans.push(plan)
+  const taskIdx = crumbs.map((c, i) => (c.project ? -1 : i)).filter((i) => i >= 0)
+  const projectIdx = crumbs.findIndex((c) => c.project)
+  const compressOrder = projectIdx >= 0 ? [...taskIdx, projectIdx] : taskIdx
+  for (const i of compressOrder) {
+    const cut = truncated(current, i)
+    if (cut) plans.push(cut)
+    current = withCrumb(current, i, PILL)
+    plans.push(current)
   }
-  const hiddenAbove = crumbs.slice(0, -1).map(() => HIDDEN)
-  if (n <= 2) {
-    // Each crumb, top-most first, is cut then reduced to its pill before the next gives way.
-    let base = plans[0]!
-    for (let i = 0; i < n; i++) {
-      push(truncated(base, i))
-      base = { ...base, crumbs: base.crumbs.map((f, j) => (j === i ? PILL : f)) }
-      plans.push(base)
-    }
-    if (n === 2) plans.push({ collapsed: true, ellipsis: true, crumbs: [...hiddenAbove, PILL] })
-  } else {
-    const folded: BreadcrumbFitPlan = { collapsed: true, ellipsis: true, crumbs: [...hiddenAbove, FULL] }
-    plans.push(folded)
-    push(truncated(folded, n - 1))
-    plans.push({ ...folded, crumbs: [...hiddenAbove, PILL] })
+  if (n >= 2) {
+    const foldOrder = projectIdx >= 0 ? [...taskIdx, projectIdx] : taskIdx
+    foldOrder.forEach((i, step) => {
+      current = { ...withCrumb(current, i, HIDDEN), collapsed: true, ellipsis: true }
+      // `…` stands for several pills: with 2+ task ancestors the first fold takes two at once.
+      if (step === 0 && taskIdx.length >= 2) return
+      plans.push(current)
+    })
   }
-  // Not even room for `… / <Parent pill>`: every ancestor folds into one `…` opening the parent.
-  if (n >= 2) plans.push({ collapsed: true, ellipsis: true, crumbs: crumbs.map(() => HIDDEN) })
   return plans
 }
 
 /**
  * Fits the ancestor crumbs into `available` px on one line (RED-10): the richest layout of
  * `listBreadcrumbFits` whose estimated width fits, else the poorest (a lone `…` for 2+
- * ancestors, the parent's pill for one, which the bar clips when even that does not fit). The UI
+ * ancestors, the ancestor's pill for one, which the bar clips when even that does not fit). The UI
  * then checks the real layout and steps further down the list while anything still overflows.
  */
 export function planBreadcrumbFit(input: BreadcrumbFitInput): BreadcrumbFitPlan {
