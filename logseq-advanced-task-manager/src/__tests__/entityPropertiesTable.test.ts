@@ -14,6 +14,7 @@ import {
   openEntityStatusDialog,
   openTaskProjectDialog,
 } from '../ui/entityPropertyDialogs'
+import { STYLES } from '../styles'
 import { renderEntityPropertiesTable } from '../ui/entityPropertiesTable'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { fitPropsRow } from '../ui/propsRowFit'
@@ -208,6 +209,30 @@ describe('unified Properties table (RED-2)', () => {
       expect(onToggleShowEmpty).toHaveBeenLastCalledWith(false)
       expect(toggle(table)!.textContent).toBe('+ 2 empty')
       expect(row(table, 'cprop:qa')).toBeNull()
+    })
+
+    it('spans the full table width with left-aligned text in both states (RED-16)', () => {
+      const style = document.createElement('style')
+      style.textContent = STYLES
+      document.head.appendChild(style)
+      try {
+        const table = render(task)
+        for (const label of ['+ 2 empty', 'Hide 2 empty']) {
+          const btn = toggle(table)!
+          expect(btn.textContent).toBe(label)
+          const cs = getComputedStyle(btn)
+          expect(cs.display).toBe('block')
+          expect(cs.width).toBe('100%')
+          expect(cs.alignSelf).toBe('stretch')
+          expect(cs.boxSizing).toBe('border-box')
+          expect(cs.textAlign).toBe('left')
+          // Same inline padding as the property rows, so the label lines up with row labels.
+          expect(cs.paddingLeft).toBe('6px')
+          btn.click()
+        }
+      } finally {
+        style.remove()
+      }
     })
 
     it('re-renders from the record as the store holds it now', () => {
