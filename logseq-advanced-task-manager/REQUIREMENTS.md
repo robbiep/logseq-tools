@@ -384,6 +384,7 @@ When the user navigates to any Task page in the main viewport:
      - The expanded list shows all descendant tasks with the same Grouped List rows used in the Hub (status, ticket, title, inline metadata, nested subtask expansion, multi-select + bulk bar), always in manual order; a subtask hidden by the filters stays as a dimmed context row when a descendant matches. It scrolls inside a box capped at 300px (edge shadows show more above/below), so the notes below stay in view. No quick-add rows.
      - Rows can be drag-reordered (manual order in each task's Block 1 `latm` comment).
 - **Body below header:** Standard Logseq outliner blocks (user writes arbitrary notes, checklists, tables, images), then the **Status Change History** section, then Logseq's native Linked References.
+- **Description placeholder (U-94):** While the page has no body content beyond Block 1 (a single blank, childless body bullet, or no body block at all), `Add description...` text at 35% opacity shows where the first body bullet would be, with that bullet hidden, in the main view and the Right Sidebar, whether raw Block 1 properties are hidden or shown. It is purely visual (never written to Markdown). Clicking or focusing it hides it and edits the first body block normally (when there is no body block, the placeholder row adds one blank bullet on click or Enter/Space, never on keyboard focus alone, so tabbing past it writes nothing), without inserting text or stamping `edited::`. It hides once the block has text or the page has any other body content (several or nested blocks) and returns when all body content is cleared. Never shown on other pages, `[[Tasks Hub]]`, embedded pages or Linked References.
 - **Status Change History section:** A read-only, collapsible section (collapsed by default, styled like Linked References with Logseq's rotating fold arrow) mounted directly above Linked References (falling back to after the page blocks until Logseq renders references). Lists the entity's status transitions newest-first as `from → to` (or `Created as <status>`) with timestamps (Section 4.4). Shown on both Task and Project pages.
 - **Responsive layouts:** the header picks its layout from the width it has, by CSS alone (crossing a width never re-renders it; the Labels fit re-runs on resize):
   - **Default:** the header card above, with the single-line pills and the table toggle (and, in the main view at 860px or more, the side panel button right of it).
@@ -414,7 +415,7 @@ When the user navigates to any Project page:
        - **Add Task** opens the Create Task modal pre-assigned to this Project.
        - The chevron opens a task picker: search by ticket ID or title over every task not already in this Project (open tasks first, then newest), each row showing its status icon, `[T-N] <Title>` and, if it belongs to another Project, that Project. Picking a task sets its `project::` to this Project (reassigning it, and its subtasks, if needed). A bottom row creates a new task in this Project from the typed text unless a task with exactly that title or ticket ID exists.
      - Supports drag-and-drop between groups and manual reordering (the sort persisted under `viewSorts["project:<P-N>"]`), and multi-select with a bulk-edit bar. No quick-add rows; each group header's `+` opens the Create Task modal for that group.
-- **Body below header:** Standard Logseq outliner blocks (project specs, meeting notes, links), then the Status Change History section, then native Linked References.
+- **Body below header:** Standard Logseq outliner blocks (project specs, meeting notes, links), then the Status Change History section, then native Linked References. The Task page's `Add description...` placeholder (U-94) applies here too.
 - **Responsive layouts:** Default, Compact and Side panel, as on Task pages (Section 6.2).
 
 ---
@@ -558,6 +559,7 @@ logseq-advanced-task-manager/
     │   ├── observer.ts            # Debounced MutationObserver on the host document body
     │   ├── inlinePills.ts         # Enhances rendered a.page-ref links into interactive Task/Project pills
     │   ├── pageViews.ts           # Mounts Tasks Hub, Task Header, Project Header, Status History, side panel rail; compact sidebar Hub
+    │   ├── descriptionPlaceholder.ts # "Add description..." on Task/Project pages with an empty body (U-94)
     │   ├── projectsRedirect.ts    # Replaces the main-view [[Tasks]] / [[Projects]] route with [[Tasks Hub]]
     │   ├── searchResults.ts       # Task/Project rendering in Logseq search (Cmd+K) and autocomplete
     │   └── sidebar.ts             # Injects "Tasks" shortcut into Logseq's left sidebar
