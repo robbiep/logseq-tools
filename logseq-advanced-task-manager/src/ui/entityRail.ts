@@ -8,20 +8,22 @@
  * CSS (`ENTITY_WIDE_QUERY` / `ENTITY_WIDE_RULES` in `styles.ts`) shows it only while the side panel
  * is open (`.latm-entity-side-panel` on `.page`, off by default) AND the page container is at
  * least 860px wide, as the second column of `.latm-entity-page`'s grid, starting at the
- * top (`--latm-rail-offset: 0px`, sticky at `top: 0`, RED-17) so its actions row lines up with the
- * breadcrumb row; otherwise it is
+ * top (`--latm-rail-offset: 0px`, sticky at `top: 0`, RED-17) with its body pushed down by the
+ * header card's border + top padding so the Properties/actions row lines up with the identity
+ * row (RED-18); otherwise it is
  * `display: none` and the header's own Default / compact properties region shows, so toggling or
  * crossing the breakpoint never re-renders.
  *
  * Contents:
- * - **Actions** (`[data-latm-rail-actions]`, RED-15): a top-right row, level with the left
- *   column's breadcrumb row, holding the entity's `...` actions menu button
+ * - **Actions** (`[data-latm-rail-actions]`, RED-15/RED-18): right-aligned on the Properties
+ *   heading's row (`.latm-rail-props-head`), level with the left header card's identity row,
+ *   holding the entity's `...` actions menu button
  *   (`createEntityMenuButton`, the same detail-page context menu as the header's, whose button
  *   CSS hides while the split view shows) and the side panel's close button
  *   (`createSidePanelToggle(..., 'close', viewState.onToggleSidePanel)`).
- * - **Body** (`[data-latm-rail-body]`, RED-15): the sections below, behind the rail's left
- *   divider, which therefore starts at Properties rather than at the actions row.
- * - **Properties** (`[data-latm-rail-section="properties"]`): a label-only heading, then the
+ * - **Body** (`[data-latm-rail-body]`, RED-15): the rail's only child, holding the sections
+ *   below behind the rail's left divider, which starts at the Properties row.
+ * - **Properties** (`[data-latm-rail-section="properties"]`): the heading + actions row, then the
  *   always-visible unified Properties
  *   table (`renderEntityPropertiesTable`, RED-2: built-ins in order, custom properties, the
  *   `+ N empty` / `Hide N empty` toggle) with a 96px label column. The empty toggle's state is the
@@ -65,11 +67,17 @@ export function renderEntityRail(
     actions.appendChild(createSidePanelToggle(doc, 'close', viewState.onToggleSidePanel))
   }
 
+  // The Properties heading and the actions share one row (heading left, actions right), level
+  // with the left header card's identity row (RED-18).
+  const propsHead = doc.createElement('div')
+  propsHead.className = 'latm-rail-props-head'
+  propsHead.append(createHeading(doc, 'Properties'), actions)
+
   const props = doc.createElement('section')
   props.className = 'latm-rail-section'
   props.setAttribute('data-latm-rail-section', 'properties')
   props.append(
-    createHeading(doc, 'Properties'),
+    propsHead,
     renderEntityPropertiesTable(ctx, entity, {
       labelWidth: ENTITY_RAIL_LABEL_WIDTH,
       showEmpty: viewState.propsShowEmpty === true,
@@ -84,14 +92,14 @@ export function renderEntityRail(
   details.setAttribute('data-latm-rail-section', 'details')
   details.append(createHeading(doc, 'Details'), ...createEntityDetailRows(ctx, entity))
 
-  // The sections sit in a body that carries the rail's left divider, so the divider starts at
-  // Properties, below the actions row (RED-15).
+  // The sections sit in a body that carries the rail's left divider, which starts at the
+  // Properties row (RED-15, RED-18).
   const body = doc.createElement('div')
   body.className = 'latm-rail-body'
   body.setAttribute('data-latm-rail-body', '')
   body.append(props, details)
 
-  container.replaceChildren(actions, body)
+  container.replaceChildren(body)
 }
 
 /**

@@ -174,14 +174,13 @@ export const ENTITY_WIDE_QUERY = '@container latm-entity-page (min-width: 860px)
  *   `.add-block`, the Status Change History mount, `.references`) flows in column 1 in DOM order;
  *   the `entity-rail` mount sits in column 2 across the rows, starting at the top
  *   (`--latm-rail-offset: 0px`, sticky at `top: 0` so stickiness never pushes it down at rest,
- *   RED-17) so its actions row (`...` menu + close button, RED-15) is level with the breadcrumb
- *   row, and sticky while `#main-content-container` scrolls. The rail body (Properties, Details
- *   and the left divider) gets a 16px top margin so it stays where it sat before RED-17. The header goes
- *   flat (no card border, background or padding), hides its `(i)` and `...` buttons and its
- *   properties region (the rail holds the actions, the Properties table and Details instead), and
- *   the Tasks/Subtasks section loses its top divider and top padding; collapsed
- *   (`data-latm-tasks-state="collapsed"`), it gains a bottom divider above the page blocks
- *   (RED-15; expanded, the list's own box separates it).
+ *   RED-17), and sticky while `#main-content-container` scrolls. The rail body (Properties, Details
+ *   and the left divider) gets a 17px top margin (the header card's border + top padding) so its
+ *   first row, "Properties" with the `...` menu + close button on the right, is level with the
+ *   header's 24px identity row (RED-18). The header keeps its single-column card styling but
+ *   hides its `(i)` and `...` buttons and its properties region (the rail holds the actions, the
+ *   Properties table and Details instead), and the Tasks/Subtasks section loses its top divider
+ *   and top padding (RED-18: no bottom divider either; the card border separates it).
  *
  * Nothing here re-renders: toggling the panel or crossing 860px only changes which rules apply.
  */
@@ -234,23 +233,23 @@ export const ENTITY_WIDE_RULES = `
   top: 0;
 }
 
-/* RED-17: the 16px the sticky top used to add at rest moves below the actions row, so the
-   Properties section and the rail's left divider never sit higher than before. */
+/* RED-18: the rail body starts 17px down (the header card's 1px border + 16px top padding), and
+   the identity row and the rail's Properties/actions row are both 24px tall with centered
+   content, so "Properties" and the actions sit level with the breadcrumb row. */
 .latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body {
-  margin-top: 16px;
+  margin-top: 17px;
+}
+
+.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-identity-row {
+  min-height: 24px;
 }
 
 .latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-side-panel-toggle {
   display: inline-flex;
 }
 
-.latm-entity-page.latm-entity-side-panel .latm-entity-header {
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-}
-
+/* RED-18: the left header keeps the single-column card (border, radius, padding, background);
+   only its (i), ... and properties region move to the rail. */
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-page-info-btn,
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-entity-menu-btn,
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-header-props {
@@ -260,11 +259,6 @@ export const ENTITY_WIDE_RULES = `
 .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card {
   padding-top: 0;
   border-top: none;
-}
-
-.latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card[data-latm-tasks-state="collapsed"] {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.22));
 }
 `
 
@@ -402,8 +396,22 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   border-left: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
 }
 
-/* RED-15: top-right actions row (••• menu + side panel close), as tall as the breadcrumb row it
-   lines up with (one 24px control; the rail's 16px gap stands in for the row's bottom margin). */
+/* RED-18: the Properties heading (left) and the actions (right) share one 24px row, level with
+   the header's identity row. */
+.latm-rail-props-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 6px;
+}
+
+.latm-rail-props-head .latm-rail-heading {
+  padding: 0 6px;
+}
+
+/* RED-15: the actions (••• menu + side panel close), one 24px control tall. */
 .latm-rail-actions {
   display: flex;
   align-items: center;
