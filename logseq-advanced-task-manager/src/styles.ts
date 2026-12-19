@@ -1,3 +1,4 @@
+import { DESCRIPTION_PLACEHOLDER_TEXT } from './host/descriptionPlaceholder'
 import { PAGE_LINKS_MAX_CHARS } from './ui/pageLinkFit'
 import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
 
@@ -42,6 +43,85 @@ export const STYLES = `
 
 .latm-hide-page-props :is(.page-blocks-inner, .sidebar-item-content) .ls-block:not(.ls-block .ls-block):not(.embed-page .ls-block):not(.references .ls-block):has(> :not(.block-children-container) .page-properties:not(.embed-page .page-properties)) {
   display: none !important;
+}
+
+/* U-94: "Add description..." on Task/Project pages with no body content beyond Block 1
+   (host/descriptionPlaceholder.ts). Visual only: a pseudo-element on the blank first body
+   block (Logseq's own click-to-edit still applies), or a plugin row when there is no body
+   block, which replaces Logseq's "+" add button beside it. The text and the block's bullet
+   show only while no block of the page is being edited: Logseq swaps .block-content for the
+   editor, and on Enter / click-away it re-renders the blank block before the new block's editor
+   moves the page out of the empty state, which would otherwise flash the text for a frame. */
+.page-blocks-inner:not(:has(.editor-wrapper)) .ls-block.latm-description-empty .block-content::before {
+  content: '${DESCRIPTION_PLACEHOLDER_TEXT}';
+  color: var(--ls-primary-text-color, currentColor);
+  opacity: 0.35;
+  cursor: text;
+}
+
+.page-blocks-inner:not(:has(.editor-wrapper)) .ls-block.latm-description-empty .bullet-container {
+  visibility: hidden;
+}
+
+[data-latm-mount="description-placeholder"] ~ .add-button-link-wrap {
+  display: none !important;
+}
+
+.latm-description-placeholder {
+  /* Same box as a Logseq OG .ls-block; inner layout comes from OG's global
+     .block-control-wrap / .block-control / .bullet-container rules. */
+  min-height: 24px;
+  padding: 2px 0;
+  border-bottom: 1px solid transparent;
+  cursor: text;
+  outline: none;
+}
+
+/* The row sits beside .page-blocks-inner, which Logseq OG shifts left 20px in the main view
+   only (inline style; 0 in the Right Sidebar and with the fold button on the right): match it so
+   the text lines up with block text. */
+#main-content-container [data-latm-mount="description-placeholder"] {
+  margin-left: -20px;
+}
+
+main.ls-fold-button-on-right #main-content-container [data-latm-mount="description-placeholder"] {
+  margin-left: 0;
+}
+
+/* Fold-button-on-right mode renders no fold control for a childless block. */
+main.ls-fold-button-on-right [data-latm-mount="description-placeholder"] .block-control {
+  display: none;
+}
+
+.latm-description-placeholder .bullet-container {
+  visibility: hidden;
+}
+
+.latm-description-placeholder-body {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 24px;
+}
+
+.latm-description-placeholder-text {
+  color: var(--ls-primary-text-color, currentColor);
+  opacity: 0.35;
+}
+
+/* Hidden from the press (:active) and, once a click / Enter starts the edit, until the row is
+   gone (activating class), so it never flashes back while the block is added and opened.
+   Keyboard focus alone only shows a focus ring. */
+.latm-description-placeholder:active .latm-description-placeholder-text,
+.latm-description-placeholder.latm-description-placeholder-activating .latm-description-placeholder-text {
+  visibility: hidden;
+}
+
+.latm-description-placeholder:focus-visible {
+  outline: 2px solid var(--ls-active-primary-color, #3b82f6);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 /* Hide native Logseq Hierarchy section on Tasks Management, Task, and Project pages */
