@@ -150,7 +150,6 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   const section = doc.createElement('div')
   section.className = 'latm-subtasks-card latm-tasks-section'
   section.setAttribute('data-latm-tasks-section', opts.kind)
-  // RED-15: lets the split view draw its collapsed-only bottom divider (ENTITY_WIDE_RULES).
   section.setAttribute('data-latm-tasks-state', collapsed ? 'collapsed' : 'expanded')
 
   const header = doc.createElement('div')

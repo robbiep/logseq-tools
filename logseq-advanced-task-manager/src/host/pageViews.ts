@@ -1154,8 +1154,9 @@ export class PageViewsManager {
    * surface that becomes visible up to date: opening renders the rail; closing re-renders the
    * header when its Properties table is expanded, since both tables share the per-view
    * `propsShowEmpty` but each keeps its own copy once built. Keyboard focus then moves to the
-   * other button, since the one used is hidden by the switch. A `...` menu open on the side that
-   * hides (header or rail, RED-15) is closed first.
+   * other button, since the one used is hidden by the switch. An entity menu open on the side
+   * that hides (RED-15: anywhere in the header, its `...` or a subtask row's, or in the rail) is
+   * closed first.
    */
   private readonly toggleSidePanel = (): void => {
     this.sidePanelOpen = !this.sidePanelOpen
@@ -1163,8 +1164,8 @@ export class PageViewsManager {
     if (!mounted || mounted.kind === 'hub' || !mounted.mountEl.isConnected) return
     const { doc } = this.ctx
     const hadFocus = Boolean(asHostElement(doc.activeElement)?.closest('[data-latm-side-panel-toggle]'))
-    // The `...` button that becomes hidden (RED-15: the header's while the panel is open, the
-    // rail's once closed) drops any menu anchored to it.
+    // RED-15: opening closes any entity menu anchored in the header (its `...`, now hidden, or a
+    // subtask row's); closing drops the rail's.
     if (this.sidePanelOpen) closeEntityContextMenuIn(mounted.mountEl)
     else if (mounted.railEl) releaseEntityRail(mounted.railEl)
     mounted.containerEl.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)

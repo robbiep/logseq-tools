@@ -2713,7 +2713,14 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
         const el = rail()!
         const actions = el.firstElementChild as HTMLElement
         expect(actions.hasAttribute('data-latm-rail-actions')).toBe(true)
-        expect(actions.nextElementSibling?.getAttribute('data-latm-rail-section')).toBe('properties')
+        // The left divider sits on the body, so it starts at Properties, below the actions row.
+        const body = actions.nextElementSibling as HTMLElement
+        expect(el.childElementCount).toBe(2)
+        expect(body.hasAttribute('data-latm-rail-body')).toBe(true)
+        expect(Array.from(body.children).map((c) => c.getAttribute('data-latm-rail-section'))).toEqual([
+          'properties',
+          'details',
+        ])
         expect(Array.from(actions.children).map((c) => c.className.split(' ')[0])).toEqual([
           'latm-icon-btn',
           'latm-side-panel-toggle',
@@ -2940,6 +2947,9 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     expect(css).toContain('.latm-entity-main-container { container: latm-entity-page / inline-size; }')
     expect(css).not.toMatch(/(^|\} )\.latm-entity-main-container \.cp__sidebar-main-content \{/)
     expect(css).toMatch(/\[data-latm-mount="entity-rail"\] \{ display: none;/)
+    // RED-15: the left divider starts at Properties (the body), not at the rail's top.
+    expect(css).not.toMatch(/\[data-latm-mount="entity-rail"\] \{[^}]*border-left/)
+    expect(css).toMatch(/\.latm-rail-body \{[^}]*padding-left: 20px; border-left: 1px solid/)
     expect(css).toMatch(/\.latm-side-panel-toggle \{ display: none;/)
     const wide = ENTITY_WIDE_RULES.replace(/\s+/g, ' ')
     expect(wide).toContain(

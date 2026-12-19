@@ -329,10 +329,19 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   max-height: calc(100vh - 96px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-left: 20px;
-  border-left: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
   font-size: 12px;
   color: var(--ls-primary-text-color, inherit);
+}
+
+/* RED-15: Properties and Details sit behind the rail's left divider, so the divider starts at
+   Properties, not at the actions row above it. */
+.latm-rail-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding-left: 20px;
+  border-left: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
 }
 
 /* RED-15: top-right actions row (••• menu + side panel close), as tall as the breadcrumb row it

@@ -18,6 +18,8 @@
  *   (`createEntityMenuButton`, the same detail-page context menu as the header's, whose button
  *   CSS hides while the split view shows) and the side panel's close button
  *   (`createSidePanelToggle(..., 'close', viewState.onToggleSidePanel)`).
+ * - **Body** (`[data-latm-rail-body]`, RED-15): the sections below, behind the rail's left
+ *   divider, which therefore starts at Properties rather than at the actions row.
  * - **Properties** (`[data-latm-rail-section="properties"]`): a label-only heading, then the
  *   always-visible unified Properties
  *   table (`renderEntityPropertiesTable`, RED-2: built-ins in order, custom properties, the
@@ -81,7 +83,14 @@ export function renderEntityRail(
   details.setAttribute('data-latm-rail-section', 'details')
   details.append(createHeading(doc, 'Details'), ...createEntityDetailRows(ctx, entity))
 
-  container.replaceChildren(actions, props, details)
+  // The sections sit in a body that carries the rail's left divider, so the divider starts at
+  // Properties, below the actions row (RED-15).
+  const body = doc.createElement('div')
+  body.className = 'latm-rail-body'
+  body.setAttribute('data-latm-rail-body', '')
+  body.append(props, details)
+
+  container.replaceChildren(actions, body)
 }
 
 /**
