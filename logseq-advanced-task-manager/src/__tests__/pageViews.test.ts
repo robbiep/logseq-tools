@@ -2966,7 +2966,13 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       '.latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) { grid-column: 1; min-width: 0; }'
     )
     expect(wide).toMatch(
-      /\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; \/\*[^*]*\*\/ grid-row: 1 \/ span 20; align-self: start; --latm-rail-offset: 0px; margin-top: var\(--latm-rail-offset\); position: sticky; top: 16px;/
+      /\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; \/\*[^*]*\*\/ grid-row: 1 \/ span 20; align-self: start; --latm-rail-offset: 0px; margin-top: var\(--latm-rail-offset\); \/\*[^*]*\*\/ position: sticky; top: 0;/
+    )
+    // RED-17: the rail sticks at top 0 (level with the breadcrumb at rest); its body takes the 16px
+    // the sticky top used to add, so Properties and the left divider never move up.
+    expect(wide).not.toMatch(/entity-rail"\] \{[^}]*top: 16px/)
+    expect(wide).toContain(
+      '.latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body { margin-top: 16px; }'
     )
     // Flat header without (i) or the inline properties region; Tasks without its top divider/padding.
     expect(wide).toContain(

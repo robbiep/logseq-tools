@@ -7,8 +7,9 @@
  * other React-owned node), and renders it on the same `store.version` cadence as the header.
  * CSS (`ENTITY_WIDE_QUERY` / `ENTITY_WIDE_RULES` in `styles.ts`) shows it only while the side panel
  * is open (`.latm-entity-side-panel` on `.page`, off by default) AND the page container is at
- * least 860px wide, as the second column of `.latm-entity-page`'s grid, pushed down by
- * `--latm-rail-offset` (40px) so its top lines up with the Tasks/Subtasks row; otherwise it is
+ * least 860px wide, as the second column of `.latm-entity-page`'s grid, starting at the
+ * top (`--latm-rail-offset: 0px`, sticky at `top: 0`, RED-17) so its actions row lines up with the
+ * breadcrumb row; otherwise it is
  * `display: none` and the header's own Default / compact properties region shows, so toggling or
  * crossing the breakpoint never re-renders.
  *
