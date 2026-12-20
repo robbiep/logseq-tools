@@ -192,6 +192,9 @@ function sideAtPoint(control: HTMLElement, clientX: number): DateSide | null {
   // A header Dates pill in its compact form (`data-latm-fit-compact`, ui/headerLabelsFit.ts)
   // shows only the second date: all of it is that side.
   if (control.hasAttribute('data-latm-fit-compact')) return 'second'
+  // A control showing a single date (the compact List row dates, RED-14) is all that side.
+  const sides = control.querySelectorAll(`[${DATE_SIDE_ATTR}]`)
+  if (sides.length === 1) return sides[0].getAttribute(DATE_SIDE_ATTR) === 'first' ? 'first' : 'second'
   const rect = control.getBoundingClientRect()
   if (rect.width <= 0) return null
   return clientX < rect.left + rect.width / 2 ? 'first' : 'second'

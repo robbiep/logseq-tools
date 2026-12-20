@@ -4045,6 +4045,17 @@ body.latm-dragging-active,
   display: flex !important;
 }
 
+/* ...at its natural width: a slot measured again while shrunk (after web fonts load) drops its
+   inline max-width, so its full form is not read squeezed. */
+.latm-row-props-measuring .latm-row-prop {
+  max-width: none !important;
+  overflow: visible !important;
+}
+
+.latm-row-props-measuring .latm-row-prop-variant {
+  flex-shrink: 0 !important;
+}
+
 .latm-dot {
   width: 6px;
   height: 6px;

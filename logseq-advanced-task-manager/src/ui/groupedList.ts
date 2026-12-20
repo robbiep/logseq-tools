@@ -940,6 +940,8 @@ export function renderGroupedList(
     if ((controlEl as HTMLButtonElement).disabled) return
     const meta = rowMetaFor(controlEl)
     if (!meta) return
+    // Context rows are read-only, whatever control a click lands on (RED-14: lazily built forms).
+    if (meta.rowEl.classList.contains('latm-task-row-context')) return
     if (action === 'subtask-toggle') {
       if (forcedExpandedLowerNames.has(meta.lowerName)) return
       if (opts.expandedSubtasks.has(meta.lowerName)) opts.expandedSubtasks.delete(meta.lowerName)
@@ -2172,16 +2174,17 @@ function renderTaskRowAndSubtasks(
       })
     }
 
-    if (!opts.hideProjectPill) {
+    const rowProject = task.project ? store.getProject(task.project) : null
+    if (!opts.hideProjectPill && rowProject) {
       // Project: status icon + name, cut down to ROW_PROJECT_MIN_CHARS characters as the row
-      // narrows, then the folder icon alone. The `+ Project` ghost has neither form.
-      const proj = task.project ? store.getProject(task.project) : null
-      const label = proj ? formatTableBadgeLabel(proj.title) : ''
+      // narrows, then the folder icon alone. No slot without a project (RED-14: List rows show
+      // no `+ Project` ghost; the handle menu, bulk bar, Table view and Task page still set it).
+      const label = formatTableBadgeLabel(rowProject.title)
       slots.push({
         key: 'project',
         full: [createProjectCellContent()],
         shrinkTo: label.length > ROW_PROJECT_MIN_CHARS ? () => [createProjectCellContent('min')] : undefined,
-        compact: proj ? () => [createProjectCellContent('compact')] : undefined,
+        compact: () => [createProjectCellContent('compact')],
       })
     }
 
@@ -2222,7 +2225,28 @@ function renderTaskRowAndSubtasks(
       slots.push({ key: 'timestamp', full: [tsBadge(false)], compact: () => [tsBadge(true)] })
     }
 
-    appendRowPropertySlots(doc, right, slots)
+    // Read-only context rows: the forms the fit builds later get the same disabled, untabbable
+    // controls as the rest of the row (the pass after this branch only sees what exists now).
+    const lockForContext = (build?: () => Node[]) =>
+      build && isContext
+        ? () => {
+            const nodes = build()
+            for (const node of nodes) {
+              if (!(node instanceof doc.defaultView!.HTMLElement)) continue
+              const buttons = node.matches('button') ? [node] : []
+              for (const btn of [...buttons, ...Array.from(node.querySelectorAll('button'))]) {
+                ;(btn as HTMLButtonElement).disabled = true
+                btn.tabIndex = -1
+              }
+            }
+            return nodes
+          }
+        : build
+    appendRowPropertySlots(
+      doc,
+      right,
+      slots.map((slot) => ({ ...slot, shrinkTo: lockForContext(slot.shrinkTo), compact: lockForContext(slot.compact) }))
+    )
 
     row.append(left, right)
     parentEl.appendChild(row)

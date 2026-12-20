@@ -1449,7 +1449,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(active()).toBe('second')
   })
 
-  it('clicking the assigned project pill opens the project dialog (like the Task page) while keeping unassigned + Project picker', () => {
+  it('clicking the assigned project pill opens the project dialog (like the Task page); unassigned List rows show no + Project ghost', () => {
     renderTasksHub(container, ctx, state)
 
     // Task T-1 has project P-1 ("Linear Redesign")
@@ -1486,16 +1486,16 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       project: 'Projects/(P-3) Upcoming Initiative',
     })
 
-    // Unassigned task still shows "+ Project" button which opens the project picker
+    // RED-14: an unassigned List row shows no `+ Project` ghost (set it from the handle menu,
+    // bulk bar, Table view or the Task page).
     state.preset = 'backlog'
     renderTasksHub(container, ctx, state)
     const unassignedRow = Array.from(container.querySelectorAll('.latm-task-row')).find((el) =>
       el.textContent?.includes('T-2')
     ) as HTMLElement
-    const assignBtn = unassignedRow.querySelector('.latm-row-ghost-btn') as HTMLButtonElement
-    expect(assignBtn.textContent).toBe('+ Project')
-    assignBtn.click()
-    expect(document.querySelector('[data-latm-mount="picker-popover"]')).toBeTruthy()
+    expect(unassignedRow).toBeTruthy()
+    expect(unassignedRow.querySelector('[data-latm-row-action="project-pick"]')).toBeNull()
+    expect(unassignedRow.querySelector('.latm-row-ghost-btn')).toBeNull()
     expect(STYLES).not.toContain('latm-row-proj-edit-btn')
   })
 

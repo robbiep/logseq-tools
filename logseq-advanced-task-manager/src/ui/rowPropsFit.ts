@@ -131,7 +131,12 @@ export function planRowPropsFit(input: RowPropsFitInput): RowPropPlan[] {
 interface RowMetrics {
   /** List width minus the row's room for title + properties, px. */
   offset: number
-  titleNatural: number
+  titleArea: HTMLElement
+  /**
+   * The title's natural width, px; `null` while it was being edited inline when measured (the
+   * floor is assumed and the title is read again on later fits, e.g. after `Esc` restores it).
+   */
+  titleNatural: number | null
   slots: HTMLElement[]
   widths: RowPropWidths[]
 }
@@ -141,6 +146,33 @@ export interface RowPropsFitter {
   observe(row: HTMLElement): void
   /** Disconnects the observers and stops fitting. */
   destroy(): void
+}
+
+/** Natural width of the title in `titleArea`; `null` while an inline edit input replaces it. */
+function titleNaturalOf(titleArea: HTMLElement): number | null {
+  const titleEl = titleArea.querySelector<HTMLElement>(':scope > .latm-task-row-title')
+  return titleEl ? titleEl.scrollWidth : null
+}
+
+/**
+ * Applies `state` to `slot`, moving keyboard focus from a control the change hides to the same
+ * control (`data-latm-row-action`) in the form now shown, so a re-fit (e.g. right after an
+ * in-place row patch restored focus to the full form) never drops focus to `<body>`.
+ */
+function applySlotState(slot: HTMLElement, state: RowPropFitState, width: number): void {
+  const active = slot.ownerDocument.activeElement as HTMLElement | null
+  const focused = active && slot.contains(active) ? active : null
+  setRowPropFitState(slot, state, state === 'shrunk' ? width : undefined)
+  if (!focused || state === 'hidden') return
+  const shown = slot.querySelector<HTMLElement>(
+    `:scope > .latm-row-prop-${state === 'compact' ? 'compact' : 'full'}`
+  )
+  if (!shown || shown.contains(focused)) return
+  const action = focused.getAttribute('data-latm-row-action')
+  const target =
+    (action ? shown.querySelector<HTMLElement>(`[data-latm-row-action="${action}"]`) : null) ??
+    shown.querySelector<HTMLElement>('button:not([disabled])')
+  target?.focus()
 }
 
 const px = (v: string | null | undefined) => {
@@ -176,7 +208,7 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
   }
 
   const measure = (rows: HTMLElement[], listWidth: number) => {
-    type Read = { row: HTMLElement; slots: HTMLElement[]; titleEl: HTMLElement; available: number }
+    type Read = { row: HTMLElement; slots: HTMLElement[]; titleArea: HTMLElement; available: number }
     const reads: Read[] = []
     let rowGap: number | null = null
     let leftGap: number | null = null
@@ -186,10 +218,8 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
     for (const row of rows) {
       const left = row.querySelector<HTMLElement>(':scope > .latm-task-row-left')
       const titleArea = left?.querySelector<HTMLElement>(':scope > .latm-row-title-area')
-      const titleEl = titleArea?.querySelector<HTMLElement>(':scope > .latm-task-row-title')
       const cluster = row.querySelector<HTMLElement>(':scope > .latm-task-row-right')
-      // No title while it is being edited inline: measured once the row is rebuilt.
-      if (!left || !titleArea || !titleEl || !cluster) continue
+      if (!left || !titleArea || !cluster) continue
       const rowRect = row.getBoundingClientRect()
       if (rowRect.width === 0) continue
       if (rowGap === null) {
@@ -202,7 +232,7 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
       const progExtra = prog ? prog.getBoundingClientRect().width + (leftGap ?? 0) : 0
       const available =
         rowRect.right - (padRight ?? 0) - titleArea.getBoundingClientRect().left - (rowGap ?? 0) - progExtra
-      reads.push({ row, slots: rowPropertySlotsOf(cluster), titleEl, available })
+      reads.push({ row, slots: rowPropertySlotsOf(cluster), titleArea, available })
     }
     // Write: draw every variant (compact ones built on first use).
     for (const r of reads) {
@@ -228,12 +258,38 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
       })
       metrics.set(r.row, {
         offset: listWidth - r.available,
-        titleNatural: r.titleEl.scrollWidth,
+        titleArea: r.titleArea,
+        titleNatural: titleNaturalOf(r.titleArea),
         slots: r.slots,
         widths,
       })
     }
     for (const r of reads) r.row.classList.remove(ROW_PROPS_MEASURING_CLASS)
+  }
+
+  /**
+   * The rows of `rows` (freshly rendered, in document order) within `VIEWPORT_MARGIN_PX` of the
+   * viewport: a binary search for the first one, then a walk while they stay in range, so a
+   * full render of thousands of rows reads only the rects it needs. Rows out of order (a
+   * patched row) that the search skips are still fitted by the `IntersectionObserver`.
+   */
+  const rowsNearViewport = (rows: HTMLElement[]): HTMLElement[] => {
+    const top = -VIEWPORT_MARGIN_PX
+    const bottom = win.innerHeight + VIEWPORT_MARGIN_PX
+    let lo = 0
+    let hi = rows.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (rows[mid].getBoundingClientRect().bottom < top) lo = mid + 1
+      else hi = mid
+    }
+    const near: HTMLElement[] = []
+    for (let i = lo; i < rows.length; i++) {
+      const r = rows[i].getBoundingClientRect()
+      if (r.top > bottom) break
+      if (r.bottom >= top) near.push(rows[i])
+    }
+    return near
   }
 
   const fit = () => {
@@ -253,13 +309,7 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
       }
     }
     if (pending.size > 0) {
-      const top = -VIEWPORT_MARGIN_PX
-      const bottom = win.innerHeight + VIEWPORT_MARGIN_PX
-      for (const row of pending) {
-        if (!row.isConnected) continue
-        const r = row.getBoundingClientRect()
-        if (r.bottom >= top && r.top <= bottom) rows.add(row)
-      }
+      for (const row of rowsNearViewport(Array.from(pending).filter((r) => r.isConnected))) rows.add(row)
       pending.clear()
     }
     const unmeasured = Array.from(rows).filter((row) => !metrics.has(row))
@@ -267,16 +317,16 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
     for (const row of rows) {
       const m = metrics.get(row)
       if (!m || m.slots.length === 0) continue
+      if (m.titleNatural === null) m.titleNatural = titleNaturalOf(m.titleArea)
       const plans = planRowPropsFit({
         items: m.widths,
         available: listWidth - m.offset,
         gap: gapOf(row),
-        titleNatural: m.titleNatural,
+        titleNatural: m.titleNatural ?? ROW_TITLE_FLOOR_PX,
       })
       plans.forEach(({ state, width }, i) => {
         const slot = m.slots[i]
-        if (state === 'shrunk') setRowPropFitState(slot, state, width)
-        else if (rowPropFitState(slot) !== state) setRowPropFitState(slot, state)
+        if (state === 'shrunk' || rowPropFitState(slot) !== state) applySlotState(slot, state, width)
       })
     }
   }

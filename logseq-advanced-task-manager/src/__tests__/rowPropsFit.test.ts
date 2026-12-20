@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatShortTimestampDateDisplay } from '../model/dates'
 import { STYLES, TASK_LIST_NARROW_QUERY } from '../styles'
+import { dateSideFromEvent } from '../ui/dateRange'
 import { renderGroupedList, ROW_PROJECT_MIN_CHARS } from '../ui/groupedList'
 import { createUiIcon } from '../ui/icons'
 import {
@@ -9,7 +10,6 @@ import {
   ensureCompactVariant,
   ensureShrinkVariant,
   hasCompactVariant,
-  hasShrinkVariant,
   ROW_PROP_FIT_ATTR,
   rowPropertySlotsOf,
   rowPropFitState,
@@ -217,13 +217,55 @@ describe('List row property slots (groupedList)', () => {
     expect(stamp.textContent).not.toMatch(/\d\d:\d\d/)
   })
 
-  it('renders no dates slot without dates, and no compact form for the ghost project', () => {
+  it('renders no dates or project slot (no ghost controls) while they are unset', () => {
     const list = renderList()
-    const slots = slotsOf(list, bare.ticketId)
-    expect(slots.map((s) => s.getAttribute('data-latm-row-prop'))).toEqual(['project'])
-    expect(hasCompactVariant(slots[0])).toBe(false)
-    expect(hasShrinkVariant(slots[0])).toBe(false)
-    expect(list.querySelector(`[data-latm-task-ticket="${bare.ticketId}"] [data-latm-row-action="date"]`)).toBeNull()
+    expect(slotsOf(list, bare.ticketId)).toEqual([])
+    const row = list.querySelector(`[data-latm-task-ticket="${bare.ticketId}"]`)!
+    expect(row.querySelector('[data-latm-row-action="date"]')).toBeNull()
+    expect(row.querySelector('[data-latm-row-action="project-pick"]')).toBeNull()
+  })
+
+  it('disables the lazily built forms on read-only context rows', () => {
+    // The parent is kept only as a context row for its matching child (not in `tasks`).
+    const parent = createTaskRecord({
+      numericId: 5,
+      title: 'Context parent with a long project',
+      project: project.originalName,
+      labels: ['a'],
+      due: '2027-03-15',
+    })
+    const child = createTaskRecord({ numericId: 6, title: 'Child', parentTask: parent.originalName })
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [parent, child], projects: [project] }) }), {
+      groupBy: 'none',
+      tasks: [child],
+      projects: [project],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+      viewMode: 'list',
+    })
+    expect(list.querySelector(`[data-latm-task-ticket="${parent.ticketId}"]`)!.classList.contains('latm-task-row-context')).toBe(true)
+    const buttons = slotsOf(list, parent.ticketId).flatMap((slot) =>
+      Array.from(ensureCompactVariant(slot)!.querySelectorAll<HTMLButtonElement>('button'))
+    )
+    expect(buttons.length).toBeGreaterThanOrEqual(3)
+    for (const btn of buttons) {
+      expect(btn.disabled).toBe(true)
+      expect(btn.tabIndex).toBe(-1)
+    }
+  })
+
+  it('opens the shown side from anywhere on a single-date compact button', () => {
+    const list = renderList()
+    const [, , dates] = slotsOf(list, full.ticketId)
+    const btn = ensureCompactVariant(dates)!.querySelector<HTMLElement>('[data-latm-row-action="date"]')!
+    vi.spyOn(btn, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 80 } as DOMRect)
+    // A real click on the left half (detail > 0) still targets the Due date it shows.
+    const click = new MouseEvent('click', { detail: 1, clientX: 5 })
+    Object.defineProperty(click, 'target', { value: btn })
+    expect(dateSideFromEvent(click)).toBe('second')
   })
 
   it('keeps the dates slot when only one date is set', () => {
@@ -239,7 +281,7 @@ describe('List row property slots (groupedList)', () => {
       expandedSubtasks: new Set(),
       viewMode: 'list',
     })
-    const [, dates] = slotsOf(list, dueOnly.ticketId)
+    const [dates] = slotsOf(list, dueOnly.ticketId)
     expect(dates.getAttribute('data-latm-row-prop')).toBe('dates')
     expect(ensureCompactVariant(dates)!.textContent).toContain('Mar 15')
   })
@@ -327,6 +369,7 @@ describe('bindRowPropsFit', () => {
 
   beforeEach(() => {
     listWidth = 1000
+    titleNatural.clear()
     variantReads = 0
     rowTop = 0
     FakeRO.all = []
@@ -453,6 +496,39 @@ describe('bindRowPropsFit', () => {
     expect(states(list, long.ticketId)).toEqual(['full', 'full', 'full', 'full'])
   })
 
+  it('moves focus to the same control when its form is swapped', () => {
+    const list = renderList()
+    flush()
+    FakeIO.all[FakeIO.all.length - 1].show(Array.from(list.querySelectorAll('.latm-task-row')))
+    const row = list.querySelector(`[data-latm-task-ticket="${long.ticketId}"]`)!
+    const fullProj = row.querySelector<HTMLElement>('.latm-row-prop-full [data-latm-row-action="project-pick"]')!
+    fullProj.focus()
+    FakeRO.all[FakeRO.all.length - 1].resize(650)
+    flush()
+    const active = document.activeElement as HTMLElement
+    expect(active).not.toBe(fullProj)
+    expect(active.closest('.latm-row-prop-compact')).not.toBeNull()
+    expect(active.getAttribute('data-latm-row-action')).toBe('project-pick')
+  })
+
+  it('fits a row whose title is being edited with the floor, then reads the title once restored', () => {
+    titleNatural.set(long.ticketId, 50)
+    const list = renderList()
+    const title = list.querySelector(`[data-latm-task-ticket="${long.ticketId}"] .latm-task-row-title`)!
+    const input = document.createElement('input')
+    title.replaceWith(input)
+    listWidth = 700
+    flush()
+    // Title unknown: the 200px floor is assumed (budget 299).
+    expect(states(list, long.ticketId)).toEqual(['full', 'shrunk', 'compact', 'compact'])
+    // Esc restores the title in place; the next fit reads its 50px (699px: budget 448).
+    input.replaceWith(title)
+    FakeIO.all[FakeIO.all.length - 1].show(Array.from(list.querySelectorAll('.latm-task-row')))
+    FakeRO.all[FakeRO.all.length - 1].resize(699)
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['full', 'full', 'full', 'compact'])
+  })
+
   it('fits rows rendered out of view once they scroll near it', () => {
     rowTop = 5000
     listWidth = 600
@@ -508,6 +584,10 @@ describe('row property fit stylesheet', () => {
       'display: flex !important;'
     )
     expect(rule('.latm-row-prop,\n.latm-row-prop-variant')).toContain('flex-shrink: 0;')
+    // A slot measured again while shrunk is read at its natural width.
+    const measuring = rule('.latm-row-props-measuring .latm-row-prop')
+    expect(measuring).toContain('max-width: none !important;')
+    expect(STYLES).toContain('.latm-row-props-measuring .latm-row-prop-variant {\n  flex-shrink: 0 !important;\n}')
     expect(rule('.latm-row-prop[data-latm-row-prop-fit="shrunk"] > .latm-row-prop-full')).toContain('min-width: 0;')
   })
 
