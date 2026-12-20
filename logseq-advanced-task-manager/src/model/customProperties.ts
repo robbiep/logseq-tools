@@ -542,7 +542,7 @@ export function splitPageLinkValue(raw: string): string[] {
   const out: string[] = []
   const seen = new Set<string>()
   const add = (name: string) => {
-    const clean = name.replace(/^#/, '').trim()
+    const clean = name.trim().replace(/^#/, '').trim()
     if (clean && !seen.has(clean.toLowerCase())) {
       seen.add(clean.toLowerCase())
       out.push(clean)

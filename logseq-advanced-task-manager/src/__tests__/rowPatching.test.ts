@@ -90,6 +90,21 @@ describe('store change metadata (S6.7)', () => {
     store.upsertLocalEntity({ ...store.getTask(t1.originalName)!, priority: 'Urgent' }, false)
     store.notify()
     expect(store.lastChange.kind).toBe('full')
+
+    // A silent upsert (e.g. Block 1 reconciliation of another task or project) must leave no
+    // pending change that degrades the next unrelated single-task update into `full`.
+    const p1 = createProjectRecord({ numericId: 1, title: 'Alpha' })
+    store.upsertLocalEntity(p1, false)
+    store.upsertLocalEntity({ ...store.getTask(t1.originalName)!, rawBlock1Content: 'status:: TODO' }, false)
+    store.upsertLocalEntities(
+      [
+        { ...store.getTask(t1.originalName)!, order: 'a0' },
+        { ...store.getTask(t2.originalName)!, order: 'a1' },
+      ],
+      false
+    )
+    const next = editTask(store, t2.originalName, { priority: 'Medium' })
+    expect(next).toMatchObject({ kind: 'task-updated', lowerName: t2.lowerName, version: store.version })
   })
 })
 

@@ -5,12 +5,13 @@
  * `status-changed::`, collapsed (the default) stored by omitting the key, reverted by native undo.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { GraphChangedError } from '../data/graphChanged'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { parseBlock1Meta } from '../model/latmBlock1'
 import { parseRawProperties } from '../model/properties'
-import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
+import { answerEmptinessQueries, createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
 
 const TASK = 'Tasks/(T-1) Alpha'
 const PROJECT = 'Projects/(P-1) Launch'
@@ -203,5 +204,122 @@ describe('tasksExpanded persistence (RED-12)', () => {
     await expect(run).rejects.toThrow()
     expect(store.getProject(PROJECT)!.tasksExpanded).toBe(false)
     expect(block1(PROJECT)).not.toContain('tasksExpanded')
+  })
+
+  it('queued across an entity rename suppresses edited:: on the renamed page and writes tasksExpanded there', async () => {
+    answerEmptinessQueries(fake)
+    // Start 500ms before a minute boundary so advancing 1s crosses into a new minute while staying
+    // inside the 2s own-write suppression window (proving suppression, not same-minute dedupe, skips edited::).
+    vi.setSystemTime(new Date(2026, 11, 5, 14, 30, 59, 500))
+    const renamed = 'Tasks/(T-1) Beta'
+    const realRename = fake.Editor.renamePage.getMockImplementation()!
+    let releaseRename!: () => void
+    const renameGate = new Promise<void>((r) => (releaseRename = r))
+    fake.Editor.renamePage.mockImplementationOnce(async (...args: Parameters<typeof realRename>) => {
+      await renameGate
+      return realRename(...args)
+    })
+
+    const renaming = mutations.renameEntity(TASK, 'Beta')
+    await new Promise((r) => setTimeout(r, 10))
+    const toggling = mutations.updateEntityTasksExpanded(store.getTask(TASK)!, true)
+
+    releaseRename()
+    await Promise.all([renaming, toggling])
+
+    const after = store.getTask(renamed)!
+    expect(after).not.toBeNull()
+    expect(after.tasksExpanded).toBe(true)
+    expect(parseBlock1Meta(block1(renamed)).tasksExpanded).toBe(true)
+    // Own-write suppression must target the renamed page, so an echoed change never stamps edited:: again.
+    expect(mutations.isEditedTouchSuppressed(renamed)).toBe(true)
+    const propsAfter = parseRawProperties(block1(renamed))
+    vi.setSystemTime(new Date(2026, 11, 5, 14, 31, 0, 500))
+    expect(await mutations.touchEditedTimeIfNeeded(renamed)).toBe(false)
+    expect(parseRawProperties(block1(renamed))).toEqual(propsAfter)
+  })
+
+  it('skips cleanly when the entity is deleted while a toggle is queued', async () => {
+    const realUpdate = fake.Editor.updateBlock.getMockImplementation()!
+    let releaseFirst!: () => void
+    const gate = new Promise<void>((r) => (releaseFirst = r))
+    fake.Editor.updateBlock.mockImplementationOnce(async (...args: Parameters<typeof realUpdate>) => {
+      await gate
+      return realUpdate(...args)
+    })
+
+    const first = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, true)
+    const second = mutations.updateEntityTasksExpanded(store.getTask(TASK)!, true)
+    await new Promise((r) => setTimeout(r, 10))
+    store.removeLocalEntity(TASK)
+    releaseFirst()
+
+    await first
+    await expect(second).resolves.toBeUndefined()
+    // Only the first write ran; the queued toggle saw the entity was deleted and skipped cleanly.
+    expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips cleanly across a graph switch without corrupting the new graph queue state', async () => {
+    const realUpdate = fake.Editor.updateBlock.getMockImplementation()!
+    let releaseFirst!: () => void
+    const gate = new Promise<void>((r) => (releaseFirst = r))
+    fake.Editor.updateBlock.mockImplementationOnce(async (...args: Parameters<typeof realUpdate>) => {
+      await gate
+      return realUpdate(...args)
+    })
+
+    const oldUuid = store.getTask(TASK)!.uuid!
+    const first = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, true)
+    const second = mutations.updateEntityTasksExpanded(store.getTask(TASK)!, true)
+    await new Promise((r) => setTimeout(r, 10))
+
+    // Switch graphs while both old writes are pending; seed a new entity reusing the same uuid.
+    store.resetForGraphChange()
+    mutations.resetForGraphChange()
+    const newTask = {
+      ...store.getTask(TASK)!,
+      entityType: 'task' as const,
+      uuid: oldUuid,
+      originalName: TASK,
+      lowerName: TASK.toLowerCase(),
+      ticketId: 'T-1',
+      numericId: 1,
+      title: 'Alpha',
+      status: 'TODO',
+      project: null,
+      priority: null,
+      scheduled: null,
+      due: null,
+      parentTask: null,
+      labels: [],
+      order: null,
+      rawBlock1Content: 'status:: TODO',
+      hasPropertiesBlock: true,
+      statusHistory: [],
+      propsExpanded: false,
+      tasksExpanded: false,
+      customProperties: {},
+    }
+    store.upsertLocalEntity(newTask, false)
+
+    // Hold the new graph's toggle too, then let the old graph's writes fail with GraphChangedError.
+    let releaseNew!: () => void
+    const newGate = new Promise<void>((r) => (releaseNew = r))
+    fake.Editor.updateBlock.mockImplementationOnce(async (...args: Parameters<typeof realUpdate>) => {
+      await newGate
+      return realUpdate(...args)
+    })
+    const newToggle = mutations.updateEntityTasksExpanded(store.getTask(TASK)!, true)
+
+    releaseFirst()
+    await expect(first).rejects.toThrow(GraphChangedError)
+    await expect(second).rejects.toThrow(GraphChangedError)
+    // Old epoch cleanup must not touch the new graph's state or revert its optimistic toggle.
+    expect(store.getTask(TASK)!.tasksExpanded).toBe(true)
+
+    releaseNew()
+    await newToggle
+    expect(store.getTask(TASK)!.tasksExpanded).toBe(true)
   })
 })

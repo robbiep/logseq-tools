@@ -165,4 +165,122 @@ describe('propsExpanded persistence (RED-2)', () => {
     expect(fake.Editor.prependBlockInPage).not.toHaveBeenCalled()
     expect(store.getTask(TASK)!.propsExpanded).toBe(false)
   })
+
+  it('rapid double-toggle (false -> true -> false) where both writes fail reverts to confirmed false with no bogus true unconfirmedWrites guard', async () => {
+    fake.Editor.getPageBlocksTree
+      .mockRejectedValueOnce(new Error('disk full 1'))
+      .mockRejectedValueOnce(new Error('disk full 2'))
+    const expand = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, true)
+    const collapse = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, false)
+    expect(store.getTask(TASK)!.propsExpanded).toBe(false)
+
+    await expect(expand).rejects.toThrow(/disk full 1/)
+    await expect(collapse).rejects.toThrow(/disk full 2/)
+
+    // Must stay at the true confirmed value (`false`), never revert to the first failed optimistic `true`.
+    expect(store.getTask(TASK)!.propsExpanded).toBe(false)
+    expect(block1(TASK)).not.toContain('propsExpanded')
+    // A subsequent read of Block 1 agrees with `false` and is not blocked by a bogus `true` guard.
+    await store.refreshPages([TASK])
+    expect(store.getTask(TASK)!.propsExpanded).toBe(false)
+  })
+
+  it('rapid double-toggle (false -> true -> false) where the first succeeds and the second fails reverts to confirmed true', async () => {
+    const real = fake.Editor.updateBlock.getMockImplementation()!
+    fake.Editor.updateBlock
+      .mockImplementationOnce(real)
+      .mockRejectedValueOnce(new Error('disk full 2'))
+
+    const expand = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, true)
+    const collapse = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, false)
+
+    await expand
+    await expect(collapse).rejects.toThrow(/disk full 2/)
+
+    expect(store.getTask(TASK)!.propsExpanded).toBe(true)
+    expect(parseBlock1Meta(block1(TASK)).propsExpanded).toBe(true)
+  })
+
+  it('expanding Properties and immediately editing status/custom property preserves both on disk and in the store', async () => {
+    store.updateGraphState(
+      { customProperties: [{ key: 'budget', label: 'Budget', type: 'number', appliesTo: 'both' }] },
+      { persist: false }
+    )
+    const realUpdate = fake.Editor.updateBlock.getMockImplementation()!
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((r) => (releaseFirst = r))
+    fake.Editor.updateBlock.mockImplementationOnce(async (...args: Parameters<typeof realUpdate>) => {
+      await firstGate
+      return realUpdate(...args)
+    })
+
+    const toggle = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, true)
+    const statusEdit = mutations.updateTaskFields(TASK, { status: 'In Progress' }, { syncTodos: false })
+    const customEdit = mutations.updateCustomProperty(store.getTask(TASK)!, 'budget', '42')
+
+    // Let the queued writes settle behind the first held write before releasing.
+    await new Promise((r) => setTimeout(r, 10))
+    releaseFirst()
+    await Promise.all([toggle, statusEdit, customEdit])
+
+    const saved = store.getTask(TASK)!
+    expect(saved.propsExpanded).toBe(true)
+    expect(saved.status).toBe('In Progress')
+    expect(saved.customProperties.budget).toBe('42')
+    expect(parseBlock1Meta(block1(TASK)).propsExpanded).toBe(true)
+    expect(parseRawProperties(block1(TASK))).toMatchObject({ status: 'In Progress', budget: '42' })
+  })
+
+  it('toggling Properties while a field edit is in flight keeps both on disk and in the store', async () => {
+    const realUpdate = fake.Editor.updateBlock.getMockImplementation()!
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((r) => (releaseFirst = r))
+    fake.Editor.updateBlock.mockImplementationOnce(async (...args: Parameters<typeof realUpdate>) => {
+      await firstGate
+      return realUpdate(...args)
+    })
+
+    const fieldEdit = mutations.updateProjectFields(PROJECT, { priority: 'High' })
+    await new Promise((r) => setTimeout(r, 10))
+    const toggle = mutations.updateEntityPropsExpanded(store.getProject(PROJECT)!, true)
+    expect(store.getProject(PROJECT)!.propsExpanded).toBe(true)
+
+    releaseFirst()
+    await fieldEdit
+    // Finishing the earlier field edit must never clobber the pending optimistic toggle.
+    expect(store.getProject(PROJECT)!.propsExpanded).toBe(true)
+    expect(store.getProject(PROJECT)!.priority).toBe('High')
+
+    await toggle
+    expect(store.getProject(PROJECT)!.propsExpanded).toBe(true)
+    expect(store.getProject(PROJECT)!.priority).toBe('High')
+    expect(parseBlock1Meta(block1(PROJECT)).propsExpanded).toBe(true)
+    expect(parseRawProperties(block1(PROJECT)).priority).toBe('High')
+  })
+
+  it('serializes a toggle with applyTaskFields even when the cached record has no uuid', async () => {
+    // Strip uuid from the cached record to exercise the resolved-pageUuid lock key path.
+    const withoutUuid = { ...store.getTask(TASK)!, uuid: undefined }
+    store.upsertLocalEntity(withoutUuid, false)
+
+    const realUpdate = fake.Editor.updateBlock.getMockImplementation()!
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((r) => (releaseFirst = r))
+    fake.Editor.updateBlock.mockImplementationOnce(async (...args: Parameters<typeof realUpdate>) => {
+      await firstGate
+      return realUpdate(...args)
+    })
+
+    const toggle = mutations.updateEntityPropsExpanded(store.getTask(TASK)!, true)
+    const fieldEdit = mutations.updateTaskFields(TASK, { priority: 'High' }, { syncTodos: false })
+
+    await new Promise((r) => setTimeout(r, 10))
+    releaseFirst()
+    await Promise.all([toggle, fieldEdit])
+
+    expect(store.getTask(TASK)!.propsExpanded).toBe(true)
+    expect(store.getTask(TASK)!.priority).toBe('High')
+    expect(parseBlock1Meta(block1(TASK)).propsExpanded).toBe(true)
+    expect(parseRawProperties(block1(TASK)).priority).toBe('High')
+  })
 })
