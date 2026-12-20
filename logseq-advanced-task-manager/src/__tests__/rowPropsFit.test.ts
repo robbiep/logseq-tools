@@ -227,7 +227,7 @@ describe('List row property slots (groupedList)', () => {
   })
 
   it('keeps the dates slot when only one date is set', () => {
-    const dueOnly = createTaskRecord({ numericId: 3, title: 'Due only', due: '2026-12-20' })
+    const dueOnly = createTaskRecord({ numericId: 3, title: 'Due only', due: '2027-03-15' })
     const list = document.createElement('div')
     document.body.appendChild(list)
     renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [dueOnly] }) }), {
@@ -241,7 +241,7 @@ describe('List row property slots (groupedList)', () => {
     })
     const [, dates] = slotsOf(list, dueOnly.ticketId)
     expect(dates.getAttribute('data-latm-row-prop')).toBe('dates')
-    expect(ensureCompactVariant(dates)!.textContent).toContain('Dec 20')
+    expect(ensureCompactVariant(dates)!.textContent).toContain('Mar 15')
   })
 
   it('cuts the project name to 10 characters, then shows the folder icon', () => {
