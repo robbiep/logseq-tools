@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TaskViewMode } from '../model/types'
 import {
   ENTITY_COMPACT_HEADER_QUERY,
   STYLES,
   TASK_LIST_CONTAINER_SELECTOR,
+  TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS,
+  TASK_LIST_NARROW_GHOST_RULES,
   TASK_LIST_NARROW_HIDDEN_SELECTORS,
+  TASK_LIST_NARROW_MAX_WIDTH_PX,
   TASK_LIST_NARROW_QUERY,
   TASK_LIST_NARROW_RULES,
 } from '../styles'
@@ -42,6 +45,7 @@ const tasks = [parent, child, plain]
 let list: HTMLElement
 
 afterEach(() => {
+  vi.restoreAllMocks()
   document.body.innerHTML = ''
 })
 
@@ -165,5 +169,173 @@ describe('RED-14 narrow List view rows: rendered list', () => {
   it('omits the subtask chevron when subtasks are off', () => {
     render('list', false)
     expect(list.querySelector('[data-latm-subtask-toggle]')).toBeNull()
+  })
+
+  it('keeps checkboxes visible while .latm-has-selection is active so narrow lists never trap selection', () => {
+    render('list')
+    const chk = rowOf(parent.ticketId).querySelector<HTMLInputElement>('.latm-row-select')!
+    expect(isHidden(chk)).toBe(true)
+
+    chk.click()
+    expect(list.classList.contains('latm-has-selection')).toBe(true)
+    const checkboxes = Array.from(list.querySelectorAll('input[type="checkbox"]'))
+    for (const box of checkboxes) expect(isHidden(box), box.outerHTML).toBe(false)
+    // Progress pill and right cluster stay hidden below 460px during selection.
+    expect(isHidden(rowOf(parent.ticketId).querySelector('.latm-progress-pill')!)).toBe(true)
+    expect(isHidden(rowOf(parent.ticketId).querySelector('.latm-task-row-right')!)).toBe(true)
+
+    // Clearing selection returns checkboxes to hidden narrow-row rest state.
+    chk.click()
+    expect(list.classList.contains('latm-has-selection')).toBe(false)
+    for (const box of checkboxes) expect(isHidden(box), box.outerHTML).toBe(true)
+  })
+})
+
+describe('RED-CLEAN-2 narrow drag ghosts and reconciled compact rules', () => {
+  const ghostHiddenSelector = TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(', ')
+  const isGhostHidden = (el: Element) =>
+    el.matches(ghostHiddenSelector) || el.parentElement?.closest(ghostHiddenSelector) != null
+
+  function pointer(type: string, clientX: number, clientY: number): Event {
+    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 })
+    Object.defineProperty(ev, 'pointerId', { value: 1, configurable: true })
+    return ev
+  }
+
+  function startDragInList(opts: {
+    viewMode: TaskViewMode
+    listWidth: number
+    wrapperClass?: string
+    selectFirst?: boolean
+  }) {
+    const host = document.createElement('div')
+    if (opts.wrapperClass) host.className = opts.wrapperClass
+    list = document.createElement('div')
+    host.appendChild(list)
+    document.body.appendChild(host)
+
+    const ctx = createMockUiContext({ store: createMockStore({ tasks, projects: [project] }) })
+    renderGroupedList(list, ctx, {
+      groupBy: 'status',
+      tasks,
+      projects: [project],
+      showCompleted: true,
+      showSubtasks: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set([parent.lowerName]),
+      activeSortBy: 'created',
+      viewMode: opts.viewMode,
+    })
+
+    if (opts.selectFirst) {
+      rowOf(parent.ticketId).querySelector<HTMLInputElement>('.latm-row-select')!.click()
+    }
+
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, opts.listWidth, 240))
+    const row = rowOf(parent.ticketId)
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, opts.listWidth, 35))
+    const handle = row.querySelector<HTMLElement>('[data-latm-drag-handle]')!
+    handle.dispatchEvent(pointer('pointerdown', 10, 10))
+    document.dispatchEvent(pointer('pointermove', 10, 40))
+
+    const overlay = document.querySelector<HTMLElement>('[data-latm-mount="drag-overlay"]')!
+    return {
+      overlay,
+      finish: () => document.dispatchEvent(pointer('pointerup', 10, 40)),
+    }
+  }
+
+  it('reconciles compact task-row rules with single-line narrow rows without breaking Projects List', () => {
+    const rule = (selector: string, css = STYLES) => {
+      const start = css.indexOf(`\n${selector} {`)
+      expect(start, selector).toBeGreaterThanOrEqual(0)
+      return css.slice(start, css.indexOf('}', start))
+    }
+    const compactRow = rule(':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row')
+    const compactLeft = rule(':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left')
+    const compactRight = rule(':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-right')
+    expect(compactRow).not.toContain('flex-wrap: wrap;')
+    expect(compactLeft).not.toContain('min-width: 150px;')
+    expect(compactRight).not.toContain('flex-wrap: wrap;')
+    // Projects List compact rows keep their existing wrapping behavior.
+    expect(rule('.latm-hub-compact .latm-proj-list-row')).toContain('flex-wrap: wrap;')
+  })
+
+  it('emits narrow drag-ghost rules after TASK_LIST_NARROW_QUERY and before compact header query', () => {
+    const ghostAt = STYLES.indexOf(TASK_LIST_NARROW_GHOST_RULES.trim())
+    expect(ghostAt).toBeGreaterThan(STYLES.indexOf(`${TASK_LIST_NARROW_QUERY} {`))
+    expect(ghostAt).toBeLessThan(STYLES.indexOf(`${ENTITY_COMPACT_HEADER_QUERY} {`))
+    expect(TASK_LIST_NARROW_GHOST_RULES).toContain('overflow: hidden;')
+    expect(TASK_LIST_NARROW_GHOST_RULES).toContain('flex-wrap: nowrap;')
+    expect(TASK_LIST_NARROW_MAX_WIDTH_PX).toBe(459.98)
+  })
+
+  it('propagates narrow and compact classes onto drag overlay in < 460px Right Sidebar lists', () => {
+    const { overlay, finish } = startDragInList({
+      viewMode: 'list',
+      listWidth: 320,
+      wrapperClass: 'latm-hub latm-hub-compact',
+    })
+    try {
+      expect(overlay.classList.contains('latm-task-list-narrow')).toBe(true)
+      expect(overlay.classList.contains('latm-hub-compact')).toBe(true)
+      expect(overlay.classList.contains('latm-has-selection')).toBe(false)
+      const ghost = overlay.querySelector('.latm-drag-ghost')!
+      expect(isGhostHidden(ghost.querySelector('.latm-row-select')!)).toBe(true)
+      expect(isGhostHidden(ghost.querySelector('.latm-progress-pill')!)).toBe(true)
+      expect(isGhostHidden(ghost.querySelector('.latm-task-row-right')!)).toBe(true)
+    } finally {
+      finish()
+    }
+  })
+
+  it('propagates narrow + entity-compact + selection state onto drag overlay when dragging selected narrow rows', () => {
+    const { overlay, finish } = startDragInList({
+      viewMode: 'list',
+      listWidth: 360,
+      wrapperClass: 'latm-entity-compact',
+      selectFirst: true,
+    })
+    try {
+      expect(overlay.classList.contains('latm-task-list-narrow')).toBe(true)
+      expect(overlay.classList.contains('latm-entity-compact')).toBe(true)
+      expect(overlay.classList.contains('latm-has-selection')).toBe(true)
+      const ghost = overlay.querySelector('.latm-drag-ghost')!
+      // Selection active: checkbox stays visible in the ghost while progress pill & right cluster stay hidden.
+      expect(isGhostHidden(ghost.querySelector('.latm-row-select')!)).toBe(false)
+      expect(isGhostHidden(ghost.querySelector('.latm-progress-pill')!)).toBe(true)
+      expect(isGhostHidden(ghost.querySelector('.latm-task-row-right')!)).toBe(true)
+    } finally {
+      finish()
+    }
+  })
+
+  it('propagates narrow state without compact class in narrow main-view lists, and omits narrow in wide or table views', () => {
+    const narrowMain = startDragInList({ viewMode: 'list', listWidth: 420 })
+    try {
+      expect(narrowMain.overlay.classList.contains('latm-task-list-narrow')).toBe(true)
+      expect(narrowMain.overlay.classList.contains('latm-hub-compact')).toBe(false)
+    } finally {
+      narrowMain.finish()
+    }
+
+    const wide = startDragInList({ viewMode: 'list', listWidth: 500 })
+    try {
+      expect(wide.overlay.classList.contains('latm-task-list-narrow')).toBe(false)
+    } finally {
+      wide.finish()
+    }
+
+    const narrowTable = startDragInList({
+      viewMode: 'table',
+      listWidth: 320,
+      wrapperClass: 'latm-hub latm-hub-compact',
+    })
+    try {
+      expect(narrowTable.overlay.classList.contains('latm-task-list-narrow')).toBe(false)
+      expect(narrowTable.overlay.classList.contains('latm-hub-compact')).toBe(true)
+    } finally {
+      narrowTable.finish()
+    }
   })
 })

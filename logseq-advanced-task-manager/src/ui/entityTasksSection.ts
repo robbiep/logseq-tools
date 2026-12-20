@@ -6,6 +6,7 @@ import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { closePopover, POPOVER_KEYS } from './popoverManager'
 import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
+import { applyRowHeights, captureRowLayout, type RowLayoutSnapshot } from './rowLayout'
 import { bindScrollShadows } from './scrollShadows'
 import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuard'
 
@@ -82,8 +83,8 @@ export interface EntityTasksSectionOptions {
    * and names the sort in its title. Re-read on every Display `refresh()`. Omit when there is no sort.
    */
   displaySortLabel?: () => string | null
-  /** Renders the (filtered) list into `listWrap`. */
-  renderList: (listWrap: HTMLElement) => void
+  /** Renders the (filtered) list into `listWrap`, using `bulkBarHost` mounted above the scroller. */
+  renderList: (listWrap: HTMLElement, bulkBarHost: HTMLElement) => void
 }
 
 export interface EntityTasksSection {
@@ -92,12 +93,102 @@ export interface EntityTasksSection {
   destroy: () => void
 }
 
+/** Transient UI state preserved across full header re-renders for the same entity. */
+export interface EntityTasksSectionSnapshot {
+  entityKey: string
+  scrollTop: number | null
+  rowLayout: RowLayoutSnapshot | null
+  searchFocus: {
+    selectionStart: number | null
+    selectionEnd: number | null
+    selectionDirection: 'forward' | 'backward' | 'none' | null
+  } | null
+}
+
+function tasksSectionEntityKey(entity: Pick<EntityRecord, 'entityType' | 'ticketId'>): string {
+  return `${entity.entityType}:${entity.ticketId}`
+}
+
+/**
+ * Captures the Tasks/Subtasks scroll position and active search input focus/selection from
+ * `container` before a header re-render tears down its DOM. Returns `null` when `container` does
+ * not currently hold a section for `entity`.
+ */
+export function captureEntityTasksSectionState(
+  container: HTMLElement,
+  entity: Pick<EntityRecord, 'entityType' | 'ticketId'>
+): EntityTasksSectionSnapshot | null {
+  const entityKey = tasksSectionEntityKey(entity)
+  const section = container.querySelector<HTMLElement>('[data-latm-tasks-section]')
+  if (!section || section.getAttribute('data-latm-tasks-entity') !== entityKey) return null
+
+  const scrollEl = section.querySelector<HTMLElement>('[data-latm-tasks-scroll]')
+  const scrollTop = scrollEl ? scrollEl.scrollTop : null
+  const listEl = scrollEl?.querySelector<HTMLElement>('[data-latm-grouped-list="true"]') ?? null
+  const rowLayout = listEl ? captureRowLayout(listEl) : null
+
+  const doc = container.ownerDocument
+  const searchInput = section.querySelector<HTMLInputElement>('[data-latm-tasks-search-input]')
+  const searchFocus =
+    searchInput && doc.activeElement === searchInput
+      ? {
+          selectionStart: searchInput.selectionStart,
+          selectionEnd: searchInput.selectionEnd,
+          selectionDirection: searchInput.selectionDirection,
+        }
+      : null
+
+  return { entityKey, scrollTop, rowLayout, searchFocus }
+}
+
+/**
+ * Restores a snapshot from `captureEntityTasksSectionState` after the rebuilt header has been
+ * attached to `container`, keeping scroll position, scroll edge shadows, and search input cursor
+ * intact across store-triggered re-renders.
+ */
+export function restoreEntityTasksSectionState(
+  container: HTMLElement,
+  snapshot: EntityTasksSectionSnapshot | null
+): void {
+  if (!snapshot) return
+  const section = container.querySelector<HTMLElement>('[data-latm-tasks-section]')
+  if (!section || section.getAttribute('data-latm-tasks-entity') !== snapshot.entityKey) return
+
+  if (snapshot.scrollTop !== null) {
+    const scrollEl = section.querySelector<HTMLElement>('[data-latm-tasks-scroll]')
+    if (scrollEl) {
+      if (snapshot.rowLayout && snapshot.rowLayout.heights.size > 0) {
+        applyRowHeights(scrollEl, snapshot.rowLayout)
+      }
+      scrollEl.scrollTop = snapshot.scrollTop
+      liveSections.get(container)?.updateScrollShadows()
+    }
+  }
+
+  if (snapshot.searchFocus) {
+    const input = section.querySelector<HTMLInputElement>('[data-latm-tasks-search-input]')
+    if (input) {
+      input.focus({ preventScroll: true })
+      const len = input.value.length
+      const start = Math.min(snapshot.searchFocus.selectionStart ?? len, len)
+      const end = Math.min(snapshot.searchFocus.selectionEnd ?? start, len)
+      try {
+        input.setSelectionRange(start, end, snapshot.searchFocus.selectionDirection ?? undefined)
+      } catch {
+        // Ignore selection restoration errors on unsupported inputs
+      }
+    }
+  }
+}
+
 interface LiveSection {
   displayBtn: HTMLElement | null
   renderDisplayBody: (body: HTMLElement, refresh: () => void) => void
   refreshList: () => void
   /** Re-applies the Display button's sort indicator (`displaySortLabel`). */
   syncDisplayIndicator: () => void
+  /** Re-syncs scroll edge shadows after programmatic scroll restoration. */
+  updateScrollShadows: () => void
 }
 
 /**
@@ -150,6 +241,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   const section = doc.createElement('div')
   section.className = 'latm-subtasks-card latm-tasks-section'
   section.setAttribute('data-latm-tasks-section', opts.kind)
+  section.setAttribute('data-latm-tasks-entity', tasksSectionEntityKey(opts.entity))
   section.setAttribute('data-latm-tasks-state', collapsed ? 'collapsed' : 'expanded')
 
   const header = doc.createElement('div')
@@ -250,19 +342,26 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   section.appendChild(header)
 
   let refreshList = () => {}
+  let updateScrollShadows = () => {}
   let destroy = () => {}
 
   if (!collapsed) {
     let searchRow: HTMLElement | null = null
     let query = opts.search
+    // Mounted outside `.latm-tasks-scroll` so selecting rows in a short (1-2 task) list never
+    // clips the bulk bar or covers the rows inside the scroll box.
+    const bulkBarHost = doc.createElement('div')
+    bulkBarHost.className = 'latm-bulk-bar-host latm-tasks-bulk-bar-host'
+    bulkBarHost.style.display = 'none'
     const shell = doc.createElement('div')
     shell.className = 'latm-subtasks-list-shell latm-tasks-scroll'
     shell.setAttribute('data-latm-tasks-scroll', '')
     const listWrap = doc.createElement('div')
     shell.appendChild(listWrap)
     const shadows = bindScrollShadows(shell, { content: listWrap })
+    updateScrollShadows = () => shadows.update()
     refreshList = () => {
-      opts.renderList(listWrap)
+      opts.renderList(listWrap, bulkBarHost)
       shadows.update()
     }
 
@@ -318,7 +417,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       opts.onSearchOpenChange(true)
       const { row, input } = buildSearchRow()
       searchRow = row
-      section.insertBefore(row, shell)
+      section.insertBefore(row, bulkBarHost)
       syncSearchBtn(true)
       input.focus()
     }
@@ -346,7 +445,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       section.appendChild(searchRow)
     }
     syncSearchBtn(opts.searchOpen)
-    section.appendChild(shell)
+    section.append(bulkBarHost, shell)
     refreshList()
     destroy = () => shadows.destroy()
   }
@@ -368,6 +467,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     renderDisplayBody: opts.renderDisplayBody,
     refreshList,
     syncDisplayIndicator,
+    updateScrollShadows,
   }
   liveSections.set(opts.owner, live)
   adoptDisplayPopover(opts.owner, displayBtn)

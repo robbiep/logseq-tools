@@ -32,9 +32,11 @@ import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
 import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
 import {
+  captureEntityTasksSectionState,
   closeTasksDisplayPopoverIn,
   createEntityTasksSection,
   createShowCompletedToggle,
+  restoreEntityTasksSectionState,
 } from './entityTasksSection'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
@@ -126,6 +128,7 @@ export function renderProjectHeader(
   const allTasks = store.getAllTasks()
   const prog = getProjectProgress(project.lowerName, allTasks, settings)
 
+  const tasksSectionSnapshot = captureEntityTasksSectionState(container, project)
   releaseProjectHeader(container)
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
@@ -401,7 +404,7 @@ export function renderProjectHeader(
     persistGraphStatePatch(ctx, { viewSorts: nextMap })
   }
 
-  const renderList = (listWrap: HTMLElement) => {
+  const renderList = (listWrap: HTMLElement, bulkBarHost: HTMLElement) => {
     const filter = {
       ...createDefaultFilterState(settings),
       search: viewState.search,
@@ -434,6 +437,9 @@ export function renderProjectHeader(
       expandedSubtasks: viewState.expandedSubtasks,
       selectedTasks: viewState.selectedTasks,
       selectionAnchor: viewState.selectionAnchor,
+      bulkBarHost,
+      dismissSelectionOnOutsideClick: true,
+      selectRowsOnClickWhenSelecting: true,
       onReorderTasks: (req) => {
         void handleTaskListReorder({
           ctx,
@@ -452,7 +458,7 @@ export function renderProjectHeader(
           selectionAnchor: viewState.selectionAnchor!,
           onApplyCustomSort: () => {
             persistProjectSort('custom', 'asc')
-            if (listWrap.isConnected) renderList(listWrap)
+            if (listWrap.isConnected) renderList(listWrap, bulkBarHost)
           },
         })
       },
@@ -514,6 +520,7 @@ export function renderProjectHeader(
   activeControllers.push(tasksSection)
   card.appendChild(tasksSection.el)
   container.appendChild(card)
+  restoreEntityTasksSectionState(container, tasksSectionSnapshot)
   flushPendingKeyboardGrabFocus(container)
 }
 
