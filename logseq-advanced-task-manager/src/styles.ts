@@ -2307,6 +2307,14 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 22%, transparent);
 }
 
+/* RED-14: the compact List row labels control (tag icon + count, ui/metaPill.ts). Its resting
+   background is see-through like the label chips it stands for (the progress pill's
+   --ls-tertiary-background-color is opaque in Logseq themes, a solid block over row hover and
+   selection tints); the hover / focus tint above still applies. */
+.latm-labels-compact-btn:not(:hover):not(:focus-visible) {
+  background: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 12%, transparent);
+}
+
 .latm-progress-bar-wrap {
   display: inline-flex;
   align-items: center;

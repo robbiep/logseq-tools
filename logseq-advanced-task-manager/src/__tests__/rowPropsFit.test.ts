@@ -593,6 +593,13 @@ describe('row property fit stylesheet', () => {
     expect(rule('.latm-row-prop[data-latm-row-prop-fit="shrunk"] > .latm-row-prop-full')).toContain('min-width: 0;')
   })
 
+  it('gives the compact labels control a see-through background, unlike the opaque progress pill', () => {
+    const resting = rule('.latm-labels-compact-btn:not(:hover):not(:focus-visible)')
+    expect(resting).toContain('background: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 12%, transparent);')
+    // Same look on hover / focus as the `+N` badge.
+    expect(rule('.latm-labels-more-btn:hover,\n.latm-labels-more-btn:focus-visible')).toContain('22%, transparent')
+  })
+
   it('keeps the controls left of a fitted title from shrinking; no List row rule wraps', () => {
     expect(rule('.latm-row-props-fit .latm-task-row-left > :not(.latm-row-title-area)')).toContain('flex-shrink: 0;')
     // RED-CLEAN-2 dropped the compact rows' wrapping: rows stay on one line without an override.
