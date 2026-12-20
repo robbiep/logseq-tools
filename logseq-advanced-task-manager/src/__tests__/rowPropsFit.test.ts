@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatShortTimestampDateDisplay } from '../model/dates'
-import { STYLES, TASK_LIST_NARROW_QUERY } from '../styles'
+import { STYLES, TASK_LIST_NARROW_MAX_WIDTH_PX, TASK_LIST_NARROW_QUERY } from '../styles'
 import { dateSideFromEvent } from '../ui/dateRange'
 import { renderGroupedList, ROW_PROJECT_MIN_CHARS } from '../ui/groupedList'
 import { createUiIcon } from '../ui/icons'
@@ -20,7 +20,6 @@ import {
   planRowPropsFit,
   ROW_PROPS_FIT_CLASS,
   ROW_TITLE_FLOOR_PX,
-  TASK_LIST_NARROW_MAX_PX,
   type RowPropWidths,
 } from '../ui/rowPropsFit'
 import {
@@ -485,8 +484,11 @@ describe('bindRowPropsFit', () => {
     expect(variantReads).toBe(reads)
 
     // Below 460px the narrow layout hides the cluster: states are left as they were.
-    expect(TASK_LIST_NARROW_MAX_PX).toBe(460)
-    expect(TASK_LIST_NARROW_QUERY).toContain(`${TASK_LIST_NARROW_MAX_PX - 0.02}px`)
+    // Same threshold as the narrow CSS and drag ghosts (RED-CLEAN-2's shared constant).
+    expect(TASK_LIST_NARROW_QUERY).toContain(`${TASK_LIST_NARROW_MAX_WIDTH_PX}px`)
+    ro.resize(TASK_LIST_NARROW_MAX_WIDTH_PX)
+    flush()
+    expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'hidden', 'hidden'])
     ro.resize(455)
     flush()
     expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'hidden', 'hidden'])
@@ -591,13 +593,18 @@ describe('row property fit stylesheet', () => {
     expect(rule('.latm-row-prop[data-latm-row-prop-fit="shrunk"] > .latm-row-prop-full')).toContain('min-width: 0;')
   })
 
-  it('keeps fitted rows on one line, after the compact rules that wrap them', () => {
-    expect(rule('.latm-row-props-fit .latm-task-row,\n.latm-row-props-fit .latm-task-row-right')).toContain(
-      'flex-wrap: nowrap;'
-    )
+  it('keeps the controls left of a fitted title from shrinking; no List row rule wraps', () => {
     expect(rule('.latm-row-props-fit .latm-task-row-left > :not(.latm-row-title-area)')).toContain('flex-shrink: 0;')
-    expect(STYLES.indexOf('\n.latm-row-props-fit .latm-task-row,')).toBeGreaterThan(
-      STYLES.indexOf(':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row {')
-    )
+    // RED-CLEAN-2 dropped the compact rows' wrapping: rows stay on one line without an override.
+    for (const sel of [
+      '.latm-task-row',
+      '.latm-task-row-left',
+      '.latm-task-row-right',
+      ':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row',
+      ':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left',
+    ]) {
+      expect(rule(sel)).not.toContain('flex-wrap: wrap')
+      expect(rule(sel)).not.toContain('min-width: 150px')
+    }
   })
 })

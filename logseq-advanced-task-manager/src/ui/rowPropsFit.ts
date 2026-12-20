@@ -35,6 +35,7 @@
  * `ResizeObserver` / `IntersectionObserver` (jsdom) nothing binds and rows keep every property.
  */
 
+import { TASK_LIST_NARROW_MAX_WIDTH_PX } from '../styles'
 import {
   ensureCompactVariant,
   ensureShrinkVariant,
@@ -48,8 +49,6 @@ import {
 
 /** Room the title always keeps before properties give way, px (less for a shorter title). */
 export const ROW_TITLE_FLOOR_PX = 200
-/** Lists narrower than this use the narrow layout (no properties); kept in step with styles.ts. */
-export const TASK_LIST_NARROW_MAX_PX = 460
 /** On a list whose rows are fitted: rows never wrap (styles.ts). */
 export const ROW_PROPS_FIT_CLASS = 'latm-row-props-fit'
 /** On a row while its variants are measured: every variant is drawn (styles.ts). */
@@ -296,8 +295,9 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
     if (destroyed || !list.isConnected) return
     const listWidth = list.getBoundingClientRect().width
     lastWidth = listWidth
-    // Narrow lists hide every property (CSS); their rows are fitted once the list widens.
-    if (listWidth < TASK_LIST_NARROW_MAX_PX) return
+    // Narrow lists hide every property (CSS, `TASK_LIST_NARROW_QUERY`); their rows are fitted
+    // once the list widens. Same threshold and comparison as the narrow drag ghosts (`beginDrag`).
+    if (listWidth <= TASK_LIST_NARROW_MAX_WIDTH_PX) return
     const rows = new Set<HTMLElement>()
     for (const row of visible) {
       if (row.isConnected) {

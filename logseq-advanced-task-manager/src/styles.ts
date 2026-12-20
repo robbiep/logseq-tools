@@ -6573,19 +6573,10 @@ ${TASKS_SECTION_NARROW_QUERY} {
 ${TASKS_SECTION_NARROW_RULES}
 }
 
-/* RED-14: a List whose rows are fitted (ROW_PROPS_FIT_CLASS, ui/rowPropsFit.ts): rows stay on
-   one line (properties compress / hide instead of wrapping, compact Hub and sidebar included)
-   and the controls left of the title never shrink, so the title starts at a fixed offset.
-   After the compact row rules (same specificity) it overrides. */
-.latm-row-props-fit .latm-task-row,
-.latm-row-props-fit .latm-task-row-right {
-  flex-wrap: nowrap;
-}
-
-.latm-row-props-fit .latm-task-row-left {
-  min-width: 0;
-}
-
+/* RED-14: a List whose rows are fitted (ROW_PROPS_FIT_CLASS, ui/rowPropsFit.ts; also set on the
+   drag overlay of such a list): List rows never wrap (compact rows included, RED-CLEAN-2), and here
+   the controls left of the title never shrink either, so the title starts at the fixed offset
+   the fit measured once per row. */
 .latm-row-props-fit .latm-task-row-left > :not(.latm-row-title-area) {
   flex-shrink: 0;
 }
