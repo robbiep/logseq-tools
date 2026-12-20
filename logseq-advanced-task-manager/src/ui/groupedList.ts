@@ -1,6 +1,6 @@
 import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
-import { formatShortTimestampDisplay, isDateOverdue } from '../model/dates'
+import { formatShortTimestampDateDisplay, formatShortTimestampDisplay, isDateOverdue } from '../model/dates'
 import { formatTableBadgeLabel } from '../model/views'
 import {
   buildFilteredTaskTree,
@@ -36,6 +36,7 @@ import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import {
   createDateRangeContent,
+  createRowDateCompactButton,
   createRowDateRangeButton,
   dateRangeFieldsFor,
   applyDateRangeTitle,
@@ -62,7 +63,9 @@ import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContext
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
+import { createLabelsMoreButton, createRowLabelPill, createRowLabelsCompactButton } from './metaPill'
+import { appendRowPropertySlots, type RowPropertySlot } from './rowProps'
+import { bindRowPropsFit } from './rowPropsFit'
 import { openConfirmDeleteModal } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -831,6 +834,11 @@ export function renderGroupedList(
     })
   }
 
+  // RED-14: List rows compress / hide their property slots to fit the list's width
+  // (ui/rowPropsFit.ts); every List row rendered below, in-place patches included, is observed.
+  const propsFit = viewMode === 'list' ? bindRowPropsFit(container) : null
+  if (propsFit) activeCleanups.push(() => propsFit.destroy())
+
   // Rendered rows by element (delegated events) and by task (in-place patches).
   let rowMetaByEl = new WeakMap<HTMLElement, RowMeta>()
   const rowMetaByLower = new Map<string, RowMeta>()
@@ -874,7 +882,10 @@ export function renderGroupedList(
     expandedSubtasks: opts.expandedSubtasks,
     canDrag: canDragRows,
     activeControllers,
-    onRowRendered: (info) => onRow(info, groupEntry),
+    onRowRendered: (info) => {
+      onRow(info, groupEntry)
+      propsFit?.observe(info.rowEl)
+    },
     rowOnly,
   })
 
@@ -929,6 +940,8 @@ export function renderGroupedList(
     if ((controlEl as HTMLButtonElement).disabled) return
     const meta = rowMetaFor(controlEl)
     if (!meta) return
+    // Context rows are read-only, whatever control a click lands on (RED-14: lazily built forms).
+    if (meta.rowEl.classList.contains('latm-task-row-context')) return
     if (action === 'subtask-toggle') {
       if (forcedExpandedLowerNames.has(meta.lowerName)) return
       if (opts.expandedSubtasks.has(meta.lowerName)) opts.expandedSubtasks.delete(meta.lowerName)
@@ -1806,6 +1819,9 @@ function taskTableLayoutId(hideProjectColumn: boolean): TableLayoutId {
   return hideProjectColumn ? 'task-no-project' : 'task'
 }
 
+/** Fewest characters the List row project name is cut to before it becomes an icon (RED-14). */
+export const ROW_PROJECT_MIN_CHARS = 10
+
 /**
  * Builds one task row (plus, unless `rowOnly`, its expanded subtasks and add-subtask row)
  * into `parentEl`. Row controls carry no listeners of their own: they are tagged with
@@ -1922,27 +1938,40 @@ function renderTaskRowAndSubtasks(
     }
   }
 
-  const createProjectCellContent = (): HTMLElement => {
+  /**
+   * The project pill, or the `+ Project` / `—` ghost. RED-14 List forms: `full` (status icon +
+   * name), `min` (the narrowest the fit cuts `full` to: the name's first
+   * `ROW_PROJECT_MIN_CHARS` characters + `…`, measured only) and `compact` (the project folder
+   * icon of the Task page, no name).
+   */
+  const createProjectCellContent = (form: 'full' | 'min' | 'compact' = 'full'): HTMLElement => {
     const proj = task.project ? store.getProject(task.project) : null
     if (proj) {
       const projPill = doc.createElement('span')
-      projPill.className = 'latm-row-proj-pill forbid-edit'
+      projPill.className = form === 'compact'
+        ? 'latm-row-proj-pill latm-row-proj-pill-compact forbid-edit'
+        : 'latm-row-proj-pill forbid-edit'
 
       // Like the Task page's project pill (F1.6.1): clicking anywhere opens the project dialog,
       // whose → opens the project page (no hover edit icon, no click-to-navigate).
-      const pSt = resolveStatusDefinition('project', proj.status, settings)
       const projBtn = doc.createElement('button')
       projBtn.type = 'button'
       projBtn.className = 'latm-row-proj-link forbid-edit'
       projBtn.title = `Project: ${proj.ticketId} ${proj.title}`
       projBtn.setAttribute('aria-label', `Project: ${proj.ticketId} ${proj.title}`)
-      // The project's resolved status icon (shape + color), like status pills elsewhere.
-      const icon = createStatusIcon(doc, pSt.icon, pSt.color, 12)
-      icon.setAttribute('data-latm-project-status-icon', pSt.name)
-      const txt = doc.createElement('span')
-      txt.className = 'latm-truncate'
-      txt.textContent = formatTableBadgeLabel(proj.title)
-      projBtn.append(icon, txt)
+      if (form === 'compact') {
+        projBtn.append(createUiIcon(doc, 'project', 12))
+      } else {
+        // The project's resolved status icon (shape + color), like status pills elsewhere.
+        const pSt = resolveStatusDefinition('project', proj.status, settings)
+        const icon = createStatusIcon(doc, pSt.icon, pSt.color, 12)
+        icon.setAttribute('data-latm-project-status-icon', pSt.name)
+        const txt = doc.createElement('span')
+        txt.className = 'latm-truncate'
+        const label = formatTableBadgeLabel(proj.title)
+        txt.textContent = form === 'min' ? `${label.slice(0, ROW_PROJECT_MIN_CHARS).trimEnd()}…` : label
+        projBtn.append(icon, txt)
+      }
       // Anchored on the whole pill (`.latm-row-proj-pill`), see `dispatchRowAction`.
       projBtn.setAttribute('data-latm-row-action', 'project-pick')
 
@@ -2112,47 +2141,112 @@ function renderTaskRowAndSubtasks(
       left.appendChild(progPill)
     }
 
-    // Right cluster: Labels (header-style pills, U-48), Project badge, Dates
+    // Right cluster (RED-14): position-based property slots (ui/rowProps.ts), compressed and
+    // then hidden rightmost first by the list's fit (ui/rowPropsFit.ts). The order lives only in
+    // this array (labels, project, dates, timestamp), ready for a user-chosen one later.
     const right = doc.createElement('div')
     right.className = 'latm-task-row-right'
+    const slots: RowPropertySlot[] = []
 
     if (task.labels.length > 0) {
+      // Labels: header-style pills (U-48), at most 2 plus `+N`; compact: tag icon + count.
+      const full: Node[] = []
       for (const label of task.labels.slice(0, 2)) {
         const chip = createRowLabelPill(doc, 'button', label, getLabelColor(label, settings.labelColors))
         chip.setAttribute('data-latm-row-action', 'labels')
-        right.appendChild(chip)
+        full.push(chip)
       }
       if (task.labels.length > 2) {
         // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
         const more = createLabelsMoreButton(doc, task.labels.slice(2))
         more.setAttribute('data-latm-row-action', 'labels')
-        right.appendChild(more)
+        full.push(more)
       }
+      const labels = task.labels
+      slots.push({
+        key: 'labels',
+        full,
+        compact: () => {
+          const btn = createRowLabelsCompactButton(doc, labels)
+          btn.setAttribute('data-latm-row-action', 'labels')
+          return [btn]
+        },
+      })
     }
 
-    if (!opts.hideProjectPill) {
-      right.appendChild(createProjectCellContent())
+    const rowProject = task.project ? store.getProject(task.project) : null
+    if (!opts.hideProjectPill && rowProject) {
+      // Project: status icon + name, cut down to ROW_PROJECT_MIN_CHARS characters as the row
+      // narrows, then the folder icon alone. No slot without a project (RED-14: List rows show
+      // no `+ Project` ghost; the handle menu, bulk bar, Table view and Task page still set it).
+      const label = formatTableBadgeLabel(rowProject.title)
+      slots.push({
+        key: 'project',
+        full: [createProjectCellContent()],
+        shrinkTo: label.length > ROW_PROJECT_MIN_CHARS ? () => [createProjectCellContent('min')] : undefined,
+        compact: () => [createProjectCellContent('compact')],
+      })
     }
 
-    // Dates: Scheduled → Due (U-67); a ghost `Dates` on row hover while both are unset.
-    const dateBtn = createRowDateRangeButton(doc, {
-      ...dateValues,
-      fields: dateRangeFieldsFor('task'),
-      dateFormat: store.dateFormat,
-      overdue: dueOverdue,
-    })
-    dateBtn.setAttribute('data-latm-row-action', 'date')
-    right.appendChild(dateBtn)
+    // Dates: Scheduled → Due (U-67); compact: the Due date only (else Scheduled). No slot while
+    // both are unset (List rows show no empty-dates control).
+    if (!isDateRangeEmpty(dateValues)) {
+      const dateOpts = {
+        ...dateValues,
+        fields: dateRangeFieldsFor('task'),
+        dateFormat: store.dateFormat,
+        overdue: dueOverdue,
+      }
+      const dateBtn = createRowDateRangeButton(doc, dateOpts)
+      dateBtn.setAttribute('data-latm-row-action', 'date')
+      slots.push({
+        key: 'dates',
+        full: [dateBtn],
+        compact: () => {
+          const btn = createRowDateCompactButton(doc, dateOpts)!
+          btn.setAttribute('data-latm-row-action', 'date')
+          return [btn]
+        },
+      })
+    }
 
     if (rawTs) {
-      const tsBadge = doc.createElement('span')
-      tsBadge.className = 'latm-row-timestamp latm-tabular-nums'
-      tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
-      const labelPrefix = getTimestampLabel(opts.activeSortBy)
-      tsBadge.title = `${labelPrefix}: ${rawTs}`
-      tsBadge.textContent = formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
-      right.appendChild(tsBadge)
+      // Sort timestamp (created / edited / status changed); compact: the date without the time.
+      const tsBadge = (compact: boolean) => {
+        const badge = doc.createElement('span')
+        badge.className = 'latm-row-timestamp latm-tabular-nums'
+        badge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
+        badge.title = `${getTimestampLabel(opts.activeSortBy)}: ${rawTs}`
+        badge.textContent = compact
+          ? formatShortTimestampDateDisplay(rawTs, undefined, store.dateFormat)
+          : formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
+        return badge
+      }
+      slots.push({ key: 'timestamp', full: [tsBadge(false)], compact: () => [tsBadge(true)] })
     }
+
+    // Read-only context rows: the forms the fit builds later get the same disabled, untabbable
+    // controls as the rest of the row (the pass after this branch only sees what exists now).
+    const lockForContext = (build?: () => Node[]) =>
+      build && isContext
+        ? () => {
+            const nodes = build()
+            for (const node of nodes) {
+              if (!(node instanceof doc.defaultView!.HTMLElement)) continue
+              const buttons = node.matches('button') ? [node] : []
+              for (const btn of [...buttons, ...Array.from(node.querySelectorAll('button'))]) {
+                ;(btn as HTMLButtonElement).disabled = true
+                btn.tabIndex = -1
+              }
+            }
+            return nodes
+          }
+        : build
+    appendRowPropertySlots(
+      doc,
+      right,
+      slots.map((slot) => ({ ...slot, shrinkTo: lockForContext(slot.shrinkTo), compact: lockForContext(slot.compact) }))
+    )
 
     row.append(left, right)
     parentEl.appendChild(row)

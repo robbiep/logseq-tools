@@ -13,6 +13,7 @@ import {
   TASK_LIST_NARROW_RULES,
 } from '../styles'
 import { renderGroupedList } from '../ui/groupedList'
+import { ROW_PROPS_FIT_CLASS } from '../ui/rowPropsFit'
 import {
   createMockStore,
   createMockUiContext,
@@ -93,8 +94,8 @@ describe('RED-14 narrow List view rows: stylesheet', () => {
   })
 
   it('keeps rows on one line and lets the left cluster shrink so the title truncates', () => {
-    expect(rule('.latm-grouped-list .latm-task-row', TASK_LIST_NARROW_RULES)).toContain('flex-wrap: nowrap;')
-    const left = rule('.latm-grouped-list .latm-task-row-left', TASK_LIST_NARROW_RULES)
+    expect(rule(`${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row`, TASK_LIST_NARROW_RULES)).toContain('flex-wrap: nowrap;')
+    const left = rule(`${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left`, TASK_LIST_NARROW_RULES)
     expect(left).toContain('min-width: 0;')
     expect(left).toContain('flex: 1 1 0%;')
     const title = rule('.latm-task-row-title')
@@ -116,6 +117,12 @@ describe('RED-14 narrow List view rows: rendered list', () => {
   it('makes a List view list the container, and a Table view list not', () => {
     expect(render('list').matches(TASK_LIST_CONTAINER_SELECTOR)).toBe(true)
     expect(render('table').matches(TASK_LIST_CONTAINER_SELECTOR)).toBe(false)
+  })
+
+  it('scopes every narrow selector to List view lists, so none matches in Table view', () => {
+    render('table')
+    expect(list.querySelectorAll('.latm-row-select').length).toBeGreaterThan(0)
+    expect(list.querySelectorAll(hiddenSelector)).toHaveLength(0)
   })
 
   it('hides every row and group select checkbox', () => {
@@ -207,6 +214,8 @@ describe('RED-CLEAN-2 narrow drag ghosts and reconciled compact rules', () => {
     listWidth: number
     wrapperClass?: string
     selectFirst?: boolean
+    /** Marks the list as fitted (`bindRowPropsFit` binds nothing in jsdom). */
+    fitted?: boolean
   }) {
     const host = document.createElement('div')
     if (opts.wrapperClass) host.className = opts.wrapperClass
@@ -231,6 +240,7 @@ describe('RED-CLEAN-2 narrow drag ghosts and reconciled compact rules', () => {
       rowOf(parent.ticketId).querySelector<HTMLInputElement>('.latm-row-select')!.click()
     }
 
+    if (opts.fitted) list.classList.add(ROW_PROPS_FIT_CLASS)
     vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, opts.listWidth, 240))
     const row = rowOf(parent.ticketId)
     vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, opts.listWidth, 35))
@@ -244,6 +254,33 @@ describe('RED-CLEAN-2 narrow drag ghosts and reconciled compact rules', () => {
       finish: () => document.dispatchEvent(pointer('pointerup', 10, 40)),
     }
   }
+
+  it('derives the ghost selectors by swapping the whole List-only scope for the narrow overlay', () => {
+    expect(TASK_LIST_NARROW_HIDDEN_SELECTORS[0]).toBe(
+      `${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-row-select`
+    )
+    expect(TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS).toEqual([
+      '.latm-drag-overlay.latm-task-list-narrow:not(.latm-has-selection) .latm-row-select',
+      '.latm-drag-overlay.latm-task-list-narrow .latm-task-row-left > .latm-progress-pill',
+      '.latm-drag-overlay.latm-task-list-narrow .latm-task-row-right',
+    ])
+  })
+
+  it('copies the fitted-rows class onto the overlay of a fitted (>= 460px) list only', () => {
+    const fitted = startDragInList({ viewMode: 'list', listWidth: 700, fitted: true })
+    try {
+      expect(fitted.overlay.classList.contains(ROW_PROPS_FIT_CLASS)).toBe(true)
+      expect(fitted.overlay.classList.contains('latm-task-list-narrow')).toBe(false)
+    } finally {
+      fitted.finish()
+    }
+    const plain = startDragInList({ viewMode: 'list', listWidth: 700 })
+    try {
+      expect(plain.overlay.classList.contains(ROW_PROPS_FIT_CLASS)).toBe(false)
+    } finally {
+      plain.finish()
+    }
+  })
 
   it('reconciles compact task-row rules with single-line narrow rows without breaking Projects List', () => {
     const rule = (selector: string, css = STYLES) => {

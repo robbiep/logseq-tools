@@ -1,4 +1,5 @@
 import { TASK_LIST_CONTAINER_SELECTOR, TASK_LIST_NARROW_MAX_WIDTH_PX } from '../styles'
+import { ROW_PROPS_FIT_CLASS } from './rowPropsFit'
 import { asHostElement } from './dom'
 import { createUiIcon } from './icons'
 
@@ -556,7 +557,7 @@ export function bindDragReorder<TDrop>(
       overlay.className = 'latm-drag-overlay forbid-edit'
       overlay.setAttribute('data-latm-mount', 'drag-overlay')
       overlay.setAttribute('aria-hidden', 'true')
-      // Propagate compact, selection, ticket-column, and narrow-list context onto the overlay:
+      // Propagate compact, selection, ticket-column, narrow-list and fitted-row context onto the overlay:
       // ghosts mount on `doc.body` outside those ancestor classes and `@container latm-task-list`.
       if (container.closest('.latm-hub-compact')) overlay.classList.add('latm-hub-compact')
       if (container.closest('.latm-entity-compact')) overlay.classList.add('latm-entity-compact')
@@ -571,6 +572,9 @@ export function bindDragReorder<TDrop>(
         if (listWidth > 0 && listWidth <= TASK_LIST_NARROW_MAX_WIDTH_PX) {
           overlay.classList.add('latm-task-list-narrow')
         }
+        // RED-14: fitted rows (>= 460px) keep their one-line layout in the ghost; the cloned slots
+        // already carry their fit state and inline max-width.
+        if (taskListEl.classList.contains(ROW_PROPS_FIT_CLASS)) overlay.classList.add(ROW_PROPS_FIT_CLASS)
       }
       // Cap the ghost at MAX_DRAG_GHOST_ITEMS clones plus a "+N more" pill, so a large
       // multi-select drag never deep-clones hundreds of rows (all still move on drop).

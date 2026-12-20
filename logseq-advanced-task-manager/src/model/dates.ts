@@ -546,3 +546,26 @@ export function formatShortTimestampDisplay(
   }
   return `${MONTHS_SHORT[parsed.getMonth()]} ${parsed.getDate()}, ${parsed.getFullYear()} ${timePart}`
 }
+
+/**
+ * `formatShortTimestampDisplay` without the time (RED-14 compact List row timestamp): `Today`,
+ * `Yesterday`, `Tomorrow`, `Dec 1`, or `Dec 1, 2025` outside the current year. An unparseable
+ * value is returned as is (outer brackets stripped), like the full form.
+ */
+export function formatShortTimestampDateDisplay(
+  rawTimestamp: string | null | undefined,
+  now: Date = new Date(),
+  dateFormat?: string
+): string {
+  if (!rawTimestamp) return ''
+  const parsed = parseTimestamp(rawTimestamp, now, dateFormat)
+  if (!parsed) return stripOuterBrackets(rawTimestamp)
+  const diffDays = Math.round(
+    (startOfLocalDay(parsed).getTime() - startOfLocalDay(now).getTime()) / (1000 * 60 * 60 * 24)
+  )
+  if (diffDays === 0) return 'Today'
+  if (diffDays === 1) return 'Tomorrow'
+  if (diffDays === -1) return 'Yesterday'
+  const day = `${MONTHS_SHORT[parsed.getMonth()]} ${parsed.getDate()}`
+  return parsed.getFullYear() === now.getFullYear() ? day : `${day}, ${parsed.getFullYear()}`
+}

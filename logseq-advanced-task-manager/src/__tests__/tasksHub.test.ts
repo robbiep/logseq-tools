@@ -1414,7 +1414,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projRow.querySelector('.latm-proj-title')?.textContent).toBe('Ship API v3 Platform')
   })
 
-  it('list view dates control (U-67): empty shows hover-revealed calendar + dash; one unset side carries the calendar', () => {
+  it('list view dates control (U-67, RED-14): none while both are unset; one unset side carries the calendar', () => {
     const t1 = ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!
     ctx.store.upsertLocalEntity({ ...t1, due: '2026-01-05', scheduled: null })
     renderTasksHub(container, ctx, state)
@@ -1424,11 +1424,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         `[data-latm-task-ticket="${ticket}"] [data-latm-row-action="date"]`
       ) as HTMLButtonElement
 
-    const empty = dateBtnFor('T-4')
-    expect(empty.classList.contains('latm-hover-reveal')).toBe(true)
-    expect(empty.querySelector('svg')).toBeTruthy()
-    expect(empty.textContent).toBe('—')
-    expect(empty.title).toBe('Set dates')
+    // RED-14: no dates control (nor its slot) on a row without dates.
+    expect(dateBtnFor('T-4')).toBeNull()
+    expect(container.querySelector('[data-latm-task-ticket="T-4"] [data-latm-row-prop="dates"]')).toBeNull()
 
     const populated = dateBtnFor('T-1')
     expect(populated.classList.contains('latm-row-date-btn')).toBe(true)
@@ -1447,11 +1445,11 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ;(populated.querySelector('[data-latm-date-side="first"]') as HTMLElement).click()
     const active = () => document.querySelector('.latm-dp-side-active')?.getAttribute('data-latm-date-side')
     expect(active()).toBe('first')
-    ;(empty.querySelector('svg') as SVGElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    ;(populated.querySelector('[data-latm-date-side="second"]') as HTMLElement).click()
     expect(active()).toBe('second')
   })
 
-  it('clicking the assigned project pill opens the project dialog (like the Task page) while keeping unassigned + Project picker', () => {
+  it('clicking the assigned project pill opens the project dialog (like the Task page); unassigned List rows show no + Project ghost', () => {
     renderTasksHub(container, ctx, state)
 
     // Task T-1 has project P-1 ("Linear Redesign")
@@ -1488,16 +1486,16 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       project: 'Projects/(P-3) Upcoming Initiative',
     })
 
-    // Unassigned task still shows "+ Project" button which opens the project picker
+    // RED-14: an unassigned List row shows no `+ Project` ghost (set it from the handle menu,
+    // bulk bar, Table view or the Task page).
     state.preset = 'backlog'
     renderTasksHub(container, ctx, state)
     const unassignedRow = Array.from(container.querySelectorAll('.latm-task-row')).find((el) =>
       el.textContent?.includes('T-2')
     ) as HTMLElement
-    const assignBtn = unassignedRow.querySelector('.latm-row-ghost-btn') as HTMLButtonElement
-    expect(assignBtn.textContent).toBe('+ Project')
-    assignBtn.click()
-    expect(document.querySelector('[data-latm-mount="picker-popover"]')).toBeTruthy()
+    expect(unassignedRow).toBeTruthy()
+    expect(unassignedRow.querySelector('[data-latm-row-action="project-pick"]')).toBeNull()
+    expect(unassignedRow.querySelector('.latm-row-ghost-btn')).toBeNull()
     expect(STYLES).not.toContain('latm-row-proj-edit-btn')
   })
 

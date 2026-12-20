@@ -59,29 +59,33 @@ export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-groupe
  * RED-14: what the narrow List view hides (`display: none`, so it takes no width): row and group
  * select-all checkboxes (while no selection is active, so narrowing below 460px with selected rows
  * never traps invisible click-to-select mode), the subtask progress pill, and the whole right
- * cluster (labels, project pill / `+ Project`, dates / ghost `Dates`, sort timestamp). Drag handle,
- * subtask chevron, priority, task ID, status and title stay.
+ * cluster (labels, project pill, dates, sort timestamp: the property slots of `ui/rowProps.ts`).
+ * Drag handle, subtask chevron, priority, task ID, status and title stay.
  */
 export const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
-  '.latm-grouped-list:not(.latm-has-selection) .latm-row-select',
-  '.latm-grouped-list .latm-task-row-left > .latm-progress-pill',
-  '.latm-grouped-list .latm-task-row-right',
+  `${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-row-select`,
+  `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left > .latm-progress-pill`,
+  `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-right`,
 ] as const
 
 /**
  * The narrow List view rows (RED-14), inside `TASK_LIST_NARROW_QUERY` only: one line, the left
- * cluster shrinks to zero so the title ellipsizes into the remaining width.
+ * cluster shrinks to zero so the title ellipsizes into the remaining width. Every selector is
+ * scoped by the List-only `TASK_LIST_CONTAINER_SELECTOR` (specificity 0,3,0 and up), so it
+ * out-ranks the compact row rules (`:is(.latm-hub-compact, .latm-entity-compact) .latm-task-row`,
+ * 0,2,0) and the fitted-list rules (`.latm-row-props-fit ...`, 0,2,0) wherever they appear in
+ * STYLES.
  */
 export const TASK_LIST_NARROW_RULES = `
 ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
   display: none;
 }
 
-.latm-grouped-list .latm-task-row {
+${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row {
   flex-wrap: nowrap;
 }
 
-.latm-grouped-list .latm-task-row-left {
+${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left {
   min-width: 0;
   flex: 1 1 0%;
 }
@@ -93,9 +97,12 @@ ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
  * (plus compact/selection classes) onto the overlay so ghosts match source visibility without
  * overflowing their fixed box.
  */
-export const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = TASK_LIST_NARROW_HIDDEN_SELECTORS.map((sel) =>
-  sel.replace(/^\.latm-grouped-list\b/, '.latm-drag-overlay.latm-task-list-narrow')
-)
+export const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = TASK_LIST_NARROW_HIDDEN_SELECTORS.map((sel) => {
+  // The whole List-only scope is swapped, so no `:not(.latm-grouped-list-table)` is left on the
+  // overlay; what follows it (`:not(.latm-has-selection)`, descendants) carries over.
+  if (!sel.startsWith(TASK_LIST_CONTAINER_SELECTOR)) throw new Error(`Unscoped narrow selector: ${sel}`)
+  return `.latm-drag-overlay.latm-task-list-narrow${sel.slice(TASK_LIST_CONTAINER_SELECTOR.length)}`
+})
 
 export const TASK_LIST_NARROW_GHOST_RULES = `
 ${TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(',\n')} {
@@ -2300,6 +2307,14 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 22%, transparent);
 }
 
+/* RED-14: the compact List row labels control (tag icon + count, ui/metaPill.ts). Its resting
+   background is see-through like the label chips it stands for (the progress pill's
+   --ls-tertiary-background-color is opaque in Logseq themes, a solid block over row hover and
+   selection tints); the hover / focus tint above still applies. */
+.latm-labels-compact-btn:not(:hover):not(:focus-visible) {
+  background: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 12%, transparent);
+}
+
 .latm-progress-bar-wrap {
   display: inline-flex;
   align-items: center;
@@ -4001,6 +4016,52 @@ body.latm-dragging-active,
   align-items: center;
   gap: 7px;
   flex-shrink: 0;
+}
+
+/* RED-14: position-based property slots of a List row (ui/rowProps.ts). A slot and its
+   variants are flex boxes with the cluster's gap and never shrink, so each variant measures as
+   drawn; ROW_PROP_FIT_ATTR picks the variant shown (ui/rowPropsFit.ts decides it). */
+.latm-row-prop,
+.latm-row-prop-variant {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  flex-shrink: 0;
+}
+
+.latm-row-prop[data-latm-row-prop-fit="hidden"],
+.latm-row-prop[data-latm-row-prop-fit="compact"] > .latm-row-prop-full,
+.latm-row-prop:not([data-latm-row-prop-fit="compact"]) > .latm-row-prop-compact,
+.latm-row-prop > .latm-row-prop-min {
+  display: none;
+}
+
+/* Shrunk: the full form inside the slot's inline max-width (never below its measured
+   .latm-row-prop-min cut), ellipsizing its text (e.g. the project name's .latm-truncate). */
+.latm-row-prop[data-latm-row-prop-fit="shrunk"] {
+  overflow: hidden;
+}
+
+.latm-row-prop[data-latm-row-prop-fit="shrunk"] > .latm-row-prop-full {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+/* While a row is measured (one frame, before paint), every slot and variant is drawn. */
+.latm-row-props-measuring .latm-row-prop,
+.latm-row-props-measuring .latm-row-prop-variant {
+  display: flex !important;
+}
+
+/* ...at its natural width: a slot measured again while shrunk (after web fonts load) drops its
+   inline max-width, so its full form is not read squeezed. */
+.latm-row-props-measuring .latm-row-prop {
+  max-width: none !important;
+  overflow: visible !important;
+}
+
+.latm-row-props-measuring .latm-row-prop-variant {
+  flex-shrink: 0 !important;
 }
 
 .latm-dot {
@@ -6518,6 +6579,14 @@ ${ENTITY_WIDE_RULES}
    specificity), before the compact header query. */
 ${TASKS_SECTION_NARROW_QUERY} {
 ${TASKS_SECTION_NARROW_RULES}
+}
+
+/* RED-14: a List whose rows are fitted (ROW_PROPS_FIT_CLASS, ui/rowPropsFit.ts; also set on the
+   drag overlay of such a list): List rows never wrap (compact rows included, RED-CLEAN-2), and here
+   the controls left of the title never shrink either, so the title starts at the fixed offset
+   the fit measured once per row. */
+.latm-row-props-fit .latm-task-row-left > :not(.latm-row-title-area) {
+  flex-shrink: 0;
 }
 
 /* RED-14: the narrow List view rows. After the base and compact row rules it overrides. */
