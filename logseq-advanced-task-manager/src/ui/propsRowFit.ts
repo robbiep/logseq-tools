@@ -1,5 +1,5 @@
 /**
- * Responsive single-row fit of the Properties table's multi-item rows (RED-8): `Labels`,
+ * Responsive single-row fit of the Properties table's multi-item rows: `Labels`,
  * `select`, `multi-select` and `page-link` values on a Task / Project detail page (Default
  * expanded, Compact `<350px` expanded and the Wide right rail; `ui/entityPropertiesTable.ts`).
  *
@@ -53,7 +53,7 @@ import {
   type LabelTextMeasurer,
 } from './labelFit'
 
-/** Fewest characters of a cut-short item worth showing in a Properties table row (RED-8). */
+/** Fewest characters of a cut-short item worth showing in a Properties table row. */
 export const PROPS_FIT_MIN_CHARS = 10
 
 /** On a fitted row container; its value names the row kind (`labels`, `select`, `page-link`...). */
@@ -123,8 +123,6 @@ const rowStates = new WeakMap<HTMLElement, PropsFitRowState>()
 
 /** How a row's `+M` badge (a `<span>`: clicks bubble to the row) describes the hidden items. */
 export interface PropsMoreBadgeSpec {
-  /** Classes besides `latm-progress-pill latm-labels-more-btn forbid-edit`. */
-  extraClass?: string
   /** Noun in the `aria-label` (`<M> more <noun>: …`); none: `<M> more: …`. */
   noun?: string
   /** Attribute holding the hidden count (`data-latm-labels-more`, ...). */
@@ -165,7 +163,7 @@ export function createPropsFitRow<T extends HTMLElement>(container: T, opts: Pro
   container.append(...items)
   if (items.length <= 1) return container
   const badge = container.ownerDocument.createElement('span')
-  badge.className = `latm-progress-pill latm-labels-more-btn${opts.badge.extraClass ? ` ${opts.badge.extraClass}` : ''} forbid-edit`
+  badge.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
   badge.setAttribute(PROPS_FIT_MORE_ATTR, '')
   badge.style.display = 'none'
   container.append(badge)

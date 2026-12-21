@@ -3,9 +3,9 @@
  * and the colored label chips (`<tag> +` when there are none), and the fit of the single-line
  * pills row it ends.
  *
- * The pill is the last built-in pill of the header's single-line pills row (RED-3: `Status →
+ * The pill is the last built-in pill of the header's single-line pills row (`Status →
  * Priority → Project (Tasks) → Dates → Labels`, `.latm-meta-bar-single`, which never wraps). When
- * the row is short, space is given up in a fixed order (`planHeaderRow`, RED-9), so no pill is
+ * the row is short, space is given up in a fixed order (`planHeaderRow`), so no pill is
  * ever squeezed below a readable minimum:
  * 1. Labels down to one label: `planHeaderLabels` shows as many labels as fit the room the row
  *    leaves it (`fitLabelPills`, the same rule as the Tables' Labels column: whole pills in order,
