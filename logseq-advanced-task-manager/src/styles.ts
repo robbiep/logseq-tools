@@ -117,7 +117,7 @@ export const ENTITY_COMPACT_HEADER_RULES = `
 }
 
 .latm-entity-title,
-.latm-entity-title-input {
+.latm-entity-title-editor {
   font-size: 18px;
 }
 
@@ -1594,6 +1594,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   font-size: 26px;
   font-weight: 700;
   line-height: 1.25;
+  /* As the editor below breaks long words. */
+  overflow-wrap: anywhere;
   cursor: text;
   transition: background 0.12s ease;
 }
@@ -1602,19 +1604,54 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.14));
 }
 
-.latm-entity-title-input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 4px 8px;
-  margin-left: -8px;
-  border-radius: 8px;
-  border: 1px solid var(--ls-link-text-color, #3b82f6);
-  background: var(--ls-primary-background-color, #ffffff);
-  color: var(--ls-primary-text-color, inherit);
+/* The title while it is edited (createTitleField in ui/entityHeaderShell.ts). The textarea and a
+   hidden copy of its text (::after) share one grid cell: the copy wraps like the title, sets the
+   height, and the textarea stretches to it. Box and font match .latm-entity-title (1px of the
+   padding is the border), so opening the editor moves nothing. */
+.latm-entity-title-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-left: -6px;
   font-size: 26px;
   font-weight: 700;
   line-height: 1.25;
+}
+
+.latm-entity-title-editor > .latm-entity-title-input,
+.latm-entity-title-editor::after {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 3px 5px;
+  border: 1px solid transparent;
+  /* Not the font shorthand: it would reset the host's font features and change the wrapping. */
   font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.latm-entity-title-editor::after {
+  /* The space keeps an empty title one line tall. */
+  content: attr(data-latm-title-text) ' ';
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.latm-entity-title-editor > .latm-entity-title-input {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  border-color: var(--ls-link-text-color, #3b82f6);
+  border-radius: 8px;
+  background: var(--ls-primary-background-color, #ffffff);
+  color: var(--ls-primary-text-color, inherit);
   outline: none;
 }
 

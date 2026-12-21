@@ -108,7 +108,7 @@ describe('live entity lookups (RED-CLEAN-4)', () => {
       if (render === renderTask) ctx.store.renameLocalEntity(task.originalName, NEW_TASK)
       else ctx.store.renameLocalEntity(project.originalName, NEW_PROJECT)
       const enter = () =>
-        q('input.latm-entity-title-input', container).dispatchEvent(
+        q('textarea.latm-entity-title-input', container).dispatchEvent(
           new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })
         )
       enter()
@@ -116,7 +116,7 @@ describe('live entity lookups (RED-CLEAN-4)', () => {
       expect(q('.latm-entity-title', container).textContent).toBe('Renamed')
 
       q('.latm-entity-title', container).click()
-      const input = q<HTMLInputElement>('input.latm-entity-title-input', container)
+      const input = q<HTMLInputElement>('textarea.latm-entity-title-input', container)
       expect(input.value).toBe('Renamed')
       input.value = 'Third'
       enter()
