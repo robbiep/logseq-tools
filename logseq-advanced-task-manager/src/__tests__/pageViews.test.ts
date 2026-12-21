@@ -2473,7 +2473,7 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     await manager.sync()
     const header = mainHeader() as HTMLElement
     ;(header.querySelector('.latm-entity-title') as HTMLElement).click()
-    const input = header.querySelector('input.latm-entity-title-input') as HTMLInputElement
+    const input = header.querySelector('textarea.latm-entity-title-input') as HTMLTextAreaElement
     input.value = 'Q4 Relaunch'
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await vi.waitFor(() => expect(ctx.mutations.renameEntity).toHaveBeenCalledWith(OLD, 'Q4 Relaunch'))
@@ -2519,7 +2519,7 @@ describe('PageViewsManager (DT-4: background re-render during a title edit)', ()
   it('keeps the header title input through a store update, then catches up when the edit ends', async () => {
     await manager.sync()
     ;(document.querySelector('.latm-entity-title') as HTMLElement).click()
-    const input = document.querySelector('.latm-entity-title-input') as HTMLInputElement
+    const input = document.querySelector('.latm-entity-title-input') as HTMLTextAreaElement
     input.value = 'Half-typ'
 
     store.upsertLocalEntity({ ...task, priority: 'High' })

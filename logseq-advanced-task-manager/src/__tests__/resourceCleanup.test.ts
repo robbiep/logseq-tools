@@ -81,7 +81,7 @@ describe('Autocomplete controller teardown on unmount', () => {
     const title = root.querySelector(selector) as HTMLElement
     expect(title).not.toBeNull()
     title.click()
-    const input = root.querySelector('input.latm-entity-title-input, input.latm-row-title-input')
+    const input = root.querySelector('textarea.latm-entity-title-input, input.latm-row-title-input')
     expect(input).not.toBeNull()
     const destroyCount = () =>
       destroySpy.mock.contexts.filter(

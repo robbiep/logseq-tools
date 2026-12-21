@@ -180,8 +180,43 @@ function createIdentityRow(ctx: UiContext, entity: Entity, ancestorsEl: HTMLElem
 }
 
 /**
+ * The title's edit field: a textarea that wraps like the `<h1>` and is always as tall as its text.
+ * CSS does the sizing (`.latm-entity-title-editor`): the wrapper's `::after` repeats the text from
+ * `data-latm-title-text` in the same grid cell, so typing, pane resizes and font changes all
+ * reflow it without measuring. Call `sync` after setting `input.value` from code.
+ *
+ * Titles are page names, so line breaks (paste, drop, macOS `Ctrl+O`) become a single space.
+ */
+function createTitleField(
+  doc: Document,
+  value: string
+): { el: HTMLElement; input: HTMLTextAreaElement; sync: () => void } {
+  const el = doc.createElement('div')
+  el.className = 'latm-entity-title-editor'
+  const input = doc.createElement('textarea')
+  input.className = 'latm-entity-title-input forbid-edit'
+  input.rows = 1
+  input.value = value
+  el.appendChild(input)
+
+  const flatten = (text: string) => text.replace(/\s*[\r\n]\s*/g, ' ')
+  const sync = () => {
+    if (/[\r\n]/.test(input.value)) {
+      // Setting the value moves the caret to the end: put it back after the same text.
+      const caret = flatten(input.value.slice(0, input.selectionStart)).length
+      input.value = flatten(input.value)
+      input.setSelectionRange(caret, caret)
+    }
+    el.setAttribute('data-latm-title-text', input.value)
+  }
+  input.addEventListener('input', sync)
+  sync()
+  return { el, input, sync }
+}
+
+/**
  * The title row: the title as an `<h1>` button (click, or Enter / Space while focused), swapped
- * for an input with `[[Page]]` autocomplete while it is edited.
+ * for a wrapping, auto-growing textarea with `[[Page]]` autocomplete while it is edited.
  */
 function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeaderController[]): HTMLElement {
   const { doc } = ctx
@@ -230,14 +265,12 @@ function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeade
     // `entity` may predate a rename: edit the title as cached now.
     const initialTitle = latestEntity(ctx, entity).title
     titleRow.textContent = ''
-    const input = doc.createElement('input')
-    input.type = 'text'
-    input.className = 'latm-entity-title-input forbid-edit'
-    input.value = initialTitle
+    // Before the autocomplete: its `input` listener must read the title without line breaks.
+    const { el: field, input, sync } = createTitleField(doc, initialTitle)
     stopEvents(input, ['mousedown', 'mouseup', 'click'])
 
     const titleAc = ctx.searchPages
-      ? new PageAutocompleteController({ doc, input, searchPages: ctx.searchPages })
+      ? new PageAutocompleteController({ doc, input, searchPages: ctx.searchPages, onApplied: sync })
       : null
     if (titleAc) controllers.push(titleAc)
     /** Drops the autocomplete, registry entry included, so repeated edits don't pile them up. */
@@ -330,7 +363,7 @@ function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeade
       void commit('blur')
     })
 
-    titleRow.appendChild(input)
+    titleRow.appendChild(field)
     input.focus()
     input.select()
   }

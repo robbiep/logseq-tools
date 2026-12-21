@@ -51,7 +51,7 @@ describe('entity header shell', () => {
       expandedSubtasks: new Set(),
     })
   const title = () => container.querySelector<HTMLElement>('h1.latm-entity-title')!
-  const titleInput = () => container.querySelector<HTMLInputElement>('input.latm-entity-title-input')
+  const titleInput = () => container.querySelector<HTMLTextAreaElement>('textarea.latm-entity-title-input')
   const press = (el: HTMLElement, key: string, init: KeyboardEventInit = {}) => {
     const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
     el.dispatchEvent(e)
@@ -107,6 +107,62 @@ describe('entity header shell', () => {
       other.focus()
       expect(titleInput()).toBeNull()
       expect(document.activeElement).toBe(other)
+    })
+
+    /** The hidden copy that gives the editor its height (CSS `::after`). */
+    const sizerText = () => titleInput()!.parentElement!.getAttribute('data-latm-title-text')
+    /** Replaces the selection as typing or pasting `text` would. */
+    const insert = (text: string) => {
+      const input = titleInput()!
+      input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+
+    it('sizes the editor to the title, from opening on and as it grows and shrinks', () => {
+      const long = 'A long title '.repeat(20).trim()
+      const input = edit()
+      expect(sizerText()).toBe(input.value)
+      insert(long)
+      expect(sizerText()).toBe(long)
+      input.select()
+      insert('')
+      expect(sizerText()).toBe('')
+    })
+
+    it('sizes the editor to an inserted [[Page]] link', async () => {
+      ctx.searchPages = vi.fn(async () => [{ name: 'Some Long Page Name' }])
+      const input = edit()
+      insert('See [[Some')
+      await vi.waitFor(() => expect(document.querySelector('.latm-page-ac-item')).not.toBeNull())
+      press(input, 'Enter')
+      expect(input.isConnected).toBe(true)
+      expect(input.value).toBe('See [[Some Long Page Name]]')
+      expect(sizerText()).toBe(input.value)
+      expect(ctx.mutations.renameEntity).not.toHaveBeenCalled()
+    })
+
+    it('turns pasted line breaks into spaces and keeps the caret after the pasted text', () => {
+      const input = edit()
+      input.value = 'Start end'
+      input.setSelectionRange(6, 6)
+      insert('one\n  two\n\nthree ')
+      expect(input.value).toBe('Start one two three end')
+      expect(input.selectionStart).toBe('Start one two three '.length)
+      expect(input.selectionEnd).toBe(input.selectionStart)
+      expect(sizerText()).toBe(input.value)
+    })
+
+    it('Enter commits without inserting a line break; an unclosed [[ keeps the editor open', async () => {
+      const input = edit()
+      insert('Call [[Ali')
+      expect(press(input, 'Enter').defaultPrevented).toBe(true)
+      expect(input.isConnected).toBe(true)
+      expect(ctx.mutations.renameEntity).not.toHaveBeenCalled()
+      insert('ce]]')
+      expect(press(input, 'Enter').defaultPrevented).toBe(true)
+      const { originalName } = kind === 'task' ? task : project
+      expect(ctx.mutations.renameEntity).toHaveBeenCalledExactlyOnceWith(originalName, 'Call [[Alice]]')
+      await vi.waitFor(() => expect(input.isConnected).toBe(false))
     })
 
     it('ignores other keys and modified Enter', () => {

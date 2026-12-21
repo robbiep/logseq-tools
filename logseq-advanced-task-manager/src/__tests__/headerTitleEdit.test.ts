@@ -30,9 +30,9 @@ describe('Task/Project header title edit (T-03)', () => {
     })
   }
 
-  const openTitleEdit = (container: HTMLElement): HTMLInputElement => {
+  const openTitleEdit = (container: HTMLElement): HTMLTextAreaElement => {
     ;(container.querySelector('.latm-entity-title') as HTMLElement).click()
-    const input = container.querySelector('input.latm-entity-title-input') as HTMLInputElement
+    const input = container.querySelector('textarea.latm-entity-title-input') as HTMLTextAreaElement
     expect(input).not.toBeNull()
     return input
   }

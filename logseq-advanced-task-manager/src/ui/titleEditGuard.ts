@@ -3,7 +3,7 @@
  *
  * A store notification re-renders the Hub (`refreshHub`) and Task/Project headers
  * (`renderEntityView`) by replacing their DOM. Doing that while the user types in an inline title
- * `<input>` would detach it, and the detach `blur` would commit a half-typed rename. So each
+ * field would detach it, and the detach `blur` would commit a half-typed rename. So each
  * inline title editor registers here while it is open, and those render paths call
  * `deferRenderWhileTitleEditing` first: while an edit is open inside the view they skip the
  * render, and re-run it once the edit ends (committed or cancelled).
@@ -14,13 +14,16 @@
 
 const EDITING_ATTR = 'data-latm-title-editing'
 
+/** The field of an inline title editor: Hub rows use an input, page headers a wrapping textarea. */
+export type TitleEditField = HTMLInputElement | HTMLTextAreaElement
+
 const endListeners = new WeakMap<Element, Set<() => void>>()
 
 /**
  * Marks `input` as an open inline title edit. Returns `end`, which the editor calls exactly when
  * the edit finishes (commit, cancel or discard); later calls are no-ops.
  */
-export function beginTitleEdit(input: HTMLInputElement): () => void {
+export function beginTitleEdit(input: TitleEditField): () => void {
   input.setAttribute(EDITING_ATTR, 'true')
   endListeners.set(input, new Set())
   let ended = false
@@ -41,8 +44,8 @@ export function beginTitleEdit(input: HTMLInputElement): () => void {
 }
 
 /** The open inline title edit inside `container`, if any. */
-export function findOpenTitleEdit(container: ParentNode): HTMLInputElement | null {
-  return container.querySelector<HTMLInputElement>(`input[${EDITING_ATTR}]`)
+export function findOpenTitleEdit(container: ParentNode): TitleEditField | null {
+  return container.querySelector<TitleEditField>(`[${EDITING_ATTR}]`)
 }
 
 /**
