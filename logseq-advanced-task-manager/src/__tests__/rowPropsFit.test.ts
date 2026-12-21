@@ -217,12 +217,40 @@ describe('List row property slots (groupedList)', () => {
     expect(stamp.textContent).not.toMatch(/\d\d:\d\d/)
   })
 
-  it('renders no dates or project slot (no ghost controls) while they are unset', () => {
+  it('renders no dates or project slot (no ghost controls) while they are unset, and a hover-only labels trigger', () => {
     const list = renderList()
-    expect(slotsOf(list, bare.ticketId)).toEqual([])
+    const slots = slotsOf(list, bare.ticketId)
+    expect(slots.map((s) => s.getAttribute('data-latm-row-prop'))).toEqual(['labels'])
+    const emptyBtn = slots[0].querySelector<HTMLButtonElement>('[data-latm-labels-empty]')!
+    expect(emptyBtn).not.toBeNull()
+    expect(emptyBtn.classList.contains('latm-hover-reveal')).toBe(true)
+    expect(emptyBtn.getAttribute('data-latm-row-action')).toBe('labels')
+    expect(emptyBtn.getAttribute('aria-label')).toBe('Add labels')
+    expect(ensureCompactVariant(slots[0])).toBeNull()
+    expect(ensureShrinkVariant(slots[0])).toBeNull()
     const row = list.querySelector(`[data-latm-task-ticket="${bare.ticketId}"]`)!
     expect(row.querySelector('[data-latm-row-action="date"]')).toBeNull()
     expect(row.querySelector('[data-latm-row-action="project-pick"]')).toBeNull()
+  })
+
+  it('omits the empty-state labels button on unlabeled read-only context rows', () => {
+    const parent = createTaskRecord({ numericId: 7, title: 'Unlabeled context parent' })
+    const child = createTaskRecord({ numericId: 8, title: 'Child', parentTask: parent.originalName })
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [parent, child] }) }), {
+      groupBy: 'none',
+      tasks: [child],
+      projects: [],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+      viewMode: 'list',
+    })
+    const parentRow = list.querySelector(`[data-latm-task-ticket="${parent.ticketId}"]`)!
+    expect(parentRow.classList.contains('latm-task-row-context')).toBe(true)
+    expect(parentRow.querySelector('[data-latm-labels-empty]')).toBeNull()
+    expect(parentRow.querySelector('[data-latm-row-action="labels"]')).toBeNull()
   })
 
   it('disables the lazily built forms on read-only context rows', () => {
@@ -281,7 +309,7 @@ describe('List row property slots (groupedList)', () => {
       expandedSubtasks: new Set(),
       viewMode: 'list',
     })
-    const [dates] = slotsOf(list, dueOnly.ticketId)
+    const [, dates] = slotsOf(list, dueOnly.ticketId)
     expect(dates.getAttribute('data-latm-row-prop')).toBe('dates')
     expect(ensureCompactVariant(dates)!.textContent).toContain('Mar 15')
   })
@@ -300,7 +328,7 @@ describe('List row property slots (groupedList)', () => {
       expandedSubtasks: new Set(),
       viewMode: 'list',
     })
-    const [proj] = slotsOf(list, task.ticketId)
+    const [, proj] = slotsOf(list, task.ticketId)
     expect(ROW_PROJECT_MIN_CHARS).toBe(10)
     expect(ensureShrinkVariant(proj)!.querySelector('.latm-truncate')!.textContent).toBe('Platform M…')
     const compact = ensureCompactVariant(proj)!
@@ -551,6 +579,42 @@ describe('bindRowPropsFit', () => {
     expect(list.classList.contains(ROW_PROPS_FIT_CLASS)).toBe(false)
   })
 
+  it('hides optional (empty-state labels) slots before compressing or hiding visible properties', () => {
+    const unlabeledWithDue = createTaskRecord({
+      numericId: 9,
+      title: 'Long unlabeled task title with a due date',
+      due: '2026-12-20',
+    })
+    const list = document.createElement('div')
+    document.body.appendChild(list)
+    renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [unlabeledWithDue] }) }), {
+      groupBy: 'none',
+      tasks: [unlabeledWithDue],
+      projects: [],
+      showCompleted: true,
+      collapsedGroups: new Set(),
+      expandedSubtasks: new Set(),
+      viewMode: 'list',
+    })
+    const ro = FakeResizeObserver.all[FakeResizeObserver.all.length - 1]!
+    // Mock widths: labels = 120px (real button is 22px), dates = 110px (compact 60px).
+    // listWidth 800 -> room 600, budget 399: both fit full (120 + 110 = 230).
+    listWidth = 800
+    flush()
+    expect(states(list, unlabeledWithDue.ticketId)).toEqual(['full', 'full'])
+    FakeIO.all[FakeIO.all.length - 1].show(Array.from(list.querySelectorAll('.latm-task-row')))
+    flush()
+    // listWidth 550 -> room 350, budget 149: hides the optional labels slot (120px mock width) first
+    // so the visible dates slot (110px) stays full instead of compacting.
+    resize(ro, 550)
+    flush()
+    expect(states(list, unlabeledWithDue.ticketId)).toEqual(['hidden', 'full'])
+    // listWidth 500 -> room 300, budget 99: dates now compacts to 60px while labels stays hidden.
+    resize(ro, 500)
+    flush()
+    expect(states(list, unlabeledWithDue.ticketId)).toEqual(['hidden', 'compact'])
+  })
+
   it('does nothing without ResizeObserver / IntersectionObserver', () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     const list = document.createElement('div')
@@ -602,5 +666,34 @@ describe('row property fit stylesheet', () => {
       expect(rule(sel)).not.toContain('flex-wrap: wrap')
       expect(rule(sel)).not.toContain('min-width: 150px')
     }
+  })
+
+  it('reveals .latm-hover-reveal on row hover or keyboard focus, and hides it in row-click selection mode', () => {
+    expect(rule('.latm-hover-reveal')).toContain('opacity: 0;')
+    expect(
+      rule('.latm-task-row:hover .latm-hover-reveal,\n.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal')
+    ).toContain('opacity: 0.85;')
+    expect(
+      rule(
+        '.latm-proj-list-row:hover .latm-hover-reveal,\n.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal'
+      )
+    ).toContain('opacity: 0.85;')
+    expect(rule('.latm-row-icon-btn:is(:hover, :focus-visible)')).toContain('background:')
+    expect(rule('.latm-row-icon-btn[data-latm-labels-empty]:not(:hover):not(:focus-visible)')).toContain(
+      'color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);'
+    )
+    expect(rule('.latm-task-row.latm-task-row-context .latm-hover-reveal')).toContain('visibility: hidden;')
+
+    const taskSelRule = rule(
+      '.latm-selection-row-click .latm-task-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,\n.latm-selection-row-click .latm-task-row:hover .latm-row-open-btn'
+    )
+    expect(taskSelRule).toContain('opacity: 0;')
+    expect(taskSelRule).toContain('pointer-events: none;')
+
+    const projSelRule = rule(
+      '.latm-selection-row-click .latm-proj-row:hover .latm-hover-reveal,\n.latm-selection-row-click .latm-proj-row:hover .latm-row-open-btn,\n.latm-selection-row-click .latm-proj-list-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,\n.latm-selection-row-click .latm-proj-list-row:hover .latm-row-open-btn'
+    )
+    expect(projSelRule).toContain('opacity: 0;')
+    expect(projSelRule).toContain('pointer-events: none;')
   })
 })

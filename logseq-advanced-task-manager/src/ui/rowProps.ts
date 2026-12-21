@@ -31,6 +31,8 @@
 export const ROW_PROP_ATTR = 'data-latm-row-prop'
 /** A slot's fit state: `full` (or absent), `shrunk`, `compact` or `hidden`. */
 export const ROW_PROP_FIT_ATTR = 'data-latm-row-prop-fit'
+/** Present on hover-only / invisible-at-rest slots that hide before visible properties compress. */
+export const ROW_PROP_OPTIONAL_ATTR = 'data-latm-row-prop-optional'
 
 export type RowPropFitState = 'full' | 'shrunk' | 'compact' | 'hidden'
 
@@ -48,6 +50,8 @@ export interface RowPropertySlot {
   shrinkTo?: () => Node[]
   /** Builds the compact rendering; omitted when the property has no compact form. */
   compact?: () => Node[]
+  /** True for hover-only placeholders that should hide before visible slots compress or hide. */
+  optional?: boolean
 }
 
 type LazyVariant = 'compact' | 'min'
@@ -69,6 +73,7 @@ export function appendRowPropertySlots(doc: Document, cluster: HTMLElement, slot
     const el = doc.createElement('span')
     el.className = 'latm-row-prop'
     el.setAttribute(ROW_PROP_ATTR, slot.key)
+    if (slot.optional) el.setAttribute(ROW_PROP_OPTIONAL_ATTR, '')
     el.appendChild(variant(doc, 'full', slot.full))
     if (slot.compact) factories.compact.set(el, slot.compact)
     if (slot.shrinkTo) factories.min.set(el, slot.shrinkTo)

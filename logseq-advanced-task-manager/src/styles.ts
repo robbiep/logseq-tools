@@ -3602,7 +3602,8 @@ body.latm-dragging-active,
   transition: opacity 0.12s ease;
 }
 
-.latm-task-row:hover .latm-hover-reveal {
+.latm-task-row:hover .latm-hover-reveal,
+.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal {
   opacity: 0.85;
 }
 
@@ -3621,9 +3622,15 @@ body.latm-dragging-active,
   flex-shrink: 0;
 }
 
-.latm-row-icon-btn:hover {
+.latm-row-icon-btn:is(:hover, :focus-visible) {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
   color: var(--ls-primary-text-color, inherit);
+}
+
+/* Match the Task/Project header's empty labels pill (.latm-meta-pill-muted) when revealed on
+   row hover/focus without direct hover on the button itself. */
+.latm-row-icon-btn[data-latm-labels-empty]:not(:hover):not(:focus-visible) {
+  color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);
 }
 
 .latm-task-row-ticket-col {
@@ -4149,8 +4156,24 @@ ${tableLayoutCss()}
   background: color-mix(in srgb, var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12)) 55%, transparent);
 }
 
-.latm-proj-list-row:hover .latm-hover-reveal {
+.latm-proj-list-row:hover .latm-hover-reveal,
+.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal {
   opacity: 0.85;
+}
+
+:is(.latm-task-row, .latm-proj-list-row):hover .latm-hover-reveal:hover,
+:is(.latm-task-row, .latm-proj-list-row):not(.latm-row-editing) .latm-hover-reveal:focus-visible,
+.latm-hover-reveal:focus-visible {
+  opacity: 1;
+}
+
+/* Keep the empty labels icon at full opacity when revealed so its 68% color-mix matches
+   .latm-meta-pill-muted without compounding with the generic 0.85 hover-reveal opacity. */
+.latm-task-row:hover .latm-hover-reveal:where([data-latm-labels-empty]),
+.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal:where([data-latm-labels-empty]),
+.latm-proj-list-row:hover .latm-hover-reveal:where([data-latm-labels-empty]),
+.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal:where([data-latm-labels-empty]) {
+  opacity: 1;
 }
 
 .latm-proj-list-left {
@@ -5440,7 +5463,7 @@ ${tableLayoutCss()}
   text-decoration: none;
 }
 
-.latm-selection-row-click .latm-task-row:hover .latm-hover-reveal,
+.latm-selection-row-click .latm-task-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,
 .latm-selection-row-click .latm-task-row:hover .latm-row-open-btn {
   opacity: 0;
   pointer-events: none;
@@ -5472,7 +5495,7 @@ ${tableLayoutCss()}
 
 .latm-selection-row-click .latm-proj-row:hover .latm-hover-reveal,
 .latm-selection-row-click .latm-proj-row:hover .latm-row-open-btn,
-.latm-selection-row-click .latm-proj-list-row:hover .latm-hover-reveal,
+.latm-selection-row-click .latm-proj-list-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,
 .latm-selection-row-click .latm-proj-list-row:hover .latm-row-open-btn {
   opacity: 0;
   pointer-events: none;
