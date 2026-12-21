@@ -14,6 +14,13 @@ import type {
 } from '../model/types'
 import type { StatusFilterChanges } from '../model/views'
 
+export interface CopyToClipboardOptions {
+  /** Overrides the default `Copied <text>` success toast (used for multi-line payloads). */
+  successMessage?: string
+  /** Overrides the default `Could not copy to clipboard: <text>` warning toast. */
+  errorMessage?: string
+}
+
 export interface UiContext {
   doc: Document
   store: TaskManagerStore
@@ -31,7 +38,7 @@ export interface UiContext {
    */
   openHubTempView?: (req: import('./tasksHub').HubTempViewRequest) => void
   showToast: (msg: string, status?: 'success' | 'info' | 'warning' | 'error') => void
-  copyToClipboard: (text: string) => Promise<void>
+  copyToClipboard: (text: string, opts?: CopyToClipboardOptions) => Promise<void>
   isRawPropsShownForPage: (pageLower: string) => boolean
   toggleRawPropsForPage: (pageLower: string) => void
   openCreateTaskModal: (defaults?: {

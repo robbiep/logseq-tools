@@ -126,7 +126,7 @@ describe('entity context menu (U-21)', () => {
       expect(menus()).toHaveLength(1)
       expect(menus()[0].getAttribute('aria-label')).toBe('T-1 actions')
       expect(itemIds()).toEqual([
-        'edit-properties', 'copy-reference', 'clone', 'convert-project', 'convert-page', 'delete',
+        'edit-properties', 'copy', 'clone', 'convert-project', 'convert-page', 'delete',
       ])
       openProperties()
       expect(itemIds()).toEqual([
@@ -140,7 +140,7 @@ describe('entity context menu (U-21)', () => {
       renderHub('projects')
       press(projectHandle('P-1'))
       expect(itemIds()).toEqual([
-        'edit-properties', 'copy-reference', 'clone', 'convert-task', 'convert-page', 'delete',
+        'edit-properties', 'copy', 'clone', 'convert-task', 'convert-page', 'delete',
       ])
       openProperties()
       expect(itemIds()).toEqual([
@@ -304,7 +304,7 @@ describe('entity context menu (U-21)', () => {
 
     it('offers no property editing on page headers, which show every property as a pill', () => {
       const ids = (other: string) =>
-        ['raw-props', 'copy-reference', 'clone', `convert-${other}`, 'convert-page', 'delete']
+        ['raw-props', 'copy', 'clone', `convert-${other}`, 'convert-page', 'delete']
       renderTask()
       headerButton().click()
       expect(itemIds()).toEqual(ids('project'))
@@ -313,16 +313,106 @@ describe('entity context menu (U-21)', () => {
       expect(itemIds()).toEqual(ids('task'))
     })
 
+    it('shows a Copy submenu with chevron and ordered copy options', () => {
+      renderHub('tasks')
+      press(taskHandle('T-1'))
+      const copyBtn = item('copy')
+      expect(copyBtn.getAttribute('aria-haspopup')).toBe('menu')
+      expect(copyBtn.querySelector('svg')).not.toBeNull()
+      // Trailing icon on submenu rows is the right chevron.
+      expect(copyBtn.lastElementChild?.tagName.toLowerCase()).toBe('svg')
+
+      copyBtn.click()
+      expect(itemIds()).toEqual([
+        'back', 'copy-markdown', 'copy-markdown-with-properties', 'copy-reference',
+      ])
+      expect(item('back').textContent).toBe('Copy')
+      expect(item('copy-markdown').textContent).toBe('Copy markdown')
+      expect(item('copy-markdown-with-properties').textContent).toBe('Copy markdown with properties')
+      expect(item('copy-reference').textContent).toBe('Copy page reference')
+      expect(document.activeElement).toBe(item('copy-markdown'))
+    })
+
+    it('navigates the Copy submenu with keyboard arrows and returns focus to Copy', () => {
+      renderTask()
+      headerButton().click()
+      key(document.activeElement!, 'ArrowDown')
+      expect(document.activeElement).toBe(item('copy'))
+      key(document.activeElement!, 'ArrowRight')
+      expect(menus()).toHaveLength(1)
+      expect(document.activeElement).toBe(item('copy-markdown'))
+      key(document.activeElement!, 'ArrowDown')
+      expect(document.activeElement).toBe(item('copy-markdown-with-properties'))
+      key(document.activeElement!, 'ArrowDown')
+      expect(document.activeElement).toBe(item('copy-reference'))
+      key(document.activeElement!, 'ArrowLeft')
+      expect(document.activeElement).toBe(item('copy'))
+      item('copy').click()
+      item('back').click()
+      expect(document.activeElement).toBe(item('copy'))
+    })
+
     it('copies the page reference under its current name, from both triggers', () => {
       renderHub('tasks')
       press(taskHandle('T-1'))
+      item('copy').click()
       item('copy-reference').click()
       expect(ctx.copyToClipboard).toHaveBeenLastCalledWith('[[Tasks/(T-1) Alpha]]')
       expect(menus()).toHaveLength(0)
       renderProject()
       headerButton().click()
+      item('copy').click()
       item('copy-reference').click()
       expect(ctx.copyToClipboard).toHaveBeenLastCalledWith('[[Projects/(P-1) Launch]]')
+    })
+
+    it('copies markdown and markdown with properties with concise toast messages', async () => {
+      vi.mocked(ctx.mutations.exportEntityMarkdown)
+        .mockResolvedValueOnce('# (T-1) Alpha\n\n- Notes')
+        .mockResolvedValueOnce('# (P-1) Launch\nstatus:: Active\n\n- Plan')
+
+      renderHub('tasks')
+      press(taskHandle('T-1'))
+      item('copy').click()
+      item('copy-markdown').click()
+      expect(menus()).toHaveLength(0)
+      await nextTick()
+      expect(ctx.mutations.exportEntityMarkdown).toHaveBeenLastCalledWith(task, {
+        includeProperties: false,
+      })
+      expect(ctx.copyToClipboard).toHaveBeenLastCalledWith('# (T-1) Alpha\n\n- Notes', {
+        successMessage: 'Copied T-1 as Markdown',
+        errorMessage: 'Could not copy T-1 as Markdown',
+      })
+
+      renderProject()
+      headerButton().click()
+      item('copy').click()
+      item('copy-markdown-with-properties').click()
+      expect(menus()).toHaveLength(0)
+      await nextTick()
+      expect(ctx.mutations.exportEntityMarkdown).toHaveBeenLastCalledWith(project, {
+        includeProperties: true,
+      })
+      expect(ctx.copyToClipboard).toHaveBeenLastCalledWith(
+        '# (P-1) Launch\nstatus:: Active\n\n- Plan',
+        {
+          successMessage: 'Copied P-1 as Markdown with properties',
+          errorMessage: 'Could not copy P-1 as Markdown with properties',
+        }
+      )
+    })
+
+    it('reports an error toast if exporting markdown fails', async () => {
+      vi.mocked(ctx.mutations.exportEntityMarkdown).mockRejectedValueOnce(new Error('page missing'))
+      renderTask()
+      headerButton().click()
+      item('copy').click()
+      item('copy-markdown').click()
+      expect(menus()).toHaveLength(0)
+      await nextTick()
+      expect(ctx.showToast).toHaveBeenCalledWith('Could not copy Markdown: page missing', 'error')
+      expect(ctx.copyToClipboard).not.toHaveBeenCalled()
     })
 
     it('switches between the actions and the property submenu, by click or arrow keys', () => {
@@ -384,7 +474,7 @@ describe('entity context menu (U-21)', () => {
       expect(document.activeElement).toBe(item('delete'))
       key(document.activeElement!, 'ArrowDown')
       key(document.activeElement!, 'ArrowDown')
-      expect(document.activeElement).toBe(item('copy-reference'))
+      expect(document.activeElement).toBe(item('copy'))
     })
 
     it('closes when its trigger is re-rendered or unmounted', () => {
