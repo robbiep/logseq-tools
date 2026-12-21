@@ -6,8 +6,8 @@
  * - **Right cell** (`.latm-header-props-toggle-cell`), the same in both states: the compact
  *   Properties table toggle (`createPropsTableToggle`): a `table` icon and the number of custom
  *   properties holding a value (`countPopulatedCustomProperties`), highlighted while expanded.
- *   A click flips the entity's persisted `propsExpanded` (
- *   `EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp);
+ *   A click flips the entity's persisted `propsExpanded`
+ *   (`EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp);
  *   its optimistic store update re-renders the header in the new state.
  * - **Left cell** (`.latm-header-props-main`):
  *   - collapsed (`!entity.propsExpanded`, the default): the caller's single-line built-in pills
@@ -98,8 +98,8 @@ interface PendingToggleFocus {
 const pendingToggleFocus = new WeakMap<Document, PendingToggleFocus>()
 
 /**
- * Makes `btn` flip the entity's persisted `propsExpanded` on click (
- * `EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp), and
+ * Makes `btn` flip the entity's persisted `propsExpanded` on click
+ * (`EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp), and
  * takes focus back if this toggle had it when the previous header was clicked.
  */
 function bindPropsExpandedToggle(

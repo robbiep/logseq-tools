@@ -9,6 +9,7 @@ import { PageAutocompleteController } from '../ui/pageAutocomplete'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { renderProjectHeader } from '../ui/projectHeader'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
+import { deferRenderWhileTitleEditing } from '../ui/titleEditGuard'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 
 const DEFS: CustomPropertyDef[] = [{ key: 'docs', label: 'Docs', type: 'checkbox', appliesTo: 'both' }]
@@ -68,6 +69,44 @@ describe('entity header shell', () => {
       const e = press(title(), key)
       expect(e.defaultPrevented).toBe(true)
       expect(document.activeElement).toBe(titleInput())
+    })
+
+    const edit = (value?: string) => {
+      title().focus()
+      press(title(), 'Enter')
+      if (value !== undefined) titleInput()!.value = value
+      return titleInput()!
+    }
+
+    it('gets focus back when an edit ends from the keyboard without renaming', () => {
+      press(edit(), 'Escape')
+      expect(document.activeElement).toBe(title())
+      press(edit(), 'Enter')
+      expect(document.activeElement).toBe(title())
+      press(edit(''), 'Enter')
+      expect(document.activeElement).toBe(title())
+      expect(ctx.showToast).toHaveBeenCalledWith('Title cannot be empty.', 'warning')
+    })
+
+    it('gets focus back when a keyboard rename re-renders the header', async () => {
+      const rerender = vi.fn(() => (kind === 'task' ? renderTask() : renderProject()))
+      ctx.mutations.renameEntity = vi.fn(async () => ({ renamed: true, titleChanged: true, newPageName: 'x' }))
+      const input = edit('Renamed')
+      const before = container.querySelector('.latm-entity-header')
+      expect(deferRenderWhileTitleEditing(container, rerender)).toBe(true)
+      press(input, 'Enter')
+      await vi.waitFor(() => expect(rerender).toHaveBeenCalledTimes(1))
+      expect(container.querySelector('.latm-entity-header')).not.toBe(before)
+      expect(document.activeElement).toBe(title())
+    })
+
+    it('leaves focus where the user moved it when a blur ends the edit', () => {
+      const other = document.createElement('button')
+      document.body.appendChild(other)
+      edit()
+      other.focus()
+      expect(titleInput()).toBeNull()
+      expect(document.activeElement).toBe(other)
     })
 
     it('ignores other keys and modified Enter', () => {

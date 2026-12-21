@@ -157,6 +157,7 @@ export function capturePropsTableFocus(container: HTMLElement): () => void {
     const row = Array.from(container.querySelectorAll('[data-latm-cprop-row]')).find(
       (el) => el.getAttribute('data-latm-cprop-row') === key
     )
+    // A row hidden as empty always leaves the toggle; both can be missing only once the property is gone.
     const target =
       row?.querySelector<HTMLElement>('.latm-props-label') ??
       container.querySelector<HTMLElement>('[data-latm-props-empty-toggle]')

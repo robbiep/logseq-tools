@@ -110,6 +110,8 @@ export function createEntityHeaderShell(
   const { doc } = ctx
   const tasksSectionSnapshot = captureEntityTasksSectionState(container, entity)
   const restorePropsFocus = capturePropsTableFocus(container)
+  // E.g. Enter renamed the entity: its title input is still focused when the new header renders.
+  const titleHadFocus = container.querySelector('.latm-title-row')?.contains(container.ownerDocument.activeElement)
   releaseEntityHeader(container)
   container
     .querySelectorAll('[data-latm-grouped-list="true"]')
@@ -132,6 +134,7 @@ export function createEntityHeaderShell(
       container.appendChild(card)
       restoreEntityTasksSectionState(container, tasksSectionSnapshot)
       restorePropsFocus()
+      if (titleHadFocus) card.querySelector<HTMLElement>('.latm-entity-title')?.focus({ preventScroll: true })
       flushPendingKeyboardGrabFocus(container)
     },
   }
@@ -185,7 +188,9 @@ function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeade
   const titleRow = doc.createElement('div')
   titleRow.className = 'latm-title-row'
 
+  /** Shows the title; keeps keyboard focus on it when the input being replaced had it. */
   const showTitle = () => {
+    const hadFocus = titleRow.contains(doc.activeElement)
     titleRow.textContent = ''
     const h1 = doc.createElement('h1')
     h1.className = 'latm-entity-title forbid-edit'
@@ -218,6 +223,7 @@ function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeade
       startEdit()
     })
     titleRow.appendChild(h1)
+    if (hadFocus) h1.focus({ preventScroll: true })
   }
 
   const startEdit = () => {
