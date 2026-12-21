@@ -61,7 +61,7 @@ import { getLabelColor } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
-import { latestEntity } from './entityPropertyDialogs'
+import { entityPickerId, latestEntity } from './entityPropertyDialogs'
 import { createUiIcon, type UiIconName } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createPropsFitRow } from './propsRowFit'
@@ -76,6 +76,7 @@ import {
   createPropertyActionButtons,
   type PropertyDialogActions,
 } from './propertyActions'
+import { togglePicker } from './pickerToggle'
 import { isHistoryShortcut, stopEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
 
 /** Icon of each custom property type (header pills; sort options reuse it). */
@@ -199,7 +200,8 @@ interface CustomPropertyTargetEditorOptions {
 /**
  * Opens the editor of `def` for `entity`, anchored at `anchorEl`, with the F1.6 filter/open
  * buttons for the current value(s) (dates: the journal-page arrow). `hubFilter: false` (an
- * unmapped property, U-43, whose ad-hoc definition Hub filters don't know) omits them.
+ * unmapped property, U-43, whose ad-hoc definition Hub filters don't know) omits them. Called
+ * again from the trigger whose editor is open, it dismisses it instead (`togglePicker`).
  */
 export function openCustomPropertyEditor(
   ctx: UiContext,
@@ -209,10 +211,14 @@ export function openCustomPropertyEditor(
   opts: { hubFilter?: boolean } = {}
 ): void {
   const actions = createHeaderPropertyActions(ctx, entity.entityType === 'task' ? 'tasks' : 'projects')
-  openCustomPropertyTargetEditor(ctx, entityValueTarget(ctx, entity, def), def, anchorEl, {
-    actionsFor: (value) => (opts.hubFilter === false ? null : actions.custom(def, value)),
-    onOpenDatePage: ctx.openPage,
-  })
+  const open = () =>
+    openCustomPropertyTargetEditor(ctx, entityValueTarget(ctx, entity, def), def, anchorEl, {
+      actionsFor: (value) => (opts.hubFilter === false ? null : actions.custom(def, value)),
+      onOpenDatePage: ctx.openPage,
+    })
+  // A checkbox has no popover: every click toggles its value.
+  if (def.type === 'checkbox') open()
+  else togglePicker(anchorEl, entityPickerId(entity, `cprop:${def.key}`), open)
 }
 
 /**

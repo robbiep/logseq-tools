@@ -8,6 +8,7 @@ import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
 import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
+import { togglePicker } from './pickerToggle'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import {
   bindSelectionController,
@@ -134,7 +135,7 @@ export function createProjectSelectionController(opts: {
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        onClick(btn)
+        togglePicker(btn, `bulk:project:${actionKey}`, () => onClick(btn))
       })
       bar.appendChild(btn)
     }
