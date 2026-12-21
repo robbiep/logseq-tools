@@ -5,9 +5,10 @@
  *   `onHandleClick` (`groupedList.ts` for task lists, `projectReorder.ts` for the Projects pane);
  * - the `...` button of the Task / Project page headers (`createEntityMenuButton`).
  *
- * Both share Copy page reference, Clone, the conversions (U-22) and Delete. Only lists offer "Edit properties", which
- * swaps the menu's content for the property list (a page header already shows every property as
- * a pill); only page headers offer the raw properties toggle.
+ * Both share the Copy submenu (Markdown, Markdown with properties, page reference), Clone, the
+ * conversions (U-22) and Delete. Only lists offer "Edit properties", which swaps the menu's
+ * content for the property list (a page header already shows every property as a pill); only page
+ * headers offer the raw properties toggle.
  *
  * Every entry delegates to what the rest of the UI uses: the single-entity property dialogs
  * (`entityPropertyDialogs.ts`, `openCustomPropertyEditor`), `toggleRawPropsForPage`, the U-19
@@ -134,6 +135,29 @@ function customPropertyItem(
   }
 }
 
+/** Copies one entity's page as Markdown (with or without Block 1 properties) with concise toasts. */
+function copyEntityMarkdown(
+  ctx: UiContext,
+  entity: EntityRecord,
+  includeProperties: boolean
+): void {
+  const label = includeProperties ? 'Markdown with properties' : 'Markdown'
+  reportFailure(
+    ctx,
+    ctx.mutations
+      .exportEntityMarkdown(entity, { includeProperties })
+      .then((markdown) =>
+        // Intentionally override both toasts: unlike short single-line page references, dumping a
+        // multi-line Markdown payload into a toast would overflow it.
+        ctx.copyToClipboard(markdown, {
+          successMessage: `Copied ${entity.ticketId} as ${label}`,
+          errorMessage: `Could not copy ${entity.ticketId} as ${label}`,
+        })
+      ),
+    `Could not copy ${label}`
+  )
+}
+
 /** Clones one entity with the bulk bars' U-19 logic. */
 function cloneEntity(ctx: UiContext, entity: EntityRecord): void {
   const cloning: Promise<EntityRecord[]> =
@@ -247,13 +271,47 @@ export function openEntityContextMenu(
       label: 'Edit properties',
       icon: createUiIcon(doc, 'chevronLeft', 14),
       nav: 'back',
-      run: () => showActions(),
+      run: () => showActions('edit-properties'),
     }
     showView([[back], items], 1)
     buttons[0].setAttribute('aria-label', 'Back to actions')
   }
 
-  const showActions = () => {
+  /** "Copy" submenu (U-99): a back row, then Markdown, Markdown with properties, and page reference. */
+  const showCopy = () => {
+    const back: MenuItem = {
+      id: 'back',
+      label: 'Copy',
+      icon: createUiIcon(doc, 'chevronLeft', 14),
+      nav: 'back',
+      run: () => showActions('copy'),
+    }
+    const items: MenuItem[] = [
+      {
+        id: 'copy-markdown',
+        label: 'Copy markdown',
+        icon: createUiIcon(doc, 'text', 14),
+        run: (e) => copyEntityMarkdown(ctx, e, false),
+      },
+      {
+        id: 'copy-markdown-with-properties',
+        label: 'Copy markdown with properties',
+        icon: createUiIcon(doc, 'list', 14),
+        run: (e) => copyEntityMarkdown(ctx, e, true),
+      },
+      {
+        id: 'copy-reference',
+        label: 'Copy page reference',
+        icon: createUiIcon(doc, 'link', 14),
+        // Reports its own success or failure as a toast.
+        run: (e) => void ctx.copyToClipboard(toWikiLink(e.originalName)),
+      },
+    ]
+    showView([[back], items], 1)
+    buttons[0].setAttribute('aria-label', 'Back to actions')
+  }
+
+  const showActions = (focusItemId?: string) => {
     const main: MenuItem[] = []
     if (!opts.onEntityPage) {
       main.push({
@@ -274,11 +332,11 @@ export function openEntityContextMenu(
     }
     main.push(
       {
-        id: 'copy-reference',
-        label: 'Copy page reference',
-        icon: createUiIcon(doc, 'link', 14),
-        // Reports its own success or failure as a toast.
-        run: (e) => void ctx.copyToClipboard(toWikiLink(e.originalName)),
+        id: 'copy',
+        label: 'Copy',
+        icon: createUiIcon(doc, 'clipboard', 14),
+        nav: 'submenu',
+        run: showCopy,
       },
       {
         id: 'clone',
@@ -311,7 +369,9 @@ export function openEntityContextMenu(
         else ctx.openConfirmDeleteProject(e, deleteOpts)
       },
     }
-    showView([main, convert, [deleteItem]])
+    const allItems = [...main, ...convert, deleteItem]
+    const focusIndex = focusItemId ? Math.max(0, allItems.findIndex((i) => i.id === focusItemId)) : 0
+    showView([main, convert, [deleteItem]], focusIndex)
   }
 
   pop.addEventListener('keydown', (e) => {

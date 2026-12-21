@@ -228,14 +228,14 @@ async function main(): Promise<void> {
     }
   )
 
-  const copyToClipboard = async (text: string) => {
+  const copyToClipboard = async (text: string, opts?: { successMessage?: string; errorMessage?: string }) => {
     try {
       await (hostDoc.defaultView?.navigator || navigator).clipboard.writeText(text)
-      showToast(`Copied ${text}`, 'success')
+      showToast(opts?.successMessage ?? `Copied ${text}`, 'success')
     } catch {
       // A failure, so a warning (Errors group): still shown with Info toasts off, and the text
       // in it is the user's only way to copy it by hand.
-      showToast(`Could not copy to clipboard: ${text}`, 'warning')
+      showToast(opts?.errorMessage ?? `Could not copy to clipboard: ${text}`, 'warning')
     }
   }
 

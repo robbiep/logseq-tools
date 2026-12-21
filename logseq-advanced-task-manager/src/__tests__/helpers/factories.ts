@@ -19,6 +19,7 @@ import { vi } from 'vitest'
 import { EntityMutations } from '../../data/mutations'
 import { type HydrateResult, TaskManagerStore } from '../../data/store'
 import { TodoSyncManager } from '../../data/todoSync'
+import { formatEntityPageMarkdown } from '../../model/markdownExport'
 import { formatEntityPageName, formatTicketId, parseEntityPageName } from '../../model/naming'
 import type { StatusTransition } from '../../model/statusHistory'
 import type {
@@ -391,6 +392,8 @@ export function createMockMutations(
       bulkModifyProjectLabels: noop,
       bulkDeleteProjects: noop,
       bulkCloneProjects: async () => [],
+      exportEntityMarkdown: async (entity, opts) =>
+        formatEntityPageMarkdown(entity.originalName, [], opts),
       applyStatusMigrations: async () => ({ updatedCount: 0, failedPages: [] }),
       touchEditedTimeIfNeeded: async () => false,
     },

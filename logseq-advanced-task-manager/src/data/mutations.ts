@@ -23,6 +23,7 @@ import {
 } from '../model/convertEntity'
 import { buildDeleteCleanupGraphStatePatch, type DeletedEntityRef } from '../model/graphState'
 import { getDescendantTasks, wouldCreateCycle } from '../model/hierarchy'
+import { formatEntityPageMarkdown, type EntityMarkdownOptions } from '../model/markdownExport'
 import { applyOptionChangeToList, type OptionChange } from '../model/optionEdits'
 import {
   computeNextNumericId,
@@ -3242,6 +3243,21 @@ export class EntityMutations {
     const block1 = tree?.[0]
     if (!block1?.uuid) throw new Error('New page has no Block 1 to insert notes after.')
     await logseq.Editor.insertBatchBlock(block1.uuid, blocks, { sibling: true })
+  }
+
+  /**
+   * Reads an entity page's live block tree and serializes it as Markdown (U-99).
+   */
+  async exportEntityMarkdown(
+    entity: EntityRecord,
+    opts: EntityMarkdownOptions = {}
+  ): Promise<string> {
+    const epoch = this.store.graphEpoch
+    const pageUuid = await this.resolveEntityPageUuid(entity, epoch)
+    const tree = await logseq.Editor.getPageBlocksTree(pageUuid)
+    this.assertGraph(epoch)
+    const blocks = Array.isArray(tree) ? tree : []
+    return formatEntityPageMarkdown(entity.originalName, blocks, opts)
   }
 
   /**
