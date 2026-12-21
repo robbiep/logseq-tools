@@ -31,9 +31,6 @@ import { createSidePanelToggle, type HeaderPropertiesViewState } from './headerP
 import { createEntityDetailRows } from './pageInfoPopover'
 import { destroyPropsTableFitsIn } from './propsRowFit'
 
-/** Label column width of the rail's Properties table (spec: 96px). */
-export const ENTITY_RAIL_LABEL_WIDTH = '96px'
-
 /** Renders `entity`'s rail into `container` (the `entity-rail` mount), replacing its contents. */
 export function renderEntityRail(
   container: HTMLElement,
@@ -63,7 +60,6 @@ export function renderEntityRail(
   props.append(
     propsHead,
     renderEntityPropertiesTable(ctx, entity, {
-      labelWidth: ENTITY_RAIL_LABEL_WIDTH,
       showEmpty: viewState.propsShowEmpty === true,
       onToggleShowEmpty: (showEmpty) => {
         viewState.propsShowEmpty = showEmpty

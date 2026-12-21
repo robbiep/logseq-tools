@@ -1,4 +1,4 @@
-import { TASK_LIST_CONTAINER_SELECTOR, TASK_LIST_NARROW_MAX_WIDTH_PX } from '../styles'
+import { TASK_LIST_CONTAINER_SELECTOR, TASK_LIST_NARROW_WIDTH_PX } from '../styles'
 import { ROW_PROPS_FIT_CLASS } from './rowPropsFit'
 import { asHostElement } from './dom'
 import { createUiIcon } from './icons'
@@ -569,7 +569,7 @@ export function bindDragReorder<TDrop>(
         // `.latm-grouped-list` has no border/padding, so border-box width matches `@container latm-task-list`.
         const listRectWidth = taskListEl.getBoundingClientRect().width
         const listWidth = listRectWidth > 0 ? listRectWidth : taskListEl.clientWidth
-        if (listWidth > 0 && listWidth <= TASK_LIST_NARROW_MAX_WIDTH_PX) {
+        if (listWidth > 0 && listWidth < TASK_LIST_NARROW_WIDTH_PX) {
           overlay.classList.add('latm-task-list-narrow')
         }
         // RED-14: fitted rows (>= 460px) keep their one-line layout in the ghost; the cloned slots

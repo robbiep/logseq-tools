@@ -115,7 +115,6 @@ describe('unified Properties table (RED-2)', () => {
       const table = render(task)
       expect(table.getAttribute('data-latm-props-table')).toBe('task')
       expect(table.classList.contains('forbid-edit')).toBe(true)
-      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('120px')
 
       const builtIn = table.querySelector<HTMLElement>('[data-latm-props-builtin]')!
       expect(rowKeys(builtIn)).toEqual(['status', 'priority', 'project', 'dates', 'labels'])
@@ -148,8 +147,7 @@ describe('unified Properties table (RED-2)', () => {
 
     it('omits Project on Projects and applies project-only definitions', () => {
       const p = { ...project, customProperties: { sponsor: 'Ada' } }
-      const table = render(p, { labelWidth: '96px' })
-      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('96px')
+      const table = render(p)
       expect(rowKeys(table.querySelector('[data-latm-props-builtin]')!)).toEqual(['status', 'priority', 'dates', 'labels'])
       expect(rowKeys(table.querySelector('[data-latm-props-custom]')!)).toEqual(['cprop:sponsor'])
       // url, area, owners, browsers, qa and docs are all empty.

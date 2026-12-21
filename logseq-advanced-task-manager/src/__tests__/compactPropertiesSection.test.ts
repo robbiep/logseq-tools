@@ -18,7 +18,6 @@ import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/type
 import { ENTITY_COMPACT_HEADER_QUERY, ENTITY_COMPACT_HEADER_RULES, STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
 import {
-  HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE,
   PROPS_SECTION_COLLAPSE_TITLE,
   PROPS_SECTION_EXPAND_TITLE,
   PROPS_SECTION_LABEL,
@@ -348,7 +347,8 @@ describe('compact ▸ Properties section (RED-4)', () => {
       expect(isShown(table)).toBe(true)
       // The table sits below the arrow toggle, inside the region, above Subtasks.
       expect(btn.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe(HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE)
+      // The label column width is CSS-only, so the breakpoint never re-renders.
+      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('')
       expect(rowKeys()).toEqual(['status', 'priority', 'project', 'dates', 'labels', 'cprop:area', 'cprop:notes'])
       const emptyToggle = table.querySelector<HTMLButtonElement>('[data-latm-props-empty-toggle]')!
       expect(emptyToggle.textContent).toBe('+ 2 empty')
@@ -407,7 +407,7 @@ describe('compact ▸ Properties section (RED-4)', () => {
     })
 
     it('applies the compact rules only below 350px, never just for the Right Sidebar', () => {
-      expect(ENTITY_COMPACT_HEADER_QUERY).toBe('@container latm-entity (max-width: 349.98px)')
+      expect(ENTITY_COMPACT_HEADER_QUERY).toBe('@container latm-entity (width < 350px)')
       expect(STYLES).toContain(`${ENTITY_COMPACT_HEADER_QUERY} {\n${ENTITY_COMPACT_HEADER_RULES}\n}`)
       // Last in STYLES: the compact rules have the same specificity as the base rules they
       // override, so they must come after every one of them.
@@ -425,8 +425,8 @@ describe('compact ▸ Properties section (RED-4)', () => {
         return css.slice(start, css.indexOf('}', start))
       }
       expect(rule('.latm-entity-title,')).toContain('font-size: 18px;')
-      expect(rule('.latm-entity-header {')).toContain('padding: 10px 12px;')
-      expect(rule('.latm-header-props {')).toContain('--latm-header-props-label-width: 96px;')
+      expect(rule('.latm-entity-header {')).toContain('padding: var(--latm-header-pad-top, 10px) 12px 10px;')
+      expect(rule('.latm-header-props {')).toContain('--latm-props-label-width: 96px;')
       expect(rule('.latm-header-props {')).toContain('display: block;')
       expect(rule('.latm-props-section-toggle {')).toContain('display: flex;')
       expect(rule('.latm-header-props-toggle-cell,')).toContain('display: none;')
@@ -453,7 +453,7 @@ describe('compact ▸ Properties section (RED-4)', () => {
         const body = STYLES.slice(start, STYLES.indexOf('}', start))
         return ['font-size', 'font-weight', 'color'].map((prop) => body.match(new RegExp(`\\n  ${prop}: ([^;]+);`))?.[1])
       }
-      const subtasks = declarations('.latm-subtasks-header')
+      const subtasks = declarations('.latm-tasks-section-header')
       expect(subtasks.every(Boolean)).toBe(true)
       expect(declarations('.latm-props-section-toggle')).toEqual(subtasks)
     })

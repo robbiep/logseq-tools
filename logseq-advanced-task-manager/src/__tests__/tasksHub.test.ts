@@ -2309,7 +2309,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       /\.latm-drag-source\s*\{[^}]*opacity:\s*0\.3;\s*pointer-events:\s*none;/s
     )
     expect(STYLES).toMatch(
-      /\.latm-dragging-active \.latm-hub-shell,\s*\.latm-dragging-active \.latm-subtasks-list-shell\s*\{[^}]*overflow:\s*visible;/s
+      /\.latm-dragging-active \.latm-hub-shell\s*\{[^}]*overflow:\s*visible;/s
     )
     expect(STYLES).toMatch(
       /\.latm-drag-ghost[^{]*\.latm-drag-ghost\.latm-task-row-selected[^{]*\{[^}]*background:\s*transparent\s*!important;/s
@@ -2718,7 +2718,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(STYLES).toMatch(/\.latm-table-header,\s*\.latm-table-row\s*\{[^}]*grid-template-columns:\s*var\(--latm-table-columns\)/s)
       expect(STYLES).not.toMatch(/\.latm-proj-row\s*\{[^}]*grid-template-columns/s)
       expect(STYLES).not.toMatch(/\.latm-task-row-table\s*\{[^}]*grid-template-columns/s)
-      expect(STYLES).toMatch(/:is\(\.latm-hub-compact, \.latm-entity-compact\)\s*\{\s*--latm-table-pad-inline:\s*10px;/s)
+      expect(STYLES).toMatch(/\.latm-hub-compact\s*\{\s*--latm-table-pad-inline:\s*10px;/s)
       // Header titles after the first share one class (inset in CSS to line up with content).
       for (const header of [taskHeader, projHeader]) {
         expect(Array.from(header.children).slice(1).every((c) => c.className === 'latm-table-header-cell')).toBe(true)
@@ -3513,7 +3513,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     renderTaskHeader(taskContainer, ctx, parentTask, uiState)
 
     // Uses shared GroupedList without duplicate group header, keeping .latm-task-row-left + right
-    let grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
+    let grouped = taskContainer.querySelector('.latm-tasks-scroll [data-latm-grouped-list="true"]') as HTMLElement
     expect(grouped).toBeTruthy()
     expect(grouped.querySelector('.latm-group-header')).toBeNull()
 
@@ -3550,7 +3550,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     // Dragging sub-subtask T-82 out of T-80 to top level of Task 2 sets parentTask to T-10 (NOT null).
     // The header re-rendered: drag in the live list (row events are delegated to the list
     // container, so the detached old list no longer reacts).
-    grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
+    grouped = taskContainer.querySelector('.latm-tasks-scroll [data-latm-grouped-list="true"]') as HTMLElement
     const grp = grouped.querySelector('[data-latm-group-key="all"]') as HTMLElement
     const r80 = grouped.querySelector('[data-latm-task-ticket="T-80"]') as HTMLElement
     const r82 = grouped.querySelector('[data-latm-task-ticket="T-82"]') as HTMLElement
@@ -3570,7 +3570,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     })
 
     // Dragging T-81 onto middle of T-80 nests T-81 under T-80 (in the re-rendered live list)
-    grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
+    grouped = taskContainer.querySelector('.latm-tasks-scroll [data-latm-grouped-list="true"]') as HTMLElement
     const r80b = grouped.querySelector('[data-latm-task-ticket="T-80"]') as HTMLElement
     const r81b = grouped.querySelector('[data-latm-task-ticket="T-81"]') as HTMLElement
     const grpb = grouped.querySelector('[data-latm-group-key="all"]') as HTMLElement
