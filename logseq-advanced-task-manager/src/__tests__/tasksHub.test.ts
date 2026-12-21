@@ -9,7 +9,8 @@ import { closeActivePicker } from '../ui/pickers'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
 import { closeActiveStatusPopover, openStatusPopover } from '../ui/statusPopover'
 import { closeActiveModal } from '../ui/modals'
-import { closeActiveProjectSortPopover, renderProjectHeader } from '../ui/projectHeader'
+import { renderProjectHeader } from '../ui/projectHeader'
+import { closePopover, POPOVER_KEYS } from '../ui/popoverManager'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import { closeActiveHubPopover, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { syncTicketColumnWidth } from '../ui/ticketColumn'
@@ -193,7 +194,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
   afterEach(() => {
     closeActiveHubPopover()
-    closeActiveProjectSortPopover()
+    closePopover(POPOVER_KEYS.tasksDisplay)
     closeActivePicker()
     closeActiveStatusPopover()
     closeActiveIconPicker()
@@ -1413,7 +1414,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projRow.querySelector('.latm-proj-title')?.textContent).toBe('Ship API v3 Platform')
   })
 
-  it('list view dates control (U-67): empty shows hover-revealed calendar + dash; one unset side carries the calendar', () => {
+  it('list view dates control (U-67, RED-14): none while both are unset; one unset side carries the calendar', () => {
     const t1 = ctx.store.getTask('Tasks/(T-1) Build top segmented bar')!
     ctx.store.upsertLocalEntity({ ...t1, due: '2026-01-05', scheduled: null })
     renderTasksHub(container, ctx, state)
@@ -1423,11 +1424,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
         `[data-latm-task-ticket="${ticket}"] [data-latm-row-action="date"]`
       ) as HTMLButtonElement
 
-    const empty = dateBtnFor('T-4')
-    expect(empty.classList.contains('latm-hover-reveal')).toBe(true)
-    expect(empty.querySelector('svg')).toBeTruthy()
-    expect(empty.textContent).toBe('—')
-    expect(empty.title).toBe('Set dates')
+    // RED-14: no dates control (nor its slot) on a row without dates.
+    expect(dateBtnFor('T-4')).toBeNull()
+    expect(container.querySelector('[data-latm-task-ticket="T-4"] [data-latm-row-prop="dates"]')).toBeNull()
 
     const populated = dateBtnFor('T-1')
     expect(populated.classList.contains('latm-row-date-btn')).toBe(true)
@@ -1446,11 +1445,11 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ;(populated.querySelector('[data-latm-date-side="first"]') as HTMLElement).click()
     const active = () => document.querySelector('.latm-dp-side-active')?.getAttribute('data-latm-date-side')
     expect(active()).toBe('first')
-    ;(empty.querySelector('svg') as SVGElement).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    ;(populated.querySelector('[data-latm-date-side="second"]') as HTMLElement).click()
     expect(active()).toBe('second')
   })
 
-  it('clicking the assigned project pill opens the project dialog (like the Task page) while keeping unassigned + Project picker', () => {
+  it('clicking the assigned project pill opens the project dialog (like the Task page); unassigned List rows show no + Project ghost', () => {
     renderTasksHub(container, ctx, state)
 
     // Task T-1 has project P-1 ("Linear Redesign")
@@ -1487,16 +1486,16 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       project: 'Projects/(P-3) Upcoming Initiative',
     })
 
-    // Unassigned task still shows "+ Project" button which opens the project picker
+    // RED-14: an unassigned List row shows no `+ Project` ghost (set it from the handle menu,
+    // bulk bar, Table view or the Task page).
     state.preset = 'backlog'
     renderTasksHub(container, ctx, state)
     const unassignedRow = Array.from(container.querySelectorAll('.latm-task-row')).find((el) =>
       el.textContent?.includes('T-2')
     ) as HTMLElement
-    const assignBtn = unassignedRow.querySelector('.latm-row-ghost-btn') as HTMLButtonElement
-    expect(assignBtn.textContent).toBe('+ Project')
-    assignBtn.click()
-    expect(document.querySelector('[data-latm-mount="picker-popover"]')).toBeTruthy()
+    expect(unassignedRow).toBeTruthy()
+    expect(unassignedRow.querySelector('[data-latm-row-action="project-pick"]')).toBeNull()
+    expect(unassignedRow.querySelector('.latm-row-ghost-btn')).toBeNull()
     expect(STYLES).not.toContain('latm-row-proj-edit-btn')
   })
 
@@ -2009,8 +2008,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(getDisplayBtn().classList.contains('latm-hub-icon-action-active')).toBe(false)
   })
 
-  it('shows "Sort" on Project header by default and reflects active/canceled sort', () => {
-    const proj = ctx.store.getAllProjects()[0]
+  it('sorts Project header tasks from the Display popover and persists the sort per project (RED-5)', () => {
+    // Saved expanded (RED-12 `tasksExpanded`), so the Display button shows.
+    const proj = { ...ctx.store.getAllProjects()[0], tasksExpanded: true }
     const projContainer = document.createElement('div')
     document.body.appendChild(projContainer)
 
@@ -2025,21 +2025,23 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     }
 
     renderProjectHeader(projContainer, ctx, proj, projViewState)
-    const sortBtn = projContainer.querySelector('[data-latm-proj-sort-btn="true"]') as HTMLButtonElement
-    expect(sortBtn.textContent).toBe('Sort')
-    expect(sortBtn.classList.contains('latm-toggle-pill-active')).toBe(false)
-
-    sortBtn.click()
+    expect(projContainer.querySelector('[data-latm-proj-sort-btn]')).toBeNull()
+    const displayBtn = projContainer.querySelector('[data-latm-tasks-display-btn]') as HTMLButtonElement
+    displayBtn.click()
     expect(document.body.querySelector('[data-latm-sort-opt="custom"]')).toBeNull()
     expect(document.body.querySelectorAll('.latm-sort-item-active')).toHaveLength(0)
 
       ; (document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
-    expect(sortBtn.textContent).toBe('Sort: Name ↑')
-    expect(sortBtn.classList.contains('latm-toggle-pill-active')).toBe(true)
+    expect(projViewState.sortBy).toBe('name')
+    expect(ctx.store.settings.viewSorts[`project:${proj.ticketId}`]).toEqual({ sortBy: 'name', sortDir: 'asc' })
+    expect(document.body.querySelector('.latm-sort-item-active')?.getAttribute('data-latm-sort-opt')).toBe('name')
 
+      // Clicking the active option again removes the sort; the popover stays open.
       ; (document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
-    expect(sortBtn.textContent).toBe('Sort')
-    expect(sortBtn.classList.contains('latm-toggle-pill-active')).toBe(false)
+    expect(projViewState.sortBy).toBe('custom')
+    expect(ctx.store.settings.viewSorts[`project:${proj.ticketId}`]).toBeUndefined()
+    expect(document.body.querySelectorAll('.latm-sort-item-active')).toHaveLength(0)
+    expect(document.body.querySelector('[data-latm-mount="tasks-display-popover"]')).not.toBeNull()
 
     projContainer.remove()
   })
@@ -2307,7 +2309,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       /\.latm-drag-source\s*\{[^}]*opacity:\s*0\.3;\s*pointer-events:\s*none;/s
     )
     expect(STYLES).toMatch(
-      /\.latm-dragging-active \.latm-hub-shell,\s*\.latm-dragging-active \.latm-subtasks-list-shell\s*\{[^}]*overflow:\s*visible;/s
+      /\.latm-dragging-active \.latm-hub-shell\s*\{[^}]*overflow:\s*visible;/s
     )
     expect(STYLES).toMatch(
       /\.latm-drag-ghost[^{]*\.latm-drag-ghost\.latm-task-row-selected[^{]*\{[^}]*background:\s*transparent\s*!important;/s
@@ -2716,7 +2718,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       expect(STYLES).toMatch(/\.latm-table-header,\s*\.latm-table-row\s*\{[^}]*grid-template-columns:\s*var\(--latm-table-columns\)/s)
       expect(STYLES).not.toMatch(/\.latm-proj-row\s*\{[^}]*grid-template-columns/s)
       expect(STYLES).not.toMatch(/\.latm-task-row-table\s*\{[^}]*grid-template-columns/s)
-      expect(STYLES).toMatch(/:is\(\.latm-hub-compact, \.latm-entity-compact\)\s*\{\s*--latm-table-pad-inline:\s*10px;/s)
+      expect(STYLES).toMatch(/\.latm-hub-compact\s*\{\s*--latm-table-pad-inline:\s*10px;/s)
       // Header titles after the first share one class (inset in CSS to line up with content).
       for (const header of [taskHeader, projHeader]) {
         expect(Array.from(header.children).slice(1).every((c) => c.className === 'latm-table-header-cell')).toBe(true)
@@ -3449,8 +3451,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     })
   })
 
-  it('renders Task Page subtasks using shared GroupedList with subtask dropdowns, single "Add subtask..." row, and drag-and-drop', async () => {
+  it('renders Task Page subtasks using shared GroupedList with subtask dropdowns, no quick-add rows, and drag-and-drop', () => {
     const parentTask = makeTask(10, 'Task 2', {
+      tasksExpanded: true,
       status: 'In Progress',
       project: 'Projects/(P-1) Linear Redesign',
     })
@@ -3502,7 +3505,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const taskContainer = document.createElement('div')
     document.body.appendChild(taskContainer)
     const uiState: TaskViewState = {
-      subtasksCollapsed: false,
       expandedSubtasks: new Set(),
       selectedTasks: new Set(),
       selectionAnchor: { current: null },
@@ -3511,7 +3513,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     renderTaskHeader(taskContainer, ctx, parentTask, uiState)
 
     // Uses shared GroupedList without duplicate group header, keeping .latm-task-row-left + right
-    let grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
+    let grouped = taskContainer.querySelector('.latm-tasks-scroll [data-latm-grouped-list="true"]') as HTMLElement
     expect(grouped).toBeTruthy()
     expect(grouped.querySelector('.latm-group-header')).toBeNull()
 
@@ -3520,12 +3522,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(initialRows[0].querySelector('.latm-task-row-left')).toBeTruthy()
     expect(initialRows[0].querySelector('.latm-task-row-right')).toBeTruthy()
 
-    // Bottom quick-add input uses clean "Add subtask..." placeholder without double "+ + "
-    const bottomInput = grouped.querySelector('.latm-group-body > .latm-quick-add-row .latm-quick-add-input') as HTMLInputElement
-    expect(bottomInput).toBeTruthy()
-    expect(bottomInput.placeholder).toBe('Add subtask...')
+    // RED-5: no quick-add footer rows in the embedded list (the header's `+ Add Subtask` adds).
+    expect(grouped.querySelector('.latm-quick-add-row')).toBeNull()
 
-    // Subtask T-80 has subtask dropdown chevron; clicking expands T-82 and its inline "Add subtask..." row
+    // Subtask T-80 has subtask dropdown chevron; clicking expands T-82 (no inline "Add subtask..." row)
     const t80Toggle = grouped.querySelector('[data-latm-subtask-toggle="T-80"]') as HTMLButtonElement
     expect(t80Toggle).toBeTruthy()
     expect(t80Toggle.getAttribute('aria-expanded')).toBe('false')
@@ -3537,22 +3537,20 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       'T-82',
       'T-81',
     ])
-    expect(grouped.querySelector('[data-latm-add-subtask-for="T-80"]')).toBeTruthy()
+    expect(grouped.querySelector('[data-latm-add-subtask-for="T-80"]')).toBeNull()
 
-    // Creating a direct subtask from bottom quick-add row sets parentTask to Task 2
-    bottomInput.value = 'Pack parachutes'
-    bottomInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    await new Promise((r) => setTimeout(r, 0))
-    expect(ctx.mutations.createTask).toHaveBeenCalledWith({
-      title: 'Pack parachutes',
+    // `+ Add Subtask` opens the New Task dialog for a direct subtask of Task 2, in its project.
+    ;(taskContainer.querySelector('[data-latm-add-subtask-btn]') as HTMLButtonElement).click()
+    expect(ctx.openCreateTaskModal).toHaveBeenCalledWith({
       parentTask: 'Tasks/(T-10) Task 2',
       project: 'Projects/(P-1) Linear Redesign',
     })
+    renderTaskHeader(taskContainer, ctx, parentTask, uiState)
 
     // Dragging sub-subtask T-82 out of T-80 to top level of Task 2 sets parentTask to T-10 (NOT null).
-    // The create above re-rendered the header: drag in the live list (row events are delegated
-    // to the list container, so the detached old list no longer reacts).
-    grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
+    // The header re-rendered: drag in the live list (row events are delegated to the list
+    // container, so the detached old list no longer reacts).
+    grouped = taskContainer.querySelector('.latm-tasks-scroll [data-latm-grouped-list="true"]') as HTMLElement
     const grp = grouped.querySelector('[data-latm-group-key="all"]') as HTMLElement
     const r80 = grouped.querySelector('[data-latm-task-ticket="T-80"]') as HTMLElement
     const r82 = grouped.querySelector('[data-latm-task-ticket="T-82"]') as HTMLElement
@@ -3572,7 +3570,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     })
 
     // Dragging T-81 onto middle of T-80 nests T-81 under T-80 (in the re-rendered live list)
-    grouped = taskContainer.querySelector('.latm-subtasks-list-shell [data-latm-grouped-list="true"]') as HTMLElement
+    grouped = taskContainer.querySelector('.latm-tasks-scroll [data-latm-grouped-list="true"]') as HTMLElement
     const r80b = grouped.querySelector('[data-latm-task-ticket="T-80"]') as HTMLElement
     const r81b = grouped.querySelector('[data-latm-task-ticket="T-81"]') as HTMLElement
     const grpb = grouped.querySelector('[data-latm-group-key="all"]') as HTMLElement

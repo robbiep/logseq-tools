@@ -276,13 +276,6 @@ export interface GraphState {
   nextProjectId?: number
 }
 
-/**
- * How Task/Project page headers arrange custom properties: `Wrap` = inline with the built-in
- * pills, wrapping with them; `Vertical` = one per line
- * below them. The values double as the option text in Logseq's plugin settings.
- */
-export type CustomPropertiesLayout = 'Wrap' | 'Vertical'
-
 /** Machine-local toggles (`NotificationSettings`, U-30) are flattened in alongside the rest. */
 export interface PluginSettings extends NotificationSettings {
   taskStatusGroups: StatusGroupDefinition[]
@@ -294,7 +287,6 @@ export interface PluginSettings extends NotificationSettings {
   defaultHubGroupBy: HubGroupBy
   showCompletedByDefault: boolean
   enableLinkedTodoSync: boolean
-  customPropertiesLayout: CustomPropertiesLayout
   savedViews: SavedView[]
   projectSavedViews: ProjectSavedView[]
   viewSorts: Record<string, ViewSortConfig>
@@ -347,6 +339,18 @@ export interface TaskRecord {
    */
   statusHistory: StatusTransition[]
   /**
+   * Whether the detail page's Properties section is expanded (RED-2), from Block 1's
+   * `<!-- latm: {"propsExpanded":true} -->` comment; `false` (the default) when absent. Set
+   * together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  propsExpanded: boolean
+  /**
+   * Whether the detail page's Subtasks section is expanded (RED-12), from Block 1's
+   * `<!-- latm: {"tasksExpanded":true} -->` comment; `false` (the default, collapsed) when absent.
+   * Set together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  tasksExpanded: boolean
+  /**
    * Raw Block 1 values of every non-reserved property (F1.2), keyed by lower-case key
    * (`parseCustomPropertyRawValues`). Kept independent of the current definitions, which are
    * applied when read (`readCustomPropertyValue`), so a definition change needs no re-read.
@@ -386,6 +390,18 @@ export interface ProjectRecord {
    * Like `rawBlock1Content` / `hasPropertiesBlock`, set together via `block1RecordFields`.
    */
   statusHistory: StatusTransition[]
+  /**
+   * Whether the detail page's Properties section is expanded (RED-2), from Block 1's
+   * `<!-- latm: {"propsExpanded":true} -->` comment; `false` (the default) when absent. Set
+   * together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  propsExpanded: boolean
+  /**
+   * Whether the detail page's Tasks section is expanded (RED-12), from Block 1's
+   * `<!-- latm: {"tasksExpanded":true} -->` comment; `false` (the default, collapsed) when absent.
+   * Set together with `rawBlock1Content` via `block1RecordFields`.
+   */
+  tasksExpanded: boolean
   /**
    * Raw Block 1 values of every non-reserved property (F1.2), keyed by lower-case key
    * (`parseCustomPropertyRawValues`). Kept independent of the current definitions, which are

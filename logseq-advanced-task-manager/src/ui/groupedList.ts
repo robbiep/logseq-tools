@@ -1,6 +1,6 @@
 import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
-import { formatShortTimestampDisplay, isDateOverdue } from '../model/dates'
+import { formatShortTimestampDateDisplay, formatShortTimestampDisplay, isDateOverdue } from '../model/dates'
 import { formatTableBadgeLabel } from '../model/views'
 import {
   buildFilteredTaskTree,
@@ -31,11 +31,13 @@ import {
   resolveStatusGroup,
 } from '../model/workflows'
 import { reportFailure, showFailureToast } from '../reportFailure'
+import type { CreateTaskInput } from '../data/mutations'
 import type { TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import {
   createDateRangeContent,
+  createRowDateCompactButton,
   createRowDateRangeButton,
   dateRangeFieldsFor,
   applyDateRangeTitle,
@@ -62,7 +64,9 @@ import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContext
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
+import { createLabelsMoreButton, createRowLabelPill, createRowLabelsCompactButton } from './metaPill'
+import { appendRowPropertySlots, type RowPropertySlot } from './rowProps'
+import { bindRowPropsFit } from './rowPropsFit'
 import { openConfirmDeleteModal } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -200,11 +204,23 @@ export interface GroupedListOptions {
   rootParentTaskName?: string | null
   quickAddPlaceholder?: string
   defaultStatusForQuickAdd?: string
+  /**
+   * Omit the quick-add footer rows: each group's `+ Add task to <Group>...` row and the
+   * `Add subtask...` row under expanded subtasks (RED-5: embedded Project/Task detail lists, whose
+   * header carries the Add control). Group header `+` buttons stay and open the New Task dialog.
+   * Default `false` (Tasks Hub).
+   */
+  hideQuickAddRows?: boolean
   emptyMessage?: string
   collapsedGroups: Set<string>
   expandedSubtasks: Set<string>
   selectedTasks?: Set<string>
   selectionAnchor?: { current: string | null }
+  /**
+   * Optional external `.latm-bulk-bar-host` mounted outside the list (e.g., above
+   * `.latm-tasks-scroll` in detail pages so short lists never clip the bulk bar or hide rows).
+   */
+  bulkBarHost?: HTMLElement
   dismissSelectionOnOutsideClick?: boolean
   selectRowsOnClickWhenSelecting?: boolean
   onSelectionChange?: () => void
@@ -249,20 +265,6 @@ interface RowMeta {
   groupEntry: RenderedGroupEntry
   depth: number
   parentOriginalName: string | null
-}
-
-export async function applyGroupPropertyDrop(
-  ctx: UiContext,
-  taskOriginalNames: readonly string[],
-  groupBy: HubGroupBy,
-  group: TaskGroup
-): Promise<void> {
-  // One batched store notification for the whole multi-task drop (not one re-render per task).
-  await ctx.store.batch(async () => {
-    for (const name of taskOriginalNames) {
-      await handleDropIntoGroup(ctx, name, groupBy, group)
-    }
-  })
 }
 
 export async function applyTaskDropMutations(
@@ -458,6 +460,10 @@ export function renderGroupedList(
 
   if (groups.length === 0) {
     container.classList.remove('latm-has-selection')
+    if (opts.bulkBarHost) {
+      opts.bulkBarHost.textContent = ''
+      opts.bulkBarHost.style.display = 'none'
+    }
     clearKeyboardGrab(doc, TASK_DRAG_SCOPE)
     const empty = doc.createElement('div')
     empty.className = 'latm-empty-state'
@@ -466,9 +472,19 @@ export function renderGroupedList(
     return
   }
 
-  const bulkBarHost = doc.createElement('div')
-  bulkBarHost.className = 'latm-bulk-bar-host'
-  container.appendChild(bulkBarHost)
+  let bulkBarHost: HTMLElement
+  if (opts.bulkBarHost) {
+    bulkBarHost = opts.bulkBarHost
+    const externalHost = opts.bulkBarHost
+    activeCleanups.push(() => {
+      externalHost.textContent = ''
+      externalHost.style.display = 'none'
+    })
+  } else {
+    bulkBarHost = doc.createElement('div')
+    bulkBarHost.className = 'latm-bulk-bar-host'
+    container.appendChild(bulkBarHost)
+  }
 
   // U-46/U-53: Table view renders each expanded group as its own scroll region with its own
   // header row on the shared table layout (see ui/table.ts); group headers stay at the top level.
@@ -805,6 +821,11 @@ export function renderGroupedList(
     })
   }
 
+  // RED-14: List rows compress / hide their property slots to fit the list's width
+  // (ui/rowPropsFit.ts); every List row rendered below, in-place patches included, is observed.
+  const propsFit = viewMode === 'list' ? bindRowPropsFit(container) : null
+  if (propsFit) activeCleanups.push(() => propsFit.destroy())
+
   // Rendered rows by element (delegated events) and by task (in-place patches).
   let rowMetaByEl = new WeakMap<HTMLElement, RowMeta>()
   const rowMetaByLower = new Map<string, RowMeta>()
@@ -844,10 +865,14 @@ export function renderGroupedList(
     hideProjectPill: hideProjectColumn,
     lockedProjectName: opts.lockedProjectName ?? null,
     defaultStatusForQuickAdd: opts.defaultStatusForQuickAdd,
+    hideQuickAddRows: Boolean(opts.hideQuickAddRows),
     expandedSubtasks: opts.expandedSubtasks,
     canDrag: canDragRows,
     activeControllers,
-    onRowRendered: (info) => onRow(info, groupEntry),
+    onRowRendered: (info) => {
+      onRow(info, groupEntry)
+      propsFit?.observe(info.rowEl)
+    },
     rowOnly,
   })
 
@@ -902,6 +927,8 @@ export function renderGroupedList(
     if ((controlEl as HTMLButtonElement).disabled) return
     const meta = rowMetaFor(controlEl)
     if (!meta) return
+    // Context rows are read-only, whatever control a click lands on (RED-14: lazily built forms).
+    if (meta.rowEl.classList.contains('latm-task-row-context')) return
     if (action === 'subtask-toggle') {
       if (forcedExpandedLowerNames.has(meta.lowerName)) return
       if (opts.expandedSubtasks.has(meta.lowerName)) opts.expandedSubtasks.delete(meta.lowerName)
@@ -922,6 +949,8 @@ export function renderGroupedList(
   container.addEventListener('click', onListClick)
   activeCleanups.push(() => {
     container.removeEventListener('mousedown', onListMouseDown)
+    container.removeEventListener('mousemove', trackDateRangeHover)
+    container.removeEventListener('mouseout', trackDateRangeHover)
     container.removeEventListener('click', onListClickCapture, true)
     container.removeEventListener('click', onListClick)
     rowMetaByEl = new WeakMap()
@@ -942,6 +971,11 @@ export function renderGroupedList(
     let quickInputRef: HTMLInputElement | null = null
     let groupCountEl: HTMLElement | null = null
     let groupProgressEls: RenderedGroupEntry['progressEls'] = null
+    /** What a task added to this group starts with. */
+    const getNewTaskDefaults = () => ({
+      ...getGroupDefaults(group, opts.lockedProjectName ?? null, settings, opts.defaultStatusForQuickAdd),
+      ...(rootParentOriginalName ? { parentTask: rootParentOriginalName } : {}),
+    })
 
     const createGroupCheckbox = (): HTMLInputElement => {
       const chk = doc.createElement('input')
@@ -999,6 +1033,11 @@ export function renderGroupedList(
       const meta = doc.createElement('div')
       meta.className = 'latm-group-meta'
 
+      const countSpan = doc.createElement('span')
+      countSpan.className = 'latm-group-count'
+      countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
+      groupCountEl = countSpan
+
       if (group.kind === 'project' && group.project) {
         const proj = group.project
         const st = resolveStatusDefinition('project', proj.status, settings)
@@ -1035,11 +1074,6 @@ export function renderGroupedList(
           e.stopPropagation()
           ctx.openPage(proj.originalName, e.shiftKey)
         })
-
-        const countSpan = doc.createElement('span')
-        countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
-        groupCountEl = countSpan
 
         leftPart.append(ticket, statusBtn, titleBtn, countSpan)
 
@@ -1079,55 +1113,20 @@ export function renderGroupedList(
           )
           meta.appendChild(dueBadge)
         }
-      } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
-        const sampleStatus = settings.taskStatuses.find(
-          (s) => s.group.toLowerCase() === group.statusGroupDef!.id.toLowerCase()
-        )
-        if (sampleStatus) {
-          leftPart.appendChild(createStatusIcon(doc, sampleStatus.icon, sampleStatus.color, 14))
-        } else {
-          leftPart.appendChild(createUiIcon(doc, 'layers', 13))
-        }
-        const lbl = doc.createElement('span')
-        lbl.className = 'latm-group-label'
-        lbl.textContent = group.label
-        const countSpan = doc.createElement('span')
-        countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
-        groupCountEl = countSpan
-        leftPart.append(lbl, countSpan)
-      } else if (group.kind === 'status' && group.statusDef) {
-        leftPart.appendChild(
-          createStatusIcon(doc, group.statusDef.icon, group.statusDef.color, 14)
-        )
-        const lbl = doc.createElement('span')
-        lbl.className = 'latm-group-label'
-        lbl.textContent = group.label
-        const countSpan = doc.createElement('span')
-        countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
-        groupCountEl = countSpan
-        leftPart.append(lbl, countSpan)
-      } else if (group.kind === 'priority') {
-        leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
-        const lbl = doc.createElement('span')
-        lbl.className = 'latm-group-label'
-        lbl.textContent = group.label
-        const countSpan = doc.createElement('span')
-        countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
-        groupCountEl = countSpan
-        leftPart.append(lbl, countSpan)
       } else {
-        leftPart.appendChild(createUiIcon(doc, 'tasks', 13))
+        let icon: Element
+        if (group.kind === 'statusGroup' && group.statusGroupDef) {
+          const groupId = group.statusGroupDef.id.toLowerCase()
+          const sample = settings.taskStatuses.find((s) => s.group.toLowerCase() === groupId)
+          icon = sample ? createStatusIcon(doc, sample.icon, sample.color, 14) : createUiIcon(doc, 'layers', 13)
+        } else if (group.kind === 'status' && group.statusDef) {
+          icon = createStatusIcon(doc, group.statusDef.icon, group.statusDef.color, 14)
+        } else if (group.kind === 'priority') icon = createPriorityIcon(doc, group.priority ?? null, 13)
+        else icon = createUiIcon(doc, 'tasks', 13)
         const lbl = doc.createElement('span')
         lbl.className = 'latm-group-label'
         lbl.textContent = group.label
-        const countSpan = doc.createElement('span')
-        countSpan.className = 'latm-group-count'
-        countSpan.textContent = String(countMatchingGroupTasks(group, filteredTree))
-        groupCountEl = countSpan
-        leftPart.append(lbl, countSpan)
+        leftPart.append(icon, lbl, countSpan)
       }
 
       const addBtn = doc.createElement('button')
@@ -1142,22 +1141,8 @@ export function renderGroupedList(
       addBtn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        if (quickInputRef && !isCollapsed) {
-          quickInputRef.focus()
-        } else {
-          const defaults = getGroupDefaults(
-            group,
-            opts.lockedProjectName ?? null,
-            settings,
-            opts.defaultStatusForQuickAdd
-          )
-          ctx.openCreateTaskModal({
-            project: defaults.project,
-            status: defaults.status,
-            priority: defaults.priority,
-            parentTask: rootParentOriginalName ?? undefined,
-          })
-        }
+        if (quickInputRef && !isCollapsed) quickInputRef.focus()
+        else ctx.openCreateTaskModal(getNewTaskDefaults())
       })
       meta.appendChild(addBtn)
 
@@ -1221,100 +1206,22 @@ export function renderGroupedList(
         }
       }
 
-      // Inline Quick-Add Hairline Row
-      const quickRow = doc.createElement('div')
-      quickRow.className = 'latm-quick-add-row forbid-edit'
-      const plusBtn = doc.createElement('button')
-      plusBtn.type = 'button'
-      plusBtn.className = 'latm-icon-btn latm-quick-add-icon forbid-edit'
-      plusBtn.setAttribute('data-latm-quick-add-modal-btn', group.key)
-      plusBtn.title = rootParentOriginalName
-        ? 'Open New Subtask dialog'
-        : `Open New Task dialog for ${group.label}`
-      plusBtn.setAttribute('aria-label', plusBtn.title)
-      plusBtn.appendChild(createUiIcon(doc, 'plus', 12))
-      plusBtn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      plusBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        const defaults = getGroupDefaults(
-          group,
-          opts.lockedProjectName ?? null,
-          settings,
-          opts.defaultStatusForQuickAdd
-        )
-        ctx.openCreateTaskModal({
-          project: defaults.project,
-          status: defaults.status,
-          priority: defaults.priority,
-          parentTask: rootParentOriginalName ?? undefined,
+      // Not in embedded detail lists, whose section header has its own Add control.
+      if (!opts.hideQuickAddRows) {
+        const { row, input } = createQuickAddRow(ctx, {
+          buttonAttr: ['data-latm-quick-add-modal-btn', group.key],
+          buttonTitle: rootParentOriginalName
+            ? 'Open New Subtask dialog'
+            : `Open New Task dialog for ${group.label}`,
+          placeholder:
+            opts.quickAddPlaceholder ??
+            (rootParentOriginalName ? 'Add subtask...' : `Add task to ${group.label}...`),
+          getDefaults: getNewTaskDefaults,
+          activeControllers,
         })
-      })
-
-      const quickInput = doc.createElement('input')
-      quickInput.type = 'text'
-      quickInput.className = 'latm-quick-add-input forbid-edit'
-      quickInput.placeholder =
-        opts.quickAddPlaceholder ??
-        (rootParentOriginalName ? 'Add subtask...' : `Add task to ${group.label}...`)
-      quickInputRef = quickInput
-      const quickAc = ctx.searchPages
-        ? new PageAutocompleteController({
-          doc,
-          input: quickInput,
-          searchPages: ctx.searchPages,
-        })
-        : null
-      if (quickAc) activeControllers.push(quickAc)
-      quickInput.addEventListener('mousedown', (e) => e.stopPropagation())
-      quickInput.addEventListener('click', (e) => e.stopPropagation())
-      const onQuickAddKeydown = async (e: KeyboardEvent) => {
-        e.stopPropagation()
-        if (quickAc?.handleKeyDown(e)) return
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          quickInput.blur()
-          return
-        }
-        if (e.key === 'Enter') {
-          e.preventDefault()
-          const rawTitle = quickInput.value.trim()
-          if (!rawTitle) return
-          // Invalid input is a warning, not a failed create (`createTask` would throw for it).
-          if (!sanitizeTitleForPageName(rawTitle).sanitized) {
-            ctx.showToast('Please enter a valid task title.', 'warning')
-            return
-          }
-          try {
-            const defaults = getGroupDefaults(
-              group,
-              opts.lockedProjectName ?? null,
-              settings,
-              opts.defaultStatusForQuickAdd
-            )
-            quickInput.disabled = true
-            const res = await mutations.createTask({
-              title: rawTitle,
-              ...defaults,
-              ...(rootParentOriginalName ? { parentTask: rootParentOriginalName } : {}),
-            })
-            quickInput.value = ''
-            if (res.titleChanged) {
-              ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
-            }
-          } catch (err) {
-            showFailureToast(ctx, err, 'Could not create task')
-          } finally {
-            quickInput.disabled = false
-          }
-        }
+        quickInputRef = input
+        body.appendChild(row)
       }
-      quickInput.addEventListener('keydown', (e) => void onQuickAddKeydown(e))
-      quickRow.append(plusBtn, quickInput)
-      body.appendChild(quickRow)
 
       groupEl.appendChild(body)
     }
@@ -1498,7 +1405,8 @@ export function renderGroupedList(
       nextOpts.collapsedGroups !== opts.collapsedGroups ||
       nextOpts.expandedSubtasks !== opts.expandedSubtasks ||
       nextOpts.selectedTasks !== opts.selectedTasks ||
-      nextOpts.selectionAnchor !== opts.selectionAnchor
+      nextOpts.selectionAnchor !== opts.selectionAnchor ||
+      nextOpts.bulkBarHost !== opts.bulkBarHost
     ) {
       return false
     }
@@ -1569,37 +1477,83 @@ function getGroupDefaults(
   return defaults
 }
 
-async function handleDropIntoGroup(
-  ctx: UiContext,
-  taskOriginalName: string,
-  groupBy: HubGroupBy,
-  group: TaskGroup
-): Promise<void> {
-  const task = ctx.store.getTask(taskOriginalName)
-  if (!task) return
+interface QuickAddRowOptions {
+  /** Class besides `latm-quick-add-row`. */
+  rowClass?: string
+  /** Hook attribute (name, value) and tooltip of the `+` button, which opens the create dialog. */
+  buttonAttr: [name: string, value: string]
+  buttonTitle: string
+  placeholder: string
+  /** Everything but the title, for both the dialog and `Enter`; read when used, never captured. */
+  getDefaults: () => Omit<CreateTaskInput, 'title'>
+  /** Receives the input's `[[Page]]` autocomplete. */
+  activeControllers: PageAutocompleteController[]
+}
 
-  if (groupBy === 'project') {
-    const targetProject =
-      group.kind === 'project' && group.project ? group.project.originalName : null
-    if ((task.project ?? '').toLowerCase() === (targetProject ?? '').toLowerCase()) return
-    await ctx.mutations.updateTaskFields(task.originalName, { project: targetProject })
-  } else if (groupBy === 'statusGroup' && group.statusGroupDef) {
-    const curGroup = resolveStatusGroup('task', task.status, ctx.store.settings)
-    if (curGroup.id === group.statusGroupDef.id) return
-    const nextStatus = getPrimaryStatusForGroup(
-      'task',
-      group.statusGroupDef.id,
-      ctx.store.settings
-    )
-    await ctx.mutations.updateTaskFields(task.originalName, { status: nextStatus })
-  } else if (groupBy === 'status' && group.statusDef) {
-    if (task.status.toLowerCase() === group.statusDef.name.toLowerCase()) return
-    await ctx.mutations.updateTaskFields(task.originalName, { status: group.statusDef.name })
-  } else if (groupBy === 'priority') {
-    const targetPrio = group.priority ?? null
-    if (task.priority === targetPrio) return
-    await ctx.mutations.updateTaskFields(task.originalName, { priority: targetPrio })
+/** The inline "add a task" row of a group and of an expanded task's subtasks. */
+function createQuickAddRow(ctx: UiContext, opts: QuickAddRowOptions): { row: HTMLElement; input: HTMLInputElement } {
+  const { doc } = ctx
+  const row = doc.createElement('div')
+  row.className = `latm-quick-add-row ${opts.rowClass ? `${opts.rowClass} ` : ''}forbid-edit`
+
+  const plusBtn = doc.createElement('button')
+  plusBtn.type = 'button'
+  plusBtn.className = 'latm-icon-btn latm-quick-add-icon forbid-edit'
+  plusBtn.setAttribute(...opts.buttonAttr)
+  plusBtn.title = opts.buttonTitle
+  plusBtn.setAttribute('aria-label', opts.buttonTitle)
+  plusBtn.appendChild(createUiIcon(doc, 'plus', 12))
+  plusBtn.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  plusBtn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    ctx.openCreateTaskModal(opts.getDefaults())
+  })
+
+  const input = doc.createElement('input')
+  input.type = 'text'
+  input.className = 'latm-quick-add-input forbid-edit'
+  input.placeholder = opts.placeholder
+  const autocomplete = ctx.searchPages
+    ? new PageAutocompleteController({ doc, input, searchPages: ctx.searchPages })
+    : null
+  if (autocomplete) opts.activeControllers.push(autocomplete)
+  input.addEventListener('mousedown', (e) => e.stopPropagation())
+  input.addEventListener('click', (e) => e.stopPropagation())
+  const onKeydown = async (e: KeyboardEvent) => {
+    e.stopPropagation()
+    if (autocomplete?.handleKeyDown(e)) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      input.blur()
+      return
+    }
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    const title = input.value.trim()
+    if (!title) return
+    // Invalid input is a warning, not a failed create (`createTask` would throw for it).
+    if (!sanitizeTitleForPageName(title).sanitized) {
+      ctx.showToast('Please enter a valid task title.', 'warning')
+      return
+    }
+    try {
+      input.disabled = true
+      const res = await ctx.mutations.createTask({ title, ...opts.getDefaults() })
+      input.value = ''
+      if (res.titleChanged) ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
+    } catch (err) {
+      showFailureToast(ctx, err, 'Could not create task')
+    } finally {
+      input.disabled = false
+    }
   }
+  input.addEventListener('keydown', (e) => void onKeydown(e))
+  row.append(plusBtn, input)
+  return { row, input }
 }
 
 /** Row control kinds handled by the list's delegated listeners (`data-latm-row-action`). */
@@ -1722,6 +1676,7 @@ function listConfigKey(o: GroupedListOptions): string {
     o.rootParentTaskName ?? null,
     o.quickAddPlaceholder ?? null,
     o.defaultStatusForQuickAdd ?? null,
+    Boolean(o.hideQuickAddRows),
     o.emptyMessage ?? null,
     Boolean(o.dismissSelectionOnOutsideClick),
     Boolean(o.selectRowsOnClickWhenSelecting),
@@ -1753,6 +1708,8 @@ interface TaskRowRenderOptions {
   hideProjectPill: boolean
   lockedProjectName: string | null
   defaultStatusForQuickAdd?: string
+  /** `GroupedListOptions.hideQuickAddRows`: no `Add subtask...` row under expanded subtasks. */
+  hideQuickAddRows: boolean
   expandedSubtasks: Set<string>
   canDrag: boolean
   activeControllers: PageAutocompleteController[]
@@ -1773,6 +1730,9 @@ function taskTableLayoutId(hideProjectColumn: boolean): TableLayoutId {
   return hideProjectColumn ? 'task-no-project' : 'task'
 }
 
+/** Fewest characters the List row project name is cut to before it becomes an icon (RED-14). */
+export const ROW_PROJECT_MIN_CHARS = 10
+
 /**
  * Builds one task row (plus, unless `rowOnly`, its expanded subtasks and add-subtask row)
  * into `parentEl`. Row controls carry no listeners of their own: they are tagged with
@@ -1786,7 +1746,7 @@ function renderTaskRowAndSubtasks(
   task: TaskRecord,
   opts: TaskRowRenderOptions
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
   const statusDef = resolveStatusDefinition('task', task.status, settings)
   const doneOrCanceled = isStatusClosed('task', statusDef, settings)
@@ -1889,27 +1849,40 @@ function renderTaskRowAndSubtasks(
     }
   }
 
-  const createProjectCellContent = (): HTMLElement => {
+  /**
+   * The project pill, or the `+ Project` / `—` ghost. RED-14 List forms: `full` (status icon +
+   * name), `min` (the narrowest the fit cuts `full` to: the name's first
+   * `ROW_PROJECT_MIN_CHARS` characters + `…`, measured only) and `compact` (the project folder
+   * icon of the Task page, no name).
+   */
+  const createProjectCellContent = (form: 'full' | 'min' | 'compact' = 'full'): HTMLElement => {
     const proj = task.project ? store.getProject(task.project) : null
     if (proj) {
       const projPill = doc.createElement('span')
-      projPill.className = 'latm-row-proj-pill forbid-edit'
+      projPill.className = form === 'compact'
+        ? 'latm-row-proj-pill latm-row-proj-pill-compact forbid-edit'
+        : 'latm-row-proj-pill forbid-edit'
 
       // Like the Task page's project pill (F1.6.1): clicking anywhere opens the project dialog,
       // whose → opens the project page (no hover edit icon, no click-to-navigate).
-      const pSt = resolveStatusDefinition('project', proj.status, settings)
       const projBtn = doc.createElement('button')
       projBtn.type = 'button'
       projBtn.className = 'latm-row-proj-link forbid-edit'
       projBtn.title = `Project: ${proj.ticketId} ${proj.title}`
       projBtn.setAttribute('aria-label', `Project: ${proj.ticketId} ${proj.title}`)
-      // The project's resolved status icon (shape + color), like status pills elsewhere.
-      const icon = createStatusIcon(doc, pSt.icon, pSt.color, 12)
-      icon.setAttribute('data-latm-project-status-icon', pSt.name)
-      const txt = doc.createElement('span')
-      txt.className = 'latm-truncate'
-      txt.textContent = formatTableBadgeLabel(proj.title)
-      projBtn.append(icon, txt)
+      if (form === 'compact') {
+        projBtn.append(createUiIcon(doc, 'project', 12))
+      } else {
+        // The project's resolved status icon (shape + color), like status pills elsewhere.
+        const pSt = resolveStatusDefinition('project', proj.status, settings)
+        const icon = createStatusIcon(doc, pSt.icon, pSt.color, 12)
+        icon.setAttribute('data-latm-project-status-icon', pSt.name)
+        const txt = doc.createElement('span')
+        txt.className = 'latm-truncate'
+        const label = formatTableBadgeLabel(proj.title)
+        txt.textContent = form === 'min' ? `${label.slice(0, ROW_PROJECT_MIN_CHARS).trimEnd()}…` : label
+        projBtn.append(icon, txt)
+      }
       // Anchored on the whole pill (`.latm-row-proj-pill`), see `dispatchRowAction`.
       projBtn.setAttribute('data-latm-row-action', 'project-pick')
 
@@ -2079,47 +2052,112 @@ function renderTaskRowAndSubtasks(
       left.appendChild(progPill)
     }
 
-    // Right cluster: Labels (header-style pills, U-48), Project badge, Dates
+    // Right cluster (RED-14): position-based property slots (ui/rowProps.ts), compressed and
+    // then hidden rightmost first by the list's fit (ui/rowPropsFit.ts). The order lives only in
+    // this array (labels, project, dates, timestamp), ready for a user-chosen one later.
     const right = doc.createElement('div')
     right.className = 'latm-task-row-right'
+    const slots: RowPropertySlot[] = []
 
     if (task.labels.length > 0) {
+      // Labels: header-style pills (U-48), at most 2 plus `+N`; compact: tag icon + count.
+      const full: Node[] = []
       for (const label of task.labels.slice(0, 2)) {
         const chip = createRowLabelPill(doc, 'button', label, getLabelColor(label, settings.labelColors))
         chip.setAttribute('data-latm-row-action', 'labels')
-        right.appendChild(chip)
+        full.push(chip)
       }
       if (task.labels.length > 2) {
         // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
         const more = createLabelsMoreButton(doc, task.labels.slice(2))
         more.setAttribute('data-latm-row-action', 'labels')
-        right.appendChild(more)
+        full.push(more)
       }
+      const labels = task.labels
+      slots.push({
+        key: 'labels',
+        full,
+        compact: () => {
+          const btn = createRowLabelsCompactButton(doc, labels)
+          btn.setAttribute('data-latm-row-action', 'labels')
+          return [btn]
+        },
+      })
     }
 
-    if (!opts.hideProjectPill) {
-      right.appendChild(createProjectCellContent())
+    const rowProject = task.project ? store.getProject(task.project) : null
+    if (!opts.hideProjectPill && rowProject) {
+      // Project: status icon + name, cut down to ROW_PROJECT_MIN_CHARS characters as the row
+      // narrows, then the folder icon alone. No slot without a project (RED-14: List rows show
+      // no `+ Project` ghost; the handle menu, bulk bar, Table view and Task page still set it).
+      const label = formatTableBadgeLabel(rowProject.title)
+      slots.push({
+        key: 'project',
+        full: [createProjectCellContent()],
+        shrinkTo: label.length > ROW_PROJECT_MIN_CHARS ? () => [createProjectCellContent('min')] : undefined,
+        compact: () => [createProjectCellContent('compact')],
+      })
     }
 
-    // Dates: Scheduled → Due (U-67); a ghost `Dates` on row hover while both are unset.
-    const dateBtn = createRowDateRangeButton(doc, {
-      ...dateValues,
-      fields: dateRangeFieldsFor('task'),
-      dateFormat: store.dateFormat,
-      overdue: dueOverdue,
-    })
-    dateBtn.setAttribute('data-latm-row-action', 'date')
-    right.appendChild(dateBtn)
+    // Dates: Scheduled → Due (U-67); compact: the Due date only (else Scheduled). No slot while
+    // both are unset (List rows show no empty-dates control).
+    if (!isDateRangeEmpty(dateValues)) {
+      const dateOpts = {
+        ...dateValues,
+        fields: dateRangeFieldsFor('task'),
+        dateFormat: store.dateFormat,
+        overdue: dueOverdue,
+      }
+      const dateBtn = createRowDateRangeButton(doc, dateOpts)
+      dateBtn.setAttribute('data-latm-row-action', 'date')
+      slots.push({
+        key: 'dates',
+        full: [dateBtn],
+        compact: () => {
+          const btn = createRowDateCompactButton(doc, dateOpts)!
+          btn.setAttribute('data-latm-row-action', 'date')
+          return [btn]
+        },
+      })
+    }
 
     if (rawTs) {
-      const tsBadge = doc.createElement('span')
-      tsBadge.className = 'latm-row-timestamp latm-tabular-nums'
-      tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
-      const labelPrefix = getTimestampLabel(opts.activeSortBy)
-      tsBadge.title = `${labelPrefix}: ${rawTs}`
-      tsBadge.textContent = formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
-      right.appendChild(tsBadge)
+      // Sort timestamp (created / edited / status changed); compact: the date without the time.
+      const tsBadge = (compact: boolean) => {
+        const badge = doc.createElement('span')
+        badge.className = 'latm-row-timestamp latm-tabular-nums'
+        badge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
+        badge.title = `${getTimestampLabel(opts.activeSortBy)}: ${rawTs}`
+        badge.textContent = compact
+          ? formatShortTimestampDateDisplay(rawTs, undefined, store.dateFormat)
+          : formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
+        return badge
+      }
+      slots.push({ key: 'timestamp', full: [tsBadge(false)], compact: () => [tsBadge(true)] })
     }
+
+    // Read-only context rows: the forms the fit builds later get the same disabled, untabbable
+    // controls as the rest of the row (the pass after this branch only sees what exists now).
+    const lockForContext = (build?: () => Node[]) =>
+      build && isContext
+        ? () => {
+            const nodes = build()
+            for (const node of nodes) {
+              if (!(node instanceof doc.defaultView!.HTMLElement)) continue
+              const buttons = node.matches('button') ? [node] : []
+              for (const btn of [...buttons, ...Array.from(node.querySelectorAll('button'))]) {
+                ;(btn as HTMLButtonElement).disabled = true
+                btn.tabIndex = -1
+              }
+            }
+            return nodes
+          }
+        : build
+    appendRowPropertySlots(
+      doc,
+      right,
+      slots.map((slot) => ({ ...slot, shrinkTo: lockForContext(slot.shrinkTo), compact: lockForContext(slot.compact) }))
+    )
 
     row.append(left, right)
     parentEl.appendChild(row)
@@ -2143,93 +2181,28 @@ function renderTaskRowAndSubtasks(
       })
     }
 
-    if (isContext) return
+    if (isContext || opts.hideQuickAddRows) return
 
-    const addSubRow = doc.createElement('div')
-    addSubRow.className = 'latm-quick-add-row latm-subtask-quick-add-row forbid-edit'
+    const { row: addSubRow, input: addSubInput } = createQuickAddRow(ctx, {
+      rowClass: 'latm-subtask-quick-add-row',
+      buttonAttr: ['data-latm-add-subtask-modal-btn', task.ticketId],
+      buttonTitle: `Open New Subtask dialog for ${task.ticketId}`,
+      placeholder: 'Add subtask...',
+      getDefaults: () => {
+        // The parent row may have been patched in place since: read its latest record.
+        const parent = store.getTask(task.lowerName) ?? task
+        return {
+          parentTask: parent.originalName,
+          project: parent.project ?? opts.lockedProjectName ?? null,
+          status: opts.defaultStatusForQuickAdd,
+        }
+      },
+      activeControllers: opts.activeControllers,
+    })
     addSubRow.setAttribute('data-latm-add-subtask-for', task.ticketId)
     addSubRow.setAttribute('data-latm-subtask-depth', String(childDepth))
     addSubRow.style.paddingLeft = isTable ? `${16 + childDepth * 24}px` : `${37 + childDepth * LIST_SUBTASK_INDENT_PX}px`
-
-    const plusBtn = doc.createElement('button')
-    plusBtn.type = 'button'
-    plusBtn.className = 'latm-icon-btn latm-quick-add-icon forbid-edit'
-    plusBtn.setAttribute('data-latm-add-subtask-modal-btn', task.ticketId)
-    plusBtn.title = `Open New Subtask dialog for ${task.ticketId}`
-    plusBtn.setAttribute('aria-label', plusBtn.title)
-    plusBtn.appendChild(createUiIcon(doc, 'plus', 12))
-    plusBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    plusBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      // The parent row may have been patched in place since: read its latest record.
-      const parent = store.getTask(task.lowerName) ?? task
-      ctx.openCreateTaskModal({
-        parentTask: parent.originalName,
-        project: parent.project ?? opts.lockedProjectName ?? null,
-        status: opts.defaultStatusForQuickAdd,
-      })
-    })
-
-    const addSubInput = doc.createElement('input')
-    addSubInput.type = 'text'
-    addSubInput.className = 'latm-quick-add-input forbid-edit'
-    addSubInput.placeholder = 'Add subtask...'
     addSubInput.setAttribute('data-latm-add-subtask-input', task.ticketId)
-
-    const addSubAc = ctx.searchPages
-      ? new PageAutocompleteController({
-        doc,
-        input: addSubInput,
-        searchPages: ctx.searchPages,
-      })
-      : null
-    if (addSubAc) opts.activeControllers.push(addSubAc)
-
-    addSubInput.addEventListener('mousedown', (e) => e.stopPropagation())
-    addSubInput.addEventListener('click', (e) => e.stopPropagation())
-    const onAddSubtaskKeydown = async (e: KeyboardEvent) => {
-      e.stopPropagation()
-      if (addSubAc?.handleKeyDown(e)) return
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        addSubInput.blur()
-        return
-      }
-      if (e.key === 'Enter') {
-        e.preventDefault()
-        const rawTitle = addSubInput.value.trim()
-        if (!rawTitle) return
-        if (!sanitizeTitleForPageName(rawTitle).sanitized) {
-          ctx.showToast('Please enter a valid task title.', 'warning')
-          return
-        }
-        try {
-          addSubInput.disabled = true
-          const parent = store.getTask(task.lowerName) ?? task
-          const res = await mutations.createTask({
-            title: rawTitle,
-            parentTask: parent.originalName,
-            project: parent.project ?? opts.lockedProjectName ?? null,
-            status: opts.defaultStatusForQuickAdd,
-          })
-          addSubInput.value = ''
-          if (res.titleChanged) {
-            ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
-          }
-        } catch (err) {
-          showFailureToast(ctx, err, 'Could not create task')
-        } finally {
-          addSubInput.disabled = false
-        }
-      }
-    }
-    addSubInput.addEventListener('keydown', (e) => void onAddSubtaskKeydown(e))
-
-    addSubRow.append(plusBtn, addSubInput)
     parentEl.appendChild(addSubRow)
     entry.addSubtaskRowEl = addSubRow
   }

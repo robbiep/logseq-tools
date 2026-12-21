@@ -3,10 +3,11 @@ import { PageViewsManager } from '../host/pageViews'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { HubGroupBy } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
+import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import type { UiContext } from '../ui/context'
 import { PageAutocompleteController } from '../ui/pageAutocomplete'
-import { clearProjectHeaderControllers, renderProjectHeader } from '../ui/projectHeader'
-import { clearTaskHeaderControllers, renderTaskHeader } from '../ui/taskHeader'
+import { renderProjectHeader } from '../ui/projectHeader'
+import { renderTaskHeader } from '../ui/taskHeader'
 import {
   clearTasksHubResources,
   closeActiveHubPopover,
@@ -92,15 +93,14 @@ describe('Autocomplete controller teardown on unmount', () => {
 
   it('clearTaskHeaderControllers destroys the active title editor controller', () => {
     renderTaskHeader(container, ctx, task, {
-      subtasksCollapsed: false,
       expandedSubtasks: new Set(),
     })
     const destroyCount = startTitleEdit(container, 'h1')
 
-    clearTaskHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(destroyCount()).toBe(1)
 
-    clearTaskHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(destroyCount()).toBe(1)
   })
 
@@ -116,10 +116,10 @@ describe('Autocomplete controller teardown on unmount', () => {
     })
     const destroyCount = startTitleEdit(container, 'h1')
 
-    clearProjectHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(destroyCount()).toBe(1)
 
-    clearProjectHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(destroyCount()).toBe(1)
   })
 

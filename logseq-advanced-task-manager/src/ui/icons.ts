@@ -408,6 +408,7 @@ export type UiIconName =
   | 'star'
   | 'openPanel'
   | 'selectCircle'
+  | 'info'
 
 export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVGElement {
   const svg = makeSvg(doc, size)
@@ -467,6 +468,11 @@ export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVG
       break
     case 'calendar':
       addPath(doc, svg, 'M3 4.5H13V13H3V4.5ZM5.5 2.5V4.5M10.5 2.5V4.5M3 7H13', common)
+      break
+    case 'info':
+      addCircle(doc, svg, 8, 8, 6, common)
+      addPath(doc, svg, 'M8 7.5V11', common)
+      addCircle(doc, svg, 8, 5.2, 0.8, { fill: 'currentColor' })
       break
     case 'selectCircle':
       addCircle(doc, svg, 8, 8, 5.6, common)

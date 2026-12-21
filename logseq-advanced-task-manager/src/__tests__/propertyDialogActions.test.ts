@@ -38,7 +38,7 @@ describe('header property dialogs: filter + open buttons (F1.6)', () => {
     const ctx = createMockUiContext({ store, openHubTempView })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set() })
     return { ctx, container, project, openHubTempView }
   }
 
@@ -222,16 +222,17 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
   })
 
   function mount(customProperties: Record<string, string>) {
-    const task = createTaskRecord({ numericId: 1, title: 'Ship', customProperties })
+    // RED-3: custom property editors open from the header's expanded Properties table rows.
+    const task = createTaskRecord({ numericId: 1, title: 'Ship', customProperties, propsExpanded: true })
     const store = createMockStore({ tasks: [task], dateFormat: 'MMM do, yyyy' })
     store.updateGraphState({ customProperties: DEFS }, { persist: false })
     const openHubTempView = vi.fn()
     const ctx = createMockUiContext({ store, openHubTempView })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
     const open = (key: string) =>
-      container.querySelector<HTMLElement>(`[data-latm-cprop-pill="${key}"]`)!.click()
+      container.querySelector<HTMLElement>(`[data-latm-cprop-row="${key}"]`)!.click()
     return { ctx, openHubTempView, open }
   }
   const action = (kind: 'filter' | 'open', root: ParentNode = document) =>

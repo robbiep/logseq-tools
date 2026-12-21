@@ -10,6 +10,10 @@
  * short when it alone is wider than the column), so `Short`, `Long label name`, `QA` renders as
  * `(Short) (Long…) (+1)` (where the `…` falls depends on the font).
  *
+ * The Task/Project Properties table (`ui/propsRowFit.ts`) uses the same rule for its
+ * Labels, select, multi-select and Page link rows, with a stricter `minChars` of
+ * `PROPS_FIT_MIN_CHARS` (10) and the room read from the live row instead of a fixed width.
+ *
  * Widths are computed from the label text (`LabelTextMeasurer`), not read from the DOM, so a
  * table of thousands of rows (built detached, `content-visibility: auto`) needs no layout pass.
  * The CSS still truncates the last shown pill (`.latm-label-pill-shrink`), so a small measuring
@@ -31,6 +35,13 @@ export interface LabelFitMetrics {
   pillChrome: number
   /** The `+N` badge's horizontal padding + border, px. */
   badgeChrome: number
+  /**
+   * Fewest characters of a cut-short pill's name worth showing (default `MIN_VISIBLE_CHARS`);
+   * a pill whose name has no more than this many characters is shown whole or not at all.
+   */
+  minChars?: number
+  /** Measures the `+N` badge's text when its font differs from the pills' (default: `measure`). */
+  measureBadge?: LabelTextMeasurer
 }
 
 export interface LabelFit {
@@ -42,13 +53,18 @@ export interface LabelFit {
 
 /**
  * Narrowest a pill for `label` is worth showing: its full width when the name has at most
- * `MIN_VISIBLE_CHARS` characters, else those characters plus `…`.
+ * `minChars` characters, else those characters plus `…`.
  */
-export function minLabelPillWidth(label: string, measure: LabelTextMeasurer, pillChrome: number): number {
+export function minLabelPillWidth(
+  label: string,
+  measure: LabelTextMeasurer,
+  pillChrome: number,
+  minChars: number = MIN_VISIBLE_CHARS
+): number {
   const chars = Array.from(label)
-  return chars.length <= MIN_VISIBLE_CHARS
+  return chars.length <= minChars
     ? measure(label) + pillChrome
-    : measure(`${chars.slice(0, MIN_VISIBLE_CHARS).join('')}…`) + pillChrome
+    : measure(`${chars.slice(0, minChars).join('')}…`) + pillChrome
 }
 
 /** Decides how many of `labels` fit as pills (see the module comment). */
@@ -59,8 +75,9 @@ export function fitLabelPills(
 ): LabelFit {
   const n = labels.length
   if (n === 0) return { shown: 0, truncated: false }
-  const { available, gap, pillChrome, badgeChrome } = metrics
-  const badge = (hidden: number) => (hidden > 0 ? gap + measure(`+${hidden}`) + badgeChrome : 0)
+  const { available, gap, pillChrome, badgeChrome, minChars = MIN_VISIBLE_CHARS } = metrics
+  const measureBadge = metrics.measureBadge ?? measure
+  const badge = (hidden: number) => (hidden > 0 ? gap + measureBadge(`+${hidden}`) + badgeChrome : 0)
   let used = 0
   for (let i = 0; i < n; i++) {
     const label = labels[i]!
@@ -72,7 +89,7 @@ export function fitLabelPills(
       continue
     }
     if (i === 0) return { shown: 1, truncated: true }
-    return minLabelPillWidth(label, measure, pillChrome) <= room
+    return minLabelPillWidth(label, measure, pillChrome, minChars) <= room
       ? { shown: i + 1, truncated: true }
       : { shown: i, truncated: false }
   }
@@ -86,26 +103,101 @@ const PILL_FONT_SIZE = 11
 const FALLBACK_EM_PER_CHAR = 0.6
 const CACHE_LIMIT = 4000
 
-const measurers = new WeakMap<Document, Map<number, LabelTextMeasurer>>()
+/** Font state of one document: its measurers and its single `doc.fonts` listener. */
+interface DocumentFontState {
+  /** Keyed by `<weight> <size>`; `reset` drops the cached widths and re-reads the font family. */
+  measurers: Map<string, { measure: LabelTextMeasurer; reset: () => void }>
+  /** Called after the measurers were reset (`onLabelFontsLoaded`). */
+  subscribers: Set<() => void>
+  /** The `FontFaceSet` `onLoadingDone` is attached to, if any. */
+  fonts: FontFaceSet | null
+  onLoadingDone: () => void
+}
+
+const fontStates = new WeakMap<Document, DocumentFontState>()
+
+function fontStateOf(doc: Document): DocumentFontState {
+  let state = fontStates.get(doc)
+  if (!state) {
+    const created: DocumentFontState = {
+      measurers: new Map(),
+      subscribers: new Set(),
+      fonts: null,
+      onLoadingDone: () => {
+        for (const { reset } of created.measurers.values()) reset()
+        for (const fn of Array.from(created.subscribers)) fn()
+      },
+    }
+    state = created
+    fontStates.set(doc, state)
+  }
+  return state
+}
+
+/** Attaches the document's one `loadingdone` listener (no-op when already attached). */
+function listenForFonts(doc: Document, state: DocumentFontState): void {
+  const fonts = doc.fonts ?? null
+  if (state.fonts === fonts) return
+  state.fonts?.removeEventListener?.('loadingdone', state.onLoadingDone)
+  state.fonts = fonts
+  fonts?.addEventListener?.('loadingdone', state.onLoadingDone)
+}
+
+/**
+ * Calls `fn` each time `doc` finishes loading fonts, after every measurer of `doc` dropped its
+ * widths, so a re-fit in `fn` measures with the new font. Returns the unsubscribe function.
+ */
+export function onLabelFontsLoaded(doc: Document, fn: () => void): () => void {
+  const state = fontStateOf(doc)
+  state.subscribers.add(fn)
+  listenForFonts(doc, state)
+  return () => {
+    state.subscribers.delete(fn)
+  }
+}
+
+/**
+ * Plugin unload: removes `doc`'s font listener and forgets its measurers and subscribers. The
+ * host document outlives the plugin, so a listener left on it would keep the plugin alive.
+ */
+export function destroyLabelTextMeasurers(doc: Document): void {
+  const state = fontStates.get(doc)
+  if (!state) return
+  fontStates.delete(doc)
+  state.fonts?.removeEventListener?.('loadingdone', state.onLoadingDone)
+  state.fonts = null
+  state.measurers.clear()
+  state.subscribers.clear()
+}
+
+/** Numeric font weight of a computed style (`fallback` when it gives none, e.g. jsdom). */
+export function fontWeightOf(style: CSSStyleDeclaration, fallback = 400): number {
+  if (style.fontWeight === 'bold') return 700
+  const n = parseFloat(style.fontWeight)
+  return Number.isFinite(n) ? n : fallback
+}
 
 type MeasureContext = Pick<OffscreenCanvasRenderingContext2D, 'font' | 'measureText'>
 
 /**
- * A cached text measurer for `doc` at weight 600 and `fontSize` px (default: the Hub row/table
- * pill font; the header Labels pill passes its chips' computed font size): canvas `measureText` (`OffscreenCanvas`,
+ * A cached text measurer for `doc` at `fontWeight` (default 600) and `fontSize` px (default: the
+ * Hub row/table pill font; the header Labels pill and the Properties table fit pass their items'
+ * computed font): canvas `measureText` (`OffscreenCanvas`,
  * present in Logseq's Electron), else an average-glyph estimate (e.g. jsdom). The font family
  * is read from `doc.body`. Widths are cached per text; the cache is dropped and the family
  * re-read whenever `doc.fonts` finishes loading fonts (`loadingdone`), so widths measured with
- * a fallback font before a web/theme font arrived are not reused.
+ * a fallback font before a web/theme font arrived are not reused. All measurers of a document
+ * share one `loadingdone` listener, removed by `destroyLabelTextMeasurers` on plugin unload.
  */
-export function getLabelTextMeasurer(doc: Document, fontSize: number = PILL_FONT_SIZE): LabelTextMeasurer {
-  let bySize = measurers.get(doc)
-  if (!bySize) {
-    bySize = new Map()
-    measurers.set(doc, bySize)
-  }
-  const existing = bySize.get(fontSize)
-  if (existing) return existing
+export function getLabelTextMeasurer(
+  doc: Document,
+  fontSize: number = PILL_FONT_SIZE,
+  fontWeight: number = PILL_FONT_WEIGHT
+): LabelTextMeasurer {
+  const state = fontStateOf(doc)
+  const key = `${fontWeight} ${fontSize}`
+  const existing = state.measurers.get(key)
+  if (existing) return existing.measure
   const win = doc.defaultView as (Window & { OffscreenCanvas?: typeof OffscreenCanvas }) | null
   const Offscreen = win?.OffscreenCanvas ?? (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas
   let ctx: MeasureContext | null = null
@@ -121,10 +213,10 @@ export function getLabelTextMeasurer(doc: Document, fontSize: number = PILL_FONT
     cache.clear()
     if (!ctx) return
     const family = (doc.body && win?.getComputedStyle(doc.body).fontFamily) || 'sans-serif'
-    ctx.font = `${PILL_FONT_WEIGHT} ${fontSize}px ${family}`
+    ctx.font = `${fontWeight} ${fontSize}px ${family}`
   }
   applyFont()
-  if (ctx) doc.fonts?.addEventListener?.('loadingdone', applyFont)
+  if (ctx) listenForFonts(doc, state)
   const measure: LabelTextMeasurer = (text) => {
     const hit = cache.get(text)
     if (hit !== undefined) return hit
@@ -135,6 +227,6 @@ export function getLabelTextMeasurer(doc: Document, fontSize: number = PILL_FONT
     cache.set(text, width)
     return width
   }
-  bySize.set(fontSize, measure)
+  state.measurers.set(key, { measure, reset: applyFont })
   return measure
 }

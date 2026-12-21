@@ -190,15 +190,16 @@ describe('custom select / multi-select dialogs use the option picker (U-18-1)', 
   })
 
   function mount(customProperties: Record<string, string>) {
-    const task = createTaskRecord({ numericId: 1, title: 'Ship it', customProperties })
+    // RED-3: custom property editors open from the header's expanded Properties table rows.
+    const task = createTaskRecord({ numericId: 1, title: 'Ship it', customProperties, propsExpanded: true })
     const store = createMockStore({ tasks: [task] })
     store.updateGraphState({ customProperties: DEFS }, { persist: false })
     const ctx = createMockUiContext({ store })
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: true, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, task, { expandedSubtasks: new Set(), propsShowEmpty: true })
     const openEditor = (key: string) =>
-      container.querySelector<HTMLElement>(`[data-latm-cprop-pill="${key}"]`)!.click()
+      container.querySelector<HTMLElement>(`[data-latm-cprop-row="${key}"]`)!.click()
     return { ctx, store, task, openEditor }
   }
 

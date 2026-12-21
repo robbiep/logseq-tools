@@ -24,7 +24,10 @@ export const POPOVER_KEYS = {
   optionEdit: 'optionEdit',
   hub: 'hub',
   hubSub: 'hubSub',
-  projectSort: 'projectSort',
+  /** The Task/Project header's Tasks/Subtasks `Display` popover (RED-5, `ui/entityTasksSection.ts`). */
+  tasksDisplay: 'tasksDisplay',
+  /** The Task/Project header's `(i)` Page Info popover (RED-1, `ui/pageInfoPopover.ts`). */
+  pageInfo: 'pageInfo',
 } as const
 
 export interface PopoverFilterOptions {
@@ -38,6 +41,17 @@ const MAX_CLOSE_ALL_PASSES = 10
 const activePopovers = new Map<string, () => void>()
 /** Parent key of each key last registered with `parent` (read only for open keys). */
 const parentKeys = new Map<string, string>()
+/** Open keys registered with `closeOnOtherOpen`: closed when a popover opens under another key. */
+const closeOnOtherOpenKeys = new Set<string>()
+/** Where each open popover registered with `anchor` was opened from (`closePopoversAnchoredIn`). */
+const anchors = new Map<string, { el: Element; mount: Element | null }>()
+
+/** Drops every trace of `key` from the registry (its `close` has not run yet). */
+function forget(key: string): void {
+  activePopovers.delete(key)
+  closeOnOtherOpenKeys.delete(key)
+  anchors.delete(key)
+}
 
 /**
  * Registers `close` as the open popover for `key`, first closing a different popover already
@@ -47,18 +61,41 @@ const parentKeys = new Map<string, string>()
  * `parent`: the key of the popover this one belongs to (e.g. the option edit menu in a
  * `picker`). While a child is open its parent leaves `Esc` and outside clicks to it
  * (`hasOpenChildPopover`), and a modal's `Esc` closes only the child (`closeTopPopovers`).
+ *
+ * `closeOnOtherOpen`: a passive popover (the header's Page Info, RED-1) that closes as soon as a
+ * popover registers under any other key, even one opened from the keyboard (no outside click).
+ * A child registered with `parent: key` does not close it.
+ *
+ * `anchor`: the element the popover was opened from, so a host hiding part of the page can close
+ * it with `closePopoversAnchoredIn`. Pass it for anything opened from a detail header or rail:
+ * without it the popover stays open when that surface hides or unmounts.
  */
-export function registerActivePopover(key: string, close: () => void, opts: { parent?: string } = {}): () => void {
+export function registerActivePopover(
+  key: string,
+  close: () => void,
+  opts: { parent?: string; closeOnOtherOpen?: boolean; anchor?: Element } = {}
+): () => void {
   const previous = activePopovers.get(key)
   if (previous && previous !== close) {
-    activePopovers.delete(key)
+    forget(key)
     previous()
+  }
+  for (const other of Array.from(closeOnOtherOpenKeys)) {
+    if (other !== key && other !== opts.parent) closePopover(other)
   }
   activePopovers.set(key, close)
   if (opts.parent) parentKeys.set(key, opts.parent)
   else parentKeys.delete(key)
+  if (opts.closeOnOtherOpen) closeOnOtherOpenKeys.add(key)
+  else closeOnOtherOpenKeys.delete(key)
+  if (opts.anchor) anchors.set(key, { el: opts.anchor, mount: opts.anchor.closest('[data-latm-mount]') })
+  else anchors.delete(key)
   return () => {
-    if (activePopovers.get(key) === close) activePopovers.delete(key)
+    // Also runs after `closePopover` / `closeAllPopovers` already dropped the entry; a newer
+    // registration under the same key keeps both its entry and its flag.
+    const current = activePopovers.get(key)
+    if (current !== undefined && current !== close) return
+    forget(key)
   }
 }
 
@@ -66,8 +103,19 @@ export function registerActivePopover(key: string, close: () => void, opts: { pa
 export function closePopover(key: string): void {
   const close = activePopovers.get(key)
   if (!close) return
-  activePopovers.delete(key)
+  forget(key)
   close()
+}
+
+/**
+ * Closes the popovers opened from inside `root`, a plugin mount about to be hidden or emptied.
+ * An anchor's mount counts too: a re-render may have replaced the anchor while its popover stayed
+ * open. Popovers of other mounts (e.g. a Right Sidebar item's) are left alone.
+ */
+export function closePopoversAnchoredIn(root: Element): void {
+  for (const [key, { el, mount }] of Array.from(anchors)) {
+    if (root.contains(el) || (mount && root.contains(mount))) closePopover(key)
+  }
 }
 
 export function isPopoverOpen(key: string): boolean {
@@ -118,7 +166,7 @@ export function closeAllPopovers(opts?: PopoverFilterOptions): void {
     for (const [key, close] of pending) {
       // An earlier callback in this pass may already have closed or replaced this entry.
       if (activePopovers.get(key) !== close) continue
-      activePopovers.delete(key)
+      forget(key)
       try {
         close()
       } catch (err) {

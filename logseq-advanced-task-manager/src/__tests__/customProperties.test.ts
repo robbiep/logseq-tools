@@ -10,6 +10,8 @@ import { TodoSyncManager } from '../data/todoSync'
 import {
   addCustomPropertyOption,
   countActiveCustomPropertyFilters,
+  countPopulatedCustomProperties,
+  countPopulatedEntityProperties,
   CUSTOM_FILTER_ANY,
   CUSTOM_FILTER_EMPTY,
   describePageFilterMismatch,
@@ -17,7 +19,9 @@ import {
   formatCustomPropertyDisplay,
   getCustomPropertyFilterChoices,
   getUnmappedCustomPropertyKeys,
+  isCustomPropertyValueEmpty,
   isReservedPropertyKey,
+  listEntityCustomPropertyRows,
   MAX_CUSTOM_PROPERTY_OPTIONS,
   matchesCustomPropertyFilter,
   matchesPageFilter,
@@ -203,6 +207,77 @@ describe('custom property values', () => {
       formatCustomPropertyDisplay({ type: 'page-link', multiple: true }, '[[Projects/(P-2) Alpha]], [[Ann]]', opts)
     ).toBe('P-2 Alpha, Ann')
     expect(formatCustomFilterTokenLabel(def('owner'), 'Tasks/(T-7) Fix login')).toBe('T-7 Fix login')
+  })
+})
+
+describe('Properties table rows (RED-2)', () => {
+  it('treats unset, blank, unreadable-to-nothing and unchecked checkbox values as empty', () => {
+    expect(isCustomPropertyValueEmpty(def('client'), null)).toBe(true)
+    expect(isCustomPropertyValueEmpty(def('client'), '   ')).toBe(true)
+    expect(isCustomPropertyValueEmpty(def('client'), 'Acme')).toBe(false)
+    expect(isCustomPropertyValueEmpty(def('areas'), 'UI')).toBe(false)
+    // Present but unreadable: shown as written, so not empty.
+    expect(isCustomPropertyValueEmpty(def('budget'), 'lots')).toBe(false)
+    expect(isCustomPropertyValueEmpty(def('billable'), 'true')).toBe(false)
+    for (const raw of ['false', 'no', 'maybe', '', null]) {
+      expect(isCustomPropertyValueEmpty(def('billable'), raw)).toBe(true)
+    }
+  })
+
+  it('lists applicable definitions in order, then unmapped keys, each flagged empty', () => {
+    const task = createTaskRecord({
+      customProperties: { client: 'Acme', billable: 'false', owner: '[[Ada]]', notes: 'hand-typed', budget: '3' },
+    })
+    const rows = listEntityCustomPropertyRows(DEFS, task)
+    expect(rows.map((r) => [r.def.key, r.unmapped, r.empty])).toEqual([
+      ['budget', false, false],
+      ['size', false, true],
+      ['areas', false, true],
+      ['review', false, true],
+      ['billable', false, true],
+      ['client', false, false],
+      // `owner` applies to projects only: on a task it is an unmapped Text property (U-43).
+      ['owner', true, false],
+      ['notes', true, false],
+    ])
+    expect(rows.find((r) => r.def.key === 'notes')!.def.type).toBe('text')
+    expect(rows.find((r) => r.def.key === 'client')!.raw).toBe('Acme')
+    expect(listEntityCustomPropertyRows(undefined, createProjectRecord())).toEqual([])
+  })
+
+  it('counts the rows holding a value for the header table toggle badge (RED-3)', () => {
+    const task = createTaskRecord({
+      customProperties: { client: 'Acme', billable: 'false', owner: '[[Ada]]', notes: 'hand-typed', budget: '3' },
+    })
+    // budget, client, owner (unmapped), notes (unmapped); an unchecked checkbox is empty.
+    expect(countPopulatedCustomProperties(DEFS, task)).toBe(4)
+    expect(countPopulatedCustomProperties(DEFS, { ...task, customProperties: { ...task.customProperties, billable: 'true' } })).toBe(5)
+    expect(countPopulatedCustomProperties(DEFS, createTaskRecord())).toBe(0)
+    expect(countPopulatedCustomProperties(undefined, createProjectRecord())).toBe(0)
+  })
+
+  it('counts every populated row of the unified table for the compact Properties (N) toggle (RED-9)', () => {
+    // Only Status (always set).
+    expect(countPopulatedEntityProperties(DEFS, createTaskRecord())).toBe(1)
+    expect(countPopulatedEntityProperties(undefined, createProjectRecord())).toBe(1)
+    const task = createTaskRecord({
+      priority: 'High',
+      project: 'Projects/(P-1) Launch',
+      scheduled: '2026-12-01',
+      due: '2026-12-20',
+      labels: ['a', 'b', 'c'],
+      customProperties: { client: 'Acme', billable: 'false', notes: 'hand-typed' },
+    })
+    // Status, Priority, Project, Dates (once), Labels (once) + client, notes (unchecked checkbox empty).
+    expect(countPopulatedEntityProperties(DEFS, task)).toBe(7)
+    // One date set is enough for Dates; no labels, no project, no priority drop out.
+    expect(countPopulatedEntityProperties(DEFS, { ...task, scheduled: null, labels: [], project: null, priority: null })).toBe(4)
+    expect(countPopulatedEntityProperties(DEFS, { ...task, scheduled: null, due: null })).toBe(6)
+    // Projects: Start / Target dates, no Project row.
+    const project = createProjectRecord({ startDate: '2026-12-01', labels: ['x'], customProperties: { owner: '[[Ada]]' } })
+    expect(countPopulatedEntityProperties(DEFS, project)).toBe(4)
+    expect(countPopulatedEntityProperties(DEFS, { ...project, startDate: null, targetDate: '2027-01-01' })).toBe(4)
+    expect(countPopulatedEntityProperties(DEFS, { ...project, startDate: null })).toBe(3)
   })
 })
 

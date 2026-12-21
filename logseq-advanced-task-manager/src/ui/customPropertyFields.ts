@@ -1,13 +1,12 @@
 /**
- * Custom property editors of the Task and Project detail headers (F1.2): one pill per
- * definition that applies to the entity (`[data-latm-cprop-pill="<key>"]`), showing
- * `<Label>: <value>` (muted `<Label>` when empty), with a type-appropriate editor:
+ * Custom property value editors of Tasks and Projects (F1.2), opened from the detail header's
+ * unified Properties table rows (`entityPropertiesTable.ts`), the entity context menu and the create
+ * modals, plus the shared pieces those surfaces render values with (`CUSTOM_PROPERTY_TYPE_ICONS`,
+ * `createCheckboxBox`, `createPageLinksList`, `customOptionColor`, `readNodePages`). One
+ * type-appropriate editor per definition:
  *
  * - `text` / `number`: a small input popover (Enter saves, empty clears, Esc cancels);
- * - `link`: a URL + optional title popover (same Save / Clear). Its pill holds a real `<a>` next to
- *   the `<Label>:` edit button: the link opens the URL, anywhere else on the pill opens the editor;
- *   a non-empty `page-link` pill works the same way (U-62): each page is a link that opens it, cut
- *   to a fixed width with a `+N` overflow (`fitPageLinks`), and the rest opens the editor;
+ * - `link`: a URL + optional title popover (same Save / Clear);
  * - `page-link` (shown as "Page"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
  *   shared page autocomplete (`PageAutocompleteController` in `'whole-value'` mode: similar pages
  *   and a "Create page:" entry); choosing a page saves it immediately, Enter on an empty input
@@ -20,24 +19,23 @@
  *   `select` replaces its value (and closes), `multi-select` writes each toggle; typing a new
  *   value offers `Create "<value>"`, which adds it to the definition's options (U-18-2);
  * - `date`: the shared date picker (`openDatePicker`);
- * - `checkbox`: the pill shows `<Label>: [ ]` (box checked or empty) and toggles on click.
+ * - `checkbox`: no popover; opening its editor toggles the value at once.
  *
- * On the headers each dialog also gets the F1.6 filter / open-page buttons for its value(s)
+ * On the detail page each dialog also gets the F1.6 filter / open-page buttons for its value(s)
  * (`createHeaderPropertyActions(...).custom`): text/number in the title row, select / multi-select
  * values on their Selected rows, Page link chips on each held value; dates get the date
  * picker's journal-page arrow.
  *
  * Unmapped properties (U-43): every other non-reserved Block 1 property of the page (no definition
- * applies to this entity type) follows the configured pills as a Text pill labelled with its key
- * (`[data-latm-cprop-pill="<key>"][data-latm-cprop-unmapped]`), edited with the Text popover
- * without the Hub filter button. Its ad-hoc definition (`unmappedTextPropertyDef`) is never
+ * applies to this entity type) is listed after the configured ones as Text labelled with its key
+ * (`listEntityCustomPropertyRows`), edited with the Text popover without the Hub filter button. Its ad-hoc definition (`unmappedTextPropertyDef`) is never
  * stored, so it shows on that page only; once a definition for the key applies, that wins.
  *
  * Every change is one `EntityMutations.updateCustomProperty` call (one Block 1 write that also
  * stamps `edited::`). Popovers register under `POPOVER_KEYS.picker`, so opening one closes any
  * other picker, and `closeAllPopovers` (modal `Esc`, unload) closes them.
  *
- * The editors read and write through a `CustomPropertyValueTarget`: on the headers an existing
+ * The editors read and write through a `CustomPropertyValueTarget`: on the detail page an existing
  * entity (`entityValueTarget`), in the New Task / New Project modals (U-44,
  * `modalPickerFields.ts`) the modal field's own value, saved with the entity on Create. The
  * modals open them with `openCustomPropertyTargetEditor` and no F1.6 actions.
@@ -45,17 +43,13 @@
 
 import {
   addCustomPropertyOption,
-  formatCustomPropertyDisplay,
-  getCustomPropertyDefsFor,
-  getUnmappedCustomPropertyKeys,
   readCustomPropertyOptionValues,
   readCustomPropertyValue,
   serializeCustomPropertyValue,
   setCustomPropertyOptionColor,
   splitPageLinkValue,
-  unmappedTextPropertyDef,
 } from '../model/customProperties'
-import { formatLinkMarkdown, getLinkHref, linkDisplayText, linkPillText, parseLinkValue } from '../model/linkValue'
+import { formatLinkMarkdown, linkDisplayText, parseLinkValue } from '../model/linkValue'
 import { formatPageDisplayName, parseEntityPageName, stripWikiLink } from '../model/naming'
 import type {
   CustomPropertyDef,
@@ -67,10 +61,10 @@ import { getLabelColor } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
+import { latestEntity } from './entityPropertyDialogs'
 import { createUiIcon, type UiIconName } from './icons'
-import { truncateHeaderText } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
-import { fitPageLinks } from './pageLinkFit'
+import { createPropsFitRow } from './propsRowFit'
 import { createRemovableChip } from './chips'
 import { createBasePopover, openOptionPicker, type LiveOptionValuesSource } from './pickers'
 import { customOptionEditHandlers } from './optionEditActions'
@@ -82,7 +76,7 @@ import {
   createPropertyActionButtons,
   type PropertyDialogActions,
 } from './propertyActions'
-import { stopEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
+import { isHistoryShortcut, stopEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
 
 /** Icon of each custom property type (header pills; sort options reuse it). */
 export const CUSTOM_PROPERTY_TYPE_ICONS: Record<CustomPropertyDef['type'], UiIconName> = {
@@ -106,175 +100,26 @@ export function createCheckboxBox(doc: Document, checked: boolean): HTMLSpanElem
 }
 
 /**
- * The custom property pills of `entity`, to append to the header's meta bar, or `null` when no
- * definition applies to its type and it has no unmapped property (U-43). Configured pills come
- * first (definition order), then unmapped ones as Text (Block 1 order). Laid out per
- * `settings.customPropertiesLayout` (U-26): `Wrap` lets the pills flow and wrap inline with the
- * built-in ones (U-16); `Vertical` adds `latm-cprop-bar-column`, a full-width row below them with
- * one pill per line.
+ * The list of a non-empty Page link value in the unified Properties table: every page, in value order, as an
+ * `a.latm-cprop-page-link` (`data-latm-cprop-page-link="<page>"`, text: its full display name,
+ * tooltip: the canonical name) that opens the page with `ctx.openPage` (Shift+Click: right
+ * sidebar) and keeps the click to itself, then a `+N` badge (`data-latm-cprop-page-more`,
+ * tooltip and `aria-label`: the hidden pages; a `<span>`, so no host button styling or animation)
+ * whose clicks bubble to the table row, which opens the editor. The list is a fitted row
+ * (`ui/propsRowFit.ts`).
  */
-export function renderCustomPropertiesBar(ctx: UiContext, entity: EntityRecord): HTMLDivElement | null {
-  const { doc, store } = ctx
-  const defs = store.settings.customProperties
-  const pills: Array<{ def: CustomPropertyDef; unmapped: boolean }> = [
-    ...getCustomPropertyDefsFor(defs, entity.entityType).map((def) => ({ def, unmapped: false })),
-    ...getUnmappedCustomPropertyKeys(defs, entity.entityType, entity.customProperties).map((key) => ({
-      def: unmappedTextPropertyDef(key, entity.entityType),
-      unmapped: true,
-    })),
-  ]
-  if (pills.length === 0) return null
-
-  const bar = doc.createElement('div')
-  const column = store.settings.customPropertiesLayout === 'Vertical'
-  bar.className = `latm-meta-bar latm-cprop-bar${column ? ' latm-cprop-bar-column' : ''}`
-  bar.setAttribute('data-latm-custom-properties', 'true')
-
-  for (const { def, unmapped } of pills) {
-    const raw = entity.customProperties[def.key] ?? null
-    const linkPill =
-      def.type === 'link'
-        ? createLinkPill(ctx, entity, def, raw)
-        : def.type === 'page-link'
-          ? createPageLinksPill(ctx, entity, def, raw)
-          : null
-    if (linkPill) {
-      bar.appendChild(linkPill)
-      continue
-    }
-    const pill = doc.createElement('button')
-    pill.type = 'button'
-    pill.setAttribute('data-latm-cprop-pill', def.key)
-    pill.title = unmapped ? `${def.key}:: (not a configured custom property)` : `${def.label} (${def.key}::)`
-    if (unmapped) pill.setAttribute('data-latm-cprop-unmapped', 'true')
-    const lbl = doc.createElement('span')
-    if (def.type === 'checkbox') {
-      // A checkbox shows `<Label>: [ ]` (box checked or empty) instead of "Yes"/"No".
-      const checked = readCustomPropertyValue(def, raw) === true
-      pill.className = 'latm-meta-pill latm-cprop-checkbox-pill forbid-edit'
-      pill.setAttribute('role', 'checkbox')
-      pill.setAttribute('aria-checked', String(checked))
-      // `<Label>: [ ]`
-      lbl.textContent = `${def.label}:`
-      pill.append(lbl, createCheckboxBox(doc, checked))
-    } else {
-      const full = formatCustomPropertyDisplay(def, raw, { dateFormat: store.dateFormat })
-      // Only a link whose URL can't be opened gets here with a value (see `createLinkPill`).
-      const display = def.type === 'link' ? truncateHeaderText(full) : full
-      pill.className = `latm-meta-pill ${display ? '' : 'latm-meta-pill-muted'} forbid-edit`
-      pill.appendChild(createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS[def.type], 12))
-      lbl.textContent = display ? `${def.label}: ${display}` : def.label
-      pill.appendChild(lbl)
-    }
-    pill.addEventListener('mousedown', (e) => e.stopPropagation())
-    pill.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openCustomPropertyEditor(ctx, entity, def, pill, { hubFilter: !unmapped })
-    })
-    bar.appendChild(pill)
-  }
-  return bar
-}
-
-/**
- * The shell of a header pill holding real links (U-24 URL, U-62 Page): a `<span>` (a link can't be
- * nested in a button) with a `<icon> <Label>:` edit button. A click anywhere on the pill opens the
- * editor unless a link inside keeps it to itself; the inner button is there for the keyboard.
- */
-function createLinksPillShell(
-  ctx: UiContext,
-  entity: EntityRecord,
-  def: CustomPropertyDef,
-  pillClass: string
-): HTMLSpanElement {
+export function createPageLinksList(ctx: UiContext, pages: readonly string[]): HTMLSpanElement {
   const { doc } = ctx
-  const pill = doc.createElement('span')
-  pill.className = `latm-meta-pill ${pillClass} forbid-edit`
-  pill.setAttribute('data-latm-cprop-pill', def.key)
-
-  const edit = doc.createElement('button')
-  edit.type = 'button'
-  edit.className = 'latm-cprop-link-edit forbid-edit'
-  edit.title = `Edit ${def.label} (${def.key}::)`
-  edit.setAttribute('aria-label', `Edit ${def.label}`)
-  const lbl = doc.createElement('span')
-  lbl.textContent = `${def.label}:`
-  edit.append(createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS[def.type], 12), lbl)
-
-  pill.appendChild(edit)
-  pill.addEventListener('mousedown', (e) => e.stopPropagation())
-  pill.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    openCustomPropertyEditor(ctx, entity, def, pill)
-  })
-  return pill
-}
-
-/**
- * The pill of a `link` with a URL that is safe to open: `<icon> <Label>: <link>`, the link text
- * (title, else URL without `https://www.`) cut to 20 characters. The `<a>` opens the URL and keeps
- * its clicks to itself, the rest of the pill opens the editor (`createLinksPillShell`). `null`
- * when empty or unsafe: shown as an ordinary pill.
- */
-function createLinkPill(
-  ctx: UiContext,
-  entity: EntityRecord,
-  def: CustomPropertyDef,
-  raw: string | null
-): HTMLSpanElement | null {
-  const { doc } = ctx
-  const link = parseLinkValue(raw)
-  const href = link && getLinkHref(link.url)
-  if (!link || !href) return null
-
-  const pill = createLinksPillShell(ctx, entity, def, 'latm-cprop-link-pill')
-  // Opened by the host like Logseq's own external links (Electron: in the default browser).
-  const a = doc.createElement('a')
-  a.className = 'latm-cprop-link forbid-edit'
-  a.href = href
-  a.target = '_blank'
-  a.rel = 'noopener noreferrer'
-  a.textContent = truncateHeaderText(linkPillText(link))
-  a.title = link.title ? `${link.title}\n${href}` : href
-  stopEvents(a, ['mousedown', 'click'])
-  pill.appendChild(a)
-  return pill
-}
-
-/**
- * The pill of a Page link (`page-link`, single or `multiple`) holding at least one page (U-62):
- * `<icon> <Label>: <link> <link> … +N`. Each shown page is a link (`a.latm-cprop-page-link`,
- * `data-latm-cprop-page-link="<page>"`, tooltip: the full page name) that opens the page with
- * `ctx.openPage` (Shift+Click: right sidebar) without opening the editor. The links sit in
- * `.latm-cprop-page-links`, kept within `PAGE_LINKS_MAX_CHARS` by `fitPageLinks`: long names
- * are cut with `…`, and pages past the budget are counted in a `+N` button
- * (`data-latm-cprop-page-more`, tooltip: the hidden pages) that, like the label and the rest
- * of the pill, opens the editor. `null` when empty: shown as the ordinary muted pill.
- */
-function createPageLinksPill(
-  ctx: UiContext,
-  entity: EntityRecord,
-  def: CustomPropertyDef,
-  raw: string | null
-): HTMLSpanElement | null {
-  const { doc } = ctx
-  const pages = raw === null ? [] : readNodePages(def, raw)
-  if (pages.length === 0) return null
-  const { shown, hidden } = fitPageLinks(pages)
-
-  const pill = createLinksPillShell(ctx, entity, def, 'latm-cprop-link-pill latm-cprop-page-pill')
   const links = doc.createElement('span')
-  links.className = 'latm-cprop-page-links'
-  shown.forEach(({ name, text }, i) => {
+  const texts = pages.map((name) => formatPageDisplayName(name))
+  const items = pages.map((name, i) => {
     // No `href` (nothing for the host to navigate to): focusable as a link, opened by click/Enter.
     const a = doc.createElement('a')
-    a.className = `latm-cprop-link latm-cprop-page-link${i === shown.length - 1 ? ' latm-cprop-page-link-last' : ''} forbid-edit`
+    a.className = 'latm-cprop-link latm-cprop-page-link forbid-edit'
     a.setAttribute('data-latm-cprop-page-link', name)
     a.setAttribute('role', 'link')
     a.tabIndex = 0
-    a.textContent = text
+    a.textContent = texts[i]!
     a.title = name
     const open = (e: MouseEvent | KeyboardEvent) => {
       e.preventDefault()
@@ -286,21 +131,15 @@ function createPageLinksPill(
     a.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') open(e)
     })
-    links.appendChild(a)
+    return a
   })
-  if (hidden.length > 0) {
-    // Clicks bubble to the pill, which opens the editor.
-    const more = doc.createElement('button')
-    more.type = 'button'
-    more.className = 'latm-progress-pill latm-labels-more-btn latm-cprop-page-more forbid-edit'
-    more.textContent = `+${hidden.length}`
-    more.title = hidden.join('\n')
-    more.setAttribute('aria-label', `${hidden.length} more pages: ${hidden.join(', ')}`)
-    more.setAttribute('data-latm-cprop-page-more', String(hidden.length))
-    links.appendChild(more)
-  }
-  pill.appendChild(links)
-  return pill
+  return createPropsFitRow(links, {
+    kind: 'page-link',
+    items,
+    texts,
+    names: [...pages],
+    badge: { noun: 'pages', countAttr: 'data-latm-cprop-page-more', titleSeparator: '\n' },
+  })
 }
 
 /** How many recently updated pages an empty Page link input suggests. */
@@ -326,17 +165,19 @@ export interface CustomPropertyValueTarget {
 /**
  * `entity`'s value of `def` as an editor target: reads the record as captured, writes each
  * change with `EntityMutations.updateCustomProperty`, and follows the live record in option
- * pickers.
+ * pickers. Both look the record up again (`latestEntity`), so an editor left open across a rename
+ * still writes to and follows the renamed page.
  */
 function entityValueTarget(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef): CustomPropertyValueTarget {
   const { store } = ctx
   return {
     read: () => entity.customProperties[def.key] ?? null,
-    save: (value) => reportFailure(ctx, ctx.mutations.updateCustomProperty(entity, def.key, value)),
+    save: (value) => reportFailure(ctx, ctx.mutations.updateCustomProperty(latestEntity(ctx, entity), def.key, value)),
     liveOptionValues: {
       read: () => {
-        const current =
-          entity.entityType === 'task' ? store.getTask(entity.originalName) : store.getProject(entity.originalName)
+        const { originalName } = latestEntity(ctx, entity)
+        // Looked up by name again so a deleted page reads as null, not as the captured record.
+        const current = entity.entityType === 'task' ? store.getTask(originalName) : store.getProject(originalName)
         return current ? readCustomPropertyOptionValues(def, current.customProperties[def.key]) : null
       },
       subscribe: (listener) => store.subscribe(listener),
@@ -376,7 +217,7 @@ export function openCustomPropertyEditor(
 
 /**
  * Opens the editor of `def` for `target`'s value, anchored at `anchorEl` (a checkbox toggles at
- * once). Shared by the headers (`openCustomPropertyEditor`) and the create modals (U-44), which
+ * once). Shared by the detail page (`openCustomPropertyEditor`) and the create modals (U-44), which
  * pass no actions.
  */
 export function openCustomPropertyTargetEditor(
@@ -492,6 +333,7 @@ function wireEditorInput(
   stopEvents(input, ['mousedown', 'mouseup', 'click'])
   input.addEventListener('input', opts.hideError)
   input.addEventListener('keydown', (e) => {
+    if (isHistoryShortcut(e)) return
     e.stopPropagation()
     if (opts.ac?.()?.handleKeyDown(e)) return
     if (e.key === 'Enter') {
@@ -757,38 +599,59 @@ function openNodePopover(
     })
   }
 
-  /** Saves a checked page: replaces a single value (and closes), or adds to a multiple Page link. */
-  const accept = (value: string) => {
+  /**
+   * Saves checked, normalized page name(s): replaces a single value (and closes), or appends each
+   * case-insensitively new page to a multiple Page link and repositions the popover.
+   */
+  const accept = (incoming: readonly string[]) => {
+    if (incoming.length === 0) return
     if (!multi) {
       close()
-      pages = [value]
+      pages = [incoming[0]]
       savePages()
       return
     }
-    if (!pages.some((p) => p.toLowerCase() === value.toLowerCase())) {
-      pages = [...pages, value]
+    const held = new Set(pages.map((p) => p.toLowerCase()))
+    const added: string[] = []
+    for (const page of incoming) {
+      const lower = page.toLowerCase()
+      if (held.has(lower)) continue
+      held.add(lower)
+      added.push(page)
+    }
+    if (added.length > 0) {
+      pages = [...pages, ...added]
       savePages()
       renderChips()
+      reposition()
     }
     input.value = ''
     input.focus()
-    void ac?.refresh()
+    void ac?.refresh().then(reposition)
   }
 
   let checking = false
   const submit = () => {
     const typed = input.value.trim()
-    const value = stripWikiLink(typed)
-    if (value && serializeCustomPropertyValue(def, value) === null) {
+    // Enter on the empty input closes (a page is removed with its chip's ×).
+    if (!typed) {
+      close()
+      return
+    }
+    // The pages the save will actually link: `splitPageLinkValue` drops leading `#`, splits
+    // comma lists (`[[A]], [[B]]`), and deduplicates case-insensitively; single Page links keep
+    // only the first.
+    const candidates = splitPageLinkValue(typed)
+    const pagesToCheck = multi ? candidates : candidates.slice(0, 1)
+    if (
+      pagesToCheck.length === 0 ||
+      serializeCustomPropertyValue(def, multi ? pagesToCheck : pagesToCheck[0]) === null
+    ) {
       error.show('Enter a value.')
       input.focus()
       return
     }
-    // The pages the save will actually link: `serializeCustomPropertyValue` drops a leading `#`
-    // and splits comma lists (`[[A]], [[B]]`), keeping only the first for a single Page link.
-    const candidates = splitPageLinkValue(typed)
-    const pagesToCheck = multi ? candidates : candidates.slice(0, 1)
-    if (value && (def.pageFilter || pagesToCheck.some((p) => parseEntityPageName(p)))) {
+    if (def.pageFilter || pagesToCheck.some((p) => parseEntityPageName(p))) {
       // A filtered Page link may only link a page that matches the filter; a missing page is
       // created with the matching tag/property first. Any Page link is refused a missing
       // Task/Project name whose ticket ID already exists (DT-5).
@@ -813,7 +676,7 @@ function openNodePopover(
               input.focus()
               return
             }
-            accept(value)
+            accept(pagesToCheck)
           },
           (err: unknown) => {
             checking = false
@@ -824,12 +687,7 @@ function openNodePopover(
       )
       return
     }
-    // Enter on the empty input closes (a page is removed with its chip's ×).
-    if (!value) {
-      close()
-      return
-    }
-    accept(value)
+    accept(pagesToCheck)
   }
   wireEditorInput(input, {
     hideError: error.hide,
@@ -949,7 +807,7 @@ function removeOption(ctx: UiContext, key: string, value: string): CustomPropert
 }
 
 /** The page(s) a Page link value holds, as chips of the `page-link` picker: at most one unless `multiple`. */
-function readNodePages(def: CustomPropertyDef, raw: string): string[] {
+export function readNodePages(def: CustomPropertyDef, raw: string): string[] {
   const value = readCustomPropertyValue(def, raw)
   if (Array.isArray(value)) return value.map(String)
   return value ? [String(value)] : []

@@ -7,7 +7,7 @@ import type { UiContext } from './context'
 import { createStatusIcon, createUiIcon } from './icons'
 import { ListNavigation } from './listNavigation'
 import { createBasePopover } from './pickers'
-import { stopEvents, type AnchorRect } from './popoverPosition'
+import { stopTypingEvents, type AnchorRect } from './popoverPosition'
 
 /** `data-latm-mount` of the open task-linking popover (U-25). */
 export const TASK_LINK_PICKER_MOUNT = 'task-link-picker'
@@ -93,7 +93,7 @@ export function openTaskLinkPicker(
   searchInput.type = 'text'
   searchInput.className = 'latm-popover-search forbid-edit'
   searchInput.placeholder = 'Search tasks...'
-  stopEvents(searchInput, ['keydown', 'keyup', 'input'])
+  stopTypingEvents(searchInput)
   searchWrap.appendChild(searchInput)
 
   const list = doc.createElement('div')

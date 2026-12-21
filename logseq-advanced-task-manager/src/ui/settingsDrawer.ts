@@ -1,7 +1,6 @@
 import type {
   EntityType,
   GraphState,
-  CustomPropertiesLayout,
   HubGroupBy,
   StatusDefinition,
   StatusGroupId,
@@ -109,7 +108,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: HubGroupBy
     showCompletedByDefault: boolean
     enableLinkedTodoSync: boolean
-    customPropertiesLayout: CustomPropertiesLayout
     notifications: NotificationSettings
     customProperties: CustomPropertyDraft[]
   } = {
@@ -119,7 +117,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: store.settings.defaultHubGroupBy,
     showCompletedByDefault: store.settings.showCompletedByDefault,
     enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
-    customPropertiesLayout: store.settings.customPropertiesLayout,
     notifications: {
       showNotifications: store.settings.showNotifications,
       showErrorNotifications: store.settings.showErrorNotifications,
@@ -947,18 +944,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
         (v) => {
           draft.defaultHubGroupBy = v
         }
-      ),
-      makeSelect<CustomPropertiesLayout>(
-        'customPropertiesLayout',
-        'Custom properties layout',
-        [
-          ['Wrap', 'Wrap'],
-          ['Vertical', 'Vertical'],
-        ],
-        draft.customPropertiesLayout,
-        (v) => {
-          draft.customPropertiesLayout = v
-        }
       )
     )
     body.appendChild(prefs)
@@ -996,7 +981,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
       draft.defaultHubGroupBy = DEFAULT_SETTINGS.defaultHubGroupBy
       draft.showCompletedByDefault = DEFAULT_SETTINGS.showCompletedByDefault
       draft.enableLinkedTodoSync = DEFAULT_SETTINGS.enableLinkedTodoSync
-      draft.customPropertiesLayout = DEFAULT_SETTINGS.customPropertiesLayout
       draft.notifications = { ...DEFAULT_NOTIFICATION_SETTINGS }
       renderBody()
     })
@@ -1092,7 +1076,6 @@ export function openSettingsDrawer(ctx: UiContext): void {
         defaultHubGroupBy: draft.defaultHubGroupBy,
         showCompletedByDefault: draft.showCompletedByDefault,
         enableLinkedTodoSync: draft.enableLinkedTodoSync,
-        customPropertiesLayout: draft.customPropertiesLayout,
         ...draft.notifications,
       }
 

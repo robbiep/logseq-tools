@@ -15,7 +15,7 @@
  * the dual picker (`openDateRangePicker`) on the side the user clicked (`dateSideFromTarget`);
  * anything else (icon, arrow, `Dates`) opens it on the delivery side (`second`).
  */
-import type { EntityType } from '../model/types'
+import type { EntityType, ProjectRecord, TaskRecord } from '../model/types'
 import { formatShortDateDisplay, parsePlaintextDate } from '../model/dates'
 import type { DateSide } from './datePicker'
 import { createUiIcon } from './icons'
@@ -177,6 +177,13 @@ export function applyDateRangeTitle(
 
 type Closest = { closest?: (sel: string) => Element | null }
 
+/** `entity`'s built-in date range: Scheduled → Due (Task) or Start → Target (Project). */
+export function entityDateRangeValues(entity: TaskRecord | ProjectRecord): DateRangeValues {
+  return entity.entityType === 'task'
+    ? { first: entity.scheduled, second: entity.due }
+    : { first: entity.startDate, second: entity.targetDate }
+}
+
 /** The interactive range control (`button.latm-date-range`) an event target is in, if any. */
 export function dateRangeControlOf(target: EventTarget | null | undefined): HTMLElement | null {
   const el = target as Closest | null | undefined
@@ -189,6 +196,15 @@ export function dateRangeControlOf(target: EventTarget | null | undefined): HTML
  */
 function sideAtPoint(control: HTMLElement, clientX: number): DateSide | null {
   if (!control.querySelector(`[${DATE_SIDE_ATTR}]`)) return null
+  // A header Dates pill in its compact form (`data-latm-fit-compact`, ui/headerLabelsFit.ts)
+  // shows a single date, all of it that side: the second, or the first while the second is unset
+  // (the fit then hides the second, `data-latm-fit-drop`).
+  if (control.hasAttribute('data-latm-fit-compact')) {
+    return control.querySelector(`[${DATE_SIDE_ATTR}="second"][data-latm-fit-drop]`) ? 'first' : 'second'
+  }
+  // A control showing a single date (the compact List row dates, RED-14) is all that side.
+  const sides = control.querySelectorAll(`[${DATE_SIDE_ATTR}]`)
+  if (sides.length === 1) return sides[0].getAttribute(DATE_SIDE_ATTR) === 'first' ? 'first' : 'second'
   const rect = control.getBoundingClientRect()
   if (rect.width <= 0) return null
   return clientX < rect.left + rect.width / 2 ? 'first' : 'second'
@@ -276,5 +292,29 @@ export function createRowDateRangeButton(doc: Document, opts: RowDateRangeButton
   if (opts.overdue) btn.classList.add('latm-text-danger')
   applyDateRangeTitle(btn, opts.fields, opts, opts.dateFormat)
   btn.append(...createDateRangeContent(doc, { ...opts, iconSize: 11, emptyMarker: true }))
+  return btn
+}
+
+/**
+ * The compact form of the List row dates button (RED-14, `ui/rowPropsFit.ts`): the calendar icon
+ * and one date, the delivery side (Due / Target) when set, else the first; same tooltip, overdue
+ * color and `data-latm-date-side` span as the full button, so clicks open the shown side. `null`
+ * while both dates are unset (the ghost button has no compact form).
+ */
+export function createRowDateCompactButton(doc: Document, opts: RowDateRangeButtonOptions): HTMLButtonElement | null {
+  if (isDateRangeEmpty(opts)) return null
+  const side: DateSide = opts.second ? 'second' : 'first'
+  const raw = (side === 'second' ? opts.second : opts.first) as string
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-row-date-btn latm-row-date-btn-compact latm-date-range forbid-edit'
+  if (opts.overdue) btn.classList.add('latm-text-danger')
+  applyDateRangeTitle(btn, opts.fields, opts, opts.dateFormat)
+  const el = doc.createElement('span')
+  el.className = 'latm-date-range-side latm-tabular-nums'
+  el.setAttribute(DATE_SIDE_ATTR, side)
+  el.setAttribute(DATE_LABEL_ATTR, `${side === 'first' ? opts.fields.firstLabel : opts.fields.secondLabel} Date`)
+  el.textContent = formatShortDateDisplay(raw, undefined, opts.dateFormat)
+  btn.append(createUiIcon(doc, 'calendar', 11), el)
   return btn
 }

@@ -36,6 +36,7 @@ import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
 import { installTitleModifierCursor } from './ui/inlineTitleCell'
+import { destroyLabelTextMeasurers } from './ui/labelFit'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
 import {
   closeActiveModal,
@@ -81,16 +82,6 @@ const SETTINGS_SCHEMA: SettingSchemaDesc[] = [
     title: 'Enable 2-way TODO marker sync',
     description:
       'Sync native TODO/DOING/WAITING/DONE/CANCELED markers on blocks explicitly linking to [[Tasks/(T-N) ...]].',
-  },
-  {
-    key: 'customPropertiesLayout',
-    type: 'enum',
-    enumChoices: ['Wrap', 'Vertical'],
-    enumPicker: 'select',
-    default: 'Wrap',
-    title: 'Custom properties layout',
-    description:
-      'How Task & Project page headers arrange custom properties. Wrap: on the same wrapping lines as the built-in ones. Vertical: one per line below them.',
   },
   // Toast notification toggles (U-30, `model/notifications.ts`). Machine-local, all on by default.
   {
@@ -762,8 +753,8 @@ async function main(): Promise<void> {
     searchResults.destroy()
     pageViews.destroy()
     sidebar.destroy()
-    // Every popover module (status, icon, rename, `[[Page]]` autocomplete, date, pickers, Hub
-    // popovers, project sort) registers with `ui/popoverManager`, so one call closes them all.
+    // Every popover registers with `ui/popoverManager` while open. `pageViews.destroy()` already
+    // closed them all; this also catches any opened since, before the modal and drawer go.
     closeAllPopovers()
     closeActiveModal()
     closeActiveSettingsDrawer()
@@ -774,6 +765,9 @@ async function main(): Promise<void> {
     removeTitleModifierCursor()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
+    // Last, once nothing can fit pills again (that would re-attach it): the fits' one
+    // `document.fonts` listener.
+    destroyLabelTextMeasurers(hostDoc)
   })
 
   observer.start()

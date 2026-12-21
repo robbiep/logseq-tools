@@ -6,6 +6,10 @@ import {
   type DbChangeStage,
 } from '../data/dbChangeProcessor'
 import { GraphChangedError } from '../data/graphChanged'
+import { EntityMutations } from '../data/mutations'
+import { TicketReconciler } from '../data/reconcile'
+import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
 import type { EntityRecord } from '../model/types'
 import { createTaskRecord } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
@@ -768,6 +772,99 @@ describe('DbChangeProcessor', () => {
       await vi.advanceTimersByTimeAsync(5_000)
 
       expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('real Block 1 property and note undo/redo', () => {
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('reverts and reapplies a real Block 1 status edit and ignores Block 2 note undo with zero write-backs', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(2026, 11, 4, 9, 0))
+      const fake = createFakeLogseq({ pages: [{ name: 'Some note', blocks: ['hello'] }] })
+      const restore = installFakeLogseq(fake)
+      try {
+        const store = new TaskManagerStore()
+        await store.hydrate()
+        store.dateFormat = 'yyyy-MM-dd'
+        const todoSync = new TodoSyncManager(store)
+        const mutations = new EntityMutations(store, todoSync)
+        const reconciler = new TicketReconciler(store, mutations, { showToast: vi.fn() })
+        const processor = new DbChangeProcessor({
+          store,
+          mutations,
+          todoSync,
+          reconciler,
+          pageIndex: { invalidate: vi.fn() },
+          hydration: { ensureHydrated: vi.fn() },
+          observer: { scheduleScan: vi.fn() },
+          resolvePageName: async (id) => {
+            const p = await fake.Editor.getPage(id)
+            return p?.originalName || p?.name || null
+          },
+          getHostDoc: () => null,
+          onStageError: (stage, err) => {
+            throw new Error(`Unexpected DbChangeProcessor error in ${stage}: ${String(err)}`)
+          },
+          debounceMs: 0,
+        })
+
+        await mutations.createTask({ title: 'Alpha' })
+        const initial = store.getTask(TASK_A)!
+        const initialBlock1 = fake.inspect.contents(TASK_A)[0]
+        const block1Uuid = fake.inspect.blocks(TASK_A)[0].uuid
+        const block2Uuid = fake.inspect.blocks(TASK_A)[1].uuid
+
+        vi.setSystemTime(new Date(2026, 11, 5, 14, 30))
+        await mutations.updateTaskFields(TASK_A, { status: 'In Progress' }, { syncTodos: false })
+        const edited = store.getTask(TASK_A)!
+        const editedBlock1 = fake.inspect.contents(TASK_A)[0]
+        expect(edited.status).toBe('In Progress')
+        expect(edited.editedAt).not.toBe(initial.editedAt)
+        expect(edited.statusChangedAt).not.toBe(initial.statusChangedAt)
+        expect(edited.statusHistory).toHaveLength(2)
+
+        // Undo Block 1 through DbChangeProcessor ({ fromHistory: true }).
+        await fake.Editor.updateBlock(block1Uuid, initialBlock1)
+        fake.Editor.updateBlock.mockClear()
+        processor.enqueue([fake.inspect.blocks(TASK_A)[0]], { fromHistory: true })
+        await processor.flush()
+
+        expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+        const undone = store.getTask(TASK_A)!
+        expect(undone.status).toBe(initial.status)
+        expect(undone.editedAt).toBe(initial.editedAt)
+        expect(undone.statusChangedAt).toBe(initial.statusChangedAt)
+        expect(undone.statusHistory).toEqual(initial.statusHistory)
+
+        // Redo Block 1 through DbChangeProcessor ({ fromHistory: true }).
+        await fake.Editor.updateBlock(block1Uuid, editedBlock1)
+        fake.Editor.updateBlock.mockClear()
+        processor.enqueue([fake.inspect.blocks(TASK_A)[0]], { fromHistory: true })
+        await processor.flush()
+
+        expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+        const redone = store.getTask(TASK_A)!
+        expect(redone.status).toBe('In Progress')
+        expect(redone.editedAt).toBe(edited.editedAt)
+        expect(redone.statusChangedAt).toBe(edited.statusChangedAt)
+        expect(redone.statusHistory).toEqual(edited.statusHistory)
+
+        // Undo / redo of a Block 2 note edit must not write back Block 1 or bump edited::.
+        vi.setSystemTime(new Date(2026, 11, 6, 10, 0))
+        await fake.Editor.updateBlock(block2Uuid, 'Edited body note')
+        await fake.Editor.updateBlock(block2Uuid, '')
+        fake.Editor.updateBlock.mockClear()
+        processor.enqueue([fake.inspect.blocks(TASK_A)[1]], { fromHistory: true })
+        await processor.flush()
+
+        expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+        expect(store.getTask(TASK_A)!.editedAt).toBe(edited.editedAt)
+      } finally {
+        restore()
+      }
     })
   })
 })

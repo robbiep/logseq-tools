@@ -18,8 +18,8 @@ Build a standalone **Logseq OG plugin** (`logseq-advanced-task-manager`) that de
 - A dedicated **`[[Tasks Hub]]` page** (plus left-sidebar shortcut) provides a workspace with three panes — **Tasks**, **Projects**, and **Logseq TODOs** — organizing all Tasks and Projects (including standalone tasks without a project and empty projects without tasks), alongside a clean bridge for promoting native Logseq `TODO` blocks.
 
 ### Target Platform & Monorepo Context
-- **Repository:** `/Users/robbieperlstein/git/logseq-tools` (multi-project monorepo — follow `/Users/robbieperlstein/git/logseq-tools/AGENTS.md`).
-- **Sub-project directory:** `/Users/robbieperlstein/git/logseq-tools/logseq-advanced-task-manager`
+- **Repository:** `logseq-tools` (multi-project monorepo — follow the root `AGENTS.md`).
+- **Sub-project directory:** `logseq-advanced-task-manager/`
 - **Target runtime:** **Logseq OG** (`@logseq/libs` `^0.0.17`, Markdown file graphs). Do **not** use Logseq DB-only APIs such as `logseq.Experiments.registerBlockRenderer`.
 - **Reference sibling plugin:** Inspect `logseq-notion-table/` in this monorepo for proven Logseq OG build setup (`Vite 6`, `TypeScript 5.7`, `Vitest` + `jsdom`), host DOM enhancement conventions, and date formatting patterns.
 
@@ -221,7 +221,7 @@ The status flagged **Default** in Settings; otherwise, for Tasks, the first `uns
 #### How Groups & Categories Are Used
 - **Hub status-group tabs:** `Active` / `Backlog` / `Closed` / `All` tabs filter Tasks and Projects by status group (Section 6.4).
 - **Closed items:** A status is "closed" when it is in the Closed group or its category is `completed`/`canceled`. Closed items are de-emphasized, never overdue, and count as done in progress rollups.
-- **Project progress bars:** done tasks ÷ non-`canceled` tasks (e.g. `4 / 7 tasks completed`).
+- **Project progress bars:** done tasks ÷ non-`canceled` tasks (e.g. `4 / 7`).
 - **Overdue calculation:** A task (`due`) or project (`target-date`) is overdue if the date is before today and the status is not closed.
 - **Unknown statuses:** A `status::` value not in the configured list renders with a neutral grey badge in the Active group and can be switched to any configured status.
 - **Linked `TODO` 2-way marker sync:** Maps categories deterministically to Logseq markers (see Section 5.3).
@@ -236,7 +236,6 @@ Exposed in `logseq.useSettingsSchema` (keys and defaults are a plugin contract):
 - `defaultHubGroupBy`: `'project' | 'status' | 'statusGroup' | 'priority' | 'none'` (default `'project'`) — grouping used when the Hub Tasks pane opens with no persisted view state. *(Currently the Hub starts grouped by `Status` regardless, and this setting is only used as a fallback when sanitizing persisted views — see Known Discrepancies.)*
 - `showCompletedByDefault`: `boolean` (default `false`) — initial **Show Completed** state of the embedded task list on Project pages, and whether closed Projects appear as group headers in the Hub Tasks pane outside the `Closed`/`All` tabs. Task visibility in the Hub itself is governed by the status-group tabs.
 - `enableLinkedTodoSync`: `boolean` (default `true`) — toggles 2-way marker sync on blocks like `TODO [[Tasks/(T-42) ...]]`.
-- `customPropertiesLayout`: `'Wrap' | 'Vertical'` (default `'Wrap'`) — arrangement of custom properties on Task/Project page headers (main view and right sidebar): inline with the built-in properties, or stacked one per line below them. Built-in properties always wrap horizontally.
 - `showNotifications`: `boolean` (default `true`) — master toggle for plugin toast notifications (U-30). When `false`, no toast shows, regardless of the group toggles, whose values are kept.
 - `showErrorNotifications`, `showInfoNotifications`: `boolean` (default `true`) — show toasts of the **Errors** group (`error` status: failed operations, mutations, commands, syncing, reconciliation; and `warning`: input validation and precondition notices, partial failures/conflicts, mid-edit graph-switch aborts) and the **Info** group (`success` / `info`: confirmations, routine action feedback and informational notices). Shown in the Settings drawer's **Notifications** section (group toggles disabled while the master is off; **Reset Defaults** turns all three on). Only toasts are filtered: console logging, inline validation, modals and the bulk-progress dialog always work.
 
@@ -250,16 +249,16 @@ Persisted on the `[[Tasks]]` page (`pages/Tasks.md`) as a single-line HTML comme
 
 Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized strings; queue writes serially; suppress self-writes by comparing serialized payloads; when `logseq.DB.onChanged` reports changes on `[[Tasks]]` from elsewhere (e.g. Git or Logseq Sync), reload the state; merge and de-duplicate if more than one `latm-state` comment is found.
 
-### 4.4 Status History (`[[Tasks]]` blocks)
-- Each Task/Project's status transitions live in their own single-line block on `[[Tasks]]`: `<!-- latm-status-history: {"v":1,"id":"<T-N|P-N>","entries":[{"at","from","to"}]} -->` (one block per entity, keyed by immutable ticket ID; `from: null` marks the initial status at creation; capped at the newest 200 entries; `-->` escaped; no wiki-links).
-- Managed by `StatusHistoryStore` (`store.statusHistory`): loaded after hydration and on `[[Tasks]]` DB changes, writes queued and consolidated, duplicate blocks merged, removed on entity delete and reset on graph change.
+### 4.4 Status History (Block 1 `latm` comment)
+- Each Task/Project's status transitions live on its own page, in the `history` key of the single hidden `<!-- latm: {"v":1,...} -->` comment that is always the last line of Block 1: a list of `{"at","from","to"}` entries (`from: null` marks the initial status at creation; capped at the newest 50; no wiki-links).
+- A transition is written in the same Block 1 update as `status::`, `status-changed::` and `edited::`, so one native `Cmd+Z` / `Cmd+Shift+Z` reverts or reapplies all of them.
+- The same comment holds the page's manual order (`order`, Section 4.5) and its expanded Properties and Tasks/Subtasks sections (`propsExpanded` / `tasksExpanded`, Section 6.2), each omitted when unset.
 - Transitions are recorded by plugin status edits (UI, bulk edits, linked `TODO` sync), entity creation, and hand-edits of `status::`; never by Settings status migrations.
 - `status-changed::` stays in Block 1 as the cached latest-transition timestamp for sorting and native queries. Recording started with this feature, so older entities show an empty history until their status next changes.
 
-### 4.5 Manual Order (per Task page)
-- A Task's manual ("custom") sort rank lives on its own page in one hidden single-line block: `<!-- latm-order: {"v":1,"key":"a0V"} -->`. `key` is a base-62 fractional-index key compared by code point; a missing or malformed key means unranked. Not in Block 1 (properties stay untouched) and never in `latm-state`.
-- Hidden on entity pages (main view and Right Sidebar) like the status-history block, never moved as a note (Promote to Task, duplicate merges), and appended at the end of the page when first written.
-- All ranks are read at hydration with one Datalog query and refreshed when the page changes (e.g. Logseq Sync / Git).
+### 4.5 Manual Order (per Task / Project page)
+- A Task's or Project's manual ("custom") sort rank lives on its own page, in the `order` key of Block 1's `latm` comment (Section 4.4), e.g. `<!-- latm: {"v":1,"order":"a0V"} -->`: a base-62 fractional-index key compared by code point; a missing or malformed key means unranked. Never in `latm-state`.
+- Ranks are read with each page's Block 1 at hydration and refreshed when the page changes (e.g. Logseq Sync / Git, undo/redo).
 - Manual mode is purely manual: ranked tasks in key order (reversed for `Desc`), then unranked tasks in ticket-number order. Status, priority and due date never affect it.
 - A drop writes only the moved task(s) (plus, on the first drop deep into an unranked list, the unranked rows above the drop point so nothing else moves). Reordering never stamps `edited::` / `status-changed::`.
 
@@ -284,7 +283,7 @@ No hidden/synthetic mirror `TODO` blocks are created on Task pages. Instead, int
   - **Move child blocks checkbox:** `"Move nested child blocks into the Task page"` — **checked by default**.
 - **Execution on Confirm:**
   1. Allocate the next `T-<N>` ID and create page `Tasks/(T-N) <SanitizedTitle>` with Block 1 properties. Any extra (non-property) lines of the source block are added to the Task page body.
-  2. If **"Move nested child blocks"** is checked and the source block has children, copy the full nested child tree into the new Task page (below Block 1, via `insertBatchBlock`) and remove those child blocks from the source block.
+  2. If **"Move nested child blocks"** is checked and the source block has children, move the full nested child tree to the new Task page (below Block 1, via `Editor.moveBlock`, so blocks keep their UUIDs and `((block refs))` keep working).
   3. Update the source block's content to `[[Tasks/(T-N) <SanitizedTitle>]]` (removing the old `TODO` marker, priority cookie, and `SCHEDULED:`/`DEADLINE:` lines that were migrated).
   4. Immediately refresh the in-memory store so the new inline pill renders on the source line without needing a page reload.
 
@@ -367,25 +366,30 @@ When the user navigates to any Task page in the main viewport:
   1. **Breadcrumb / Identity Row:**
      - `Tasks` clickable breadcrumb (opens `[[Tasks Hub]]` on the Tasks pane; `Shift+Click` opens it in the right sidebar).
      - **Project breadcrumb** (if assigned — opens the Project page) and **Parent Task breadcrumb** (if this task is a subtask); `Shift+Click` opens either in the right sidebar.
-     - Distinct **`T-42`** ticket chip (clicking copies `[[Tasks/(T-42) Call dad]]` to the clipboard with toast feedback).
+     - **Ancestor chain (RED-10):** the whole cycle-safe ancestor chain is shown, the Project (if assigned) above the `parent-task::` chain (`Tasks / <Project> / <Grandparent> / <Parent> / <T-N>`); unresolved references show their raw name without a ticket pill and end the chain. The bar stays one line (`Tasks`, the current ticket pill and `(i)` / `•••` always visible) and re-fits on every width change, the ancestor count never forcing a layout: (1) task crumbs compress one at a time from the leftmost, each title cut with an ellipsis and then reduced to its ticket pill; (2) then the Project, likewise; (3) with 2+ ancestors, task pills then fold into one `…` from the left (the first fold takes two pills when there are two or more task ancestors, then one more per step, the direct parent last); (4) the Project pill folds in last. E.g. `Tasks / P-1 Project 1 / T-1 Task 1 / T-2 Task 2 / T-3` → `Tasks / P-1 Project 1 / T-1 / T-2 / T-3` → `Tasks / P-1 / T-1 / T-2 / T-3` → `Tasks / P-1 / … / T-3` → `Tasks / … / T-3`. The `…` sits where its crumbs were and opens the deepest ancestor it holds (`Shift+Click` in the right sidebar; its tooltip names it). A single ancestor ends at its pill. The real layout is checked after each fit and stepped further down while anything overflows, so crumbs never overlap or spill. Task crumbs carry no subtask icon (the Project crumb keeps its icon); `(i)` and `•••` use compact padding.
+     - The current page, named only by a plain, non-interactive **`T-42`** ticket pill (RED-1): the title is not repeated, the heading below is its only full display (copy the page reference from `...`).
+     - **`(i)` Page Info** button directly left of `...` (RED-1): its popover lists read-only `Created`, `Edited` and `Last changed` (`status-changed::`) timestamps, then, only for a clone, `Clones` (the clone source's ticket pill; the row is omitted otherwise, RED-11). It is the only place the header shows timestamps; it closes on `Esc`, an outside click, a second click, or when another popover opens.
      - **`...`** button opening the **context menu**, shared by Tasks and Projects: **Show / Hide raw properties**, **Copy page reference** (copies `[[Tasks/(T-42) Call dad]]`), **Clone**, **Convert to Project** / **Convert to Task** and **Convert to Page** (Section 3.4), and **Delete** (opens the delete confirmation). Clicking a drag handle in any list without dragging opens the same menu with **Edit properties ›** instead of the raw properties toggle: a submenu of every editable built-in property plus the custom properties that apply, each opening its existing dialog (checkboxes toggle directly).
   2. **Editable Title Row:**
      - Displays **only** the human title (`Call dad`) in large page-title typography — no `Tasks/(T-42)` prefix; `[[Page]]` links in the title are clickable.
-     - Clicking edits inline (with `[[` page autocomplete); `Enter` or `blur` sanitizes and renames to `Tasks/(T-42) <NewTitle>`; `Escape` reverts.
-  3. **Interactive Metadata Bar:**
+     - Clicking (or `Enter` / `Space` with the title focused) edits inline (with `[[` page autocomplete); `Enter` or `blur` sanitizes and renames to `Tasks/(T-42) <NewTitle>`; `Escape` reverts.
+  3. **Properties region (RED-3):** a two-cell row: on the left, the built-in pills below on **one line that never wraps** (order `Status → Priority → Project → Dates → Labels`); on the right, a compact **Properties table toggle** (table icon + the number of custom properties holding a value, highlighted while expanded) that stays in place in both states. The toggle flips the page's persisted `propsExpanded` (Block 1 `latm` comment, default collapsed, no `edited::` stamp); expanded, the left cell shows the unified single-column Properties table (built-in rows in the same order, then the custom properties, empty ones behind a session-only `+ N empty`). In the table (expanded, compact and side panel rail alike), the `Labels`, select, multi-select and Page rows are each **one line that never wraps** and re-fits as the table resizes (RED-8): whole pills in order up to the row's edge, the next one cut with `…` when at least 10 characters (plus `…`) fit, otherwise it and the rest are counted in a `+N` badge (tooltip: the hidden items; reserved whenever items are hidden); the first pill always shows, cut with `…` in a row too narrow for 10 characters; no per-pill width, pill count or character caps. Custom properties have no header pills (the retired `customPropertiesLayout` setting is ignored if still present).
      - **Status** picker pill (color + icon + name).
-     - **Project** picker (searchable list of all Projects + `"No Project"` + `"New Project..."` / `Create "<query>"`).
      - **Priority** picker (`Urgent`, `High`, `Medium`, `Low`, `None`).
-     - **Dates** pill (U-67): `Scheduled → Due` as one control (`<calendar> Dates` when both are unset, `—` for an unset side, red if Due is overdue). It opens the dual-date picker: two selectors bridged by `→` that always show their fixed labels `Scheduled` / `Due` (U-85; never the date, which appears only in the text input for the active side) above the calendar popover + natural-language text input (`today`, `tomorrow`, `+3d`, `Dec 1`) and Today/Tomorrow/+1w/Clear, all acting on the active selector. It opens on the side clicked, or on `Due` from an empty pill.
-     - **Labels** multi-select pill editor (pick existing labels or type to create new ones with auto-assigned colors). The pill stays on the first metadata row after the built-in pills (U-69): it shows as many colored chips as fit the room left on that row (the next cut short with `…` when at least 3 characters fit, full name in each chip's tooltip), then the shared `+N` overflow badge naming the hidden labels; it re-fits on resize and wraps to its own line only when that row cannot hold even one short chip and `+N`. Custom property pills follow it (`Wrap`) or sit in a column below (`Vertical`).
-     - Read-only **Created**, **Edited**, and **Status changed** timestamps.
-  4. **Subtasks Section:**
-     - Collapsible card showing progress (`2/4 done`) and listing all descendant tasks with the same Grouped List rows used in the Hub (status, ticket, title, inline metadata, nested subtask expansion, multi-select + bulk bar).
-     - Rows can be drag-reordered; the order is persisted in graph state under `viewSorts["task:<T-N>"]`.
-     - Inline **`Add subtask...`** quick-add input (creates a new Task with `parent-task::` set to this task and `project::` inherited from this task).
+     - **Project** picker (searchable list of all Projects + `"No Project"` + `"New Project..."` / `Create "<query>"`); the pill's width is capped and a long name is cut with `…` (full name in its tooltip); a `project::` naming no known Project shows that page name.
+     - **Dates** pill (U-67): `Scheduled → Due` as one control (`<calendar> Dates` when both are unset, `—` for an unset side, red if Due is overdue). It opens the dual-date picker: two selectors that always show their fixed labels `Scheduled` / `Due` (U-85; never the date, which appears only in the text input for the active side) bridged by `→` above the calendar popover + natural-language text input (`today`, `tomorrow`, `+3d`, `Dec 1`) and Today/Tomorrow/+1w/Clear, all acting on the active selector. It opens on the side clicked, or on `Due` from an empty pill.
+     - **Labels** multi-select pill editor (pick existing labels or type to create new ones with auto-assigned colors). The pill is the last one on the single metadata row (U-69, RED-3): it shows as many colored chips as fit the room left on that row (the next cut short with `…` when at least 3 characters fit, full name in each chip's tooltip), then the shared `+N` overflow badge naming the hidden labels; it re-fits on resize. When the row is short, room is given up in this order (RED-9): (1) the labels, down to one chip (cut short with `…`) plus `+N`; (2) the Dates pill (the first date cut with `…` down to 3 characters, then hidden with the arrow, leaving the icon and the second date, which is never cut; an empty or first-date-only Dates pill keeps its width); (3) the labels, down to `<tag> +N`, which is never cut further; (4) the Project pill (Tasks; its title cut with `…`, then hidden, the ticket ID always kept). (5) Priority drops its text and shows only its icon (name in the tooltip; RED-8); (6) the Dates pill is cut further with `…` until it disappears; (7) last, Status shows only its icon. From step (4) on the labels stay at `<tag> +N`, even when a step frees more room than was short. Steps that do not apply are skipped; the row clips only past every step; widening restores the pills in reverse. It never wraps to a second line.
+  4. **Subtasks Section (RED-5):**
+     - One header row that never wraps: a `▾ Subtasks` toggle (no count; collapsed by default, RED-12: persisted per task as `tasksExpanded` in Block 1's `latm` comment, written only when expanded, one Block 1 write with no `edited::` / `status-changed::` stamp, natively undoable, reverted with an error toast on failure, shared by the main view and Right Sidebar) with a progress bar and `completed / total` beside it (canceled subtasks left out; no bar or count when the task has no subtasks), then, while expanded, a **Search** icon button (opens a `Filter subtasks...` row below the header that filters live; closing it or `Esc` clears the filter) and a **Display** button (popover with a **Show Completed** toggle, on by default, per page for the session), then a **`+ Add Subtask`** button, shown collapsed and expanded, that opens the Create Task modal with `parent-task::` set to this task and `project::` inherited from it. Below 560px Display / Add show icons only; in the compact header (below 350px) the bar narrows; when the row runs out of room the bar shrinks away before the count is cut.
+     - The expanded list shows all descendant tasks with the same Grouped List rows used in the Hub (status, ticket, title, inline metadata, nested subtask expansion, multi-select + bulk bar), always in manual order; a subtask hidden by the filters stays as a dimmed context row when a descendant matches. It scrolls inside a box capped at 300px (edge shadows show more above/below), so the notes below stay in view. No quick-add rows.
+     - Rows can be drag-reordered (manual order in each task's Block 1 `latm` comment).
 - **Body below header:** Standard Logseq outliner blocks (user writes arbitrary notes, checklists, tables, images), then the **Status Change History** section, then Logseq's native Linked References.
 - **Description placeholder (U-94):** While the page has no body content beyond Block 1 (a single blank, childless body bullet, or no body block at all), `Add description...` text at 35% opacity shows where the first body bullet would be, with that bullet hidden, in the main view and the Right Sidebar, whether raw Block 1 properties are hidden or shown. It is purely visual (never written to Markdown). Clicking or focusing it hides it and edits the first body block normally (when there is no body block, the placeholder row adds one blank bullet on click or Enter/Space, never on keyboard focus alone, so tabbing past it writes nothing), without inserting text or stamping `edited::`. It hides once the block has text or the page has any other body content (several or nested blocks) and returns when all body content is cleared. Never shown on other pages, `[[Tasks Hub]]`, embedded pages or Linked References.
 - **Status Change History section:** A read-only, collapsible section (collapsed by default, styled like Linked References with Logseq's rotating fold arrow) mounted directly above Linked References (falling back to after the page blocks until Logseq renders references). Lists the entity's status transitions newest-first as `from → to` (or `Created as <status>`) with timestamps (Section 4.4). Shown on both Task and Project pages.
+- **Responsive layouts:** the header picks its layout from the width it has, by CSS alone (crossing a width never re-renders it; the Labels fit re-runs on resize):
+  - **Default:** the header card above, with the single-line pills and the table toggle (and, in the main view at 860px or more, the side panel button right of it).
+  - **Compact (RED-4, header below 350px wide, main view or right sidebar):** the pills row and table toggle are replaced by a full-width `▸ Properties (N)` / `▾ Properties (N)` toggle directly above Subtasks (`N`, RED-9: `Status`, plus `Priority`, `Project` (Tasks), `Dates` (once, either date) and `Labels` (once) when set, plus populated custom properties incl. unmapped Block 1 ones; the Default-width table toggle badge still counts populated custom properties only); it collapses all built-in and custom properties and flips the same persisted `propsExpanded`; expanded, it shows the Properties table with a narrow label column.
+  - **Side panel (RED-6, main view only, main pane at least 860px wide):** opt-in from the side panel button (off by default; session-only, kept across entity pages and graph switches, never persisted). The page widens to `min(1000px, 100%)` (full width in Logseq Wide Mode) and becomes two columns: on the left the header card, styled like the single-column header (same border, radius, padding and background, RED-18), holding the breadcrumb without `...` or `(i)`, the title and Subtasks, with no properties region and no divider below Tasks/Subtasks, then the notes, Status Change History and Linked References; on the right a sticky ~295px rail with the always-visible Properties table (`+ N empty` included) and **Details** (`Created`, `Edited`, `Last changed`, and `Clones` only for a clone). The rail's first row, level with the header card's identity (breadcrumb) row, shows the Properties heading on the left and, on the right, the entity's `...` actions button (the same detail-page menu as the header's) and the button that closes the panel; the rail's left divider starts at that row (RED-15, RED-18). Below 860px the rail hides and the Default or Compact header returns. Whenever the rail and the header's properties swap (panel button or resize), popovers opened from the side that hides close, and the `+ N empty` choice carries over. The rail is a plugin sibling inside Logseq's page; Logseq's own blocks and references are never moved.
 - **Right sidebar:** Task/Project pages opened in the right sidebar get the same custom header and Status Change History as the main view, in a compact layout for narrow widths (the sidebar item's own title bar stays). The plugin also hides their Hierarchy section and (per `hideRawPropertiesOnEntityPages`) raw Block 1 properties. Each sidebar item keeps its own UI state (collapsed sections, filters, selection); edits go through the store, so the main view, the Hub and other sidebar items update live.
 
 ---
@@ -396,22 +400,23 @@ When the user navigates to any Project page:
 - **Header layout:**
   1. **Breadcrumb / Identity Row:**
      - `Projects` breadcrumb (opens the Hub's **Projects** pane; `Shift+Click` opens it in the right sidebar).
-     - Distinct **`P-5`** ticket chip (click to copy `[[Projects/(P-5) Q4 Launch]]`).
-     - Completion progress bar & count (e.g., `4 / 7 tasks completed`, Section 4.1).
-     - **`...`** button opening the context menu (Section 6.2).
+     - The current page, named only by a plain, non-interactive **`P-5`** ticket pill (RED-1).
+     - **`(i)` Page Info** button and **`...`** button opening the context menu (Section 6.2).
   2. **Editable Title Row:**
      - Displays **only** `"Q4 Launch"`; editing renames to `Projects/(P-5) <NewTitle>` and repairs `project::` links on child tasks.
-  3. **Interactive Metadata Bar:**
-     - **Project Status** picker, **Priority** picker, **Dates** pill (`Start → Target`, same dual-date picker as Tasks, opening on `Target` when empty; red if Target is overdue), **Labels** multi-select editor (fitted to the first row with `+N` overflow, as on Tasks), and read-only **Created** / **Edited** / **Status changed** timestamps.
+  3. **Properties region (RED-3):** the same two-cell row as on Tasks (single-line pills, table toggle, unified Properties table, persisted `propsExpanded`), without a Project pill:
+     - **Project Status** picker, **Priority** picker, **Dates** pill (`Start → Target`, same dual-date picker as Tasks, opening on `Target` when empty; red if Target is overdue), **Labels** multi-select editor (fitted to the first row with `+N` overflow, as on Tasks). Timestamps are in the `(i)` Page Info popover.
   4. **Embedded Project Tasks View:**
      - Uses the same **Grouped List** component as `[[Tasks]]`, pre-filtered to tasks belonging to this Project.
-     - The header row has a toggle with a chevron, reading **Hide Tasks (N)** when open and **Show Tasks (N)** when closed, that opens/closes the section (expanded by default); collapsing hides the toolbar controls and the list. `N` counts every task and subtask assigned to the Project, regardless of the list's filters. The state is per page for the session (not persisted), and adding a task never changes it.
-     - Controls: search box (`Filter project tasks...`), grouping select (`Status` default, `Status Group`, `Priority`, `None`), **Show Completed** toggle (initially `showCompletedByDefault`), and a sort popover.
+     - One header row that never wraps (RED-5): a `▾ Tasks` toggle (no count) that opens/closes the section (collapsed by default; collapsing hides the controls and the list and closes an open Display popover; persisted per project as `tasksExpanded` in Block 1's `latm` comment exactly like the Subtasks toggle, RED-12; adding a task never changes it), with the Project's completion progress bar and `completed / total` beside it (Section 4.1).
+     - Controls while expanded: a **Search** icon button (opens a `Filter tasks...` row below the header that filters live; closing it clears the filter) and a **Display** button whose popover holds **Group** (`Status` default, `Status Group`, `Priority`, `None`), **Sort** and **Show Completed** (initially `showCompletedByDefault`). Below 560px Display / Add show icons only; in the compact header (below 350px) the bar narrows; when the row runs out of room the bar shrinks away before the count is cut.
+     - The expanded list scrolls inside a box capped at 300px (edge shadows show more above/below), so the notes below stay in view.
      - An **Add Task** split button, right-justified in the header row and available whether the section is open or closed:
        - **Add Task** opens the Create Task modal pre-assigned to this Project.
        - The chevron opens a task picker: search by ticket ID or title over every task not already in this Project (open tasks first, then newest), each row showing its status icon, `[T-N] <Title>` and, if it belongs to another Project, that Project. Picking a task sets its `project::` to this Project (reassigning it, and its subtasks, if needed). A bottom row creates a new task in this Project from the typed text unless a task with exactly that title or ticket ID exists.
-     - Supports drag-and-drop between groups and manual reordering (persisted under `viewSorts["project:<P-N>"]`), multi-select with a bulk-edit bar, and inline quick-add.
+     - Supports drag-and-drop between groups and manual reordering (the sort persisted under `viewSorts["project:<P-N>"]`), and multi-select with a bulk-edit bar. No quick-add rows; each group header's `+` opens the Create Task modal for that group.
 - **Body below header:** Standard Logseq outliner blocks (project specs, meeting notes, links), then the Status Change History section, then native Linked References. The Task page's `Add description...` placeholder (U-94) applies here too.
+- **Responsive layouts:** Default, Compact and Side panel, as on Task pages (Section 6.2).
 
 ---
 
@@ -457,7 +462,7 @@ When the user navigates to any Project page:
   - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, the `Scheduled → Due` dates control (red accent when overdue; the calendar icon marks an empty value: `📅 —`, `Dec 16 → 📅 —`, or no icon when both are set). The Table view's `Dates` column shows the same range.
 - **Multi-select & bulk edit:** row checkboxes with `Shift+Click` range and drag selection show a floating bulk-edit bar (`Status`, `Priority`, `Project`, `Dates` (dual-date picker, opens on `Due`), `Labels`, `Delete`) that exits on outside click or `Esc`.
 - **Drag-and-drop:**
-  - Reordering within a group writes a fractional-index key only on the moved task(s) (one hidden `latm-order` block write per moved task; Block 1 and `[[Tasks]]` are not rewritten). Reordering while a sort is active asks `"Would you like to remove sorting?"`; confirming switches the view to manual order without moving anything (drag again to reorder).
+  - Reordering within a group writes a fractional-index key only on the moved task(s) (one Block 1 write per moved task, in its hidden `latm` comment; its properties and `[[Tasks]]` are unchanged). Reordering while a sort is active asks `"Would you like to remove sorting?"`; confirming switches the view to manual order without moving anything (drag again to reorder).
   - Dropping a row onto another group updates the grouping attribute (`project::`, `status::`, or `priority::`); moving a parent task to another Project cascades `project::` to its subtasks.
 - **Inline Quick-Add Row:** each group has an `Add task to <group>...` input; `Enter` creates `Tasks/(T-N) <Title>` with that group's Project/Status/Priority (and the active tab's primary status when not on the default tab) pre-populated. Supports `[[` page autocomplete.
 
@@ -492,7 +497,7 @@ When the user navigates to any Project page:
 ## 7. Technical Architecture & Repo Conventions
 
 ### 7.1 Sub-Project Scaffold & Toolchain
-Follow `logseq-notion-table/` conventions inside `/Users/robbieperlstein/git/logseq-tools/logseq-advanced-task-manager/`:
+Follow `logseq-notion-table/` conventions inside `logseq-advanced-task-manager/`:
 - `package.json`:
   - `"name": "logseq-advanced-task-manager"`
   - `"main": "dist/index.html"`
@@ -516,100 +521,144 @@ logseq-advanced-task-manager/
 ├── AGENTS.md
 ├── README.md
 ├── REQUIREMENTS.md
+├── eslint.config.mjs
 ├── index.html
 ├── package.json
 ├── tsconfig.json
 ├── vite.config.ts
 └── src/
-    ├── main.ts                    # Plugin entry: settings schema, styles, commands, hooks (route/DB/graph/settings), beforeunload cleanup
-    ├── styles.ts                  # Scoped theme-aware .latm-* CSS injected via logseq.provideStyle
-    ├── model/                     # 100% pure logic (zero @logseq/libs or DOM imports)
-    │   ├── types.ts               # Task, Project, StatusDefinition, status groups, filters, saved views, GraphState, PluginSettings
-    │   ├── naming.ts              # Parse/format Tasks/(T-N) & Projects/(P-N), sanitizeTitle, nextId, wiki-link helpers
-    │   ├── properties.ts          # Parse/serialize/patch Block 1 properties non-destructively, rename link rewriting
-    │   ├── workflows.ts           # Default statuses, fixed status groups, icon catalog, categories, marker <-> category, status migrations
-    │   ├── notifications.ts       # Toast groups (errors+warnings / info), notification setting toggles, createNotifier filter
-    │   ├── dates.ts               # preferredDateFormat formatting, timestamps, natural-language & Org date parsing, overdue checks
-    │   ├── hierarchy.ts           # Cycle-safe subtask trees, filtered trees with context rows, descendants, progress rollups
-    │   ├── query.ts               # Filter/search/sort/group engine, hierarchy-preserving status-tab filtering, custom-order move planner
-    │   ├── fractionalIndex.ts     # Base-62 fractional-index keys for manual order (generateKeyBetween, sanitize)
-    │   ├── views.ts               # Saved view snapshot/apply/dirty-check/sanitization helpers
-    │   ├── graphState.ts          # <!-- latm-state: ... --> serialize/parse/merge/migrate helpers, view-sort keys
-    │   ├── statusHistory.ts       # <!-- latm-status-history: ... --> serialize/parse/merge/cap helpers
-    │   ├── orderBlock.ts          # <!-- latm-order: ... --> serialize/parse/extract helpers
-    │   ├── legacy.ts              # Promotion parsing (markers, priority cookies, SCHEDULED/DEADLINE), linked-TODO parsing
-    │   ├── pageIndex.ts           # [[Page]] trigger detection, title link segments, page candidate ranking
-    │   └── reconcile.ts           # Duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
-    ├── data/                      # Logseq OG SDK integration & reactive in-memory store
-    │   ├── store.ts               # O(1) cache of Tasks & Projects (by page name & ticket ID), settings merge, graph state
-    │   ├── hydration.ts           # GraphHydrationController: startup/graph-change hydration with retry & settle schedules
-    │   ├── graphState.ts          # Read/write latm-state on [[Tasks]] with queued writes & self-write suppression
-    │   ├── statusHistory.ts       # StatusHistoryStore: per-entity status history cache + [[Tasks]] block persistence
-    │   ├── mutations.ts           # Create/update/bulk/rename (+ ref repair)/delete, project cascade, timestamps, label colors
-    │   ├── promote.ts             # Promote block (+ recursive child block move) to Task page
-    │   ├── todoSync.ts            # Logseq TODO discovery + TTL-suppressed 2-way sync for linked TODO blocks
-    │   ├── reconcile.ts           # TicketReconciler: edited-link / duplicate ticket-ID handling and conflict actions
-    │   └── pageIndex.ts           # PageIndex: cached page search backing [[Page]] autocomplete
-    ├── host/                      # Host DOM observers & safe mounting
-    │   ├── observer.ts            # Debounced MutationObserver on the host document body
-    │   ├── inlinePills.ts         # Enhances rendered a.page-ref links into interactive Task/Project pills
-    │   ├── pageViews.ts           # Mounts Tasks Hub, Task Header, Project Header, Status History; compact sidebar Hub
-    │   ├── descriptionPlaceholder.ts # "Add description..." on Task/Project pages with an empty body (U-94)
-    │   ├── projectsRedirect.ts    # Replaces the main-view [[Tasks]] / [[Projects]] route with [[Tasks Hub]]
-    │   ├── searchResults.ts       # Task/Project rendering in Logseq search (Cmd+K) and autocomplete
-    │   └── sidebar.ts             # Injects "Tasks" shortcut into Logseq's left sidebar
-    ├── ui/                        # Vanilla TypeScript DOM components
-    │   ├── context.ts             # UiContext passed to all components
-    │   ├── icons.ts               # Status & UI SVG icons
-    │   ├── popoverPosition.ts     # Anchored popover positioning
-    │   ├── statusPopover.ts       # Anchored status picker popover (keyboard + mouse)
-    │   ├── datePicker.ts          # Calendar + natural-language date popover
-    │   ├── pickers.ts             # Project, Priority, and Labels pickers
-    │   ├── iconPicker.ts          # Status icon & color picker (Settings)
-    │   ├── renamePopover.ts       # Rename popover (inline pills)
-    │   ├── pageAutocomplete.ts    # [[Page]] autocomplete for title inputs
-    │   ├── entityPill.ts          # Inline pill content & tooltip rows
-    │   ├── richTitle.ts           # Titles with clickable [[Page]] links
-    │   ├── inlineTitleCell.ts     # Inline title rename + Open button + Cmd/Shift+Click open in list rows
-    │   ├── ticketColumn.ts        # Aligned ticket-ID column
-    │   ├── table.ts               # Shared Tasks/Projects table: column layouts, scroll region, header row, cells
-    │   ├── groupedList.ts         # Grouped List / Table rows, drag-and-drop, quick-add, multi-select & bulk bar
-    │   ├── sortUi.ts              # Shared sort options & reorder handling
-    │   ├── savedViewsBar.ts       # Saved view tabs, context menus & overflow picker
-    │   ├── taskHeader.ts          # Task Page Header + editable title + subtasks section
-    │   ├── projectHeader.ts       # Project Page Header + progress bar + embedded tasks
-    │   ├── statusHistory.ts       # Collapsible Status Change History section
-    │   ├── tasksHub.ts            # [[Tasks]] Hub: top bar, Tasks / Projects / Logseq TODOs panes, filters, display
-    │   ├── projectSelection.ts    # Projects pane multi-select + bulk bar
-    │   ├── modals.ts              # Create Task/Project, Promote, Delete, Ticket Conflict, Remove Sorting, Delete Status dialogs
-    │   └── settingsDrawer.ts      # Workflow & Status Settings drawer (graph state + local preferences)
-    └── __tests__/                 # Vitest unit & jsdom tests
-        ├── dates.test.ts
-        ├── graphState.test.ts
-        ├── hierarchy.test.ts
-        ├── hydration.test.ts
-        ├── inlinePills.test.ts    # jsdom DOM enhancement, popover & host-DOM stability tests
-        ├── legacy.test.ts
-        ├── modals.test.ts
-        ├── naming.test.ts
-        ├── pageAutocomplete.test.ts
-        ├── pageViews.test.ts
-        ├── projectsRedirect.test.ts
-        ├── properties.test.ts
-        ├── query.test.ts
-        ├── reconcile.test.ts
-        ├── searchResults.test.ts
-        ├── statusHistory.test.ts
-        ├── statusManagement.test.ts
-        ├── tasksHub.test.ts
-        ├── timestamps.test.ts
-        ├── views.test.ts
-        └── workflows.test.ts
+    ├── main.ts                          # Plugin entry: settings schema, styles, commands, hooks (route/DB/graph/settings), beforeunload cleanup
+    ├── styles.ts                        # Scoped theme-aware .latm-* CSS injected via logseq.provideStyle
+    ├── buildInfo.ts                     # QA build stamp (branch/commit) and the Tasks Hub QA badge
+    ├── hubPage.ts                       # Hub page name, namespace page panes, reserved page names
+    ├── reportFailure.ts                 # Shared handler that logs a rejection and shows an error toast
+    ├── routeHash.ts                     # Page name from the host URL hash; pre-hide route classes
+    ├── model/                           # 100% pure logic (zero @logseq/libs or DOM imports)
+    │   ├── breadcrumb.ts                # Task ancestor chain and the plan that fits it on one line (RED-10)
+    │   ├── commentJson.ts               # HTML-comment-safe JSON serialization
+    │   ├── contentSignature.ts          # Meaningful-content signature, so blank edits never stamp edited::
+    │   ├── convertEntity.ts             # Status & property mapping of Task/Project conversions
+    │   ├── customProperties.ts          # Custom property definitions: validation, value read/serialize, filter tokens, sort keys
+    │   ├── dates.ts                     # preferredDateFormat formatting, timestamps, natural-language & Org date parsing, overdue checks
+    │   ├── fractionalIndex.ts           # Base-62 fractional-index keys for manual order (generateKeyBetween, sanitize)
+    │   ├── graphState.ts                # <!-- latm-state: ... --> serialize/parse/merge/migrate helpers, view-sort keys
+    │   ├── hierarchy.ts                 # Cycle-safe subtask trees, filtered trees with context rows, descendants, progress rollups
+    │   ├── hubViewState.ts              # <!-- latm-hub-view: ... --> serialize/parse helpers
+    │   ├── latmBlock1.ts                # Block 1 <!-- latm: ... --> comment: order, history, section toggles
+    │   ├── legacy.ts                    # Promotion parsing (markers, priority cookies, SCHEDULED/DEADLINE), linked-TODO parsing
+    │   ├── linkValue.ts                 # URL property parse/format and safe-URL check
+    │   ├── logseqPageNames.ts           # Logseq's own reserved page names
+    │   ├── naming.ts                    # Parse/format Tasks/(T-N) & Projects/(P-N), sanitizeTitle, nextId, wiki-link helpers
+    │   ├── notifications.ts             # Toast groups (errors+warnings / info), notification setting toggles, createNotifier filter
+    │   ├── optionEdits.ts               # Label / option rename & delete rules across views and values
+    │   ├── pageIndex.ts                 # [[Page]] trigger detection, title link segments, page candidate ranking
+    │   ├── properties.ts                # Parse/serialize/patch Block 1 properties non-destructively, rename link rewriting
+    │   ├── query.ts                     # Filter/search/sort/group engine, hierarchy-preserving status-tab filtering, custom-order move planner
+    │   ├── reconcile.ts                 # Duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
+    │   ├── statusHistory.ts             # Status transition entries: sanitize/merge/append/cap helpers
+    │   ├── types.ts                     # Task, Project, StatusDefinition, status groups, filters, saved views, GraphState, PluginSettings
+    │   ├── views.ts                     # Saved view snapshot/apply/dirty-check/sanitization helpers
+    │   └── workflows.ts                 # Default statuses, fixed status groups, icon catalog, categories, marker <-> category, status migrations
+    ├── data/                            # Logseq OG SDK integration & reactive in-memory store
+    │   ├── blockMove.ts                 # UUID-preserving block moves between pages
+    │   ├── dbChangeProcessor.ts         # DB.onChanged batching: refresh, edited:: stamps, TODO sync, reconciliation
+    │   ├── editingState.ts              # Detects whether the user is typing in a block
+    │   ├── graphChanged.ts              # GraphChangedError for writes interrupted by a graph switch
+    │   ├── graphState.ts                # Read/write latm-state & latm-hub-view on [[Tasks]] with queued writes & self-write suppression
+    │   ├── hydration.ts                 # GraphHydrationController: startup/graph-change hydration with retry & settle schedules
+    │   ├── mutations.ts                 # Create/update/bulk/rename (+ ref repair)/delete, project cascade, timestamps, label colors
+    │   ├── pageEmptiness.ts             # Fail-safe "page is empty" check required before deletes
+    │   ├── pageIndex.ts                 # PageIndex: cached page search backing [[Page]] autocomplete
+    │   ├── promote.ts                   # Promote block (+ recursive child block move) to Task page
+    │   ├── reconcile.ts                 # TicketReconciler: edited-link / duplicate ticket-ID handling and conflict actions
+    │   ├── store.ts                     # O(1) cache of Tasks & Projects (by page name & ticket ID), settings merge, graph state
+    │   ├── todoSync.ts                  # Logseq TODO discovery + TTL-suppressed 2-way sync for linked TODO blocks
+    │   └── uuid.ts                      # Block uuid normalization, page tree ids
+    ├── host/                            # Host DOM observers & safe mounting
+    │   ├── descriptionPlaceholder.ts    # "Add description..." on Task/Project pages with an empty body (U-94)
+    │   ├── inlinePills.ts               # Enhances rendered a.page-ref links into interactive Task/Project pills
+    │   ├── observer.ts                  # Debounced MutationObserver on the host document body
+    │   ├── pageMenuFilter.ts            # Shows only applicable conversion items in Logseq's page menu
+    │   ├── pageViews.ts                 # Mounts Tasks Hub, Task Header, Project Header, Status History, side panel rail; compact sidebar Hub
+    │   ├── projectsRedirect.ts          # Replaces the main-view [[Tasks]] / [[Projects]] route with [[Tasks Hub]]
+    │   ├── referenceProps.ts            # Hides entity pages' Block 1 in Linked/Unlinked References
+    │   ├── searchResults.ts             # Task/Project rendering in Logseq search (Cmd+K) and autocomplete
+    │   ├── sidebar.ts                   # Injects "Tasks" shortcut into Logseq's left sidebar
+    │   └── staleEntityRedirect.ts       # Resolves pre-rename Task/Project names to the live page
+    ├── ui/                              # Vanilla TypeScript DOM components
+    │   ├── bulkProgress.ts              # Bulk operation progress dialog
+    │   ├── chips.ts                     # Removable chips & type-then-Enter input
+    │   ├── context.ts                   # UiContext passed to all components
+    │   ├── conversion.ts                # Starts conversions and reports their outcome
+    │   ├── customPropertiesSettings.ts  # Settings → Custom Properties tab
+    │   ├── customPropertyFields.ts      # Per-type custom property value editors, Page link list
+    │   ├── datePicker.ts                # Calendar + natural-language date popover
+    │   ├── dateRange.ts                 # Scheduled → Due / Start → Target control
+    │   ├── dom.ts                       # Cross-realm element checks
+    │   ├── dragReorder.ts               # Shared drag-to-reorder engine
+    │   ├── entityContextMenu.ts         # Per-entity ... / drag handle menu
+    │   ├── entityHeaderShell.ts         # Shared Task/Project header card, identity row, title editor, built-in pills
+    │   ├── entityPill.ts                # Inline pill content & tooltip rows
+    │   ├── entityPropertiesTable.ts     # Unified single-column Properties table (+ N empty)
+    │   ├── entityPropertyDialogs.ts     # Single-entity property dialogs shared by headers and Hub rows
+    │   ├── entityRail.ts                # Side panel's sticky right rail (Properties heading + actions row, Properties, Details)
+    │   ├── entityTasksSection.ts        # Tasks/Subtasks toggle bar, progress, Search/Display toolbar, scroll box
+    │   ├── fitDom.ts                    # DOM helpers shared by the responsive fits
+    │   ├── groupScrollSync.ts           # Keeps grouped tables at one horizontal scroll position
+    │   ├── groupedList.ts               # Grouped List / Table rows, quick-add, multi-select & bulk bar
+    │   ├── headerLabelsFit.ts           # Header pills row fit and Labels pill
+    │   ├── headerPropertiesRegion.ts    # Header pills / table toggle / ▸ Properties region, side panel button
+    │   ├── iconPicker.ts                # Status icon & color picker (Settings)
+    │   ├── icons.ts                     # Status & UI SVG icons
+    │   ├── inlineTitleCell.ts           # Inline title rename + Open button + Cmd/Shift+Click open in list rows
+    │   ├── labelColorPalette.ts         # Label / option color editor
+    │   ├── labelFit.ts                  # Shared rule for which pills fit a width (+N)
+    │   ├── listNavigation.ts            # Keyboard navigation for list pickers
+    │   ├── metaPill.ts                  # Header property pill
+    │   ├── modalPickerFields.ts         # Property fields of the New Task / New Project modals
+    │   ├── modals.ts                    # Create Task/Project, Promote, Delete, Ticket Conflict, Remove Sorting, Delete Status dialogs
+    │   ├── optionEditActions.ts         # Graph-wide label / option rename & delete
+    │   ├── optionEditMenu.ts            # Option edit (pencil) menu
+    │   ├── pageAutocomplete.ts          # [[Page]] autocomplete for title inputs
+    │   ├── pageInfoPopover.ts           # (i) Page Info popover and shared Details rows
+    │   ├── pickers.ts                   # Project, Priority, and Labels pickers
+    │   ├── popoverManager.ts            # Registry of open popovers
+    │   ├── popoverPosition.ts           # Anchored popover positioning
+    │   ├── projectHeader.ts             # Project Page Header + progress bar + embedded tasks
+    │   ├── projectReorder.ts            # Projects pane drag adapter
+    │   ├── projectSelection.ts          # Projects pane multi-select + bulk bar
+    │   ├── propertyActions.ts           # Filter / open buttons of property dialogs
+    │   ├── propsRowFit.ts               # Single-line fit of Properties table pill rows (RED-8)
+    │   ├── renamePopover.ts             # Rename popover (inline pills)
+    │   ├── richTitle.ts                 # Titles with clickable [[Page]] links
+    │   ├── rowLayout.ts                 # Scroll anchoring across list re-renders
+    │   ├── rowProps.ts                  # Property slots of List rows (RED-14)
+    │   ├── rowPropsFit.ts               # Responsive fit of List row properties (RED-14)
+    │   ├── savedViewsBar.ts             # Saved view tabs, context menus & overflow picker
+    │   ├── scrollShadows.ts             # More-above / more-below edge shadows
+    │   ├── selectionController.ts       # Shared multi-select engine
+    │   ├── settingsDrawer.ts            # Workflow & Status Settings drawer (graph state + local preferences)
+    │   ├── sortUi.ts                    # Shared sort options & reorder handling
+    │   ├── statusHistory.ts             # Collapsible Status Change History section
+    │   ├── statusPopover.ts             # Anchored status picker popover (keyboard + mouse)
+    │   ├── table.ts                     # Shared Tasks/Projects table: column layouts, scroll region, header row, cells
+    │   ├── taskBreadcrumb.ts            # Task header ancestor breadcrumb (RED-10)
+    │   ├── taskDragAdapter.ts           # Tasks list drag adapter
+    │   ├── taskHeader.ts                # Task Page Header + editable title + subtasks section
+    │   ├── taskLinkPicker.ts            # Add an existing task to a Project
+    │   ├── tasksHub.ts                  # [[Tasks Hub]]: top bar, Tasks / Projects / Logseq TODOs panes, filters, display
+    │   ├── textSelectionGuard.ts        # No accidental text selection in the Hub
+    │   ├── textUndo.ts                  # Word-grouped undo history for text inputs
+    │   ├── ticketColumn.ts              # Aligned ticket-ID column
+    │   └── titleEditGuard.ts            # Holds re-renders during an inline title edit
+    └── __tests__/                       # Vitest unit & jsdom tests, one or more <topic>.test.ts per module or feature
+        ├── helpers/                     # Shared harness: in-memory Logseq fake, record/store/context factories
+        └── perf/                        # Headless reorder benchmark (npm run perf; skipped by npm test)
 ```
 
 ### 7.3 Performance & Reactivity Requirements
 - **O(1) Inline Pill Lookups:** Maintain an in-memory `TaskManagerStore` indexed by lowercase page name (`tasks/(t-42) call dad`) and ticket ID (`T-42`), with a monotonic `version` that views compare to skip unchanged re-renders. Hydrate via `logseq.Editor.getAllPages()` + a batch Datalog query for Block 1 (`:block/pre-block?`) properties, together with the `[[Tasks]]` graph state. `GraphHydrationController` retries and re-settles while Logseq is still indexing (startup, graph change, graph indexed). Never perform per-link async `logseq.Editor` calls during DOM observation.
-- **Incremental Updates:** Subscribe to `logseq.DB.onChanged` (debounced ~180ms) to refresh only changed Task/Project pages (skipping notifications when nothing changed), reload graph state and status history when `[[Tasks]]` changes, run linked-`TODO` sync and ticket reconciliation on changed blocks, plus optimistic local store updates on every plugin-initiated mutation so UI feels instantaneous.
+- **Incremental Updates:** Subscribe to `logseq.DB.onChanged` (debounced ~180ms) to refresh only changed Task/Project pages (skipping notifications when nothing changed), reload graph state when `[[Tasks]]` changes, run linked-`TODO` sync and ticket reconciliation on changed blocks, plus optimistic local store updates on every plugin-initiated mutation so UI feels instantaneous.
 - **Right Sidebar Awareness:** Inline pills MUST work in both the main viewport and the Right Sidebar (`#main-content-container` + `#right-sidebar`).
 - **Zero DOM churn:** Host scans diff a render key per pill / mounted view and never rebuild unchanged DOM (rebuilding breaks `:hover`, drops clicks, and steals focus).
 
@@ -648,7 +697,7 @@ logseq-advanced-task-manager/
 
 ### Automated Checks (Must All Pass)
 ```bash
-cd /Users/robbieperlstein/git/logseq-tools/logseq-advanced-task-manager
+cd logseq-advanced-task-manager   # from the repository root
 npm run check   # typecheck, lint, test, build
 ```
 - Pure domain tests cover: page-name parsing/formatting, sanitization edge cases, sequential ID allocation, non-destructive Block 1 property patching, date parsing & overdue checks, subtask rollups & cycle prevention, filter/group/sort permutations, saved views, graph-state and status-history serialization, status migrations, ticket reconciliation, Logseq `TODO` marker/priority/date stripping, and timestamps.

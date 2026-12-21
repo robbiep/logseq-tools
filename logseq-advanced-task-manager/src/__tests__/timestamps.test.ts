@@ -16,10 +16,12 @@ import { normalizeProjectSortBy, normalizeTaskSortBy } from '../model/views'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { renderGroupedList } from '../ui/groupedList'
+import { closeAllPopovers } from '../ui/popoverManager'
 import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
 import { renderSortOptionsSection } from '../ui/sortUi'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import { createMockUiContext } from './helpers/factories'
+import { openPageInfo } from './helpers/headerHarness'
 
 function makeTask(
   id: number,
@@ -48,6 +50,8 @@ function makeTask(
     rawBlock1Content: 'status:: TODO',
     hasPropertiesBlock: true,
     statusHistory: [],
+    propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...extra,
   }
@@ -78,6 +82,8 @@ function makeProject(
     rawBlock1Content: 'status:: Active',
     hasPropertiesBlock: true,
     statusHistory: [],
+    propsExpanded: false,
+    tasksExpanded: false,
     customProperties: {},
     ...extra,
   }
@@ -756,6 +762,9 @@ describe('Created and Edited timestamps', () => {
   })
 
   describe('UI rendering for timestamps and sort options', () => {
+    const infoValue = (pop: HTMLElement, key: string) =>
+      pop.querySelector(`[data-latm-page-info="${key}"] .latm-page-info-value`)
+
     it('shows Created Time and Edited Time in Sort options and renders read-only timestamps in headers and sorted rows', () => {
       const sortSec = renderSortOptionsSection(document, {
         sortBy: 'edited',
@@ -771,6 +780,7 @@ describe('Created and Edited timestamps', () => {
       expect(sortLabels).toContain('Edited Time')
 
       const project = makeProject(1, 'UI Project', {
+        tasksExpanded: true,
         createdAt: 'Nov 25th, 2026 09:00',
         editedAt: 'Nov 27th, 2026 18:00',
       })
@@ -800,16 +810,21 @@ describe('Created and Edited timestamps', () => {
 
       const taskContainer = document.createElement('div')
       const taskUiState: TaskViewState = {
-        subtasksCollapsed: true,
         expandedSubtasks: new Set(),
       }
       renderTaskHeader(taskContainer, ctx, task, taskUiState)
-      expect(taskContainer.querySelector('[data-latm-timestamp="created"]')?.getAttribute('title')).toBe(
-        'Created: Nov 26th, 2026 10:00'
+      // RED-1: timestamps live only in the (i) Page Info popover, never inline in the header.
+      expect(taskContainer.querySelector('.latm-timestamps-row')).toBeNull()
+      let info = openPageInfo(taskContainer)
+      expect(infoValue(info, 'created')?.getAttribute('title')).toBe('Created: Nov 26th, 2026 10:00')
+      expect(infoValue(info, 'created')?.textContent).toBe(
+        formatShortTimestampDisplay('Nov 26th, 2026 10:00', undefined, store.dateFormat)
       )
-      expect(taskContainer.querySelector('[data-latm-timestamp="edited"]')?.getAttribute('title')).toBe(
-        'Edited: Nov 27th, 2026 18:15'
-      )
+      expect(infoValue(info, 'edited')?.getAttribute('title')).toBe('Edited: Nov 27th, 2026 18:15')
+      // Never stamped: a muted dash, no tooltip.
+      expect(infoValue(info, 'status-changed')?.textContent).toBe('—')
+      expect(infoValue(info, 'status-changed')?.hasAttribute('title')).toBe(false)
+      closeAllPopovers()
 
       const projContainer = document.createElement('div')
       const projUiState: ProjectViewState = {
@@ -822,12 +837,11 @@ describe('Created and Edited timestamps', () => {
         expandedSubtasks: new Set(),
       }
       renderProjectHeader(projContainer, ctx, project, projUiState)
-      expect(projContainer.querySelector('[data-latm-timestamp="created"]')?.getAttribute('title')).toBe(
-        'Created: Nov 25th, 2026 09:00'
-      )
-      expect(projContainer.querySelector('[data-latm-timestamp="edited"]')?.getAttribute('title')).toBe(
-        'Edited: Nov 27th, 2026 18:00'
-      )
+      expect(projContainer.querySelector('.latm-timestamps-row')).toBeNull()
+      info = openPageInfo(projContainer)
+      expect(infoValue(info, 'created')?.getAttribute('title')).toBe('Created: Nov 25th, 2026 09:00')
+      expect(infoValue(info, 'edited')?.getAttribute('title')).toBe('Edited: Nov 27th, 2026 18:00')
+      closeAllPopovers()
       expect(projContainer.querySelector('[data-latm-row-timestamp="edited"]')).not.toBeNull()
 
       const listContainer = document.createElement('div')
@@ -851,21 +865,22 @@ describe('Created and Edited timestamps', () => {
       })
       const statusHeader = document.createElement('div')
       renderTaskHeader(statusHeader, ctx, statusTask, {
-        subtasksCollapsed: true,
         expandedSubtasks: new Set(),
       })
-      expect(
-        statusHeader.querySelector('[data-latm-timestamp="status-changed"]')?.getAttribute('title')
-      ).toBe('Status changed: Nov 27th, 2026 08:45')
+      expect(infoValue(openPageInfo(statusHeader), 'status-changed')?.getAttribute('title')).toBe(
+        'Last changed: Nov 27th, 2026 08:45'
+      )
+      closeAllPopovers()
 
       const statusProject = makeProject(2, 'Status UI Project', {
         statusChangedAt: 'Nov 27th, 2026 07:30',
       })
       const statusProjHeader = document.createElement('div')
       renderProjectHeader(statusProjHeader, ctx, statusProject, { ...projUiState })
-      expect(
-        statusProjHeader.querySelector('[data-latm-timestamp="status-changed"]')?.getAttribute('title')
-      ).toBe('Status changed: Nov 27th, 2026 07:30')
+      expect(infoValue(openPageInfo(statusProjHeader), 'status-changed')?.getAttribute('title')).toBe(
+        'Last changed: Nov 27th, 2026 07:30'
+      )
+      closeAllPopovers()
 
       const statusList = document.createElement('div')
       renderGroupedList(statusList, ctx, {

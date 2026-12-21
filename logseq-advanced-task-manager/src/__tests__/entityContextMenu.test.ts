@@ -2,12 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
+import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import type { UiContext } from '../ui/context'
 import { clearKeyboardGrab } from '../ui/dragReorder'
 import { closeActiveModal } from '../ui/modals'
 import { closeAllPopovers, hasAnyActivePopover } from '../ui/popoverManager'
-import { clearProjectHeaderControllers, renderProjectHeader } from '../ui/projectHeader'
-import { clearTaskHeaderControllers, renderTaskHeader } from '../ui/taskHeader'
+import { renderProjectHeader } from '../ui/projectHeader'
+import { renderTaskHeader } from '../ui/taskHeader'
 import { renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 
@@ -60,9 +61,9 @@ describe('entity context menu (U-21)', () => {
     renderTasksHub(container, ctx, state)
   }
   const renderTask = () =>
-    renderTaskHeader(container, ctx, task, { subtasksCollapsed: false, expandedSubtasks: new Set() })
+    renderTaskHeader(container, ctx, { ...task, tasksExpanded: true }, { expandedSubtasks: new Set() })
   const renderProject = () =>
-    renderProjectHeader(container, ctx, project, {
+    renderProjectHeader(container, ctx, { ...project, tasksExpanded: true }, {
       search: '',
       groupBy: 'none',
       sortBy: 'custom',
@@ -396,11 +397,11 @@ describe('entity context menu (U-21)', () => {
       }
       renderTask()
       headerButton().click()
-      clearTaskHeaderControllers(container)
+      clearEntityHeaderControllers(container)
       expect(menus()).toHaveLength(0)
       renderProject()
       headerButton().click()
-      clearProjectHeaderControllers(container)
+      clearEntityHeaderControllers(container)
       expect(menus()).toHaveLength(0)
       expect(hasAnyActivePopover()).toBe(false)
     })

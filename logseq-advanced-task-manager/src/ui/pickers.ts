@@ -14,7 +14,7 @@ import {
   createPropertyActionButtons,
   type PropertyDialogActions,
 } from './propertyActions'
-import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { positionAnchoredElement, stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
 import { bindScrollShadows } from './scrollShadows'
 import { isEditableElement } from './dom'
 import { WordUndoHistory, type TextState } from './textUndo'
@@ -46,6 +46,8 @@ export interface BasePopoverOptions {
    * popover leaves `Esc` and outside mousedowns to an open child (`hasOpenChildPopover`).
    */
   parent?: string
+  /** Close this popover when one opens under another key (`registerActivePopover`'s option). */
+  closeOnOtherOpen?: boolean
 }
 
 /**
@@ -147,7 +149,11 @@ export function createBasePopover(
   }
   reposition()
   pop.style.visibility = 'visible'
-  unregisterPopover = registerActivePopover(key, close, { parent: options.parent })
+  unregisterPopover = registerActivePopover(key, close, {
+    parent: options.parent,
+    closeOnOtherOpen: options.closeOnOtherOpen,
+    anchor: anchor.el,
+  })
 
   return { pop, close, reposition, attachGlobalListeners, onClose }
 }
@@ -311,7 +317,7 @@ export function openProjectPicker(
   searchInput.type = 'text'
   searchInput.className = 'latm-popover-search forbid-edit'
   searchInput.placeholder = 'Search projects...'
-  stopEvents(searchInput, ['keydown', 'keyup', 'input'])
+  stopTypingEvents(searchInput)
   searchWrap.appendChild(searchInput)
   pop.appendChild(searchWrap)
 
@@ -460,10 +466,14 @@ export function liveEntityLabels(
     getProject: (name: string) => { labels: string[] } | null
   },
   entityType: 'task' | 'project',
-  pageName: string
+  /** The page's name; a function when it may be renamed while the picker is open. */
+  pageName: string | (() => string)
 ): LiveLabelsSource {
   return {
-    read: () => (entityType === 'task' ? store.getTask(pageName) : store.getProject(pageName))?.labels ?? null,
+    read: () => {
+      const name = typeof pageName === 'function' ? pageName() : pageName
+      return (entityType === 'task' ? store.getTask(name) : store.getProject(name))?.labels ?? null
+    },
     subscribe: (listener) => store.subscribe(listener),
   }
 }
@@ -711,7 +721,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   input.type = 'text'
   input.className = 'latm-popover-search forbid-edit'
   input.placeholder = opts.placeholder
-  stopEvents(input, ['keydown', 'keyup', 'input'])
+  stopTypingEvents(input)
   /** Orders picker steps and search-input steps on one timeline (U-34). */
   let seq = 0
   const stamp = () => ++seq

@@ -205,6 +205,47 @@ describe('TaskManagerStore.hydrate()', () => {
     expect(store.getAllTasks()).toHaveLength(0)
     expect(listener).toHaveBeenCalledTimes(1)
   })
+
+  it('excludes uuid-less ghost pages, does not resurrect deleted pages, and keeps bare stubs unpopulated', async () => {
+    let pages: Array<Omit<MockPage, 'uuid'> & { uuid?: string }> = [
+      { uuid: 't-1', originalName: 'Tasks/(T-1) Real', name: 'tasks/(t-1) real' },
+      { originalName: 'Tasks/(T-2) Ghost', name: 'tasks/(t-2) ghost' },
+      { originalName: 'Projects/(P-1) Ghost Project', name: 'projects/(p-1) ghost project' },
+      { uuid: 't-3', originalName: 'Tasks/(T-3) Bare Stub', name: 'tasks/(t-3) bare stub' },
+    ]
+    let preBlocks: Array<[string, string]> = [
+      ['tasks/(t-1) real', 'status:: In Progress'],
+      ['tasks/(t-2) ghost', 'status:: Todo'],
+    ]
+
+    setupMockLogseq({
+      getCurrentGraph: vi.fn(async () => ({ url: 'logseq_local_ghost' })),
+      getAllPages: vi.fn(async () => pages as MockPage[]),
+      datascriptQuery: vi.fn(async (q: string) =>
+        q.includes('tasks/(t-') ? preBlocks : []
+      ),
+    })
+
+    const store = new TaskManagerStore()
+    await store.hydrate()
+
+    expect(store.getAllTasks().map((t) => t.ticketId)).toEqual(['T-1', 'T-3'])
+    expect(store.getAllProjects()).toHaveLength(0)
+    expect(store.getEntitiesByTicketId('T-2')).toEqual([])
+    expect(store.getEntitiesByTicketId('P-1')).toEqual([])
+
+    const stub = store.getTask('Tasks/(T-3) Bare Stub')!
+    expect(stub.hasPropertiesBlock).toBe(false)
+    expect(stub.propsExpanded).toBe(false)
+    expect(stub.tasksExpanded).toBe(false)
+
+    // Deleting T-1 from disk and re-hydrating never resurrects it from cache.
+    pages = pages.filter((p) => p.uuid !== 't-1')
+    preBlocks = []
+    await store.hydrate()
+    expect(store.getTask('Tasks/(T-1) Real')).toBeNull()
+    expect(store.getEntitiesByTicketId('T-1')).toEqual([])
+  })
 })
 
 describe('GraphHydrationController', () => {

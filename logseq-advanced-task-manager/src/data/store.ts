@@ -518,7 +518,6 @@ export class TaskManagerStore {
       defaultHubGroupBy: src.defaultHubGroupBy,
       showCompletedByDefault: src.showCompletedByDefault,
       enableLinkedTodoSync: src.enableLinkedTodoSync,
-      customPropertiesLayout: src.customPropertiesLayout,
       showNotifications: src.showNotifications,
       showErrorNotifications: src.showErrorNotifications,
       showInfoNotifications: src.showInfoNotifications,
@@ -1264,8 +1263,11 @@ export class TaskManagerStore {
 
   public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
     this.markLocalWrite(record.lowerName, record, record.originalName)
-    this.noteEntityReplaced(this.applyLocalUpsert(record), record)
-    if (notifyListeners) this.deliver()
+    const prev = this.applyLocalUpsert(record)
+    if (notifyListeners) {
+      this.noteEntityReplaced(prev, record)
+      this.deliver()
+    }
   }
 
   /** Caches `pageName` as its just-written `block1` describes it; ignores regular pages. */
@@ -1284,10 +1286,12 @@ export class TaskManagerStore {
       this.markLocalWrite(record.lowerName, record, record.originalName)
       const prev = this.applyLocalUpsert(record)
       // One record is a single-task change; several are always `full` (see `StoreChange`).
-      if (records.length === 1) this.noteEntityReplaced(prev, record)
+      if (notifyListeners && records.length === 1) this.noteEntityReplaced(prev, record)
     }
-    if (records.length > 1) this.noteChange(FULL_CHANGE)
-    if (notifyListeners) this.deliver()
+    if (notifyListeners) {
+      if (records.length > 1) this.noteChange(FULL_CHANGE)
+      this.deliver()
+    }
   }
 
   public removeLocalEntity(pageName: string, notifyListeners = true): boolean {
@@ -1545,7 +1549,7 @@ export class TaskManagerStore {
     )
     const hasPropertiesBlock =
       block1Content !== null ? isPropertiesBlock(block1Content) : hasFallbackProps
-    // Block 1's `latm` comment holds the manual rank (tasks) and the status history.
+    // Block 1's `latm` comment: `order`, `history`, `propsExpanded`, `tasksExpanded`.
     const meta = parseBlock1Meta(block1Content)
     const { customProperties, clones } = parseBlock1PropertyFields(block1Content, fallbackProps)
 
@@ -1573,6 +1577,8 @@ export class TaskManagerStore {
         rawBlock1Content: block1Content,
         hasPropertiesBlock,
         statusHistory: meta.history,
+        propsExpanded: meta.propsExpanded === true,
+        tasksExpanded: meta.tasksExpanded === true,
         customProperties,
         clones,
       }
@@ -1599,6 +1605,8 @@ export class TaskManagerStore {
       rawBlock1Content: block1Content,
       hasPropertiesBlock,
       statusHistory: meta.history,
+      propsExpanded: meta.propsExpanded === true,
+      tasksExpanded: meta.tasksExpanded === true,
       customProperties,
       clones,
     }

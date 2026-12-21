@@ -1,3 +1,6 @@
+import { describeMoreBadge } from './fitDom'
+import { createUiIcon } from './icons'
+
 /**
  * Metadata pill of the Task/Project header meta bar: one button that opens the property's
  * dialog (`onEdit`, anchored on the pill). Navigation lives in the dialogs' filter/arrow
@@ -23,14 +26,6 @@ export function createMetaPill(doc: Document, opts: MetaPillOptions): HTMLButton
     opts.onEdit(btn, e)
   })
   return btn
-}
-
-/** Max characters of a project name shown in a header pill before it is cut off. */
-export const HEADER_PILL_TEXT_MAX = 20
-/** `text` cut to `max` characters plus `…` when longer; the full text belongs in a tooltip. */
-export function truncateHeaderText(text: string, max = HEADER_PILL_TEXT_MAX): string {
-  const chars = Array.from(text)
-  return chars.length > max ? `${chars.slice(0, max).join('').trimEnd()}…` : text
 }
 
 /**
@@ -91,10 +86,7 @@ export function createLabelsMoreBadge<K extends 'button' | 'span'>(
   // Compare the tag, not `instanceof`: `doc` may be the host document (another realm).
   if (tag === 'button') (more as HTMLButtonElement).type = 'button'
   more.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
-  more.textContent = `+${hidden.length}`
-  more.title = hidden.join(', ')
-  more.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
-  more.setAttribute('data-latm-labels-more', String(hidden.length))
+  describeMoreBadge(more, hidden, { countAttr: 'data-latm-labels-more', noun: 'labels' })
   return more
 }
 
@@ -125,4 +117,22 @@ export function createHeaderLabelChips(
   const hidden = labels.slice(count)
   if (hidden.length > 0) chips.push(createLabelsMoreBadge(doc, 'span', hidden))
   return chips
+}
+
+/**
+ * The compact List row labels control (`ui/rowPropsFit.ts`): the `+N` badge look with a
+ * tag icon and the number of labels, every label named in its tooltip and `aria-label`. Like the
+ * full chips it opens the Labels dialog: the caller adds `data-latm-row-action`.
+ */
+export function createRowLabelsCompactButton(doc: Document, labels: readonly string[]): HTMLButtonElement {
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-progress-pill latm-labels-more-btn latm-labels-compact-btn forbid-edit'
+  btn.title = labels.join(', ')
+  btn.setAttribute('aria-label', `${labels.length} labels: ${labels.join(', ')}`)
+  btn.setAttribute('data-latm-labels-compact', String(labels.length))
+  const count = doc.createElement('span')
+  count.textContent = String(labels.length)
+  btn.append(createUiIcon(doc, 'tag', 11), count)
+  return btn
 }
