@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Picks the model and effort for the @claude workflow from the comment text.
-#   "@claude review PR with opus5.5 at low"
+#   "@claude review PR with opus5.6 at low"
 # "with <model>" accepts opus, sonnet, haiku or fable, with an optional
 # version (opus5.5, opus-5.5, opus 5.5). "at <effort>" accepts low, medium,
 # high, xhigh or max. Anything else falls back to the defaults below.
 # Reads the text from $BODY and prints model=... and effort=... lines.
 set -euo pipefail
 
-model=claude-opus-5-5
+model=claude-opus-5-6
 effort=medium
 text=$(printf '%s' "${BODY:-}" | tr '[:upper:]' '[:lower:]')
 
