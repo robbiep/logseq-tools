@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  bindHeaderLabelsFit,
   createHeaderLabelsPill,
   HEADER_BADGE_CHROME,
   HEADER_CHIP_CHROME,
@@ -11,6 +12,7 @@ import {
   headerLabelsMinWidth,
   headerLabelsOneChipWidth,
   markHeaderDatesFit,
+  markHeaderNoProjectFit,
   markHeaderProjectFit,
   markHeaderTextFit,
   planHeaderLabels,
@@ -313,14 +315,118 @@ describe('header labels pill fit (U-69)', () => {
     expect(pill.querySelector('button')).toBeNull()
   })
 
-  it('re-fits when the previous pill grows', () => {
-    const labels = ['Backend', 'Security', 'Performance', 'QA']
-    const { pill, layout } = mount(labels)
-    layout(600, 100)
-    const wide = texts(pill).length
-    layout(600, 380)
-    expect(texts(pill).length).toBeLessThan(wide)
-    expect(pill.style.maxWidth).toBe(`${600 - 380 - 8 - 1}px`)
+  it('re-fits when fonts finish loading and the previous pill grew', () => {
+    const fonts = new EventTarget()
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts })
+    try {
+      const labels = ['Backend', 'Security', 'Performance', 'QA']
+      const { pill, layout, destroy } = mount(labels)
+      layout(600, 100)
+      const wide = texts(pill).length
+      // Same row width: a resize notification alone changes nothing.
+      layout(600, 380)
+      expect(texts(pill).length).toBe(wide)
+      fonts.dispatchEvent(new Event('loadingdone'))
+      expect(texts(pill).length).toBeLessThan(wide)
+      expect(pill.style.maxWidth).toBe(`${600 - 380 - 8 - 1}px`)
+      const fitted = pill.style.maxWidth
+      destroy()
+      layout(600, 100)
+      fonts.dispatchEvent(new Event('loadingdone'))
+      expect(pill.style.maxWidth).toBe(fitted)
+    } finally {
+      delete (document as unknown as { fonts?: unknown }).fonts
+    }
+  })
+
+  it('with custom chip chrome, successive fits agree when every label is in +N', () => {
+    const labels = ['Backend', 'Security']
+    const bar = document.createElement('div')
+    const pill = document.createElement('button')
+    const { pill: built, destroy } = createHeaderLabelsPill(document, { labels, colorOf: () => '#3b82f6', onEdit: vi.fn() })
+    destroy()
+    built.querySelectorAll<HTMLElement>('.latm-label-chip').forEach((c) => {
+      c.style.padding = '0 40px'
+      c.style.fontSize = '20px'
+    })
+    pill.append(...Array.from(built.childNodes))
+    bar.append(pill)
+    document.body.appendChild(bar)
+    rects.set(pill.firstElementChild!, rect(0, 12))
+    // Room for one chip at the fallback chrome and font, not at the real ones.
+    rects.set(bar, rect(0, 150))
+    const { refit } = bindHeaderLabelsFit(pill, labels, () => '#3b82f6')
+    const seen: string[] = []
+    for (let i = 0; i < 4; i++) {
+      refit()
+      seen.push(`${texts(pill).join()}|${pill.style.maxWidth}`)
+    }
+    expect(texts(pill)).toEqual(['+2'])
+    expect(new Set(seen).size).toBe(1)
+  })
+
+  it('touches no DOM while the row has no width', async () => {
+    const { bar, prev, layout } = mount(['Backend', 'Security'])
+    layout(300, 290)
+    prev.style.width = '50px'
+    prev.setAttribute(FIT_COMPACT_ATTR, '')
+    const mutations: MutationRecord[] = []
+    const mo = new MutationObserver((records) => mutations.push(...records))
+    mo.observe(bar, { attributes: true, childList: true, subtree: true })
+    layout(0, 0)
+    await Promise.resolve()
+    mo.disconnect()
+    expect(mutations).toEqual([])
+  })
+
+  it('an unset Project pill goes to its icon at the Project step, before Dates vanishes', () => {
+    const bar = document.createElement('div')
+    bar.style.columnGap = '8px'
+    const project = document.createElement('button')
+    project.style.columnGap = '6px'
+    const none = document.createElement('span')
+    none.textContent = 'No Project'
+    project.append(document.createElement('i'), none)
+    markHeaderNoProjectFit(project, none)
+    expect(project.getAttribute('aria-label')).toBe('Project: None')
+    const dates = document.createElement('button')
+    dates.style.columnGap = '6px'
+    dates.innerHTML =
+      '<i></i><span class="latm-date-range-side" data-latm-date-side="first" style="padding: 0 4px">Dec 1</span><span class="latm-date-range-arrow">→</span><span class="latm-date-range-side latm-date-range-unset" data-latm-date-side="second">—</span>'
+    markHeaderDatesFit(dates)
+    dates.setAttribute('data-latm-hover-side', 'second')
+    dates.title = 'Due Date'
+    const [, , arrow, second] = Array.from(dates.children) as HTMLElement[]
+    const { pill } = createHeaderLabelsPill(document, { labels: ['Backend'], colorOf: () => '#3b82f6', onEdit: vi.fn() })
+    bar.append(project, dates, pill)
+    document.body.appendChild(bar)
+    rects.set(project, rect(0, 100))
+    rects.set(none, rect(0, 62))
+    rects.set(dates, rect(0, 120))
+    rects.set(arrow!, rect(0, 12))
+    rects.set(second!, rect(0, 20))
+    rects.set(pill.firstElementChild!, rect(0, 12))
+    const seen: string[] = []
+    const mark = (el: HTMLElement) =>
+      el.hasAttribute(FIT_HIDDEN_ATTR) ? 'h' : el.hasAttribute(FIT_VANISHING_ATTR) ? 'v' : el.hasAttribute(FIT_COMPACT_ATTR) ? '1' : '0'
+    for (let w = 500; w >= 1; w--) {
+      rects.set(bar, rect(0, w))
+      for (const ro of FakeResizeObserver.instances) ro.fire()
+      const state = mark(project) + mark(dates)
+      if (seen.at(-1) !== state) seen.push(state)
+      // The arrow is hidden with the compact form before the pill is ever narrowed.
+      if (dates.style.width) expect(dates.hasAttribute(FIT_COMPACT_ATTR)).toBe(true)
+      if (state === '1v') {
+        // Never below its chrome, one gap, the side's 8px padding and a character.
+        const m = getLabelTextMeasurer(document, 12.5, 400)
+        expect(parseFloat(dates.style.width)).toBeGreaterThanOrEqual(6 + 8 + m('0…'))
+      }
+    }
+    expect(seen).toEqual(['00', '01', '11', '1v', '1h'])
+    expect(project.title).toBe('Project: None')
+    // The hidden side's hover state went with it.
+    expect(dates.hasAttribute('data-latm-hover-side')).toBe(false)
+    expect(dates.title).toBe('')
   })
 
   it('stays on the row when it has no room: every label elided into +N, never a second line (RED-3)', () => {
@@ -517,7 +623,7 @@ describe('header labels pill fit (U-69)', () => {
     expect(priority.title).toBe('')
   })
 
-  it('marks only a Dates pill with both sides and a second date', () => {
+  it('marks a Dates pill by the sides it shows', () => {
     const mk = (html: string) => {
       const el = document.createElement('button')
       el.innerHTML = html
@@ -530,7 +636,9 @@ describe('header labels pill fit (U-69)', () => {
     const noDue = mk(
       '<span data-latm-date-side="first">Dec 1</span><span class="latm-date-range-arrow">→</span><span class="latm-date-range-side latm-date-range-unset" data-latm-date-side="second">—</span>'
     )
-    expect(noDue.querySelector('[data-latm-fit-shrink], [data-latm-fit-drop]')).toBeNull()
+    // The arrow and the `—` drop; the first date is never cut by that step.
+    expect(noDue.querySelector('[data-latm-fit-shrink]')).toBeNull()
+    expect(Array.from(noDue.querySelectorAll('[data-latm-fit-drop]')).map((el) => el.textContent)).toEqual(['→', '—'])
     const empty = mk('<span class="latm-date-range-empty">Dates</span>')
     expect(empty.querySelector('[data-latm-fit-shrink], [data-latm-fit-drop]')).toBeNull()
   })
@@ -580,8 +688,8 @@ describe('header labels pill fit (U-69)', () => {
     const { bar, layout } = mount(['Backend'])
     layout(600, 100)
     const [ro] = FakeResizeObserver.instances
-    // The pill, its row and the pill before it.
-    expect(ro!.targets.size).toBe(3)
+    // Only the row, once the pill is placed.
+    expect([...ro!.targets]).toEqual([bar])
     bar.remove()
     ro!.fire()
     expect(ro!.disconnected).toBe(true)

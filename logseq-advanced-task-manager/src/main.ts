@@ -36,6 +36,7 @@ import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
 import { installTitleModifierCursor } from './ui/inlineTitleCell'
+import { destroyLabelTextMeasurers } from './ui/labelFit'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
 import {
   closeActiveModal,
@@ -755,6 +756,8 @@ async function main(): Promise<void> {
     // Every popover module (status, icon, rename, `[[Page]]` autocomplete, date, pickers, Hub
     // popovers, project sort) registers with `ui/popoverManager`, so one call closes them all.
     closeAllPopovers()
+    // After every view is gone: the pill fits' one `document.fonts` listener.
+    destroyLabelTextMeasurers(hostDoc)
     closeActiveModal()
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)

@@ -17,7 +17,8 @@
  * DOM contract (built by `createPropsFitRow`): the row container carries `PROPS_FIT_ATTR` (and
  * the `latm-props-fit` class: flex, `nowrap`, `overflow: hidden`); every item carries
  * `PROPS_FIT_ITEM_ATTR`; the `+M` badge carries `PROPS_FIT_MORE_ATTR` and is always present
- * (`display: none` while nothing is hidden). Items keep their full text and tooltip; the fit only
+ * (`display: none` while nothing is hidden) in a row of 2+ items. A single-item row never hides
+ * anything, so it has no badge and is not measured: CSS alone cuts its item. Items keep their full text and tooltip; the fit only
  * hides items (`display: none`) and marks the last shown one `PROPS_FIT_SHRINK_CLASS`, which CSS
  * lets shrink with an ellipsis, so a small measuring error only moves the `…` and never pushes
  * the badge past the edge. Before the first fit (detached, or no layout as in jsdom) every item
@@ -28,17 +29,27 @@
  * width; the gap is the container's `column-gap`; item / badge padding + border and font are read
  * from their computed styles, and text widths come from `getLabelTextMeasurer` at those fonts.
  *
- * Lifecycle: `bindPropsTableFit(table)` watches every fitted row's value cell with ONE
- * `ResizeObserver` per table (window / sidebar / compact / rail width changes re-fit) and is
- * called by the table on each (re-)render (it also re-fits once fonts finish loading); calling
- * it again disconnects the previous observer.
+ * Lifecycle: `bindPropsTableFit(table)` watches the first 2+ item row's value cell, standing for
+ * all of them (the table grid gives them one width), with ONE `ResizeObserver` (window / sidebar /
+ * compact / rail width changes re-fit; none when no row has 2+ items) and is called by the table on each (re-)render (it also re-fits once
+ * fonts finish loading); calling it again disconnects the previous observer. A re-fit reads the
+ * layout of every row before writing to any (`fitPropsRows`), so it costs one reflow, not one per
+ * row.
  * Hosts drop a table's observer with `destroyPropsTableFitsIn(root)` before re-rendering or
  * unmounting the DOM holding it (task/project header release, rail re-render, main unmount, which
  * graph switch and plugin unload go through). As a backstop the observer disconnects itself when
- * it fires after its table left the document.
+ * it fires after its table left the document (a table is built detached, so only once it was in
+ * the document).
  */
 
-import { fitLabelPills, getLabelTextMeasurer, type LabelFit, type LabelTextMeasurer } from './labelFit'
+import {
+  fitLabelPills,
+  fontWeightOf,
+  getLabelTextMeasurer,
+  onLabelFontsLoaded,
+  type LabelFit,
+  type LabelTextMeasurer,
+} from './labelFit'
 
 /** Fewest characters of a cut-short item worth showing in a Properties table row (RED-8). */
 export const PROPS_FIT_MIN_CHARS = 10
@@ -135,25 +146,27 @@ export interface PropsFitRowOptions {
   texts: string[]
   /** Defaults to `texts`. */
   names?: string[]
-  /** The `+M` badge, built here and kept in the row (hidden while nothing is hidden). */
+  /** The `+M` badge, built here (2+ items only) and kept in the row (hidden while nothing is hidden). */
   badge: PropsMoreBadgeSpec
 }
 
 /**
  * Turns `container` into a fitted row holding `items` then `badge` (see the module comment).
- * Every item is shown, the last one shrinkable, until the first fit.
+ * Every item is shown, the last one shrinkable, until the first fit; a row of one item stays so.
  */
 export function createPropsFitRow<T extends HTMLElement>(container: T, opts: PropsFitRowOptions): T {
   const { items } = opts
-  const badge = container.ownerDocument.createElement('span')
-  badge.className = `latm-progress-pill latm-labels-more-btn${opts.badge.extraClass ? ` ${opts.badge.extraClass}` : ''} forbid-edit`
   container.classList.add(PROPS_FIT_CLASS)
   container.setAttribute(PROPS_FIT_ATTR, opts.kind)
   for (const item of items) item.setAttribute(PROPS_FIT_ITEM_ATTR, '')
+  items[items.length - 1]?.classList.add(PROPS_FIT_SHRINK_CLASS)
+  container.append(...items)
+  if (items.length <= 1) return container
+  const badge = container.ownerDocument.createElement('span')
+  badge.className = `latm-progress-pill latm-labels-more-btn${opts.badge.extraClass ? ` ${opts.badge.extraClass}` : ''} forbid-edit`
   badge.setAttribute(PROPS_FIT_MORE_ATTR, '')
   badge.style.display = 'none'
-  items[items.length - 1]?.classList.add(PROPS_FIT_SHRINK_CLASS)
-  container.append(...items, badge)
+  container.append(badge)
   rowStates.set(container, {
     items,
     texts: opts.texts,
@@ -173,31 +186,24 @@ const px = (v: string | null | undefined) => {
 const chromeOf = (style: CSSStyleDeclaration) =>
   px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth)
 
-const weightOf = (style: CSSStyleDeclaration) => {
-  const w = style.fontWeight
-  if (w === 'bold') return 700
-  const n = parseFloat(w)
-  return Number.isFinite(n) ? n : 400
-}
-
 const measurerFor = (doc: Document, style: CSSStyleDeclaration) =>
-  getLabelTextMeasurer(doc, px(style.fontSize) || FALLBACK_FONT_SIZE, weightOf(style))
+  getLabelTextMeasurer(doc, px(style.fontSize) || FALLBACK_FONT_SIZE, fontWeightOf(style))
 
 /** The value cell a row is fitted to (its width comes from the table grid, not its content). */
 const cellOf = (container: HTMLElement): HTMLElement =>
   container.closest<HTMLElement>('.latm-props-value') ?? container
 
 /**
- * Fits one row to its value cell now (see the module comment). Does nothing while the row is
- * detached, hidden or not laid out (zero width), when it stays as it is.
+ * How many items of a row fit its value cell now; only reads the DOM. `null` while the row is
+ * detached, hidden or not laid out (zero width), or holds a single item (nothing to fit).
  */
-export function fitPropsRow(container: HTMLElement): void {
+function measurePropsRow(container: HTMLElement): number | null {
   const state = rowStates.get(container)
   const win = container.ownerDocument.defaultView
-  if (!state || !win || !container.isConnected || state.items.length === 0) return
+  if (!state || !win || !container.isConnected) return null
   const cell = cellOf(container)
   const available = cell.getBoundingClientRect().width - chromeOf(win.getComputedStyle(cell))
-  if (available <= 0) return
+  if (available <= 0) return null
   const doc = container.ownerDocument
   const itemStyle = win.getComputedStyle(state.items[0]!)
   const badgeStyle = win.getComputedStyle(state.badge)
@@ -208,8 +214,24 @@ export function fitPropsRow(container: HTMLElement): void {
     itemChrome: chromeOf(itemStyle),
     badgeChrome: chromeOf(badgeStyle),
   }
-  const { shown } = planPropsRowFit(state.texts, measurerFor(doc, itemStyle), layout, measurerFor(doc, badgeStyle))
-  applyPropsRowFit(container, shown)
+  return planPropsRowFit(state.texts, measurerFor(doc, itemStyle), layout, measurerFor(doc, badgeStyle)).shown
+}
+
+/**
+ * Fits `rows` to their value cells now (see the module comment): every row is measured before any
+ * is changed, so the whole pass costs one reflow. Rows that can't be measured stay as they are.
+ */
+export function fitPropsRows(rows: readonly HTMLElement[]): void {
+  const shown = rows.map(measurePropsRow)
+  rows.forEach((row, i) => {
+    const count = shown[i]
+    if (count !== null && count !== undefined) applyPropsRowFit(row, count)
+  })
+}
+
+/** Fits one row (`fitPropsRows`). */
+export function fitPropsRow(container: HTMLElement): void {
+  fitPropsRows([container])
 }
 
 /** Shows the first `shown` items of a fitted row and counts the rest in its `+M` badge. */
@@ -234,34 +256,36 @@ export function applyPropsRowFit(container: HTMLElement, shown: number): void {
 const tableFits = new WeakMap<HTMLElement, () => void>()
 
 /**
- * Fits every row of `table` now and whenever its value cell resizes (see the module comment).
+ * Fits the 2+ item rows of `table` whenever its value cells resize (see the module comment).
  * Replaces any observer an earlier call set up for `table`.
  */
 export function bindPropsTableFit(table: HTMLElement): void {
   destroyPropsTableFit(table)
-  const rows = Array.from(table.querySelectorAll<HTMLElement>(`[${PROPS_FIT_ATTR}]`))
+  const rows = Array.from(table.querySelectorAll<HTMLElement>(`[${PROPS_FIT_ATTR}]`)).filter((row) =>
+    rowStates.has(row)
+  )
   if (rows.length === 0) return
   // The plugin runs in an iframe but renders into the host document: use the table's realm.
   const Observer = table.ownerDocument.defaultView?.ResizeObserver
   if (!Observer) return
-  // All the cells resize together (they share the table's width), so any notification re-fits
-  // every row; a row whose fit didn't change touches no DOM (`applyPropsRowFit`).
-  const observer = new Observer(() => {
+  // The table is built detached: only a table that was in the document can have left it.
+  let connectedOnce = false
+  // The cells all have the same width, so one target covers every row; a row whose fit didn't
+  // change touches no DOM (`applyPropsRowFit`).
+  const refit = () => {
     if (!table.isConnected) {
-      destroyPropsTableFit(table)
+      if (connectedOnce) destroyPropsTableFit(table)
       return
     }
-    rows.forEach(fitPropsRow)
-  })
-  for (const row of rows) observer.observe(cellOf(row))
-  // Re-fit once web/theme fonts load: `getLabelTextMeasurer` drops its widths on the same event,
-  // so fit in a microtask, after every `loadingdone` listener has run.
-  const fonts = table.ownerDocument.fonts
-  const onFontsLoaded = () => queueMicrotask(() => rows.forEach(fitPropsRow))
-  fonts?.addEventListener?.('loadingdone', onFontsLoaded)
+    connectedOnce = true
+    fitPropsRows(rows)
+  }
+  const observer = new Observer(refit)
+  observer.observe(cellOf(rows[0]!))
+  const offFonts = onLabelFontsLoaded(table.ownerDocument, refit)
   tableFits.set(table, () => {
     observer.disconnect()
-    fonts?.removeEventListener?.('loadingdone', onFontsLoaded)
+    offFonts()
   })
 }
 

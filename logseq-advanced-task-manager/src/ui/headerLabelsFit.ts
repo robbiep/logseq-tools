@@ -13,11 +13,13 @@
  *    the shared `+N` badge), down to the first label cut short plus `+N`
  *    (`headerLabelsOneChipWidth`).
  * 2. Dates (fit stage 1, `markHeaderDatesFit`): the first date is cut with `…`, then hidden with
- *    the arrow, leaving the icon and the second date.
+ *    the arrow, leaving the icon and the second date. With only the first date set (`Dec 1 → —`)
+ *    the arrow and the `—` are hidden instead, leaving the icon and the first date.
  * 3. Labels down to `<tag> +N` (every label in the badge, `headerLabelsMinWidth`), never cut
  *    further.
  * 4. Project (Tasks, fit stage 2, `markHeaderProjectFit`): the title is cut with `…`, then
- *    hidden, leaving the icon and the ticket ID.
+ *    hidden, leaving the icon and the ticket ID. An unset `No Project` pill
+ *    (`markHeaderNoProjectFit`) goes straight to its icon.
  * 5. Priority (`markHeaderTextFit`, `late`): its text is hidden, leaving the icon (name kept in
  *    `aria-label`, and in the tooltip while compact).
  * 6. Dates (`vanish`, `markHeaderDatesFit`): cut further with `…` from its smallest form down to
@@ -35,16 +37,29 @@
  * cleared first) and `min-width`, the pill's padding/border/icon/gap, and a rendered chip's (and,
  * once shown, the `+N` badge's) padding, border and font size; label widths come from
  * `getLabelTextMeasurer` at that font size. The `HEADER_*` constants are only fallbacks for a
- * value the DOM cannot give (no badge rendered yet, no stylesheet as in jsdom). A
- * `ResizeObserver` on the pill, the row and the pills before it re-fits on resize (window,
- * sidebar); property edits re-render the whole header, which fits afresh. Because the earlier
- * pills are always measured at full width, the result depends only on the row's width, never on
- * the previous fit. The pill also gets an inline `max-width` of the room it was fitted to, and
+ * value the DOM cannot give (no badge rendered yet, no stylesheet as in jsdom). The chip and badge
+ * metrics are read once, from the first ones rendered, and kept (`HeaderChipMetrics`): with every
+ * label in `+N` there is no chip left to read, and falling back to the constants then would make
+ * successive fits disagree. They are read again only once fonts finish loading.
+ *
+ * A `ResizeObserver` on the row alone re-fits when its width changes (window, sidebar); the pills
+ * are not observed, since the fit itself resizes them, and property edits re-render the whole
+ * header, which fits afresh. An unchanged width, or none (hidden row), touches no DOM. Because the
+ * earlier pills are always measured at full width, the result depends only on the row's width,
+ * never on the previous fit. The pill also gets an inline `max-width` of the room it was fitted to, and
  * the last shown chip is CSS-shrinkable (`.latm-label-pill-shrink`), so a small measuring error
  * only moves the `…` instead of pushing the pill past the row's edge.
  */
+import { DATE_HOVER_SIDE_ATTR } from './dateRange'
 import { createUiIcon } from './icons'
-import { fitLabelPills, getLabelTextMeasurer, minLabelPillWidth, type LabelTextMeasurer } from './labelFit'
+import {
+  fitLabelPills,
+  fontWeightOf,
+  getLabelTextMeasurer,
+  minLabelPillWidth,
+  onLabelFontsLoaded,
+  type LabelTextMeasurer,
+} from './labelFit'
 import { createHeaderLabelChips, createMetaPill } from './metaPill'
 
 /** Fallback gap between the chips and before `+N` (`.latm-meta-pill-labels` gap), px. */
@@ -55,6 +70,8 @@ export const HEADER_CHIP_CHROME = 18
 export const HEADER_BADGE_CHROME = 14
 /** Fallback chip font size (`.latm-label-chip`), px. */
 export const HEADER_LABEL_FONT_SIZE = 11.5
+/** Fallback chip font weight (`.latm-label-chip`). */
+const HEADER_LABEL_FONT_WEIGHT = 600
 /** Kept free of the measured room so sub-pixel rounding never wraps the pill. */
 const ROOM_SLACK = 1
 
@@ -276,7 +293,7 @@ export function planHeaderRow(
 const FIT_SHRINK_ATTR = 'data-latm-fit-shrink'
 /** Marks the parts of a header pill hidden in its compact form. */
 const FIT_DROP_ATTR = 'data-latm-fit-drop'
-/** On a `FIT_SHRINK_ATTR` part: the pill's `HeaderFitStage` (`planHeaderRow`). */
+/** On a part of a shrinkable header pill: the pill's `HeaderFitStage` (`planHeaderRow`). */
 const FIT_STAGE_ATTR = 'data-latm-fit-stage'
 /** Set on a header pill shown in its compact form (CSS hides its `FIT_DROP_ATTR` parts). */
 export const FIT_COMPACT_ATTR = 'data-latm-fit-compact'
@@ -316,11 +333,25 @@ export function markHeaderProjectFit(title: HTMLElement): void {
 }
 
 /**
+ * Header `No Project` pill (Tasks): at the Project step (fit stage 2) its text is hidden, leaving
+ * the project icon; it is never cut with `…`. Named `Project: None` in its `aria-label`, and in its
+ * tooltip while compact.
+ */
+export function markHeaderNoProjectFit(pill: HTMLElement, text: HTMLElement): void {
+  text.setAttribute(FIT_STAGE_ATTR, '2')
+  text.setAttribute(FIT_DROP_ATTR, '')
+  const label = 'Project: None'
+  pill.setAttribute('aria-label', label)
+  pill.setAttribute(FIT_COMPACT_TITLE_ATTR, label)
+}
+
+/**
  * Header Dates pill: when the row is short, right after the labels are down to one label (fit
  * stage 1), the first date (Scheduled / Start) is cut with `…`
  * down to 3 characters, then hidden with the arrow, leaving the icon and the second date (Due /
- * Target), which is never cut by that step. Only a pill showing both sides with a second date set
- * takes part; an empty pill (`Dates`) or one whose second date is unset keeps its width. Every
+ * Target), which is never cut by that step. With the second date unset (`Dec 1 → —`) that step hides
+ * the arrow and the `—` instead, leaving the icon and the first date, so the arrow is never cut.
+ * An empty pill (`Dates`) keeps its width. Every
  * Dates pill is also the last to go (`vanish`): past every other step it is cut with `…`, then
  * hidden.
  */
@@ -329,7 +360,12 @@ export function markHeaderDatesFit(pill: HTMLElement): void {
   const first = pill.querySelector<HTMLElement>(':scope > [data-latm-date-side="first"]')
   const arrow = pill.querySelector<HTMLElement>(':scope > .latm-date-range-arrow')
   const second = pill.querySelector<HTMLElement>(':scope > [data-latm-date-side="second"]')
-  if (!first || !arrow || !second || second.classList.contains('latm-date-range-unset')) return
+  if (!first || !arrow || !second) return
+  if (second.classList.contains('latm-date-range-unset')) {
+    arrow.setAttribute(FIT_DROP_ATTR, '')
+    second.setAttribute(FIT_DROP_ATTR, '')
+    return
+  }
   first.setAttribute(FIT_SHRINK_ATTR, '3')
   first.setAttribute(FIT_STAGE_ATTR, '1')
   first.setAttribute(FIT_DROP_ATTR, '')
@@ -345,9 +381,47 @@ const px = (v: string | null | undefined) => {
 const chromeOf = (style: CSSStyleDeclaration) =>
   px(style.paddingLeft) + px(style.paddingRight) + px(style.borderLeftWidth) + px(style.borderRightWidth)
 
-/** What a live read adds to the labels layout: the chip font size and the row's pills. */
+/** What the fit reads from a rendered chip and `+N` badge (see the module comment). */
+export interface HeaderChipMetrics {
+  chipChrome: number
+  fontSize: number
+  fontWeight: number
+  /** Undefined until a `+N` badge was rendered. */
+  badgeChrome?: number
+}
+
+/** The rendered `+N` badge's padding + border; undefined with no badge. */
+function readBadgeChrome(pill: HTMLElement): number | undefined {
+  const badge = pill.querySelector<HTMLElement>('[data-latm-labels-more]')
+  const win = pill.ownerDocument.defaultView
+  if (!badge || !win) return undefined
+  return chromeOf(win.getComputedStyle(badge)) || HEADER_BADGE_CHROME
+}
+
+/** Metrics of `pill`'s first rendered chip (and badge, if any); null with no chip. */
+function readChipMetrics(pill: HTMLElement): HeaderChipMetrics | null {
+  const chip = pill.querySelector<HTMLElement>('.latm-label-chip')
+  const win = pill.ownerDocument.defaultView
+  if (!chip || !win) return null
+  const style = win.getComputedStyle(chip)
+  return {
+    chipChrome: chromeOf(style) || HEADER_CHIP_CHROME,
+    fontSize: px(style.fontSize) || HEADER_LABEL_FONT_SIZE,
+    fontWeight: fontWeightOf(style, HEADER_LABEL_FONT_WEIGHT),
+    badgeChrome: readBadgeChrome(pill),
+  }
+}
+
+/** Content-box width of the pills row; 0 or less while it is hidden or not laid out. */
+function readLineWidth(bar: HTMLElement, win: Window): number {
+  const width = bar.getBoundingClientRect().width
+  return width > 0 ? width - chromeOf(win.getComputedStyle(bar)) : 0
+}
+
+/** What a live read adds to the labels layout: the chip font and the row's pills. */
 export interface MeasuredHeaderLabelsLayout extends Omit<HeaderLabelsLayout, 'rowRoom'> {
   fontSize: number
+  fontWeight: number
   /** The row's content-box width. */
   lineWidth: number
   /** The row's gap between pills. */
@@ -360,18 +434,22 @@ export interface MeasuredHeaderLabelsLayout extends Omit<HeaderLabelsLayout, 'ro
 
 /**
  * Reads `pill`'s row from the live DOM, or null while it is detached or not laid out (e.g. a
- * hidden header, or jsdom), when everything is left as it is. Each earlier pill is read at its
+ * hidden header, or jsdom), when nothing in the DOM is touched. Each earlier pill is read at its
  * full width: a width an earlier fit gave it is cleared first (same task, so nothing is painted
  * in between). A pill is shrinkable when its CSS `min-width` is a length below that width.
- * `badgeChrome` is the rendered `+N` badge's when one is shown, else `fallbackBadgeChrome`.
+ * `metrics` are the chip and badge metrics to use (default: read from the rendered ones, else the
+ * `HEADER_*` fallbacks).
  */
 export function readHeaderLabelsLayout(
   pill: HTMLElement,
-  fallbackBadgeChrome = HEADER_BADGE_CHROME
+  metrics: HeaderChipMetrics | null = readChipMetrics(pill)
 ): MeasuredHeaderLabelsLayout | null {
   const bar = pill.parentElement
   const win = pill.ownerDocument.defaultView
   if (!bar || !win || !pill.isConnected) return null
+  // Read before the resets below: the row's width never depends on its pills.
+  const lineWidth = readLineWidth(bar, win)
+  if (lineWidth <= 0) return null
   const before: HTMLElement[] = []
   for (let el = bar.firstElementChild; el && el !== pill; el = el.nextElementSibling) {
     if (el instanceof win.HTMLElement) before.push(el)
@@ -385,23 +463,22 @@ export function readHeaderLabelsLayout(
       if (el.hasAttribute(FIT_COMPACT_TITLE_ATTR)) el.removeAttribute('title')
     }
   }
-  const barStyle = win.getComputedStyle(bar)
-  const barRect = bar.getBoundingClientRect()
-  const lineWidth =
-    barRect.width - px(barStyle.paddingLeft) - px(barStyle.paddingRight) - px(barStyle.borderLeftWidth) - px(barStyle.borderRightWidth)
-  if (lineWidth <= 0) return null
   const pills = before.map((el) => {
     const natural = Math.ceil(el.getBoundingClientRect().width)
     let min = natural
     const shrink = el.querySelector<HTMLElement>(`:scope > [${FIT_SHRINK_ATTR}]`)
-    const stage: HeaderFitStage = shrink?.getAttribute(FIT_STAGE_ATTR) === '2' ? 2 : 1
+    const stage: HeaderFitStage = el.querySelector(`:scope > [${FIT_STAGE_ATTR}="2"]`) ? 2 : 1
     if (shrink) {
       const style = win.getComputedStyle(shrink)
       const chars = Array.from(shrink.textContent ?? '')
       const keep = Number(shrink.getAttribute(FIT_SHRINK_ATTR)) || 1
       const width = shrink.getBoundingClientRect().width
       if (chars.length > keep) {
-        const measure = getLabelTextMeasurer(el.ownerDocument, px(style.fontSize) || HEADER_LABEL_FONT_SIZE)
+        const measure = getLabelTextMeasurer(
+          el.ownerDocument,
+          px(style.fontSize) || HEADER_LABEL_FONT_SIZE,
+          fontWeightOf(style)
+        )
         const least = chromeOf(style) + measure(`${chars.slice(0, keep).join('')}…`)
         if (least < width) min = Math.ceil(natural - width + least)
       }
@@ -414,12 +491,19 @@ export function readHeaderLabelsLayout(
     }
     let vanish: number | undefined
     if (el.hasAttribute(FIT_VANISH_ATTR)) {
-      // Its icon and one character plus `…`: below that it is hidden instead.
+      // Its icon and one character plus `…`, in the padded date side left at that point
+      // (`Dates` has none): below that it is hidden instead.
       const style = win.getComputedStyle(el)
       const iconEl = el.firstElementChild
       const icon = iconEl && !(iconEl instanceof win.HTMLSpanElement) ? iconEl.getBoundingClientRect().width : 0
-      const measure = getLabelTextMeasurer(el.ownerDocument, px(style.fontSize) || HEADER_LABEL_FONT_SIZE)
-      vanish = Math.ceil(chromeOf(style) + icon + px(style.columnGap) + measure('0…'))
+      const side = el.querySelector<HTMLElement>(`:scope > .latm-date-range-side:not([${FIT_DROP_ATTR}])`)
+      const sideChrome = side ? chromeOf(win.getComputedStyle(side)) : 0
+      const measure = getLabelTextMeasurer(
+        el.ownerDocument,
+        px(style.fontSize) || HEADER_LABEL_FONT_SIZE,
+        fontWeightOf(style)
+      )
+      vanish = Math.ceil(chromeOf(style) + icon + px(style.columnGap) + sideChrome + measure('0…'))
     }
     return { el, natural, min, compact: Math.min(compact, min), stage, late: el.hasAttribute(FIT_LATE_ATTR), vanish }
   })
@@ -427,22 +511,17 @@ export function readHeaderLabelsLayout(
   const gap = px(pillStyle.columnGap) || HEADER_CHIP_GAP
   const icon = pill.firstElementChild
   const pillChrome = chromeOf(pillStyle) + (icon ? icon.getBoundingClientRect().width + gap : 0)
-  const chip = pill.querySelector<HTMLElement>('.latm-label-chip')
-  const chipStyle = chip ? win.getComputedStyle(chip) : null
-  const chipChrome = (chipStyle && chromeOf(chipStyle)) || HEADER_CHIP_CHROME
-  const fontSize = px(chipStyle?.fontSize) || HEADER_LABEL_FONT_SIZE
-  const badge = pill.querySelector<HTMLElement>('[data-latm-labels-more]')
-  const badgeChrome = (badge && chromeOf(win.getComputedStyle(badge))) || fallbackBadgeChrome
   return {
     lineWidth,
-    rowGap: px(barStyle.columnGap),
+    rowGap: px(win.getComputedStyle(bar).columnGap),
     pills,
     pillWidth: Math.ceil(pill.getBoundingClientRect().width),
     pillChrome,
     gap,
-    chipChrome,
-    badgeChrome,
-    fontSize,
+    chipChrome: metrics?.chipChrome ?? HEADER_CHIP_CHROME,
+    badgeChrome: metrics?.badgeChrome ?? readBadgeChrome(pill) ?? HEADER_BADGE_CHROME,
+    fontSize: metrics?.fontSize ?? HEADER_LABEL_FONT_SIZE,
+    fontWeight: metrics?.fontWeight ?? HEADER_LABEL_FONT_WEIGHT,
   }
 }
 
@@ -490,11 +569,19 @@ export function createHeaderLabelsPill(doc: Document, opts: HeaderLabelsPillOpti
   return { pill, destroy }
 }
 
+/** Drops the hover state of a first date the fit just hid (no `mouseleave` tells it so). */
+function clearHiddenDateHover(el: HTMLElement): void {
+  const side = el.getAttribute(DATE_HOVER_SIDE_ATTR)
+  if (!side || !el.querySelector(`:scope > [data-latm-date-side="${side}"][${FIT_DROP_ATTR}]`)) return
+  el.removeAttribute(DATE_HOVER_SIDE_ATTR)
+  el.removeAttribute('title')
+}
+
 /**
- * Re-fits the row (see the module comment) now and whenever the pill, the pills row or a pill
- * before it resizes.
- * `destroy` disconnects the observer (the header's teardown); as a backstop it also disconnects
- * itself when it fires after the pill left the document.
+ * Re-fits the row (see the module comment) whenever the row's width changes and once fonts finish
+ * loading; `refit` does so now, whatever the width.
+ * `destroy` stops both (the header's teardown); as a backstop they also stop when either fires
+ * after the pill left the document.
  */
 export function bindHeaderLabelsFit(
   pill: HTMLElement,
@@ -503,14 +590,22 @@ export function bindHeaderLabelsFit(
 ): { refit: () => void; destroy: () => void } {
   const doc = pill.ownerDocument
   let applied = ''
-  // The first rendered badge's chrome is reused afterwards, so a fit never flips between the
-  // fallback (no badge shown) and the measured value (badge shown).
-  let badgeChrome: number | undefined
-  const refit = () => {
-    const layout = readHeaderLabelsLayout(pill, badgeChrome)
+  /** Row width of the last fit; -1 forces the next one. */
+  let lastLineWidth = -1
+  /** From the first rendered chip and badge, kept until fonts load (see the module comment). */
+  let metrics: HeaderChipMetrics | null = null
+
+  const renderChips = (shown: number) => {
+    const icon = pill.firstElementChild
+    while (icon?.nextSibling) icon.nextSibling.remove()
+    pill.append(...createHeaderLabelChips(doc, labels, colorOf, shown))
+  }
+
+  const fit = () => {
+    const layout = readHeaderLabelsLayout(pill, metrics)
     if (!layout) return
-    if (pill.querySelector('[data-latm-labels-more]')) badgeChrome = layout.badgeChrome
-    const measure = getLabelTextMeasurer(doc, layout.fontSize)
+    lastLineWidth = layout.lineWidth
+    const measure = getLabelTextMeasurer(doc, layout.fontSize, layout.fontWeight)
     const row = planHeaderRow(
       layout.lineWidth,
       layout.rowGap,
@@ -528,6 +623,7 @@ export function bindHeaderLabelsFit(
       }
       if (row.compact[i]) {
         el.setAttribute(FIT_COMPACT_ATTR, '')
+        clearHiddenDateHover(el)
         const title = el.getAttribute(FIT_COMPACT_TITLE_ATTR)
         if (title) el.title = title
       }
@@ -544,28 +640,63 @@ export function bindHeaderLabelsFit(
     if (key === applied) return
     applied = key
     pill.style.maxWidth = `${plan.maxWidth}px`
-    const icon = pill.firstElementChild
-    while (icon?.nextSibling) icon.nextSibling.remove()
-    pill.append(...createHeaderLabelChips(doc, labels, colorOf, plan.shown))
+    renderChips(plan.shown)
+    // The first badge just rendered: if its chrome is not what this fit assumed, fit once more now
+    // (the width guard would otherwise keep the wrong plan until the next resize).
+    if (metrics && metrics.badgeChrome === undefined) {
+      metrics.badgeChrome = readBadgeChrome(pill)
+      if (metrics.badgeChrome !== undefined && metrics.badgeChrome !== layout.badgeChrome) fit()
+    }
   }
+
+  const refit = () => {
+    const bar = pill.parentElement
+    const win = doc.defaultView
+    if (!bar || !win || !pill.isConnected || readLineWidth(bar, win) <= 0) return
+    if (labels.length > 0 && !metrics) {
+      // After a font load every label may be in `+N`: render a chip to read.
+      if (!pill.querySelector('.latm-label-chip')) {
+        renderChips(labels.length)
+        applied = ''
+      }
+      metrics = readChipMetrics(pill)
+    }
+    fit()
+  }
+
   // The plugin runs in an iframe but renders into the host document: use the pill's realm.
-  const Observer = doc.defaultView?.ResizeObserver
-  if (!Observer) return { refit, destroy: () => {} }
-  let observing = false
+  const win = doc.defaultView
+  const Observer = win?.ResizeObserver
+  if (!win || !Observer) return { refit, destroy: () => {} }
+  let observingRow = false
   const observer = new Observer(() => {
-    if (!pill.isConnected) {
-      if (observing) observer.disconnect()
+    const bar = pill.parentElement
+    if (!pill.isConnected || !bar) {
+      if (observingRow) destroy()
       return
     }
-    if (!observing) {
-      // The pill is built detached; watch its row and the pills before it once it is placed
-      // (a width this fit gives one re-fires the observer, which then changes nothing).
-      observing = true
-      if (pill.parentElement) observer.observe(pill.parentElement)
-      for (let el = pill.previousElementSibling; el; el = el.previousElementSibling) observer.observe(el)
+    if (!observingRow) {
+      // The pill is built detached; once it is placed, follow its row alone.
+      observingRow = true
+      observer.unobserve(pill)
+      observer.observe(bar)
     }
+    if (readLineWidth(bar, win) !== lastLineWidth) refit()
+  })
+  const offFonts = onLabelFontsLoaded(doc, () => {
+    if (!pill.isConnected) {
+      if (observingRow) destroy()
+      return
+    }
+    // A row hidden right now re-fits when it is shown again.
+    metrics = null
+    lastLineWidth = -1
     refit()
   })
+  const destroy = () => {
+    observer.disconnect()
+    offFonts()
+  }
   observer.observe(pill)
-  return { refit, destroy: () => observer.disconnect() }
+  return { refit, destroy }
 }

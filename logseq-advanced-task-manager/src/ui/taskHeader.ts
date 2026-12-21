@@ -47,7 +47,13 @@ import {
   dateSideFromEvent,
   isDateRangeEmpty,
 } from './dateRange'
-import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderTextFit, markHeaderProjectFit } from './headerLabelsFit'
+import {
+  createHeaderLabelsPill,
+  markHeaderDatesFit,
+  markHeaderNoProjectFit,
+  markHeaderProjectFit,
+  markHeaderTextFit,
+} from './headerLabelsFit'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
 import { destroyPropsTableFitsIn } from './propsRowFit'
 import { createMetaPill } from './metaPill'
@@ -503,6 +509,7 @@ function renderTaskPills(
   // (`markHeaderProjectFit`, fitted by the row fit in `headerLabelsFit.ts`).
   const currentProj = task.project ? store.getProject(task.project) : null
   const projContent: Node[] = [createUiIcon(doc, 'project', 13)]
+  let noProjectText: HTMLElement | null = null
   if (currentProj) {
     const ticket = doc.createElement('span')
     ticket.className = 'latm-meta-pill-ticket'
@@ -515,6 +522,7 @@ function renderTaskPills(
   } else {
     const none = doc.createElement('span')
     none.textContent = 'No Project'
+    noProjectText = none
     projContent.push(none)
   }
   const projPill = createMetaPill(doc, {
@@ -524,6 +532,8 @@ function renderTaskPills(
   })
   projPill.setAttribute('data-latm-header-pill', 'project')
   if (currentProj) projPill.title = `${currentProj.ticketId} ${currentProj.title}`
+  // Unset: gives way at the same step, straight to the project icon.
+  if (noProjectText) markHeaderNoProjectFit(projPill, noProjectText)
   metaBar.appendChild(projPill)
 
   // Dates (U-67): one `<first> → <second>` pill; a click on a side opens the dual picker there.

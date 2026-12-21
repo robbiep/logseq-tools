@@ -1850,8 +1850,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 
 /* Row fit (ui/headerLabelsFit.ts): only the [data-latm-fit-shrink] part of a pill (the Project
    title, the first date) is cut with an ellipsis when the fit narrows the pill; in the compact
-   form the [data-latm-fit-drop] parts (the title; the first date and the arrow; the Status /
-   Priority text) are hidden. */
+   form the [data-latm-fit-drop] parts (the title or "No Project"; the first date and the arrow, or
+   the arrow and an unset second date; the Status / Priority text) are hidden. */
 .latm-meta-bar-single > .latm-meta-pill:not(.latm-meta-pill-labels) > * {
   flex-shrink: 0;
 }

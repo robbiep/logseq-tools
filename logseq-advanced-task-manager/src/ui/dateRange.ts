@@ -190,8 +190,11 @@ export function dateRangeControlOf(target: EventTarget | null | undefined): HTML
 function sideAtPoint(control: HTMLElement, clientX: number): DateSide | null {
   if (!control.querySelector(`[${DATE_SIDE_ATTR}]`)) return null
   // A header Dates pill in its compact form (`data-latm-fit-compact`, ui/headerLabelsFit.ts)
-  // shows only the second date: all of it is that side.
-  if (control.hasAttribute('data-latm-fit-compact')) return 'second'
+  // shows a single date, all of it that side: the second, or the first while the second is unset
+  // (the fit then hides the second, `data-latm-fit-drop`).
+  if (control.hasAttribute('data-latm-fit-compact')) {
+    return control.querySelector(`[${DATE_SIDE_ATTR}="second"][data-latm-fit-drop]`) ? 'first' : 'second'
+  }
   // A control showing a single date (the compact List row dates, RED-14) is all that side.
   const sides = control.querySelectorAll(`[${DATE_SIDE_ATTR}]`)
   if (sides.length === 1) return sides[0].getAttribute(DATE_SIDE_ATTR) === 'first' ? 'first' : 'second'

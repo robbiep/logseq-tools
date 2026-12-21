@@ -962,6 +962,8 @@ export function renderGroupedList(
   container.addEventListener('click', onListClick)
   activeCleanups.push(() => {
     container.removeEventListener('mousedown', onListMouseDown)
+    container.removeEventListener('mousemove', trackDateRangeHover)
+    container.removeEventListener('mouseout', trackDateRangeHover)
     container.removeEventListener('click', onListClickCapture, true)
     container.removeEventListener('click', onListClick)
     rowMetaByEl = new WeakMap()

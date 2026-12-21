@@ -2,6 +2,7 @@ import type { EntityRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
+import { clearGroupedListResources } from './groupedList'
 import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { closePopover, POPOVER_KEYS } from './popoverManager'
@@ -27,7 +28,8 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
  * Expanded, the list renders into a height-capped scroll box (`.latm-tasks-scroll`,
  * `TASKS_SECTION_MAX_HEIGHT_PX`) with `bindScrollShadows` edge shadows; it also observes the list
  * itself, so the shadows follow the list's own re-renders (group / subtask toggles, row patches).
- * `destroy()` (registered in the header's controllers) unbinds them.
+ * `destroy()` (registered in the header's controllers) unbinds them and releases the list's own
+ * listeners and controllers (`clearGroupedListResources`).
  *
  * Expanded / collapsed is the entity's persisted `tasksExpanded` (RED-12, Block 1 `latm`
  * metadata; collapsed, the default, omits the key). The toggle writes it through
@@ -447,7 +449,10 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     syncSearchBtn(opts.searchOpen)
     section.append(bulkBarHost, shell)
     refreshList()
-    destroy = () => shadows.destroy()
+    destroy = () => {
+      shadows.destroy()
+      clearGroupedListResources(listWrap)
+    }
   }
 
   const syncDisplayIndicator = () => {
