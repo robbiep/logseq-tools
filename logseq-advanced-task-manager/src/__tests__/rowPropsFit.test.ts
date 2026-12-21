@@ -579,13 +579,17 @@ describe('bindRowPropsFit', () => {
     expect(list.classList.contains(ROW_PROPS_FIT_CLASS)).toBe(false)
   })
 
-  it('keeps an empty-state labels slot hidden when a row is too tight for the title floor', () => {
-    const unlabeled = createTaskRecord({ numericId: 9, title: 'Long unlabeled task title' })
+  it('hides optional (empty-state labels) slots before compressing or hiding visible properties', () => {
+    const unlabeledWithDue = createTaskRecord({
+      numericId: 9,
+      title: 'Long unlabeled task title with a due date',
+      due: '2026-12-20',
+    })
     const list = document.createElement('div')
     document.body.appendChild(list)
-    renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [unlabeled] }) }), {
+    renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [unlabeledWithDue] }) }), {
       groupBy: 'none',
-      tasks: [unlabeled],
+      tasks: [unlabeledWithDue],
       projects: [],
       showCompleted: true,
       collapsedGroups: new Set(),
@@ -593,15 +597,22 @@ describe('bindRowPropsFit', () => {
       viewMode: 'list',
     })
     const ro = FakeResizeObserver.all[FakeResizeObserver.all.length - 1]!
+    // Mock widths: labels = 120px (real button is 22px), dates = 110px (compact 60px).
+    // listWidth 800 -> room 600, budget 399: both fit full (120 + 110 = 230).
     listWidth = 800
     flush()
-    expect(states(list, unlabeled.ticketId)).toEqual(['full'])
+    expect(states(list, unlabeledWithDue.ticketId)).toEqual(['full', 'full'])
     FakeIO.all[FakeIO.all.length - 1].show(Array.from(list.querySelectorAll('.latm-task-row')))
     flush()
-    // TITLE_LEFT (200) + floor (200) + slack (1) = 401 -> listWidth 500 leaves 99px (< 120px slot width).
+    // listWidth 550 -> room 350, budget 149: hides the optional labels slot (120px mock width) first
+    // so the visible dates slot (110px) stays full instead of compacting.
+    resize(ro, 550)
+    flush()
+    expect(states(list, unlabeledWithDue.ticketId)).toEqual(['hidden', 'full'])
+    // listWidth 500 -> room 300, budget 99: dates now compacts to 60px while labels stays hidden.
     resize(ro, 500)
     flush()
-    expect(states(list, unlabeled.ticketId)).toEqual(['hidden'])
+    expect(states(list, unlabeledWithDue.ticketId)).toEqual(['hidden', 'compact'])
   })
 
   it('does nothing without ResizeObserver / IntersectionObserver', () => {
@@ -659,33 +670,29 @@ describe('row property fit stylesheet', () => {
 
   it('reveals .latm-hover-reveal on row hover or keyboard focus, and hides it in row-click selection mode', () => {
     expect(rule('.latm-hover-reveal')).toContain('opacity: 0;')
-    expect(rule('.latm-task-row:hover .latm-hover-reveal,\n.latm-task-row:not(.latm-row-editing):focus-within .latm-hover-reveal')).toContain(
-      'opacity: 0.85;'
-    )
-    expect(rule('.latm-proj-list-row:hover .latm-hover-reveal,\n.latm-proj-list-row:not(.latm-row-editing):focus-within .latm-hover-reveal')).toContain(
-      'opacity: 0.85;'
-    )
+    expect(
+      rule('.latm-task-row:hover .latm-hover-reveal,\n.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal')
+    ).toContain('opacity: 0.85;')
+    expect(
+      rule(
+        '.latm-proj-list-row:hover .latm-hover-reveal,\n.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal'
+      )
+    ).toContain('opacity: 0.85;')
     expect(rule('.latm-row-icon-btn:is(:hover, :focus-visible)')).toContain('background:')
     expect(rule('.latm-row-icon-btn[data-latm-labels-empty]:not(:hover):not(:focus-visible)')).toContain(
       'color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);'
     )
     expect(rule('.latm-task-row.latm-task-row-context .latm-hover-reveal')).toContain('visibility: hidden;')
 
-    const taskSelRule = STYLES.slice(
-      STYLES.indexOf('.latm-selection-row-click .latm-task-row:is(:hover, :focus-within) .latm-hover-reveal,'),
-      STYLES.indexOf('}', STYLES.indexOf('.latm-selection-row-click .latm-task-row:is(:hover, :focus-within) .latm-hover-reveal,'))
+    const taskSelRule = rule(
+      '.latm-selection-row-click .latm-task-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,\n.latm-selection-row-click .latm-task-row:hover .latm-row-open-btn'
     )
-    expect(taskSelRule).toContain('.latm-selection-row-click .latm-task-row:not(.latm-row-editing):focus-within .latm-hover-reveal')
-    expect(taskSelRule).toContain('.latm-selection-row-click .latm-task-row:not(.latm-row-editing) .latm-hover-reveal:focus-visible')
     expect(taskSelRule).toContain('opacity: 0;')
     expect(taskSelRule).toContain('pointer-events: none;')
 
-    const projSelRule = STYLES.slice(
-      STYLES.indexOf('.latm-selection-row-click .latm-proj-list-row:is(:hover, :focus-within) .latm-hover-reveal,'),
-      STYLES.indexOf('}', STYLES.indexOf('.latm-selection-row-click .latm-proj-list-row:is(:hover, :focus-within) .latm-hover-reveal,'))
+    const projSelRule = rule(
+      '.latm-selection-row-click .latm-proj-row:hover .latm-hover-reveal,\n.latm-selection-row-click .latm-proj-row:hover .latm-row-open-btn,\n.latm-selection-row-click .latm-proj-list-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,\n.latm-selection-row-click .latm-proj-list-row:hover .latm-row-open-btn'
     )
-    expect(projSelRule).toContain('.latm-selection-row-click .latm-proj-list-row:not(.latm-row-editing):focus-within .latm-hover-reveal')
-    expect(projSelRule).toContain('.latm-selection-row-click .latm-proj-list-row:not(.latm-row-editing) .latm-hover-reveal:focus-visible')
     expect(projSelRule).toContain('opacity: 0;')
     expect(projSelRule).toContain('pointer-events: none;')
   })

@@ -3603,7 +3603,7 @@ body.latm-dragging-active,
 }
 
 .latm-task-row:hover .latm-hover-reveal,
-.latm-task-row:not(.latm-row-editing):focus-within .latm-hover-reveal {
+.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal {
   opacity: 0.85;
 }
 
@@ -4157,7 +4157,7 @@ ${tableLayoutCss()}
 }
 
 .latm-proj-list-row:hover .latm-hover-reveal,
-.latm-proj-list-row:not(.latm-row-editing):focus-within .latm-hover-reveal {
+.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal {
   opacity: 0.85;
 }
 
@@ -4170,9 +4170,9 @@ ${tableLayoutCss()}
 /* Keep the empty labels icon at full opacity when revealed so its 68% color-mix matches
    .latm-meta-pill-muted without compounding with the generic 0.85 hover-reveal opacity. */
 .latm-task-row:hover .latm-hover-reveal:where([data-latm-labels-empty]),
-.latm-task-row:not(.latm-row-editing):focus-within .latm-hover-reveal:where([data-latm-labels-empty]),
+.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal:where([data-latm-labels-empty]),
 .latm-proj-list-row:hover .latm-hover-reveal:where([data-latm-labels-empty]),
-.latm-proj-list-row:not(.latm-row-editing):focus-within .latm-hover-reveal:where([data-latm-labels-empty]) {
+.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal:where([data-latm-labels-empty]) {
   opacity: 1;
 }
 
@@ -5463,11 +5463,7 @@ ${tableLayoutCss()}
   text-decoration: none;
 }
 
-.latm-selection-row-click .latm-task-row:is(:hover, :focus-within) .latm-hover-reveal,
-.latm-selection-row-click .latm-task-row:not(.latm-row-editing):focus-within .latm-hover-reveal,
-.latm-selection-row-click .latm-task-row:not(.latm-row-editing) .latm-hover-reveal:focus-visible,
-.latm-selection-row-click .latm-task-row:hover .latm-hover-reveal:hover,
-.latm-selection-row-click .latm-task-row .latm-hover-reveal:focus-visible,
+.latm-selection-row-click .latm-task-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,
 .latm-selection-row-click .latm-task-row:hover .latm-row-open-btn {
   opacity: 0;
   pointer-events: none;
@@ -5499,11 +5495,7 @@ ${tableLayoutCss()}
 
 .latm-selection-row-click .latm-proj-row:hover .latm-hover-reveal,
 .latm-selection-row-click .latm-proj-row:hover .latm-row-open-btn,
-.latm-selection-row-click .latm-proj-list-row:is(:hover, :focus-within) .latm-hover-reveal,
-.latm-selection-row-click .latm-proj-list-row:not(.latm-row-editing):focus-within .latm-hover-reveal,
-.latm-selection-row-click .latm-proj-list-row:not(.latm-row-editing) .latm-hover-reveal:focus-visible,
-.latm-selection-row-click .latm-proj-list-row:hover .latm-hover-reveal:hover,
-.latm-selection-row-click .latm-proj-list-row .latm-hover-reveal:focus-visible,
+.latm-selection-row-click .latm-proj-list-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,
 .latm-selection-row-click .latm-proj-list-row:hover .latm-row-open-btn {
   opacity: 0;
   pointer-events: none;

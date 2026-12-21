@@ -42,6 +42,7 @@ import {
   ensureShrinkVariant,
   hasCompactVariant,
   hasShrinkVariant,
+  ROW_PROP_OPTIONAL_ATTR,
   rowPropertySlotsOf,
   rowPropFitState,
   setRowPropFitState,
@@ -68,6 +69,8 @@ export interface RowPropWidths {
   full: number
   min?: number | null
   compact: number | null
+  /** Hover-only placeholder: hidden before visible properties are compressed or hidden. */
+  optional?: boolean
 }
 
 export interface RowPropsFitInput {
@@ -106,8 +109,15 @@ export function planRowPropsFit(input: RowPropsFitInput): RowPropPlan[] {
   const plans: RowPropPlan[] = items.map((item) => ({ state: 'full', width: item.full }))
   const overflow = () => clusterWidth(plans, gap) - budget
   if (overflow() <= 0) return plans
+  // 0. Hide hover-only placeholders first (rightmost first) so invisible controls never compress visible ones.
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (!items[i].optional) continue
+    plans[i] = { state: 'hidden', width: 0 }
+    if (overflow() <= 0) return plans
+  }
   // 1. Compress rightmost first: cut the full form down to its narrowest, then go compact.
   for (let i = items.length - 1; i >= 0; i--) {
+    if (plans[i].state === 'hidden') continue
     const { full, compact } = items[i]
     const min = items[i].min ?? null
     if (min !== null && min < full) {
@@ -121,6 +131,7 @@ export function planRowPropsFit(input: RowPropsFitInput): RowPropPlan[] {
   }
   // 2. Hide rightmost first.
   for (let i = items.length - 1; i >= 0; i--) {
+    if (plans[i].state === 'hidden') continue
     plans[i] = { state: 'hidden', width: 0 }
     if (overflow() <= 0) return plans
   }
@@ -249,6 +260,7 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
           full: full ? full.getBoundingClientRect().width : 0,
           min: min ? min.getBoundingClientRect().width : null,
           compact: compact ? compact.getBoundingClientRect().width : null,
+          optional: slot.hasAttribute(ROW_PROP_OPTIONAL_ATTR) || undefined,
         }
       })
       metrics.set(r.row, {

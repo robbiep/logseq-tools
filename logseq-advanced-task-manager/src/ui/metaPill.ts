@@ -139,10 +139,11 @@ export function createRowLabelsCompactButton(doc: Document, labels: readonly str
 
 /**
  * Empty-state List row labels picker button (tag icon): rendered on unlabeled Tasks/Projects List
- * view rows and revealed by CSS only on row hover or keyboard focus (`.latm-hover-reveal`). CSS
- * keeps it hidden at rest, on read-only context rows, during bulk-selection row-click mode, and in
- * narrow List layouts where row properties are hidden. Callers attach `data-latm-row-action="labels"`
- * (Tasks List) or click handlers (Projects List).
+ * view rows and revealed by CSS only on row hover or keyboard focus (`.latm-hover-reveal`). Tasks
+ * List omits it on read-only context rows (with CSS `visibility: hidden` as a fallback), and CSS
+ * keeps it hidden at rest, during bulk-selection row-click mode, and in narrow List layouts where
+ * row properties are hidden. Callers attach `data-latm-row-action="labels"` (Tasks List) or click
+ * handlers (Projects List).
  */
 export function createRowEmptyLabelsButton(doc: Document): HTMLButtonElement {
   const btn = doc.createElement('button')

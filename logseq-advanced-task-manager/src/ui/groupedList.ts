@@ -2090,10 +2090,11 @@ function renderTaskRowAndSubtasks(
       })
     } else if (!isContext) {
       // Empty-state labels picker button: revealed only on row hover / keyboard focus.
-      // Omitted on read-only context rows so they never reserve space for an inert trigger.
+      // Omitted on read-only context rows so they never reserve space for an inert trigger;
+      // marked `optional` so `rowPropsFit` hides it before compressing visible properties.
       const btn = createRowEmptyLabelsButton(doc)
       btn.setAttribute('data-latm-row-action', 'labels')
-      slots.push({ key: 'labels', full: [btn] })
+      slots.push({ key: 'labels', full: [btn], optional: true })
     }
 
     const rowProject = task.project ? store.getProject(task.project) : null
