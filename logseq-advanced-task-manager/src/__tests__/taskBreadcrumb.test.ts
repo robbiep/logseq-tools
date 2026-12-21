@@ -7,7 +7,8 @@ import {
   type BreadcrumbFitInput,
 } from '../model/breadcrumb'
 import type { ProjectRecord, TaskRecord } from '../model/types'
-import { clearTaskHeaderControllers, renderTaskHeader } from '../ui/taskHeader'
+import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
+import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 
 /** RED-10: Task detail breadcrumb ancestor chain and responsive fit. */
@@ -545,7 +546,7 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     const next = FakeResizeObserver.instances.find(
       (o) => !o.disconnected && [...o.targets].some((t) => t.hasAttribute('data-latm-breadcrumb-ancestors'))
     )!
-    clearTaskHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(next.disconnected).toBe(true)
   })
 })

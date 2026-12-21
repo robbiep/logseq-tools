@@ -15,7 +15,7 @@
  * the dual picker (`openDateRangePicker`) on the side the user clicked (`dateSideFromTarget`);
  * anything else (icon, arrow, `Dates`) opens it on the delivery side (`second`).
  */
-import type { EntityType } from '../model/types'
+import type { EntityType, ProjectRecord, TaskRecord } from '../model/types'
 import { formatShortDateDisplay, parsePlaintextDate } from '../model/dates'
 import type { DateSide } from './datePicker'
 import { createUiIcon } from './icons'
@@ -176,6 +176,13 @@ export function applyDateRangeTitle(
 }
 
 type Closest = { closest?: (sel: string) => Element | null }
+
+/** `entity`'s built-in date range: Scheduled → Due (Task) or Start → Target (Project). */
+export function entityDateRangeValues(entity: TaskRecord | ProjectRecord): DateRangeValues {
+  return entity.entityType === 'task'
+    ? { first: entity.scheduled, second: entity.due }
+    : { first: entity.startDate, second: entity.targetDate }
+}
 
 /** The interactive range control (`button.latm-date-range`) an event target is in, if any. */
 export function dateRangeControlOf(target: EventTarget | null | undefined): HTMLElement | null {

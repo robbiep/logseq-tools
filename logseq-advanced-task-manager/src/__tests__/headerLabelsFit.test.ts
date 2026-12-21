@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import {
   bindHeaderLabelsFit,
   createHeaderLabelsPill,
@@ -21,7 +22,7 @@ import {
   readHeaderLabelsLayout,
 } from '../ui/headerLabelsFit'
 import { getLabelTextMeasurer } from '../ui/labelFit'
-import { clearTaskHeaderControllers, renderTaskHeader } from '../ui/taskHeader'
+import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
 
 /** 6px per character. */
@@ -691,7 +692,7 @@ describe('header labels pill fit (U-69)', () => {
     })
     const ro = FakeResizeObserver.instances.at(-1)!
     expect(ro.disconnected).toBe(false)
-    clearTaskHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(ro.disconnected).toBe(true)
   })
 

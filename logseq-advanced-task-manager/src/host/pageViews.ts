@@ -27,14 +27,13 @@ import {
   syncDescriptionPlaceholder,
 } from './descriptionPlaceholder'
 import {
-  clearProjectHeaderControllers,
   renderProjectHeader,
   type ProjectViewState,
 } from '../ui/projectHeader'
+import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import { releaseEntityRail, renderEntityRail } from '../ui/entityRail'
 import { renderStatusHistorySection, type StatusHistoryViewState } from '../ui/statusHistory'
 import {
-  clearTaskHeaderControllers,
   renderTaskHeader,
   type TaskViewState,
 } from '../ui/taskHeader'
@@ -2098,8 +2097,7 @@ export class PageViewsManager {
     clearTasksHubResources(mountEl)
     clearGroupedListResources(mountEl)
     clearProjectSelectionResources(mountEl)
-    clearTaskHeaderControllers(mountEl)
-    clearProjectHeaderControllers(mountEl)
+    clearEntityHeaderControllers(mountEl)
     mountEl
       .querySelectorAll('[data-latm-grouped-list="true"], .latm-hub-body')
       .forEach((el) => clearGroupedListResources(el as HTMLElement))

@@ -3,7 +3,7 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
 import { clearGroupedListResources } from './groupedList'
-import { createUiIcon } from './icons'
+import { createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
 import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
@@ -224,6 +224,36 @@ const stopMouse = (el: HTMLElement) => {
     e.preventDefault()
     e.stopPropagation()
   })
+}
+
+/**
+ * An Add Task / Add Subtask / Link Task button. `label` adds visible text after the icon; without
+ * it the button is icon only. Like the section's other controls, a mousedown neither moves focus
+ * nor reaches Logseq.
+ */
+export function createTasksActionButton(
+  doc: Document,
+  opts: { icon: UiIconName; title: string; label?: string; onClick: () => void }
+): HTMLButtonElement {
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-btn latm-btn-primary forbid-edit'
+  btn.title = opts.title
+  btn.setAttribute('aria-label', opts.title)
+  btn.appendChild(createUiIcon(doc, opts.icon, 13))
+  if (opts.label) {
+    const text = doc.createElement('span')
+    text.className = 'latm-tasks-btn-label'
+    text.textContent = opts.label
+    btn.appendChild(text)
+  }
+  stopMouse(btn)
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    opts.onClick()
+  })
+  return btn
 }
 
 /** The section's toggle: chevron + label, with the progress bar and count beside it. */

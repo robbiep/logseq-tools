@@ -8,16 +8,16 @@ import {
   TASKS_SECTION_NARROW_QUERY,
   TASKS_SECTION_NARROW_RULES,
 } from '../styles'
+import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import type { UiContext } from '../ui/context'
 import { TASKS_SECTION_MAX_HEIGHT_PX } from '../ui/entityTasksSection'
 import { renderGroupedList } from '../ui/groupedList'
 import { closeAllPopovers, hasAnyActivePopover, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
 import {
-  clearProjectHeaderControllers,
   renderProjectHeader,
   type ProjectViewState,
 } from '../ui/projectHeader'
-import { clearTaskHeaderControllers, renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
+import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import {
   createMockMutations,
   createMockStore,
@@ -296,7 +296,7 @@ describe('Display popover (RED-5)', () => {
 
     q('[data-latm-tasks-toggle]')!.click()
     displayBtn().click()
-    clearProjectHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(displayPopover()).toBeNull()
   })
 
@@ -647,7 +647,7 @@ describe('height-capped list with scroll shadows (RED-5)', () => {
 
     const newObserver = observerOf(newBox)
     expect(newObserver.disconnected).toBe(false)
-    clearProjectHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(newObserver.disconnected).toBe(true)
   })
 
@@ -665,7 +665,7 @@ describe('height-capped list with scroll shadows (RED-5)', () => {
 
     q('[data-latm-tasks-toggle]')!.click()
     const reopened = observerOf(scrollBox())
-    clearTaskHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(reopened.disconnected).toBe(true)
   })
 })
@@ -933,8 +933,7 @@ describe('list teardown (RED-CLEAN-5)', () => {
     dates.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
     expect(dates.hasAttribute('data-latm-hover-side')).toBe(false)
 
-    if (kind === 'project') clearProjectHeaderControllers(container)
-    else clearTaskHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     move()
     expect(dates.hasAttribute('data-latm-hover-side')).toBe(false)
   })

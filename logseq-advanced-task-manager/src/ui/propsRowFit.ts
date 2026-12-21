@@ -89,18 +89,12 @@ interface PropsFitRowState {
   /** What each item stands for in the `+M` badge's tooltip / `aria-label`. */
   names: string[]
   badge: HTMLElement
-  badgeSpec: PropsMoreBadgeSpec
+  badgeSpec: MoreBadgeSpec
   /** Last applied `shown` (skips DOM writes when a resize changes nothing). */
   applied: number | null
 }
 
 const rowStates = new WeakMap<HTMLElement, PropsFitRowState>()
-
-/** How a row's `+M` badge (a `<span>`: clicks bubble to the row) describes the hidden items. */
-export interface PropsMoreBadgeSpec extends MoreBadgeSpec {
-  /** Classes besides `latm-progress-pill latm-labels-more-btn forbid-edit`. */
-  extraClass?: string
-}
 
 export interface PropsFitRowOptions {
   /** Row kind, the value of `PROPS_FIT_ATTR`. */
@@ -110,7 +104,7 @@ export interface PropsFitRowOptions {
   /** Defaults to `texts`. */
   names?: string[]
   /** The `+M` badge, built here (2+ items only) and kept in the row (hidden while nothing is hidden). */
-  badge: PropsMoreBadgeSpec
+  badge: MoreBadgeSpec
 }
 
 /**
@@ -126,7 +120,7 @@ export function createPropsFitRow<T extends HTMLElement>(container: T, opts: Pro
   container.append(...items)
   if (items.length <= 1) return container
   const badge = container.ownerDocument.createElement('span')
-  badge.className = `latm-progress-pill latm-labels-more-btn${opts.badge.extraClass ? ` ${opts.badge.extraClass}` : ''} forbid-edit`
+  badge.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
   badge.setAttribute(PROPS_FIT_MORE_ATTR, '')
   badge.style.display = 'none'
   container.append(badge)

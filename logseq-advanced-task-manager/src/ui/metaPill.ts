@@ -28,14 +28,6 @@ export function createMetaPill(doc: Document, opts: MetaPillOptions): HTMLButton
   return btn
 }
 
-/** Max characters of a project name shown in a header pill before it is cut off. */
-export const HEADER_PILL_TEXT_MAX = 20
-/** `text` cut to `max` characters plus `…` when longer; the full text belongs in a tooltip. */
-export function truncateHeaderText(text: string, max = HEADER_PILL_TEXT_MAX): string {
-  const chars = Array.from(text)
-  return chars.length > max ? `${chars.slice(0, max).join('').trimEnd()}…` : text
-}
-
 /**
  * The label pill look shared by Task/Project headers and the Tasks Hub rows/cards (U-48): a
  * tinted background (`color` at ~12% alpha) with text in the label's resolved color. `color`

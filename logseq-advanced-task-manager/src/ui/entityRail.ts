@@ -26,7 +26,7 @@
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import type { UiContext } from './context'
 import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
-import { renderEntityPropertiesTable } from './entityPropertiesTable'
+import { capturePropsTableFocus, renderEntityPropertiesTable } from './entityPropertiesTable'
 import { createSidePanelToggle, type HeaderPropertiesViewState } from './headerPropertiesRegion'
 import { createEntityDetailRows } from './pageInfoPopover'
 import { destroyPropsTableFitsIn } from './propsRowFit'
@@ -42,6 +42,7 @@ export function renderEntityRail(
   viewState: HeaderPropertiesViewState
 ): void {
   const { doc } = ctx
+  const restorePropsFocus = capturePropsTableFocus(container)
   releaseEntityRail(container)
 
   const actions = doc.createElement('div')
@@ -81,6 +82,7 @@ export function renderEntityRail(
   body.append(props, details)
 
   container.replaceChildren(body)
+  restorePropsFocus()
 }
 
 /**

@@ -1679,6 +1679,11 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.14));
 }
 
+.latm-entity-title:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: 1px;
+}
+
 .latm-entity-title-input {
   width: 100%;
   box-sizing: border-box;

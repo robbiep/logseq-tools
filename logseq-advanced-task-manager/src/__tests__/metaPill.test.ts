@@ -1,15 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { createHeaderLabelChips, createLabelsMoreBadge, createLabelsMoreButton, createRowLabelPill, truncateHeaderText } from '../ui/metaPill'
-
-describe('truncateHeaderText', () => {
-  it('keeps text of 20 characters or fewer', () => {
-    expect(truncateHeaderText('a'.repeat(20))).toBe('a'.repeat(20))
-  })
-  it('cuts longer text to 20 characters plus an ellipsis', () => {
-    expect(truncateHeaderText('Quarterly planning for the platform')).toBe('Quarterly planning f…')
-  })
-})
+import { createHeaderLabelChips, createLabelsMoreBadge, createLabelsMoreButton, createRowLabelPill } from '../ui/metaPill'
 
 describe('createHeaderLabelChips (U-69)', () => {
   const color = () => '#ff0000'
