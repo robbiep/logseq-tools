@@ -5,8 +5,9 @@
  * `<aside data-latm-mount="entity-rail" class="forbid-edit latm-entity-rail">` appended directly
  * inside Logseq's `.page` (never wrapping or moving `.page-blocks-inner`, `.references` or any
  * other React-owned node), and renders it on the same `store.version` cadence as the header.
- * CSS (`ENTITY_WIDE_QUERY` / `ENTITY_WIDE_RULES` in `styles.ts`) shows it only while the side panel
- * is open (`.latm-entity-side-panel` on `.page`, off by default) AND the page container is at
+ * CSS (`ENTITY_WIDE_RULES` in `styles.ts`, gated on `.latm-entity-wide` toggled by
+ * `PageViewsManager`'s `ResizeObserver` on `#main-content-container`) shows it only while the side
+ * panel is open (`.latm-entity-side-panel` on `.page`, off by default) AND the page container is at
  * least 860px wide, as the second column of `.latm-entity-page`'s grid, starting at the
  * top (`--latm-rail-offset: 0px`, sticky at `top: 0`, RED-17) with its body pushed down by the
  * header card's border + top padding so the Properties/actions row lines up with the identity
