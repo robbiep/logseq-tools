@@ -592,7 +592,7 @@ function renderProjectPills(
   /** The record as cached when a pill is clicked: it may have been renamed or edited since. */
   const latest = () => latestEntity(ctx, project)
   const metaBar = doc.createElement('div')
-  metaBar.className = 'latm-meta-bar latm-meta-bar-single'
+  metaBar.className = 'latm-meta-bar-single'
   metaBar.setAttribute('data-latm-header-pills', 'project')
 
   const stLbl = doc.createElement('span')

@@ -677,31 +677,15 @@ describe('section CSS (RED-5)', () => {
     return css.slice(start, css.indexOf('}', start))
   }
 
-  /** Selector specificity as [ids, classes/attributes/pseudo-classes, types] (no :is/:not here). */
-  const specificity = (selector: string) => [
-    (selector.match(/#[\w-]+/g) ?? []).length,
-    (selector.match(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+/g) ?? []).length,
-    (selector.match(/(^|[\s>+~])[a-z][\w-]*/gi) ?? []).length,
-  ]
-  const outranks = (a: string, b: string) => {
-    const [sa, sb] = [specificity(a), specificity(b)]
-    const i = sa.findIndex((n, k) => n !== sb[k])
-    return i >= 0 ? sa[i] > sb[i] : STYLES.indexOf(`\n${a} {`) > STYLES.indexOf(`\n${b} {`)
-  }
-
   it('caps the expanded list height and keeps it scrollable, also while dragging', () => {
-    const scroll = '.latm-subtasks-list-shell.latm-tasks-scroll'
+    const scroll = '.latm-tasks-scroll'
     expect(rule(scroll)).toContain(`max-height: ${TASKS_SECTION_MAX_HEIGHT_PX}px;`)
     expect(rule(scroll)).toContain('overflow-y: auto;')
     // No gray track column inside the rounded box (Logseq's :root track color is overridden).
     expect(rule(scroll)).toMatch(/scrollbar-color: .+ transparent;/)
-    // The shell's own `overflow: clip` must not win over the scroll box (it once did: no scrollbar).
-    expect(rule('.latm-subtasks-list-shell')).toContain('overflow: clip;')
-    expect(outranks(scroll, '.latm-subtasks-list-shell')).toBe(true)
-    expect(STYLES).not.toContain('\n.latm-tasks-scroll {')
-    const dragging = '.latm-dragging-active .latm-subtasks-list-shell.latm-tasks-scroll'
-    expect(rule(dragging)).toContain('overflow-y: auto;')
-    expect(outranks(dragging, '.latm-dragging-active .latm-subtasks-list-shell')).toBe(true)
+    // One rule owns the box: nothing else may set its overflow (a second rule once clipped it, so
+    // it had no scrollbar), at rest or while dragging (the drag engine auto-scrolls it).
+    expect(STYLES.split('.latm-tasks-scroll {')).toHaveLength(2)
   })
 
   it('sizes the shared Hub / Tasks section sort dot at 5px', () => {
@@ -730,7 +714,7 @@ describe('section CSS (RED-5)', () => {
     expect(rule('.latm-tasks-section-header')).toContain('flex-wrap: nowrap;')
     expect(rule('.latm-tasks-toggle')).toContain('white-space: nowrap;')
     expect(rule('.latm-tasks-controls')).toContain('flex-shrink: 0;')
-    expect(TASKS_SECTION_NARROW_QUERY).toBe('@container latm-entity (max-width: 559.98px)')
+    expect(TASKS_SECTION_NARROW_QUERY).toBe('@container latm-entity (width < 560px)')
     expect(rule('.latm-tasks-btn-label', TASKS_SECTION_NARROW_RULES)).toContain('display: none;')
     // The narrow track belongs to the compact header (below 350px), not the 560px query.
     expect(TASKS_SECTION_NARROW_RULES).not.toContain('latm-tasks-progress-track')

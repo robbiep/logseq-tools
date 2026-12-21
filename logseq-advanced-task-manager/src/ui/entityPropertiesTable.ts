@@ -81,15 +81,10 @@ import { bindPropsTableFit, createPropsFitRow } from './propsRowFit'
 
 type Entity = TaskRecord | ProjectRecord
 
-/** Default width of the label column (CSS length). */
-export const PROPS_TABLE_LABEL_WIDTH = '120px'
-
 /** Text of an unset value. */
 const EMPTY_VALUE_TEXT = 'Empty'
 
 export interface EntityPropertiesTableOptions {
-  /** Width of the label column, any CSS length (default `PROPS_TABLE_LABEL_WIDTH`). */
-  labelWidth?: string
   /** Whether empty custom properties are shown (session-only, owned by the caller's view). */
   showEmpty?: boolean
   /** Told of every `+ N empty` / `Hide N empty` toggle (the table has already re-rendered). */
@@ -115,7 +110,6 @@ export function renderEntityPropertiesTable(
   const table = doc.createElement('div')
   table.className = 'latm-props-table forbid-edit'
   table.setAttribute('data-latm-props-table', entity.entityType)
-  table.style.setProperty('--latm-props-label-width', opts.labelWidth ?? PROPS_TABLE_LABEL_WIDTH)
   // Keep Logseq's outliner from treating clicks here as block clicks / edits.
   stopEvents(table, ['mousedown', 'mouseup'])
 

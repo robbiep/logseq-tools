@@ -11,7 +11,6 @@ import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/type
 import { STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
 import {
-  HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE,
   PROPS_TOGGLE_COLLAPSE_TITLE,
   PROPS_TOGGLE_EXPAND_TITLE,
 } from '../ui/headerPropertiesRegion'
@@ -300,8 +299,8 @@ describe('header properties region (RED-3)', () => {
 
       const table = main!.querySelector<HTMLElement>('[data-latm-props-table="task"]')!
       // 124px at Default width, from the region's CSS variable (96px in the compact form, RED-4).
-      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe(HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE)
-      expect(STYLES).toContain('--latm-header-props-label-width: 124px;')
+      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('')
+      expect(STYLES).toContain('--latm-props-label-width: 124px;')
       const rows = Array.from(table.querySelectorAll('[data-latm-prop-row]')).map((el) => el.getAttribute('data-latm-prop-row'))
       // Built-in rows first, then the populated custom rows (empty ones behind `+ N empty`).
       expect(rows).toEqual(['status', 'priority', 'project', 'dates', 'labels', 'cprop:area', 'cprop:notes'])
@@ -370,7 +369,11 @@ describe('header properties region (RED-3)', () => {
       expect(rule('.latm-meta-bar-single > .latm-meta-pill-project')).toContain('max-width: 145px;')
       // No pill flex-shrinks; the row fit narrows a pill, and only its marked part is cut.
       expect(rule('.latm-meta-bar-single > .latm-meta-pill')).toContain('flex: 0 0 auto;')
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill > [data-latm-fit-shrink]')).toContain('text-overflow: ellipsis;')
+      expect(
+        rule(
+          '.latm-meta-bar-single > .latm-meta-pill > [data-latm-fit-shrink],\n.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] > span'
+        )
+      ).toContain('text-overflow: ellipsis;')
       expect(rule('.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-compact] > [data-latm-fit-drop]')).toContain(
         'display: none;'
       )
@@ -382,7 +385,17 @@ describe('header properties region (RED-3)', () => {
     it('gives every pill on the row and the toggle one shared height', () => {
       expect(rule('.latm-header-props')).toContain('--latm-header-pill-height: 30px;')
       expect(rule('.latm-meta-bar-single > .latm-meta-pill')).toContain('height: var(--latm-header-pill-height);')
-      expect(rule('.latm-props-toggle')).toContain('height: var(--latm-header-pill-height, 30px);')
+      expect(rule('.latm-side-panel-toggle,\n.latm-props-toggle')).toContain('height: var(--latm-header-pill-height, 30px);')
+    })
+
+    it('gives the side panel and table toggles one shared look', () => {
+      const shared = rule('.latm-side-panel-toggle,\n.latm-props-toggle')
+      expect(shared).toContain('background: var(--ls-primary-background-color, transparent);')
+      expect(shared).toContain('transition: ')
+      expect(rule('.latm-side-panel-toggle:hover,\n.latm-props-toggle:hover')).toContain('background: ')
+      expect(STYLES).toContain('.latm-side-panel-toggle:focus-visible,\n.latm-props-toggle:focus-visible,')
+      // The per-toggle rules hold geometry only.
+      expect(rule('.latm-side-panel-toggle')).not.toMatch(/background|transition|border/)
     })
 
     it('has no styles left for the retired custom property pill bar', () => {

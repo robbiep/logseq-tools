@@ -11,7 +11,7 @@
  *   its optimistic store update re-renders the header in the new state.
  * - **Left cell** (`.latm-header-props-main`):
  *   - collapsed (`!entity.propsExpanded`, the default): the caller's single-line built-in pills
- *     row (`renderPills`, `.latm-meta-bar.latm-meta-bar-single`: never wraps; custom properties
+ *     row (`renderPills`, `.latm-meta-bar-single`: never wraps; custom properties
  *     are not shown as pills, only counted on the toggle);
  *   - expanded: the unified single-column Properties table (`renderEntityPropertiesTable`) with
  *     the built-in AND custom properties. Its `+ N empty` / `Hide N empty` state is session-only
@@ -24,7 +24,7 @@
  * `▾ Properties (N)` arrow toggle (`.latm-props-section-toggle`, the region's first child, hidden
  * at Default width; `N` counts every populated built-in and custom property, RED-9) replaces the pills row and the table toggle (both hidden). Collapsed, every
  * property (built-in and custom) is hidden behind it; expanded, the left cell's unified table
- * shows below it with a narrower label column (`--latm-header-props-label-width`: 124px at
+ * shows below it with a narrower label column (`--latm-props-label-width`: 124px at
  * Default, 96px compact). Both toggles flip the same persisted `propsExpanded`.
  *
  * **Side panel toggle (RED-6, main view only):** when the view state has `onToggleSidePanel`, the
@@ -46,16 +46,6 @@ import { createUiIcon } from './icons'
 import { stopEvents } from './popoverPosition'
 
 type Entity = TaskRecord | ProjectRecord
-
-/** Label column width of the expanded Default-width table (spec: 124px). */
-export const HEADER_PROPS_TABLE_LABEL_WIDTH = '124px'
-
-/**
- * The expanded table's label column width as set on the table: read from the region's
- * `--latm-header-props-label-width` (124px at Default, 96px in the compact form, `styles.ts`), so
- * the breakpoint is CSS-only. Falls back to the Default width.
- */
-export const HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE = `var(--latm-header-props-label-width, ${HEADER_PROPS_TABLE_LABEL_WIDTH})`
 
 /** Compact `▸ Properties` section toggle: its label and tooltips. */
 export const PROPS_SECTION_LABEL = 'Properties'
@@ -255,7 +245,6 @@ export function renderHeaderPropertiesRegion(
   main.appendChild(
     expanded
       ? renderEntityPropertiesTable(ctx, entity, {
-          labelWidth: HEADER_PROPS_TABLE_LABEL_WIDTH_VALUE,
           showEmpty: opts.viewState.propsShowEmpty === true,
           onToggleShowEmpty: (showEmpty) => {
             opts.viewState.propsShowEmpty = showEmpty

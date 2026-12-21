@@ -8,10 +8,10 @@
  * CSS (`ENTITY_WIDE_RULES` in `styles.ts`, gated on `.latm-entity-wide` toggled by
  * `PageViewsManager`'s `ResizeObserver` on `#main-content-container`) shows it only while the side
  * panel is open (`.latm-entity-side-panel` on `.page`, off by default) AND the page container is at
- * least 860px wide, as the second column of `.latm-entity-page`'s grid, starting at the
- * top (`--latm-rail-offset: 0px`, sticky at `top: 0`, RED-17) with its body pushed down by the
- * header card's border + top padding so the Properties/actions row lines up with the identity
- * row (RED-18); otherwise it is
+ * least 860px wide, as the second column of `.latm-entity-page`'s grid, sticky at `top: 0`
+ * (RED-17) with its body pushed down by the header card's border + top padding
+ * (`--latm-header-pad-top`, shared with the header) so the Properties/actions row lines up with
+ * the identity row (RED-18); otherwise it is
  * `display: none` and the header's own Default / compact properties region shows, and
  * the mount is kept empty (`PageViewsManager.syncEntityRail`).
  *
@@ -27,7 +27,7 @@
  * - **Properties** (`[data-latm-rail-section="properties"]`): the heading + actions row, then the
  *   always-visible unified Properties
  *   table (`renderEntityPropertiesTable`, RED-2: built-ins in order, custom properties, the
- *   `+ N empty` / `Hide N empty` toggle) with a 96px label column. The empty toggle's state is the
+ *   `+ N empty` / `Hide N empty` toggle) with a 96px label column (`.latm-rail-body` CSS). The empty toggle's state is the
  *   caller's per-view `propsShowEmpty` (shared with the header's expanded table).
  * - **Details** (`[data-latm-rail-section="details"]`): `Created`, `Edited`, `Last changed` and,
  *   only for a clone, `Clones` (`createEntityDetailRows`, shared with the `(i)` Page Info popover).
@@ -45,9 +45,6 @@ import { renderEntityPropertiesTable } from './entityPropertiesTable'
 import { createSidePanelToggle, type HeaderPropertiesViewState } from './headerPropertiesRegion'
 import { createEntityDetailRows } from './pageInfoPopover'
 import { destroyPropsTableFitsIn } from './propsRowFit'
-
-/** Label column width of the rail's Properties table (spec: 96px). */
-export const ENTITY_RAIL_LABEL_WIDTH = '96px'
 
 /** Renders `entity`'s rail into `container` (the `entity-rail` mount), replacing its contents. */
 export function renderEntityRail(
@@ -80,7 +77,6 @@ export function renderEntityRail(
   props.append(
     propsHead,
     renderEntityPropertiesTable(ctx, entity, {
-      labelWidth: ENTITY_RAIL_LABEL_WIDTH,
       showEmpty: viewState.propsShowEmpty === true,
       onToggleShowEmpty: (showEmpty) => {
         viewState.propsShowEmpty = showEmpty

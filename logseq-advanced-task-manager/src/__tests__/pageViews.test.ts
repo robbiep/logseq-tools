@@ -2672,7 +2672,9 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     const props = el.querySelector('[data-latm-rail-section="properties"]') as HTMLElement
     expect(props.querySelector('.latm-rail-heading')?.textContent).toBe('Properties')
     const table = props.querySelector('[data-latm-props-table="task"]') as HTMLElement
-    expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('96px')
+    // The 96px label column comes from the rail body's CSS.
+    expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('')
+    expect(STYLES).toMatch(/\.latm-rail-body \{\n {2}--latm-props-label-width: 96px;/)
     const rows = Array.from(table.querySelectorAll('[data-latm-prop-row]')).map((r) =>
       r.getAttribute('data-latm-prop-row')
     )
@@ -2979,25 +2981,27 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       '.latm-entity-wide .latm-entity-page .latm-header-props-toggle-cell .latm-side-panel-toggle { display: inline-flex; }'
     )
     expect(wide).toContain(
-      '.latm-entity-wide .latm-entity-page.latm-entity-side-panel { display: grid; grid-template-columns: minmax(0, 1fr) 295px; grid-template-rows: repeat(16, max-content) 1fr; column-gap: 28px; align-items: start; }'
+      '.latm-entity-wide .latm-entity-page.latm-entity-side-panel { display: grid; grid-template-columns: minmax(0, 1fr) 295px; grid-template-rows: repeat(16, max-content) 1fr; column-gap: 28px; align-items: start; /* Shared by the header card and the rail body so their first rows stay level. */ --latm-header-pad-top: 16px; }'
     )
     expect(wide).not.toMatch(/\.latm-entity-page \{/)
     expect(wide).toContain(
       '.latm-entity-wide .latm-entity-page.latm-entity-side-panel > :not([data-latm-mount="entity-rail"]) { grid-column: 1; min-width: 0; }'
     )
     expect(wide).toMatch(
-      /\.latm-entity-wide \.latm-entity-page\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; \/\*[^*]*\*\/ grid-row: 1 \/ -1; align-self: start; --latm-rail-offset: 0px; margin-top: var\(--latm-rail-offset\); \/\*[^*]*\*\/ position: sticky; top: 0;/
+      /\.latm-entity-wide \.latm-entity-page\.latm-entity-side-panel > \[data-latm-mount="entity-rail"\] \{ display: flex; grid-column: 2; \/\*[^*]*\*\/ grid-row: 1 \/ -1; align-self: start; \/\*[^*]*\*\/ position: sticky; top: 0;/
     )
     expect(wide).not.toContain('span 20')
     // RED-17: the rail sticks at top 0. RED-18: its body starts below the header card's border +
     // top padding, and both rows are 24px, so Properties/actions sit level with the identity row.
     expect(wide).not.toMatch(/entity-rail"\] \{[^}]*top: 16px/)
     expect(wide).toContain(
-      '.latm-entity-wide .latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body { margin-top: 17px; }'
+      '.latm-entity-wide .latm-entity-page.latm-entity-side-panel [data-latm-mount="entity-rail"] .latm-rail-body { margin-top: calc(var(--latm-header-pad-top) + 1px); }'
     )
     expect(wide).toContain(
       '.latm-entity-wide .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-identity-row { min-height: 24px; }'
     )
+    // The header card reads the same variable, so the two cannot drift apart.
+    expect(css).toMatch(/\.latm-entity-header \{[^}]*padding: var\(--latm-header-pad-top, 16px\) 18px 16px;/)
     expect(css).toMatch(/\.latm-rail-props-head \{ display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 24px;/)
     // RED-18: the header keeps the single-column card styling (no flattening override), minus
     // (i), ... and the inline properties region; Tasks without its top divider/padding.

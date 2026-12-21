@@ -35,7 +35,7 @@
  * `ResizeObserver` / `IntersectionObserver` (jsdom) nothing binds and rows keep every property.
  */
 
-import { TASK_LIST_NARROW_MAX_WIDTH_PX } from '../styles'
+import { TASK_LIST_NARROW_WIDTH_PX } from '../styles'
 import {
   ensureCompactVariant,
   ensureShrinkVariant,
@@ -297,7 +297,7 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
     lastWidth = listWidth
     // Narrow lists hide every property (CSS, `TASK_LIST_NARROW_QUERY`); their rows are fitted
     // once the list widens. Same threshold and comparison as the narrow drag ghosts (`beginDrag`).
-    if (listWidth <= TASK_LIST_NARROW_MAX_WIDTH_PX) return
+    if (listWidth < TASK_LIST_NARROW_WIDTH_PX) return
     const rows = new Set<HTMLElement>()
     for (const row of visible) {
       if (row.isConnected) {

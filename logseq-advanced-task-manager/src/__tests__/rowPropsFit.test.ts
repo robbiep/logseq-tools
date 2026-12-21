@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatShortTimestampDateDisplay } from '../model/dates'
-import { STYLES, TASK_LIST_NARROW_MAX_WIDTH_PX, TASK_LIST_NARROW_QUERY } from '../styles'
+import { STYLES, TASK_LIST_NARROW_WIDTH_PX, TASK_LIST_NARROW_QUERY } from '../styles'
 import { dateSideFromEvent } from '../ui/dateRange'
 import { renderGroupedList, ROW_PROJECT_MIN_CHARS } from '../ui/groupedList'
 import { createUiIcon } from '../ui/icons'
@@ -485,8 +485,8 @@ describe('bindRowPropsFit', () => {
 
     // Below 460px the narrow layout hides the cluster: states are left as they were.
     // Same threshold as the narrow CSS and drag ghosts (RED-CLEAN-2's shared constant).
-    expect(TASK_LIST_NARROW_QUERY).toContain(`${TASK_LIST_NARROW_MAX_WIDTH_PX}px`)
-    ro.resize(TASK_LIST_NARROW_MAX_WIDTH_PX)
+    expect(TASK_LIST_NARROW_QUERY).toContain(`(width < ${TASK_LIST_NARROW_WIDTH_PX}px)`)
+    ro.resize(TASK_LIST_NARROW_WIDTH_PX - 0.01)
     flush()
     expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'hidden', 'hidden'])
     ro.resize(455)

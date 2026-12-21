@@ -246,7 +246,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   section.setAttribute('data-latm-tasks-state', collapsed ? 'collapsed' : 'expanded')
 
   const header = doc.createElement('div')
-  header.className = 'latm-subtasks-header latm-tasks-section-header forbid-edit'
+  header.className = 'latm-tasks-section-header forbid-edit'
 
   // Left: toggle (chevron + label) with the progress bar and count beside it.
   const toggle = doc.createElement('button')
@@ -355,7 +355,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     bulkBarHost.className = 'latm-bulk-bar-host latm-tasks-bulk-bar-host'
     bulkBarHost.style.display = 'none'
     const shell = doc.createElement('div')
-    shell.className = 'latm-subtasks-list-shell latm-tasks-scroll'
+    shell.className = 'latm-tasks-scroll'
     shell.setAttribute('data-latm-tasks-scroll', '')
     const listWrap = doc.createElement('div')
     shell.appendChild(listWrap)

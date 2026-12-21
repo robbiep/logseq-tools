@@ -8,7 +8,7 @@ import {
   TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS,
   TASK_LIST_NARROW_GHOST_RULES,
   TASK_LIST_NARROW_HIDDEN_SELECTORS,
-  TASK_LIST_NARROW_MAX_WIDTH_PX,
+  TASK_LIST_NARROW_WIDTH_PX,
   TASK_LIST_NARROW_QUERY,
   TASK_LIST_NARROW_RULES,
 } from '../styles'
@@ -82,7 +82,7 @@ describe('RED-14 narrow List view rows: stylesheet', () => {
   }
 
   it('measures the List view grouped list below 460px, never a Table view list', () => {
-    expect(TASK_LIST_NARROW_QUERY).toBe('@container latm-task-list (max-width: 459.98px)')
+    expect(TASK_LIST_NARROW_QUERY).toBe('@container latm-task-list (width < 460px)')
     expect(TASK_LIST_CONTAINER_SELECTOR).toBe('.latm-grouped-list:not(.latm-grouped-list-table)')
     expect(rule(TASK_LIST_CONTAINER_SELECTOR)).toContain('container: latm-task-list / inline-size;')
     // Nothing else declares the container name, so only List view lists answer the query.
@@ -304,7 +304,7 @@ describe('RED-CLEAN-2 narrow drag ghosts and reconciled compact rules', () => {
     expect(ghostAt).toBeLessThan(STYLES.indexOf(`${ENTITY_COMPACT_HEADER_QUERY} {`))
     expect(TASK_LIST_NARROW_GHOST_RULES).toContain('overflow: hidden;')
     expect(TASK_LIST_NARROW_GHOST_RULES).toContain('flex-wrap: nowrap;')
-    expect(TASK_LIST_NARROW_MAX_WIDTH_PX).toBe(459.98)
+    expect(TASK_LIST_NARROW_WIDTH_PX).toBe(460)
   })
 
   it('propagates narrow and compact classes onto drag overlay in < 460px Right Sidebar lists', () => {
