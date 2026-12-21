@@ -170,8 +170,8 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
       if (showEllipsis) {
         // `…` stands in for the hidden crumbs (a leftmost run of task ancestors, plus the Project
         // once it folds too): it sits right after the deepest of them and opens it.
-        // (None hidden: the measuring pass, which only reads the `…` width, so it can stay where
-        // it is.) Moving it would drop its focus, so only do so when its place changes.
+        // (None hidden: `showEllipsis` was passed by the measuring pass, which only reads the `…`
+        // width, so it can stay where it is.) Moving it would drop its focus, so only do so when its place changes.
         let deepest = -1
         plan.crumbs.forEach((fit, i) => {
           if (fit.mode === 'hidden') deepest = i

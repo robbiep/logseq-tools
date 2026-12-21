@@ -135,6 +135,7 @@ export function planHeaderLabels(
  * first; pills of equal rank go in row order. `datesVanish` is Dates' second turn.
  */
 export const HEADER_FIT_RANK = { dates: 1, project: 2, priority: 3, datesVanish: 4, status: 5 } as const
+export type HeaderFitRank = (typeof HEADER_FIT_RANK)[keyof typeof HEADER_FIT_RANK]
 
 /** A pill before the labels pill on the header row, as `planHeaderRow` sees it, px. */
 export interface HeaderRowPill {
@@ -145,7 +146,7 @@ export interface HeaderRowPill {
   /** Width with its `[data-latm-fit-drop]` parts hidden, the step after `min`; `min` if none. */
   compact: number
   /** When it is cut, then made compact (`HEADER_FIT_RANK`; default `dates`, the first). */
-  rank?: number
+  rank?: HeaderFitRank
   /** Narrowest it is cut to at `datesVanish` before it is hidden; undefined: never hidden. */
   vanish?: number
 }
@@ -236,7 +237,7 @@ export const FIT_HIDDEN_ATTR = 'data-latm-fit-hidden'
 const FIT_COMPACT_TITLE_ATTR = 'data-latm-fit-compact-title'
 
 /** Marks `text` as hidden at `rank`, `label` then naming the icon-only pill in its tooltip. */
-function markIconOnly(pill: HTMLElement, text: HTMLElement, rank: number, label: string): void {
+function markIconOnly(pill: HTMLElement, text: HTMLElement, rank: HeaderFitRank, label: string): void {
   text.setAttribute(FIT_RANK_ATTR, String(rank))
   text.setAttribute(FIT_DROP_ATTR, '')
   pill.setAttribute('aria-label', label)
@@ -365,8 +366,9 @@ export function readHeaderLabelsLayout(
     const natural = Math.ceil(el.getBoundingClientRect().width)
     let min = natural
     const shrink = el.querySelector<HTMLElement>(`:scope > [${FIT_SHRINK_ATTR}]`)
-    const rank =
-      Number(el.querySelector(`:scope > [${FIT_RANK_ATTR}]`)?.getAttribute(FIT_RANK_ATTR)) || HEADER_FIT_RANK.dates
+    // Written only by the `markHeader*Fit` functions; a pill without it goes first.
+    const rankAttr = el.querySelector(`:scope > [${FIT_RANK_ATTR}]`)?.getAttribute(FIT_RANK_ATTR)
+    const rank = rankAttr ? (Number(rankAttr) as HeaderFitRank) : HEADER_FIT_RANK.dates
     if (shrink) {
       const style = win.getComputedStyle(shrink)
       const chars = Array.from(shrink.textContent ?? '')

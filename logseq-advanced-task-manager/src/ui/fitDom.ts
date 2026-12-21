@@ -44,6 +44,8 @@ export function observeRowOf(
   on: { onResize: (row: HTMLElement) => void; onFontsLoaded: () => void }
 ): () => void {
   let observingRow = false
+  // The callbacks use `observer` and `destroy`, declared below: resize and font events never fire
+  // synchronously, so both are set by then.
   const liveRow = (): HTMLElement | null => {
     const row = el.isConnected ? el.parentElement : null
     if (!row && observingRow) destroy()
