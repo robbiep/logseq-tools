@@ -17,6 +17,7 @@ import type {
   HubGroupBy,
   Priority,
   ProjectRecord,
+  TaskCreationDefaults,
   TaskGroup,
   TaskRecord,
   TaskSortBy,
@@ -204,6 +205,11 @@ export interface GroupedListOptions {
   rootParentTaskName?: string | null
   quickAddPlaceholder?: string
   defaultStatusForQuickAdd?: string
+  /**
+   * Property defaults derived from the view's active filters (T-21212). Applied to tasks created
+   * via group quick-add, group `+`, and subtask quick-add; group-specific properties override.
+   */
+  filterDefaults?: TaskCreationDefaults
   /**
    * Omit the quick-add footer rows: each group's `+ Add task to <Group>...` row and the
    * `Add subtask...` row under expanded subtasks (RED-5: embedded Project/Task detail lists, whose
@@ -865,6 +871,7 @@ export function renderGroupedList(
     hideProjectPill: hideProjectColumn,
     lockedProjectName: opts.lockedProjectName ?? null,
     defaultStatusForQuickAdd: opts.defaultStatusForQuickAdd,
+    filterDefaults: opts.filterDefaults,
     hideQuickAddRows: Boolean(opts.hideQuickAddRows),
     expandedSubtasks: opts.expandedSubtasks,
     canDrag: canDragRows,
@@ -973,7 +980,13 @@ export function renderGroupedList(
     let groupProgressEls: RenderedGroupEntry['progressEls'] = null
     /** What a task added to this group starts with. */
     const getNewTaskDefaults = () => ({
-      ...getGroupDefaults(group, opts.lockedProjectName ?? null, settings, opts.defaultStatusForQuickAdd),
+      ...getGroupDefaults(
+        group,
+        opts.lockedProjectName ?? null,
+        settings,
+        opts.defaultStatusForQuickAdd,
+        opts.filterDefaults
+      ),
       ...(rootParentOriginalName ? { parentTask: rootParentOriginalName } : {}),
     })
 
@@ -1456,10 +1469,11 @@ function getGroupDefaults(
   group: TaskGroup,
   lockedProjectName: string | null,
   settings: UiContext['store']['settings'],
-  defaultStatusForQuickAdd?: string
-): { project?: string | null; status?: string; priority?: Priority | null } {
-  const defaults: { project?: string | null; status?: string; priority?: Priority | null } = {}
-  if (defaultStatusForQuickAdd) {
+  defaultStatusForQuickAdd?: string,
+  filterDefaults?: TaskCreationDefaults
+): TaskCreationDefaults {
+  const defaults: TaskCreationDefaults = { ...filterDefaults }
+  if (!defaults.status && defaultStatusForQuickAdd) {
     defaults.status = defaultStatusForQuickAdd
   }
   if (lockedProjectName) {
@@ -1467,8 +1481,15 @@ function getGroupDefaults(
   }
   if (group.kind === 'project' && group.project) {
     defaults.project = group.project.originalName
+  } else if (group.kind === 'unassigned' && !lockedProjectName) {
+    defaults.project = null
   } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
-    defaults.status = getPrimaryStatusForGroup('task', group.statusGroupDef.id, settings)
+    const filterStatusGroup = defaults.status
+      ? resolveStatusDefinition('task', defaults.status, settings).group.toLowerCase()
+      : null
+    if (filterStatusGroup !== group.statusGroupDef.id.toLowerCase()) {
+      defaults.status = getPrimaryStatusForGroup('task', group.statusGroupDef.id, settings)
+    }
   } else if (group.kind === 'status' && group.statusDef) {
     defaults.status = group.statusDef.name
   } else if (group.kind === 'priority') {
@@ -1708,6 +1729,7 @@ interface TaskRowRenderOptions {
   hideProjectPill: boolean
   lockedProjectName: string | null
   defaultStatusForQuickAdd?: string
+  filterDefaults?: TaskCreationDefaults
   /** `GroupedListOptions.hideQuickAddRows`: no `Add subtask...` row under expanded subtasks. */
   hideQuickAddRows: boolean
   expandedSubtasks: Set<string>
@@ -2194,7 +2216,7 @@ function renderTaskRowAndSubtasks(
         return {
           parentTask: parent.originalName,
           project: parent.project ?? opts.lockedProjectName ?? null,
-          status: opts.defaultStatusForQuickAdd,
+          status: opts.filterDefaults?.status ?? opts.defaultStatusForQuickAdd,
         }
       },
       activeControllers: opts.activeControllers,

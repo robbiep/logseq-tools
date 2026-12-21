@@ -10,6 +10,7 @@ import type {
   LegacyTodoItem,
   ProjectFilterState,
   ProjectRecord,
+  TaskCreationDefaults,
   TaskRecord,
 } from '../model/types'
 import type { StatusFilterChanges } from '../model/views'
@@ -41,12 +42,7 @@ export interface UiContext {
   copyToClipboard: (text: string, opts?: CopyToClipboardOptions) => Promise<void>
   isRawPropsShownForPage: (pageLower: string) => boolean
   toggleRawPropsForPage: (pageLower: string) => void
-  openCreateTaskModal: (defaults?: {
-    project?: string | null
-    status?: string
-    priority?: import('../model/types').Priority | null
-    parentTask?: string | null
-  }) => void
+  openCreateTaskModal: (defaults?: TaskCreationDefaults) => void
   openCreateProjectModal: (
     opts?:
       | ((proj: ProjectRecord) => void)
