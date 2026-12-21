@@ -1549,7 +1549,7 @@ export class TaskManagerStore {
     )
     const hasPropertiesBlock =
       block1Content !== null ? isPropertiesBlock(block1Content) : hasFallbackProps
-    // Block 1's `latm` comment holds the manual rank, the status history and the Properties toggle.
+    // Block 1's `latm` comment: `order`, `history`, `propsExpanded`, `tasksExpanded`.
     const meta = parseBlock1Meta(block1Content)
     const { customProperties, clones } = parseBlock1PropertyFields(block1Content, fallbackProps)
 

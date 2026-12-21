@@ -10,6 +10,7 @@ import {
   FIT_COMPACT_ATTR,
   FIT_HIDDEN_ATTR,
   FIT_VANISHING_ATTR,
+  HEADER_FIT_RANK,
   headerLabelsMinWidth,
   headerLabelsOneChipWidth,
   markHeaderDatesFit,
@@ -86,12 +87,12 @@ describe('planHeaderLabels (U-69, RED-3 single line)', () => {
 })
 
 describe('planHeaderRow (RED-9 shrink order)', () => {
-  // Status, Priority (never shrink), Project (145, cut to 110, compact 60, stage 2), Dates (200,
-  // cut to 170, compact 110, stage 1); gap 8. Labels: one chip + `+N` 90, `<tag> +N` 60.
+  // Status, Priority (never shrink), Project (145, cut to 110, compact 60, rank project), Dates (200,
+  // cut to 170, compact 110, rank dates); gap 8. Labels: one chip + `+N` 90, `<tag> +N` 60.
   const status = { natural: 100, min: 100, compact: 100 }
   const priority = { natural: 80, min: 80, compact: 80 }
-  const project = { natural: 145, min: 110, compact: 60, stage: 2 as const }
-  const dates = { natural: 200, min: 170, compact: 110, stage: 1 as const }
+  const project = { natural: 145, min: 110, compact: 60, rank: HEADER_FIT_RANK.project }
+  const dates = { natural: 200, min: 170, compact: 110, rank: HEADER_FIT_RANK.dates }
   const pills = [status, priority, project, dates]
   const labels = { oneChip: 90, min: 60 }
   const fixed = 100 + 80 + 145 + 200 + 4 * 8
@@ -177,10 +178,10 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
     expect(planHeaderRow(fixed + 50, 8, pills, short)).toEqual({ widths: [100, 80, 145, 190], compact: none, labelsRoom: 60 })
   })
 
-  // Status (100, icon only 30) and Priority (80, icon only 25) are `late`; Dates (compact 110)
+  // Status (100, icon only 30) and Priority (80, icon only 25) go after the rest; Dates (compact 110)
   // may be cut down to 30 before it vanishes. Project and Dates compact cover `fixed - 115`.
-  const status2 = { natural: 100, min: 100, compact: 30, late: true }
-  const priority2 = { natural: 80, min: 80, compact: 25, late: true }
+  const status2 = { natural: 100, min: 100, compact: 30, rank: HEADER_FIT_RANK.status }
+  const priority2 = { natural: 80, min: 80, compact: 25, rank: HEADER_FIT_RANK.priority }
 
   it('5. then Priority goes icon only, the labels staying `<tag> +N`', () => {
     const row = [status2, priority2, pills[2]!, pills[3]!]
@@ -217,6 +218,16 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
     })
     // Below every smallest form the row clips.
     expect(planHeaderRow(fixed - 400, 8, row, labels).labelsRoom).toBeLessThan(60)
+  })
+
+  it('goes by rank, not by position: Priority still gives way before Status when it comes first', () => {
+    const row = [priority2, status2, pills[2]!, pills[3]!]
+    expect(planHeaderRow(fixed - 145, 8, row, labels).compact).toEqual([true, false, true, true])
+    // Priority alone (no Status pill) is not mistaken for the last-resort pill: it goes before
+    // Dates vanishes.
+    const base = 80 + 200 + 2 * 8
+    const plan = planHeaderRow(base - 60, 8, [priority2, { ...pills[3]!, vanish: 30 }], labels)
+    expect(plan).toEqual({ widths: [25, 110], compact: [true, true], labelsRoom: 60 })
   })
 
   it('depends only on the row width: narrowing and widening again gives the same plan', () => {
@@ -559,7 +570,7 @@ describe('header labels pill fit (U-69)', () => {
   it('Priority, then Status, go icon only once Project and Dates are compact, never clipping first', () => {
     const bar = document.createElement('div')
     bar.style.columnGap = '8px'
-    const mk = (name: string, text: string, width: number, textWidth: number) => {
+    const mk = (name: 'Status' | 'Priority', text: string, width: number, textWidth: number) => {
       const pill = document.createElement('button')
       pill.style.columnGap = '6px'
       const icon = document.createElement('span')

@@ -1,3 +1,4 @@
+import { describeMoreBadge } from './fitDom'
 import { createUiIcon } from './icons'
 
 /**
@@ -85,10 +86,7 @@ export function createLabelsMoreBadge<K extends 'button' | 'span'>(
   // Compare the tag, not `instanceof`: `doc` may be the host document (another realm).
   if (tag === 'button') (more as HTMLButtonElement).type = 'button'
   more.className = 'latm-progress-pill latm-labels-more-btn forbid-edit'
-  more.textContent = `+${hidden.length}`
-  more.title = hidden.join(', ')
-  more.setAttribute('aria-label', `${hidden.length} more labels: ${hidden.join(', ')}`)
-  more.setAttribute('data-latm-labels-more', String(hidden.length))
+  describeMoreBadge(more, hidden, { countAttr: 'data-latm-labels-more', noun: 'labels' })
   return more
 }
 

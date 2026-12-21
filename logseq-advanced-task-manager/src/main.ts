@@ -753,8 +753,8 @@ async function main(): Promise<void> {
     searchResults.destroy()
     pageViews.destroy()
     sidebar.destroy()
-    // Every popover module (status, icon, rename, `[[Page]]` autocomplete, date, pickers, Hub
-    // popovers, project sort) registers with `ui/popoverManager`, so one call closes them all.
+    // Every popover registers with `ui/popoverManager` while open. `pageViews.destroy()` already
+    // closed them all; this also catches any opened since, before the modal and drawer go.
     closeAllPopovers()
     closeActiveModal()
     closeActiveSettingsDrawer()
