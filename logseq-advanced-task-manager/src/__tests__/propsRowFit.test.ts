@@ -18,7 +18,8 @@ import {
   type PropsRowLayout,
 } from '../ui/propsRowFit'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
-import { BUTTON_CHROME, CH, FakeResizeObserver, GAP, setWidth, shownBadge, shownItems, SLACK } from './helpers/propsFit'
+import { BUTTON_CHROME, CH, GAP, setWidth, shownBadge, shownItems, SLACK } from './helpers/propsFit'
+import { FakeResizeObserver } from './helpers/resizeObserver'
 
 describe('planPropsRowFit (RED-8)', () => {
   /** 1px per character, 1px gap, no chrome: widths read as character counts. */

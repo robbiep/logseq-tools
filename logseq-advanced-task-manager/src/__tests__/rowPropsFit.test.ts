@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { formatShortTimestampDateDisplay } from '../model/dates'
-import { STYLES, TASK_LIST_NARROW_WIDTH_PX, TASK_LIST_NARROW_QUERY } from '../styles'
+import { STYLES, TASK_LIST_NARROW_WIDTH_PX } from '../styles'
 import { dateSideFromEvent } from '../ui/dateRange'
 import { renderGroupedList, ROW_PROJECT_MIN_CHARS } from '../ui/groupedList'
 import { createUiIcon } from '../ui/icons'
@@ -28,6 +28,7 @@ import {
   createProjectRecord,
   createTaskRecord,
 } from './helpers/factories'
+import { FakeResizeObserver } from './helpers/resizeObserver'
 
 /**
  * RED-14: List rows compress, then hide, their property slots rightmost first once the title
@@ -327,21 +328,9 @@ describe('bindRowPropsFit', () => {
     while (frames.length > 0) frames.shift()!(0)
   }
 
-  class FakeRO {
-    static all: FakeRO[] = []
-    disconnected = false
-    constructor(readonly cb: (entries: Array<{ contentRect: { width: number } }>) => void) {
-      FakeRO.all.push(this)
-    }
-    observe() {}
-    unobserve() {}
-    disconnect() {
-      this.disconnected = true
-    }
-    resize(width: number) {
-      listWidth = width
-      this.cb([{ contentRect: { width } }])
-    }
+  const resize = (ro: FakeResizeObserver, width: number) => {
+    listWidth = width
+    ro.fireWidth(width)
   }
   class FakeIO {
     static all: FakeIO[] = []
@@ -371,9 +360,9 @@ describe('bindRowPropsFit', () => {
     titleNatural.clear()
     variantReads = 0
     rowTop = 0
-    FakeRO.all = []
+    FakeResizeObserver.all = []
     FakeIO.all = []
-    vi.stubGlobal('ResizeObserver', FakeRO)
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
     vi.stubGlobal('IntersectionObserver', FakeIO)
     vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
     vi.stubGlobal('cancelAnimationFrame', () => {})
@@ -459,11 +448,11 @@ describe('bindRowPropsFit', () => {
     FakeIO.all[FakeIO.all.length - 1].show(Array.from(list.querySelectorAll('.latm-task-row')))
     flush()
     expect(variantReads).toBe(reads)
-    const ro = FakeRO.all[FakeRO.all.length - 1]
-    ro.resize(800) // room 600: cluster budget 399
+    const ro = FakeResizeObserver.all[FakeResizeObserver.all.length - 1]!
+    resize(ro, 800) // room 600: cluster budget 399
     flush()
     expect(states(list, long.ticketId)).toEqual(['full', 'full', 'compact', 'compact'])
-    ro.resize(700) // budget 299: the project name is cut by 51px (130 -> 79, floor 70)
+    resize(ro, 700) // budget 299: the project name is cut by 51px (130 -> 79, floor 70)
     flush()
     expect(states(list, long.ticketId)).toEqual(['full', 'shrunk', 'compact', 'compact'])
     const projSlot = () =>
@@ -471,29 +460,29 @@ describe('bindRowPropsFit', () => {
     expect(projSlot().style.maxWidth).toBe('79px')
     // The 50px title only claims 50px: budget 449.
     expect(states(list, shortTask.ticketId)).toEqual(['full', 'full', 'full', 'compact'])
-    ro.resize(650) // budget 249: below its 70px floor the project turns into its icon
+    resize(ro, 650) // budget 249: below its 70px floor the project turns into its icon
     flush()
     expect(states(list, long.ticketId)).toEqual(['full', 'compact', 'compact', 'compact'])
     expect(projSlot().style.maxWidth).toBe('')
-    ro.resize(600) // budget 199
+    resize(ro, 600) // budget 199
     flush()
     expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'compact', 'compact'])
-    ro.resize(500) // budget 99: hiding, rightmost first
+    resize(ro, 500) // budget 99: hiding, rightmost first
     flush()
     expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'hidden', 'hidden'])
     expect(variantReads).toBe(reads)
 
     // Below 460px the narrow layout hides the cluster: states are left as they were.
     // Same threshold as the narrow CSS and drag ghosts (RED-CLEAN-2's shared constant).
-    expect(TASK_LIST_NARROW_QUERY).toContain(`(width < ${TASK_LIST_NARROW_WIDTH_PX}px)`)
-    ro.resize(TASK_LIST_NARROW_WIDTH_PX - 0.01)
+    expect(STYLES).toContain(`@container latm-task-list (width < ${TASK_LIST_NARROW_WIDTH_PX}px)`)
+    resize(ro, TASK_LIST_NARROW_WIDTH_PX - 0.01)
     flush()
     expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'hidden', 'hidden'])
-    ro.resize(455)
+    resize(ro, 455)
     flush()
     expect(states(list, long.ticketId)).toEqual(['compact', 'compact', 'hidden', 'hidden'])
     // And back: everything returns as the list widens.
-    ro.resize(1000)
+    resize(ro, 1000)
     flush()
     expect(states(list, long.ticketId)).toEqual(['full', 'full', 'full', 'full'])
   })
@@ -505,7 +494,7 @@ describe('bindRowPropsFit', () => {
     const row = list.querySelector(`[data-latm-task-ticket="${long.ticketId}"]`)!
     const fullProj = row.querySelector<HTMLElement>('.latm-row-prop-full [data-latm-row-action="project-pick"]')!
     fullProj.focus()
-    FakeRO.all[FakeRO.all.length - 1].resize(650)
+    resize(FakeResizeObserver.all[FakeResizeObserver.all.length - 1]!, 650)
     flush()
     const active = document.activeElement as HTMLElement
     expect(active).not.toBe(fullProj)
@@ -526,7 +515,7 @@ describe('bindRowPropsFit', () => {
     // Esc restores the title in place; the next fit reads its 50px (699px: budget 448).
     input.replaceWith(title)
     FakeIO.all[FakeIO.all.length - 1].show(Array.from(list.querySelectorAll('.latm-task-row')))
-    FakeRO.all[FakeRO.all.length - 1].resize(699)
+    resize(FakeResizeObserver.all[FakeResizeObserver.all.length - 1]!, 699)
     flush()
     expect(states(list, long.ticketId)).toEqual(['full', 'full', 'full', 'compact'])
   })
@@ -545,9 +534,9 @@ describe('bindRowPropsFit', () => {
 
   it('is replaced on re-render and torn down with the list resources', () => {
     const list = renderList()
-    expect(FakeRO.all.filter((o) => !o.disconnected)).toHaveLength(1)
+    expect(FakeResizeObserver.all.filter((o) => !o.disconnected)).toHaveLength(1)
     // Re-rendered as a Table: the List fitter is destroyed and none replaces it.
-    const before = FakeRO.all.length
+    const before = FakeResizeObserver.all.length
     renderGroupedList(list, createMockUiContext({ store: createMockStore({ tasks: [long], projects: [project] }) }), {
       groupBy: 'none',
       tasks: [long],
@@ -557,8 +546,8 @@ describe('bindRowPropsFit', () => {
       expandedSubtasks: new Set(),
       viewMode: 'table',
     })
-    expect(FakeRO.all.length).toBe(before)
-    expect(FakeRO.all[0].disconnected).toBe(true)
+    expect(FakeResizeObserver.all.length).toBe(before)
+    expect(FakeResizeObserver.all[0].disconnected).toBe(true)
     expect(list.classList.contains(ROW_PROPS_FIT_CLASS)).toBe(false)
   })
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UiContext } from '../ui/context'
-import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
+import { renderProjectHeader } from '../ui/projectHeader'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { deferRenderWhileTitleEditing, findOpenTitleEdit } from '../ui/titleEditGuard'
 import {
@@ -11,6 +11,7 @@ import {
   createProjectRecord,
   createTaskRecord,
 } from './helpers/factories'
+import { projectViewState } from './helpers/headerHarness'
 
 /** Header title edits ending without a re-render, and the Project tasks toggle (T-03). */
 describe('Task/Project header title edit (T-03)', () => {
@@ -19,16 +20,6 @@ describe('Task/Project header title edit (T-03)', () => {
   afterEach(() => {
     document.body.innerHTML = ''
     notRenamed.mockClear()
-  })
-
-  const projectState = (): ProjectViewState => ({
-    search: '',
-    groupBy: 'status',
-    sortBy: 'custom',
-    sortDir: 'asc',
-    showCompleted: false,
-    collapsedGroups: new Set(),
-    expandedSubtasks: new Set(),
   })
 
   const ctxWith = (renameEntity: UiContext['mutations']['renameEntity']): UiContext => {
@@ -71,7 +62,7 @@ describe('Task/Project header title edit (T-03)', () => {
       container,
       ctx,
       createProjectRecord({ numericId: 5, title: 'Original' }),
-      projectState()
+      projectViewState()
     )
 
     const input = openTitleEdit(container)
@@ -91,7 +82,7 @@ describe('Task/Project header title edit (T-03)', () => {
       container,
       ctx,
       createProjectRecord({ numericId: 5, title: 'Original' }),
-      projectState()
+      projectViewState()
     )
     const input = openTitleEdit(container)
     input.focus()
@@ -111,7 +102,7 @@ describe('Task/Project header title edit (T-03)', () => {
     ctx.store.upsertLocalEntity(project, false)
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderProjectHeader(container, ctx, project, projectState())
+    renderProjectHeader(container, ctx, project, projectViewState())
 
     // Renamed in the store; this header's closure still holds the old record.
     ctx.store.renameLocalEntity(project.originalName, 'Projects/(P-5) Relaunch')
@@ -143,7 +134,7 @@ describe('Task/Project header title edit (T-03)', () => {
 
     const container = document.createElement('div')
     document.body.appendChild(container)
-    renderProjectHeader(container, ctx, project, projectState())
+    renderProjectHeader(container, ctx, project, projectViewState())
 
     const input = openTitleEdit(container)
     input.focus()

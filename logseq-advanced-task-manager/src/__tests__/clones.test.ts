@@ -4,10 +4,11 @@ import { cloneTitle } from '../data/mutations'
 import { isReservedPropertyKey } from '../model/customProperties'
 import { block1RecordFields, parseBlock1PropertyFields } from '../model/properties'
 import type { ProjectRecord, TaskRecord } from '../model/types'
-import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
+import { renderProjectHeader } from '../ui/projectHeader'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
+import { openPageInfo, projectViewState, taskViewState } from './helpers/headerHarness'
 
 /** Clone source (U-19): `Clone of` titles, `clones::` parsing and the Page Info `Clones` row (RED-1). */
 
@@ -15,17 +16,6 @@ const makeTask = (numericId: number, title: string, extra: Partial<TaskRecord> =
   createTaskRecord({ numericId, title, ...extra })
 const makeProject = (numericId: number, title: string, extra: Partial<ProjectRecord> = {}) =>
   createProjectRecord({ numericId, title, ...extra })
-
-const taskViewState = () => ({ expandedSubtasks: new Set<string>() })
-const projectViewState = (): ProjectViewState => ({
-  search: '',
-  groupBy: 'none',
-  sortBy: 'edited',
-  sortDir: 'desc',
-  showCompleted: true,
-  collapsedGroups: new Set(),
-  expandedSubtasks: new Set(),
-})
 
 function setupStore(entities: Array<TaskRecord | ProjectRecord>) {
   const store = createMockStore({
@@ -60,12 +50,6 @@ describe('clone naming and clones:: parsing (U-19)', () => {
     expect(block1RecordFields('status:: Todo').clones).toBeNull()
   })
 })
-
-/** Opens the header's (i) Page Info popover and returns it. */
-function openPageInfo(container: HTMLElement): HTMLElement {
-  ;(container.querySelector('[data-latm-page-info-btn]') as HTMLButtonElement).click()
-  return document.querySelector('[data-latm-mount="page-info-popover"]') as HTMLElement
-}
 
 describe('Page Info Clones row (U-19, RED-1)', () => {
   afterEach(() => {

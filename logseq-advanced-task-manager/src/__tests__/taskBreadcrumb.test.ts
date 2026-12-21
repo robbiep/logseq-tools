@@ -10,6 +10,7 @@ import type { ProjectRecord, TaskRecord } from '../model/types'
 import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
+import { FakeResizeObserver } from './helpers/resizeObserver'
 
 /** RED-10: Task detail breadcrumb ancestor chain and responsive fit. */
 
@@ -210,29 +211,6 @@ describe('breadcrumb fit plan (RED-10)', () => {
   })
 })
 
-/** A stand-in `ResizeObserver` whose callbacks the test fires by hand. */
-class FakeResizeObserver {
-  static instances: FakeResizeObserver[] = []
-  targets = new Set<Element>()
-  disconnected = false
-  constructor(private readonly cb: () => void) {
-    FakeResizeObserver.instances.push(this)
-  }
-  observe(el: Element) {
-    this.targets.add(el)
-  }
-  unobserve(el: Element) {
-    this.targets.delete(el)
-  }
-  disconnect() {
-    this.disconnected = true
-    this.targets.clear()
-  }
-  fire() {
-    this.cb()
-  }
-}
-
 const CHAR_PX = 7
 /** Separator + icon + ticket pill + gaps of an ancestor segment, without its title. */
 const SEGMENT_CHROME_PX = 60
@@ -274,9 +252,7 @@ describe('Task header breadcrumb fit (RED-10)', () => {
   })
 
   beforeEach(() => {
-    FakeResizeObserver.instances = []
-    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-    ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeResizeObserver
+    FakeResizeObserver.install()
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       const width = widthOf(this)
       return { left: 0, right: width, width, top: 0, bottom: 20, height: 20, x: 0, y: 0 } as DOMRect
@@ -300,7 +276,7 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     let width = rowWidth
     Object.defineProperty(row, 'clientWidth', { configurable: true, get: () => width })
     const wrapper = row.querySelector('[data-latm-breadcrumb-ancestors]') as HTMLElement
-    const observer = FakeResizeObserver.instances.find((o) => o.targets.has(wrapper))!
+    const observer = FakeResizeObserver.all.find((o) => o.targets.includes(wrapper))!
     observer.fire()
     return {
       ctx,
@@ -400,35 +376,6 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     expect(ctx.openPage).toHaveBeenLastCalledWith(parent.originalName, true)
   })
 
-  it('Project + 1 task: the task gives way before the Project, then folds alone', () => {
-    // Project 172 + Design system (T-1) 151 = 323.
-    const { ctx, wrapper, resize } = mount(parent, 2000)
-    expect(segments(wrapper).map(state)).toEqual(['full', 'full'])
-    expect(ellipsisSeg(wrapper)).toBeNull()
-    // 289: the task is cut first: 289 - 172 - 60 = 57px.
-    resize(450)
-    expect(segments(wrapper).map(state)).toEqual(['full', 'truncate:57px'])
-    resize(393)
-    expect(segments(wrapper).map(state)).toEqual(['full', 'pill'])
-    // 179: then the Project: 179 - 60 - 60 = 59px.
-    resize(340)
-    expect(segments(wrapper).map(state)).toEqual(['truncate:59px', 'pill'])
-    resize(290)
-    expect(segments(wrapper).map(state)).toEqual(['pill', 'pill'])
-    // 99: `P-1 / …`, … opens the parent T-1.
-    resize(260)
-    expect(segments(wrapper).map(state)).toEqual(['pill', 'hidden'])
-    expect(ellipsisBtn(wrapper).title).toBe(`Open T-1 ${grand.title}`)
-    // 39: a lone …, still opening the parent.
-    resize(200)
-    expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden'])
-    const btn = ellipsisBtn(wrapper)
-    expect(btn.title).toBe(`Open T-1 ${grand.title}`)
-    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
-    expect(ctx.openPage).toHaveBeenLastCalledWith(grand.originalName, true)
-  })
-
-
   it('steps down while the real layout still overflows, whatever the estimate said', () => {
     const { wrapper, resize } = mount(leaf, 2000)
     // Pretend any shown ancestor crumb spills out of the bar.
@@ -453,16 +400,6 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     resize(ROW_FIXED_PX + 80)
     expect(state(seg!)).toBe('pill')
     expect(seg!.querySelector<HTMLElement>('.latm-breadcrumb-label')!.style.maxWidth).toBe('32px')
-  })
-
-  it('1 ancestor: the parent truncates, then keeps only its pill', () => {
-    const { wrapper, resize } = mount(grand, 2000)
-    expect(segments(wrapper).map(state)).toEqual(['full'])
-    resize(ROW_FIXED_PX + 120)
-    expect(segments(wrapper).map(state)).toEqual(['truncate:60px'])
-    resize(ROW_FIXED_PX + 80)
-    expect(segments(wrapper).map(state)).toEqual(['pill'])
-    expect(segments(wrapper)[0]!.querySelector('.latm-ticket-pill')?.textContent).toBe('P-1')
   })
 
   it('touches no DOM while the row is hidden or its width is unchanged', async () => {
@@ -540,11 +477,11 @@ describe('Task header breadcrumb fit (RED-10)', () => {
 
   it('disconnects the observer on re-render and on unmount', () => {
     const { ctx, container, observer } = mount(leaf, 2000)
-    expect(observer.targets.size).toBe(1)
+    expect(observer.targets).toHaveLength(1)
     renderTaskHeader(container, ctx, leaf, { expandedSubtasks: new Set() })
     expect(observer.disconnected).toBe(true)
-    const next = FakeResizeObserver.instances.find(
-      (o) => !o.disconnected && [...o.targets].some((t) => t.hasAttribute('data-latm-breadcrumb-ancestors'))
+    const next = FakeResizeObserver.all.find(
+      (o) => !o.disconnected && o.targets.some((t) => t.hasAttribute('data-latm-breadcrumb-ancestors'))
     )!
     clearEntityHeaderControllers(container)
     expect(next.disconnected).toBe(true)

@@ -668,6 +668,108 @@ describe('TicketReconciler', () => {
     })
   })
 
+  describe('metadata preservation across dedupe (real store + mutations)', () => {
+    it('resolveByKeepingCanonical deletes an empty duplicate and keeps canonical Block 1 metadata intact', async () => {
+      const canonHistory = [{ at: '2026-11-01 09:00', from: null, to: 'In Progress' }]
+      const canonMeta = serializeBlock1MetaComment({
+        order: 'a0V',
+        history: canonHistory,
+        propsExpanded: true,
+        tasksExpanded: true,
+      })
+      const canonBlock1 = `status:: In Progress\nedited:: 2026-11-02 10:00\n${canonMeta}`
+      const localFake = createFakeLogseq({
+        pages: [
+          { name: CANON, uuid: 'canon-u', blocks: [{ content: canonBlock1, uuid: 'cb1' }] },
+          { name: DUP, uuid: 'dup-u', blocks: [{ content: '', uuid: 'db1' }] },
+          { name: 'Notes', blocks: [{ content: `See [[${DUP}]]`, uuid: 'ref-1' }] },
+        ],
+      })
+      const localRestore = installFakeLogseq(localFake)
+      try {
+        routeDatalog(localFake, { refs: [['ref-1', `See [[${DUP}]]`]], confirmEmpty: [DUP] })
+        const realStore = new TaskManagerStore()
+        await realStore.hydrate()
+        await realStore.refreshPages([CANON])
+        const realMutations = new EntityMutations(realStore, new TodoSyncManager(realStore))
+        const realReconciler = new TicketReconciler(realStore, realMutations, { showToast: vi.fn() })
+
+        await realReconciler.resolveByKeepingCanonical(realStore.getTask(CANON)!, DUP)
+
+        expect(localFake.inspect.page(DUP)).toBeNull()
+        expect(localFake.inspect.contents('Notes')).toEqual([`See [[${CANON}]]`])
+        expect(localFake.inspect.contents(CANON)[0]).toBe(canonBlock1)
+        const kept = realStore.getTask(CANON)!
+        expect(kept).toMatchObject({
+          propsExpanded: true,
+          tasksExpanded: true,
+          order: 'a0V',
+          editedAt: '2026-11-02 10:00',
+          statusHistory: canonHistory,
+        })
+        realReconciler.destroy()
+      } finally {
+        localRestore()
+      }
+    })
+
+    it('resolveByReassigningNewId keeps canonical and reassigned duplicate metadata isolated without clobbering', async () => {
+      const canonHistory = [{ at: '2026-11-01 09:00', from: null, to: 'In Progress' }]
+      const dupHistory = [{ at: '2026-11-03 11:00', from: null, to: 'Todo' }]
+      const canonBlock1 = `status:: In Progress\nedited:: 2026-11-02 10:00\n${serializeBlock1MetaComment({
+        order: 'a0V',
+        history: canonHistory,
+        propsExpanded: true,
+        tasksExpanded: false,
+      })}`
+      const dupBlock1 = `status:: Todo\nedited:: 2026-11-03 11:30\n${serializeBlock1MetaComment({
+        order: 'b1K',
+        history: dupHistory,
+        propsExpanded: false,
+        tasksExpanded: true,
+      })}`
+      const localFake = createFakeLogseq({
+        pages: [
+          { name: CANON, uuid: 'canon-u', blocks: [{ content: canonBlock1, uuid: 'cb1' }] },
+          { name: DUP, uuid: 'dup-u', blocks: [{ content: dupBlock1, uuid: 'db1' }] },
+        ],
+      })
+      const localRestore = installFakeLogseq(localFake)
+      try {
+        answerEmptinessQueries(localFake)
+        const realStore = new TaskManagerStore()
+        await realStore.hydrate()
+        await realStore.refreshPages([CANON, DUP])
+        const realMutations = new EntityMutations(realStore, new TodoSyncManager(realStore))
+        const realReconciler = new TicketReconciler(realStore, realMutations, { showToast: vi.fn() })
+
+        const res = await realReconciler.resolveByReassigningNewId(DUP, 'task', 'Task 2')
+        expect(res.newPageName).toBe('Tasks/(T-2) Task 2')
+
+        expect(localFake.inspect.contents(CANON)[0]).toBe(canonBlock1)
+        expect(localFake.inspect.contents(res.newPageName)[0]).toBe(dupBlock1)
+        expect(realStore.getTask(CANON)).toMatchObject({
+          propsExpanded: true,
+          tasksExpanded: false,
+          order: 'a0V',
+          statusHistory: canonHistory,
+        })
+        expect(realStore.getTask(res.newPageName)).toMatchObject({
+          propsExpanded: false,
+          tasksExpanded: true,
+          order: 'b1K',
+          statusHistory: dupHistory,
+        })
+        expect(realStore.getTask(DUP)).toBeNull()
+        expect(realStore.getEntitiesByTicketId('T-1').map((e) => e.originalName)).toEqual([CANON])
+        expect(realStore.getEntitiesByTicketId('T-2').map((e) => e.originalName)).toEqual([res.newPageName])
+        realReconciler.destroy()
+      } finally {
+        localRestore()
+      }
+    })
+  })
+
   describe('handleChangedBlocks', () => {
     const journalWith = (content: string): FakePageSeed => ({
       name: 'Dec 2nd, 2026',

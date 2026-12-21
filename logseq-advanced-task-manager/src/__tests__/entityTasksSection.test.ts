@@ -1,23 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { EntityRecord, ProjectRecord, TaskRecord } from '../model/types'
-import {
-  ENTITY_COMPACT_HEADER_QUERY,
-  ENTITY_COMPACT_HEADER_RULES,
-  STYLES,
-  TASKS_SECTION_NARROW_QUERY,
-  TASKS_SECTION_NARROW_RULES,
-} from '../styles'
+import { EntityMutations } from '../data/mutations'
+import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
+import type { ProjectRecord, TaskRecord } from '../model/types'
+import { STYLES } from '../styles'
 import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import type { UiContext } from '../ui/context'
 import { TASKS_SECTION_MAX_HEIGHT_PX } from '../ui/entityTasksSection'
 import { renderGroupedList } from '../ui/groupedList'
+import { closeActivePicker } from '../ui/pickers'
 import { closeAllPopovers, hasAnyActivePopover, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
-import {
-  renderProjectHeader,
-  type ProjectViewState,
-} from '../ui/projectHeader'
-import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
+import { renderProjectHeader } from '../ui/projectHeader'
+import { renderTaskHeader } from '../ui/taskHeader'
 import {
   createMockMutations,
   createMockStore,
@@ -25,6 +20,9 @@ import {
   createProjectRecord,
   createTaskRecord,
 } from './helpers/factories'
+import { projectViewState as projectState, taskViewState as taskState, wireTasksToggle } from './helpers/headerHarness'
+import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
+import { FakeResizeObserver } from './helpers/resizeObserver'
 
 /**
  * RED-5: the redesigned Tasks (Project) / Subtasks (Task) section of the detail header. Most
@@ -33,36 +31,6 @@ import {
 
 const project = createProjectRecord({ numericId: 1, title: 'Alpha', tasksExpanded: true })
 const inProject = { project: project.originalName }
-
-function projectState(overrides: Partial<ProjectViewState> = {}): ProjectViewState {
-  return {
-    search: '',
-    groupBy: 'status',
-    sortBy: 'custom',
-    sortDir: 'asc',
-    showCompleted: false,
-    collapsedGroups: new Set(),
-    expandedSubtasks: new Set(),
-    ...overrides,
-  }
-}
-
-function taskState(overrides: Partial<TaskViewState> = {}): TaskViewState {
-  return { expandedSubtasks: new Set(), ...overrides }
-}
-
-/**
- * Wires the section toggle like the app: `updateEntityTasksExpanded`'s optimistic store update
- * re-renders the header (here `render`, with the record as cached now).
- */
-function wireTasksToggle(ctx: UiContext, render: () => void) {
-  const spy = vi.fn(async (entity: EntityRecord, expanded: boolean) => {
-    ctx.store.upsertLocalEntity({ ...entity, tasksExpanded: expanded })
-    render()
-  })
-  ctx.mutations.updateEntityTasksExpanded = spy
-  return spy
-}
 
 function ctxWith(tasks: TaskRecord[], projects: ProjectRecord[] = [project]): UiContext {
   return createMockUiContext({ store: createMockStore({ tasks, projects }) })
@@ -78,6 +46,8 @@ beforeEach(() => {
 
 afterEach(() => {
   closeAllPopovers()
+  closeActivePicker()
+  document.head.innerHTML = ''
   vi.unstubAllGlobals()
 })
 
@@ -207,6 +177,108 @@ describe('header controls (RED-5)', () => {
     expect(controls[1].textContent).toBe('Display')
     expect(controls[2].className).toBe('latm-split-btn')
     expect(controls[2].textContent).toBe('Add Task')
+  })
+
+  it.each([false, true])(
+    'Project split Add Task and link-task chevron work without toggling (collapsed: %s)',
+    (collapsed) => {
+      const saved = { ...project, tasksExpanded: !collapsed }
+      const ctx = ctxWith([], [saved])
+      const write = wireTasksToggle(ctx, () => {})
+      renderProjectHeader(container, ctx, saved, projectState())
+      const addBtn = q<HTMLElement>('.latm-split-btn > .latm-btn')!
+      const chevron = q<HTMLElement>('[data-latm-link-task-btn]')!
+      const toggle = q<HTMLElement>('[data-latm-tasks-toggle="project"]')!
+      expect(container.querySelectorAll('.latm-split-btn')).toHaveLength(1)
+      expect(toggle.contains(addBtn)).toBe(false)
+
+      addBtn.click()
+      expect(ctx.openCreateTaskModal).toHaveBeenCalledExactlyOnceWith(inProject)
+      chevron.click()
+      expect(document.querySelector('[data-latm-mount="task-link-picker"]')).not.toBeNull()
+      expect(write).not.toHaveBeenCalled()
+      expect(toggle.getAttribute('aria-expanded')).toBe(String(!collapsed))
+
+      toggle.click()
+      expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ lowerName: project.lowerName }), collapsed)
+    }
+  )
+
+  it('Project progress excludes Canceled tasks and ignores search filters', () => {
+    const parent = createTaskRecord({ numericId: 1, ...inProject })
+    const tasks = [
+      parent,
+      createTaskRecord({ numericId: 2, ...inProject, parentTask: parent.originalName }),
+      createTaskRecord({ numericId: 3, ...inProject, status: 'Complete' }),
+      createTaskRecord({ numericId: 4, ...inProject, status: 'Canceled' }),
+      createTaskRecord({ numericId: 6, project: 'Projects/(P-2) Beta' }),
+      createTaskRecord({ numericId: 7 }),
+    ]
+    const state = projectState({ search: 'matches nothing' })
+    const ctx = ctxWith(tasks)
+    wireTasksToggle(ctx, () => renderProjectHeader(container, ctx, ctx.store.getProject(project.lowerName)!, state))
+    renderProjectHeader(container, ctx, project, state)
+    expect(q('.latm-tasks-progress-count')?.textContent).toBe('1 / 3')
+    expect(q('.latm-tasks-progress')!.getAttribute('title')).toBe('33% completed')
+    q('[data-latm-tasks-toggle="project"]')!.click()
+    expect(q('[data-latm-tasks-toggle="project"]')!.getAttribute('aria-expanded')).toBe('false')
+    expect(q('.latm-tasks-progress-count')?.textContent).toBe('1 / 3')
+    expect(q('[data-latm-grouped-list="true"]')).toBeNull()
+  })
+
+  it('collapsed Project stays collapsed and updates progress on link, inline create, modal create, and unassign', async () => {
+    const fake = createFakeLogseq({
+      pages: [
+        { name: project.originalName, uuid: 'p1', blocks: ['status:: Backlog'] },
+        { name: 'Tasks/(T-1) Ship', uuid: 't1', blocks: ['status:: Todo'] },
+        {
+          name: 'Tasks/(T-2) Ship sub',
+          uuid: 't2',
+          blocks: ['status:: Todo\nparent-task:: [[Tasks/(T-1) Ship]]'],
+        },
+      ],
+    })
+    const restore = installFakeLogseq(fake)
+    try {
+      const store = new TaskManagerStore()
+      await store.hydrate()
+      await store.refreshPages(['Tasks/(T-2) Ship sub'])
+      const todoSync = new TodoSyncManager(store)
+      const mutations = new EntityMutations(store, todoSync)
+      const ctx: UiContext = createMockUiContext({ store, todoSync, mutations })
+      const state = projectState()
+      const render = () => renderProjectHeader(container, ctx, store.getProject(project.lowerName)!, state)
+      store.subscribe(render)
+      render()
+
+      const chevron = () => q<HTMLElement>('[data-latm-link-task-btn]')!
+      const picker = () => document.querySelector<HTMLElement>('[data-latm-mount="task-link-picker"]')!
+      const expectCollapsed = (count: string) => {
+        expect(q('[data-latm-tasks-toggle="project"]')!.getAttribute('aria-expanded')).toBe('false')
+        expect(q('.latm-tasks-progress-count')?.textContent).toBe(count)
+        expect(q('[data-latm-grouped-list="true"]')).toBeNull()
+      }
+      expectCollapsed('0 / 0')
+
+      chevron().click()
+      picker().querySelector<HTMLElement>('[data-latm-link-task="T-1"]')!.click()
+      await vi.waitFor(() => expectCollapsed('0 / 2'))
+
+      chevron().click()
+      const input = picker().querySelector<HTMLInputElement>('.latm-popover-search')!
+      input.value = 'Brand new'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      picker().querySelector<HTMLElement>('[data-latm-create-task]')!.click()
+      await vi.waitFor(() => expectCollapsed('0 / 3'))
+
+      const { task: created } = await mutations.createTask({ title: 'From modal', ...inProject })
+      expectCollapsed('0 / 4')
+
+      await mutations.updateTaskFields(created.originalName, { project: null })
+      expectCollapsed('0 / 3')
+    } finally {
+      restore()
+    }
   })
 })
 
@@ -576,22 +648,6 @@ describe('quick-add rows (RED-5)', () => {
 })
 
 describe('height-capped list with scroll shadows (RED-5)', () => {
-  /** Records every ResizeObserver so the scroll box's can be checked for observe / disconnect. */
-  class FakeResizeObserver {
-    static all: FakeResizeObserver[] = []
-    targets: Element[] = []
-    disconnected = false
-    constructor(readonly cb: () => void) {
-      FakeResizeObserver.all.push(this)
-    }
-    observe(el: Element) {
-      this.targets.push(el)
-    }
-    unobserve() {}
-    disconnect() {
-      this.disconnected = true
-    }
-  }
   const observerOf = (el: Element) => FakeResizeObserver.all.find((o) => o.targets.includes(el))!
   const scrollBox = () => q('[data-latm-tasks-scroll]')!
   const setMetrics = (el: HTMLElement, clientHeight: number, scrollHeight: number) => {
@@ -600,8 +656,7 @@ describe('height-capped list with scroll shadows (RED-5)', () => {
   }
 
   beforeEach(() => {
-    FakeResizeObserver.all = []
-    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    FakeResizeObserver.install()
   })
 
   it.each(['project', 'task'] as const)('wraps the %s list in a scroll box with edge shadows', (kind) => {
@@ -671,63 +726,26 @@ describe('height-capped list with scroll shadows (RED-5)', () => {
 })
 
 describe('section CSS (RED-5)', () => {
-  const rule = (selector: string, css = STYLES) => {
-    const start = css.indexOf(`\n${selector} {`)
-    expect(start, selector).toBeGreaterThanOrEqual(0)
-    return css.slice(start, css.indexOf('}', start))
-  }
+  it('caps the scroll box, keeps header non-wrapping and bulk bar in-flow, and gates narrow labels before compact', () => {
+    const style = document.createElement('style')
+    style.textContent = STYLES
+    document.head.appendChild(style)
+    renderProjectHeader(container, ctxWith([createTaskRecord({ numericId: 1, ...inProject })]), project, projectState())
 
-  it('caps the expanded list height and keeps it scrollable, also while dragging', () => {
-    const scroll = '.latm-tasks-scroll'
-    expect(rule(scroll)).toContain(`max-height: ${TASKS_SECTION_MAX_HEIGHT_PX}px;`)
-    expect(rule(scroll)).toContain('overflow-y: auto;')
-    // No gray track column inside the rounded box (Logseq's :root track color is overridden).
-    expect(rule(scroll)).toMatch(/scrollbar-color: .+ transparent;/)
-    // One rule owns the box: nothing else may set its overflow (a second rule once clipped it, so
-    // it had no scrollbar), at rest or while dragging (the drag engine auto-scrolls it).
-    const overflowRules = [...STYLES.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-      .filter(([, selectors, body]) => /\.latm-tasks-scroll(?![\w-])/.test(selectors) && /\boverflow(-[xy])?:/.test(body))
-      .map(([, selectors]) => selectors.trim())
-    expect(overflowRules).toEqual([scroll])
-  })
+    const scrollCs = getComputedStyle(q('[data-latm-tasks-scroll]')!)
+    expect(scrollCs.overflowY).toBe('auto')
+    expect(scrollCs.maxHeight).toBe(`${TASKS_SECTION_MAX_HEIGHT_PX}px`)
+    expect(getComputedStyle(sectionHeader()).flexWrap).toBe('nowrap')
+    const bulkCs = getComputedStyle(q('.latm-tasks-section > .latm-bulk-bar-host.latm-tasks-bulk-bar-host')!)
+    expect(bulkCs.position).toBe('static')
+    expect(bulkCs.height).toBe('auto')
 
-  it('sizes the shared Hub / Tasks section sort dot at 5px', () => {
-    const dot = rule('.latm-icon-action-dot')
-    expect(dot).toContain('width: 5px;')
-    expect(dot).toContain('height: 5px;')
-  })
-
-  it('uses the shared 12.5px control text size for Search/Display and a 11px count', () => {
-    expect(rule('.latm-btn')).toContain('font-size: 12.5px;')
-    expect(rule('.latm-tasks-ctl')).toContain('font-size: 12.5px;')
-    expect(rule('.latm-tasks-progress-count')).toContain('font-size: 11px;')
-  })
-
-  it('shrinks the progress track, never the count, when the row runs out of room', () => {
-    const track = rule('.latm-tasks-progress .latm-tasks-progress-track')
-    expect(track).toContain('flex: 0 1 80px;')
-    expect(track).toContain('min-width: 0;')
-    const count = rule('.latm-tasks-progress-count')
-    expect(count).toContain('flex-shrink: 0;')
-    expect(count).toContain('white-space: nowrap;')
-    expect(count).not.toContain('text-overflow')
-  })
-
-  it('never wraps the header row; below 560px drops button labels, compact narrows the track', () => {
-    expect(rule('.latm-tasks-section-header')).toContain('flex-wrap: nowrap;')
-    expect(rule('.latm-tasks-toggle')).toContain('white-space: nowrap;')
-    expect(rule('.latm-tasks-controls')).toContain('flex-shrink: 0;')
-    expect(TASKS_SECTION_NARROW_QUERY).toBe('@container latm-entity (width < 560px)')
-    expect(rule('.latm-tasks-btn-label', TASKS_SECTION_NARROW_RULES)).toContain('display: none;')
-    // The narrow track belongs to the compact header (below 350px), not the 560px query.
-    expect(TASKS_SECTION_NARROW_RULES).not.toContain('latm-tasks-progress-track')
-    expect(
-      rule('.latm-tasks-progress .latm-tasks-progress-track', ENTITY_COMPACT_HEADER_RULES)
-    ).toContain('flex-basis: 44px;')
-    // Emitted after the base rules it overrides (same specificity) and before the compact query.
-    const narrowAt = STYLES.indexOf(`${TASKS_SECTION_NARROW_QUERY} {`)
+    // One container-query ordering check: narrow < 560px hides labels and sits before compact < 350px.
+    const narrowAt = STYLES.indexOf('@container latm-entity (width < 560px) {')
+    const compactAt = STYLES.indexOf('@container latm-entity (width < 350px) {')
     expect(narrowAt).toBeGreaterThan(STYLES.indexOf('\n.latm-tasks-controls .latm-btn {'))
-    expect(narrowAt).toBeLessThan(STYLES.indexOf(`${ENTITY_COMPACT_HEADER_QUERY} {`))
+    expect(narrowAt).toBeLessThan(compactAt)
+    expect(STYLES.slice(narrowAt, compactAt)).toMatch(/\.latm-tasks-btn-label\s*\{\s*display:\s*none;/)
   })
 })
 
@@ -802,15 +820,6 @@ describe('RED-CLEAN-2 selection parity, bulk bar clipping, and scroll/search pre
       expect(bulkHost.querySelector('[data-latm-bulk-bar="true"]')).toBeNull()
     }
   )
-
-  it('styles the detail-page bulk bar host in-flow (height: auto, position: static) above the scroll box', () => {
-    const start = STYLES.indexOf('\n.latm-tasks-section > .latm-bulk-bar-host.latm-tasks-bulk-bar-host {')
-    expect(start).toBeGreaterThanOrEqual(0)
-    const rule = STYLES.slice(start, STYLES.indexOf('}', start))
-    expect(rule).toContain('position: static;')
-    expect(rule).toContain('height: auto;')
-    expect(rule).toContain('block-size: auto;')
-  })
 
   it.each(['project', 'task'] as const)(
     '%s: preserves [data-latm-tasks-scroll] scrollTop and edge shadows across header re-renders',

@@ -2,22 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { closeAllPopovers, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from '../ui/popoverManager'
-import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
+import { renderProjectHeader } from '../ui/projectHeader'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
+import { projectViewState, taskViewState } from './helpers/headerHarness'
 
 /** RED-1: de-duplicated detail breadcrumbs and the consolidated `(i)` Page Info popover. */
-
-const taskViewState = () => ({ expandedSubtasks: new Set<string>() })
-const projectViewState = (): ProjectViewState => ({
-  search: '',
-  groupBy: 'none',
-  sortBy: 'edited',
-  sortDir: 'desc',
-  showCompleted: true,
-  collapsedGroups: new Set(),
-  expandedSubtasks: new Set(),
-})
 
 const project = createProjectRecord({ numericId: 3, title: 'This is a long project name' })
 const parent = createTaskRecord({ numericId: 1, title: 'Parent milestone task', project: project.originalName })
@@ -138,18 +128,24 @@ describe('(i) Page Info popover (RED-1)', () => {
     expect(edited?.getAttribute('title')).toBe('Edited: Dec 13th, 2026 09:00')
   })
 
-  it('closes on Esc', () => {
+  it('moves focus into the popover, closes on Esc, and restores focus to (i)', () => {
     const { container } = mountTaskHeader()
-    infoButton(container).click()
+    const btn = infoButton(container)
+    btn.focus()
+    btn.click()
+    expect(document.activeElement).toBe(infoPopover())
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(infoPopover()).toBeNull()
     expect(isPopoverOpen(POPOVER_KEYS.pageInfo)).toBe(false)
-    expect(infoButton(container).getAttribute('aria-expanded')).toBe('false')
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(btn)
   })
 
-  it('closes on an outside click but not on a click inside it', async () => {
+  it('closes on outside click (not inside), leaving focus where the user clicked or un-focused', async () => {
     const { container } = mountTaskHeader()
-    infoButton(container).click()
+    const btn = infoButton(container)
+    btn.focus()
+    btn.click()
     await tick()
     infoPopover()!.querySelector('.latm-page-info-title')!.dispatchEvent(
       new MouseEvent('mousedown', { bubbles: true })
@@ -157,66 +153,11 @@ describe('(i) Page Info popover (RED-1)', () => {
     expect(infoPopover()).not.toBeNull()
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
     expect(infoPopover()).toBeNull()
-  })
+    expect(document.activeElement).not.toBe(btn)
 
-  it('toggles closed when (i) is clicked again', async () => {
-    const { container } = mountTaskHeader()
-    const btn = infoButton(container)
-    btn.click()
-    await tick()
-    // A real re-click: its mousedown must not count as an outside click (which would reopen on click).
-    btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(infoPopover()).not.toBeNull()
-    btn.click()
-    expect(infoPopover()).toBeNull()
-    btn.click()
-    expect(infoPopover()).not.toBeNull()
-  })
-
-  it('closes on closeAllPopovers()', () => {
-    const { container } = mountTaskHeader()
-    infoButton(container).click()
-    closeAllPopovers()
-    expect(infoPopover()).toBeNull()
-    expect(isPopoverOpen(POPOVER_KEYS.pageInfo)).toBe(false)
-  })
-
-  it('closes when another popover opens, even without an outside click', () => {
-    const { container } = mountTaskHeader()
-    infoButton(container).click()
-    const closeStatus = vi.fn()
-    registerActivePopover(POPOVER_KEYS.status, closeStatus)
-    expect(infoPopover()).toBeNull()
-    expect(closeStatus).not.toHaveBeenCalled()
-    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
-  })
-
-  it('closeOnOtherOpen keeps the popover open for its own children', () => {
-    const close = vi.fn()
-    registerActivePopover('passive', close, { closeOnOtherOpen: true })
-    registerActivePopover('child', vi.fn(), { parent: 'passive' })
-    expect(close).not.toHaveBeenCalled()
-    registerActivePopover(POPOVER_KEYS.date, vi.fn())
-    expect(close).toHaveBeenCalledTimes(1)
-    expect(isPopoverOpen('passive')).toBe(false)
-  })
-
-  it('moves focus into the popover and back to (i) on Esc', () => {
-    const { container } = mountTaskHeader()
-    const btn = infoButton(container)
-    btn.focus()
-    btn.click()
-    const pop = infoPopover()!
-    expect(document.activeElement).toBe(pop)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    expect(document.activeElement).toBe(btn)
-  })
-
-  it('leaves focus alone when closed by an outside click on a focusable element', async () => {
-    const { container } = mountTaskHeader()
     const other = document.createElement('button')
     document.body.appendChild(other)
-    infoButton(container).click()
+    btn.click()
     await tick()
     other.focus()
     other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
@@ -224,25 +165,43 @@ describe('(i) Page Info popover (RED-1)', () => {
     expect(document.activeElement).toBe(other)
   })
 
-  it('never snaps focus back to (i) on an outside click on something unfocusable', async () => {
+  it('toggles closed when (i) is clicked again and returns focus to (i)', async () => {
     const { container } = mountTaskHeader()
     const btn = infoButton(container)
-    btn.focus()
     btn.click()
     await tick()
-    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(infoPopover()).toBeNull()
-    expect(document.activeElement).not.toBe(btn)
-  })
-
-  it('gives focus back to (i) when (i) dismisses it', () => {
-    const { container } = mountTaskHeader()
-    const btn = infoButton(container)
-    btn.click()
     expect(document.activeElement).toBe(infoPopover())
+    // A real re-click: its mousedown must not count as an outside click (which would reopen on click).
+    btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(infoPopover()).not.toBeNull()
     btn.click()
     expect(infoPopover()).toBeNull()
     expect(document.activeElement).toBe(btn)
+    btn.click()
+    expect(infoPopover()).not.toBeNull()
+  })
+
+  it('closes on closeAllPopovers() and when another popover opens (keeping passive children open)', () => {
+    const { container } = mountTaskHeader()
+    infoButton(container).click()
+    closeAllPopovers()
+    expect(infoPopover()).toBeNull()
+    expect(isPopoverOpen(POPOVER_KEYS.pageInfo)).toBe(false)
+
+    infoButton(container).click()
+    const closeStatus = vi.fn()
+    registerActivePopover(POPOVER_KEYS.status, closeStatus)
+    expect(infoPopover()).toBeNull()
+    expect(closeStatus).not.toHaveBeenCalled()
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
+
+    const close = vi.fn()
+    registerActivePopover('passive', close, { closeOnOtherOpen: true })
+    registerActivePopover('child', vi.fn(), { parent: 'passive' })
+    expect(close).not.toHaveBeenCalled()
+    registerActivePopover(POPOVER_KEYS.date, vi.fn())
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(isPopoverOpen('passive')).toBe(false)
   })
 
   it('is replaced by the ••• menu', () => {

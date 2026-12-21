@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { FakeResizeObserver } from './helpers/resizeObserver'
 import { applyRowHeights, captureRowLayout, restoreScrollAnchor } from '../ui/rowLayout'
 
 /**
@@ -144,22 +145,8 @@ describe('restoreScrollAnchor', () => {
   })
 
   describe('second pass after the browser lays out the new rows', () => {
-    let observers: Array<{ cb: () => void; disconnected: boolean }>
-
     beforeEach(() => {
-      observers = []
-      class FakeResizeObserver {
-        entry: { cb: () => void; disconnected: boolean }
-        constructor(cb: () => void) {
-          this.entry = { cb, disconnected: false }
-          observers.push(this.entry)
-        }
-        observe(): void {}
-        disconnect(): void {
-          this.entry.disconnected = true
-        }
-      }
-      vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+      FakeResizeObserver.install()
     })
 
     afterEach(() => vi.unstubAllGlobals())
@@ -167,7 +154,7 @@ describe('restoreScrollAnchor', () => {
     /** Simulates the rendering update: rows near the viewport get their real height, then observers run. */
     const renderFrame = (realHeight: (r: HTMLElement) => number) => {
       rowHeight = realHeight
-      for (const o of observers) if (!o.disconnected) o.cb()
+      FakeResizeObserver.fireAll()
     }
 
     it('fixes the offset left when rows above get their real height in the next frame', () => {

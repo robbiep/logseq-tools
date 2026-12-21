@@ -10,10 +10,10 @@ const NATIVE_MAIN_PAGE_SECTIONS =
   '#main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .dummy-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *)'
 
 /** Below 560px the Tasks/Subtasks header row takes its narrow form (Right Sidebar, narrow main panes). */
-export const TASKS_SECTION_NARROW_QUERY = '@container latm-entity (width < 560px)'
+const TASKS_SECTION_NARROW_QUERY = '@container latm-entity (width < 560px)'
 
 /** The narrow Tasks/Subtasks header row: icon-only Display and Add buttons (the split chevron stays). */
-export const TASKS_SECTION_NARROW_RULES = `
+const TASKS_SECTION_NARROW_RULES = `
 .latm-tasks-btn-label {
   display: none;
 }
@@ -33,7 +33,7 @@ export const TASKS_SECTION_NARROW_RULES = `
 export const TASK_LIST_NARROW_WIDTH_PX = 460
 
 /** Container query of the narrow List view rows; the container is the list itself (`TASK_LIST_CONTAINER_SELECTOR`). */
-export const TASK_LIST_NARROW_QUERY = `@container latm-task-list (width < ${TASK_LIST_NARROW_WIDTH_PX}px)`
+const TASK_LIST_NARROW_QUERY = `@container latm-task-list (width < ${TASK_LIST_NARROW_WIDTH_PX}px)`
 
 /** The List view grouped list. Table view lists (`latm-grouped-list-table`) scroll sideways instead. */
 export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-grouped-list-table)'
@@ -42,7 +42,7 @@ export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-groupe
  * What the narrow List view hides: the select checkboxes (kept while a selection is active, so
  * click-to-select mode is never invisible), the subtask progress pill and the right cluster.
  */
-export const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
+const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
   `${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-row-select`,
   `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left > .latm-progress-pill`,
   `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-right`,
@@ -71,14 +71,14 @@ ${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left {
  * The narrow rules mirrored onto `.latm-drag-overlay.latm-task-list-narrow`: drag ghosts mount on
  * `doc.body`, outside the container query, so `beginDrag` passes the narrow state as a class.
  */
-export const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = TASK_LIST_NARROW_HIDDEN_SELECTORS.map((sel) => {
+const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = TASK_LIST_NARROW_HIDDEN_SELECTORS.map((sel) => {
   // The whole List-only scope is swapped, so no `:not(.latm-grouped-list-table)` is left on the
   // overlay; what follows it (`:not(.latm-has-selection)`, descendants) carries over.
   if (!sel.startsWith(TASK_LIST_CONTAINER_SELECTOR)) throw new Error(`Unscoped narrow selector: ${sel}`)
   return `.latm-drag-overlay.latm-task-list-narrow${sel.slice(TASK_LIST_CONTAINER_SELECTOR.length)}`
 })
 
-export const TASK_LIST_NARROW_GHOST_RULES = `
+const TASK_LIST_NARROW_GHOST_RULES = `
 ${TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(',\n')} {
   display: none;
 }
@@ -95,7 +95,7 @@ ${TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(',\n')} {
 `
 
 /** Below 350px the Task/Project header takes its compact form (main view and Right Sidebar alike). */
-export const ENTITY_COMPACT_HEADER_QUERY = '@container latm-entity (width < 350px)'
+const ENTITY_COMPACT_HEADER_QUERY = '@container latm-entity (width < 350px)'
 
 /**
  * The compact Task/Project header: tighter padding, 18px title, and the `▸ Properties` arrow
@@ -169,7 +169,7 @@ export const ENTITY_COMPACT_HEADER_RULES = `
  *
  * Toggling the panel or crossing 860px only changes which rules apply; nothing re-renders.
  */
-export const ENTITY_WIDE_RULES = `
+const ENTITY_WIDE_RULES = `
 .latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .cp__sidebar-main-content {
   width: 100%;
   max-width: min(1000px, 100%);
@@ -6264,7 +6264,7 @@ ${TASK_LIST_NARROW_RULES}
 ${TASK_LIST_NARROW_GHOST_RULES}
 
 /* Keep LAST in STYLES: its rules have the same specificity as the base rules they override
-   (guarded by compactPropertiesSection.test.ts). */
+   (guarded by headerPropertiesRegion.test.ts). */
 ${ENTITY_COMPACT_HEADER_QUERY} {
 ${ENTITY_COMPACT_HEADER_RULES}
 }
