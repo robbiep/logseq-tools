@@ -666,6 +666,9 @@ describe('row property fit stylesheet', () => {
       'opacity: 0.85;'
     )
     expect(rule('.latm-row-icon-btn:is(:hover, :focus-visible)')).toContain('background:')
+    expect(rule('.latm-row-icon-btn[data-latm-labels-empty]:not(:hover):not(:focus-visible)')).toContain(
+      'color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);'
+    )
     expect(rule('.latm-task-row.latm-task-row-context .latm-hover-reveal')).toContain('visibility: hidden;')
 
     const taskSelRule = STYLES.slice(

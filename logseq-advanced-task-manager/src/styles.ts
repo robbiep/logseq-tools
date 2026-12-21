@@ -3627,6 +3627,12 @@ body.latm-dragging-active,
   color: var(--ls-primary-text-color, inherit);
 }
 
+/* Match the Task/Project header's empty labels pill (.latm-meta-pill-muted) when revealed on
+   row hover/focus without direct hover on the button itself. */
+.latm-row-icon-btn[data-latm-labels-empty]:not(:hover):not(:focus-visible) {
+  color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);
+}
+
 .latm-task-row-ticket-col {
   display: inline-flex;
   align-items: center;
@@ -4158,6 +4164,15 @@ ${tableLayoutCss()}
 :is(.latm-task-row, .latm-proj-list-row):hover .latm-hover-reveal:hover,
 :is(.latm-task-row, .latm-proj-list-row):not(.latm-row-editing) .latm-hover-reveal:focus-visible,
 .latm-hover-reveal:focus-visible {
+  opacity: 1;
+}
+
+/* Keep the empty labels icon at full opacity when revealed so its 68% color-mix matches
+   .latm-meta-pill-muted without compounding with the generic 0.85 hover-reveal opacity. */
+.latm-task-row:hover .latm-hover-reveal:where([data-latm-labels-empty]),
+.latm-task-row:not(.latm-row-editing):focus-within .latm-hover-reveal:where([data-latm-labels-empty]),
+.latm-proj-list-row:hover .latm-hover-reveal:where([data-latm-labels-empty]),
+.latm-proj-list-row:not(.latm-row-editing):focus-within .latm-hover-reveal:where([data-latm-labels-empty]) {
   opacity: 1;
 }
 
