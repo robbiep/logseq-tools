@@ -1,5 +1,11 @@
-import { describe, expect, it } from 'vitest'
-import { fitLabelPills, getLabelTextMeasurer, MIN_VISIBLE_CHARS } from '../ui/labelFit'
+import { describe, expect, it, vi } from 'vitest'
+import {
+  destroyLabelTextMeasurers,
+  fitLabelPills,
+  getLabelTextMeasurer,
+  MIN_VISIBLE_CHARS,
+  onLabelFontsLoaded,
+} from '../ui/labelFit'
 
 // 10px per character; cell 100px wide, 4px gaps, 10px of pill padding + border.
 const measure = (text: string) => Array.from(text).length * 10
@@ -72,7 +78,15 @@ describe('getLabelTextMeasurer (U-48)', () => {
     const doc = frame.contentDocument!
     const fonts = new EventTarget()
     Object.defineProperty(doc, 'fonts', { value: fonts })
+    const add = vi.spyOn(fonts, 'addEventListener')
+    const remove = vi.spyOn(fonts, 'removeEventListener')
     const measure = getLabelTextMeasurer(doc)
+    getLabelTextMeasurer(doc, 14)
+    getLabelTextMeasurer(doc, 14, 400)
+    // Subscribers run after the measurers reset, whenever they subscribed.
+    const seen: number[] = []
+    const off = onLabelFontsLoaded(doc, () => seen.push(measure('ab')))
+    expect(add).toHaveBeenCalledTimes(1)
     expect(measure('ab')).toBe(10)
     expect(measure('ab')).toBe(10) // cached
 
@@ -80,6 +94,14 @@ describe('getLabelTextMeasurer (U-48)', () => {
     expect(measure('ab')).toBe(10) // still cached until fonts load
     fonts.dispatchEvent(new Event('loadingdone'))
     expect(measure('ab')).toBe(20)
+    expect(seen).toEqual([20])
+    off()
+    fonts.dispatchEvent(new Event('loadingdone'))
+    expect(seen).toEqual([20])
+
+    destroyLabelTextMeasurers(doc)
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(remove.mock.calls[0]![1]).toBe(add.mock.calls[0]![1])
     frame.remove()
   })
 })

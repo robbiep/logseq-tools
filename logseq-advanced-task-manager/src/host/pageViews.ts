@@ -2106,7 +2106,7 @@ export class PageViewsManager {
     clearTaskHeaderControllers(mountEl)
     clearProjectHeaderControllers(mountEl)
     mountEl
-      .querySelectorAll('[data-latm-grouped-list="true"], .latm-hub-body, .latm-subtasks-card > div')
+      .querySelectorAll('[data-latm-grouped-list="true"], .latm-hub-body')
       .forEach((el) => clearGroupedListResources(el as HTMLElement))
   }
 

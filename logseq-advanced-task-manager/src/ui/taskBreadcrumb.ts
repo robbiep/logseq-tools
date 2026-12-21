@@ -10,6 +10,7 @@ import {
 import type { TaskRecord } from '../model/types'
 import type { UiContext } from './context'
 import { createUiIcon } from './icons'
+import { onLabelFontsLoaded } from './labelFit'
 
 /**
  * Task detail breadcrumb ancestors (RED-10): `Tasks / <Project> / … / <Parent> / T-N`.
@@ -23,7 +24,8 @@ import { createUiIcon } from './icons'
  * crumbs it holds (a leftmost run of task ancestors, then the Project too), and opens the deepest
  * of them (`Shift+Click` in the sidebar).
  *
- * A `ResizeObserver` on the identity row re-fits on every width change: it resets the segments to
+ * A `ResizeObserver` on the identity row re-fits on every width change (and once fonts finish
+ * loading; a hidden row or an unchanged width touches no DOM): it resets the segments to
  * their full width, measures them and the row's other children (`Tasks`, current pill, `(i)`,
  * `•••`), applies the layout `planBreadcrumbFit` estimates, then checks the real layout and steps down
  * `listBreadcrumbFits` while anything still overflows (wrapper, a segment or the row), following the
@@ -33,8 +35,12 @@ import { createUiIcon } from './icons'
  * with no ticket ID keeps a `BREADCRUMB_MIN_LABEL_PX` title instead), folded crumbs hidden
  * (`data-latm-crumb-hidden`, wrapper `data-latm-breadcrumb-collapsed`). Without a
  * `ResizeObserver` (tests) the full chain stays; segments never shrink past their content (only
- * the parent's clips). The header registers `destroy` in its controllers, so re-renders and
- * unmounts disconnect the observer.
+ * the parent's clips). The `…` segment is only moved when its place changes and keeps keyboard
+ * focus across a re-fit (passed to the crumb it opened when the row got room for it). Ancestors
+ * resolve through `store.getLiveEntity`, so a reference to a renamed ancestor's old name still finds
+ * it. The header registers `destroy` in its controllers, so re-renders and unmounts disconnect the
+ * observer; as a backstop it disconnects itself when it fires after the breadcrumb left the
+ * document.
  */
 
 /** Narrowest truncated title worth showing (px); below it a crumb drops to its ticket pill. */
@@ -50,14 +56,15 @@ const OVERFLOW_TOLERANCE_PX = 1
 
 export interface TaskBreadcrumbAncestors {
   el: HTMLElement
-  /** Re-measures and re-fits now (no-op while detached). */
+  /** Re-measures and re-fits now (no-op while detached or hidden). */
   refit: () => void
-  /** Disconnects the resize observer. */
+  /** Disconnects the resize observer and the font listener. */
   destroy: () => void
 }
 
 interface Segment {
   el: HTMLElement
+  btn: HTMLElement
   label: HTMLElement
   hasPill: boolean
 }
@@ -103,7 +110,7 @@ function createAncestorSegment(ctx: UiContext, ancestor: BreadcrumbAncestor, ind
   btn.appendChild(label)
   bindOpen(ctx, btn, ancestor.pageName)
   seg.append(createSeparator(doc), btn)
-  return { el: seg, label, hasPill: Boolean(ancestor.ticketId) }
+  return { el: seg, btn, label, hasPill: Boolean(ancestor.ticketId) }
 }
 
 /**
@@ -113,7 +120,7 @@ function createAncestorSegment(ctx: UiContext, ancestor: BreadcrumbAncestor, ind
 function createEllipsisSegment(
   ctx: UiContext,
   initial: BreadcrumbAncestor
-): { el: HTMLElement; retarget: (target: BreadcrumbAncestor) => void } {
+): { el: HTMLElement; btn: HTMLElement; retarget: (target: BreadcrumbAncestor) => void } {
   const { doc } = ctx
   const seg = doc.createElement('span')
   seg.className = 'latm-breadcrumb-segment latm-breadcrumb-ellipsis-seg'
@@ -135,15 +142,21 @@ function createEllipsisSegment(
     ctx.openPage(target.pageName, e.shiftKey)
   })
   seg.append(createSeparator(doc), btn)
-  return { el: seg, retarget }
+  return { el: seg, btn, retarget }
 }
 
 /** Builds the ancestor crumbs for `task`, or `null` when it has none (`Tasks / T-N`). */
 export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord): TaskBreadcrumbAncestors | null {
   const { doc, store } = ctx
   const ancestors = resolveTaskAncestors(task, {
-    getTask: (name) => store.getTask(name),
-    getProject: (name) => store.getProject(name),
+    getTask: (name) => {
+      const live = store.getLiveEntity(name)
+      return live?.entityType === 'task' ? live : null
+    },
+    getProject: (name) => {
+      const live = store.getLiveEntity(name)
+      return live?.entityType === 'project' ? live : null
+    },
   })
   if (ancestors.length === 0) return null
 
@@ -157,18 +170,27 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
   const ellipsisCrumb = ancestors.length >= 2 ? createEllipsisSegment(ctx, ancestors[ancestors.length - 2]!) : null
   const ellipsis = ellipsisCrumb?.el ?? null
 
+  /** Index of the ancestor `…` opens. */
+  let ellipsisTarget = ancestors.length - 2
+
   const apply = (plan: BreadcrumbFitPlan) => {
     if (ellipsis) {
       if (plan.ellipsis) {
         // `…` stands in for the hidden crumbs (a leftmost run of task ancestors, plus the Project
         // once it folds too): it sits right after the deepest of them and opens it.
-        // (None hidden: the measuring pass, which only reads the `…` width.)
+        // (None hidden: the measuring pass, which only reads the `…` width, so it can stay where
+        // it is.) Moving it would drop its focus, so only do so when its place changes.
         let deepest = -1
         plan.crumbs.forEach((fit, i) => {
           if (fit.mode === 'hidden') deepest = i
         })
-        wrapper.insertBefore(ellipsis, segments[deepest + 1]?.el ?? null)
-        if (deepest >= 0) ellipsisCrumb!.retarget(ancestors[deepest]!)
+        const next = segments[deepest + 1]?.el ?? null
+        const placed = ellipsis.parentElement === wrapper
+        if (!placed || (deepest >= 0 && ellipsis.nextElementSibling !== next)) wrapper.insertBefore(ellipsis, next)
+        if (deepest >= 0) {
+          ellipsisTarget = deepest
+          ellipsisCrumb!.retarget(ancestors[deepest]!)
+        }
       } else ellipsis.remove()
     }
     if (plan.collapsed) wrapper.setAttribute(COLLAPSED_ATTR, '')
@@ -195,10 +217,16 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
     return spills(row) || spills(wrapper) || segments.some((seg) => !seg.el.hasAttribute(HIDDEN_ATTR) && spills(seg.el))
   }
 
+  /** The row's `clientWidth` at the last fit; -1 forces the next one. */
+  let lastWidth = -1
+
   const refit = () => {
     const row = wrapper.parentElement
     const win = doc.defaultView
-    if (!row || !wrapper.isConnected || !win) return
+    // Hidden or not laid out: every width reads 0, so keep the last fit.
+    if (!row || !wrapper.isConnected || !win || row.clientWidth <= 0) return
+    lastWidth = row.clientWidth
+    const ellipsisFocused = ellipsisCrumb !== null && doc.activeElement === ellipsisCrumb.btn
     const px = (v: string) => Number.parseFloat(v) || 0
 
     // Back to the natural (full) layout, so every width below is the unconstrained one.
@@ -240,8 +268,11 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
     const plans = listBreadcrumbFits(input)
     for (let i = firstFittingBreadcrumbIndex(plans, input); i < plans.length; i++) {
       apply(plans[i]!)
-      if (!overflows(row)) return
+      if (!overflows(row)) break
     }
+    if (!ellipsisFocused) return
+    const focusTarget = ellipsis!.parentElement === wrapper ? ellipsisCrumb!.btn : segments[ellipsisTarget]!.btn
+    if (doc.activeElement !== focusTarget) focusTarget.focus({ preventScroll: true })
   }
 
   // The plugin runs in an iframe but renders into the host document: use the wrapper's realm.
@@ -249,15 +280,32 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
   if (!Observer) return { el: wrapper, refit, destroy: () => {} }
   let observingRow = false
   const observer = new Observer(() => {
-    if (!wrapper.isConnected) return
-    if (!observingRow && wrapper.parentElement) {
+    const row = wrapper.parentElement
+    if (!wrapper.isConnected || !row) {
+      if (observingRow) destroy()
+      return
+    }
+    if (!observingRow) {
       // Built detached: once placed, follow the row's width (container resizes) instead.
       observingRow = true
       observer.unobserve(wrapper)
-      observer.observe(wrapper.parentElement)
+      observer.observe(row)
     }
+    if (row.clientWidth !== lastWidth) refit()
+  })
+  const offFonts = onLabelFontsLoaded(doc, () => {
+    if (!wrapper.isConnected) {
+      if (observingRow) destroy()
+      return
+    }
+    // A row hidden right now re-fits when it is shown again.
+    lastWidth = -1
     refit()
   })
+  const destroy = () => {
+    observer.disconnect()
+    offFonts()
+  }
   observer.observe(wrapper)
-  return { el: wrapper, refit, destroy: () => observer.disconnect() }
+  return { el: wrapper, refit, destroy }
 }

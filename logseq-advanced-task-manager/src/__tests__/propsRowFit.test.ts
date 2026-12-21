@@ -239,15 +239,39 @@ describe('Properties table row fit (RED-8)', () => {
   describe('observer lifecycle', () => {
     const tableObservers = () => FakeResizeObserver.live()
 
-    it('watches each fitted value cell with one observer per table', () => {
+    it('watches one representative value cell of the 2+ item rows', () => {
       const table = render()
       expect(tableObservers()).toHaveLength(1)
-      expect(observerOf(table).targets).toEqual([
-        cell(table, 'labels'),
-        cell(table, 'cprop:area'),
-        cell(table, 'cprop:browsers'),
-        cell(table, 'cprop:owners'),
-      ])
+      expect(observerOf(table).targets).toEqual([cell(table, 'labels')])
+    })
+
+    it('single-item rows get no +N badge, and a table with only those no observer', () => {
+      task.labels = ['Frontend']
+      task.customProperties = { area: 'A very long select option value', owners: '[[Ada Lovelace]]' }
+      const table = render()
+      expect(table.querySelectorAll('[data-latm-props-fit]')).toHaveLength(3)
+      expect(table.querySelector('[data-latm-props-fit-more]')).toBeNull()
+      expect(FakeResizeObserver.all).toHaveLength(0)
+      // CSS alone cuts the item.
+      expect(table.querySelectorAll(`.${PROPS_FIT_SHRINK_CLASS}`)).toHaveLength(3)
+    })
+
+    it('reads every row before writing to any', () => {
+      const table = render()
+      const log: string[] = []
+      for (const key of ['labels', 'cprop:browsers', 'cprop:owners']) {
+        const el = cell(table, key)
+        vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
+          // Any earlier write would already show as a hidden item.
+          const written = table.querySelector('[data-latm-props-fit-item][style*="none"]') !== null
+          log.push(`${key}:${written}`)
+          return { width: 60 } as DOMRect
+        })
+      }
+      observerOf(table).fire()
+      expect(log).toEqual(['labels:false', 'cprop:browsers:false', 'cprop:owners:false'])
+      expect(shownBadge(cell(table, 'labels'))).not.toBeNull()
+      expect(shownBadge(cell(table, 'cprop:owners'))).not.toBeNull()
     })
 
     it('replaces its observer when the table re-renders in place (empty toggle)', () => {
@@ -273,9 +297,20 @@ describe('Properties table row fit (RED-8)', () => {
     it('disconnects itself when it fires after the table left the document', () => {
       const table = render()
       const observer = observerOf(table)
+      observer.fire()
       table.remove()
       observer.fire()
       expect(observer.disconnected).toBe(true)
+    })
+
+    it('stays alive when it fires before the table is first attached', () => {
+      const table = renderEntityPropertiesTable(ctx, task)
+      const observer = observerOf(table)
+      observer.fire()
+      expect(observer.disconnected).toBe(false)
+      container.replaceChildren(table)
+      layOut(table, 'labels', 40)
+      expect(shownItems(cell(table, 'labels'))).toEqual(['Frontend'])
     })
 
     it('drops the previous rail table observer on every rail render', () => {

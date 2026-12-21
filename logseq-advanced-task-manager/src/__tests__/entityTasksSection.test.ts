@@ -916,3 +916,26 @@ describe('RED-CLEAN-2 selection parity, bulk bar clipping, and scroll/search pre
     expect(document.activeElement).not.toBe(q('[data-latm-tasks-search-input]'))
   })
 })
+
+describe('list teardown (RED-CLEAN-5)', () => {
+  it.each(['project', 'task'] as const)('%s: clearing the header releases the list and its hover tracking', (kind) => {
+    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10, ...inProject, due: '2026-01-04' })
+    const sub = createTaskRecord({ numericId: 11, parentTask: parent.originalName, due: '2026-01-05' })
+    const ctx = ctxWith([parent, sub])
+    if (kind === 'project') renderProjectHeader(container, ctx, project, projectState())
+    else renderTaskHeader(container, ctx, parent, taskState())
+    const list = q('[data-latm-grouped-list="true"]')!
+    const dates = q('button.latm-date-range [data-latm-date-side="second"]', list)!.closest<HTMLElement>('button')!
+    dates.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect
+    const move = () => dates.dispatchEvent(new MouseEvent('mousemove', { clientX: 90, bubbles: true }))
+    move()
+    expect(dates.getAttribute('data-latm-hover-side')).toBe('second')
+    dates.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }))
+    expect(dates.hasAttribute('data-latm-hover-side')).toBe(false)
+
+    if (kind === 'project') clearProjectHeaderControllers(container)
+    else clearTaskHeaderControllers(container)
+    move()
+    expect(dates.hasAttribute('data-latm-hover-side')).toBe(false)
+  })
+})

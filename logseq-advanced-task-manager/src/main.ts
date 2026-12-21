@@ -36,6 +36,7 @@ import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
 import { installTitleModifierCursor } from './ui/inlineTitleCell'
+import { destroyLabelTextMeasurers } from './ui/labelFit'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
 import {
   closeActiveModal,
@@ -764,6 +765,9 @@ async function main(): Promise<void> {
     removeTitleModifierCursor()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
+    // Last, once nothing can fit pills again (that would re-attach it): the fits' one
+    // `document.fonts` listener.
+    destroyLabelTextMeasurers(hostDoc)
   })
 
   observer.start()

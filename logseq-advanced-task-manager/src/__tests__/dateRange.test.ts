@@ -116,6 +116,14 @@ describe('date range display (U-67)', () => {
     move(250)
     expect(btn.getAttribute('data-latm-hover-side')).toBe('second')
     expect(btn.title).toBe('Target Date')
+    // Compact with the unset second side hidden (header row fit): all of it is the first date.
+    const second = btn.querySelector('[data-latm-date-side="second"]')!
+    btn.setAttribute('data-latm-fit-compact', '')
+    second.setAttribute('data-latm-fit-drop', '')
+    move(251)
+    expect(btn.getAttribute('data-latm-hover-side')).toBe('first')
+    btn.removeAttribute('data-latm-fit-compact')
+    second.removeAttribute('data-latm-fit-drop')
     btn.dispatchEvent(new MouseEvent('mouseleave'))
     expect(btn.hasAttribute('data-latm-hover-side')).toBe(false)
     expect(btn.hasAttribute('title')).toBe(false)

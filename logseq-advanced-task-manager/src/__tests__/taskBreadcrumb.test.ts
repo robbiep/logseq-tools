@@ -427,7 +427,7 @@ describe('Task header breadcrumb fit (RED-10)', () => {
       configurable: true,
       get: () => (segments(wrapper).some((s) => !s.hasAttribute('data-latm-crumb-hidden')) ? 999 : 0),
     })
-    resize(2000)
+    resize(1999)
     expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden', 'hidden'])
     expect(ellipsisBtn(wrapper).title).toBe(`Open T-2 ${parent.title}`)
   })
@@ -454,6 +454,79 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     resize(ROW_FIXED_PX + 80)
     expect(segments(wrapper).map(state)).toEqual(['pill'])
     expect(segments(wrapper)[0]!.querySelector('.latm-ticket-pill')?.textContent).toBe('P-1')
+  })
+
+  it('touches no DOM while the row is hidden or its width is unchanged', async () => {
+    const { wrapper, resize } = mount(leaf, 300)
+    const before = wrapper.outerHTML
+    const mutations: MutationRecord[] = []
+    const mo = new MutationObserver((records) => mutations.push(...records))
+    mo.observe(wrapper, { attributes: true, childList: true, subtree: true })
+    resize(0)
+    resize(300)
+    await Promise.resolve()
+    mo.disconnect()
+    expect(mutations).toEqual([])
+    expect(wrapper.outerHTML).toBe(before)
+  })
+
+  it('keeps focus on … across re-fits, passing it to the crumb it opened once that shows', () => {
+    const { wrapper, resize } = mount(leaf, 300)
+    const btn = ellipsisBtn(wrapper)
+    btn.focus()
+    const blurred = vi.fn()
+    btn.addEventListener('blur', blurred)
+    resize(301)
+    expect(document.activeElement).toBe(btn)
+    expect(blurred).not.toHaveBeenCalled()
+    // `…` moves in front of the lone fold, then back.
+    resize(200)
+    expect(document.activeElement).toBe(btn)
+    resize(300)
+    expect(document.activeElement).toBe(btn)
+    resize(2000)
+    expect(ellipsisSeg(wrapper)).toBeNull()
+    expect(document.activeElement).toBe(segments(wrapper)[2]!.querySelector('button'))
+  })
+
+  it('disconnects itself when it fires after the breadcrumb left the document', () => {
+    const { container, observer } = mount(leaf, 2000)
+    container.remove()
+    observer.fire()
+    expect(observer.disconnected).toBe(true)
+  })
+
+  it('re-fits when fonts finish loading, at the same row width', () => {
+    const fonts = new EventTarget()
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts })
+    try {
+      const { wrapper } = mount(leaf, 2000)
+      Object.defineProperty(wrapper, 'scrollWidth', {
+        configurable: true,
+        get: () => (segments(wrapper).some((s) => !s.hasAttribute('data-latm-crumb-hidden')) ? 999 : 0),
+      })
+      fonts.dispatchEvent(new Event('loadingdone'))
+      expect(segments(wrapper).map(state)).toEqual(['hidden', 'hidden', 'hidden'])
+    } finally {
+      delete (document as unknown as { fonts?: unknown }).fonts
+    }
+  })
+
+  it('resolves references to a renamed ancestor through its ticket ID', () => {
+    const stale = createTaskRecord({
+      numericId: 8,
+      title: 'Stale',
+      project: 'Projects/(P-1) Old project name',
+      parentTask: 'Tasks/(T-2) Old parent name',
+    })
+    const { ctx, wrapper } = mount(stale, 2000)
+    expect(segments(wrapper).map((s) => s.querySelector('.latm-breadcrumb-label')!.textContent)).toEqual([
+      project.title,
+      grand.title,
+      parent.title,
+    ])
+    segments(wrapper)[2]!.querySelector('button')!.click()
+    expect(ctx.openPage).toHaveBeenLastCalledWith(parent.originalName, false)
   })
 
   it('disconnects the observer on re-render and on unmount', () => {

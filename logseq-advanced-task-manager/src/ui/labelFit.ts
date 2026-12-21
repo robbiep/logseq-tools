@@ -103,8 +103,79 @@ const PILL_FONT_SIZE = 11
 const FALLBACK_EM_PER_CHAR = 0.6
 const CACHE_LIMIT = 4000
 
-/** Per document, keyed by `<weight> <size>`. */
-const measurers = new WeakMap<Document, Map<string, LabelTextMeasurer>>()
+/** Font state of one document: its measurers and its single `doc.fonts` listener. */
+interface DocumentFontState {
+  /** Keyed by `<weight> <size>`; `reset` drops the cached widths and re-reads the font family. */
+  measurers: Map<string, { measure: LabelTextMeasurer; reset: () => void }>
+  /** Called after the measurers were reset (`onLabelFontsLoaded`). */
+  subscribers: Set<() => void>
+  /** The `FontFaceSet` `onLoadingDone` is attached to, if any. */
+  fonts: FontFaceSet | null
+  onLoadingDone: () => void
+}
+
+const fontStates = new WeakMap<Document, DocumentFontState>()
+
+function fontStateOf(doc: Document): DocumentFontState {
+  let state = fontStates.get(doc)
+  if (!state) {
+    const created: DocumentFontState = {
+      measurers: new Map(),
+      subscribers: new Set(),
+      fonts: null,
+      onLoadingDone: () => {
+        for (const { reset } of created.measurers.values()) reset()
+        for (const fn of Array.from(created.subscribers)) fn()
+      },
+    }
+    state = created
+    fontStates.set(doc, state)
+  }
+  return state
+}
+
+/** Attaches the document's one `loadingdone` listener (no-op when already attached). */
+function listenForFonts(doc: Document, state: DocumentFontState): void {
+  const fonts = doc.fonts ?? null
+  if (state.fonts === fonts) return
+  state.fonts?.removeEventListener?.('loadingdone', state.onLoadingDone)
+  state.fonts = fonts
+  fonts?.addEventListener?.('loadingdone', state.onLoadingDone)
+}
+
+/**
+ * Calls `fn` each time `doc` finishes loading fonts, after every measurer of `doc` dropped its
+ * widths, so a re-fit in `fn` measures with the new font. Returns the unsubscribe function.
+ */
+export function onLabelFontsLoaded(doc: Document, fn: () => void): () => void {
+  const state = fontStateOf(doc)
+  state.subscribers.add(fn)
+  listenForFonts(doc, state)
+  return () => {
+    state.subscribers.delete(fn)
+  }
+}
+
+/**
+ * Plugin unload: removes `doc`'s font listener and forgets its measurers and subscribers. The
+ * host document outlives the plugin, so a listener left on it would keep the plugin alive.
+ */
+export function destroyLabelTextMeasurers(doc: Document): void {
+  const state = fontStates.get(doc)
+  if (!state) return
+  fontStates.delete(doc)
+  state.fonts?.removeEventListener?.('loadingdone', state.onLoadingDone)
+  state.fonts = null
+  state.measurers.clear()
+  state.subscribers.clear()
+}
+
+/** Numeric font weight of a computed style (`fallback` when it gives none, e.g. jsdom). */
+export function fontWeightOf(style: CSSStyleDeclaration, fallback = 400): number {
+  if (style.fontWeight === 'bold') return 700
+  const n = parseFloat(style.fontWeight)
+  return Number.isFinite(n) ? n : fallback
+}
 
 type MeasureContext = Pick<OffscreenCanvasRenderingContext2D, 'font' | 'measureText'>
 
@@ -115,21 +186,18 @@ type MeasureContext = Pick<OffscreenCanvasRenderingContext2D, 'font' | 'measureT
  * present in Logseq's Electron), else an average-glyph estimate (e.g. jsdom). The font family
  * is read from `doc.body`. Widths are cached per text; the cache is dropped and the family
  * re-read whenever `doc.fonts` finishes loading fonts (`loadingdone`), so widths measured with
- * a fallback font before a web/theme font arrived are not reused.
+ * a fallback font before a web/theme font arrived are not reused. All measurers of a document
+ * share one `loadingdone` listener, removed by `destroyLabelTextMeasurers` on plugin unload.
  */
 export function getLabelTextMeasurer(
   doc: Document,
   fontSize: number = PILL_FONT_SIZE,
   fontWeight: number = PILL_FONT_WEIGHT
 ): LabelTextMeasurer {
-  let byFont = measurers.get(doc)
-  if (!byFont) {
-    byFont = new Map()
-    measurers.set(doc, byFont)
-  }
+  const state = fontStateOf(doc)
   const key = `${fontWeight} ${fontSize}`
-  const existing = byFont.get(key)
-  if (existing) return existing
+  const existing = state.measurers.get(key)
+  if (existing) return existing.measure
   const win = doc.defaultView as (Window & { OffscreenCanvas?: typeof OffscreenCanvas }) | null
   const Offscreen = win?.OffscreenCanvas ?? (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas }).OffscreenCanvas
   let ctx: MeasureContext | null = null
@@ -148,7 +216,7 @@ export function getLabelTextMeasurer(
     ctx.font = `${fontWeight} ${fontSize}px ${family}`
   }
   applyFont()
-  if (ctx) doc.fonts?.addEventListener?.('loadingdone', applyFont)
+  if (ctx) listenForFonts(doc, state)
   const measure: LabelTextMeasurer = (text) => {
     const hit = cache.get(text)
     if (hit !== undefined) return hit
@@ -159,6 +227,6 @@ export function getLabelTextMeasurer(
     cache.set(text, width)
     return width
   }
-  byFont.set(key, measure)
+  state.measurers.set(key, { measure, reset: applyFont })
   return measure
 }
