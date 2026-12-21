@@ -435,6 +435,21 @@ export interface FilterState {
   customFilters?: CustomPropertyFilters
 }
 
+/**
+ * Property defaults applied when creating a task from a filtered/grouped view or modal.
+ * Every field is optional and matches `Omit<CreateTaskInput, 'title'>`.
+ */
+export interface TaskCreationDefaults {
+  status?: string
+  project?: string | null
+  priority?: Priority | null
+  scheduled?: string | null
+  due?: string | null
+  parentTask?: string | null
+  labels?: string[]
+  extraProperties?: Record<string, string>
+}
+
 export interface TaskGroup {
   key: string
   label: string

@@ -23,6 +23,7 @@ import {
   computeStatusGroupTabCounts,
   countProjectsForStatusGroupTab,
   countTasksForStatusGroupTab,
+  deriveTaskDefaultsFromFilter,
   filterAndSortProjectsByStatusGroupTab,
   filterProjects,
   filterTasksForHierarchicalTab,
@@ -1249,14 +1250,15 @@ export function renderTasksHub(
       ctx.openCreateProjectModal(projStatusDefault ? { status: projStatusDefault } : undefined)
     } else {
       const activeTaskTab = normalizeStatusGroupTab('task', state.preset, settings)
-      const defaultTaskTab = getDefaultStatusGroupTab('task', settings)
-      const statusDefault =
-        state.activePane === 'tasks' &&
-        activeTaskTab !== ALL_STATUS_GROUP_TAB &&
-        activeTaskTab !== defaultTaskTab
-          ? getPrimaryStatusForGroup('task', activeTaskTab, settings)
+      const defaults =
+        state.activePane === 'tasks'
+          ? deriveTaskDefaultsFromFilter(state.filter, settings, {
+              preset: activeTaskTab,
+              projects: store.getAllProjects(),
+              dateFormat: store.dateFormat,
+            })
           : undefined
-      ctx.openCreateTaskModal(statusDefault ? { status: statusDefault } : undefined)
+      ctx.openCreateTaskModal(defaults && Object.keys(defaults).length > 0 ? defaults : undefined)
     }
   })
 
@@ -1712,6 +1714,11 @@ function renderTasksPane(
       state.preset !== ALL_STATUS_GROUP_TAB && state.preset !== defaultTaskTab
         ? getPrimaryStatusForGroup('task', state.preset, settings)
         : undefined
+    const filterDefaults = deriveTaskDefaultsFromFilter(state.filter, settings, {
+      preset: state.preset,
+      projects: store.getAllProjects(),
+      dateFormat: store.dateFormat,
+    })
 
     return {
       groupBy: state.filter.groupBy,
@@ -1724,6 +1731,7 @@ function renderTasksPane(
       primaryLowerNames,
       activeSortBy: state.filter.sortBy,
       defaultStatusForQuickAdd,
+      filterDefaults,
       emptyMessage:
         store.isInitialLoading && store.getAllTasks().length === 0
           ? 'Loading tasks…'

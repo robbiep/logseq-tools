@@ -8,6 +8,7 @@ import type {
   ProjectRecord,
   StatusDefinition,
   StatusGroupDefinition,
+  TaskCreationDefaults,
   TaskRecord,
 } from '../model/types'
 import {
@@ -248,11 +249,7 @@ function makeProjectSelect(
 
 export function openCreateTaskModal(
   ctx: UiContext,
-  defaults: {
-    project?: string | null
-    status?: string
-    priority?: Priority | null
-    parentTask?: string | null
+  defaults: TaskCreationDefaults & {
     onCreated?: (task: TaskRecord) => void
   } = {}
 ): void {
@@ -283,10 +280,10 @@ export function openCreateTaskModal(
   )
   const priorityField = createModalPriorityField(ctx, defaults.priority ?? null)
   const projectField = createModalProjectField(ctx, defaults.project ?? null)
-  const scheduledField = createModalDateField(ctx, 'scheduled')
-  const dueField = createModalDateField(ctx, 'due')
-  const labelsField = createModalLabelsField(ctx)
-  const cprops = createModalCustomPropertyFields(ctx, 'task')
+  const scheduledField = createModalDateField(ctx, 'scheduled', defaults.scheduled ?? null)
+  const dueField = createModalDateField(ctx, 'due', defaults.due ?? null)
+  const labelsField = createModalLabelsField(ctx, defaults.labels ?? [])
+  const cprops = createModalCustomPropertyFields(ctx, 'task', defaults.extraProperties)
   const cpropsSection = makeCustomPropertiesSection(doc, cprops)
 
   const grid1 = doc.createElement('div')

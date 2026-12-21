@@ -1,4 +1,5 @@
 import {
+  formatJournalDateLink,
   isDateOverdue,
   isDateToday,
   isDateUpcoming,
@@ -9,10 +10,19 @@ import {
 import {
   compareCustomPropertySortKeys,
   createCustomPropertyFilterPredicate,
+  CUSTOM_FILTER_ANY,
+  CUSTOM_FILTER_CHECKED,
+  CUSTOM_FILTER_DATE_PAST,
+  CUSTOM_FILTER_DATE_TODAY,
+  CUSTOM_FILTER_DATE_UPCOMING,
+  CUSTOM_FILTER_EMPTY,
+  CUSTOM_FILTER_UNCHECKED,
   customPropertySortKey,
   findCustomPropertyDef,
+  getActiveCustomPropertyFilters,
   isCustomPropertySortBy,
   parseCustomPropertySortBy,
+  serializeCustomPropertyValue,
 } from './customProperties'
 import { compareOrderKeys, generateNKeysBetween } from './fractionalIndex'
 import { type FilteredTaskTree, withAnchorGroupingFields } from './hierarchy'
@@ -30,6 +40,7 @@ import {
   type ProjectSortBy,
   type SortDirection,
   type StatusGroupTab,
+  type TaskCreationDefaults,
   type TaskGroup,
   type TaskRecord,
   type TaskSortBy,
@@ -43,6 +54,8 @@ import {
 } from './views'
 import {
   FIXED_STATUS_GROUPS,
+  getDefaultStatusGroupTab,
+  getPrimaryStatusForGroup,
   getStatusGroupList,
   groupStatusesByStatusGroup,
   isStatusClosed,
@@ -298,6 +311,166 @@ export function filterTasks(
     today,
     dateFormat,
   })
+}
+
+export interface DeriveTaskDefaultsOptions {
+  /** Active Hub status-group tab (e.g. `'in-progress'`, `'all'`). */
+  preset?: StatusGroupTab
+  /** Hydrated projects used to resolve `filter.projects` ticket IDs to page names. */
+  projects?: Iterable<ProjectRecord>
+  today?: Date
+  dateFormat?: string
+}
+
+function shiftLocalDays(base: Date, days: number): Date {
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days)
+}
+
+/**
+ * Derives task creation defaults from an active `FilterState` (and optional status-group tab)
+ * using the Notion "forcing function" rule: every active filter contributes its first matching
+ * concrete value so a newly created task satisfies the view's filters and stays visible.
+ */
+export function deriveTaskDefaultsFromFilter(
+  filters: FilterState,
+  settings: PluginSettings,
+  opts: DeriveTaskDefaultsOptions = {}
+): TaskCreationDefaults {
+  const today = opts.today ?? new Date()
+  const dateFormat = opts.dateFormat
+  const defaults: TaskCreationDefaults = {}
+
+  // 1. Status (explicit status filter > statusGroup filter > non-default preset tab).
+  const activePresetGroup =
+    opts.preset && opts.preset !== ALL_STATUS_GROUP_TAB ? opts.preset : null
+  const allowedGroups = new Set<string>(filters.statusGroups.map((g) => g.toLowerCase()))
+
+  if (filters.statuses.length > 0) {
+    const resolved = filters.statuses.map((s) => resolveStatusDefinition('task', s, settings))
+    const matchingBoth = resolved.find(
+      (def) =>
+        (allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase())) &&
+        (!activePresetGroup || def.group.toLowerCase() === activePresetGroup.toLowerCase())
+    )
+    const matchingGroup =
+      matchingBoth ??
+      resolved.find((def) => allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase()))
+    defaults.status = (matchingGroup ?? resolved[0]).name
+  } else if (filters.statusGroups.length > 0) {
+    const targetGroup =
+      activePresetGroup && allowedGroups.has(activePresetGroup.toLowerCase())
+        ? activePresetGroup
+        : filters.statusGroups[0]
+    defaults.status = getPrimaryStatusForGroup('task', targetGroup, settings)
+  } else if (activePresetGroup) {
+    const defaultTaskTab = getDefaultStatusGroupTab('task', settings)
+    if (activePresetGroup !== defaultTaskTab) {
+      defaults.status = getPrimaryStatusForGroup('task', activePresetGroup, settings)
+    }
+  }
+
+  // 2. Project (ticket IDs or '__unassigned__'; first resolvable entry wins).
+  if (filters.projects.length > 0) {
+    let projectsByTicket: Map<string, ProjectRecord> | null = null
+    const getProjectsByTicket = () => {
+      if (!projectsByTicket) {
+        projectsByTicket = new Map<string, ProjectRecord>()
+        if (opts.projects) {
+          for (const p of opts.projects) {
+            projectsByTicket.set(p.ticketId.toLowerCase(), p)
+          }
+        }
+      }
+      return projectsByTicket
+    }
+    for (const rawEntry of filters.projects) {
+      const entry = rawEntry.trim()
+      if (!entry) continue
+      if (entry.toLowerCase() === UNASSIGNED_PROJECT_FILTER) {
+        defaults.project = null
+        break
+      }
+      const proj = getProjectsByTicket().get(entry.toLowerCase())
+      if (proj) {
+        defaults.project = proj.originalName
+        break
+      }
+    }
+  }
+
+  // 3. Priority (first entry; 'None' maps to null).
+  if (filters.priorities.length > 0) {
+    const firstPriority = filters.priorities[0]
+    defaults.priority = firstPriority === 'None' ? null : firstPriority
+  }
+
+  // 4. Labels (OR filter: apply the first non-empty label so the task matches without over-tagging).
+  const firstLabel = filters.labels.map((l) => l.trim()).find(Boolean)
+  if (firstLabel) {
+    defaults.labels = [firstLabel]
+  }
+
+  // 5. Due state (first entry maps to a matching date, or null for 'none').
+  if (filters.dueStates.length > 0) {
+    const firstDue = filters.dueStates[0]
+    if (firstDue === 'none') {
+      defaults.due = null
+    } else if (firstDue === 'today') {
+      defaults.due = formatJournalDateLink(today, dateFormat)
+    } else if (firstDue === 'upcoming') {
+      defaults.due = formatJournalDateLink(shiftLocalDays(today, 1), dateFormat)
+    } else if (firstDue === 'overdue') {
+      defaults.due = formatJournalDateLink(shiftLocalDays(today, -1), dateFormat)
+    }
+  }
+
+  // 6. Custom property filters (first matching concrete token per active property).
+  const activeCustom = getActiveCustomPropertyFilters(
+    filters.customFilters,
+    settings.customProperties,
+    'task'
+  )
+  if (activeCustom.length > 0) {
+    const extraProperties: Record<string, string> = {}
+    for (const { def, tokens } of activeCustom) {
+      const firstToken = tokens[0]
+      if (!firstToken || firstToken === CUSTOM_FILTER_EMPTY) continue
+      // '__any__' cannot invent a value; fall back to the first concrete token if one follows.
+      const token =
+        firstToken === CUSTOM_FILTER_ANY
+          ? tokens.find((t) => t && t !== CUSTOM_FILTER_ANY && t !== CUSTOM_FILTER_EMPTY)
+          : firstToken
+      if (!token) continue
+
+      let serialized: string | null = null
+      if (def.type === 'checkbox') {
+        // Unchecked is the default (never written as `false`).
+        if (token === CUSTOM_FILTER_CHECKED) serialized = 'true'
+        else if (token === CUSTOM_FILTER_UNCHECKED) serialized = null
+      } else if (def.type === 'date') {
+        if (token === CUSTOM_FILTER_DATE_TODAY) {
+          serialized = formatJournalDateLink(today, dateFormat)
+        } else if (token === CUSTOM_FILTER_DATE_UPCOMING) {
+          serialized = formatJournalDateLink(shiftLocalDays(today, 1), dateFormat)
+        } else if (token === CUSTOM_FILTER_DATE_PAST) {
+          serialized = formatJournalDateLink(shiftLocalDays(today, -1), dateFormat)
+        }
+      } else if (def.type === 'multi-select' || (def.type === 'page-link' && def.multiple)) {
+        serialized = serializeCustomPropertyValue(def, [token], { today, dateFormat })
+      } else {
+        serialized = serializeCustomPropertyValue(def, token, { today, dateFormat })
+      }
+
+      if (serialized !== null) {
+        extraProperties[def.key] = serialized
+      }
+    }
+    if (Object.keys(extraProperties).length > 0) {
+      defaults.extraProperties = extraProperties
+    }
+  }
+
+  return defaults
 }
 
 export function filterProjects(
