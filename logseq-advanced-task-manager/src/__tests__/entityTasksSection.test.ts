@@ -9,9 +9,9 @@ import {
   TASKS_SECTION_NARROW_RULES,
 } from '../styles'
 import type { UiContext } from '../ui/context'
-import { closeActiveTasksDisplayPopover, TASKS_SECTION_MAX_HEIGHT_PX } from '../ui/entityTasksSection'
+import { TASKS_SECTION_MAX_HEIGHT_PX } from '../ui/entityTasksSection'
 import { renderGroupedList } from '../ui/groupedList'
-import { closeAllPopovers, hasAnyActivePopover } from '../ui/popoverManager'
+import { closeAllPopovers, hasAnyActivePopover, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
 import {
   clearProjectHeaderControllers,
   renderProjectHeader,
@@ -265,9 +265,6 @@ describe('Display popover (RED-5)', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(displayPopover()).toBeNull()
 
-    displayBtn().click()
-    closeActiveTasksDisplayPopover()
-    expect(displayPopover()).toBeNull()
   })
 
   it('survives a header re-render, re-anchored, and closes on collapse or unmount', () => {
@@ -368,6 +365,56 @@ describe('Display popover (RED-5)', () => {
     } finally {
       rect.mockRestore()
     }
+  })
+
+  it('closes when any other popover opens, even from the keyboard (RED-CLEAN-4)', () => {
+    renderProjectHeader(container, ctxWith(tasks), project, projectState())
+    displayBtn().click()
+    q('[data-latm-header-pill="priority"]')!.click()
+    expect(displayPopover()).toBeNull()
+    expect(isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
+  })
+
+  it('renders the list once per sort click, whether or not the store re-renders the header (RED-CLEAN-4)', () => {
+    const ctx = ctxWith(tasks)
+    const state = projectState()
+    // Only the list renderer reads `collapsedGroups`, a fixed number of times per render.
+    const listRenders = vi.fn()
+    const collapsedGroups = state.collapsedGroups
+    Object.defineProperty(state, 'collapsedGroups', {
+      get: () => {
+        listRenders()
+        return collapsedGroups
+      },
+    })
+    const render = () => renderProjectHeader(container, ctx, ctx.store.getProject(project.lowerName)!, state)
+    render()
+    const perRender = listRenders.mock.calls.length
+    displayBtn().click()
+    const clickSort = (sel: string) => {
+      listRenders.mockClear()
+      displayPopover()!.querySelector<HTMLElement>(sel)!.click()
+      expect(listRenders).toHaveBeenCalledTimes(perRender)
+    }
+
+    // No subscriber: the handler refreshes the list itself.
+    clickSort('[data-latm-sort-opt="priority"]')
+    // Like the app: the graph-state notify re-renders the header, which is the only list render.
+    ctx.store.subscribe(render)
+    clickSort('[data-latm-sort-opt="name"]')
+    expect(state.sortBy).toBe('name')
+    clickSort('[data-latm-sort-opt="name"]')
+    expect(state.sortBy).toBe('custom')
+    expect(displayPopover()).not.toBeNull()
+  })
+
+  it('lists tasks added since the header rendered when only the list refreshes (RED-CLEAN-4)', () => {
+    const ctx = ctxWith(tasks)
+    renderProjectHeader(container, ctx, project, projectState())
+    ctx.store.upsertLocalEntity(createTaskRecord({ numericId: 9, ...inProject, status: 'TODO' }))
+    displayBtn().click()
+    displayPopover()!.querySelector<HTMLElement>('[data-latm-tasks-group-opt="priority"]')!.click()
+    expect(rowTickets()).toContain('T-9')
   })
 
   it('shows no sort dot on Task pages (Display has no sort there)', () => {

@@ -2601,6 +2601,8 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       <div id="right-sidebar">
         <div class="sidebar-item-list"></div>
       </div>`
+    // Wide enough for the rail (jsdom has no layout; it renders only at >= 860px).
+    Object.defineProperty(mainEl(), 'clientWidth', { value: 1000, configurable: true })
     store = createMockStore({
       tasks: [task],
       projects: [project],
@@ -3064,7 +3066,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       vi.unstubAllGlobals()
     })
 
-    it('toggles .latm-entity-wide across the 860px threshold without re-rendering header or rail', async () => {
+    it('toggles .latm-entity-wide across the 860px threshold, rendering the rail only while wide', async () => {
       setMainWidth(920)
       await openMain(task)
       openPanel()
@@ -3074,17 +3076,57 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
 
       const headerRoot = document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild
       const railRoot = rail()!.firstElementChild
+      expect(railRoot).not.toBeNull()
+      fireMainResize(900)
+      expect(rail()!.firstElementChild).toBe(railRoot)
 
       fireMainResize(859)
       expect(mainEl().classList.contains('latm-entity-wide')).toBe(false)
       expect(document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild).toBe(headerRoot)
-      expect(rail()!.firstElementChild).toBe(railRoot)
+      expect(rail()!.childElementCount).toBe(0)
+      // Store changes and scans leave the hidden rail alone.
+      store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, priority: 'Low' })
+      await manager.sync()
+      expect(rail()!.childElementCount).toBe(0)
+      const narrowHeader = document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild
 
       fireMainResize(860)
       expect(mainEl().classList.contains('latm-entity-wide')).toBe(true)
-      expect(document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild).toBe(headerRoot)
-      expect(rail()!.firstElementChild).toBe(railRoot)
+      expect(document.querySelector('[data-latm-mount="task-header"]')!.firstElementChild).toBe(narrowHeader)
+      expect(rail()!.querySelector('[data-latm-prop-row="priority"]')?.textContent).toContain('Low')
       expect(liveMainObservers()).toHaveLength(1)
+    })
+
+    it('keeps `+ N empty` in step between header and rail across 860px (RED-CLEAN-4)', async () => {
+      store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, propsExpanded: true })
+      setMainWidth(920)
+      await openMain(store.getTask(task.lowerName)!)
+      openPanel()
+      const header = () => document.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+      const phase = (root: HTMLElement) => root.querySelector('[data-latm-cprop-row="phase"]')
+      const toggleEmpty = (root: HTMLElement) =>
+        (root.querySelector('[data-latm-props-empty-toggle]') as HTMLButtonElement).click()
+
+      toggleEmpty(rail()!)
+      expect(phase(rail()!)).not.toBeNull()
+      fireMainResize(700)
+      expect(phase(header())).not.toBeNull()
+
+      toggleEmpty(header())
+      expect(phase(header())).toBeNull()
+      fireMainResize(920)
+      expect(rail()!.childElementCount).toBe(1)
+      expect(phase(rail()!)).toBeNull()
+    })
+
+    it('closes a rail picker when the page narrows below 860px (RED-CLEAN-4)', async () => {
+      setMainWidth(920)
+      await openMain(task)
+      openPanel()
+      ;(rail()!.querySelector('[data-latm-prop-row="status"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
+      fireMainResize(800)
+      expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(false)
     })
 
     it('starts without .latm-entity-wide when mounted narrower than 860px', async () => {
@@ -3231,6 +3273,100 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
 
       manager.destroy()
       expect(sidePanelOn()).toBe(false)
+    })
+
+    it('closes Page Info and pickers anchored in the side that hides (RED-CLEAN-4)', async () => {
+      await openMain(task)
+      const header = document.querySelector('[data-latm-mount="task-header"]') as HTMLElement
+      // `click()` alone, like Enter on the focused button: no outside mousedown closes them.
+      const openers: Array<[string, string]> = [
+        ['[data-latm-page-info-btn]', POPOVER_KEYS.pageInfo],
+        ['[data-latm-header-pill="status"]', POPOVER_KEYS.status],
+        ['[data-latm-header-pill="priority"]', POPOVER_KEYS.picker],
+        ['[data-latm-header-pill="dates"]', POPOVER_KEYS.date],
+      ]
+      for (const [selector, key] of openers) {
+        const opener = header.querySelector(selector) as HTMLElement
+        ;(opener.querySelector('button') ?? opener).click()
+        expect(isPopoverOpen(key), selector).toBe(true)
+        // The header re-renders behind an open picker: its anchor is replaced, the mount is not.
+        if (key === POPOVER_KEYS.picker) {
+          store.upsertLocalEntity({ ...store.getTask(task.lowerName)!, due: '2027-01-02' })
+          expect(isPopoverOpen(key)).toBe(true)
+        }
+        headerBtn().focus()
+        headerBtn().click()
+        expect(hasAnyActivePopover(), selector).toBe(false)
+        expect(document.activeElement).toBe(railBtn())
+        railBtn().click()
+      }
+
+      headerBtn().click()
+      ;(rail()!.querySelector('[data-latm-prop-row="labels"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
+      railBtn().click()
+      expect(hasAnyActivePopover()).toBe(false)
+      expect(rail()!.childElementCount).toBe(0)
+    })
+
+    it('keeps a Right Sidebar Display popover open across main navigation and panel toggles (RED-CLEAN-4)', async () => {
+      const item = buildSidebarPageItem(project.originalName)
+      ;(document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement).prepend(item)
+      await openMain(project)
+      ;(item.querySelector('[data-latm-tasks-display-btn]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="tasks-display-popover"]')
+      expect(pop).not.toBeNull()
+
+      const openBtn = () =>
+        document.querySelector('#main-content-container [data-latm-side-panel-toggle="open"]') as HTMLButtonElement
+      openBtn().click()
+      railBtn().click()
+      await openMain(task)
+      currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+      setMainTitle('Daily Notes')
+      await manager.sync()
+      expect(document.querySelector('[data-latm-mount="tasks-display-popover"]')).toBe(pop)
+
+      // The main view's own Display popover still closes with it.
+      await openMain(project)
+      ;(document.querySelector('#main-content-container [data-latm-tasks-display-btn]') as HTMLButtonElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.tasksDisplay)).toBe(true)
+      await openMain(task)
+      expect(isPopoverOpen(POPOVER_KEYS.tasksDisplay)).toBe(false)
+    })
+
+    it('closes pickers opened from the main header or rail on navigation, not Right Sidebar ones (RED-CLEAN-4)', async () => {
+      const item = buildSidebarPageItem(project.originalName)
+      ;(document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement).prepend(item)
+      const leave = async () => {
+        currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+        setMainTitle('Daily Notes')
+        await manager.sync()
+      }
+      // Keyboard navigation (`Cmd+[`): no outside mousedown closes them.
+      await openMain(task)
+      ;(document.querySelector('[data-latm-mount="task-header"] [data-latm-header-pill="priority"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
+      await leave()
+      expect(hasAnyActivePopover()).toBe(false)
+
+      await openMain(task)
+      ;(document.querySelector('[data-latm-mount="task-header"] [data-latm-header-pill="dates"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.date)).toBe(true)
+      await leave()
+      expect(hasAnyActivePopover()).toBe(false)
+
+      await openMain(task)
+      headerBtn().click()
+      ;(rail()!.querySelector('[data-latm-prop-row="status"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
+      await leave()
+      expect(hasAnyActivePopover()).toBe(false)
+
+      await openMain(task)
+      ;(item.querySelector('[data-latm-header-pill="priority"]') as HTMLElement).click()
+      await leave()
+      expect(isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
     })
 
     it('has no side panel button in Right Sidebar headers', async () => {

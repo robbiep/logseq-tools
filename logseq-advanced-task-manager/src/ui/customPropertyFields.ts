@@ -62,6 +62,7 @@ import { getLabelColor } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDatePicker } from './datePicker'
+import { latestEntity } from './entityPropertyDialogs'
 import { createUiIcon, type UiIconName } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createPropsFitRow } from './propsRowFit'
@@ -76,7 +77,7 @@ import {
   createPropertyActionButtons,
   type PropertyDialogActions,
 } from './propertyActions'
-import { stopEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
+import { isHistoryShortcut, stopEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
 
 /** Icon of each custom property type (header pills; sort options reuse it). */
 export const CUSTOM_PROPERTY_TYPE_ICONS: Record<CustomPropertyDef['type'], UiIconName> = {
@@ -167,17 +168,19 @@ export interface CustomPropertyValueTarget {
 /**
  * `entity`'s value of `def` as an editor target: reads the record as captured, writes each
  * change with `EntityMutations.updateCustomProperty`, and follows the live record in option
- * pickers.
+ * pickers. Both look the record up again (`latestEntity`), so an editor left open across a rename
+ * still writes to and follows the renamed page.
  */
 function entityValueTarget(ctx: UiContext, entity: EntityRecord, def: CustomPropertyDef): CustomPropertyValueTarget {
   const { store } = ctx
   return {
     read: () => entity.customProperties[def.key] ?? null,
-    save: (value) => reportFailure(ctx, ctx.mutations.updateCustomProperty(entity, def.key, value)),
+    save: (value) => reportFailure(ctx, ctx.mutations.updateCustomProperty(latestEntity(ctx, entity), def.key, value)),
     liveOptionValues: {
       read: () => {
-        const current =
-          entity.entityType === 'task' ? store.getTask(entity.originalName) : store.getProject(entity.originalName)
+        const { originalName } = latestEntity(ctx, entity)
+        // Looked up by name again so a deleted page reads as null, not as the captured record.
+        const current = entity.entityType === 'task' ? store.getTask(originalName) : store.getProject(originalName)
         return current ? readCustomPropertyOptionValues(def, current.customProperties[def.key]) : null
       },
       subscribe: (listener) => store.subscribe(listener),
@@ -333,6 +336,7 @@ function wireEditorInput(
   stopEvents(input, ['mousedown', 'mouseup', 'click'])
   input.addEventListener('input', opts.hideError)
   input.addEventListener('keydown', (e) => {
+    if (isHistoryShortcut(e)) return
     e.stopPropagation()
     if (opts.ac?.()?.handleKeyDown(e)) return
     if (e.key === 'Enter') {

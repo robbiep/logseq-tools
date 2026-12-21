@@ -4,7 +4,7 @@ import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
 import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
-import { closePopover, POPOVER_KEYS } from './popoverManager'
+import { POPOVER_KEYS } from './popoverManager'
 import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
 import { applyRowHeights, captureRowLayout, type RowLayoutSnapshot } from './rowLayout'
 import { bindScrollShadows } from './scrollShadows'
@@ -42,8 +42,9 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
  * notify re-renders the header): each render records its list renderer and Display sections for
  * its `owner` (the header container), and an open popover re-anchors to the new Display button
  * and re-renders from the latest ones. It closes when the section collapses, on `Esc`, an outside
- * mousedown, a second click on Display, `closeTasksDisplayPopoverIn(owner)` (header unmount) and
- * `closeAllPopovers()`.
+ * mousedown, a second click on Display, when any other popover opens (`closeOnOtherOpen`),
+ * `closeTasksDisplayPopoverIn(owner)` (header unmount) and `closeAllPopovers()`. Unmounting one
+ * header never closes the popover of another (main view vs. Right Sidebar).
  */
 
 /** Height cap of the expanded Tasks/Subtasks list (mirrored in `styles.ts`). */
@@ -75,7 +76,10 @@ export interface EntityTasksSectionOptions {
   onSearchChange: (value: string) => void
   /** Store whether the filter row is open (closing also clears the query). */
   onSearchOpenChange: (open: boolean) => void
-  /** Fills the Display popover's body; call `refresh()` after a change (list + popover). */
+  /**
+   * Fills the Display popover's body; call `refresh()` after a change (list + popover), unless the
+   * change already re-rendered the header (which refreshes both).
+   */
   renderDisplayBody: (body: HTMLElement, refresh: () => void) => void
   /**
    * The active non-default sort's label, or `null`. While set, the Display button shows the
@@ -219,11 +223,6 @@ export function closeTasksDisplayPopoverIn(owner: HTMLElement): void {
   if (activeDisplay && (activeDisplay.owner === owner || owner.contains(activeDisplay.owner))) {
     activeDisplay.close()
   }
-}
-
-/** Closes any open Tasks/Subtasks Display popover. */
-export function closeActiveTasksDisplayPopover(): void {
-  closePopover(POPOVER_KEYS.tasksDisplay)
 }
 
 const stopMouse = (el: HTMLElement) => {
@@ -563,6 +562,7 @@ function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
       key: POPOVER_KEYS.tasksDisplay,
       mount: 'tasks-display-popover',
       keepOpenOnSelector: `[${DISPLAY_OPEN_ATTR}]`,
+      closeOnOtherOpen: true,
     }
   )
   const render = () => {

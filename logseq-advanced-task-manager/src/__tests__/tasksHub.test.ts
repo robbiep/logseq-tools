@@ -10,7 +10,7 @@ import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDra
 import { closeActiveStatusPopover, openStatusPopover } from '../ui/statusPopover'
 import { closeActiveModal } from '../ui/modals'
 import { renderProjectHeader } from '../ui/projectHeader'
-import { closeActiveTasksDisplayPopover } from '../ui/entityTasksSection'
+import { closePopover, POPOVER_KEYS } from '../ui/popoverManager'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import { closeActiveHubPopover, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { syncTicketColumnWidth } from '../ui/ticketColumn'
@@ -194,7 +194,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
   afterEach(() => {
     closeActiveHubPopover()
-    closeActiveTasksDisplayPopover()
+    closePopover(POPOVER_KEYS.tasksDisplay)
     closeActivePicker()
     closeActiveStatusPopover()
     closeActiveIconPicker()
