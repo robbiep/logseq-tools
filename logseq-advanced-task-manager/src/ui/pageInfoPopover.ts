@@ -9,13 +9,13 @@ import { closeAllPopovers, POPOVER_KEYS } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
 
 /**
- * The Task/Project header's `(i)` **Page Info** button and popover (RED-1).
+ * The Task/Project header's `(i)` **Page Info** button and popover.
  *
  * The button sits in the breadcrumb bar directly left of `•••` (`createEntityMenuButton`). It
  * toggles an anchored `createBasePopover` registered under `POPOVER_KEYS.pageInfo` that lists
  * `Created`, `Edited` and `Last changed` (`status-changed::`), each shortened with
  * `formatShortTimestampDisplay(…, store.dateFormat)` and carrying the raw stamp as its tooltip,
- * then, only for a clone, `Clones` (U-19, RED-11): the clone source's ticket-ID pill. This popover is the
+ * then, only for a clone, `Clones` (U-19): the clone source's ticket-ID pill. This popover is the
  * only place the header shows timestamps or the clone source.
  *
  * The popover closes on `Esc`, an outside mousedown, a second click on its button, when any
@@ -135,9 +135,9 @@ export interface EntityDetailRowsOptions {
 /**
  * The `Created`, `Edited`, `Last changed` and `Clones` rows (`.latm-page-info-row`,
  * `[data-latm-page-info="created" | "edited" | "status-changed" | "clones"]`), shared by the
- * `(i)` Page Info popover and the Wide layout's right rail Details section (RED-6), so both show
+ * `(i)` Page Info popover and the Wide layout's right rail Details section, so both show
  * the same shortened stamps, tooltips and clone source pill. The `Clones` row is left out when the
- * entity is not a clone (RED-11).
+ * entity is not a clone.
  */
 export function createEntityDetailRows(
   ctx: UiContext,

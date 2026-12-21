@@ -1,5 +1,5 @@
 /**
- * The unified single-column Properties table of a Task / Project detail page (RED-2): one
+ * The unified single-column Properties table of a Task / Project detail page: one
  * Notion-style key–value list holding the built-in AND the custom properties, shared by the
  * redesigned Default (expanded), Sidebar (expanded) and Wide (right rail) layouts.
  *
@@ -18,8 +18,9 @@
  *    (`[data-latm-props-empty-toggle]`). Its state is session-only: the caller owns it (per view)
  *    and is told of each change through `onToggleShowEmpty`; the table re-renders itself in place.
  *
- * Interactions (each row's label is a `<button>` for the keyboard; a click anywhere on a row
- * opens its editor, anchored on the value cell, for the entity as the store holds it now):
+ * Interactions (each row's label is a `<button>`, skipped by Tab where the value cell is one too,
+ * so a built-in row is one Tab stop; a click anywhere on a row opens its editor, anchored on the
+ * value cell, for the entity as the store holds it now):
  *
  * - Built-in rows open the shared single-entity dialogs (`entityPropertyDialogs.ts`, F1.6.1), so
  *   the F1.6 filter / open buttons come along. The Dates value is the U-67 range control
@@ -34,7 +35,7 @@
  *   an empty value or the `+N` opens the editor.
  *
  * The `Labels`, `select`, `multi-select` and `page-link` values are responsive single-line rows
- * (RED-8: rule and lifecycle in `ui/propsRowFit.ts`).
+ * (rule and lifecycle in `ui/propsRowFit.ts`).
  *
  * The table is plugin-owned DOM (`forbid-edit`, mousedown/click kept from Logseq's outliner).
  * Its only resource is the row fit's observer (`bindPropsTableFit`); hosts drop it with
@@ -64,8 +65,10 @@ import {
   createDateRangeContent,
   dateRangeFieldsFor,
   dateSideFromEvent,
+  entityDateRangeValues,
   isDateRangeEmpty,
 } from './dateRange'
+import { asHostElement } from './dom'
 import {
   latestEntity,
   openEntityDatesDialog,
@@ -137,6 +140,30 @@ export function renderEntityPropertiesTable(
   return table
 }
 
+/**
+ * Remembers which checkbox row, or the `+ N empty` toggle, of a table in `container` has keyboard
+ * focus. Call it before replacing the container's contents and the returned function once the new
+ * ones are in place: toggling a checkbox re-renders the table, which would drop focus. A row that
+ * is now hidden as empty (just unchecked) hands focus to the `+ N empty` toggle.
+ */
+export function capturePropsTableFocus(container: HTMLElement): () => void {
+  const active = asHostElement(container.ownerDocument.activeElement)
+  if (!active || !container.contains(active)) return () => {}
+  const key = active.matches('.latm-props-label[role="checkbox"]')
+    ? active.closest('[data-latm-cprop-row]')?.getAttribute('data-latm-cprop-row')
+    : null
+  if (!key && !active.matches('[data-latm-props-empty-toggle]')) return () => {}
+  return () => {
+    const row = Array.from(container.querySelectorAll('[data-latm-cprop-row]')).find(
+      (el) => el.getAttribute('data-latm-cprop-row') === key
+    )
+    const target =
+      row?.querySelector<HTMLElement>('.latm-props-label') ??
+      container.querySelector<HTMLElement>('[data-latm-props-empty-toggle]')
+    target?.focus({ preventScroll: true })
+  }
+}
+
 function buildTableContent(ctx: UiContext, entity: Entity, showEmpty: boolean, onToggleEmpty: () => void): Node[] {
   const { doc, store } = ctx
   const nodes: Node[] = []
@@ -171,8 +198,8 @@ function buildTableContent(ctx: UiContext, entity: Entity, showEmpty: boolean, o
 
 /**
  * One row's shell: the label button (`<icon> <Label>`) and the value cell. A click anywhere on
- * the row (keyboard: the label button) calls `onActivate` with the value cell as the anchor,
- * unless a link inside the value keeps the click to itself.
+ * the row (keyboard: the value when it is a button itself, else the label) calls `onActivate` with
+ * the value cell as the anchor, unless a link inside the value keeps the click to itself.
  */
 function createRow(
   doc: Document,
@@ -182,6 +209,8 @@ function createRow(
     label: string
     labelTitle?: string
     value: HTMLElement
+    /** The value as text, naming a button value cell (`<Label>: <text>`) unless it has a name. */
+    valueText?: string
     onActivate: (anchor: HTMLElement, e: MouseEvent) => void
   }
 ): HTMLDivElement {
@@ -199,6 +228,11 @@ function createRow(
   label.append(opts.icon, text)
 
   opts.value.classList.add('latm-props-value')
+  // One Tab stop per row: a button value cell already opens the editor.
+  if (opts.value.tagName === 'BUTTON') {
+    label.tabIndex = -1
+    if (opts.valueText) opts.value.setAttribute('aria-label', `${opts.label}: ${opts.valueText}`)
+  }
   row.append(label, opts.value)
   row.addEventListener('click', (e) => {
     e.preventDefault()
@@ -253,6 +287,7 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         icon: icon('status'),
         label: 'Status',
         value,
+        valueText: statusDef.name,
         onActivate: (anchor) => openEntityStatusDialog(ctx, latest(), anchor),
       })
     }
@@ -267,6 +302,7 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         icon: icon('flag'),
         label: 'Priority',
         value,
+        valueText: entity.priority ?? EMPTY_VALUE_TEXT,
         onActivate: (anchor) => openEntityPriorityDialog(ctx, latest(), anchor),
       })
     }
@@ -285,15 +321,13 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         icon: icon('project'),
         label: 'Project',
         value,
+        valueText: text ?? EMPTY_VALUE_TEXT,
         onActivate: (anchor) => openTaskProjectDialog(ctx, latest() as TaskRecord, anchor),
       })
     }
     case 'dates': {
       const fields = dateRangeFieldsFor(entity.entityType)
-      const values =
-        entity.entityType === 'task'
-          ? { first: entity.scheduled, second: entity.due }
-          : { first: entity.startDate, second: entity.targetDate }
+      const values = entityDateRangeValues(entity)
       const statusDef = resolveStatusDefinition(entity.entityType, entity.status, settings)
       const overdue = isDateOverdue(
         values.second,
@@ -339,6 +373,7 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         icon: icon('tag'),
         label: 'Labels',
         value,
+        valueText: labels.join(', ') || EMPTY_VALUE_TEXT,
         onActivate: (anchor) => openEntityLabelsDialog(ctx, latest(), anchor),
       })
     }
@@ -415,12 +450,11 @@ function createCustomValueContent(ctx: UiContext, row: EntityCustomPropertyRow):
       if (values.length === 0) break
       const shownValues = def.type === 'multi-select' ? values : values.slice(0, 1)
       const wrap = doc.createElement('span')
-      wrap.className = 'latm-props-chips'
       createPropsFitRow(wrap, {
         kind: def.type,
         items: shownValues.map((v) => createRowLabelPill(doc, 'span', v, customOptionColor(def, v), 'header')),
         texts: shownValues,
-        badge: { extraClass: 'latm-props-more', countAttr: 'data-latm-cprop-more' },
+        badge: { countAttr: 'data-latm-cprop-more' },
       })
       return [wrap]
     }

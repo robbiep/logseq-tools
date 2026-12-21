@@ -3,7 +3,7 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
 import { clearGroupedListResources } from './groupedList'
-import { createUiIcon } from './icons'
+import { createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
 import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
@@ -12,7 +12,7 @@ import { bindScrollShadows } from './scrollShadows'
 import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuard'
 
 /**
- * The Tasks (Project page) / Subtasks (Task page) section of the detail header (RED-5), shared by
+ * The Tasks (Project page) / Subtasks (Task page) section of the detail header, shared by
  * `projectHeader.ts` and `taskHeader.ts`.
  *
  * One header row that never wraps (`.latm-tasks-section-header`, `flex-wrap: nowrap`):
@@ -31,14 +31,14 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
  * `destroy()` (registered in the header's controllers) unbinds them and releases the list's own
  * listeners and controllers (`clearGroupedListResources`).
  *
- * Expanded / collapsed is the entity's persisted `tasksExpanded` (RED-12, Block 1 `latm`
+ * Expanded / collapsed is the entity's persisted `tasksExpanded` (Block 1 `latm`
  * metadata; collapsed, the default, omits the key). The toggle writes it through
  * `EntityMutations.updateEntityTasksExpanded` (one Block 1 write, no `edited::` stamp, reverted
  * with a toast on failure); its optimistic store update re-renders every mounted view of the
  * entity (main view and Right Sidebar), so this module never re-renders itself. A toggle that had
  * keyboard focus when used gets it back once its header (same `owner`) re-renders. The section
  * carries the state as `data-latm-tasks-state="collapsed" | "expanded"`, which the split view
- * uses for its collapsed-only bottom divider (RED-15, `ENTITY_WIDE_RULES` in `styles.ts`).
+ * uses for its collapsed-only bottom divider (`ENTITY_WIDE_RULES` in `styles.ts`).
  *
  * The Display popover outlives header re-renders (a sort change persists graph state, whose store
  * notify re-renders the header): each render records its list renderer and Display sections for
@@ -65,7 +65,7 @@ export interface EntityTasksSectionOptions {
   /** The header container: owns the Display popover across re-renders of the header. */
   owner: HTMLElement
   kind: 'project' | 'task'
-  /** The Project / Task the section belongs to: its `tasksExpanded` decides the state (RED-12). */
+  /** The Project / Task the section belongs to: its `tasksExpanded` decides the state. */
   entity: EntityRecord
   /** `null` hides the progress bar and count. */
   progress: TasksSectionProgress | null
@@ -232,6 +232,36 @@ const stopMouse = (el: HTMLElement) => {
     e.preventDefault()
     e.stopPropagation()
   })
+}
+
+/**
+ * An Add Task / Add Subtask / Link Task button. `label` adds visible text after the icon; without
+ * it the button is icon only. Like the section's other controls, a mousedown neither moves focus
+ * nor reaches Logseq.
+ */
+export function createTasksActionButton(
+  doc: Document,
+  opts: { icon: UiIconName; title: string; label?: string; onClick: () => void }
+): HTMLButtonElement {
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-btn latm-btn-primary forbid-edit'
+  btn.title = opts.title
+  btn.setAttribute('aria-label', opts.title)
+  btn.appendChild(createUiIcon(doc, opts.icon, 13))
+  if (opts.label) {
+    const text = doc.createElement('span')
+    text.className = 'latm-tasks-btn-label'
+    text.textContent = opts.label
+    btn.appendChild(text)
+  }
+  stopMouse(btn)
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    opts.onClick()
+  })
+  return btn
 }
 
 export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectionOptions): EntityTasksSection {
@@ -493,7 +523,7 @@ function waitForOpenTitleEdit(owner: HTMLElement): Promise<void> {
 }
 
 /**
- * Flips the entity's persisted `tasksExpanded` (RED-12). The store update re-renders the header,
+ * Flips the entity's persisted `tasksExpanded`. The store update re-renders the header,
  * title input included, so an open title edit in `owner` ends first (as clicking elsewhere would:
  * a blur commits it) and its deferred re-renders still run rather than being dropped with the
  * detached input (T-03). When that blur starts an async rename, wait for the edit and rename to
