@@ -63,11 +63,17 @@ describe('formatEntityPageMarkdown', () => {
     )
   })
 
-  it('includes raw Block 1 property lines directly under H1 without latm comment', () => {
+  it('includes raw Block 1 property lines directly under H1 without latm or internal lines', () => {
+    const block1WithInternal = [
+      block1,
+      'id:: 99999999-9999-9999-9999-999999999999',
+      'collapsed:: true',
+    ].join('\n')
+
     const md = formatEntityPageMarkdown(
       'Projects/(P-2) Q4 Launch',
       [
-        { content: block1 },
+        { content: block1WithInternal },
         { content: 'Kickoff notes' },
       ],
       { includeProperties: true }

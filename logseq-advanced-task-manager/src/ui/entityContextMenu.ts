@@ -147,6 +147,8 @@ function copyEntityMarkdown(
     ctx.mutations
       .exportEntityMarkdown(entity, { includeProperties })
       .then((markdown) =>
+        // Intentionally override both toasts: unlike short single-line page references, dumping a
+        // multi-line Markdown payload into a toast would overflow it.
         ctx.copyToClipboard(markdown, {
           successMessage: `Copied ${entity.ticketId} as ${label}`,
           errorMessage: `Could not copy ${entity.ticketId} as ${label}`,
@@ -332,7 +334,7 @@ export function openEntityContextMenu(
       {
         id: 'copy',
         label: 'Copy',
-        icon: createUiIcon(doc, 'copy', 14),
+        icon: createUiIcon(doc, 'clipboard', 14),
         nav: 'submenu',
         run: showCopy,
       },

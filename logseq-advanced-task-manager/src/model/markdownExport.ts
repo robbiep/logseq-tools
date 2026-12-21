@@ -56,7 +56,9 @@ function extractBlock1PropertyLines(content: string): string[] {
   return content
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !isLatmBlock1Line(line))
+    .filter(
+      (line) => line.length > 0 && !isLatmBlock1Line(line) && !INTERNAL_BLOCK_LINE_RE.test(line)
+    )
 }
 
 function stripInternalBlockLines(content: string): string[] {

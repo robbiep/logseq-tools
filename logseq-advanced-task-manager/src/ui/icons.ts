@@ -377,6 +377,7 @@ export type UiIconName =
   | 'calendar'
   | 'tag'
   | 'search'
+  | 'clipboard'
   | 'copy'
   | 'trash'
   | 'ellipsis'
@@ -485,6 +486,14 @@ export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVG
     case 'search':
       addCircle(doc, svg, 7, 7, 4.2, common)
       addPath(doc, svg, 'M10.2 10.2L13.5 13.5', common)
+      break
+    case 'clipboard':
+      addPath(
+        doc,
+        svg,
+        'M6 2.5H10V4.5H6V2.5ZM6 3.5H4.2C3.5 3.5 3 4 3 4.7V12.8C3 13.5 3.5 14 4.2 14H11.8C12.5 14 13 13.5 13 12.8V4.7C13 4 12.5 3.5 11.8 3.5H10',
+        common
+      )
       break
     case 'copy':
       addPath(doc, svg, 'M5.5 5.5H13V13H5.5V5.5ZM3 10.5V3H10.5', common)
