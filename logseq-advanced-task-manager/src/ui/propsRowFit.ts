@@ -25,16 +25,18 @@
  * is shown and the badge is hidden; the row just clips.
  *
  * Measurements come from the live DOM so the CSS stays the one source of truth: the room is the
- * value cell's (`.latm-props-value`, whose width the table grid sets, never its content) content
+ * value cell's (`.latm-props-value`, whose width its row's grid sets, never its content) content
  * width; the gap is the container's `column-gap`; item / badge padding + border and font are read
  * from their computed styles, and text widths come from `getLabelTextMeasurer` at those fonts.
  *
  * Lifecycle: `bindPropsTableFit(table)` watches the first 2+ item row's value cell, standing for
- * all of them (the table grid gives them one width), with ONE `ResizeObserver` (window / sidebar /
- * compact / rail width changes re-fit; none when no row has 2+ items) and is called by the table on each (re-)render (it also re-fits once
- * fonts finish loading); calling it again disconnects the previous observer. A re-fit reads the
- * layout of every row before writing to any (`fitPropsRows`), so it costs one reflow, not one per
- * row.
+ * all of them, with ONE `ResizeObserver` (window / sidebar / compact / rail width changes re-fit;
+ * none when no row has 2+ items). Each `.latm-props-row` is its own grid: the cells share a width
+ * only because every row has the same `--latm-props-label-width`, gap and padding, so a row variant
+ * that changes one of those needs its own observed cell. The table calls it on each (re-)render (it
+ * also re-fits once fonts finish loading); calling it again disconnects the previous observer. A
+ * re-fit reads the layout of every row before writing to any (`fitPropsRows`), so it costs one
+ * reflow, not one per row.
  * Hosts drop a table's observer with `destroyPropsTableFitsIn(root)` before re-rendering or
  * unmounting the DOM holding it (task/project header release, rail re-render, main unmount, which
  * graph switch and plugin unload go through). As a backstop the observer disconnects itself when
@@ -189,7 +191,7 @@ const chromeOf = (style: CSSStyleDeclaration) =>
 const measurerFor = (doc: Document, style: CSSStyleDeclaration) =>
   getLabelTextMeasurer(doc, px(style.fontSize) || FALLBACK_FONT_SIZE, fontWeightOf(style))
 
-/** The value cell a row is fitted to (its width comes from the table grid, not its content). */
+/** The value cell a row is fitted to (its width comes from its row's grid, not its content). */
 const cellOf = (container: HTMLElement): HTMLElement =>
   container.closest<HTMLElement>('.latm-props-value') ?? container
 

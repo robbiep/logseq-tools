@@ -756,8 +756,6 @@ async function main(): Promise<void> {
     // Every popover module (status, icon, rename, `[[Page]]` autocomplete, date, pickers, Hub
     // popovers, project sort) registers with `ui/popoverManager`, so one call closes them all.
     closeAllPopovers()
-    // After every view is gone: the pill fits' one `document.fonts` listener.
-    destroyLabelTextMeasurers(hostDoc)
     closeActiveModal()
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
@@ -767,6 +765,9 @@ async function main(): Promise<void> {
     removeTitleModifierCursor()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
+    // Last, once nothing can fit pills again (that would re-attach it): the fits' one
+    // `document.fonts` listener.
+    destroyLabelTextMeasurers(hostDoc)
   })
 
   observer.start()

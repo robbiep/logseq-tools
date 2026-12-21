@@ -44,7 +44,10 @@
  *
  * A `ResizeObserver` on the row alone re-fits when its width changes (window, sidebar); the pills
  * are not observed, since the fit itself resizes them, and property edits re-render the whole
- * header, which fits afresh. An unchanged width, or none (hidden row), touches no DOM. Because the
+ * header, which fits afresh. An unchanged width, or none (hidden row), touches no DOM. Known limit:
+ * a theme or custom CSS change that alters the pills' padding or font size without loading a font
+ * or resizing the row is only picked up by the next re-render (which reads the metrics again); the
+ * plugin's own pill sizes are fixed px, the same in light and dark. Because the
  * earlier pills are always measured at full width, the result depends only on the row's width,
  * never on the previous fit. The pill also gets an inline `max-width` of the room it was fitted to, and
  * the last shown chip is CSS-shrinkable (`.latm-label-pill-shrink`), so a small measuring error
