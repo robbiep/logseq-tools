@@ -685,7 +685,10 @@ describe('section CSS (RED-5)', () => {
     expect(rule(scroll)).toMatch(/scrollbar-color: .+ transparent;/)
     // One rule owns the box: nothing else may set its overflow (a second rule once clipped it, so
     // it had no scrollbar), at rest or while dragging (the drag engine auto-scrolls it).
-    expect(STYLES.split('.latm-tasks-scroll {')).toHaveLength(2)
+    const overflowRules = [...STYLES.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, selectors, body]) => /\.latm-tasks-scroll(?![\w-])/.test(selectors) && /\boverflow(-[xy])?:/.test(body))
+      .map(([, selectors]) => selectors.trim())
+    expect(overflowRules).toEqual([scroll])
   })
 
   it('sizes the shared Hub / Tasks section sort dot at 5px', () => {

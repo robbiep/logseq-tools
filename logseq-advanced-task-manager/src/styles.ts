@@ -104,6 +104,7 @@ export const ENTITY_COMPACT_HEADER_QUERY = '@container latm-entity (width < 350p
 export const ENTITY_COMPACT_HEADER_RULES = `
 .latm-entity-header {
   margin: 0 0 10px 0;
+  /* Set only by the two-pane layout, where the header must stay level with the rail. */
   padding: var(--latm-header-pad-top, 10px) 12px 10px;
   border-radius: 8px;
   min-width: 0;
