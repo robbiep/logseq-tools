@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { listBreadcrumbFits, planBreadcrumbFit, resolveTaskAncestors, type BreadcrumbFitInput } from '../model/breadcrumb'
+import {
+  firstFittingBreadcrumbIndex,
+  listBreadcrumbFits,
+  resolveTaskAncestors,
+  type BreadcrumbFitInput,
+} from '../model/breadcrumb'
 import type { ProjectRecord, TaskRecord } from '../model/types'
-import { clearTaskHeaderControllers, renderTaskHeader } from '../ui/taskHeader'
+import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
+import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 
 /** RED-10: Task detail breadcrumb ancestor chain and responsive fit. */
@@ -100,7 +106,12 @@ describe('resolveTaskAncestors (RED-10)', () => {
   })
 })
 
-describe('planBreadcrumbFit (RED-10)', () => {
+describe('breadcrumb fit plan (RED-10)', () => {
+  /** The layout the UI tries first: the richest estimated to fit. */
+  const planFit = (input: BreadcrumbFitInput) => {
+    const plans = listBreadcrumbFits(input)
+    return plans[firstFittingBreadcrumbIndex(plans, input)]!
+  }
   const base = (crumbs: BreadcrumbFitInput['crumbs'], available: number): BreadcrumbFitInput => ({
     available,
     crumbs,
@@ -111,34 +122,33 @@ describe('planBreadcrumbFit (RED-10)', () => {
   const crumb = (full: number, pill = 60) => ({ full, pill })
 
   it('renders every crumb in full when the chain fits', () => {
-    expect(planBreadcrumbFit(base([crumb(150), crumb(150), crumb(150)], 458))).toEqual({
+    expect(planFit(base([crumb(150), crumb(150), crumb(150)], 458))).toEqual({
       collapsed: false,
-      ellipsis: false,
       crumbs: [{ mode: 'full' }, { mode: 'full' }, { mode: 'full' }],
     })
-    expect(planBreadcrumbFit(base([], 10))).toEqual({ collapsed: false, ellipsis: false, crumbs: [] })
+    expect(planFit(base([], 10))).toEqual({ collapsed: false, crumbs: [] })
   })
 
   it('1 ancestor: truncates the parent title, then drops it to its pill', () => {
-    expect(planBreadcrumbFit(base([crumb(200)], 150)).crumbs).toEqual([{ mode: 'truncate', labelWidth: 90 }])
-    expect(planBreadcrumbFit(base([crumb(200)], 89)).crumbs).toEqual([{ mode: 'pill' }])
-    expect(planBreadcrumbFit(base([crumb(200)], 10)).crumbs).toEqual([{ mode: 'pill' }])
+    expect(planFit(base([crumb(200)], 150)).crumbs).toEqual([{ mode: 'truncate', labelWidth: 90 }])
+    expect(planFit(base([crumb(200)], 89)).crumbs).toEqual([{ mode: 'pill' }])
+    expect(planFit(base([crumb(200)], 10)).crumbs).toEqual([{ mode: 'pill' }])
   })
 
   it('truncates a crumb without a ticket pill from its chrome, not its fallback-title pill width', () => {
     // chrome 60 + 32px fallback title = pill 92: a cut title gets all 150 - 60 = 90px.
-    expect(planBreadcrumbFit(base([{ full: 200, pill: 92, chrome: 60 }], 150)).crumbs).toEqual([
+    expect(planFit(base([{ full: 200, pill: 92, chrome: 60 }], 150)).crumbs).toEqual([
       { mode: 'truncate', labelWidth: 90 },
     ])
     // Not cut early: 60 + 120 = 180 < 200 still truncates.
-    expect(planBreadcrumbFit(base([{ full: 200, pill: 92, chrome: 60 }], 180)).crumbs).toEqual([
+    expect(planFit(base([{ full: 200, pill: 92, chrome: 60 }], 180)).crumbs).toEqual([
       { mode: 'truncate', labelWidth: 120 },
     ])
   })
 
   /** Compact layout code: `…` when shown, then f(ull) / t(runcate) / p(ill) / h(idden) per crumb. */
-  const code = (p: { ellipsis: boolean; crumbs: Array<{ mode: string }> }) =>
-    `${p.ellipsis ? '…' : ''}${p.crumbs.map((c) => c.mode[0]).join('')}`
+  const code = (p: { collapsed: boolean; crumbs: Array<{ mode: string }> }) =>
+    `${p.collapsed ? '…' : ''}${p.crumbs.map((c) => c.mode[0]).join('')}`
   const proj = (full: number) => ({ full, pill: 60, project: true })
 
   it('compresses task crumbs leftmost first, then the Project, then folds task pills, then the Project', () => {
@@ -176,12 +186,12 @@ describe('planBreadcrumbFit (RED-10)', () => {
 
   it('cuts the task crumb before the Project, and the Project only once tasks are pills', () => {
     // 200 + 4 + 150 = 354 > 300: the task (not the Project) takes 300 - 204 - 60 = 36px.
-    expect(planBreadcrumbFit(base([proj(200), crumb(150)], 300)).crumbs).toEqual([
+    expect(planFit(base([proj(200), crumb(150)], 300)).crumbs).toEqual([
       { mode: 'full' },
       { mode: 'truncate', labelWidth: 36 },
     ])
     // Task pill + full Project = 264 > 250: the Project is cut to 250 - 64 - 60 = 126px.
-    expect(planBreadcrumbFit(base([proj(200), crumb(150)], 250)).crumbs).toEqual([
+    expect(planFit(base([proj(200), crumb(150)], 250)).crumbs).toEqual([
       { mode: 'truncate', labelWidth: 126 },
       { mode: 'pill' },
     ])
@@ -190,14 +200,13 @@ describe('planBreadcrumbFit (RED-10)', () => {
   it('picks the richest layout that fits, down to … beside the Project pill and a lone …', () => {
     const crumbs = [proj(200), crumb(150), crumb(150)]
     // ppp = 188 > 150; P-1 pill + … = 84.
-    expect(planBreadcrumbFit(base(crumbs, 150))).toEqual({
+    expect(planFit(base(crumbs, 150))).toEqual({
       collapsed: true,
-      ellipsis: true,
       crumbs: [{ mode: 'pill' }, { mode: 'hidden' }, { mode: 'hidden' }],
     })
-    expect(code(planBreadcrumbFit(base(crumbs, 50)))).toBe('…hhh')
+    expect(code(planFit(base(crumbs, 50)))).toBe('…hhh')
     // Nothing fits: still the poorest layout.
-    expect(code(planBreadcrumbFit(base(crumbs, 5)))).toBe('…hhh')
+    expect(code(planFit(base(crumbs, 5)))).toBe('…hhh')
   })
 })
 
@@ -537,7 +546,7 @@ describe('Task header breadcrumb fit (RED-10)', () => {
     const next = FakeResizeObserver.instances.find(
       (o) => !o.disconnected && [...o.targets].some((t) => t.hasAttribute('data-latm-breadcrumb-ancestors'))
     )!
-    clearTaskHeaderControllers(container)
+    clearEntityHeaderControllers(container)
     expect(next.disconnected).toBe(true)
   })
 })

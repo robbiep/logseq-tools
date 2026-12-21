@@ -1,7 +1,6 @@
 /**
  * Custom property value editors of Tasks and Projects (F1.2), opened from the detail header's
- * unified Properties table rows (RED-2 / RED-3, `entityPropertiesTable.ts`; the header pill bar
- * was retired with `customPropertiesLayout` in RED-3), the entity context menu and the create
+ * unified Properties table rows (`entityPropertiesTable.ts`), the entity context menu and the create
  * modals, plus the shared pieces those surfaces render values with (`CUSTOM_PROPERTY_TYPE_ICONS`,
  * `createCheckboxBox`, `createPageLinksList`, `customOptionColor`, `readNodePages`). One
  * type-appropriate editor per definition:
@@ -101,19 +100,17 @@ export function createCheckboxBox(doc: Document, checked: boolean): HTMLSpanElem
 }
 
 /**
- * The `.latm-cprop-page-links` list of a non-empty Page link value in the unified Properties
- * table (RED-2; formerly also the header pill, U-62): every page, in value order, as an
+ * The list of a non-empty Page link value in the unified Properties table: every page, in value order, as an
  * `a.latm-cprop-page-link` (`data-latm-cprop-page-link="<page>"`, text: its full display name,
  * tooltip: the canonical name) that opens the page with `ctx.openPage` (Shift+Click: right
  * sidebar) and keeps the click to itself, then a `+N` badge (`data-latm-cprop-page-more`,
  * tooltip and `aria-label`: the hidden pages; a `<span>`, so no host button styling or animation)
- * whose clicks bubble to the table row, which opens the editor. The list is a RED-8 fitted row
+ * whose clicks bubble to the table row, which opens the editor. The list is a fitted row
  * (`ui/propsRowFit.ts`).
  */
 export function createPageLinksList(ctx: UiContext, pages: readonly string[]): HTMLSpanElement {
   const { doc } = ctx
   const links = doc.createElement('span')
-  links.className = 'latm-cprop-page-links'
   const texts = pages.map((name) => formatPageDisplayName(name))
   const items = pages.map((name, i) => {
     // No `href` (nothing for the host to navigate to): focusable as a link, opened by click/Enter.
@@ -141,7 +138,7 @@ export function createPageLinksList(ctx: UiContext, pages: readonly string[]): H
     items,
     texts,
     names: [...pages],
-    badge: { extraClass: 'latm-cprop-page-more', noun: 'pages', countAttr: 'data-latm-cprop-page-more', titleSeparator: '\n' },
+    badge: { noun: 'pages', countAttr: 'data-latm-cprop-page-more', titleSeparator: '\n' },
   })
 }
 

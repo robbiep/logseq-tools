@@ -2804,24 +2804,21 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
   })
 
   it.each([
-    ['project', true, 'expanded'],
-    ['project', false, 'collapsed'],
-    ['task', false, 'collapsed'],
-    ['task', true, 'expanded'],
-  ] as const)(
-    'marks the %s Tasks/Subtasks section state for the split view divider (tasksExpanded %s → %s)',
-    async (kind, expanded, state) => {
-      const entity = kind === 'task' ? task : project
-      store.upsertLocalEntity({ ...store.getEntityByPageName(entity.originalName)!, tasksExpanded: expanded })
-      await openMain(store.getEntityByPageName(entity.originalName)!)
-      openPanel()
-      const section = () => document.querySelector(`[data-latm-mount="${kind}-header"] [data-latm-tasks-section]`)!
-      expect(section().getAttribute('data-latm-tasks-state')).toBe(state)
-      // Toggling flips it (the header re-renders from the optimistic store update).
-      store.upsertLocalEntity({ ...store.getEntityByPageName(entity.originalName)!, tasksExpanded: !expanded })
-      expect(section().getAttribute('data-latm-tasks-state')).toBe(expanded ? 'collapsed' : 'expanded')
-    }
-  )
+    ['project', true],
+    ['project', false],
+    ['task', false],
+    ['task', true],
+  ] as const)('shows the %s Tasks/Subtasks section state on its toggle (tasksExpanded %s)', async (kind, expanded) => {
+    const entity = kind === 'task' ? task : project
+    store.upsertLocalEntity({ ...store.getEntityByPageName(entity.originalName)!, tasksExpanded: expanded })
+    await openMain(store.getEntityByPageName(entity.originalName)!)
+    openPanel()
+    const toggle = () => document.querySelector(`[data-latm-mount="${kind}-header"] [data-latm-tasks-toggle]`)!
+    expect(toggle().getAttribute('aria-expanded')).toBe(String(expanded))
+    // Toggling flips it (the header re-renders from the optimistic store update).
+    store.upsertLocalEntity({ ...store.getEntityByPageName(entity.originalName)!, tasksExpanded: !expanded })
+    expect(toggle().getAttribute('aria-expanded')).toBe(String(!expanded))
+  })
 
   it('shows Clones as a clickable source pill, or a plain pill when the source is gone', async () => {
     const source = createTaskRecord({ numericId: 1, title: 'Alpha', rawBlock1Content: 'status:: Todo' })
@@ -3013,10 +3010,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       '.latm-entity-wide .latm-entity-page.latm-entity-side-panel .latm-entity-header .latm-subtasks-card { padding-top: 0; border-top: none; }'
     )
     // RED-18: the card border separates the header from the notes, so no Tasks/Subtasks divider.
-    expect(wide).not.toContain('data-latm-tasks-state')
     expect(wide).not.toContain('border-bottom')
-    // The base (Default / compact) styles never key on the section state.
-    expect(STYLES.replace(ENTITY_WIDE_RULES, '')).not.toContain('data-latm-tasks-state')
     // Never scoped to the Right Sidebar's compact items.
     expect(ENTITY_WIDE_RULES).not.toContain('latm-entity-compact')
   })

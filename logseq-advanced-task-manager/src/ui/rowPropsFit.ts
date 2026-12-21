@@ -36,6 +36,7 @@
  */
 
 import { TASK_LIST_NARROW_WIDTH_PX } from '../styles'
+import { px } from './fitDom'
 import {
   ensureCompactVariant,
   ensureShrinkVariant,
@@ -172,11 +173,6 @@ function applySlotState(slot: HTMLElement, state: RowPropFitState, width: number
     (action ? shown.querySelector<HTMLElement>(`[data-latm-row-action="${action}"]`) : null) ??
     shown.querySelector<HTMLElement>('button:not([disabled])')
   target?.focus()
-}
-
-const px = (v: string | null | undefined) => {
-  const n = Number.parseFloat(v ?? '')
-  return Number.isFinite(n) ? n : 0
 }
 
 /**

@@ -1,13 +1,13 @@
 /**
- * The properties region of a Task / Project detail header. Default width (RED-3): a two-cell grid
+ * The properties region of a Task / Project detail header. Default width: a two-cell grid
  * row (`.latm-header-props[data-latm-header-props="collapsed" | "expanded"]`,
  * `grid-template-columns: minmax(0, 1fr) auto; align-items: start`).
  *
  * - **Right cell** (`.latm-header-props-toggle-cell`), the same in both states: the compact
  *   Properties table toggle (`createPropsTableToggle`): a `table` icon and the number of custom
  *   properties holding a value (`countPopulatedCustomProperties`), highlighted while expanded.
- *   A click flips the entity's persisted `propsExpanded` (RED-2,
- *   `EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp);
+ *   A click flips the entity's persisted `propsExpanded`
+ *   (`EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp);
  *   its optimistic store update re-renders the header in the new state.
  * - **Left cell** (`.latm-header-props-main`):
  *   - collapsed (`!entity.propsExpanded`, the default): the caller's single-line built-in pills
@@ -17,17 +17,17 @@
  *     the built-in AND custom properties. Its `+ N empty` / `Hide N empty` state is session-only
  *     and lives in the caller's per-view state (`propsShowEmpty`), so re-renders keep it.
  *
- * **Compact form (RED-4)**, whenever the entity mount is below 350px wide, in the main view or the
+ * **Compact form**, whenever the entity mount is below 350px wide, in the main view or the
  * Right Sidebar alike (`ENTITY_COMPACT_HEADER_QUERY` / `ENTITY_COMPACT_HEADER_RULES` in
  * `styles.ts`; the sidebar is responsive, never compact by itself): the same region DOM is
  * restyled, so crossing the breakpoint never re-renders. A full-width `▸ Properties (N)` /
  * `▾ Properties (N)` arrow toggle (`.latm-props-section-toggle`, the region's first child, hidden
- * at Default width; `N` counts every populated built-in and custom property, RED-9) replaces the pills row and the table toggle (both hidden). Collapsed, every
+ * at Default width; `N` counts every populated built-in and custom property) replaces the pills row and the table toggle (both hidden). Collapsed, every
  * property (built-in and custom) is hidden behind it; expanded, the left cell's unified table
  * shows below it with a narrower label column (`--latm-props-label-width`: 124px at
  * Default, 96px compact). Both toggles flip the same persisted `propsExpanded`.
  *
- * **Side panel toggle (RED-6, main view only):** when the view state has `onToggleSidePanel`, the
+ * **Side panel toggle (main view only):** when the view state has `onToggleSidePanel`, the
  * right cell also holds the side panel button (`createSidePanelToggle`), right of the table toggle.
  * CSS shows it only while the page is at least 860px wide (`ENTITY_WIDE_RULES` in `styles.ts`).
  * With the side panel open, the whole region is hidden by CSS and the right rail
@@ -60,7 +60,7 @@ export const PROPS_TOGGLE_COLLAPSE_TITLE = 'Collapse properties back to pills'
 export interface HeaderPropertiesViewState {
   /** Whether the expanded table shows empty custom properties (session-only, per view). */
   propsShowEmpty?: boolean
-  /** Main view only (RED-6): toggles the side panel; adds the side panel button when set. */
+  /** Main view only: toggles the side panel; adds the side panel button when set. */
   onToggleSidePanel?: () => void
 }
 
@@ -88,8 +88,8 @@ interface PendingToggleFocus {
 const pendingToggleFocus = new WeakMap<Document, PendingToggleFocus>()
 
 /**
- * Makes `btn` flip the entity's persisted `propsExpanded` on click (RED-2,
- * `EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp), and
+ * Makes `btn` flip the entity's persisted `propsExpanded` on click
+ * (`EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp), and
  * takes focus back if this toggle had it when the previous header was clicked.
  */
 function bindPropsExpandedToggle(
@@ -171,7 +171,7 @@ export function createPropsTableToggle(ctx: UiContext, entity: Entity, owner: HT
 /**
  * The compact form's full-width `▸ Properties (N)` / `▾ Properties (N)` arrow toggle (see the
  * module comment); hidden by CSS at Default width. `N` counts every populated row of the unified
- * table, built-ins included (`countPopulatedEntityProperties`, RED-9), unlike the Default-width
+ * table, built-ins included (`countPopulatedEntityProperties`), unlike the Default-width
  * table toggle's custom-only badge. Any property edit re-renders the header, so it stays current.
  */
 export function createPropsSectionToggle(ctx: UiContext, entity: Entity, owner: HTMLElement): HTMLButtonElement {
@@ -197,12 +197,12 @@ export function createPropsSectionToggle(ctx: UiContext, entity: Entity, owner: 
   return btn
 }
 
-/** Side panel button tooltips (RED-6). */
+/** Side panel button tooltips. */
 export const SIDE_PANEL_OPEN_TITLE = 'Show properties in side panel'
 export const SIDE_PANEL_CLOSE_TITLE = 'Hide side panel'
 
 /**
- * The side panel button (RED-6): `open` in the header's table toggle cell (panel closed), `close`
+ * The side panel button: `open` in the header's table toggle cell (panel closed), `close`
  * in the right rail's Properties heading (panel open). Each is only shown in its own state (CSS),
  * so neither re-renders on a toggle; `onToggle` flips the main view's panel.
  */

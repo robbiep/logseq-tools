@@ -10,7 +10,7 @@
  * short when it alone is wider than the column), so `Short`, `Long label name`, `QA` renders as
  * `(Short) (Long…) (+1)` (where the `…` falls depends on the font).
  *
- * The Task/Project Properties table (RED-8, `ui/propsRowFit.ts`) uses the same rule for its
+ * The Task/Project Properties table (`ui/propsRowFit.ts`) uses the same rule for its
  * Labels, select, multi-select and Page link rows, with a stricter `minChars` of
  * `PROPS_FIT_MIN_CHARS` (10) and the room read from the live row instead of a fixed width.
  *

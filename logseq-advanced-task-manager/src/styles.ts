@@ -1706,6 +1706,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   color: var(--ls-link-text-color, #3b82f6);
 }
 
+.latm-entity-title:focus-visible,
 .latm-side-panel-toggle:focus-visible,
 .latm-props-toggle:focus-visible,
 .latm-props-section-toggle:focus-visible,

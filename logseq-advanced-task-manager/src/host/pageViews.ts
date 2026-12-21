@@ -27,14 +27,13 @@ import {
   syncDescriptionPlaceholder,
 } from './descriptionPlaceholder'
 import {
-  clearProjectHeaderControllers,
   renderProjectHeader,
   type ProjectViewState,
 } from '../ui/projectHeader'
+import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import { releaseEntityRail, renderEntityRail } from '../ui/entityRail'
 import { renderStatusHistorySection, type StatusHistoryViewState } from '../ui/statusHistory'
 import {
-  clearTaskHeaderControllers,
   renderTaskHeader,
   type TaskViewState,
 } from '../ui/taskHeader'
@@ -162,6 +161,29 @@ const ENTITY_SIDE_PANEL_CLASS = 'latm-entity-side-panel'
 /** On `#main-content-container` while a main detail view is mounted and the container is `>= 860px` wide. */
 const ENTITY_WIDE_CLASS = 'latm-entity-wide'
 const ENTITY_WIDE_MIN_WIDTH = 860
+
+/** Every class the manager puts on host elements (page, main container, sidebar item, sections). */
+const ALL_HOST_CLASSES = [
+  'latm-hidden-native-title',
+  'latm-hide-page-props',
+  'latm-hide-raw-props',
+  'latm-hide-hierarchy',
+  'latm-hub-page',
+  'latm-hub-main-container',
+  'latm-hidden-hierarchy-section',
+  'latm-hidden-raw-props-block',
+  ENTITY_MAIN_CONTAINER_CLASS,
+  ENTITY_PAGE_CLASS,
+  ENTITY_SIDE_PANEL_CLASS,
+  ENTITY_WIDE_CLASS,
+] as const
+
+/** Removes every host class from `root`'s descendants. */
+function clearHostClassesIn(root: ParentNode): void {
+  root
+    .querySelectorAll(ALL_HOST_CLASSES.map((c) => `.${c}`).join(', '))
+    .forEach((el) => el.classList.remove(...ALL_HOST_CLASSES))
+}
 
 const PLUGIN_UI_SELECTOR =
   '[data-latm-mount], .latm-hub, .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer-backdrop'
@@ -370,7 +392,7 @@ export class PageViewsManager {
    * `store.resetForGraphChange()` so the fresh Hub state derives its default
    * status tabs from the reset settings rather than the old graph's workflow.
    * The next `sync()` remounts views for the new graph. Also removes every host class
-   * (`clearHostClasses`, Right Sidebar items included) and closes every open popover: each was
+   * (`clearHostClassesIn`, Right Sidebar items included) and closes every open popover: each was
    * opened from the old graph's UI (a header pill, a rail Properties row, a Hub control) and would
    * otherwise stay on screen and act on an entity of the previous graph (RED-7).
    */
@@ -393,7 +415,7 @@ export class PageViewsManager {
       this.unmountSidebarEntity(itemEl)
     }
     clearDescriptionPlaceholderMarks(this.ctx.doc)
-    this.clearHostClasses()
+    clearHostClassesIn(this.ctx.doc)
     this.taskSubtaskState.clear()
     this.projectViewState.clear()
     this.statusHistoryViewState.clear()
@@ -920,35 +942,7 @@ export class PageViewsManager {
       )
       .forEach((el) => el.remove())
     clearDescriptionPlaceholderMarks(this.ctx.doc)
-    this.clearHostClasses()
-  }
-
-  /**
-   * Removes every host class this manager adds (page / sidebar item / section markers and the
-   * RED-6 `latm-entity-*` layout classes) anywhere in the document. Used once nothing is mounted:
-   * `destroy()` and `resetForGraphChange()` (the next `sync()` re-applies them for the new graph).
-   */
-  private clearHostClasses(): void {
-    this.ctx.doc
-      .querySelectorAll(
-        `.latm-hidden-native-title, .latm-hide-page-props, .latm-hide-raw-props, .latm-hide-hierarchy, .latm-hub-page, .latm-hub-main-container, .latm-hidden-hierarchy-section, .latm-hidden-raw-props-block, .${ENTITY_MAIN_CONTAINER_CLASS}, .${ENTITY_PAGE_CLASS}, .${ENTITY_SIDE_PANEL_CLASS}, .${ENTITY_WIDE_CLASS}`
-      )
-      .forEach((el) => {
-        el.classList.remove(
-          'latm-hidden-native-title',
-          'latm-hide-page-props',
-          'latm-hide-raw-props',
-          'latm-hide-hierarchy',
-          'latm-hub-page',
-          'latm-hub-main-container',
-          'latm-hidden-hierarchy-section',
-          'latm-hidden-raw-props-block',
-          ENTITY_MAIN_CONTAINER_CLASS,
-          ENTITY_PAGE_CLASS,
-          ENTITY_SIDE_PANEL_CLASS,
-          ENTITY_WIDE_CLASS
-        )
-      })
+    clearHostClassesIn(this.ctx.doc)
   }
 
   private findMainPageContainer(): HTMLElement | null {
@@ -2103,8 +2097,7 @@ export class PageViewsManager {
     clearTasksHubResources(mountEl)
     clearGroupedListResources(mountEl)
     clearProjectSelectionResources(mountEl)
-    clearTaskHeaderControllers(mountEl)
-    clearProjectHeaderControllers(mountEl)
+    clearEntityHeaderControllers(mountEl)
     mountEl
       .querySelectorAll('[data-latm-grouped-list="true"], .latm-hub-body')
       .forEach((el) => clearGroupedListResources(el as HTMLElement))
@@ -2122,37 +2115,14 @@ export class PageViewsManager {
     }
     const mainEl = this.getMainContentContainer()
     if (mainEl) {
-      mainEl.classList.remove(
-        'latm-hide-hierarchy',
-        'latm-hub-main-container',
-        ENTITY_MAIN_CONTAINER_CLASS,
-        ENTITY_SIDE_PANEL_CLASS,
-        ENTITY_WIDE_CLASS
-      )
+      mainEl.classList.remove(...ALL_HOST_CLASSES)
       mainEl
         .querySelectorAll('.latm-hidden-hierarchy-section')
         .forEach((el) => el.classList.remove('latm-hidden-hierarchy-section'))
     }
     if (!this.mountedMain) return
-    this.mountedMain.containerEl.classList.remove(
-      'latm-hidden-native-title',
-      'latm-hide-page-props',
-      'latm-hide-raw-props',
-      'latm-hide-hierarchy',
-      'latm-hub-page',
-      ENTITY_PAGE_CLASS,
-      ENTITY_SIDE_PANEL_CLASS
-    )
-    this.mountedMain.containerEl
-      .querySelectorAll(
-        '.latm-hidden-hierarchy-section, .latm-hidden-raw-props-block'
-      )
-      .forEach((el) => {
-        el.classList.remove(
-          'latm-hidden-hierarchy-section',
-          'latm-hidden-raw-props-block'
-        )
-      })
+    this.mountedMain.containerEl.classList.remove(...ALL_HOST_CLASSES)
+    clearHostClassesIn(this.mountedMain.containerEl)
     this.mountedMain.mountEl.remove()
     this.mountedMain.historyEl?.remove()
     if (this.mountedMain.railEl) {

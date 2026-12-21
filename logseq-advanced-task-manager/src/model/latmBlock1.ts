@@ -20,12 +20,9 @@
  * - `order`: manual ("custom") sort rank, a `model/fractionalIndex.ts` key (Tasks only).
  * - `history`: status transitions, oldest first, capped at `MAX_STATUS_HISTORY_ENTRIES`
  *   (`model/statusHistory.ts`).
- * - `propsExpanded`: the detail page's Properties toggle (RED-2), emitted as `true` only;
- *   collapsed (the default) is stored by omitting the key. Written alone, like `order`, without
- *   stamping `edited::` / `status-changed::` (`EntityMutations.updateEntityPropsExpanded`).
- * - `tasksExpanded`: the detail page's Tasks (Project) / Subtasks (Task) section toggle (RED-12),
- *   same rules as `propsExpanded`: `true` only, collapsed (the default) omits the key
- *   (`EntityMutations.updateEntityTasksExpanded`).
+ * - `propsExpanded` / `tasksExpanded`: the detail page's Properties and Tasks / Subtasks section
+ *   toggles, emitted as `true` only; collapsed (the default) omits the key. Written alone, like
+ *   `order`, without stamping `edited::` (`EntityMutations.updateEntityBlock1Toggle`).
  *
  * Serialized via `stringifyForHtmlComment` (no wiki-links, `-->` escaped). Block 1 is editable
  * by hand, so its contents are untrusted: malformed JSON parses as empty metadata and is
@@ -44,15 +41,9 @@ export interface Block1Meta {
   order: string | null
   /** Status transitions, oldest first. */
   history: StatusTransition[]
-  /**
-   * Whether the entity page's Properties section is expanded (RED-2). Optional: absent and
-   * `false` both mean collapsed, and only `true` is ever serialized.
-   */
+  /** Properties section expanded; absent and `false` both mean collapsed. */
   propsExpanded?: boolean
-  /**
-   * Whether the entity page's Tasks / Subtasks section is expanded (RED-12). Optional: absent and
-   * `false` both mean collapsed, and only `true` is ever serialized.
-   */
+  /** Tasks / Subtasks section expanded; absent and `false` both mean collapsed. */
   tasksExpanded?: boolean
 }
 
