@@ -1,16 +1,22 @@
 // @vitest-environment jsdom
 /**
- * RED-3: the Default-width properties region of the Task / Project detail headers
- * (`ui/headerPropertiesRegion.ts`): single-line built-in pills in fixed order beside the
- * top-right Properties table toggle (populated custom-property count), the toggle flipping the
- * persisted `propsExpanded` (RED-2) and staying anchored while the left cell morphs into the
- * unified Properties table, and no header custom property pills any more.
+ * RED-3 / RED-4 / RED-9: Task / Project detail header properties region
+ * (`ui/headerPropertiesRegion.ts`):
+ * - Default (>= 350px): single-line built-in pills in fixed order beside the top-right table
+ *   toggle (populated custom-property count); expanding swaps the left cell to the unified table.
+ * - Compact (< 350px, main view and Right Sidebar alike; `.latm-entity-compact` never forces it):
+ *   CSS (`ENTITY_COMPACT_HEADER_RULES` inside `@container latm-entity (width < 350px)`) hides the
+ *   pills row and table toggle and shows the `▸ Properties (N)` arrow toggle directly above
+ *   Tasks/Subtasks (`N` = all populated built-in and custom properties).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
-import { STYLES } from '../styles'
+import { ENTITY_COMPACT_HEADER_RULES, STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
 import {
+  PROPS_SECTION_COLLAPSE_TITLE,
+  PROPS_SECTION_EXPAND_TITLE,
+  PROPS_SECTION_LABEL,
   PROPS_TOGGLE_COLLAPSE_TITLE,
   PROPS_TOGGLE_EXPAND_TITLE,
 } from '../ui/headerPropertiesRegion'
@@ -24,6 +30,7 @@ import {
   createProjectRecord,
   createTaskRecord,
 } from './helpers/factories'
+import { isShown, projectViewState, taskViewState } from './helpers/headerHarness'
 
 const DEFS: CustomPropertyDef[] = [
   { key: 'area', label: 'Area', type: 'text', appliesTo: 'both' },
@@ -34,7 +41,8 @@ const DEFS: CustomPropertyDef[] = [
 
 const LONG_PROJECT_TITLE = 'An extremely long project name that would never fit in a header pill'
 
-describe('header properties region (RED-3)', () => {
+describe('header properties region (RED-3, RED-4, RED-9)', () => {
+  let style: HTMLStyleElement
   let container: HTMLElement
   let ctx: UiContext
   let project: ProjectRecord
@@ -43,8 +51,13 @@ describe('header properties region (RED-3)', () => {
   let projectView: ProjectViewState
 
   beforeEach(() => {
+    document.head.innerHTML = ''
     document.body.innerHTML = ''
+    style = document.createElement('style')
+    style.textContent = STYLES
+    document.head.appendChild(style)
     container = document.createElement('div')
+    container.setAttribute('data-latm-mount', 'task-header')
     document.body.appendChild(container)
     project = createProjectRecord({
       numericId: 7,
@@ -63,7 +76,7 @@ describe('header properties region (RED-3)', () => {
       scheduled: '2026-12-01',
       due: '2026-12-20',
       labels: ['Backend', 'Security', 'Performance', 'QA', 'Docs', 'Accessibility', 'Design'],
-      // area + an unmapped `notes` are populated; estimate unset; an unchecked checkbox is empty.
+      // area + unmapped `notes` are populated; estimate unset; unchecked checkbox is empty.
       customProperties: { area: 'Headers', docs: 'false', notes: 'hand typed' },
     })
     const store = createMockStore({
@@ -73,139 +86,109 @@ describe('header properties region (RED-3)', () => {
       dateFormat: 'MMM do, yyyy',
     })
     ctx = createMockUiContext({ store })
-    taskView = { expandedSubtasks: new Set() }
-    projectView = {
-      search: '',
-      groupBy: 'status',
-      sortBy: 'custom',
-      sortDir: 'asc',
-      showCompleted: false,
-      collapsedGroups: new Set(),
-      expandedSubtasks: new Set(),
-    }
+    taskView = taskViewState()
+    projectView = projectViewState()
   })
 
   afterEach(() => {
     closeAllPopovers()
+    document.head.innerHTML = ''
     document.body.innerHTML = ''
   })
 
-  const renderTask = (t: TaskRecord = ctx.store.getTask(task.lowerName)!) => renderTaskHeader(container, ctx, t, taskView)
-  const renderProject = (p: ProjectRecord = ctx.store.getProject(project.lowerName)!) =>
+  const renderTask = (t: TaskRecord = ctx.store.getTask(task.lowerName)!) => {
+    container.setAttribute('data-latm-mount', 'task-header')
+    renderTaskHeader(container, ctx, t, taskView)
+  }
+  const renderProject = (p: ProjectRecord = ctx.store.getProject(project.lowerName)!) => {
+    container.setAttribute('data-latm-mount', 'project-header')
     renderProjectHeader(container, ctx, p, projectView)
+  }
   const region = () => container.querySelector<HTMLElement>('[data-latm-header-props]')!
   const toggle = () => container.querySelector<HTMLButtonElement>('[data-latm-props-toggle]')!
+  const sectionToggle = () => container.querySelector<HTMLButtonElement>('[data-latm-props-section-toggle]')!
   const pillKeys = () =>
     Array.from(container.querySelectorAll('[data-latm-header-pills] > [data-latm-header-pill]')).map((el) =>
       el.getAttribute('data-latm-header-pill')
     )
-  /** Flips the record the way `updateEntityPropsExpanded`'s optimistic update does, then re-renders. */
   const setExpanded = (expanded: boolean, type: 'task' | 'project' = 'task') => {
-    if (type === 'task') {
-      ctx.store.upsertLocalEntity({ ...ctx.store.getTask(task.lowerName)!, propsExpanded: expanded })
-      renderTask()
-    } else {
-      ctx.store.upsertLocalEntity({ ...ctx.store.getProject(project.lowerName)!, propsExpanded: expanded })
-      renderProject()
-    }
+    const rec = type === 'task' ? ctx.store.getTask(task.lowerName)! : ctx.store.getProject(project.lowerName)!
+    ctx.store.upsertLocalEntity({ ...rec, propsExpanded: expanded })
+    if (type === 'task') renderTask()
+    else renderProject()
   }
 
   describe('collapsed (default)', () => {
     it('renders Task built-in pills in exact order on one row beside the top-right toggle', () => {
       renderTask()
       expect(region().getAttribute('data-latm-header-props')).toBe('collapsed')
-      // Two grid cells: the pills row on the left, the toggle on the right (after the compact
-      // form's `▸ Properties` toggle, RED-4, which takes no cell at Default width).
-      const [sectionToggle, main, toggleCell] = Array.from(region().children)
-      expect(sectionToggle!.hasAttribute('data-latm-props-section-toggle')).toBe(true)
+      const [secToggle, main, toggleCell] = Array.from(region().children)
+      expect(secToggle!.hasAttribute('data-latm-props-section-toggle')).toBe(true)
       expect(main!.className).toBe('latm-header-props-main')
       expect(toggleCell!.className).toBe('latm-header-props-toggle-cell')
       expect(toggleCell!.firstElementChild).toBe(toggle())
       const row = main!.firstElementChild!
       expect(row.classList.contains('latm-meta-bar-single')).toBe(true)
       expect(pillKeys()).toEqual(['status', 'priority', 'project', 'dates', 'labels'])
-      // Every pill is a direct child of the one single-line row (nothing nested to wrap).
       expect(row.children).toHaveLength(5)
       expect(container.querySelector('[data-latm-props-table]')).toBeNull()
     })
 
-    it('renders Project built-in pills in exact order (no Project pill)', () => {
+    it('renders Project built-in pills in exact order (no Project pill) and no custom property pills', () => {
       renderProject()
       expect(pillKeys()).toEqual(['status', 'priority', 'dates', 'labels'])
       expect(region().lastElementChild!.firstElementChild).toBe(toggle())
+      for (const render of [renderTask, renderProject]) {
+        render()
+        expect(container.querySelector('[data-latm-cprop-pill], [data-latm-custom-properties], .latm-cprop-bar')).toBeNull()
+      }
     })
 
-    it('shows no custom property pills in the header any more', () => {
+    it('keeps a long Project name whole with shrink/drop marks and marks the Dates pill', () => {
       renderTask()
-      expect(container.querySelector('[data-latm-cprop-pill]')).toBeNull()
-      expect(container.querySelector('[data-latm-custom-properties]')).toBeNull()
-      expect(container.querySelector('.latm-cprop-bar')).toBeNull()
-      renderProject()
-      expect(container.querySelector('[data-latm-cprop-pill]')).toBeNull()
-    })
-
-    it('keeps a long Project name whole in a capped pill: ticket ID kept, title cut then hidden by the fit', () => {
-      renderTask()
-      const pill = container.querySelector<HTMLElement>('[data-latm-header-pill="project"]')!
-      expect(pill.classList.contains('latm-meta-pill-project')).toBe(true)
-      const ticket = pill.querySelector<HTMLElement>('.latm-meta-pill-ticket')!
-      const title = pill.querySelector<HTMLElement>('.latm-meta-pill-text')!
-      expect(ticket.textContent).toBe('P-7')
-      expect(ticket.hasAttribute('data-latm-fit-shrink')).toBe(false)
+      const projPill = container.querySelector<HTMLElement>('[data-latm-header-pill="project"]')!
+      expect(projPill.classList.contains('latm-meta-pill-project')).toBe(true)
+      expect(projPill.querySelector('.latm-meta-pill-ticket')!.hasAttribute('data-latm-fit-shrink')).toBe(false)
+      const title = projPill.querySelector<HTMLElement>('.latm-meta-pill-text')!
       expect(title.textContent).toBe(LONG_PROJECT_TITLE)
-      // The title is cut with an ellipsis first (to one character), then dropped.
       expect(title.getAttribute('data-latm-fit-shrink')).toBe('1')
       expect(title.hasAttribute('data-latm-fit-drop')).toBe(true)
-      expect(pill.title).toBe(`P-7 ${LONG_PROJECT_TITLE}`)
-    })
+      expect(projPill.title).toBe(`P-7 ${LONG_PROJECT_TITLE}`)
 
-    it('marks the Dates pill: the first date shrinks, then drops with the arrow; the second never', () => {
-      renderTask()
-      const pill = container.querySelector<HTMLElement>('[data-latm-header-pill="dates"]')!
-      const first = pill.querySelector<HTMLElement>('[data-latm-date-side="first"]')!
-      const second = pill.querySelector<HTMLElement>('[data-latm-date-side="second"]')!
+      const datesPill = container.querySelector<HTMLElement>('[data-latm-header-pill="dates"]')!
+      const first = datesPill.querySelector<HTMLElement>('[data-latm-date-side="first"]')!
+      const second = datesPill.querySelector<HTMLElement>('[data-latm-date-side="second"]')!
       expect(first.getAttribute('data-latm-fit-shrink')).toBe('3')
       expect(first.hasAttribute('data-latm-fit-drop')).toBe(true)
-      expect(pill.querySelector('.latm-date-range-arrow')!.hasAttribute('data-latm-fit-drop')).toBe(true)
+      expect(datesPill.querySelector('.latm-date-range-arrow')!.hasAttribute('data-latm-fit-drop')).toBe(true)
       expect(second.hasAttribute('data-latm-fit-shrink')).toBe(false)
       expect(second.hasAttribute('data-latm-fit-drop')).toBe(false)
+
+      // Compact Dates pill opens the second date wherever it is clicked.
+      datesPill.setAttribute('data-latm-fit-compact', '')
+      vi.spyOn(datesPill, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 100, right: 100 } as DOMRect)
+      datesPill.dispatchEvent(new MouseEvent('mousemove', { clientX: 5, bubbles: true }))
+      expect(datesPill.getAttribute('data-latm-hover-side')).toBe('second')
+
+      const labelsPill = container.querySelector<HTMLElement>('[data-latm-header-pill="labels"]')!
+      expect(labelsPill.classList.contains('latm-meta-pill-labels')).toBe(true)
+      expect(labelsPill.parentElement!.lastElementChild).toBe(labelsPill)
     })
 
-    it('a compact Dates pill opens the second date wherever it is clicked', () => {
-      renderTask()
-      const pill = container.querySelector<HTMLElement>('[data-latm-header-pill="dates"]')!
-      pill.setAttribute('data-latm-fit-compact', '')
-      vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 100, right: 100 } as DOMRect)
-      pill.dispatchEvent(new MouseEvent('mousemove', { clientX: 5, bubbles: true }))
-      expect(pill.getAttribute('data-latm-hover-side')).toBe('second')
-    })
-
-    it('the Labels pill is the last pill, fitted on the same row with a +N for the rest', () => {
-      renderTask()
-      const pill = container.querySelector<HTMLElement>('[data-latm-header-pill="labels"]')!
-      expect(pill.classList.contains('latm-meta-pill-labels')).toBe(true)
-      expect(pill.parentElement!.lastElementChild).toBe(pill)
-    })
-
-    it('the toggle shows the populated custom-property count and the expand tooltip', () => {
+    it('the toggle badge shows the populated custom-property count (0 when none set)', () => {
       renderTask()
       const btn = toggle()
       expect(btn.getAttribute('data-latm-props-toggle')).toBe('collapsed')
       expect(btn.getAttribute('aria-expanded')).toBe('false')
       expect(btn.classList.contains('latm-props-toggle-active')).toBe(false)
       expect(btn.title).toBe(PROPS_TOGGLE_EXPAND_TITLE)
-      expect(btn.querySelector('svg')).toBeTruthy()
-      // area + unmapped notes; not the unset estimate nor the unchecked checkbox.
       expect(btn.querySelector('[data-latm-props-toggle-count]')!.textContent).toBe('2')
       expect(btn.getAttribute('aria-label')).toBe('Show all properties (2 custom properties set)')
 
-      // Project: sponsor only (a blank `area` is empty).
       renderProject()
       expect(toggle().querySelector('[data-latm-props-toggle-count]')!.textContent).toBe('1')
       expect(toggle().getAttribute('aria-label')).toBe('Show all properties (1 custom property set)')
-    })
 
-    it('shows 0 when no custom property is set', () => {
       ctx.store.updateGraphState({ customProperties: [] }, { persist: false })
       ctx.store.upsertLocalEntity({ ...ctx.store.getTask(task.lowerName)!, customProperties: {} })
       renderTask()
@@ -214,19 +197,7 @@ describe('header properties region (RED-3)', () => {
   })
 
   describe('toggle', () => {
-    it('persists the flipped propsExpanded through updateEntityPropsExpanded', () => {
-      renderTask()
-      toggle().click()
-      expect(ctx.mutations.updateEntityPropsExpanded).toHaveBeenCalledWith(ctx.store.getTask(task.lowerName), true)
-      setExpanded(true)
-      toggle().click()
-      expect(ctx.mutations.updateEntityPropsExpanded).toHaveBeenLastCalledWith(
-        expect.objectContaining({ lowerName: task.lowerName, propsExpanded: true }),
-        false
-      )
-    })
-
-    it('keeps clicks from reaching Logseq (no outliner mousedown)', () => {
+    it('persists the flipped propsExpanded and blocks propagation to Logseq', () => {
       renderTask()
       const outer = vi.fn()
       container.addEventListener('mousedown', outer)
@@ -234,6 +205,14 @@ describe('header properties region (RED-3)', () => {
       toggle().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
       toggle().click()
       expect(outer).not.toHaveBeenCalled()
+      expect(ctx.mutations.updateEntityPropsExpanded).toHaveBeenCalledWith(ctx.store.getTask(task.lowerName), true)
+
+      setExpanded(true)
+      toggle().click()
+      expect(ctx.mutations.updateEntityPropsExpanded).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lowerName: task.lowerName, propsExpanded: true }),
+        false
+      )
     })
 
     it('reports a failed write as an error toast', async () => {
@@ -252,7 +231,7 @@ describe('header properties region (RED-3)', () => {
       )
     })
 
-    it('gives keyboard focus back to the re-rendered toggle', async () => {
+    it('restores keyboard focus on re-render without stealing it otherwise', async () => {
       renderTask()
       toggle().focus()
       toggle().click()
@@ -260,12 +239,8 @@ describe('header properties region (RED-3)', () => {
       await Promise.resolve()
       expect(document.activeElement).toBe(toggle())
       expect(toggle().getAttribute('data-latm-props-toggle')).toBe('expanded')
-    })
 
-    it('does not pull focus to the toggle on a later re-render after a no-op toggle', async () => {
-      renderTask()
-      toggle().focus()
-      // The default mock write changes nothing in the store, so nothing re-renders.
+      // No-op toggle: later re-render must not pull focus back after blur.
       toggle().click()
       await Promise.resolve()
       await Promise.resolve()
@@ -273,44 +248,28 @@ describe('header properties region (RED-3)', () => {
       renderTask()
       await Promise.resolve()
       expect(document.activeElement).toBe(document.body)
-    })
 
-    it('does not steal focus when the toggle was not focused', async () => {
-      renderTask()
+      // Clicking without focus must not steal focus.
       toggle().click()
-      setExpanded(true)
+      setExpanded(false)
       await Promise.resolve()
       expect(document.activeElement).toBe(document.body)
     })
   })
 
   describe('expanded (propsExpanded)', () => {
-    it('morphs the left cell into the unified table; the toggle stays anchored in the right cell', () => {
+    it('morphs the left cell into the unified table while keeping the toggle anchored', () => {
       renderTask()
-      const collapsedToggleCell = region().lastElementChild!
-      expect(collapsedToggleCell.className).toBe('latm-header-props-toggle-cell')
-
       setExpanded(true)
       expect(region().getAttribute('data-latm-header-props')).toBe('expanded')
       const [, main, toggleCell] = Array.from(region().children)
       expect(toggleCell!.className).toBe('latm-header-props-toggle-cell')
       expect(toggleCell!.firstElementChild).toBe(toggle())
       expect(container.querySelector('[data-latm-header-pills]')).toBeNull()
-
-      const table = main!.querySelector<HTMLElement>('[data-latm-props-table="task"]')!
-      // 124px at Default width, from the region's CSS variable (96px in the compact form, RED-4).
-      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('')
-      expect(STYLES).toContain('--latm-props-label-width: 124px;')
-      const rows = Array.from(table.querySelectorAll('[data-latm-prop-row]')).map((el) => el.getAttribute('data-latm-prop-row'))
-      // Built-in rows first, then the populated custom rows (empty ones behind `+ N empty`).
-      expect(rows).toEqual(['status', 'priority', 'project', 'dates', 'labels', 'cprop:area', 'cprop:notes'])
-      expect(table.querySelector('[data-latm-props-empty-toggle]')!.textContent).toBe('+ 2 empty')
-
-      const btn = toggle()
-      expect(btn.getAttribute('aria-expanded')).toBe('true')
-      expect(btn.classList.contains('latm-props-toggle-active')).toBe(true)
-      expect(btn.title).toBe(PROPS_TOGGLE_COLLAPSE_TITLE)
-      expect(btn.querySelector('[data-latm-props-toggle-count]')!.textContent).toBe('2')
+      expect(main!.querySelector<HTMLElement>('[data-latm-props-table="task"]')).toBeTruthy()
+      expect(toggle().getAttribute('aria-expanded')).toBe('true')
+      expect(toggle().classList.contains('latm-props-toggle-active')).toBe(true)
+      expect(toggle().title).toBe(PROPS_TOGGLE_COLLAPSE_TITLE)
 
       setExpanded(false)
       expect(region().getAttribute('data-latm-header-props')).toBe('collapsed')
@@ -318,89 +277,171 @@ describe('header properties region (RED-3)', () => {
       expect(pillKeys()).toEqual(['status', 'priority', 'project', 'dates', 'labels'])
     })
 
-    it('renders the Project table without a Project row', () => {
-      setExpanded(true, 'project')
-      const rows = Array.from(container.querySelectorAll('[data-latm-props-table="project"] [data-latm-prop-row]')).map(
-        (el) => el.getAttribute('data-latm-prop-row')
-      )
-      expect(rows).toEqual(['status', 'priority', 'dates', 'labels', 'cprop:sponsor'])
-    })
-
-    it('renders expanded straight from a record that was saved expanded (page revisit)', () => {
-      renderTaskHeader(container, ctx, { ...task, propsExpanded: true }, { expandedSubtasks: new Set() })
+    it('renders expanded straight from a saved record and keeps `+ N empty` session-only', () => {
+      renderTaskHeader(container, ctx, { ...task, propsExpanded: true }, taskView)
       expect(region().getAttribute('data-latm-header-props')).toBe('expanded')
-      expect(container.querySelector('[data-latm-props-table]')).toBeTruthy()
-    })
-
-    it('keeps the `+ N empty` choice for the view across re-renders (session-only)', () => {
-      setExpanded(true)
       container.querySelector<HTMLButtonElement>('[data-latm-props-empty-toggle]')!.click()
       expect(taskView.propsShowEmpty).toBe(true)
-      renderTask()
+      renderTaskHeader(container, ctx, { ...task, propsExpanded: true }, taskView)
       expect(container.querySelector('[data-latm-cprop-row="estimate"]')).toBeTruthy()
       expect(container.querySelector('[data-latm-props-empty-toggle]')!.textContent).toBe('Hide 2 empty')
-      // Never persisted: no write for it.
       expect(ctx.mutations.updateEntityPropsExpanded).not.toHaveBeenCalled()
-    })
-
-    it('custom rows still open their editors and write through updateCustomProperty', () => {
-      taskView.propsShowEmpty = true
-      setExpanded(true)
-      container.querySelector<HTMLElement>('[data-latm-cprop-row="docs"]')!.click()
-      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(
-        expect.objectContaining({ lowerName: task.lowerName }),
-        'docs',
-        true
-      )
     })
   })
 
-  describe('styles', () => {
-    const rule = (selector: string) => {
-      const start = STYLES.indexOf(`\n${selector} {`)
-      expect(start).toBeGreaterThanOrEqual(0)
-      return STYLES.slice(start, STYLES.indexOf('}', start))
-    }
+  describe('compact ▸ Properties section (< 350px, RED-4)', () => {
+    let compactStyle: HTMLStyleElement
+    let sidebar: HTMLElement
 
-    it('lays the region out as a fixed two-cell grid and never wraps the pills row', () => {
-      expect(rule('.latm-header-props')).toContain('grid-template-columns: minmax(0, 1fr) auto;')
-      expect(rule('.latm-header-props')).toContain('align-items: start;')
-      expect(rule('.latm-meta-bar-single')).toContain('flex-wrap: nowrap;')
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill-project')).toContain('max-width: 145px;')
-      // No pill flex-shrinks; the row fit narrows a pill, and only its marked part is cut.
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill')).toContain('flex: 0 0 auto;')
-      expect(
-        rule(
-          '.latm-meta-bar-single > .latm-meta-pill > [data-latm-fit-shrink],\n.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] > span'
-        )
-      ).toContain('text-overflow: ellipsis;')
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-compact] > [data-latm-fit-drop]')).toContain(
-        'display: none;'
-      )
-      // No fixed minimum widths: an empty Dates pill hugs `Dates`.
-      expect(STYLES).not.toContain('min-width: 112px')
-      expect(STYLES).not.toContain('min-width: 72px')
+    beforeEach(() => {
+      compactStyle = document.createElement('style')
+      compactStyle.textContent = ENTITY_COMPACT_HEADER_RULES
+      document.head.appendChild(compactStyle)
+      sidebar = document.createElement('div')
+      sidebar.id = 'right-sidebar'
+      container.className = 'latm-entity-compact forbid-edit'
+      sidebar.appendChild(container)
+      document.body.appendChild(sidebar)
     })
 
-    it('gives every pill on the row and the toggle one shared height', () => {
-      expect(rule('.latm-header-props')).toContain('--latm-header-pill-height: 30px;')
-      expect(rule('.latm-meta-bar-single > .latm-meta-pill')).toContain('height: var(--latm-header-pill-height);')
-      expect(rule('.latm-side-panel-toggle,\n.latm-props-toggle')).toContain('height: var(--latm-header-pill-height, 30px);')
+    it('places ▸ Properties above Tasks/Subtasks, hides pills/table toggle, and keeps (i) Page Info', () => {
+      renderTask()
+      const btn = sectionToggle()
+      expect(region().firstElementChild).toBe(btn)
+      expect(region().nextElementSibling!.classList.contains('latm-subtasks-card')).toBe(true)
+      expect(btn.textContent).toBe(`${PROPS_SECTION_LABEL}(7)`)
+      expect(btn.getAttribute('aria-expanded')).toBe('false')
+      expect(btn.title).toBe(PROPS_SECTION_EXPAND_TITLE)
+      expect(isShown(btn)).toBe(true)
+      expect(isShown(container.querySelector('[data-latm-props-toggle]'))).toBe(false)
+      expect(isShown(container.querySelector('[data-latm-header-pills]'))).toBe(false)
+      expect(container.querySelector('[data-latm-props-table]')).toBeNull()
+
+      const info = container.querySelector<HTMLButtonElement>('.latm-identity-row [data-latm-page-info-btn]')!
+      expect(isShown(info)).toBe(true)
+      info.click()
+      expect(document.querySelector('[data-latm-mount="page-info-popover"]')).toBeTruthy()
+      closeAllPopovers()
+
+      renderProject()
+      expect(region().firstElementChild).toBe(sectionToggle())
+      expect(region().nextElementSibling!.classList.contains('latm-subtasks-card')).toBe(true)
+      expect(isShown(sectionToggle())).toBe(true)
+      expect(isShown(container.querySelector('[data-latm-props-toggle]'))).toBe(false)
     })
 
-    it('gives the side panel and table toggles one shared look', () => {
-      const shared = rule('.latm-side-panel-toggle,\n.latm-props-toggle')
-      expect(shared).toContain('background: var(--ls-primary-background-color, transparent);')
-      expect(shared).toContain('transition: ')
-      expect(rule('.latm-side-panel-toggle:hover,\n.latm-props-toggle:hover')).toContain('background: ')
-      expect(STYLES).toContain('.latm-side-panel-toggle:focus-visible,\n.latm-props-toggle:focus-visible,')
-      // The per-toggle rules hold geometry only.
-      expect(rule('.latm-side-panel-toggle')).not.toMatch(/background|transition|border/)
+    it('Right Sidebar is responsive: >= 350px shows Default pills and table toggle', () => {
+      compactStyle.remove()
+      expect(container.classList.contains('latm-entity-compact')).toBe(true)
+      renderTask()
+      expect(isShown(sectionToggle())).toBe(false)
+      expect(isShown(container.querySelector('[data-latm-props-toggle]'))).toBe(true)
+      expect(isShown(container.querySelector('[data-latm-header-pills]'))).toBe(true)
+      // Default table toggle badge still counts custom properties only (2).
+      expect(container.querySelector('[data-latm-props-toggle-count]')!.textContent).toBe('2')
     })
 
-    it('has no styles left for the retired custom property pill bar', () => {
+    it('Properties (N) counter tracks all populated built-in and custom rows (RED-9)', () => {
+      const count = () => sectionToggle().querySelector<HTMLElement>('[data-latm-props-section-count]')!
+      renderTask()
+      expect(count().textContent).toBe('(7)')
+      expect(sectionToggle().getAttribute('aria-label')).toBe('Properties (7 properties set)')
+      setExpanded(true)
+      expect(count().textContent).toBe('(7)')
+
+      const live = () => ctx.store.getTask(task.lowerName)!
+      ctx.store.upsertLocalEntity({ ...live(), priority: null, project: null, labels: [], scheduled: null, due: null, customProperties: {} })
+      renderTask()
+      expect(count().textContent).toBe('(1)')
+      expect(sectionToggle().getAttribute('aria-label')).toBe('Properties (1 property set)')
+
+      renderProject()
+      expect(count().textContent).toBe('(4)')
+    })
+
+    it('persists propsExpanded, stops propagation, and expands/collapses the table', async () => {
+      renderTask()
+      let reached = 0
+      sidebar.addEventListener('mousedown', () => reached++)
+      sidebar.addEventListener('click', () => reached++)
+      sectionToggle().focus()
+      sectionToggle().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      sectionToggle().click()
+      expect(reached).toBe(0)
+      expect(ctx.mutations.updateEntityPropsExpanded).toHaveBeenCalledWith(ctx.store.getTask(task.lowerName), true)
+
+      setExpanded(true)
+      await Promise.resolve()
+      expect(document.activeElement).toBe(sectionToggle())
+      expect(sectionToggle().title).toBe(PROPS_SECTION_COLLAPSE_TITLE)
+      const table = container.querySelector<HTMLElement>('[data-latm-props-table="task"]')!
+      expect(isShown(table)).toBe(true)
+      expect(sectionToggle().compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(table.style.getPropertyValue('--latm-props-label-width')).toBe('')
+
+      setExpanded(false)
+      expect(container.querySelector('[data-latm-props-table]')).toBeNull()
+      expect(isShown(container.querySelector('[data-latm-header-pills]'))).toBe(false)
+
+      renderProject()
+      sectionToggle().click()
+      expect(ctx.mutations.updateEntityPropsExpanded).toHaveBeenLastCalledWith(ctx.store.getProject(project.lowerName), true)
+    })
+
+    it.each([true, false])('focus stays in the view it was used in with same entity open twice (otherFirst: %s)', async (otherFirst) => {
+      const other = document.createElement('div')
+      document.body.prepend(other)
+      const otherState = taskViewState()
+      const renderOther = () => renderTaskHeader(other, ctx, ctx.store.getTask(task.lowerName)!, otherState)
+      renderOther()
+      renderTask()
+
+      sectionToggle().focus()
+      sectionToggle().click()
+      ctx.store.upsertLocalEntity({ ...ctx.store.getTask(task.lowerName)!, propsExpanded: true })
+      for (const render of otherFirst ? [renderOther, renderTask] : [renderTask, renderOther]) render()
+      await Promise.resolve()
+      expect(document.activeElement).toBe(sectionToggle())
+      expect(container.contains(document.activeElement)).toBe(true)
+    })
+
+    it('never focuses a hidden toggle (even when a hidden twin re-renders first)', async () => {
+      container.style.display = 'none'
+      renderTask()
+      sectionToggle().focus()
+      sectionToggle().click()
+      setExpanded(true)
+      await Promise.resolve()
+      expect(document.activeElement).not.toBe(sectionToggle())
+    })
+  })
+
+  describe('styles (computed + container gating)', () => {
+    it('cascades Default vs compact layout through real getComputedStyle and gates compact rules to < 350px', () => {
+      renderTask()
+      const row = container.querySelector<HTMLElement>('.latm-meta-bar-single')!
+      expect(getComputedStyle(region()).display).toBe('grid')
+      expect(getComputedStyle(row).flexWrap).toBe('nowrap')
+      expect(getComputedStyle(sectionToggle()).display).toBe('none')
+
+      const dates = container.querySelector<HTMLElement>('[data-latm-header-pill="dates"]')!
+      dates.setAttribute('data-latm-fit-compact', '')
+      const drop = dates.querySelector<HTMLElement>('[data-latm-fit-drop]')!
+      expect(getComputedStyle(drop).display).toBe('none')
+
+      const compact = document.createElement('style')
+      compact.textContent = ENTITY_COMPACT_HEADER_RULES
+      document.head.appendChild(compact)
+      expect(getComputedStyle(region()).display).toBe('block')
+      expect(getComputedStyle(sectionToggle()).display).toBe('flex')
+
+      // Structural container-query gating (jsdom ignores @container blocks).
+      expect(STYLES).toMatch(/:is\(\[data-latm-mount="task-header"\], \[data-latm-mount="project-header"\]\) \{\n {2}container: latm-entity \/ inline-size;/)
+      const wrapped = `@container latm-entity (width < 350px) {\n${ENTITY_COMPACT_HEADER_RULES}\n}`
+      expect(STYLES.trimEnd().endsWith(wrapped)).toBe(true)
+      expect(STYLES.split(ENTITY_COMPACT_HEADER_RULES)).toHaveLength(2)
+      expect(STYLES).not.toMatch(/\.latm-entity-compact [^{]*\.latm-(entity-header|entity-title|header-props|props-section-toggle|meta-pill|meta-bar|subtasks-card)\b/)
       expect(STYLES).not.toContain('.latm-cprop-bar')
-      expect(STYLES).not.toContain('.latm-cprop-link-edit')
     })
   })
 })

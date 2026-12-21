@@ -35,30 +35,6 @@ export function setWidth(el: Element, width: number): void {
   } as DOMRect)
 }
 
-/** Records every `ResizeObserver`; install with `vi.stubGlobal('ResizeObserver', FakeResizeObserver)`. */
-export class FakeResizeObserver {
-  static all: FakeResizeObserver[] = []
-  targets: Element[] = []
-  disconnected = false
-  constructor(readonly cb: (entries?: unknown[]) => void) {
-    FakeResizeObserver.all.push(this)
-  }
-  observe(el: Element) {
-    this.targets.push(el)
-  }
-  unobserve() {}
-  disconnect() {
-    this.disconnected = true
-  }
-  /** Fires the callback as a resize of its targets would. */
-  fire() {
-    this.cb(this.targets.map((target) => ({ target })))
-  }
-  static live() {
-    return FakeResizeObserver.all.filter((o) => !o.disconnected && o.targets.length > 0)
-  }
-}
-
 /** Texts of a fitted row's shown items, in order. */
 export function shownItems(row: Element): string[] {
   return Array.from(row.querySelectorAll<HTMLElement>('[data-latm-props-fit-item]'))

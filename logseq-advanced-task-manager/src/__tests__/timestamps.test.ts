@@ -21,6 +21,7 @@ import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
 import { renderSortOptionsSection } from '../ui/sortUi'
 import { renderTaskHeader, type TaskViewState } from '../ui/taskHeader'
 import { createMockUiContext } from './helpers/factories'
+import { openPageInfo } from './helpers/headerHarness'
 
 function makeTask(
   id: number,
@@ -761,11 +762,6 @@ describe('Created and Edited timestamps', () => {
   })
 
   describe('UI rendering for timestamps and sort options', () => {
-    /** Opens a header's (i) Page Info popover (RED-1) and returns it. */
-    const openPageInfo = (container: HTMLElement): HTMLElement => {
-      ;(container.querySelector('[data-latm-page-info-btn]') as HTMLButtonElement).click()
-      return document.querySelector('[data-latm-mount="page-info-popover"]') as HTMLElement
-    }
     const infoValue = (pop: HTMLElement, key: string) =>
       pop.querySelector(`[data-latm-page-info="${key}"] .latm-page-info-value`)
 

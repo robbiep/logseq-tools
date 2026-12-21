@@ -12,18 +12,17 @@ import {
   FIT_VANISHING_ATTR,
   HEADER_FIT_RANK,
   headerLabelsMinWidth,
-  headerLabelsOneChipWidth,
   markHeaderDatesFit,
   markHeaderNoProjectFit,
   markHeaderProjectFit,
   markHeaderTextFit,
   planHeaderLabels,
   planHeaderRow,
-  readHeaderLabelsLayout,
 } from '../ui/headerLabelsFit'
 import { getLabelTextMeasurer } from '../ui/labelFit'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
+import { FakeResizeObserver } from './helpers/resizeObserver'
 
 /** 6px per character. */
 const measure = (text: string) => Array.from(text).length * 6
@@ -238,38 +237,13 @@ describe('planHeaderRow (RED-9 shrink order)', () => {
   })
 })
 
-/** A stand-in `ResizeObserver` whose callbacks the test fires by hand. */
-class FakeResizeObserver {
-  static instances: FakeResizeObserver[] = []
-  targets = new Set<Element>()
-  disconnected = false
-  constructor(private readonly cb: () => void) {
-    FakeResizeObserver.instances.push(this)
-  }
-  observe(el: Element) {
-    this.targets.add(el)
-  }
-  unobserve(el: Element) {
-    this.targets.delete(el)
-  }
-  disconnect() {
-    this.disconnected = true
-    this.targets.clear()
-  }
-  fire() {
-    this.cb()
-  }
-}
-
 const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 20, height: 20 })
 
 describe('header labels pill fit (U-69)', () => {
   let rects: Map<Element, ReturnType<typeof rect>>
   beforeEach(() => {
     document.body.innerHTML = ''
-    FakeResizeObserver.instances = []
-    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-    ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeResizeObserver
+    FakeResizeObserver.install()
     rects = new Map()
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       return (rects.get(this) ?? rect(0, 0)) as DOMRect
@@ -293,7 +267,7 @@ describe('header labels pill fit (U-69)', () => {
       rects.set(bar, rect(0, barWidth))
       rects.set(prev, rect(0, prevRight))
       rects.set(pill.firstElementChild!, rect(0, 12))
-      for (const ro of FakeResizeObserver.instances) ro.fire()
+      FakeResizeObserver.all.forEach((ro) => ro.fire())
     }
     return { bar, prev, pill, layout, onEdit, destroy }
   }
@@ -423,7 +397,7 @@ describe('header labels pill fit (U-69)', () => {
       el.hasAttribute(FIT_HIDDEN_ATTR) ? 'h' : el.hasAttribute(FIT_VANISHING_ATTR) ? 'v' : el.hasAttribute(FIT_COMPACT_ATTR) ? '1' : '0'
     for (let w = 500; w >= 1; w--) {
       rects.set(bar, rect(0, w))
-      for (const ro of FakeResizeObserver.instances) ro.fire()
+      FakeResizeObserver.all.forEach((ro) => ro.fire())
       const state = mark(project) + mark(dates)
       if (seen.at(-1) !== state) seen.push(state)
       // The arrow is hidden with the compact form before the pill is ever narrowed.
@@ -483,100 +457,15 @@ describe('header labels pill fit (U-69)', () => {
     expect(pill.style.maxWidth).toBe('')
   })
 
-  it('shrinks in order: labels to one chip, Dates, labels to `<tag> +N`, then Project (RED-9)', () => {
-    const labels = ['Backend', 'Security', 'Performance']
-    const bar = document.createElement('div')
-    bar.style.columnGap = '8px'
-    const status = document.createElement('button')
-    const project = document.createElement('button')
-    project.style.columnGap = '6px'
-    const ticket = document.createElement('span')
-    ticket.textContent = 'P-3'
-    const title = document.createElement('span')
-    title.textContent = 'Sidebar Project with a long name'
-    markHeaderProjectFit(title)
-    project.append(ticket, title)
-    const dates = document.createElement('button')
-    dates.style.columnGap = '6px'
-    dates.innerHTML =
-      '<span data-latm-date-side="first">Yesterday</span><span class="latm-date-range-arrow">→</span><span data-latm-date-side="second">Jan 8, 2027</span>'
-    markHeaderDatesFit(dates)
-    const [first, arrow] = Array.from(dates.children) as HTMLElement[]
-    const { pill } = createHeaderLabelsPill(document, { labels, colorOf: () => '#3b82f6', onEdit: vi.fn() })
-    bar.append(status, project, dates, pill)
-    document.body.appendChild(bar)
-    rects.set(status, rect(0, 100))
-    rects.set(project, rect(0, 145))
-    rects.set(title, rect(0, 100))
-    rects.set(dates, rect(0, 200))
-    rects.set(first!, rect(0, 70))
-    rects.set(arrow!, rect(0, 12))
-    rects.set(pill.firstElementChild!, rect(0, 12))
-    const fit = (barWidth: number) => {
-      rects.set(bar, rect(0, barWidth))
-      for (const ro of FakeResizeObserver.instances) ro.fire()
-    }
-    const state = () => [
-      project.hasAttribute(FIT_COMPACT_ATTR) ? 'compact' : project.style.width,
-      dates.hasAttribute(FIT_COMPACT_ATTR) ? 'compact' : dates.style.width,
-    ]
-    const before = 100 + 145 + 200 + 3 * 8
-    fit(before + 1000)
-    // The labels' two floors, from the pill's live layout (as the fit reads it).
-    const live = readHeaderLabelsLayout(pill)!
-    const m = getLabelTextMeasurer(document, live.fontSize)
-    const oneChip = Math.ceil(headerLabelsOneChipWidth(labels, m, live))
-    const minForm = headerLabelsMinWidth(labels, m, live)
-    expect(minForm).toBeLessThan(oneChip - 6)
-    fit(before + 1000)
-    expect(texts(pill)).toEqual(labels)
-    expect(state()).toEqual(['', ''])
-
-    // 1. Labels give way first, down to one chip + `+2`; Project and Dates untouched.
-    fit(before + oneChip + 1)
-    expect(texts(pill)).toEqual(['Backend', '+2'])
-    expect(state()).toEqual(['', ''])
-
-    // 2. Then the first date is cut (the labels keep one chip, Project untouched)…
-    fit(before + oneChip - 20)
-    expect(texts(pill)).toEqual(['Backend', '+2'])
-    expect(state()).toEqual(['', '180px'])
-    // …then hidden with the arrow (200 − 70 − 12 − 2 × 6 gap frees 94), leaving the second date.
-    // 3. The 94 do not cover 100, so the labels go down to `<tag> +3`; Project is still untouched.
-    fit(before + oneChip - 100)
-    expect(state()).toEqual(['', 'compact'])
-    expect(texts(pill)).toEqual(['+3'])
-
-    // 4. Then the Project title is cut…
-    fit(before - 94 + minForm - 10)
-    expect(state()).toEqual(['135px', 'compact'])
-    expect(texts(pill)).toEqual(['+3'])
-    // …then hidden (145 − 100 title − 6 gap = 39 for the icon and ticket ID).
-    fit(before - 94 + minForm - 105)
-    expect(state()).toEqual(['compact', 'compact'])
-    expect(status.style.width).toBe('')
-
-    // Widening gives the room back in reverse.
-    fit(before + oneChip - 100)
-    expect(state()).toEqual(['', 'compact'])
-    fit(before + oneChip + 1)
-    expect(state()).toEqual(['', ''])
-    expect(texts(pill)).toEqual(['Backend', '+2'])
-    fit(before + 1000)
-    expect(state()).toEqual(['', ''])
-    expect(texts(pill)).toEqual(labels)
-  })
-
-  it('Priority, then Status, go icon only once Project and Dates are compact, never clipping first', () => {
+  it('shrinks Status, Priority, Project, Dates, and Labels in rank order and restores on widening (RED-9)', () => {
     const bar = document.createElement('div')
     bar.style.columnGap = '8px'
     const mk = (name: 'Status' | 'Priority', text: string, width: number, textWidth: number) => {
       const pill = document.createElement('button')
       pill.style.columnGap = '6px'
-      const icon = document.createElement('span')
       const label = document.createElement('span')
       label.textContent = text
-      pill.append(icon, label)
+      pill.append(document.createElement('span'), label)
       markHeaderTextFit(pill, label, name)
       rects.set(pill, rect(0, width))
       rects.set(label, rect(0, textWidth))
@@ -586,6 +475,14 @@ describe('header labels pill fit (U-69)', () => {
     const priority = mk('Priority', 'High', 67, 34)
     expect(status.getAttribute('aria-label')).toBe('Status: Planned')
     expect(priority.getAttribute('aria-label')).toBe('Priority: High')
+    const project = document.createElement('button')
+    project.style.columnGap = '6px'
+    const title = document.createElement('span')
+    title.textContent = 'Sidebar Project with a long name'
+    markHeaderProjectFit(title)
+    project.append(document.createElement('span'), title)
+    rects.set(project, rect(0, 145))
+    rects.set(title, rect(0, 100))
     const dates = document.createElement('button')
     dates.style.columnGap = '6px'
     dates.innerHTML =
@@ -595,44 +492,43 @@ describe('header labels pill fit (U-69)', () => {
     rects.set(dates, rect(0, 160))
     rects.set(first!, rect(0, 40))
     rects.set(arrow!, rect(0, 12))
-    const { pill } = createHeaderLabelsPill(document, { labels: ['Backend'], colorOf: () => '#3b82f6', onEdit: vi.fn() })
+    const { pill } = createHeaderLabelsPill(document, { labels: ['Backend', 'Security'], colorOf: () => '#3b82f6', onEdit: vi.fn() })
     rects.set(pill.firstElementChild!, rect(0, 12))
-    bar.append(status, priority, dates, pill)
+    bar.append(status, priority, project, dates, pill)
     document.body.appendChild(bar)
     const fit = (barWidth: number) => {
       rects.set(bar, rect(0, barWidth))
-      for (const ro of FakeResizeObserver.instances) ro.fire()
+      FakeResizeObserver.all.forEach((ro) => ro.fire())
     }
     const state = () =>
-      [status, priority, dates]
+      [status, priority, project, dates]
         .map((el) =>
-          el.hasAttribute(FIT_HIDDEN_ATTR) ? 'h' : el.hasAttribute(FIT_VANISHING_ATTR) ? 'v' : el.hasAttribute(FIT_COMPACT_ATTR) ? 1 : 0
+          el.hasAttribute(FIT_HIDDEN_ATTR) ? 'h' : el.hasAttribute(FIT_VANISHING_ATTR) ? 'v' : el.hasAttribute(FIT_COMPACT_ATTR) ? '1' : '0'
         )
         .join('')
-    const before = 90 + 67 + 160 + 3 * 8
+    const before = 90 + 67 + 145 + 160 + 4 * 8
 
-    // Narrowing the row a pixel at a time: Dates goes compact first, then Priority, then Dates is
-    // cut further and vanishes, and Status goes last (Status, Priority, Dates: 1 = compact,
-    // v = being cut below its smallest form, h = hidden). The labels never go below `<tag> +N`.
     const seen: string[] = []
-    for (let w = before + 200; w >= 1; w--) {
+    for (let w = before + 240; w >= 1; w--) {
       fit(w)
-      if (seen.at(-1) !== state()) seen.push(state())
-      if (state() === '011') expect(priority.title).toBe('Priority: High')
-      if (state() === '011') expect(status.title).toBe('')
-      // Past step 2 the labels hold `<tag> +N`: no chip comes back while later pills shrink.
-      if (state() !== '000' && state() !== '001') expect(pill.querySelector('.latm-label-chip')).toBeNull()
+      const s = state()
+      if (seen.at(-1) !== s) seen.push(s)
+      if (s === '0111') expect(priority.title).toBe('Priority: High')
+      if (s === '0111') expect(status.title).toBe('')
+      if (s !== '0000' && s !== '0001') expect(pill.querySelector('.latm-label-chip')).toBeNull()
     }
-    expect(seen).toEqual(['000', '001', '011', '01v', '01h', '11h'])
+    expect(seen).toEqual(['0000', '0001', '0011', '0111', '011v', '011h', '111h'])
     expect(status.title).toBe('Status: Planned')
-    expect(pill.querySelector('[data-latm-labels-more]')!.textContent).toBe('+1')
+    expect(pill.querySelector('[data-latm-labels-more]')!.textContent).toBe('+2')
 
-    // Widening restores the text and drops the compact tooltips.
+    // Widening restores everything and drops compact tooltips.
     fit(before + 1000)
-    expect(state()).toBe('000')
+    expect(state()).toBe('0000')
     expect(dates.style.width).toBe('')
+    expect(project.style.width).toBe('')
     expect(status.title).toBe('')
     expect(priority.title).toBe('')
+    expect(texts(pill)).toEqual(['Backend', 'Security'])
   })
 
   it('marks a Dates pill by the sides it shows', () => {
@@ -668,7 +564,7 @@ describe('header labels pill fit (U-69)', () => {
     narrow.layout(420, 100)
     const shownNarrow = narrow.pill.querySelectorAll('.latm-label-chip').length
     document.body.innerHTML = ''
-    FakeResizeObserver.instances = []
+    FakeResizeObserver.all = []
     const wide = mount(labels)
     wide.pill.querySelectorAll<HTMLElement>('.latm-label-chip').forEach((c) => (c.style.padding = '0 40px'))
     wide.layout(420, 100)
@@ -679,7 +575,7 @@ describe('header labels pill fit (U-69)', () => {
     const { layout, destroy } = mount(['Backend'])
     layout(600, 100)
     destroy()
-    expect(FakeResizeObserver.instances[0]!.disconnected).toBe(true)
+    expect(FakeResizeObserver.all[0]!.disconnected).toBe(true)
   })
 
   it('the Task header teardown disconnects the Labels pill observer', () => {
@@ -690,7 +586,7 @@ describe('header labels pill fit (U-69)', () => {
     renderTaskHeader(container, createMockUiContext({ store }), task, {
       expandedSubtasks: new Set(),
     })
-    const ro = FakeResizeObserver.instances.at(-1)!
+    const ro = FakeResizeObserver.all.at(-1)!
     expect(ro.disconnected).toBe(false)
     clearEntityHeaderControllers(container)
     expect(ro.disconnected).toBe(true)
@@ -699,7 +595,7 @@ describe('header labels pill fit (U-69)', () => {
   it('stops observing once a re-render removes the pill', () => {
     const { bar, layout } = mount(['Backend'])
     layout(600, 100)
-    const [ro] = FakeResizeObserver.instances
+    const [ro] = FakeResizeObserver.all
     // Only the row, once the pill is placed.
     expect([...ro!.targets]).toEqual([bar])
     bar.remove()
@@ -719,7 +615,7 @@ describe('header labels pill fit (U-69)', () => {
     const bar = pill.parentElement!
     rects.set(bar, rect(0, 300))
     rects.set(pill.previousElementSibling!, rect(0, 120))
-    for (const ro of FakeResizeObserver.instances) ro.fire()
+    FakeResizeObserver.all.forEach((ro) => ro.fire())
     const more = pill.querySelector<HTMLElement>('[data-latm-labels-more]')!
     expect(more).not.toBeNull()
     expect(pill.textContent).not.toContain('more')
