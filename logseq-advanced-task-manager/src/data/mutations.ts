@@ -285,8 +285,8 @@ export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
 
 /**
  * The detail page's section toggles persisted as booleans in Block 1's `latm` comment
- * (`EntityMutations.updateEntityBlock1Toggle`): the Properties table (RED-2) and the
- * Tasks / Subtasks section (RED-12).
+ * (`EntityMutations.updateEntityBlock1Toggle`): the Properties table and the
+ * Tasks / Subtasks section.
  */
 type Block1ToggleField = 'propsExpanded' | 'tasksExpanded'
 const BLOCK1_TOGGLE_FIELDS: readonly Block1ToggleField[] = ['propsExpanded', 'tasksExpanded']
@@ -1165,7 +1165,7 @@ export class EntityMutations {
         this.assertGraph(epoch)
         const target = this.liveRecord(before) ?? before
         this.suppressEditedTouch(target.originalName)
-        const block1Content = await this.writeEntityOrder(target, order, epoch)
+        const block1Content = await this.patchExistingBlock1Meta(target, epoch, 'order', (meta) => ({ ...meta, order }))
         written++
         // The write landed in this graph; never mirror it into a newer graph's store.
         this.assertGraphAfterWrite(epoch)
@@ -1194,51 +1194,48 @@ export class EntityMutations {
   }
 
   /**
-   * Sets (or, for `null`, clears) the rank in the entity's Block 1 `latm` comment with one
-   * `updateBlock`. Returns the new Block 1 content.
+   * Updates only the `latm` comment of the entity's existing properties Block 1, with one
+   * `updateBlock`, and returns the new Block 1 content. Throws, naming `what`, when Block 1 is not
+   * a properties block or the page is gone. Pass `lockedPageUuid` when already holding that page's
+   * `withBlock1WriteLock` (it is not reentrant).
    */
-  private async writeEntityOrder(
-    entity: TaskRecord | ProjectRecord,
-    order: string | null,
-    epoch: number
+  private async patchExistingBlock1Meta(
+    entity: EntityRecord,
+    epoch: number,
+    what: string,
+    meta: Block1MetaUpdate,
+    lockedPageUuid?: string
   ): Promise<string> {
-    const block1Content = await this.patchPageBlock1(entity, {}, epoch, {
-      onlyExistingPropertiesBlock: true,
-      meta: (current) => ({ ...current, order }),
-    })
-    if (block1Content === null) {
-      // An empty tree is also what a deleted page returns: report that, not a generic failure.
-      const page = await logseq.Editor.getPage(entity.uuid ?? entity.originalName)
-      this.assertGraph(epoch)
-      if (!page) throw new Error(`Page "${entity.originalName}" no longer exists.`)
-      throw new Error(`Could not save the order of "${entity.originalName}".`)
-    }
-    return block1Content
+    const opts = { onlyExistingPropertiesBlock: true, meta } as const
+    const content =
+      lockedPageUuid === undefined
+        ? await this.patchPageBlock1(entity, {}, epoch, opts)
+        : await this.patchPageBlock1Locked(lockedPageUuid, entity, {}, epoch, opts)
+    if (content !== null) return content
+    // An empty tree is also what a deleted page returns: report that, not a generic failure.
+    const page = await logseq.Editor.getPage(entity.uuid ?? entity.originalName)
+    this.assertGraph(epoch)
+    if (!page) throw new Error(`Page "${entity.originalName}" no longer exists.`)
+    throw new Error(`Could not save the ${what} of "${entity.originalName}".`)
   }
 
-  /**
-   * Persists a detail page's Properties toggle (RED-2): `propsExpanded` in the entity's Block 1
-   * `latm` comment (`true` is written, `false` drops the key). See `updateEntityBlock1Toggle`.
-   */
+  /** Persists a detail page's Properties toggle. See `updateEntityBlock1Toggle`. */
   public updateEntityPropsExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
     return this.updateEntityBlock1Toggle(entity, 'propsExpanded', expanded)
   }
 
-  /**
-   * Persists a detail page's Tasks (Project) / Subtasks (Task) section toggle (RED-12):
-   * `tasksExpanded` in the entity's Block 1 `latm` comment (`true` is written, `false`, the
-   * collapsed default, drops the key). See `updateEntityBlock1Toggle`.
-   */
+  /** Persists a detail page's Tasks / Subtasks section toggle. See `updateEntityBlock1Toggle`. */
   public updateEntityTasksExpanded(entity: EntityRecord, expanded: boolean): Promise<void> {
     return this.updateEntityBlock1Toggle(entity, 'tasksExpanded', expanded)
   }
 
   /**
    * Persists one of a detail page's section toggles (`Block1ToggleField`) in the entity's Block 1
-   * `latm` comment, with exactly ONE `updateBlock`, so Logseq's native `Cmd+Z` reverts it and the
+   * `latm` comment (`true` is written, `false`, the default, drops the key), with exactly ONE
+   * `updateBlock`, so Logseq's native `Cmd+Z` reverts it and the
    * undo's page refresh carries the toggle back.
    *
-   * Like a manual-order write (`writeEntityOrder`), this is not an entity edit: `edited::` /
+   * Like a manual-order write (`updateEntityOrders`), this is not an entity edit: `edited::` /
    * `status-changed::` are never stamped, the page's own-write suppression keeps
    * `DbChangeProcessor` from stamping them on the echo, the page is addressed by cached uuid and
    * the graph is re-checked around the write. A Block 1 that is not a properties block cannot
@@ -1379,16 +1376,13 @@ export class EntityMutations {
       if (!target) return
       this.suppressEditedTouch(target.originalName)
       const pageUuid = target.uuid ?? (await this.resolveEntityPageUuid(target, epoch))
-      const block1Content = await this.patchPageBlock1Locked(pageUuid, target, {}, epoch, {
-        onlyExistingPropertiesBlock: true,
-        meta: (current) => ({ ...current, [field]: expanded }),
-      })
-      if (block1Content === null) {
-        const page = await logseq.Editor.getPage(target.uuid ?? target.originalName)
-        this.assertGraph(epoch)
-        if (!page) throw new Error(`Page "${target.originalName}" no longer exists.`)
-        throw new Error(`Could not save the ${BLOCK1_TOGGLE_LABELS[field]} toggle of "${target.originalName}".`)
-      }
+      const block1Content = await this.patchExistingBlock1Meta(
+        target,
+        epoch,
+        `${BLOCK1_TOGGLE_LABELS[field]} toggle`,
+        (meta) => ({ ...meta, [field]: expanded }),
+        pageUuid
+      )
       // The write landed in this graph; never mirror it into a newer graph's store.
       this.assertGraphAfterWrite(epoch)
       this.block1ToggleConfirmed.set(fieldKey, expanded)

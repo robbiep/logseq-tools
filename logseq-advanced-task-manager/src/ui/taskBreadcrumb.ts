@@ -9,38 +9,29 @@ import {
 } from '../model/breadcrumb'
 import type { TaskRecord } from '../model/types'
 import type { UiContext } from './context'
+import { observeRowOf, px } from './fitDom'
 import { createUiIcon } from './icons'
-import { onLabelFontsLoaded } from './labelFit'
 
 /**
- * Task detail breadcrumb ancestors (RED-10): `Tasks / <Project> / … / <Parent> / T-N`.
+ * Task detail breadcrumb ancestors: `Tasks / <Project> / … / <Parent> / T-N`.
  *
- * Renders the task's whole cycle-safe ancestor chain (`resolveTaskAncestors`: `project::` on top
- * of the `parent-task::` chain) as one `.latm-breadcrumb-ancestors` element between the `Tasks`
- * crumb and the current ticket pill. Each ancestor is a `.latm-breadcrumb-segment` (`/` + crumb
- * button: ticket pill and title; the Project crumb also has its icon, task crumbs have none); the
- * direct parent's carries `data-latm-crumb-parent`. With 2+ ancestors a `…` segment
- * (`[data-latm-breadcrumb-ellipsis]`) is attached only while the fit shows it, right after the
- * crumbs it holds (a leftmost run of task ancestors, then the Project too), and opens the deepest
- * of them (`Shift+Click` in the sidebar).
+ * Renders the task's cycle-safe ancestor chain (`resolveTaskAncestors`) as one
+ * `.latm-breadcrumb-ancestors` element between the `Tasks` crumb and the current ticket pill, one
+ * `.latm-breadcrumb-segment` (`/` + crumb button) per ancestor; the direct parent's carries
+ * `data-latm-crumb-parent`. With 2+ ancestors a `…` segment (`[data-latm-breadcrumb-ellipsis]`) is
+ * attached only while the fit shows it, right after the crumbs it holds, and opens the deepest of
+ * them (`Shift+Click` in the sidebar). Ancestors resolve through `store.getLiveEntity`, so a
+ * reference to a renamed ancestor's old name still finds it.
  *
- * A `ResizeObserver` on the identity row re-fits on every width change (and once fonts finish
- * loading; a hidden row or an unchanged width touches no DOM): it resets the segments to
- * their full width, measures them and the row's other children (`Tasks`, current pill, `(i)`,
- * `•••`), applies the layout `planBreadcrumbFit` estimates, then checks the real layout and steps down
- * `listBreadcrumbFits` while anything still overflows (wrapper, a segment or the row), following the
- * RED-10 order (task crumbs pill-reduced leftmost first, then the Project, then task pills folded
- * into `…` leftmost first, the Project last) down to a lone `…` holding every ancestor, so crumbs never overlap or spill. Titles are cut via an inline
- * `max-width` (`data-latm-crumb-fit="truncate"`), crumbs reduced to their pill (`="pill"`; a crumb
- * with no ticket ID keeps a `BREADCRUMB_MIN_LABEL_PX` title instead), folded crumbs hidden
- * (`data-latm-crumb-hidden`, wrapper `data-latm-breadcrumb-collapsed`). Without a
- * `ResizeObserver` (tests) the full chain stays; segments never shrink past their content (only
- * the parent's clips). The `…` segment is only moved when its place changes and keeps keyboard
- * focus across a re-fit (passed to the crumb it opened when the row got room for it). Ancestors
- * resolve through `store.getLiveEntity`, so a reference to a renamed ancestor's old name still finds
- * it. The header registers `destroy` in its controllers, so re-renders and unmounts disconnect the
- * observer; as a backstop it disconnects itself when it fires after the breadcrumb left the
- * document.
+ * Fit: on every width change of the identity row (and once fonts load; a hidden row or unchanged
+ * width touches no DOM) the segments are reset to full width and measured with the row's other
+ * children, the richest layout of `listBreadcrumbFits` estimated to fit is applied, and poorer ones
+ * follow while the real layout still overflows, so crumbs never overlap or spill. Titles are cut
+ * via an inline `max-width` (`data-latm-crumb-fit="truncate"`), crumbs reduced to their pill
+ * (`="pill"`; without a ticket ID, a `BREADCRUMB_MIN_LABEL_PX` title) or hidden
+ * (`data-latm-crumb-hidden`, wrapper `data-latm-breadcrumb-collapsed`). `…` is only moved when its
+ * place changes and keeps keyboard focus across a re-fit, passed to the crumb it opened when the
+ * row got room for it. The header registers `destroy` in its controllers.
  */
 
 /** Narrowest truncated title worth showing (px); below it a crumb drops to its ticket pill. */
@@ -173,9 +164,10 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
   /** Index of the ancestor `…` opens. */
   let ellipsisTarget = ancestors.length - 2
 
-  const apply = (plan: BreadcrumbFitPlan) => {
+  /** `showEllipsis`: the measuring pass shows `…` to read its width with nothing folded. */
+  const apply = (plan: BreadcrumbFitPlan, showEllipsis = plan.collapsed) => {
     if (ellipsis) {
-      if (plan.ellipsis) {
+      if (showEllipsis) {
         // `…` stands in for the hidden crumbs (a leftmost run of task ancestors, plus the Project
         // once it folds too): it sits right after the deepest of them and opens it.
         // (None hidden: the measuring pass, which only reads the `…` width, so it can stay where
@@ -193,8 +185,7 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
         }
       } else ellipsis.remove()
     }
-    if (plan.collapsed) wrapper.setAttribute(COLLAPSED_ATTR, '')
-    else wrapper.removeAttribute(COLLAPSED_ATTR)
+    wrapper.toggleAttribute(COLLAPSED_ATTR, plan.collapsed)
     plan.crumbs.forEach((fit, i) => {
       const seg = segments[i]!
       seg.el.removeAttribute(FIT_ATTR)
@@ -227,11 +218,10 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
     if (!row || !wrapper.isConnected || !win || row.clientWidth <= 0) return
     lastWidth = row.clientWidth
     const ellipsisFocused = ellipsisCrumb !== null && doc.activeElement === ellipsisCrumb.btn
-    const px = (v: string) => Number.parseFloat(v) || 0
 
     // Back to the natural (full) layout, so every width below is the unconstrained one.
     wrapper.setAttribute(MEASURING_ATTR, '')
-    apply({ collapsed: false, ellipsis: Boolean(ellipsis), crumbs: segments.map(() => ({ mode: 'full' })) })
+    apply({ collapsed: false, crumbs: segments.map(() => ({ mode: 'full' })) }, true)
 
     const rowStyle = win.getComputedStyle(row)
     const rowGap = px(rowStyle.columnGap)
@@ -275,37 +265,15 @@ export function createTaskBreadcrumbAncestors(ctx: UiContext, task: TaskRecord):
     if (doc.activeElement !== focusTarget) focusTarget.focus({ preventScroll: true })
   }
 
-  // The plugin runs in an iframe but renders into the host document: use the wrapper's realm.
-  const Observer = doc.defaultView?.ResizeObserver
-  if (!Observer) return { el: wrapper, refit, destroy: () => {} }
-  let observingRow = false
-  const observer = new Observer(() => {
-    const row = wrapper.parentElement
-    if (!wrapper.isConnected || !row) {
-      if (observingRow) destroy()
-      return
-    }
-    if (!observingRow) {
-      // Built detached: once placed, follow the row's width (container resizes) instead.
-      observingRow = true
-      observer.unobserve(wrapper)
-      observer.observe(row)
-    }
-    if (row.clientWidth !== lastWidth) refit()
-  })
-  const offFonts = onLabelFontsLoaded(doc, () => {
-    if (!wrapper.isConnected) {
-      if (observingRow) destroy()
-      return
-    }
+  const destroy = observeRowOf(wrapper, {
+    onResize: (row) => {
+      if (row.clientWidth !== lastWidth) refit()
+    },
     // A row hidden right now re-fits when it is shown again.
-    lastWidth = -1
-    refit()
+    onFontsLoaded: () => {
+      lastWidth = -1
+      refit()
+    },
   })
-  const destroy = () => {
-    observer.disconnect()
-    offFonts()
-  }
-  observer.observe(wrapper)
   return { el: wrapper, refit, destroy }
 }

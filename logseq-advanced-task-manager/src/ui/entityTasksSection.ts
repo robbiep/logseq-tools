@@ -12,41 +12,33 @@ import { bindScrollShadows } from './scrollShadows'
 import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuard'
 
 /**
- * The Tasks (Project page) / Subtasks (Task page) section of the detail header (RED-5), shared by
+ * The Tasks (Project page) / Subtasks (Task page) section of the detail header, shared by
  * `projectHeader.ts` and `taskHeader.ts`.
  *
- * One header row that never wraps (`.latm-tasks-section-header`, `flex-wrap: nowrap`):
- * - left, the toggle button: chevron + `Tasks` / `Subtasks` (no count, no Show/Hide verb), then a
- *   progress bar with `completed / total` to its right (`progress: null` hides both);
+ * One header row that never wraps (`.latm-tasks-section-header`):
+ * - left, the toggle button: chevron + `Tasks` / `Subtasks`, then a progress bar with
+ *   `completed / total` (`progress: null` hides both);
  * - right, while expanded, a Search icon button (toggles the inline filter row below the header)
- *   and a `Display` button (anchored popover under `POPOVER_KEYS.tasksDisplay`, its sections
- *   supplied by the header), then the header's Add control, which shows collapsed too.
- * The row fits on one line at any width (`styles.ts`): when room runs out the progress track
- * shrinks away before the count is cut; below 560px (`@container latm-entity`) the Display / Add
- * labels hide, leaving icons; the compact header (below 350px) starts the track at ~44px.
+ *   and a `Display` button (anchored popover, its sections supplied by the header), then the
+ *   header's Add control, which shows collapsed too.
+ * When room runs out CSS shrinks the progress track, then hides the Display / Add labels.
  *
  * Expanded, the list renders into a height-capped scroll box (`.latm-tasks-scroll`,
- * `TASKS_SECTION_MAX_HEIGHT_PX`) with `bindScrollShadows` edge shadows; it also observes the list
- * itself, so the shadows follow the list's own re-renders (group / subtask toggles, row patches).
- * `destroy()` (registered in the header's controllers) unbinds them and releases the list's own
- * listeners and controllers (`clearGroupedListResources`).
+ * `TASKS_SECTION_MAX_HEIGHT_PX`) with `bindScrollShadows` edge shadows. `destroy()` (registered in
+ * the header's controllers) unbinds them and releases the list's own listeners and controllers.
  *
- * Expanded / collapsed is the entity's persisted `tasksExpanded` (RED-12, Block 1 `latm`
- * metadata; collapsed, the default, omits the key). The toggle writes it through
- * `EntityMutations.updateEntityTasksExpanded` (one Block 1 write, no `edited::` stamp, reverted
- * with a toast on failure); its optimistic store update re-renders every mounted view of the
- * entity (main view and Right Sidebar), so this module never re-renders itself. A toggle that had
- * keyboard focus when used gets it back once its header (same `owner`) re-renders. The section
- * carries the state as `data-latm-tasks-state="collapsed" | "expanded"`, which the split view
- * uses for its collapsed-only bottom divider (RED-15, `ENTITY_WIDE_RULES` in `styles.ts`).
+ * Expanded / collapsed is the entity's persisted `tasksExpanded` (Block 1 `latm` metadata), written
+ * through `EntityMutations.updateEntityTasksExpanded`. Its optimistic store update re-renders every
+ * mounted view of the entity (main view and Right Sidebar), so this module never re-renders itself.
+ * A toggle that had keyboard focus when used gets it back once its header (same `owner`) re-renders.
  *
  * The Display popover outlives header re-renders (a sort change persists graph state, whose store
- * notify re-renders the header): each render records its list renderer and Display sections for
- * its `owner` (the header container), and an open popover re-anchors to the new Display button
- * and re-renders from the latest ones. It closes when the section collapses, on `Esc`, an outside
- * mousedown, a second click on Display, when any other popover opens (`closeOnOtherOpen`),
- * `closeTasksDisplayPopoverIn(owner)` (header unmount) and `closeAllPopovers()`. Unmounting one
- * header never closes the popover of another (main view vs. Right Sidebar).
+ * notify re-renders the header): each render records its list renderer and Display sections for its
+ * `owner` (the header container), and an open popover re-anchors to the new Display button and
+ * re-renders from the latest ones. It closes when the section collapses, on `Esc`, an outside
+ * mousedown, a second click on Display, when any other popover opens, on `closeAllPopovers()` and on
+ * `closeTasksDisplayPopoverIn(owner)` (header unmount), which never closes another header's popover
+ * (main view vs. Right Sidebar).
  */
 
 /** Height cap of the expanded Tasks/Subtasks list (mirrored in `styles.ts`). */
@@ -65,7 +57,7 @@ export interface EntityTasksSectionOptions {
   /** The header container: owns the Display popover across re-renders of the header. */
   owner: HTMLElement
   kind: 'project' | 'task'
-  /** The Project / Task the section belongs to: its `tasksExpanded` decides the state (RED-12). */
+  /** The Project / Task the section belongs to: its `tasksExpanded` decides the state. */
   entity: EntityRecord
   /** `null` hides the progress bar and count. */
   progress: TasksSectionProgress | null
@@ -234,21 +226,9 @@ const stopMouse = (el: HTMLElement) => {
   })
 }
 
-export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectionOptions): EntityTasksSection {
+/** The section's toggle: chevron + label, with the progress bar and count beside it. */
+function buildToggleButton(ctx: UiContext, opts: EntityTasksSectionOptions, collapsed: boolean): HTMLButtonElement {
   const { doc } = ctx
-  const noun = opts.kind === 'project' ? 'tasks' : 'subtasks'
-  const collapsed = !opts.entity.tasksExpanded
-
-  const section = doc.createElement('div')
-  section.className = 'latm-subtasks-card latm-tasks-section'
-  section.setAttribute('data-latm-tasks-section', opts.kind)
-  section.setAttribute('data-latm-tasks-entity', tasksSectionEntityKey(opts.entity))
-  section.setAttribute('data-latm-tasks-state', collapsed ? 'collapsed' : 'expanded')
-
-  const header = doc.createElement('div')
-  header.className = 'latm-subtasks-header latm-tasks-section-header forbid-edit'
-
-  // Left: toggle (chevron + label) with the progress bar and count beside it.
   const toggle = doc.createElement('button')
   toggle.type = 'button'
   toggle.className = 'latm-tasks-toggle forbid-edit'
@@ -298,22 +278,134 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       if (toggle.isConnected) toggle.focus()
     })
   }
-  header.appendChild(toggle)
+  return toggle
+}
 
+/**
+ * The Search button and the inline filter row it toggles right below `header` (mounted at once when
+ * `opts.searchOpen`). `header` must already be in the section.
+ */
+function createInlineSearchController(
+  doc: Document,
+  opts: EntityTasksSectionOptions,
+  header: HTMLElement,
+  refreshList: () => void
+): { button: HTMLButtonElement } {
+  const label = `Filter ${opts.kind === 'project' ? 'tasks' : 'subtasks'}`
+  let query = opts.search
+  let openRow: HTMLElement | null = null
+
+  const button = doc.createElement('button')
+  button.type = 'button'
+  button.className = 'latm-tasks-ctl forbid-edit'
+  button.setAttribute('data-latm-tasks-search-btn', '')
+  button.title = label
+  button.setAttribute('aria-label', label)
+  button.appendChild(createUiIcon(doc, 'search', 13))
+  stopMouse(button)
+
+  const syncButton = () => {
+    button.classList.toggle('latm-tasks-ctl-active', openRow !== null)
+    button.setAttribute('aria-pressed', String(openRow !== null))
+  }
+
+  /** Adds the filter row and returns its input. */
+  const mountRow = (): HTMLInputElement => {
+    const row = doc.createElement('div')
+    row.className = 'latm-search-box latm-tasks-search-row'
+    row.setAttribute('data-latm-tasks-search-row', '')
+    row.appendChild(createUiIcon(doc, 'search', 13))
+    const input = doc.createElement('input')
+    input.type = 'text'
+    input.className = 'latm-search-input forbid-edit'
+    input.setAttribute('data-latm-tasks-search-input', '')
+    input.placeholder = opts.searchPlaceholder
+    input.setAttribute('aria-label', label)
+    input.value = query
+    stopEvents(input, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup'])
+    const clearBtn = doc.createElement('button')
+    clearBtn.type = 'button'
+    clearBtn.className = 'latm-link-btn latm-tasks-search-clear forbid-edit'
+    clearBtn.setAttribute('data-latm-tasks-search-clear', '')
+    clearBtn.textContent = 'Clear'
+    clearBtn.hidden = !query
+    stopMouse(clearBtn)
+    const setQuery = (value: string) => {
+      query = value
+      opts.onSearchChange(value)
+      clearBtn.hidden = !value
+      refreshList()
+    }
+    input.addEventListener('input', () => setQuery(input.value))
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      close()
+    })
+    clearBtn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      input.value = ''
+      setQuery('')
+      input.focus()
+    })
+    row.append(input, clearBtn)
+    openRow = row
+    header.after(row)
+    syncButton()
+    return input
+  }
+
+  // Closing resets the query: the list shows every task again.
+  const close = () => {
+    const hadQuery = Boolean(query)
+    query = ''
+    opts.onSearchOpenChange(false)
+    if (hadQuery) opts.onSearchChange('')
+    openRow?.remove()
+    openRow = null
+    syncButton()
+    if (hadQuery) refreshList()
+    button.focus()
+  }
+
+  button.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (openRow) close()
+    else {
+      opts.onSearchOpenChange(true)
+      mountRow().focus()
+    }
+  })
+
+  if (opts.searchOpen) mountRow()
+  else syncButton()
+  return { button }
+}
+
+export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectionOptions): EntityTasksSection {
+  const { doc } = ctx
+  const collapsed = !opts.entity.tasksExpanded
+
+  const section = doc.createElement('div')
+  section.className = 'latm-subtasks-card latm-tasks-section'
+  section.setAttribute('data-latm-tasks-section', opts.kind)
+  section.setAttribute('data-latm-tasks-entity', tasksSectionEntityKey(opts.entity))
+
+  const header = doc.createElement('div')
+  header.className = 'latm-subtasks-header latm-tasks-section-header forbid-edit'
+
+  header.appendChild(buildToggleButton(ctx, opts, collapsed))
+  section.appendChild(header)
+
+  let refreshList = () => {}
   // Right: Search + Display (expanded only), then Add.
   const controls = doc.createElement('div')
   controls.className = 'latm-tasks-controls'
   let displayBtn: HTMLButtonElement | null = null
-  let searchBtn: HTMLButtonElement | null = null
   if (!collapsed) {
-    searchBtn = doc.createElement('button')
-    searchBtn.type = 'button'
-    searchBtn.className = 'latm-tasks-ctl forbid-edit'
-    searchBtn.setAttribute('data-latm-tasks-search-btn', '')
-    searchBtn.title = `Filter ${noun}`
-    searchBtn.setAttribute('aria-label', `Filter ${noun}`)
-    searchBtn.appendChild(createUiIcon(doc, 'search', 13))
-    stopMouse(searchBtn)
+    const search = createInlineSearchController(doc, opts, header, () => refreshList())
 
     displayBtn = doc.createElement('button')
     displayBtn.type = 'button'
@@ -336,19 +428,15 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       e.stopPropagation()
       toggleDisplayPopover(ctx, opts.owner)
     })
-    controls.append(searchBtn, displayBtn)
+    controls.append(search.button, displayBtn)
   }
   controls.appendChild(opts.addControl)
   header.appendChild(controls)
-  section.appendChild(header)
 
-  let refreshList = () => {}
   let updateScrollShadows = () => {}
   let destroy = () => {}
 
   if (!collapsed) {
-    let searchRow: HTMLElement | null = null
-    let query = opts.search
     // Mounted outside `.latm-tasks-scroll` so selecting rows in a short (1-2 task) list never
     // clips the bulk bar or covers the rows inside the scroll box.
     const bulkBarHost = doc.createElement('div')
@@ -366,86 +454,6 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       shadows.update()
     }
 
-    const syncSearchBtn = (open: boolean) => {
-      searchBtn!.classList.toggle('latm-tasks-ctl-active', open)
-      searchBtn!.setAttribute('aria-pressed', String(open))
-    }
-
-    const buildSearchRow = (): { row: HTMLElement; input: HTMLInputElement } => {
-      const row = doc.createElement('div')
-      row.className = 'latm-search-box latm-tasks-search-row'
-      row.setAttribute('data-latm-tasks-search-row', '')
-      row.appendChild(createUiIcon(doc, 'search', 13))
-      const input = doc.createElement('input')
-      input.type = 'text'
-      input.className = 'latm-search-input forbid-edit'
-      input.setAttribute('data-latm-tasks-search-input', '')
-      input.placeholder = opts.searchPlaceholder
-      input.setAttribute('aria-label', `Filter ${noun}`)
-      input.value = query
-      stopEvents(input, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup'])
-      const clearBtn = doc.createElement('button')
-      clearBtn.type = 'button'
-      clearBtn.className = 'latm-link-btn latm-tasks-search-clear forbid-edit'
-      clearBtn.setAttribute('data-latm-tasks-search-clear', '')
-      clearBtn.textContent = 'Clear'
-      clearBtn.hidden = !query
-      stopMouse(clearBtn)
-      const setQuery = (value: string) => {
-        query = value
-        opts.onSearchChange(value)
-        clearBtn.hidden = !value
-        refreshList()
-      }
-      input.addEventListener('input', () => setQuery(input.value))
-      input.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape') return
-        e.preventDefault()
-        closeSearch()
-      })
-      clearBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        input.value = ''
-        setQuery('')
-        input.focus()
-      })
-      row.append(input, clearBtn)
-      return { row, input }
-    }
-
-    const openSearch = () => {
-      opts.onSearchOpenChange(true)
-      const { row, input } = buildSearchRow()
-      searchRow = row
-      section.insertBefore(row, bulkBarHost)
-      syncSearchBtn(true)
-      input.focus()
-    }
-    // Closing resets the query: the list shows every task again.
-    const closeSearch = () => {
-      const hadQuery = Boolean(query)
-      query = ''
-      opts.onSearchOpenChange(false)
-      if (hadQuery) opts.onSearchChange('')
-      searchRow?.remove()
-      searchRow = null
-      syncSearchBtn(false)
-      if (hadQuery) refreshList()
-      searchBtn?.focus()
-    }
-    searchBtn!.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (searchRow) closeSearch()
-      else openSearch()
-    })
-
-    if (opts.searchOpen) {
-      searchRow = buildSearchRow().row
-      section.appendChild(searchRow)
-    }
-    syncSearchBtn(opts.searchOpen)
     section.append(bulkBarHost, shell)
     refreshList()
     destroy = () => {
@@ -493,7 +501,7 @@ function waitForOpenTitleEdit(owner: HTMLElement): Promise<void> {
 }
 
 /**
- * Flips the entity's persisted `tasksExpanded` (RED-12). The store update re-renders the header,
+ * Flips the entity's persisted `tasksExpanded`. The store update re-renders the header,
  * title input included, so an open title edit in `owner` ends first (as clicking elsewhere would:
  * a blur commits it) and its deferred re-renders still run rather than being dropped with the
  * detached input (T-03). When that blur starts an async rename, wait for the edit and rename to

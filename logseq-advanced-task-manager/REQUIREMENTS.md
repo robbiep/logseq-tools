@@ -602,6 +602,7 @@ logseq-advanced-task-manager/
     │   ├── entityPropertyDialogs.ts     # Single-entity property dialogs shared by headers and Hub rows
     │   ├── entityRail.ts                # Side panel's sticky right rail (Properties heading + actions row, Properties, Details)
     │   ├── entityTasksSection.ts        # Tasks/Subtasks toggle bar, progress, Search/Display toolbar, scroll box
+    │   ├── fitDom.ts                    # DOM helpers shared by the responsive fits
     │   ├── groupScrollSync.ts           # Keeps grouped tables at one horizontal scroll position
     │   ├── groupedList.ts               # Grouped List / Table rows, quick-add, multi-select & bulk bar
     │   ├── headerLabelsFit.ts           # Header pills row fit and Labels pill
