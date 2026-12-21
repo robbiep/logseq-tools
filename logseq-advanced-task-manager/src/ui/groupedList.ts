@@ -64,7 +64,12 @@ import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContext
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createLabelsMoreButton, createRowLabelPill, createRowLabelsCompactButton } from './metaPill'
+import {
+  createLabelsMoreButton,
+  createRowEmptyLabelsButton,
+  createRowLabelPill,
+  createRowLabelsCompactButton,
+} from './metaPill'
 import { appendRowPropertySlots, type RowPropertySlot } from './rowProps'
 import { bindRowPropsFit } from './rowPropsFit'
 import { openConfirmDeleteModal } from './modals'
@@ -2083,6 +2088,12 @@ function renderTaskRowAndSubtasks(
           return [btn]
         },
       })
+    } else if (!isContext) {
+      // Empty-state labels picker button: revealed only on row hover / keyboard focus.
+      // Omitted on read-only context rows so they never reserve space for an inert trigger.
+      const btn = createRowEmptyLabelsButton(doc)
+      btn.setAttribute('data-latm-row-action', 'labels')
+      slots.push({ key: 'labels', full: [btn] })
     }
 
     const rowProject = task.project ? store.getProject(task.project) : null

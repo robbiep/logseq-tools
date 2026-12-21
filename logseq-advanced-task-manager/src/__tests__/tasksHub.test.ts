@@ -1689,6 +1689,72 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     pills.forEach((p) => expectPill(p, p.title))
   })
 
+  it('shows hover-only tag icon on unlabeled Tasks/Projects List rows and transitions to/from pills (T-21213)', () => {
+    const task = ctx.store.getAllTasks().find((t) => t.ticketId === 'T-4')!
+    task.labels = []
+    const proj = ctx.store.getAllProjects().find((p) => p.ticketId === 'P-3')!
+    proj.labels = []
+    const taskRow = () => container.querySelector('[data-latm-task-ticket="T-4"]')!
+    const projRow = () => container.querySelector('[data-latm-project-ticket="P-3"]')!
+
+    // Tasks List: unlabeled row shows hover-reveal tag icon button opening Labels picker.
+    state.activePane = 'tasks'
+    state.taskViewMode = 'list'
+    renderTasksHub(container, ctx, state)
+    const taskEmptyBtn = taskRow().querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-labels-empty]')!
+    expect(taskEmptyBtn).not.toBeNull()
+    expect(taskEmptyBtn.classList.contains('latm-hover-reveal')).toBe(true)
+    expect(taskEmptyBtn.getAttribute('aria-label')).toBe('Add labels')
+    expect(taskEmptyBtn.getAttribute('data-latm-row-action')).toBe('labels')
+    expect(taskEmptyBtn.querySelector('svg')).not.toBeNull()
+    expect(taskRow().querySelector('[data-latm-label-pill]')).toBeNull()
+    taskEmptyBtn.click()
+    expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+    closeActivePicker()
+
+    // Adding a label transitions to always-visible pill without the empty-state button.
+    task.labels = ['urgent']
+    renderTasksHub(container, ctx, state)
+    expect(taskRow().querySelector('[data-latm-labels-empty]')).toBeNull()
+    const taskPill = taskRow().querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-label-pill="urgent"]')!
+    expect(taskPill).not.toBeNull()
+    expect(taskPill.classList.contains('latm-hover-reveal')).toBe(false)
+
+    // Removing the last label reverts to the hover-only icon button.
+    task.labels = []
+    renderTasksHub(container, ctx, state)
+    expect(taskRow().querySelector('[data-latm-label-pill]')).toBeNull()
+    expect(taskRow().querySelector('[data-latm-labels-empty]')).not.toBeNull()
+
+    // Projects List: unlabeled row shows hover-reveal tag icon button opening Labels picker.
+    state.activePane = 'projects'
+    state.projectViewMode = 'list'
+    renderTasksHub(container, ctx, state)
+    const projEmptyBtn = projRow().querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-labels-empty]')!
+    expect(projEmptyBtn).not.toBeNull()
+    expect(projEmptyBtn.classList.contains('latm-hover-reveal')).toBe(true)
+    expect(projEmptyBtn.getAttribute('aria-label')).toBe('Add labels')
+    expect(projEmptyBtn.querySelector('svg')).not.toBeNull()
+    expect(projRow().querySelector('[data-latm-label-pill]')).toBeNull()
+    projEmptyBtn.click()
+    expect(document.querySelector('.latm-labels-popover')).not.toBeNull()
+    closeActivePicker()
+
+    // Populated Projects List row shows always-visible pill without the empty-state button.
+    proj.labels = ['roadmap']
+    renderTasksHub(container, ctx, state)
+    expect(projRow().querySelector('[data-latm-labels-empty]')).toBeNull()
+    const projPill = projRow().querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-label-pill="roadmap"]')!
+    expect(projPill).not.toBeNull()
+    expect(projPill.classList.contains('latm-hover-reveal')).toBe(false)
+
+    // Removing the last label reverts Projects List row to the hover-only icon button.
+    proj.labels = []
+    renderTasksHub(container, ctx, state)
+    expect(projRow().querySelector('[data-latm-label-pill]')).toBeNull()
+    expect(projRow().querySelector('[data-latm-labels-empty]')).not.toBeNull()
+  })
+
   it('toggles (inflates and deflates) Filter and Display popovers when clicking their buttons repeatedly', async () => {
     renderTasksHub(container, ctx, state)
 

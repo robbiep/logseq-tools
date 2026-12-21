@@ -178,6 +178,7 @@ describe('RED-14 narrow List view rows: real computed styles', () => {
       expect(el, sel).not.toBeNull()
       expect(isShown(el), sel).toBe(false)
     }
+    expect(rowOf(plain.ticketId).querySelector('[data-latm-labels-empty]')).not.toBeNull()
     for (const ghost of Array.from(rowOf(plain.ticketId).querySelectorAll('.latm-task-row-right *'))) {
       expect(isShown(ghost)).toBe(false)
     }

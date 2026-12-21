@@ -104,7 +104,7 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
+import { createLabelsMoreButton, createRowEmptyLabelsButton, createRowLabelPill } from './metaPill'
 import {
   clearProjectSelectionResources,
   createProjectSelectionController,
@@ -3837,6 +3837,10 @@ function renderProjectsList(
         bindProjectCellAction(more, () => openEntityLabelsDialog(ctx, proj, more))
         right.appendChild(more)
       }
+    } else {
+      const addLabelsBtn = createRowEmptyLabelsButton(doc)
+      bindProjectCellAction(addLabelsBtn, () => openEntityLabelsDialog(ctx, proj, addLabelsBtn))
+      right.appendChild(addLabelsBtn)
     }
 
     // Dates: Start → Target (U-67); a ghost `Dates` on row hover while both are unset.

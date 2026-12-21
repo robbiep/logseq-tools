@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { createHeaderLabelChips, createLabelsMoreBadge, createLabelsMoreButton, createRowLabelPill } from '../ui/metaPill'
+import {
+  createHeaderLabelChips,
+  createLabelsMoreBadge,
+  createLabelsMoreButton,
+  createRowEmptyLabelsButton,
+  createRowLabelPill,
+} from '../ui/metaPill'
 
 describe('createHeaderLabelChips (U-69)', () => {
   const color = () => '#ff0000'
@@ -78,5 +84,19 @@ describe('createLabelsMoreButton (U-48, U-53)', () => {
     expect(more.getAttribute('aria-label')).toBe('2 more labels: Mid, QA')
     expect(more.getAttribute('data-latm-labels-more')).toBe('2')
     expect(more.hasAttribute('data-latm-row-action')).toBe(false)
+  })
+})
+
+describe('createRowEmptyLabelsButton (T-21213)', () => {
+  it('renders a hover-reveal icon button with tag icon and accessible label', () => {
+    const btn = createRowEmptyLabelsButton(document)
+    expect(btn.tagName).toBe('BUTTON')
+    expect(btn.type).toBe('button')
+    expect(btn.className).toBe('latm-row-icon-btn latm-hover-reveal forbid-edit')
+    expect(btn.title).toBe('Add labels')
+    expect(btn.getAttribute('aria-label')).toBe('Add labels')
+    expect(btn.hasAttribute('data-latm-labels-empty')).toBe(true)
+    expect(btn.hasAttribute('data-latm-row-action')).toBe(false)
+    expect(btn.querySelector('svg')).not.toBeNull()
   })
 })
