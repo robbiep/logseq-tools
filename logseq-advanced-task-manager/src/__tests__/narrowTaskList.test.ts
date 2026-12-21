@@ -149,7 +149,9 @@ describe('RED-14 narrow List view rows: real computed styles', () => {
     const queryAt = STYLES.indexOf(`@container latm-task-list (width < ${TASK_LIST_NARROW_WIDTH_PX}px) {`)
     expect(queryAt).toBeGreaterThan(STYLES.indexOf(':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left {'))
     expect(queryAt).toBeLessThan(STYLES.indexOf('@container latm-entity (width < 350px) {'))
-    expect(STYLES).toContain(TASK_LIST_NARROW_RULES)
+    expect(STYLES).toContain(
+      `@container latm-task-list (width < ${TASK_LIST_NARROW_WIDTH_PX}px) {\n${TASK_LIST_NARROW_RULES}\n}`
+    )
   })
 
   it('keeps rows single-line with shrinking left cluster and hides checkboxes, progress pill, and right cluster', () => {
@@ -273,7 +275,7 @@ describe('RED-14 narrow List view rows: real computed styles', () => {
     }
   })
 
-  it('keeps Projects List compact rows wrapping while Task rows stay single-line', () => {
+  it('keeps Projects List compact rows wrapping', () => {
     const compact = document.createElement('div')
     compact.className = 'latm-hub-compact'
     const projRow = document.createElement('div')

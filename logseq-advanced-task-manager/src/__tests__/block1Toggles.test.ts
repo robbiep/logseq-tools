@@ -280,7 +280,7 @@ describe('Block 1 disclosure toggles (RED-2, RED-12)', () => {
     })
   })
 
-  it('rapid double-toggle (false -> true -> false) failure rollbacks preserve the true confirmed state', async () => {
+  it('rapid double-toggle (false -> true -> false) failure rollbacks revert to the last confirmed state', async () => {
     fake.Editor.getPageBlocksTree
       .mockRejectedValueOnce(new Error('disk full 1'))
       .mockRejectedValueOnce(new Error('disk full 2'))

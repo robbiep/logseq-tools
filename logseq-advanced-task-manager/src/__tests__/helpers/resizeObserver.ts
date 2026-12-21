@@ -52,19 +52,9 @@ export class FakeResizeObserver {
     for (const o of FakeResizeObserver.live()) o.fire()
   }
 
-  /**
-   * Resets recorded instances and installs `FakeResizeObserver` on `globalThis` (and `window`).
-   * Returns a cleanup function suitable for `afterEach`.
-   */
-  static install(): () => void {
+  /** Resets recorded instances and installs `FakeResizeObserver` as the global `ResizeObserver`. */
+  static install(): void {
     FakeResizeObserver.all = []
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-    const win = typeof window !== 'undefined' ? (window as unknown as { ResizeObserver?: unknown }) : null
-    if (win) win.ResizeObserver = FakeResizeObserver
-    return () => {
-      vi.unstubAllGlobals()
-      if (win) delete win.ResizeObserver
-      FakeResizeObserver.all = []
-    }
   }
 }

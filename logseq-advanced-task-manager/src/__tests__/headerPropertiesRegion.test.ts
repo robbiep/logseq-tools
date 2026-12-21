@@ -405,7 +405,7 @@ describe('header properties region (RED-3, RED-4, RED-9)', () => {
       expect(container.contains(document.activeElement)).toBe(true)
     })
 
-    it('never focuses a hidden toggle (even when a hidden twin re-renders first)', async () => {
+    it('never focuses a hidden toggle', async () => {
       container.style.display = 'none'
       renderTask()
       sectionToggle().focus()
@@ -414,6 +414,31 @@ describe('header properties region (RED-3, RED-4, RED-9)', () => {
       await Promise.resolve()
       expect(document.activeElement).not.toBe(sectionToggle())
     })
+
+    it('keeps property dialogs and editors working inside #right-sidebar', () => {
+      taskView.propsShowEmpty = true
+      setExpanded(true)
+      const value = (key: string) =>
+        container.querySelector<HTMLElement>(`[data-latm-prop-row="${key}"] .latm-props-value`)!
+
+      value('status').click()
+      expect(document.querySelector('.latm-popover')).toBeTruthy()
+      closeAllPopovers()
+
+      value('dates').click()
+      expect(document.querySelector('[data-latm-mount="date-popover"]')).toBeTruthy()
+      closeAllPopovers()
+
+      container.querySelector<HTMLElement>('[data-latm-cprop-row="docs"]')!.click()
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(
+        expect.objectContaining({ lowerName: task.lowerName }),
+        'docs',
+        true
+      )
+
+      container.querySelector<HTMLElement>('[data-latm-cprop-row="area"]')!.click()
+      expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeTruthy()
+    })
   })
 
   describe('styles (computed + container gating)', () => {
@@ -421,8 +446,18 @@ describe('header properties region (RED-3, RED-4, RED-9)', () => {
       renderTask()
       const row = container.querySelector<HTMLElement>('.latm-meta-bar-single')!
       expect(getComputedStyle(region()).display).toBe('grid')
+      expect(getComputedStyle(region()).getPropertyValue('--latm-props-label-width').trim()).toBe('124px')
       expect(getComputedStyle(row).flexWrap).toBe('nowrap')
       expect(getComputedStyle(sectionToggle()).display).toBe('none')
+
+      // `▸ Properties` shares font-size, font-weight, and color with the Tasks/Subtasks header row.
+      const tasksHeaderCs = getComputedStyle(container.querySelector('.latm-tasks-section-header')!)
+      const toggleCs = getComputedStyle(sectionToggle())
+      expect([toggleCs.fontSize, toggleCs.fontWeight, toggleCs.color]).toEqual([
+        tasksHeaderCs.fontSize,
+        tasksHeaderCs.fontWeight,
+        tasksHeaderCs.color,
+      ])
 
       const dates = container.querySelector<HTMLElement>('[data-latm-header-pill="dates"]')!
       dates.setAttribute('data-latm-fit-compact', '')
@@ -433,7 +468,9 @@ describe('header properties region (RED-3, RED-4, RED-9)', () => {
       compact.textContent = ENTITY_COMPACT_HEADER_RULES
       document.head.appendChild(compact)
       expect(getComputedStyle(region()).display).toBe('block')
+      expect(getComputedStyle(region()).getPropertyValue('--latm-props-label-width').trim()).toBe('96px')
       expect(getComputedStyle(sectionToggle()).display).toBe('flex')
+      expect(getComputedStyle(container.querySelector('.latm-entity-title')!).fontSize).toBe('18px')
 
       // Structural container-query gating (jsdom ignores @container blocks).
       expect(STYLES).toMatch(/:is\(\[data-latm-mount="task-header"\], \[data-latm-mount="project-header"\]\) \{\n {2}container: latm-entity \/ inline-size;/)

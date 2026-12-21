@@ -3257,6 +3257,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
       setMainTitle('Daily Notes')
       await manager.sync()
+      expect(rail()).toBeNull()
       expect(document.querySelector('[data-latm-mount="tasks-display-popover"]')).toBe(pop)
 
       // The main view's own Display popover still closes with it.
@@ -3390,7 +3391,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     /** Opens rail Status picker, header Display popover, and rail ••• menu. */
     const openPopovers = (kind: 'task' | 'project') => {
       ;(rail()!.querySelector('[data-latm-prop-row="status"]') as HTMLElement).click()
-      expect(isPopoverOpen(POPOVER_KEYS.status) || isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
+      expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
       ;(headerOf(kind).querySelector('[data-latm-tasks-display-btn]') as HTMLButtonElement).click()
       expect(isPopoverOpen(POPOVER_KEYS.tasksDisplay)).toBe(true)
       ;(rail()!.querySelector('[data-latm-rail-actions] .latm-entity-menu-btn') as HTMLButtonElement).click()
@@ -3480,22 +3481,6 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
         expect(rail()!.firstElementChild).toBe(railRoot)
         expect(headerOf(kind).isConnected).toBe(true)
       })
-    })
-
-    it('keeps a Right Sidebar Display popover open when unmountMain() runs on navigation', async () => {
-      const entity = await seedAndMount('project')
-      const sidebarItem = sidebarList().firstElementChild as HTMLElement
-      ;(sidebarItem.querySelector('[data-latm-tasks-display-btn]') as HTMLButtonElement).click()
-      const pop = document.querySelector('[data-latm-mount="tasks-display-popover"]')
-      expect(pop).not.toBeNull()
-
-      currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
-      setMainTitle('Daily Notes')
-      await manager.sync()
-      expect(rail()).toBeNull()
-      expect(document.querySelector('[data-latm-mount="tasks-display-popover"]')).toBe(pop)
-      expect(sidebarItem.querySelector('[data-latm-mount="project-header"]')).not.toBeNull()
-      expect(entity.tasksExpanded).toBe(true)
     })
 
     it('resizing below 860px with sidePanelOpen closes rail popovers, empties rail, and drops rail observers', async () => {
