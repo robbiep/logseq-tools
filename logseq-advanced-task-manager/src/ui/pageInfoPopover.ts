@@ -22,13 +22,15 @@ import { toAnchorRect } from './popoverPosition'
  * other popover opens (`closeOnOtherOpen`), and on `closeAllPopovers()`. Its content reads the
  * record as cached when it opens, not the one the button was rendered with. Header renderers
  * call `closePageInfoPopoverIn(root)` before discarding the button, so the popover never
- * outlives its anchor.
+ * outlives its anchor. Focus returns to `(i)` only when the popover is dismissed from the keyboard
+ * or its own controls (`Esc`, `(i)` again, the Clones pill), never on an outside mousedown or when
+ * something else closes it.
  */
 
 /** Set on the button while its popover is open (mousedowns on it do not count as outside). */
 const OPEN_ATTR = 'data-latm-page-info-open'
 
-let activeInfo: { anchor: HTMLElement; close: () => void } | null = null
+let activeInfo: { anchor: HTMLElement; close: () => void; dismiss: () => void } | null = null
 
 /** Closes the open Page Info popover if its button is inside `root` (call before re-rendering `root`). */
 export function closePageInfoPopoverIn(root: HTMLElement): void {
@@ -58,6 +60,7 @@ export function createPageInfoButton(ctx: UiContext, entity: EntityRecord): HTML
 /** Opens the Page Info popover under `anchor`, or closes it when it is already open there. */
 export function togglePageInfoPopover(ctx: UiContext, rendered: EntityRecord, anchor: HTMLElement): void {
   const wasOpenHere = activeInfo?.anchor === anchor
+  if (wasOpenHere) activeInfo?.dismiss()
   closeAllPopovers()
   if (wasOpenHere) return
 
@@ -74,12 +77,17 @@ export function togglePageInfoPopover(ctx: UiContext, rendered: EntityRecord, an
       closeOnOtherOpen: true,
     }
   )
-  activeInfo = { anchor, close }
+  let restoreFocus = false
+  /** Closes and gives focus back to `(i)` (see the module comment). */
+  const dismiss = () => {
+    restoreFocus = true
+    close()
+  }
+  activeInfo = { anchor, close, dismiss }
   anchor.setAttribute(OPEN_ATTR, 'true')
   anchor.setAttribute('aria-expanded', 'true')
   // Keyboard access: focus moves into the popover on open (Tab then reaches the Clones link) and
-  // back to `(i)` when it closes while focus was inside it (e.g. `Esc`). An outside click keeps
-  // the focus it gives to whatever was clicked.
+  // back to `(i)` when it is dismissed while focus was inside it.
   let focusInside = false
   pop.addEventListener('focusin', () => {
     focusInside = true
@@ -94,17 +102,19 @@ export function togglePageInfoPopover(ctx: UiContext, rendered: EntityRecord, an
     anchor.setAttribute('aria-expanded', 'false')
     const active = ctx.doc.activeElement
     const focusLost = !active || active === ctx.doc.body || pop.contains(active)
-    if (focusInside && focusLost && anchor.isConnected) anchor.focus()
+    if (restoreFocus && focusInside && focusLost && anchor.isConnected) anchor.focus()
   })
 
   pop.tabIndex = -1
-  pop.appendChild(createPageInfoContent(ctx, entity, close))
+  pop.appendChild(createPageInfoContent(ctx, entity, dismiss))
   reposition()
-  attachGlobalListeners()
+  attachGlobalListeners(() => {
+    restoreFocus = true
+  })
   pop.focus()
 }
 
-function createPageInfoContent(ctx: UiContext, entity: EntityRecord, close: () => void): HTMLElement {
+function createPageInfoContent(ctx: UiContext, entity: EntityRecord, dismiss: () => void): HTMLElement {
   const { doc } = ctx
   const body = doc.createElement('div')
   body.className = 'latm-page-info'
@@ -113,7 +123,7 @@ function createPageInfoContent(ctx: UiContext, entity: EntityRecord, close: () =
   title.className = 'latm-page-info-title'
   title.textContent = 'Page Info'
   body.appendChild(title)
-  body.append(...createEntityDetailRows(ctx, entity, { onOpenSource: close }))
+  body.append(...createEntityDetailRows(ctx, entity, { onOpenSource: dismiss }))
   return body
 }
 

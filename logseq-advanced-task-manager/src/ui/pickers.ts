@@ -152,6 +152,7 @@ export function createBasePopover(
   unregisterPopover = registerActivePopover(key, close, {
     parent: options.parent,
     closeOnOtherOpen: options.closeOnOtherOpen,
+    anchor: anchor.el,
   })
 
   return { pop, close, reposition, attachGlobalListeners, onClose }
@@ -465,10 +466,14 @@ export function liveEntityLabels(
     getProject: (name: string) => { labels: string[] } | null
   },
   entityType: 'task' | 'project',
-  pageName: string
+  /** The page's name; a function when it may be renamed while the picker is open. */
+  pageName: string | (() => string)
 ): LiveLabelsSource {
   return {
-    read: () => (entityType === 'task' ? store.getTask(pageName) : store.getProject(pageName))?.labels ?? null,
+    read: () => {
+      const name = typeof pageName === 'function' ? pageName() : pageName
+      return (entityType === 'task' ? store.getTask(name) : store.getProject(name))?.labels ?? null
+    },
     subscribe: (listener) => store.subscribe(listener),
   }
 }

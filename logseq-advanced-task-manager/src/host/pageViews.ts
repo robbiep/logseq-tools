@@ -50,9 +50,7 @@ import {
   type TasksHubState,
 } from '../ui/tasksHub'
 import { clearGroupedListResources } from '../ui/groupedList'
-import { closeActiveTasksDisplayPopover } from '../ui/entityTasksSection'
-import { closeAllPopovers } from '../ui/popoverManager'
-import { closeEntityContextMenuIn } from '../ui/entityContextMenu'
+import { closeAllPopovers, closePopoversAnchoredIn } from '../ui/popoverManager'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
 import { TASKS_HUB_PAGE_LOWER } from '../hubPage'
 import {
@@ -79,7 +77,7 @@ interface MountedView {
   withRail?: boolean
   /** The `entity-rail` mount, a sibling `<aside>` directly inside `.page` (RED-6). */
   railEl?: HTMLElement
-  /** `store.version` the rail was last rendered at. */
+  /** `store.version` the rail was last rendered at; `undefined` while it is empty (not shown). */
   railRenderedVersion?: number
   /** Task/Project views only: the U-94 `Add description...` row shown on a page with no body block. */
   descriptionEl?: HTMLDivElement
@@ -1181,10 +1179,15 @@ export class PageViewsManager {
    * Keeps the main view's Wide-layout right rail (RED-6) mounted as the last child of `.page`, a
    * sibling of Logseq's own sections (nothing React-owned is moved or wrapped; CSS places it in
    * the grid's second column while the side panel is open at >= 860px and hides it otherwise).
-   * While the panel is open it is re-rendered on the header's cadence (`force`, or a new
-   * `store.version`), so unchanged scans touch no DOM; while closed it is left empty / stale and
-   * `toggleSidePanel` renders it on open. A rename keeps the same node (the view is re-keyed,
+   * While it shows (`isRailShown`) it is re-rendered on the header's cadence (`force`, or a new
+   * `store.version`), so unchanged scans touch no DOM; otherwise it is kept empty, with nothing
+   * rendered or observed. A rename keeps the same node (the view is re-keyed,
    * `resolveMountedEntity`).
+   *
+   * Also handles the switch between the header's properties region and the rail, whether the side
+   * panel was toggled or the page crossed 860px: popovers opened from the side that hides (the
+   * whole header, or the rail) close, and the side that shows is brought up to date with the
+   * shared per-view `propsShowEmpty`.
    */
   private syncEntityRail(
     mounted: MountedView,
@@ -1202,26 +1205,55 @@ export class PageViewsManager {
       mounted.railRenderedVersion = undefined
     }
     if (el.parentElement !== pageEl) pageEl.appendChild(el)
-    // Rendered only while the side panel is open (it is `display: none` otherwise); opening the
-    // panel forces a render, so a closed rail never goes stale.
-    if (!this.sidePanelOpen) return
+    const viewState =
+      entity.entityType === 'task' ? ui.task(entity.lowerName) : ui.project(entity.lowerName)
+    const wasShown = mounted.railRenderedVersion !== undefined
+    if (!this.isRailShown()) {
+      if (!wasShown) return
+      closePopoversAnchoredIn(el)
+      releaseEntityRail(el)
+      el.replaceChildren()
+      mounted.railRenderedVersion = undefined
+      this.syncHeaderShowEmpty(mounted, entity, viewState)
+      return
+    }
+    if (!wasShown) closePopoversAnchoredIn(mounted.mountEl)
     if (force || mounted.railRenderedVersion !== this.ctx.store.version) {
       mounted.railRenderedVersion = this.ctx.store.version
-      const viewState =
-        entity.entityType === 'task' ? ui.task(entity.lowerName) : ui.project(entity.lowerName)
       renderEntityRail(el, this.ctx, entity, viewState)
+    }
+  }
+
+  /** Whether CSS shows the right rail: the side panel is open and the page is >= 860px wide. */
+  private isRailShown(): boolean {
+    return (
+      this.sidePanelOpen &&
+      this.getMainContentContainer()?.classList.contains(ENTITY_WIDE_CLASS) === true
+    )
+  }
+
+  /**
+   * Re-renders the main header if its expanded Properties table shows another `+ N empty` state
+   * than `viewState.propsShowEmpty` (toggled in the rail while the table was hidden).
+   */
+  private syncHeaderShowEmpty(
+    mounted: MountedView,
+    entity: TaskRecord | ProjectRecord,
+    viewState: TaskViewState | ProjectViewState
+  ): void {
+    const toggle = mounted.mountEl.querySelector('[data-latm-props-empty-toggle]')
+    if (!toggle) return
+    const shown = toggle.getAttribute('data-latm-props-empty-toggle') === 'shown'
+    if (shown !== (viewState.propsShowEmpty === true)) {
+      this.renderEntityView(mounted, entity, this.mainEntityUi, true)
     }
   }
 
   /**
    * Opens / closes the side panel (RED-6) from either side panel button: flips the class on the
-   * mounted main `.page` and `#main-content-container` (CSS swaps the layouts) and brings the
-   * surface that becomes visible up to date: opening renders the rail; closing re-renders the
-   * header when its Properties table is expanded, since both tables share the per-view
-   * `propsShowEmpty` but each keeps its own copy once built. Keyboard focus then moves to the
-   * other button, since the one used is hidden by the switch. An entity menu open on the side
-   * that hides (RED-15: anywhere in the header, its `...` or a subtask row's, or in the rail) is
-   * closed first.
+   * mounted main `.page` and `#main-content-container` (CSS swaps the layouts), and
+   * `syncEntityRail` closes the hidden side's popovers and brings the shown side up to date.
+   * Keyboard focus then moves to the other button, since the one used is hidden by the switch.
    */
   private readonly toggleSidePanel = (): void => {
     this.sidePanelOpen = !this.sidePanelOpen
@@ -1229,20 +1261,10 @@ export class PageViewsManager {
     if (!mounted || mounted.kind === 'hub' || !mounted.mountEl.isConnected) return
     const { doc } = this.ctx
     const hadFocus = Boolean(asHostElement(doc.activeElement)?.closest('[data-latm-side-panel-toggle]'))
-    // RED-15: opening closes any entity menu anchored in the header (its `...`, now hidden, or a
-    // subtask row's); closing drops the rail's.
-    if (this.sidePanelOpen) closeEntityContextMenuIn(mounted.mountEl)
-    else if (mounted.railEl) releaseEntityRail(mounted.railEl)
     mounted.containerEl.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
     this.getMainContentContainer()?.classList.toggle(ENTITY_SIDE_PANEL_CLASS, this.sidePanelOpen)
     const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
-    if (entity) {
-      if (this.sidePanelOpen) {
-        this.syncEntityRail(mounted, entity, this.mainEntityUi, true)
-      } else if (entity.propsExpanded) {
-        this.renderEntityView(mounted, entity, this.mainEntityUi, true)
-      }
-    }
+    if (entity) this.syncEntityRail(mounted, entity, this.mainEntityUi, false)
     if (hadFocus) {
       const next = this.sidePanelOpen
         ? mounted.railEl?.querySelector<HTMLElement>('[data-latm-side-panel-toggle="close"]')
@@ -1515,11 +1537,12 @@ export class PageViewsManager {
     return mainEl.getBoundingClientRect?.().width ?? 0
   }
 
-  private applyEntityWideClass(mainEl: HTMLElement, entries?: ResizeObserverEntry[]): void {
+  /** Returns whether the class changed (the page crossed 860px). */
+  private applyEntityWideClass(mainEl: HTMLElement, entries?: ResizeObserverEntry[]): boolean {
     const isWide = this.readMainContainerWidth(mainEl, entries) >= ENTITY_WIDE_MIN_WIDTH
-    if (mainEl.classList.contains(ENTITY_WIDE_CLASS) !== isWide) {
-      mainEl.classList.toggle(ENTITY_WIDE_CLASS, isWide)
-    }
+    if (mainEl.classList.contains(ENTITY_WIDE_CLASS) === isWide) return false
+    mainEl.classList.toggle(ENTITY_WIDE_CLASS, isWide)
+    return true
   }
 
   private syncEntityWideObserver(mainEl: HTMLElement): void {
@@ -1536,7 +1559,11 @@ export class PageViewsManager {
         if (this.entityWideObserver === observer) this.detachEntityWideObserver()
         return
       }
-      this.applyEntityWideClass(mainEl, entries)
+      if (!this.applyEntityWideClass(mainEl, entries)) return
+      const mounted = this.mountedMain
+      if (!mounted || mounted.kind === 'hub' || !mounted.mountEl.isConnected) return
+      const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
+      if (entity) this.syncEntityRail(mounted, entity, this.mainEntityUi, false)
     })
     this.entityWideObserver = observer
     observer.observe(mainEl)
@@ -2085,7 +2112,6 @@ export class PageViewsManager {
 
   private unmountMain(): void {
     closeActiveHubPopover()
-    closeActiveTasksDisplayPopover()
     this.detachHubReadOnlyGuards()
     this.detachEntityWideObserver()
     if (this.mountedMain?.mountEl) {

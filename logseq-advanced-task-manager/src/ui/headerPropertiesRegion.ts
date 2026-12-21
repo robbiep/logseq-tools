@@ -32,7 +32,8 @@
  * CSS shows it only while the page is at least 860px wide (`ENTITY_WIDE_RULES` in `styles.ts`).
  * With the side panel open, the whole region is hidden by CSS and the right rail
  * (`ui/entityRail.ts`) shows the always visible Properties table instead; the region stays
- * rendered, so opening/closing the panel or crossing 860px never re-renders.
+ * rendered, so opening/closing the panel or crossing 860px re-renders it only when its table's
+ * `+ N empty` state fell behind the rail's (`PageViewsManager.syncEntityRail`).
  */
 
 import { countPopulatedCustomProperties, countPopulatedEntityProperties } from '../model/customProperties'
@@ -74,6 +75,8 @@ export interface HeaderPropertiesViewState {
 }
 
 export interface HeaderPropertiesRegionOptions {
+  /** The header container: keeps toggle focus in the view it was used in across re-renders. */
+  owner: HTMLElement
   /** Builds the collapsed single-line built-in pills row; called only while collapsed. */
   renderPills: () => HTMLElement
   viewState: HeaderPropertiesViewState
@@ -83,64 +86,55 @@ export interface HeaderPropertiesRegionOptions {
 type PropsToggleKind = 'table' | 'section'
 
 /**
- * The entity and toggle that had keyboard focus when it was used, so the re-rendered header can
- * give the matching new toggle focus back (the old button is dropped with the rest of the header).
+ * The toggle that had keyboard focus when it was used, so its re-rendered header can give the
+ * matching new toggle focus back (the old button is dropped with the rest of the header). Keyed by
+ * `owner` (the header container), not entity: the same entity can be open in the main view and the
+ * Right Sidebar, and focus must stay in the one the user toggled from.
  */
-const pendingToggleFocus = new WeakMap<Document, string>()
-
-/** The toggles one re-render pass built for a claimed focus entry (see `bindPropsExpandedToggle`). */
-interface FocusCandidates {
-  key: string
-  buttons: HTMLButtonElement[]
+interface PendingToggleFocus {
+  owner: HTMLElement
+  kind: PropsToggleKind
 }
-const focusCandidates = new WeakMap<Document, FocusCandidates>()
-
-const focusKey = (entity: Entity, kind: PropsToggleKind) => `${kind}:${entity.entityType}:${entity.lowerName}`
+const pendingToggleFocus = new WeakMap<Document, PendingToggleFocus>()
 
 /**
  * Makes `btn` flip the entity's persisted `propsExpanded` on click (RED-2,
  * `EntityMutations.updateEntityPropsExpanded`: one Block 1 `latm` write, no `edited::` stamp), and
  * takes focus back if this toggle had it when the previous header was clicked.
  */
-function bindPropsExpandedToggle(ctx: UiContext, entity: Entity, btn: HTMLButtonElement, kind: PropsToggleKind): void {
+function bindPropsExpandedToggle(
+  ctx: UiContext,
+  entity: Entity,
+  owner: HTMLElement,
+  btn: HTMLButtonElement,
+  kind: PropsToggleKind
+): void {
   const { doc } = ctx
   stopEvents(btn, ['mousedown', 'mouseup'])
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
     const current = latestEntity(ctx, entity)
-    const key = focusKey(current, kind)
-    if (doc.activeElement === btn) pendingToggleFocus.set(doc, key)
+    const entry: PendingToggleFocus = { owner, kind }
+    if (doc.activeElement === btn) pendingToggleFocus.set(doc, entry)
     const write = ctx.mutations.updateEntityPropsExpanded(current, !current.propsExpanded)
     // The optimistic store update re-renders the header (consuming the entry) before the write
     // settles. A no-op toggle re-renders nothing, so drop any entry left once it settles: a stale
     // one would pull focus to the toggle on some later, unrelated re-render.
     const clearStale = () => {
-      if (pendingToggleFocus.get(doc) === key) pendingToggleFocus.delete(doc)
+      if (pendingToggleFocus.get(doc) === entry) pendingToggleFocus.delete(doc)
     }
     write.then(clearStale, clearStale)
     reportFailure(ctx, write, 'Could not save the Properties toggle')
   })
 
-  const ownKey = focusKey(entity, kind)
-  let batch = focusCandidates.get(doc)
-  if (pendingToggleFocus.get(doc) === ownKey || batch?.key === ownKey) {
-    // Claim the entry now (before the write settles and `clearStale` would drop it). The same
-    // entity can be open twice (main view and Right Sidebar; `refreshMounted` re-renders both in
-    // one pass) with this toggle hidden in one of them (e.g. `▸ Properties` at Default width), so
-    // every matching toggle of the pass is collected and, once the headers are in the document,
-    // the first one that is shown takes focus; hidden ones never do.
+  const pending = pendingToggleFocus.get(doc)
+  if (pending?.owner === owner && pending.kind === kind) {
     pendingToggleFocus.delete(doc)
-    if (batch?.key !== ownKey) {
-      const created: FocusCandidates = { key: ownKey, buttons: [] }
-      batch = created
-      focusCandidates.set(doc, created)
-      queueMicrotask(() => {
-        if (focusCandidates.get(doc) === created) focusCandidates.delete(doc)
-        created.buttons.find(isShown)?.focus()
-      })
-    }
-    batch.buttons.push(btn)
+    // The header is attached when its render finishes: focus once it is in the document.
+    queueMicrotask(() => {
+      if (isShown(btn)) btn.focus()
+    })
   }
 }
 
@@ -159,7 +153,7 @@ function isShown(el: HTMLElement): boolean {
 }
 
 /** The Properties table toggle (see the module comment). */
-export function createPropsTableToggle(ctx: UiContext, entity: Entity): HTMLButtonElement {
+export function createPropsTableToggle(ctx: UiContext, entity: Entity, owner: HTMLElement): HTMLButtonElement {
   const { doc, store } = ctx
   const expanded = entity.propsExpanded
   const count = countPopulatedCustomProperties(store.settings.customProperties, entity)
@@ -180,7 +174,7 @@ export function createPropsTableToggle(ctx: UiContext, entity: Entity): HTMLButt
   badge.textContent = String(count)
   btn.append(createUiIcon(doc, 'table', 13), badge)
 
-  bindPropsExpandedToggle(ctx, entity, btn, 'table')
+  bindPropsExpandedToggle(ctx, entity, owner, btn, 'table')
   return btn
 }
 
@@ -190,7 +184,7 @@ export function createPropsTableToggle(ctx: UiContext, entity: Entity): HTMLButt
  * table, built-ins included (`countPopulatedEntityProperties`, RED-9), unlike the Default-width
  * table toggle's custom-only badge. Any property edit re-renders the header, so it stays current.
  */
-export function createPropsSectionToggle(ctx: UiContext, entity: Entity): HTMLButtonElement {
+export function createPropsSectionToggle(ctx: UiContext, entity: Entity, owner: HTMLElement): HTMLButtonElement {
   const { doc, store } = ctx
   const expanded = entity.propsExpanded
   const count = countPopulatedEntityProperties(store.settings.customProperties, entity)
@@ -209,7 +203,7 @@ export function createPropsSectionToggle(ctx: UiContext, entity: Entity): HTMLBu
   countEl.textContent = `(${count})`
   btn.setAttribute('aria-label', `${PROPS_SECTION_LABEL} (${count} ${count === 1 ? 'property' : 'properties'} set)`)
   btn.append(createUiIcon(doc, expanded ? 'chevronDown' : 'chevronRight', 13), label, countEl)
-  bindPropsExpandedToggle(ctx, entity, btn, 'section')
+  bindPropsExpandedToggle(ctx, entity, owner, btn, 'section')
   return btn
 }
 
@@ -272,11 +266,11 @@ export function renderHeaderPropertiesRegion(
 
   const toggleCell = doc.createElement('div')
   toggleCell.className = 'latm-header-props-toggle-cell'
-  toggleCell.appendChild(createPropsTableToggle(ctx, entity))
+  toggleCell.appendChild(createPropsTableToggle(ctx, entity, opts.owner))
   if (opts.viewState.onToggleSidePanel) {
     toggleCell.appendChild(createSidePanelToggle(doc, 'open', opts.viewState.onToggleSidePanel))
   }
 
-  region.append(createPropsSectionToggle(ctx, entity), main, toggleCell)
+  region.append(createPropsSectionToggle(ctx, entity, opts.owner), main, toggleCell)
   return region
 }

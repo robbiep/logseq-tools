@@ -224,6 +224,27 @@ describe('(i) Page Info popover (RED-1)', () => {
     expect(document.activeElement).toBe(other)
   })
 
+  it('never snaps focus back to (i) on an outside click on something unfocusable', async () => {
+    const { container } = mountTaskHeader()
+    const btn = infoButton(container)
+    btn.focus()
+    btn.click()
+    await tick()
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(infoPopover()).toBeNull()
+    expect(document.activeElement).not.toBe(btn)
+  })
+
+  it('gives focus back to (i) when (i) dismisses it', () => {
+    const { container } = mountTaskHeader()
+    const btn = infoButton(container)
+    btn.click()
+    expect(document.activeElement).toBe(infoPopover())
+    btn.click()
+    expect(infoPopover()).toBeNull()
+    expect(document.activeElement).toBe(btn)
+  })
+
   it('is replaced by the ••• menu', () => {
     const { container } = mountTaskHeader()
     infoButton(container).click()

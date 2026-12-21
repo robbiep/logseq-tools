@@ -3,6 +3,8 @@ export interface AnchorRect {
   top: number
   right?: number
   bottom?: number
+  /** The element the rect was read from (`toAnchorRect`): the popover registry's `anchor`. */
+  el?: HTMLElement
 }
 
 export function toAnchorRect(el: HTMLElement): AnchorRect {
@@ -12,6 +14,7 @@ export function toAnchorRect(el: HTMLElement): AnchorRect {
     top: rect.top,
     right: rect.right,
     bottom: rect.bottom,
+    el,
   }
 }
 

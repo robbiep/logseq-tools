@@ -305,6 +305,24 @@ describe('compact ▸ Properties section (RED-4)', () => {
       expect(sectionToggle().getAttribute('data-latm-props-section-toggle')).toBe('expanded')
     })
 
+    it.each([true, false])('focus stays in the view it was used in (other view renders first: %s)', async (otherFirst) => {
+      // Same width, so both views show the same toggle: only the owner tells them apart.
+      const other = document.createElement('div')
+      document.body.append(other)
+      const otherState: TaskViewState = { expandedSubtasks: new Set() }
+      const renderOther = () => renderTaskHeader(other, ctx, ctx.store.getTask(task.lowerName)!, otherState)
+      renderOther()
+      renderTask()
+
+      sectionToggle().focus()
+      sectionToggle().click()
+      ctx.store.upsertLocalEntity({ ...ctx.store.getTask(task.lowerName)!, propsExpanded: true })
+      for (const render of otherFirst ? [renderOther, renderTask] : [renderTask, renderOther]) render()
+      await Promise.resolve()
+      expect(document.activeElement).toBe(sectionToggle())
+      expect(container.contains(document.activeElement)).toBe(true)
+    })
+
     it('a hidden toggle never takes focus', async () => {
       container.style.display = 'none'
       renderTask()

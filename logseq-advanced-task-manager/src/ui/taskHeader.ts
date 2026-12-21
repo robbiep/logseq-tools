@@ -189,8 +189,9 @@ export function renderTaskHeader(
     titleRow.textContent = ''
     const h1 = doc.createElement('h1')
     h1.className = 'latm-entity-title forbid-edit'
-    if (task.title) {
-      appendRichTitle(doc, h1, task.title, ctx.openPage)
+    const { title } = latestEntity(ctx, task)
+    if (title) {
+      appendRichTitle(doc, h1, title, ctx.openPage)
     } else {
       h1.textContent = '(Untitled Task)'
     }
@@ -210,11 +211,13 @@ export function renderTaskHeader(
   }
 
   const startTitleEdit = () => {
+    // This closure's `task` may predate a rename: edit the title as cached now.
+    const initialTitle = latestEntity(ctx, task).title
     titleRow.textContent = ''
     const input = doc.createElement('input')
     input.type = 'text'
     input.className = 'latm-entity-title-input forbid-edit'
-    input.value = task.title
+    input.value = initialTitle
     stopEvents(input, ['mousedown', 'mouseup', 'click'])
 
     const titleAc = ctx.searchPages
@@ -256,15 +259,17 @@ export function renderTaskHeader(
         endEdit()
         return
       }
-      if (sanitized === task.title) {
+      // Renamed elsewhere while this edit was open: an untouched input must not rename it back.
+      const current = latestEntity(ctx, task)
+      if (sanitized === initialTitle || sanitized === current.title) {
         renderTitleDisplay()
         endEdit()
         return
       }
       try {
-        const res = await mutations.renameEntity(task.originalName, input.value)
+        const res = await mutations.renameEntity(current.originalName, input.value)
         if (res.renamed) {
-          ctx.showToast(formatRenameNotification(task.ticketId, task.title, sanitized), 'success')
+          ctx.showToast(formatRenameNotification(current.ticketId, current.title, sanitized), 'success')
           // No navigation: see the matching comment in `projectHeader.ts`.
         }
       } catch (err) {
@@ -318,6 +323,7 @@ export function renderTaskHeader(
   // Properties table (expanded), with the table toggle anchored in the top-right cell.
   card.appendChild(
     renderHeaderPropertiesRegion(ctx, task, {
+      owner: container,
       viewState: uiState,
       renderPills: () => renderTaskPills(ctx, task, activeControllers),
     })
@@ -356,11 +362,12 @@ export function renderTaskHeader(
 
   const renderSubtasksList = (listWrap: HTMLElement, bulkBarHost: HTMLElement) => {
     const latestSettings = store.settings
+    const latest = latestEntity(ctx, task)
     // Search and Show Completed filter the descendants; `renderGroupedList` keeps a match's
     // filtered-out ancestors as context rows, so the nested hierarchy stays. Always custom
     // (manual, Block 1 `latm` rank) order.
     const visibleDescendants = filterTasks(
-      getDescendantTasks(task.lowerName, store.getAllTasks()),
+      getDescendantTasks(latest.lowerName, store.getAllTasks()),
       {
         ...createDefaultFilterState(latestSettings),
         search: uiState.search ?? '',
@@ -387,8 +394,8 @@ export function renderTaskHeader(
       hideEmptyGroupMessage: true,
       hideProjectPillOnRows: true,
       hideQuickAddRows: true,
-      lockedProjectName: task.project,
-      rootParentTaskName: task.originalName,
+      lockedProjectName: latest.project,
+      rootParentTaskName: latest.originalName,
       collapsedGroups,
       expandedSubtasks: uiState.expandedSubtasks,
       selectedTasks: uiState.selectedTasks,
@@ -410,7 +417,7 @@ export function renderTaskHeader(
           showSubtasks: true,
           collapsedGroups,
           expandedSubtasks: uiState.expandedSubtasks,
-          rootParentTaskName: task.originalName,
+          rootParentTaskName: latest.originalName,
           req,
           selectedTasks: uiState.selectedTasks!,
           selectionAnchor: uiState.selectionAnchor!,
@@ -469,6 +476,8 @@ function renderTaskPills(
   const { doc, store } = ctx
   const settings = store.settings
   const statusDef = resolveStatusDefinition('task', task.status, settings)
+  /** The record as cached when a pill is clicked: it may have been renamed or edited since. */
+  const latest = () => latestEntity(ctx, task)
   const metaBar = doc.createElement('div')
   metaBar.className = 'latm-meta-bar latm-meta-bar-single'
   metaBar.setAttribute('data-latm-header-pills', 'task')
@@ -478,7 +487,7 @@ function renderTaskPills(
   stLbl.textContent = statusDef.name
   const statusPill = createMetaPill(doc, {
     content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
-    onEdit: (anchor) => openEntityStatusDialog(ctx, task, anchor),
+    onEdit: (anchor) => openEntityStatusDialog(ctx, latest(), anchor),
   })
   statusPill.setAttribute('data-latm-header-pill', 'status')
   // Last to give way on a short row: then icon only (after Priority).
@@ -492,7 +501,7 @@ function renderTaskPills(
   const prioPill = createMetaPill(doc, {
     modifierClass: task.priority ? '' : 'latm-meta-pill-muted',
     content: [createPriorityIcon(doc, task.priority, 13), prioLbl],
-    onEdit: (anchor) => openEntityPriorityDialog(ctx, task, anchor),
+    onEdit: (anchor) => openEntityPriorityDialog(ctx, latest(), anchor),
   })
   prioPill.setAttribute('data-latm-header-pill', 'priority')
   // Gives way after Project and Dates: then icon only.
@@ -520,7 +529,7 @@ function renderTaskPills(
   const projPill = createMetaPill(doc, {
     modifierClass: `latm-meta-pill-project${currentProj ? '' : ' latm-meta-pill-muted'}`,
     content: projContent,
-    onEdit: (anchor) => openTaskProjectDialog(ctx, task, anchor),
+    onEdit: (anchor) => openTaskProjectDialog(ctx, latest(), anchor),
   })
   projPill.setAttribute('data-latm-header-pill', 'project')
   if (currentProj) projPill.title = `${currentProj.ticketId} ${currentProj.title}`
@@ -537,7 +546,7 @@ function renderTaskPills(
   const datesPill = createMetaPill(doc, {
     modifierClass: dueOverdue ? 'latm-meta-pill-overdue' : isDateRangeEmpty(dateValues) ? 'latm-meta-pill-muted' : '',
     content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, fields: dateRangeFieldsFor('task') }),
-    onEdit: (anchor, e) => openEntityDatesDialog(ctx, task, anchor, dateSideFromEvent(e)),
+    onEdit: (anchor, e) => openEntityDatesDialog(ctx, latest(), anchor, dateSideFromEvent(e)),
   })
   datesPill.classList.add('latm-date-range')
   datesPill.setAttribute('data-latm-header-pill', 'dates')
@@ -552,7 +561,7 @@ function renderTaskPills(
   const { pill: labelsPill, destroy: destroyLabelsFit } = createHeaderLabelsPill(doc, {
     labels: task.labels,
     colorOf: (label) => getLabelColor(label, settings.labelColors),
-    onEdit: (anchor) => openEntityLabelsDialog(ctx, task, anchor),
+    onEdit: (anchor) => openEntityLabelsDialog(ctx, latest(), anchor),
   })
   labelsPill.setAttribute('data-latm-header-pill', 'labels')
   activeControllers.push({ destroy: destroyLabelsFit })

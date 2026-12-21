@@ -24,8 +24,8 @@ import { openStatusPopover } from './statusPopover'
  * open-page buttons, and write through the same mutation. Bulk bars and the create modal edit
  * several or not-yet-existing entities, so they keep calling the plain pickers.
  *
- * Each opener reads `entity` as given: callers pass the latest record (Hub rows look it up
- * when the event fires).
+ * Each opener reads `entity` as given: callers pass the latest record (looked up when the event
+ * fires). Writes look it up again, since the page may be renamed while the dialog is open.
  */
 
 type Entity = TaskRecord | ProjectRecord
@@ -48,17 +48,18 @@ export function latestEntity<T extends EntityRecord>(ctx: UiContext, entity: T):
   return (byName as T | null) ?? entity
 }
 
-/** Writes one field patch to `entity`'s Block 1, reporting failures as a toast. */
+/** Writes one field patch to `entity`'s Block 1 (under its current name), reporting failures as a toast. */
 function updateEntity(
   ctx: DialogContext,
   entity: Entity,
   patch: Partial<Record<'status' | 'priority' | 'labels' | EntityDateField | 'project', unknown>>
 ): void {
+  const { originalName } = latestEntity(ctx, entity)
   if (entity.entityType === 'task') {
     reportFailure(
       ctx,
       ctx.mutations.updateTaskFields(
-        entity.originalName,
+        originalName,
         patch as Parameters<DialogContext['mutations']['updateTaskFields']>[1]
       )
     )
@@ -66,7 +67,7 @@ function updateEntity(
     reportFailure(
       ctx,
       ctx.mutations.updateProjectFields(
-        entity.originalName,
+        originalName,
         patch as Parameters<DialogContext['mutations']['updateProjectFields']>[1]
       )
     )
@@ -110,7 +111,7 @@ export function openTaskProjectDialog(ctx: DialogContext, task: TaskRecord, anch
         ctx,
         createProjectInline(ctx, title).then(async (created) => {
           if (created) {
-            await ctx.mutations.updateTaskFields(task.originalName, {
+            await ctx.mutations.updateTaskFields(latestEntity(ctx, task).originalName, {
               project: created.originalName,
             })
           }
@@ -150,7 +151,7 @@ export function openEntityDatesDialog(
 export function openEntityLabelsDialog(ctx: DialogContext, entity: Entity, anchor: HTMLElement): void {
   openLabelsPicker(ctx.doc, toAnchorRect(anchor), {
     selectedLabels: entity.labels,
-    live: liveEntityLabels(ctx.store, entity.entityType, entity.originalName),
+    live: liveEntityLabels(ctx.store, entity.entityType, () => latestEntity(ctx, entity).originalName),
     availableLabels: Array.from(ctx.store.allLabels),
     labelColors: ctx.store.settings.labelColors,
     onLabelColorChange: labelColorSaver(ctx),

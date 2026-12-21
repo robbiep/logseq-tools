@@ -125,8 +125,7 @@ export function renderProjectHeader(
 ): void {
   const { doc, store, mutations } = ctx
   const settings = store.settings
-  const allTasks = store.getAllTasks()
-  const prog = getProjectProgress(project.lowerName, allTasks, settings)
+  const prog = getProjectProgress(project.lowerName, store.getAllTasks(), settings)
 
   const tasksSectionSnapshot = captureEntityTasksSectionState(container, project)
   releaseProjectHeader(container)
@@ -193,8 +192,9 @@ export function renderProjectHeader(
     titleRow.textContent = ''
     const h1 = doc.createElement('h1')
     h1.className = 'latm-entity-title forbid-edit'
-    if (project.title) {
-      appendRichTitle(doc, h1, project.title, ctx.openPage)
+    const { title } = latestEntity(ctx, project)
+    if (title) {
+      appendRichTitle(doc, h1, title, ctx.openPage)
     } else {
       h1.textContent = '(Untitled Project)'
     }
@@ -214,11 +214,13 @@ export function renderProjectHeader(
   }
 
   const startTitleEdit = () => {
+    // This closure's `project` may predate a rename: edit the title as cached now.
+    const initialTitle = latestEntity(ctx, project).title
     titleRow.textContent = ''
     const input = doc.createElement('input')
     input.type = 'text'
     input.className = 'latm-entity-title-input forbid-edit'
-    input.value = project.title
+    input.value = initialTitle
     stopEvents(input, ['mousedown', 'mouseup', 'click'])
 
     const titleAc = ctx.searchPages
@@ -260,16 +262,18 @@ export function renderProjectHeader(
         endEdit()
         return
       }
-      if (sanitized === project.title) {
+      // Renamed elsewhere while this edit was open: an untouched input must not rename it back.
+      const current = latestEntity(ctx, project)
+      if (sanitized === initialTitle || sanitized === current.title) {
         renderTitleDisplay()
         endEdit()
         return
       }
       try {
-        const res = await mutations.renameEntity(project.originalName, input.value)
+        const res = await mutations.renameEntity(current.originalName, input.value)
         if (res.renamed) {
           ctx.showToast(
-            formatRenameNotification(project.ticketId, project.title, sanitized),
+            formatRenameNotification(current.ticketId, current.title, sanitized),
             'success'
           )
           // No navigation here: in the main view Logseq's `renamePage` already moved the route to
@@ -327,6 +331,7 @@ export function renderProjectHeader(
   // Properties table (expanded), with the table toggle anchored in the top-right cell.
   card.appendChild(
     renderHeaderPropertiesRegion(ctx, project, {
+      owner: container,
       viewState,
       renderPills: () => renderProjectPills(ctx, project, activeControllers),
     })
@@ -349,7 +354,7 @@ export function renderProjectHeader(
   addTaskBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    ctx.openCreateTaskModal({ project: project.originalName })
+    ctx.openCreateTaskModal({ project: latestEntity(ctx, project).originalName })
   })
 
   const linkTaskBtn = doc.createElement('button')
@@ -373,16 +378,18 @@ export function renderProjectHeader(
     }
     openTaskLinkPicker(doc, toAnchorRect(addTaskSplit), {
       tasks: store.getAllTasks(),
-      project,
+      project: latestEntity(ctx, project),
       projectsByLower: store.projectsByLower,
       settings: store.settings,
       onSelect: (task) => {
-        // The task may have been renamed while the popover was open; the mutation itself
-        // resolves a renamed project.
+        // The task or the project may have been renamed while the popover was open.
         const { originalName } = latestEntity(ctx, task)
-        reportFailure(ctx, mutations.updateTaskFields(originalName, { project: project.originalName }))
+        reportFailure(
+          ctx,
+          mutations.updateTaskFields(originalName, { project: latestEntity(ctx, project).originalName })
+        )
       },
-      onCreateNewTask: (title) => void createTaskInline(ctx, title, project.originalName),
+      onCreateNewTask: (title) => void createTaskInline(ctx, title, latestEntity(ctx, project).originalName),
     })
   })
 
@@ -404,9 +411,22 @@ export function renderProjectHeader(
     persistGraphStatePatch(ctx, { viewSorts: nextMap })
   }
 
+  /**
+   * Applies a sort chosen in the Display popover. The graph-state update normally re-renders this
+   * header at once (list and open popover included); `refresh` only when it did not (e.g. the
+   * render is held back by an open title edit), so a click never renders the list twice.
+   */
+  const applyDisplaySort = (nextSortBy: TaskSortBy, nextSortDir: SortDirection, refresh: () => void) => {
+    persistProjectSort(nextSortBy, nextSortDir)
+    if (projectHeaderControllers.get(container) === activeControllers) refresh()
+  }
+
   const renderList = (listWrap: HTMLElement, bulkBarHost: HTMLElement) => {
+    // Read live: the section re-renders its list (search, Display) without a new header render.
+    const latestSettings = store.settings
+    const latest = latestEntity(ctx, project)
     const filter = {
-      ...createDefaultFilterState(settings),
+      ...createDefaultFilterState(latestSettings),
       search: viewState.search,
       groupBy: viewState.groupBy,
       sortBy: viewState.sortBy,
@@ -415,9 +435,9 @@ export function renderProjectHeader(
       projects: [project.ticketId],
     }
     const filtered = filterTasks(
-      allTasks,
+      store.getAllTasks(),
       filter,
-      settings,
+      latestSettings,
       store.projectsByLower,
       undefined,
       store.dateFormat
@@ -425,14 +445,14 @@ export function renderProjectHeader(
     renderGroupedList(listWrap, ctx, {
       groupBy: viewState.groupBy,
       tasks: filtered,
-      projects: [project],
+      projects: [latest],
       search: viewState.search,
       showCompleted: viewState.showCompleted,
       activeSortBy: viewState.sortBy,
       hideProjectPillOnRows: true,
       hideUnassignedIfEmpty: true,
       hideQuickAddRows: true,
-      lockedProjectName: project.originalName,
+      lockedProjectName: latest.originalName,
       collapsedGroups: viewState.collapsedGroups,
       expandedSubtasks: viewState.expandedSubtasks,
       selectedTasks: viewState.selectedTasks,
@@ -447,7 +467,7 @@ export function renderProjectHeader(
           sortBy: viewState.sortBy,
           sortDir: viewState.sortDir,
           visibleTasks: filtered,
-          projects: [project],
+          projects: [latest],
           search: viewState.search,
           showSubtasks: true,
           hideUnassignedIfEmpty: true,
@@ -489,18 +509,10 @@ export function renderProjectHeader(
           sortBy: viewState.sortBy,
           sortDir: viewState.sortDir,
           options: withCustomPropertySortOptions(TASK_SORT_OPTIONS, store.settings.customProperties, 'task'),
-          onSelectSortBy: (nextSortBy) => {
-            persistProjectSort(nextSortBy, nextSortBy === 'custom' ? 'asc' : viewState.sortDir)
-            refresh()
-          },
-          onSelectSortDir: (nextDir) => {
-            persistProjectSort(viewState.sortBy, nextDir)
-            refresh()
-          },
-          onRemoveSort: () => {
-            persistProjectSort('custom', 'asc')
-            refresh()
-          },
+          onSelectSortBy: (nextSortBy) =>
+            applyDisplaySort(nextSortBy, nextSortBy === 'custom' ? 'asc' : viewState.sortDir, refresh),
+          onSelectSortDir: (nextDir) => applyDisplaySort(viewState.sortBy, nextDir, refresh),
+          onRemoveSort: () => applyDisplaySort('custom', 'asc', refresh),
         })
       )
       body.appendChild(
@@ -577,6 +589,8 @@ function renderProjectPills(
   const { doc, store } = ctx
   const settings = store.settings
   const statusDef = resolveStatusDefinition('project', project.status, settings)
+  /** The record as cached when a pill is clicked: it may have been renamed or edited since. */
+  const latest = () => latestEntity(ctx, project)
   const metaBar = doc.createElement('div')
   metaBar.className = 'latm-meta-bar latm-meta-bar-single'
   metaBar.setAttribute('data-latm-header-pills', 'project')
@@ -585,7 +599,7 @@ function renderProjectPills(
   stLbl.textContent = statusDef.name
   const statusPill = createMetaPill(doc, {
     content: [createStatusIcon(doc, statusDef.icon, statusDef.color, 14), stLbl],
-    onEdit: (anchor) => openEntityStatusDialog(ctx, project, anchor),
+    onEdit: (anchor) => openEntityStatusDialog(ctx, latest(), anchor),
   })
   statusPill.setAttribute('data-latm-header-pill', 'status')
   // Last to give way on a short row: then icon only (after Priority).
@@ -598,7 +612,7 @@ function renderProjectPills(
   const prioPill = createMetaPill(doc, {
     modifierClass: project.priority ? '' : 'latm-meta-pill-muted',
     content: [createPriorityIcon(doc, project.priority, 13), prioLbl],
-    onEdit: (anchor) => openEntityPriorityDialog(ctx, project, anchor),
+    onEdit: (anchor) => openEntityPriorityDialog(ctx, latest(), anchor),
   })
   prioPill.setAttribute('data-latm-header-pill', 'priority')
   // Gives way after Project and Dates: then icon only.
@@ -616,7 +630,7 @@ function renderProjectPills(
   const datesPill = createMetaPill(doc, {
     modifierClass: targetOverdue ? 'latm-meta-pill-overdue' : isDateRangeEmpty(dateValues) ? 'latm-meta-pill-muted' : '',
     content: createDateRangeContent(doc, { ...dateValues, dateFormat: store.dateFormat, fields: dateRangeFieldsFor('project') }),
-    onEdit: (anchor, e) => openEntityDatesDialog(ctx, project, anchor, dateSideFromEvent(e)),
+    onEdit: (anchor, e) => openEntityDatesDialog(ctx, latest(), anchor, dateSideFromEvent(e)),
   })
   datesPill.classList.add('latm-date-range')
   datesPill.setAttribute('data-latm-header-pill', 'dates')
@@ -631,7 +645,7 @@ function renderProjectPills(
   const { pill: labelsPill, destroy: destroyLabelsFit } = createHeaderLabelsPill(doc, {
     labels: project.labels,
     colorOf: (label) => getLabelColor(label, settings.labelColors),
-    onEdit: (anchor) => openEntityLabelsDialog(ctx, project, anchor),
+    onEdit: (anchor) => openEntityLabelsDialog(ctx, latest(), anchor),
   })
   labelsPill.setAttribute('data-latm-header-pill', 'labels')
   activeControllers.push({ destroy: destroyLabelsFit })

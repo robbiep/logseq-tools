@@ -460,7 +460,7 @@ function openPicker(
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 
-  unregisterPopover = registerActivePopover(POPOVER_KEYS.date, close)
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.date, close, { anchor: anchor.el })
   setTimeout(() => {
     if (!closed) {
       doc.addEventListener('mousedown', onOutside, true)
