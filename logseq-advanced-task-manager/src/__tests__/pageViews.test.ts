@@ -3335,6 +3335,40 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
       expect(isPopoverOpen(POPOVER_KEYS.tasksDisplay)).toBe(false)
     })
 
+    it('closes pickers opened from the main header or rail on navigation, not Right Sidebar ones (RED-CLEAN-4)', async () => {
+      const item = buildSidebarPageItem(project.originalName)
+      ;(document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement).prepend(item)
+      const leave = async () => {
+        currentPage = { originalName: 'Daily Notes', name: 'daily notes' }
+        setMainTitle('Daily Notes')
+        await manager.sync()
+      }
+      // Keyboard navigation (`Cmd+[`): no outside mousedown closes them.
+      await openMain(task)
+      ;(document.querySelector('[data-latm-mount="task-header"] [data-latm-header-pill="priority"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
+      await leave()
+      expect(hasAnyActivePopover()).toBe(false)
+
+      await openMain(task)
+      ;(document.querySelector('[data-latm-mount="task-header"] [data-latm-header-pill="dates"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.date)).toBe(true)
+      await leave()
+      expect(hasAnyActivePopover()).toBe(false)
+
+      await openMain(task)
+      headerBtn().click()
+      ;(rail()!.querySelector('[data-latm-prop-row="status"]') as HTMLElement).click()
+      expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
+      await leave()
+      expect(hasAnyActivePopover()).toBe(false)
+
+      await openMain(task)
+      ;(item.querySelector('[data-latm-header-pill="priority"]') as HTMLElement).click()
+      await leave()
+      expect(isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
+    })
+
     it('has no side panel button in Right Sidebar headers', async () => {
       const item = buildSidebarPageItem(task.originalName)
       ;(document.querySelector('#right-sidebar .sidebar-item-list') as HTMLElement).prepend(item)

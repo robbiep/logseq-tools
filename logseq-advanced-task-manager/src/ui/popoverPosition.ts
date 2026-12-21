@@ -27,6 +27,30 @@ export function stopEvents(el: HTMLElement, events: readonly string[]): void {
   }
 }
 
+/**
+ * Logseq's back / forward shortcut (`Cmd`/`Ctrl` + `[` / `]`), unless a plugin dialog is open (the
+ * page must not change behind it).
+ */
+export function isHistoryShortcut(e: KeyboardEvent): boolean {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return false
+  if (e.key !== '[' && e.key !== ']') return false
+  const doc = (e.target as Node | null)?.ownerDocument
+  return !doc?.querySelector('.latm-modal-backdrop, .latm-drawer-backdrop')
+}
+
+/**
+ * Keeps a picker's typing (`keydown`, `keyup`, `input`) from Logseq's shortcuts, except back /
+ * forward: Logseq then navigates and the unmounted page closes the picker (`closePopoversAnchoredIn`).
+ */
+export function stopTypingEvents(el: HTMLElement): void {
+  stopEvents(el, ['input'])
+  for (const type of ['keydown', 'keyup'] as const) {
+    el.addEventListener(type, (e) => {
+      if (!isHistoryShortcut(e)) e.stopPropagation()
+    })
+  }
+}
+
 export function positionAnchoredElement(
   doc: Document,
   el: HTMLElement,

@@ -67,7 +67,8 @@ function forget(key: string): void {
  * A child registered with `parent: key` does not close it.
  *
  * `anchor`: the element the popover was opened from, so a host hiding part of the page can close
- * it with `closePopoversAnchoredIn`.
+ * it with `closePopoversAnchoredIn`. Pass it for anything opened from a detail header or rail:
+ * without it the popover stays open when that surface hides or unmounts.
  */
 export function registerActivePopover(
   key: string,

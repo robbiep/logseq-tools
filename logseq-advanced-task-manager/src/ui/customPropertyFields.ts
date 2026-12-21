@@ -77,7 +77,7 @@ import {
   createPropertyActionButtons,
   type PropertyDialogActions,
 } from './propertyActions'
-import { stopEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
+import { isHistoryShortcut, stopEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
 
 /** Icon of each custom property type (header pills; sort options reuse it). */
 export const CUSTOM_PROPERTY_TYPE_ICONS: Record<CustomPropertyDef['type'], UiIconName> = {
@@ -336,6 +336,7 @@ function wireEditorInput(
   stopEvents(input, ['mousedown', 'mouseup', 'click'])
   input.addEventListener('input', opts.hideError)
   input.addEventListener('keydown', (e) => {
+    if (isHistoryShortcut(e)) return
     e.stopPropagation()
     if (opts.ac?.()?.handleKeyDown(e)) return
     if (e.key === 'Enter') {

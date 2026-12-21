@@ -9,7 +9,7 @@ import {
 } from '../model/dates'
 import { createUiIcon } from './icons'
 import { createPropertyActionButtons } from './propertyActions'
-import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { positionAnchoredElement, stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface DatePickerOptions {
@@ -139,7 +139,8 @@ function openPicker(
   pop.setAttribute('role', 'dialog')
   pop.setAttribute('aria-label', 'Date picker')
 
-  stopEvents(pop, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup', 'input'])
+  stopEvents(pop, ['mousedown', 'mouseup', 'click'])
+  stopTypingEvents(pop)
 
   // U-67: side selectors (range mode only); wired to `switchSide` below.
   const sideButtons = new Map<DateSide, HTMLButtonElement>()

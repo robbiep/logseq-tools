@@ -2114,7 +2114,10 @@ export class PageViewsManager {
     closeActiveHubPopover()
     this.detachHubReadOnlyGuards()
     this.detachEntityWideObserver()
-    if (this.mountedMain?.mountEl) {
+    if (this.mountedMain) {
+      // Pickers render on <body> and keyboard navigation sends no outside mousedown.
+      closePopoversAnchoredIn(this.mountedMain.mountEl)
+      if (this.mountedMain.railEl) closePopoversAnchoredIn(this.mountedMain.railEl)
       this.clearMountResources(this.mountedMain.mountEl)
     }
     const mainEl = this.getMainContentContainer()

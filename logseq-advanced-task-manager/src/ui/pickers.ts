@@ -14,7 +14,7 @@ import {
   createPropertyActionButtons,
   type PropertyDialogActions,
 } from './propertyActions'
-import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { positionAnchoredElement, stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
 import { bindScrollShadows } from './scrollShadows'
 import { isEditableElement } from './dom'
 import { WordUndoHistory, type TextState } from './textUndo'
@@ -317,7 +317,7 @@ export function openProjectPicker(
   searchInput.type = 'text'
   searchInput.className = 'latm-popover-search forbid-edit'
   searchInput.placeholder = 'Search projects...'
-  stopEvents(searchInput, ['keydown', 'keyup', 'input'])
+  stopTypingEvents(searchInput)
   searchWrap.appendChild(searchInput)
   pop.appendChild(searchWrap)
 
@@ -721,7 +721,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   input.type = 'text'
   input.className = 'latm-popover-search forbid-edit'
   input.placeholder = opts.placeholder
-  stopEvents(input, ['keydown', 'keyup', 'input'])
+  stopTypingEvents(input)
   /** Orders picker steps and search-input steps on one timeline (U-34). */
   let seq = 0
   const stamp = () => ++seq
