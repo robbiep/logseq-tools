@@ -1473,8 +1473,6 @@ function getGroupDefaults(
   filterDefaults?: TaskCreationDefaults
 ): TaskCreationDefaults {
   const defaults: TaskCreationDefaults = { ...filterDefaults }
-  if (defaults.labels) defaults.labels = [...defaults.labels]
-  if (defaults.extraProperties) defaults.extraProperties = { ...defaults.extraProperties }
   if (!defaults.status && defaultStatusForQuickAdd) {
     defaults.status = defaultStatusForQuickAdd
   }
@@ -2215,14 +2213,10 @@ function renderTaskRowAndSubtasks(
       getDefaults: () => {
         // The parent row may have been patched in place since: read its latest record.
         const parent = store.getTask(task.lowerName) ?? task
-        const base: TaskCreationDefaults = { ...opts.filterDefaults }
-        if (base.labels) base.labels = [...base.labels]
-        if (base.extraProperties) base.extraProperties = { ...base.extraProperties }
         return {
-          ...base,
           parentTask: parent.originalName,
-          project: parent.project ?? opts.lockedProjectName ?? base.project ?? null,
-          status: base.status ?? opts.defaultStatusForQuickAdd,
+          project: parent.project ?? opts.lockedProjectName ?? null,
+          status: opts.filterDefaults?.status ?? opts.defaultStatusForQuickAdd,
         }
       },
       activeControllers: opts.activeControllers,

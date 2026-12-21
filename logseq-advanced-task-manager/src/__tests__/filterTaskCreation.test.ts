@@ -485,4 +485,57 @@ describe('Tasks Hub & Create Modal filter defaults integration (T-21212)', () =>
       })
     )
   })
+
+  it('keeps an unassigned parent subtask unassigned and does not leak filter project/due/labels onto subtasks', async () => {
+    const settings = makeSettings()
+    const projects = makeProjects()
+    const parent = createTaskRecord({
+      numericId: 1,
+      title: 'Unassigned parent',
+      status: 'In Progress',
+      project: null,
+      priority: 'High',
+      labels: ['backend'],
+    })
+    const existingChild = createTaskRecord({
+      numericId: 2,
+      title: 'Existing child',
+      status: 'Todo',
+      project: null,
+      parentTask: parent.originalName,
+    })
+    const store = createMockStore({ settings, projects, tasks: [parent, existingChild] })
+    const createTaskSpy = vi.fn(async (input) => ({
+      task: createTaskRecord({ numericId: 3, title: input.title, project: input.project ?? null }),
+      titleChanged: false,
+    }))
+    const ctx = createMockUiContext({
+      store,
+      mutations: createMockMutations({ createTask: createTaskSpy }, { store }),
+    })
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const state = buildHubState(settings, {
+      groupBy: 'none',
+      projects: ['P-1', '__unassigned__'],
+      priorities: ['High'],
+      labels: ['backend'],
+    })
+    state.expandedSubtasks.add(parent.lowerName)
+    renderTasksHub(container, ctx, state)
+
+    const subInput = container.querySelector(`[data-latm-add-subtask-input="${parent.ticketId}"]`) as HTMLInputElement
+    expect(subInput).not.toBeNull()
+    subInput.value = 'New subtask'
+    subInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await tick()
+
+    expect(createTaskSpy).toHaveBeenCalledWith({
+      title: 'New subtask',
+      parentTask: parent.originalName,
+      project: null,
+      status: undefined,
+    })
+  })
 })

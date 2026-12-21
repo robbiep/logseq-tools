@@ -371,17 +371,9 @@ export function deriveTaskDefaultsFromFilter(
 
   // 2. Project (ticket IDs or '__unassigned__'; first resolvable entry wins).
   if (filters.projects.length > 0) {
-    let projectsByTicket: Map<string, ProjectRecord> | null = null
-    const getProjectsByTicket = () => {
-      if (!projectsByTicket) {
-        projectsByTicket = new Map<string, ProjectRecord>()
-        if (opts.projects) {
-          for (const p of opts.projects) {
-            projectsByTicket.set(p.ticketId.toLowerCase(), p)
-          }
-        }
-      }
-      return projectsByTicket
+    const byTicket = new Map<string, ProjectRecord>()
+    if (opts.projects) {
+      for (const p of opts.projects) byTicket.set(p.ticketId.toLowerCase(), p)
     }
     for (const rawEntry of filters.projects) {
       const entry = rawEntry.trim()
@@ -390,7 +382,7 @@ export function deriveTaskDefaultsFromFilter(
         defaults.project = null
         break
       }
-      const proj = getProjectsByTicket().get(entry.toLowerCase())
+      const proj = byTicket.get(entry.toLowerCase())
       if (proj) {
         defaults.project = proj.originalName
         break

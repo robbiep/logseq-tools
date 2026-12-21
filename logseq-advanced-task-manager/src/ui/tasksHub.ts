@@ -1709,13 +1709,9 @@ function renderTasksPane(
       settings
     )
 
-    const defaultTaskTab = getDefaultStatusGroupTab('task', settings)
-    const defaultStatusForQuickAdd =
-      state.preset !== ALL_STATUS_GROUP_TAB && state.preset !== defaultTaskTab
-        ? getPrimaryStatusForGroup('task', state.preset, settings)
-        : undefined
+    const activeTaskTab = normalizeStatusGroupTab('task', state.preset, settings)
     const filterDefaults = deriveTaskDefaultsFromFilter(state.filter, settings, {
-      preset: state.preset,
+      preset: activeTaskTab,
       projects: store.getAllProjects(),
       dateFormat: store.dateFormat,
     })
@@ -1730,7 +1726,6 @@ function renderTasksPane(
       showSubtasks: state.showSubtasks,
       primaryLowerNames,
       activeSortBy: state.filter.sortBy,
-      defaultStatusForQuickAdd,
       filterDefaults,
       emptyMessage:
         store.isInitialLoading && store.getAllTasks().length === 0
