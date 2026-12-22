@@ -471,6 +471,7 @@ When the user navigates to any Project page:
 - **Saved Views** bar with the same behavior as the Tasks pane (stored in `projectSavedViews`).
 - **Search**, **layout toggle** **List** | **Table** *(default)* | **Card Grid**.
 - **Table layout:** the same shared table as Tasks (Table columns: Project, Status, Priority, Progress, Target, Labels): a header row per expanded group (or one when ungrouped); the select-all checkbox is at the start of each table header row, and the "Project" label lines up with the ticket IDs below. List and Card Grid keep the select-all in the group header. Ungrouped (`None`): List view shows a collapsible "All Projects" group header (chevron, label, count, select-all; disabled while collapsed), while Table and Card Grid render without one; collapsing it in List view never hides Table or Grid projects.
+- **List layout:** rows match the Tasks List view. Left: checkbox, drag handle, priority, ticket ID, status, title, progress pill. Right: labels (up to 2 + `+N`, or a hover/focus tag button when empty), Start → Target dates (only when at least one is set), and the timestamp while sorted by created, edited or status changed time. The responsive fit and the narrow (< 460px) layout are the Tasks ones; there is no project pill and no per-row new-task button.
 - **Shared table (U-53):** both tables use one implementation (`ui/table.ts`): columns shared with Tasks (Name, Status, Priority, Date, Labels) have identical widths, alignment, spacing and cell presentation, including row density, header styling and Compact mode; the Labels column shows fitted label pills with `+N` overflow and `—` when empty, like the Tasks table.
 - **`+ Filter` popover:** Priority, Status Group, Status, Target Date (overdue/today/upcoming/none), and Labels.
 - **`Display` popover:** layout; collapsible grouping by `Status`, `Status Group`, `Priority`, or `None` *(default)* that works in every layout; sort by `ID`, `Status`, `Priority`, `Target Date`, `Start Date`, `Created Time`, `Edited Time`, `Status Changed Time`, or `Name` (`Asc`/`Desc`).
@@ -635,6 +636,7 @@ logseq-advanced-task-manager/
     │   ├── rowLayout.ts                 # Scroll anchoring across list re-renders
     │   ├── rowProps.ts                  # Property slots of List rows (RED-14)
     │   ├── rowPropsFit.ts               # Responsive fit of List row properties (RED-14)
+    │   ├── rowSlots.ts                  # Slots shared by Tasks and Projects List rows
     │   ├── savedViewsBar.ts             # Saved view tabs, context menus & overflow picker
     │   ├── scrollShadows.ts             # More-above / more-below edge shadows
     │   ├── selectionController.ts       # Shared multi-select engine

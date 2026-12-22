@@ -1646,7 +1646,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     pills = pillsIn(projRow())
     expect(pills.map((p) => p.title)).toEqual(['design', 'q4'])
     pills.forEach((p) => expectPill(p, p.title))
-    const projMore = projRow()!.querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-labels-more]')!
+    const projMore = projRow()!.querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-labels-more]')!
     expect(projMore.tagName).toBe('BUTTON')
     expect(projMore.textContent).toBe('+1')
     expect(projMore.title).toBe('infra')
@@ -1734,7 +1734,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     state.activePane = 'projects'
     state.projectViewMode = 'list'
     renderTasksHub(container, ctx, state)
-    const projEmptyBtn = projRow().querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-labels-empty]')!
+    const projEmptyBtn = projRow().querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-labels-empty]')!
     expect(projEmptyBtn).not.toBeNull()
     expect(projEmptyBtn.classList.contains('latm-hover-reveal')).toBe(true)
     expect(projEmptyBtn.getAttribute('aria-label')).toBe('Add labels')
@@ -1748,7 +1748,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     proj.labels = ['roadmap']
     renderTasksHub(container, ctx, state)
     expect(projRow().querySelector('[data-latm-labels-empty]')).toBeNull()
-    const projPill = projRow().querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-label-pill="roadmap"]')!
+    const projPill = projRow().querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-label-pill="roadmap"]')!
     expect(projPill).not.toBeNull()
     expect(projPill.classList.contains('latm-hover-reveal')).toBe(false)
 
@@ -4032,7 +4032,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     // Projects list view: priority icon, ticket column, status, title area
     state.projectViewMode = 'list'
     renderTasksHub(container, ctx, state)
-    const projListLeft = container.querySelector('.latm-proj-list-row .latm-proj-list-left') as HTMLElement
+    const projListLeft = container.querySelector('.latm-proj-list-row .latm-task-row-left') as HTMLElement
     expect(projListLeft).toBeTruthy()
     const projListClasses = Array.from(projListLeft.children).map((el) => el.className.split(' ')[0])
     expect(projListClasses.indexOf('latm-task-row-ticket-col')).toBeLessThan(

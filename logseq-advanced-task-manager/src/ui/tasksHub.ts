@@ -105,7 +105,7 @@ import {
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { createLabelsMoreButton, createRowEmptyLabelsButton, createRowLabelPill } from './metaPill'
+import { createRowLabelPill } from './metaPill'
 import {
   clearProjectSelectionResources,
   createProjectSelectionController,
@@ -122,6 +122,15 @@ import {
 } from './popoverPosition'
 import { bindProjectReorder, createProjectDragHandle, type ProjectReorderRequest } from './projectReorder'
 import { appendRichTitle } from './richTitle'
+import { appendRowPropertySlots, type RowPropertySlot } from './rowProps'
+import { bindRowPropsFit } from './rowPropsFit'
+import {
+  createDatesSlot,
+  createEmptyLabelsSlot,
+  createLabelsSlot,
+  createTimestampSlot,
+  sortTimestampOf,
+} from './rowSlots'
 import {
   applyRowHeights,
   captureElementAnchor,
@@ -3070,6 +3079,11 @@ function renderProjectsPane(
       .querySelectorAll('[data-latm-project-group-body="true"]')
       .forEach((el) => runProjectRendererCleanups(el as HTMLElement))
     body.textContent = ''
+    // The pane body is the List view's list element, as `.latm-grouped-list` is on Tasks: the narrow
+    // layout's size container (group headers included) and what the row fit and drag ghosts measure.
+    const isList = state.projectViewMode === 'list'
+    body.classList.toggle('latm-proj-list-body', isList)
+    if (!isList) body.style.removeProperty('--latm-ticket-col-width')
     const bulkBarHost = doc.createElement('div')
     bulkBarHost.className = 'latm-bulk-bar-host'
     body.appendChild(bulkBarHost)
@@ -3102,7 +3116,7 @@ function renderProjectsPane(
       } else if (isTable) {
         renderProjectsTable(target, items, projectProgress, ctx, selection, groupSelect)
       } else {
-        renderProjectsList(target, items, projectProgress, ctx, selection)
+        renderProjectsList(target, items, projectProgress, ctx, projectFilter.sortBy, selection)
       }
       // F1.4: drag handles reorder within this container (one group when grouped).
       const cleanups = projectTableCleanups.get(target) ?? []
@@ -3216,6 +3230,15 @@ function renderProjectsPane(
         groupEl.appendChild(groupBody)
       }
       body.appendChild(groupEl)
+    }
+    if (isList) {
+      // Ticket column first: the fit measures where the titles start.
+      syncTicketColumnWidth(body)
+      const propsFit = bindRowPropsFit(body)
+      if (propsFit) {
+        projectTableCleanups.set(body, [() => propsFit.destroy()])
+        body.querySelectorAll<HTMLElement>('.latm-proj-list-row').forEach((row) => propsFit.observe(row))
+      }
     }
     selection.endRender()
   }
@@ -3739,6 +3762,7 @@ function renderProjectsList(
   projects: ProjectRecord[],
   projectProgress: ReadonlyMap<string, ProgressStats>,
   ctx: UiContext,
+  sortBy: ProjectSortBy,
   selection?: ProjectSelectionController
 ): void {
   const { doc, store } = ctx
@@ -3769,7 +3793,7 @@ function renderProjectsList(
 
     // Left cluster: Priority icon + P-N + Status icon + Title + Progress pill
     const left = doc.createElement('div')
-    left.className = 'latm-proj-list-left'
+    left.className = 'latm-task-row-left'
 
     const prioBtn = doc.createElement('button')
     prioBtn.type = 'button'
@@ -3815,7 +3839,7 @@ function renderProjectsList(
       ticketId: proj.ticketId,
       originalName: proj.originalName,
       title: proj.title,
-      titleClassName: 'latm-proj-title',
+      titleClassName: 'latm-task-row-title latm-proj-title',
       rowEl: row,
       onRegisterCleanup: (fn) => activeCleanups.push(fn),
     })
@@ -3828,72 +3852,47 @@ function renderProjectsList(
     left.appendChild(createProjectDragHandle(doc, proj))
     left.append(prioBtn, ticket, statusBtn, titleArea, progPill)
 
-    // Right cluster: Labels (up to 2 + +N) + Dates + Quick +Task
+    // Right cluster: the Tasks List row's property slots (ui/rowProps.ts), minus the project pill,
+    // fitted by the pane's `bindRowPropsFit`.
     const right = doc.createElement('div')
-    right.className = 'latm-proj-list-right'
+    right.className = 'latm-task-row-right'
+    const slots: RowPropertySlot[] = []
 
-    if (proj.labels.length > 0) {
-      for (const lb of proj.labels.slice(0, 2)) {
-        const chip = createRowLabelPill(doc, 'button', lb, getLabelColor(lb, settings.labelColors))
-        bindProjectCellAction(chip, 'labels', () => openEntityLabelsDialog(ctx, proj, chip))
-        right.appendChild(chip)
+    const bindLabels = (btn: HTMLButtonElement) =>
+      bindProjectCellAction(btn, 'labels', () => openEntityLabelsDialog(ctx, proj, btn))
+    slots.push(
+      proj.labels.length > 0
+        ? createLabelsSlot(doc, proj.labels, settings.labelColors, bindLabels)
+        : createEmptyLabelsSlot(doc, bindLabels)
+    )
+
+    // Dates: Start → Target (U-67).
+    const datesSlot = createDatesSlot(
+      doc,
+      {
+        first: proj.startDate,
+        second: proj.targetDate,
+        fields: dateRangeFieldsFor('project'),
+        dateFormat: store.dateFormat,
+        overdue,
+      },
+      (btn) => {
+        bindDateRangeHalves(btn)
+        bindProjectCellAction(btn, 'dates', (e) => openEntityDatesDialog(ctx, proj, btn, dateSideFromEvent(e)))
       }
-      if (proj.labels.length > 2) {
-        // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
-        const more = createLabelsMoreButton(doc, proj.labels.slice(2))
-        bindProjectCellAction(more, 'labels', () => openEntityLabelsDialog(ctx, proj, more))
-        right.appendChild(more)
-      }
-    } else {
-      const addLabelsBtn = createRowEmptyLabelsButton(doc)
-      bindProjectCellAction(addLabelsBtn, 'labels', () => openEntityLabelsDialog(ctx, proj, addLabelsBtn))
-      right.appendChild(addLabelsBtn)
-    }
+    )
+    if (datesSlot) slots.push(datesSlot)
 
-    // Dates: Start → Target (U-67); a ghost `Dates` on row hover while both are unset.
-    const targetBtn = createRowDateRangeButton(doc, {
-      first: proj.startDate,
-      second: proj.targetDate,
-      fields: dateRangeFieldsFor('project'),
-      dateFormat: store.dateFormat,
-      overdue,
-    })
-    bindDateRangeHalves(targetBtn)
-    targetBtn.setAttribute('data-latm-picker', 'dates')
-    targetBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    targetBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      openEntityDatesDialog(ctx, proj, targetBtn, dateSideFromEvent(e))
-    })
-    right.appendChild(targetBtn)
+    const sortTimestamp = sortTimestampOf(proj, sortBy)
+    if (sortTimestamp) slots.push(createTimestampSlot(doc, sortTimestamp, store.dateFormat))
 
-    const addTaskBtn = doc.createElement('button')
-    addTaskBtn.type = 'button'
-    addTaskBtn.className = 'latm-icon-btn latm-hover-reveal forbid-edit'
-    addTaskBtn.title = `New task in ${proj.title}`
-    addTaskBtn.setAttribute('aria-label', `New task in ${proj.title}`)
-    addTaskBtn.appendChild(createUiIcon(doc, 'plus', 12))
-    addTaskBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-    addTaskBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      ctx.openCreateTaskModal({ project: proj.originalName })
-    })
-    right.appendChild(addTaskBtn)
+    appendRowPropertySlots(doc, right, slots)
 
     row.append(left, right)
     listWrap.appendChild(row)
   }
 
   container.appendChild(listWrap)
-  syncTicketColumnWidth(listWrap)
 }
 
 function renderProjectsGrid(

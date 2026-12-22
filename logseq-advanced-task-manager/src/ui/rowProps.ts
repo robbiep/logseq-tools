@@ -1,12 +1,13 @@
 /**
- * Position-based property slots of a Tasks List view row (RED-14): the right-hand cluster of a
+ * Position-based property slots of a Tasks or Projects List view row (RED-14): the right-hand cluster of a
  * row (`.latm-task-row-right`) is a list of slots, one per displayed property, in display order.
  *
  * Nothing here (or in the fit engine, `ui/rowPropsFit.ts`) knows what a slot holds: the fit
  * compresses and then hides slots strictly by position, rightmost first. The caller decides which
  * properties are shown and in what order (today `groupedList.ts` builds a fixed `labels`,
- * `project`, `dates`, `timestamp` list; a later user-controlled List view display setting only has
- * to change that array).
+ * `project`, `dates`, `timestamp` list and the Projects pane, `tasksHub.ts`, the same without
+ * `project`, both from the shared slots in `ui/rowSlots.ts`; a later user-controlled List view
+ * display setting only has to change that array).
  *
  * DOM contract (built by `appendRowPropertySlots`):
  *

@@ -1,5 +1,5 @@
 /**
- * Responsive property fit of Tasks List view rows (RED-14), for lists 460px wide or more (below
+ * Responsive property fit of Tasks and Projects List view rows (RED-14), for lists 460px wide or more (below
  * that the narrow layout hides every property, `TASK_LIST_NARROW_QUERY` in `styles.ts`).
  *
  * Rule (`planRowPropsFit`): the title and the row's property slots (`ui/rowProps.ts`) share the
@@ -23,7 +23,7 @@
  * cached by element (rows are rebuilt, never mutated, when their task changes):
  *
  * - its fixed offset: the list width minus the room for title + properties (left controls,
- *   paddings, gaps, the subtask progress pill), read from the live layout;
+ *   paddings, gaps, the progress pill), read from the live layout;
  * - every slot's full, narrowest-cut and compact width (all drawn at once under
  *   `.latm-row-props-measuring`, the lazy variants built on demand) and the title's natural
  *   width (`scrollWidth`).
