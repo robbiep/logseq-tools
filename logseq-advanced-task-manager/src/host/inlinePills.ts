@@ -6,6 +6,9 @@ import type { EntityRecord, ParsedEntityName, PluginSettings, ProjectRecord } fr
 import { buildEntityTooltipRows, entityPillRenderKey, renderEntityPillContent } from '../ui/entityPill'
 import { closeActiveRenamePopover } from '../ui/renamePopover'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
+import { HIDDEN_COMMENTS_BLOCK_CLASS } from './commentsBlock'
+import { REFERENCE_COMMENT_CLASS } from './referenceComments'
+import { REFERENCE_PROPS_HIDDEN_CLASS } from './referenceProps'
 
 export interface InlinePillsHostApi {
   /** The cached entity of exactly this page name (`store.getEntityByPageName`). */
@@ -205,12 +208,15 @@ export class InlinePillsManager {
   }
 
   /**
-   * Whether `anchorEl` gets no pill: inside plugin UI, a page title or the editor, or (unless
-   * `mounted`, i.e. the anchor already has a pill, which hides it itself) a hidden native ref.
+   * Whether `anchorEl` gets no pill: inside plugin UI, a page title, the editor or a native block the
+   * plugin hides (a page's comments can hold hundreds of links), or (unless `mounted`, i.e. the
+   * anchor already has a pill, which hides it itself) a hidden native ref.
    */
   private shouldSkipAnchor(anchorEl: HTMLElement, mounted = false): boolean {
     const selector =
-      '[data-latm-mount], .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer, .ls-page-title, .editor-wrapper, textarea, [contenteditable="true"]'
+      '[data-latm-mount], .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer, .ls-page-title, .editor-wrapper, textarea, [contenteditable="true"], ' +
+      `.${HIDDEN_COMMENTS_BLOCK_CLASS}, .${REFERENCE_COMMENT_CLASS} > .block-content-wrapper, ` +
+      `.${REFERENCE_PROPS_HIDDEN_CLASS}, .latm-hidden-raw-props-block`
     return Boolean(anchorEl.closest(mounted ? selector : `${selector}, .latm-native-ref-hidden`))
   }
 

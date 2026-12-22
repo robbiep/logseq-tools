@@ -34,6 +34,9 @@ import {
   clearDescriptionPlaceholderMarks,
   createDescriptionPlaceholderRow,
   DESCRIPTION_ACTIVATING_CLASS,
+  FOREIGN_BLOCK_SCOPE,
+  isTopLevelIn,
+  iterateTopLevelBlocks,
   syncDescriptionPlaceholder,
 } from './descriptionPlaceholder'
 import {
@@ -914,14 +917,18 @@ export class PageViewsManager {
 
   /** Re-runs the renders `deferRenderWhileTitleEditing` skipped (one shared instance dedupes). */
   private readonly rerenderAfterTitleEdit = (): void => {
-    this.refreshMounted()
+    this.refreshMounted({ allowPatch: false })
   }
 
-  public refreshMounted(): void {
+  /**
+   * Brings every mounted view up to date after a store change. Pass `allowPatch: false` when view
+   * state changed instead: updating just the changed row (`store.lastChange`) would miss that.
+   */
+  public refreshMounted({ allowPatch = true }: { allowPatch?: boolean } = {}): void {
     if (this.destroyed) return
     // Re-render sidebar Task/Project headers even without a store change: a per-page
     // "Show raw properties" toggle also lands here.
-    this.syncRightSidebarPages({ forceEntityRender: true })
+    this.syncRightSidebarPages({ forceEntityRender: true, allowPatch })
     for (const entry of this.mountedSidebarHubs.values()) {
       if (!entry.mountEl.isConnected) continue
       this.refreshHub(entry, entry.state, true)
@@ -948,7 +955,7 @@ export class PageViewsManager {
     }
 
     this.applyPageClasses(this.mountedMain.containerEl, entity)
-    this.renderEntityView(this.mountedMain, entity, this.mainEntityUi, true)
+    this.renderEntityView(this.mountedMain, entity, this.mainEntityUi, true, allowPatch)
   }
 
   public destroy(): void {
@@ -1104,7 +1111,9 @@ export class PageViewsManager {
    * store's rename notify, then the `edited::` write), so when `lower` is not in the store the
    * record with the view's entity type, ticket ID and page uuid is used instead, whichever name
    * the view was last keyed by (M-21). The view (with the main view's page-name-keyed UI state)
-   * is then re-keyed to the record's name: updated in place, never remounted.
+   * is then re-keyed to the record's name: updated in place, never remounted. A page converted to
+   * the other type (U-22) keeps its uuid too, but needs a view of that type: the view stays keyed
+   * by the old name, so its caller remounts it.
    */
   private resolveMountedEntity(
     mounted: MountedView | null | undefined,
@@ -1122,7 +1131,13 @@ export class PageViewsManager {
             .find((e) => e.entityType === wanted.entityType && isSamePage(e)) ?? null
       }
     }
-    if (!mounted || !entity || mounted.pageLower === entity.lowerName || !isSamePage(entity)) {
+    if (
+      !mounted ||
+      !entity ||
+      mounted.pageLower === entity.lowerName ||
+      mounted.kind !== entity.entityType ||
+      !isSamePage(entity)
+    ) {
       return entity
     }
     if (mounted === this.mountedMain) {
@@ -1196,12 +1211,14 @@ export class PageViewsManager {
    * Renders a mounted detail view's header (when `force`, or when `store.version` moved since
    * its last render, so unchanged scans cause zero DOM churn) and keeps its Comments and Status
    * Change History sections (and, in the main view, its Wide right rail) placed and current.
+   * `allowPatch: false` when `force` is for a view state change (see `refreshMounted`).
    */
   private renderEntityView(
     mounted: MountedView,
     entity: TaskRecord | ProjectRecord,
     ui: EntityViewUiState,
-    force: boolean
+    force: boolean,
+    allowPatch = true
   ): void {
     if (
       (force || mounted.renderedVersion !== this.ctx.store.version) &&
@@ -1209,7 +1226,7 @@ export class PageViewsManager {
       // up once the edit ends.
       !deferRenderWhileTitleEditing(mounted.mountEl, this.rerenderAfterTitleEdit)
     ) {
-      const patched = this.patchSubtaskComments(mounted, entity)
+      const patched = allowPatch && this.patchSubtaskComments(mounted, entity)
       mounted.renderedVersion = this.ctx.store.version
       if (patched) {
         // Its row is up to date; the rest of the header did not change.
@@ -1295,7 +1312,7 @@ export class PageViewsManager {
     if (!toggle) return
     const shown = toggle.getAttribute('data-latm-props-empty-toggle') === 'shown'
     if (shown !== (viewState.propsShowEmpty === true)) {
-      this.renderEntityView(mounted, entity, this.mainEntityUi, true)
+      this.renderEntityView(mounted, entity, this.mainEntityUi, true, false)
     }
   }
 
@@ -1695,18 +1712,6 @@ export class PageViewsManager {
     }
   }
 
-  private findFirstTopLevelBlock(blocksRoot: HTMLElement): HTMLElement | null {
-    const blocks = blocksRoot.querySelectorAll('.ls-block')
-    for (const node of blocks) {
-      const el = node as HTMLElement
-      if (el.closest('[data-latm-mount], .embed-page, .custom-query, .references')) continue
-      const parentBlock = el.parentElement?.closest('.ls-block')
-      if (parentBlock && blocksRoot.contains(parentBlock)) continue
-      return el
-    }
-    return null
-  }
-
   private isDomPurePropertiesBlock(blockEl: HTMLElement): boolean {
     if (blockEl.classList.contains('pre-block')) return true
     const propsEl = blockEl.querySelector('.page-properties, .block-properties') as HTMLElement | null
@@ -1734,16 +1739,12 @@ export class PageViewsManager {
 
     if (hidePageProps && blocksRoot) {
       blocksRoot.querySelectorAll('.pre-block').forEach((node) => {
-        const el = node as HTMLElement
-        if (el.closest('[data-latm-mount], .embed-page, .custom-query, .references')) return
-        const parentBlock = el.parentElement?.closest('.ls-block')
-        if (parentBlock && blocksRoot.contains(parentBlock)) return
-        targets.add(el)
+        if (isTopLevelIn(node, blocksRoot)) targets.add(node as HTMLElement)
       })
 
       blocksRoot.querySelectorAll('.page-properties').forEach((node) => {
         const propsEl = node as HTMLElement
-        if (propsEl.closest('[data-latm-mount], .embed-page, .custom-query, .references')) return
+        if (propsEl.closest(FOREIGN_BLOCK_SCOPE)) return
         const ownerBlock = propsEl.closest('.ls-block') as HTMLElement | null
         if (ownerBlock && blocksRoot.contains(ownerBlock)) {
           const childrenContainer = propsEl.closest('.block-children-container')
@@ -1754,15 +1755,13 @@ export class PageViewsManager {
           ) {
             return
           }
-          const parentBlock = ownerBlock.parentElement?.closest('.ls-block')
-          if (parentBlock && blocksRoot.contains(parentBlock)) return
-          targets.add(ownerBlock)
+          if (isTopLevelIn(ownerBlock, blocksRoot)) targets.add(ownerBlock)
         } else {
           targets.add(propsEl)
         }
       })
 
-      const firstBlock = this.findFirstTopLevelBlock(blocksRoot)
+      const firstBlock = iterateTopLevelBlocks(blocksRoot).next().value
       if (firstBlock && (hasConfirmedPropertiesBlock || this.isDomPurePropertiesBlock(firstBlock))) {
         targets.add(firstBlock)
       }
@@ -1832,7 +1831,7 @@ export class PageViewsManager {
    * was closed or now shows another page. `forceEntityRender` re-renders entity headers even
    * when `store.version` is unchanged.
    */
-  public syncRightSidebarPages(opts?: { forceEntityRender?: boolean }): void {
+  public syncRightSidebarPages(opts?: { forceEntityRender?: boolean; allowPatch?: boolean }): void {
     if (this.destroyed) return
     for (const [itemEl] of this.mountedSidebarHubs) {
       if (!itemEl.isConnected) {
@@ -1893,7 +1892,7 @@ export class PageViewsManager {
       }
 
       if (entity) {
-        this.mountSidebarEntity(itemEl, entity, opts?.forceEntityRender === true)
+        this.mountSidebarEntity(itemEl, entity, opts?.forceEntityRender === true, opts?.allowPatch)
       } else {
         if (isEntity && !this.ctx.store.hasHydratedGraph) {
           this.ctx.ensureHydrated?.('entity-page-mount')
@@ -1919,14 +1918,19 @@ export class PageViewsManager {
   private mountSidebarEntity(
     itemEl: HTMLElement,
     entity: TaskRecord | ProjectRecord,
-    force: boolean
+    force: boolean,
+    allowPatch?: boolean
   ): void {
     const contentRegion = this.findSidebarContentRegion(itemEl)
-    if (!contentRegion) return
+    if (!contentRegion) {
+      // Folded: Logseq removed the content but keeps the item.
+      this.unmountSidebarEntity(itemEl)
+      return
+    }
 
     const existing = this.mountedSidebarEntities.get(itemEl)
     if (this.isViewMountedIn(existing, contentRegion, entity.lowerName)) {
-      this.renderEntityView(existing, entity, existing.ui, force)
+      this.renderEntityView(existing, entity, existing.ui, force, allowPatch)
       return
     }
     if (existing) this.unmountSidebarEntity(itemEl)
@@ -1968,7 +1972,10 @@ export class PageViewsManager {
   private mountSidebarHub(itemEl: HTMLElement): void {
     const blocksInner = itemEl.querySelector('.page-blocks-inner') as HTMLElement | null
     const contentRegion = this.findSidebarContentRegion(itemEl)
-    if (!contentRegion) return
+    if (!contentRegion) {
+      this.unmountSidebarHub(itemEl)
+      return
+    }
 
     const insertParent = blocksInner?.parentElement ?? contentRegion
     const existing = this.mountedSidebarHubs.get(itemEl)

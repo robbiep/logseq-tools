@@ -5,7 +5,7 @@ import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
 import { namesFromRows, PAGES_WITH_BLOCKS_QUERY, PageIndex } from './data/pageIndex'
 import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
-import { TaskManagerStore } from './data/store'
+import { isCommentsOnlyChange, TaskManagerStore } from './data/store'
 import { TodoSyncManager } from './data/todoSync'
 import { InlinePillsManager } from './host/inlinePills'
 import { PAGE_MENU_CONVERSIONS, PageMenuFilter } from './host/pageMenuFilter'
@@ -319,7 +319,9 @@ async function main(): Promise<void> {
       } else {
         rawPropsOverrides.add(pageLower)
       }
-      pageViews.refreshMounted()
+      pageViews.refreshMounted({ allowPatch: false })
+      // Block 1's links have no pills while it is hidden.
+      inlinePills.scan()
     },
     openCreateTaskModal: (defaults) => openCreateTaskModal(ctx, defaults),
     openCreateProjectModal: (opts) => openCreateProjectModal(ctx, opts),
@@ -476,13 +478,7 @@ async function main(): Promise<void> {
         return null
       }
     },
-    onGraphUrlChanged: () => {
-      resetGraphScopedState()
-      rawPropsOverrides.clear()
-      pageIndex.invalidate()
-      pageViews.resetForGraphChange()
-      referenceComments.resetForGraphChange()
-    },
+    onGraphUrlChanged: () => resetViewsForGraphChange(),
     onHydrated: () => {
       pageIndex.invalidate()
       observer.scheduleScan(40)
@@ -491,11 +487,15 @@ async function main(): Promise<void> {
   })
 
   const unsubscribeStore = store.subscribe(() => {
-    pageIndex.invalidate()
-    inlinePills.refreshAll()
-    searchResults.refreshAll()
+    const change = store.lastChange
     referenceComments.sync()
     pageViews.refreshMounted()
+    // Nothing else shows comments or their count.
+    if (change.kind !== 'full' && isCommentsOnlyChange(change)) return
+    pageIndex.invalidate()
+    // Not `refreshAll`: the views above may just have shown a native block (a setting changed).
+    inlinePills.scan()
+    searchResults.refreshAll()
     pageViews.syncCloneIndicators()
   })
   // Status history is shown only on Task/Project entity pages: its loads/writes refresh just
@@ -677,6 +677,15 @@ async function main(): Promise<void> {
     pageMenuFilter.reset()
   }
 
+  /** `resetGraphScopedState` plus everything shown or indexed from the graph just left. */
+  function resetViewsForGraphChange(): void {
+    resetGraphScopedState()
+    rawPropsOverrides.clear()
+    pageIndex.invalidate()
+    pageViews.resetForGraphChange()
+    referenceComments.resetForGraphChange()
+  }
+
   /** Deletes the empty pages left at stale names the route has since moved off (DT-4). */
   const cleanUpStalePages = async (currentLower: string) => {
     for (const name of Array.from(staleNamesToClean)) {
@@ -739,13 +748,9 @@ async function main(): Promise<void> {
   })
 
   const offGraph = logseq.App.onCurrentGraphChanged(() => {
-    rawPropsOverrides.clear()
-    pageIndex.invalidate()
     store.resetForGraphChange()
-    resetGraphScopedState()
     dbChangeProcessor.resetForGraphChange()
-    pageViews.resetForGraphChange()
-    referenceComments.resetForGraphChange()
+    resetViewsForGraphChange()
     void hydration.trigger('graph-changed')
   })
 

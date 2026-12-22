@@ -337,6 +337,45 @@ describe('the native block', () => {
   })
 })
 
+describe('a view that goes away while its page stays', () => {
+  it('lets go of a folded Right Sidebar item, and shows it again when unfolded', async () => {
+    render(PROPS + block('note'), { sidebar: PROPS + editing('note', 'Note') + container() })
+    await open('Some page')
+    expect(section(sidebar())).not.toBeNull()
+    const content = sidebar().querySelector('.sidebar-item-content')!
+    const thread = section(sidebar())!
+    await vi.waitFor(() => expect(thread.textContent).toContain('Second'))
+
+    // Logseq removes the content and keeps the item.
+    content.remove()
+    manager.syncRightSidebarPages()
+    await mutations.addComment(TASK, 'Third')
+    expect(thread.textContent).not.toContain('Third')
+
+    sidebar().querySelector('.sidebar-item')!.append(content)
+    manager.syncRightSidebarPages()
+    await vi.waitFor(() => expect(section(sidebar())!.textContent).toContain('Third'))
+    expect(sidebar().querySelectorAll('[data-latm-mount="comments"]')).toHaveLength(1)
+  })
+
+  it('is replaced by one of the other type when the page is converted', async () => {
+    saveCommentsCollapsed(document, 'graph-a', 'P-2', true)
+    render(PROPS + block('note') + container())
+    await manager.sync()
+    expect(isExpanded()).toBe(true)
+    // The route can show the new page before the view hears of the conversion.
+    const name = 'Projects/(P-2) Alpha'
+    store.upsertLocalEntity(
+      { ...store.getProject(PROJECT)!, uuid: 'task-page', ticketId: 'P-2', numericId: 2, title: 'Alpha', originalName: name, lowerName: name.toLowerCase() },
+      false
+    )
+    await open(name)
+    expect(main().querySelector('[data-latm-mount="task-header"]')).toBeNull()
+    expect(main().querySelector('[data-latm-mount="project-header"]')).not.toBeNull()
+    expect(isExpanded()).toBe(false)
+  })
+})
+
 describe('editing around the hidden block', () => {
   const nested = block('parent', 'Parent', children(editing('child', 'Child')))
   /** Logseq closes the editor of `from` and opens one in the hidden block. */
@@ -381,6 +420,27 @@ describe('editing around the hidden block', () => {
     manager.syncPageBlocks()
     expect(exit).toHaveBeenCalledTimes(1)
     expect(editBlock).not.toHaveBeenCalled()
+  })
+
+  it('never moves the caret into Block 1, also when Logseq just rendered it anew', async () => {
+    const editBlock = vi.spyOn(fake.Editor, 'editBlock').mockResolvedValue(undefined)
+    const exit = vi.fn(async () => {})
+    fake.Editor.exitEditingMode = exit as unknown as typeof fake.Editor.exitEditingMode
+    render(PROPS + container())
+    await manager.sync()
+    native('props').outerHTML = PROPS
+    native('box').innerHTML = '<div class="editor-wrapper"><textarea></textarea></div>'
+    manager.syncPageBlocks()
+    expect(editBlock).not.toHaveBeenCalled()
+    expect(exit).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves keys in an embedded page to Logseq', async () => {
+    const embed = block('embed', `<div class="embed-page"><div class="page-blocks-inner">${editing('inner', 'A')}</div></div>`)
+    render(container() + embed)
+    await manager.sync()
+    native('inner').querySelector('textarea')!.setSelectionRange(1, 1)
+    expect(press('inner', 'Delete')).toBe('handled by Logseq')
   })
 
   it('lets the block be edited while raw properties are shown', async () => {

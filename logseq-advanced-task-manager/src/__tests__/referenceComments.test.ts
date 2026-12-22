@@ -6,16 +6,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
+import type { InlinePillsManager } from '../host/inlinePills'
+import { HostDomObserver } from '../host/observer'
+import type { PageViewsManager } from '../host/pageViews'
 import {
   REFERENCE_COMMENTS_BOX_CLASS,
   REFERENCE_COMMENT_CLASS,
   ReferenceCommentsManager,
 } from '../host/referenceComments'
+import type { SidebarShortcutManager } from '../host/sidebar'
 import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
 import type { UiContext } from '../ui/context'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { createMockUiContext } from './helpers/factories'
-import { createFakeLogseq, installFakeLogseq, type FakeBlockSeed, type FakeLogseq } from './helpers/logseqFake'
+import {
+  createFakeLogseq,
+  installFakeLogseq,
+  type FakeBlockSeed,
+  type FakeLogseq,
+  type FakePageSeed,
+} from './helpers/logseqFake'
 
 const TASK = 'Tasks/(T-1) Alpha'
 const PROJECT = 'Projects/(P-1) Site'
@@ -63,7 +73,8 @@ let unsubscribe: () => void
 async function setup(
   html: string,
   comments: FakeBlockSeed[] = [comment('c1', 'See [[Jane]]')],
-  overrides: Partial<UiContext> = {}
+  overrides: Partial<UiContext> = {},
+  morePages: FakePageSeed[] = []
 ) {
   fake = createFakeLogseq({
     pages: [
@@ -77,6 +88,7 @@ async function setup(
         uuid: 'project-page',
         blocks: ['status:: Backlog', box('pbox', [comment('p1', 'Ask [[Jane]]')])],
       },
+      ...morePages,
     ],
   })
   restore = installFakeLogseq(fake)
@@ -238,18 +250,57 @@ describe('showing referenced comments', () => {
     expect(load).not.toHaveBeenCalled()
   })
 
-  it('reads a page once per store change when its comments cannot be cached', async () => {
+  it('keeps showing what it knows when a page cannot be read, and tries again per store change', async () => {
     await setup(TASK_REFS)
     await shown('c1')
     vi.spyOn(store, 'getCachedComments').mockReturnValue(null)
     const load = vi.spyOn(store, 'loadComments').mockRejectedValue(new Error('offline'))
     vi.spyOn(console, 'error').mockImplementation(() => {})
+    await store.refreshPages([TASK])
+    for (const reads of [1, 2]) {
+      store.notify()
+      await settle()
+      manager.sync()
+      await settle()
+      expect(load).toHaveBeenCalledTimes(reads)
+      expect(text('c1')).toBe('See Jane')
+    }
+  })
+
+  it('reads each page once although the store cannot keep them all, then only changed ones', async () => {
+    const count = 60
+    const names = Array.from({ length: count }, (_, i) => `Tasks/(T-${i + 100}) Many ${i}`)
+    await setup(
+      references(...names.map((name, i) => group(name, list('Comments', blockHtml(`m${i}`))))),
+      undefined,
+      {},
+      names.map((name, i) => ({
+        name,
+        uuid: `many-${i}`,
+        blocks: ['status:: Todo', box(`mbox${i}`, [comment(`m${i}`, `No. ${i} [[Jane]]`)])],
+      }))
+    )
+    await vi.waitFor(() => names.forEach((_, i) => expect(text(`m${i}`)).toBe(`No. ${i} Jane`)))
+    expect(names.some((name) => !store.getCachedComments(store.getTask(name)!))).toBe(true)
+
+    const load = vi.spyOn(store, 'loadComments')
     store.notify()
+    await store.refreshPages([TASK])
     await settle()
+    expect(load).not.toHaveBeenCalled()
+
+    // The first page was the first to be dropped from the store's cache.
+    await fake.Editor.updateBlock('m0', comment('m0', 'New [[Jane]]').content)
+    await store.refreshPages([names[0]])
     manager.sync()
-    await settle()
-    expect(load).toHaveBeenCalledTimes(1)
-    expect(text('c1')).toBe('See Jane')
+    await vi.waitFor(() => expect(text('m0')).toBe('New Jane'))
+    expect(load.mock.calls).toEqual([[names[0]]])
+  })
+
+  it('takes only the first link of a group for its header', async () => {
+    const html = references(group(TASK, list('Comments', blockHtml('c1'))))
+    await setup(html.replace('</a></div>', `</a> <a class="page-ref" data-ref="${PROJECT.toLowerCase()}">Site</a></div>`))
+    await shown('c1')
   })
 
   it("makes way for Logseq's own editor in the block", async () => {
@@ -266,14 +317,54 @@ describe('showing referenced comments', () => {
     expect(line('c1')!.hidden).toBe(false)
   })
 
-  it('restores the native blocks when destroyed', async () => {
-    await setup(TASK_REFS)
-    await shown('c1')
-    manager.destroy()
-    expect(line('c1')).toBeNull()
-    expect(isRawHidden('c1')).toBe(false)
+  it.each([
+    ['destroyed', () => manager.destroy()],
+    ['the graph changes', () => manager.resetForGraphChange()],
+  ])('restores the native blocks when %s', async (_name, leave) => {
+    await setup(references(group(TASK, list('Comments', blockHtml('c1'), blockHtml('c2')))), [
+      comment('c1', 'See [[Jane]]'),
+      comment('c2', 'Ask [[Jane]]'),
+    ])
+    await shown('c2')
+    // Logseq rendered this row anew without the plugin's element.
+    line('c2')!.remove()
+    leave()
+    for (const uuid of ['c1', 'c2']) {
+      expect(line(uuid)).toBeNull()
+      expect(isRawHidden(uuid)).toBe(false)
+    }
     expect(document.querySelector(`.${REFERENCE_COMMENTS_BOX_CLASS}`)).toBeNull()
     expect(titles()).toEqual([])
+  })
+})
+
+describe('the DOM observer', () => {
+  it('updates references before paint when they change, not on typing elsewhere', async () => {
+    await setup(`<div class="page-blocks-inner"><p></p></div><div id="refs">${TASK_REFS}</div>`)
+    await shown('c1')
+    const sync = vi.spyOn(manager, 'sync')
+    const pills = { scan: vi.fn() } as unknown as InlinePillsManager
+    const views = {
+      sync: vi.fn(async () => {}),
+      syncMainRoute: vi.fn(),
+      syncPageBlocks: vi.fn(),
+      syncRightSidebarPages: vi.fn(),
+      syncCloneIndicators: vi.fn(),
+    } as unknown as PageViewsManager
+    const sidebar = { ensureInjected: vi.fn() } as unknown as SidebarShortcutManager
+    const observer = new HostDomObserver(document, pills, views, sidebar, null, manager)
+    observer.start()
+    sync.mockClear()
+
+    document.querySelector('p')!.append(document.createElement('b'))
+    await Promise.resolve()
+    expect(views.syncPageBlocks).toHaveBeenCalledTimes(1)
+    expect(sync).not.toHaveBeenCalled()
+
+    document.querySelector('#refs')!.innerHTML = TASK_REFS
+    await Promise.resolve()
+    expect(line('c1')).not.toBeNull()
+    observer.destroy()
   })
 })
 
@@ -317,6 +408,44 @@ describe('editing', () => {
     button('Save', line('c1')!)!.click()
     await vi.waitFor(async () => expect(await content('c1')).toContain('Met [[Jane]]'))
     expect(await fake.Editor.getPage(TASK)).toBeNull()
+  })
+
+  it('writes to the page under its new uuid after a re-index', async () => {
+    await setup(TASK_REFS)
+    await shown('c1')
+    // The store learns of the new page before the references are synced again.
+    unsubscribe()
+    const input = openEdit('c1')
+    await fake.Editor.deletePage(TASK)
+    fake.addPage({
+      name: TASK,
+      uuid: 'task-page-2',
+      blocks: ['status:: Todo', box('box', [comment('c1', 'See [[Jane]]')])],
+    })
+    await store.refreshPages([TASK])
+    type(input, 'Met [[Jane]]')
+    button('Save', line('c1')!)!.click()
+    await vi.waitFor(async () => expect(await content('c1')).toContain('Met [[Jane]]'))
+  })
+
+  it("closes Logseq's own editor when it opens in a comment being edited", async () => {
+    await setup(TASK_REFS)
+    await shown('c1')
+    const input = openEdit('c1')
+    type(input, 'my draft')
+    const editor = document.createElement('div')
+    editor.className = 'editor-wrapper'
+    const native = editor.appendChild(document.createElement('textarea'))
+    blockEl('c1').querySelector('.block-content-wrapper')!.replaceWith(editor)
+    native.focus()
+    const exit = vi.fn(async () => editor.remove())
+    fake.Editor.exitEditingMode = exit as unknown as typeof fake.Editor.exitEditingMode
+    manager.sync()
+    manager.sync()
+    await vi.waitFor(() => expect(document.activeElement).toBe(input))
+    expect(exit).toHaveBeenCalledTimes(1)
+    expect(line('c1')!.hidden).toBe(false)
+    expect(input.value).toBe('my draft')
   })
 })
 
@@ -375,6 +504,40 @@ describe('staying in sync', () => {
     expect(line('c1')!.querySelector('textarea')).toBe(input)
     expect(input.value).toBe('my draft')
     expect(document.activeElement).toBe(input)
+  })
+
+  it('lets go of an open edit whose block does not come back', async () => {
+    await setup(TASK_REFS, undefined, { searchPages: async () => [{ name: 'Jane Doe' }] })
+    await shown('c1')
+    type(openEdit('c1'), '[[Ja')
+    const suggestions = () => document.querySelector('.latm-page-ac')
+    await vi.waitFor(() => expect(suggestions()).not.toBeNull())
+    vi.useFakeTimers()
+    document.querySelector('.references')!.remove()
+    manager.sync()
+    vi.advanceTimersByTime(1000)
+    expect(suggestions()).not.toBeNull()
+    // Nothing on the page changes any more.
+    vi.advanceTimersByTime(2000)
+    expect(suggestions()).toBeNull()
+  })
+
+  it('never moves an open edit to an equal comment, on its own page or another', async () => {
+    const plain = (uuid: string) => ({ uuid, content: 'Done [[Jane]]' })
+    const other = 'Tasks/(T-3) Gamma'
+    await setup(TASK_REFS, [plain('c1'), plain('c2')], {}, [
+      { name: other, uuid: 'other-page', blocks: ['status:: Todo', box('obox', [plain('o1')])] },
+    ])
+    await shown('c1')
+    type(openEdit('c1'), 'draft of c1')
+    document.body.innerHTML = references(
+      group(TASK, list('Comments', blockHtml('c2'))),
+      group(other, list('Comments', blockHtml('o1')))
+    )
+    manager.sync()
+    await shown('c2')
+    await shown('o1')
+    for (const uuid of ['c2', 'o1']) expect(line(uuid)!.querySelector('textarea')).toBeNull()
   })
 
   it('never saves an open edit over another comment that Logseq shows in the same element', async () => {

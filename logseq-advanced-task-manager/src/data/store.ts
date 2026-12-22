@@ -1854,6 +1854,14 @@ export class TaskManagerStore {
   }
 
   /**
+   * A number that moves whenever the page's comments may have changed: it was read again or written,
+   * or the graph was hydrated. Comments kept outside the cache are current while it stays the same.
+   */
+  public commentsRevision(pageUuid: string): number {
+    return Math.max(this.commentsAsOf.get(pageUuid.toLowerCase()) ?? 0, this.commentsHydratedAt)
+  }
+
+  /**
    * The comments of the Task/Project page `pageName` (a pre-rename name works too), oldest first:
    * from memory, else read from the page once. `refreshPages` then keeps them current (hand edits,
    * sync, undo/redo) and notifies. Resolves `[]` for a page that is not an entity, is still being
@@ -1981,9 +1989,8 @@ export class TaskManagerStore {
    * counts as what is in memory. See `commentClock`.
    */
   private claimComments(pageUuid: string, readAt: number): boolean {
-    const key = pageUuid.toLowerCase()
-    if (readAt < Math.max(this.commentsAsOf.get(key) ?? 0, this.commentsHydratedAt)) return false
-    this.commentsAsOf.set(key, readAt)
+    if (readAt < this.commentsRevision(pageUuid)) return false
+    this.commentsAsOf.set(pageUuid.toLowerCase(), readAt)
     return true
   }
 

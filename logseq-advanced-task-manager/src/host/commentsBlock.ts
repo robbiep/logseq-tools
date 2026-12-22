@@ -7,23 +7,34 @@
  * block among the displayed ones (`offsetParent`), so they pass over the hidden block. What they
  * don't cover is handled by `guardHiddenCommentsBlock`.
  */
+import { sameUuid } from '../data/uuid'
 import { COMMENTS_MARKER_KEY } from '../model/comments'
-import { asHostElement } from '../ui/dom'
+import { asHostElement, isEditableElement } from '../ui/dom'
 import { FOREIGN_BLOCK_SCOPE, iterateTopLevelBlocks } from './descriptionPlaceholder'
 
 export const HIDDEN_COMMENTS_BLOCK_CLASS = 'latm-hidden-comments-block'
 
 const MARKER_ROW_RE = new RegExp(`^${COMMENTS_MARKER_KEY}\\s*:\\s*true$`, 'i')
 
-/** Whether `blockEl` is one of the page's own top-level blocks. */
-function isTopLevelBlock(blockEl: HTMLElement): boolean {
-  return !blockEl.closest(FOREIGN_BLOCK_SCOPE) && !blockEl.parentElement?.closest('.ls-block')
+/** Whether the properties rendered in `blockEl` itself (not in its children) include the marker. */
+function hasMarkerRow(blockEl: HTMLElement): boolean {
+  for (const part of blockEl.children) {
+    if (part.matches('.block-children-container')) continue
+    for (const row of part.querySelectorAll('.block-properties > *')) {
+      // A block embedded in this one has rows of its own.
+      if (row.closest('.ls-block') === blockEl && MARKER_ROW_RE.test((row.textContent ?? '').trim())) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 /**
  * The comments containers rendered in `rootEl`'s outliner: the one the record names, and any whose
  * rendered properties include the marker. The latter finds a container the store hasn't read yet
  * (a first comment) and extra ones left by a sync conflict, whose comments the section shows too.
+ * Runs before every paint, so it never visits the comments inside a container.
  */
 export function findCommentsBlocks(
   rootEl: HTMLElement,
@@ -32,17 +43,11 @@ export function findCommentsBlocks(
   const found = new Set<HTMLElement>()
   const blocksRoot = rootEl.querySelector<HTMLElement>('.page-blocks-inner')
   if (!blocksRoot) return found
-  const add = (blockEl: HTMLElement | null) => {
-    if (blockEl && blocksRoot.contains(blockEl) && isTopLevelBlock(blockEl)) found.add(blockEl)
+  for (const blockEl of iterateTopLevelBlocks(blocksRoot)) {
+    if (sameUuid(blockEl.getAttribute('blockid'), commentsBlockUuid) || hasMarkerRow(blockEl)) {
+      found.add(blockEl)
+    }
   }
-  if (commentsBlockUuid) {
-    blocksRoot
-      .querySelectorAll<HTMLElement>(`.ls-block[blockid="${commentsBlockUuid.replace(/["\\]/g, '\\$&')}"]`)
-      .forEach(add)
-  }
-  blocksRoot.querySelectorAll<HTMLElement>('.block-properties > *').forEach((row) => {
-    if (MARKER_ROW_RE.test((row.textContent ?? '').trim())) add(row.closest<HTMLElement>('.ls-block'))
-  })
   return found
 }
 
@@ -95,8 +100,12 @@ export function guardHiddenCommentsBlock(
     if (!editor || !hidden || left.has(editor)) return
     left.add(editor)
 
+    // Block 1 is hidden whenever the comments block is, but a `.pre-block` rendered anew gets its
+    // class only with the next scan.
     const shown = ownBlocks().filter(
-      (el) => el.getAttribute('blockid') && !el.closest(`${hiddenSelector}, .latm-hidden-raw-props-block`)
+      (el) =>
+        el.getAttribute('blockid') &&
+        !el.closest(`${hiddenSelector}, .latm-hidden-raw-props-block, .pre-block`)
     )
     const above = shown.filter((el) => !follows(el, hidden)).at(-1)
     const below = shown.find((el) => follows(el, hidden))
@@ -117,7 +126,7 @@ export function guardHiddenCommentsBlock(
 
   const onFocusIn = (e: Event) => {
     const blockEl = asHostElement(e.target)?.closest('.page-blocks-inner .ls-block')
-    if (!blockEl) return
+    if (!blockEl || blockEl.closest(FOREIGN_BLOCK_SCOPE)) return
     if (blockEl.closest(hiddenSelector)) check()
     else lastEdited = blockEl
   }
@@ -125,8 +134,9 @@ export function guardHiddenCommentsBlock(
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Delete' && e.key !== 'Tab') return
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+    if (!rootEl.querySelector(hiddenSelector)) return
     const input = asHostElement(e.target)
-    const isTextField = Boolean(input?.closest('input, textarea, select, [contenteditable="true"]'))
+    const isTextField = Boolean(input && isEditableElement(input))
     // With blocks selected instead of edited, focus is usually on the body, and Logseq indents the
     // selection below whatever precedes its first block.
     const blockEl = isTextField
@@ -134,7 +144,8 @@ export function guardHiddenCommentsBlock(
       : e.key === 'Tab'
         ? ownBlocks().find((el) => el.classList.contains('selected'))
         : null
-    if (!blockEl || !rootEl.contains(blockEl)) return
+    // Blocks of an embed or a query have their own neighbors.
+    if (!blockEl || !rootEl.contains(blockEl) || blockEl.closest(FOREIGN_BLOCK_SCOPE)) return
     if (isTextField && input?.tagName !== 'TEXTAREA') return
 
     let neighbor: HTMLElement | undefined
