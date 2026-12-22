@@ -273,11 +273,13 @@ export const STYLES = `
 }
 
 /* U-116: "T-2 cloned as" before a clone's pill in its source's Linked References
-   (host/cloneIndicators.ts). The flex line keeps both on one row; a long pill title truncates. */
+   (host/cloneIndicators.ts). The flex line keeps both on one row; a long pill title truncates.
+   \`!important\`: the parent is Logseq's page-preview (Tippy) wrapper, which has an inline
+   \`display: inline\`. The 4px gap plus the pill's own 2px margin matches the prefix's 6px. */
 .references :has(> .latm-clone-indicator) {
-  display: inline-flex;
+  display: inline-flex !important;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   max-width: 100%;
 }
 
