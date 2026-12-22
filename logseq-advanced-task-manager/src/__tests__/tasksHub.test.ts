@@ -3463,7 +3463,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 20, clientY: 100, pointerId: 11 }))
     expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
 
-    // 3. Nest top-level task T-13 into middle of C1 (y=100, relY=0.5) -> becomes subtask of T-11 and auto-expands T-11
+    // 3. Nest top-level task T-13 into middle of C1 (y=100, relY=0.5) -> becomes subtask of T-11, which stays collapsed
     rects = setupRects()
     const otherHandle = rects.rOther.querySelector('[data-latm-drag-handle="T-13"]') as HTMLButtonElement
     otherHandle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 20, clientY: 180, pointerId: 12 }))
@@ -3474,7 +3474,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith('Tasks/(T-13) Top Sibling', {
       parentTask: 'Tasks/(T-11) Child One',
     })
-    expect(state.expandedSubtasks.has(c1.lowerName)).toBe(true)
+    expect(state.expandedSubtasks.has(c1.lowerName)).toBe(false)
+    expect(container.querySelector('[data-latm-task-ticket="T-13"]')).toBeNull()
+    ;(container.querySelector('[data-latm-subtask-toggle="T-11"]') as HTMLButtonElement).click()
 
     // 4. Drag subtask T-13 out of T-11 to top-level (above T-10 at y=5) -> clears parentTask to null
     const rT10Now = container.querySelector('[data-latm-task-ticket="T-10"]') as HTMLElement

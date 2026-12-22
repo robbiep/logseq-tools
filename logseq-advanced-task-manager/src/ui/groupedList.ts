@@ -186,6 +186,11 @@ export interface ReorderTasksRequest {
   targetParentName: string | null
   isCrossGroup: boolean
   isParentChange: boolean
+  /**
+   * Keyboard moves only: expand the new parent so the grabbed row stays rendered and focused for
+   * the next key. Pointer drops leave the parent's expanded / collapsed state as it was.
+   */
+  expandTargetParent?: boolean
 }
 
 export interface GroupedListOptions {
@@ -306,6 +311,7 @@ async function applyTaskDropMutationsUnbatched(
     const targetParent = ctx.store.getTask(req.targetParentName)
     if (!targetParent) return
     if (
+      req.expandTargetParent &&
       opts?.expandedSubtasks &&
       (opts.rootParentTaskName ?? '').toLowerCase() !== targetParent.lowerName
     ) {

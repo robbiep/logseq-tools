@@ -329,7 +329,11 @@ export function bindDragReorder<TDrop>(
     }, 30)
   }
 
+  /** Handle shown as grabbed. Kept here because `destroy` can run after the list dropped its rows. */
+  let grabbedHandle: HTMLElement | null = null
   const setGrabbed = (item: DragItem, grabbed: boolean) => {
+    if (grabbed) grabbedHandle = item.handle
+    else if (grabbedHandle === item.handle) grabbedHandle = null
     item.handle?.setAttribute('aria-pressed', String(grabbed))
     item.el.classList.toggle(DRAG_CLASSES.kbdGrabbed, grabbed)
   }
@@ -930,6 +934,18 @@ export function bindDragReorder<TDrop>(
   return {
     destroy() {
       cancelSession?.()
+      // A keyboard move can re-render after `commit` returned (writes are async), and more than
+      // once (parent, then rank). While the grabbed handle has focus, ask the next binding to
+      // refocus it. A re-render is synchronous, so drop the request when none follows (the view
+      // was closed).
+      const current = keyboardGrabs.get(doc)
+      if (current?.scope === scope && !current.refocus && grabbedHandle && grabbedHandle === doc.activeElement) {
+        current.refocus = true
+        queueMicrotask(() => {
+          current.refocus = false
+          current.focus = null
+        })
+      }
       if (announceTimer !== null) {
         clearTimeout(announceTimer)
         announceTimer = null
