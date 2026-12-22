@@ -4,6 +4,7 @@ import type { PageViewsManager } from './pageViews'
 import { syncReferenceEntityProps } from './referenceProps'
 import type { SearchResultsManager } from './searchResults'
 import type { SidebarShortcutManager } from './sidebar'
+import type { TopbarShortcutManager } from './topbar'
 
 const PLUGIN_OWNED_SELECTOR =
   '[data-latm-mount], .latm-pill, .latm-rename-popover, .latm-search-result, .latm-search-status-icon, .latm-popover, .latm-page-ac, .latm-tooltip, .latm-modal-backdrop, .latm-drawer-backdrop, .latm-entity-header, .latm-hub, .latm-sidebar-item'
@@ -87,6 +88,7 @@ export class HostDomObserver {
   private pageViews: PageViewsManager
   private sidebar: SidebarShortcutManager
   private searchResults: SearchResultsManager | null
+  private topbar: TopbarShortcutManager | null
 
   private observer: MutationObserver | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -97,13 +99,15 @@ export class HostDomObserver {
     inlinePills: InlinePillsManager,
     pageViews: PageViewsManager,
     sidebar: SidebarShortcutManager,
-    searchResults: SearchResultsManager | null = null
+    searchResults: SearchResultsManager | null = null,
+    topbar: TopbarShortcutManager | null = null
   ) {
     this.doc = doc
     this.inlinePills = inlinePills
     this.pageViews = pageViews
     this.sidebar = sidebar
     this.searchResults = searchResults
+    this.topbar = topbar
   }
 
   public start(): void {
@@ -151,6 +155,7 @@ export class HostDomObserver {
   public runScan(): void {
     if (this.destroyed) return
     this.sidebar.ensureInjected()
+    this.topbar?.ensureInjected()
     this.inlinePills.scan()
     syncReferenceEntityProps(this.doc)
     this.searchResults?.scan()

@@ -5436,6 +5436,17 @@ ${tableLayoutCss()}
   flex-shrink: 0;
 }
 
+/* ---------- Top Navbar Shortcut ----------
+   Logseq's own \`.button.icon\` header CSS supplies size, hover and colors. The inbox icon has a
+   16-unit viewBox, so thin its stroke to match the native 20px tabler glyphs. */
+.latm-topbar-item svg {
+  flex-shrink: 0;
+}
+
+.latm-topbar-item svg * {
+  stroke-width: 1.35;
+}
+
 /* ---------- [[Page]] Link Autocomplete Popup ---------- */
 .latm-page-ac {
   position: fixed;

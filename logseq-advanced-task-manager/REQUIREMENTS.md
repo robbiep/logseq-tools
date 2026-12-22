@@ -15,7 +15,7 @@ Build a standalone **Logseq OG plugin** (`logseq-advanced-task-manager`) that de
 - Identically named tasks/projects never collide and work with native `[[` search out of the box.
 - Tasks and Projects render inline anywhere in Logseq as interactive status pills (`<status indicator> [T-42] Call dad`), where clicking the status indicator opens a dialog to change status in place.
 - Opening a Task or Project page presents a clean custom header (ticket ID separated from an editable human title row, plus interactive metadata controls) right above the user's freeform notes and Linked References.
-- A dedicated **`[[Tasks Hub]]` page** (plus left-sidebar shortcut) provides a workspace with three panes — **Tasks**, **Projects**, and **Logseq TODOs** — organizing all Tasks and Projects (including standalone tasks without a project and empty projects without tasks), alongside a clean bridge for promoting native Logseq `TODO` blocks.
+- A dedicated **`[[Tasks Hub]]` page** (plus left-sidebar and top-navbar shortcuts) provides a workspace with three panes — **Tasks**, **Projects**, and **Logseq TODOs** — organizing all Tasks and Projects (including standalone tasks without a project and empty projects without tasks), alongside a clean bridge for promoting native Logseq `TODO` blocks.
 
 ### Target Platform & Monorepo Context
 - **Repository:** `logseq-tools` (multi-project monorepo — follow the root `AGENTS.md`).
@@ -421,9 +421,10 @@ When the user navigates to any Project page:
 
 ---
 
-### 6.4 `[[Tasks Hub]]` Page & Left Sidebar Shortcut
+### 6.4 `[[Tasks Hub]]` Page & Navigation Shortcuts
 - **Navigation entry points:**
   - Inject a **"Tasks"** item into Logseq's left sidebar navigation (alongside Journals / Flashcards / All Pages; highlighted while `[[Tasks Hub]]` is open; `Shift+Click` opens the Hub in the right sidebar), plus Command Palette command `Open Tasks Hub`.
+  - Inject a Tasks Hub icon button (same `inbox` icon, tooltip and accessible label) into Logseq's top navbar, first among the right-hand controls, so the Hub is reachable while the left sidebar is collapsed. Click opens `[[Tasks Hub]]` in the main view; `Shift+Click` opens it in the right sidebar. It is never duplicated, is restored after Logseq re-renders the navbar, and is removed on plugin unload.
   - Navigating to the `[[Tasks Hub]]` page (created if it does not yet exist) mounts the full-width **Tasks Hub** UI inside the page. The page is a read-only workspace: page references and outliner block editing are hidden/disabled there. It is a non-namespace leaf page with no hierarchy children or linked references, so Logseq has nothing heavy to render before the Hub mounts; `[[Tasks]]` (the namespace parent of every task) keeps holding the graph-state comments.
   - Loading the `[[Tasks]]` or `[[Projects]]` namespace page in the main view redirects (route replace, so Back does not bounce) to `[[Tasks Hub]]`, both on route change and when the plugin loads while either is open. `Tasks/(T-N) ...` / `Projects/(P-N) ...` pages are unaffected and no `alias::` is added.
   - **Right Sidebar Compact Hub:** Opening `[[Tasks Hub]]` in the right sidebar renders a compact Hub variant (List layouts) whose view state is independent of, and never persisted over, the main Hub's.
@@ -594,7 +595,8 @@ logseq-advanced-task-manager/
     │   ├── referenceProps.ts            # Hides entity pages' Block 1 in Linked/Unlinked References
     │   ├── searchResults.ts             # Task/Project rendering in Logseq search (Cmd+K) and autocomplete
     │   ├── sidebar.ts                   # Injects "Tasks" shortcut into Logseq's left sidebar
-    │   └── staleEntityRedirect.ts       # Resolves pre-rename Task/Project names to the live page
+    │   ├── staleEntityRedirect.ts       # Resolves pre-rename Task/Project names to the live page
+    │   └── topbar.ts                    # Injects the Tasks Hub icon button into Logseq's top navbar
     ├── ui/                              # Vanilla TypeScript DOM components
     │   ├── bulkProgress.ts              # Bulk operation progress dialog
     │   ├── chips.ts                     # Removable chips & type-then-Enter input
@@ -725,6 +727,7 @@ npm run check   # typecheck, lint, test, build
 ### Manual Logseq OG Smoke-Test Checklist
 - [ ] Load unpacked plugin in Logseq OG (`Settings → Advanced → Developer mode` → `Plugins → Load unpacked plugin`).
 - [ ] Click **"Tasks"** in left sidebar → `[[Tasks]]` Hub renders cleanly in both light and dark themes.
+- [ ] Collapse the left sidebar and click the Tasks Hub icon in the top navbar → the Hub opens in the main view; `Shift+Click` opens it in the right sidebar. Only one icon shows after changing routes, and none after disabling the plugin.
 - [ ] Click a `[[Projects]]` link (and reload the plugin while on `[[Projects]]`) → lands on the `[[Tasks]]` Hub; Back does not bounce through `[[Projects]]`, and `Projects/(P-1) ...` pages still open normally.
 - [ ] Create two identically named tasks (e.g. `"Write tests"`) in two different projects → receive distinct IDs (`T-1`, `T-2`), zero collision, both searchable via native `[[Write tests`.
 - [ ] Create a Project with 0 tasks and a standalone Task with no Project → both appear properly in `[[Tasks]]` grouped by Project.
