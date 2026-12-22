@@ -8,6 +8,7 @@
  * `InlinePillsManager` skips plugin UI, so Task/Project links are drawn as pills here. The body
  * doesn't watch the store: whoever shows it calls `refreshCommentBodyPills` on store changes.
  */
+import { sameUuid } from '../data/uuid'
 import {
   blockRefPreview,
   parseCommentMarkdown,
@@ -144,15 +145,20 @@ function drawEntityPill(ctx: UiContext, pill: HTMLSpanElement, pageName: string)
   if (pillStates.get(pill)?.renderKey === renderKey) return
   pillStates.set(pill, { pageName, renderKey })
 
-  // A popover can stay open across a rename: act on the entity as cached then.
-  const current = (rendered: EntityRecord) =>
-    store.getEntityByUuid(rendered.uuid) ?? store.getLiveEntity(rendered.originalName) ?? rendered
+  // A popover can stay open across a rename: act on the entity as cached then. Never on another
+  // page that holds the same ticket ID, which `getLiveEntity` finds once this one is gone.
+  const current = (rendered: EntityRecord) => {
+    const byUuid = store.getEntityByUuid(rendered.uuid)
+    if (byUuid) return byUuid
+    const live = store.getLiveEntity(rendered.originalName)
+    return live && (!rendered.uuid || sameUuid(live.uuid, rendered.uuid)) ? live : rendered
+  }
   const { renameEntity } = ctx
   renderEntityPillContent(pill, {
     doc: ctx.doc,
     entity,
     fallback: parsed,
-    settings: store.settings,
+    getSettings: () => store.settings,
     onUpdateStatus: (rendered, status) => {
       const { entityType, originalName } = current(rendered)
       reportFailure(
@@ -170,7 +176,8 @@ function drawEntityPill(ctx: UiContext, pill: HTMLSpanElement, pageName: string)
 
 /**
  * Shows the reference as typed until its block is found, then as a link with the block's text.
- * Stays plain text when the block is missing, so a click can't make Logseq create a page for it.
+ * Stays plain text when the block is missing or can't be read, so a click can't make Logseq
+ * create a page for it.
  */
 function renderBlockRef(ctx: UiContext, ref: Extract<CommentInline, { type: 'block-ref' }>): HTMLElement {
   const { doc } = ctx
@@ -179,13 +186,13 @@ function renderBlockRef(ctx: UiContext, ref: Extract<CommentInline, { type: 'blo
   if (ref.label) el.append(...renderInlines(ctx, ref.label))
   else el.textContent = `((${ref.uuid}))`
 
-  const showMissing = () => {
+  const showPlain = (reason: string) => {
     el.classList.add('latm-comment-block-ref-missing')
-    el.title = 'Block not found'
+    el.title = reason
   }
   const showBlock = (content: string | null) => {
     if (content === null) {
-      showMissing()
+      showPlain('Block not found')
       return
     }
     const preview = blockRefPreview(content) || 'Empty block'
@@ -194,8 +201,9 @@ function renderBlockRef(ctx: UiContext, ref: Extract<CommentInline, { type: 'blo
     el.title = `${preview}\nClick to open the block (Shift+Click for right sidebar)`
     makeInternalLink(el, (shiftKey) => ctx.openBlock?.(ref.uuid, shiftKey))
   }
-  if (ctx.getBlockContent) ctx.getBlockContent(ref.uuid).then(showBlock).catch(showMissing)
-  else showMissing()
+  const showFailed = () => showPlain('Could not load this block')
+  if (ctx.getBlockContent) ctx.getBlockContent(ref.uuid).then(showBlock).catch(showFailed)
+  else showFailed()
   return el
 }
 

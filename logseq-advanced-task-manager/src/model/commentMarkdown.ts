@@ -3,7 +3,8 @@
  * `ui/commentBody.ts`.
  *
  * Supported, following Logseq OG where it differs from CommonMark:
- * - blocks: fenced code (fence rules shared with `model/comments.ts`), `>` quotes (a quote runs to
+ * - blocks: fenced code (fence rules shared with `model/comments.ts`; text on a fence line other
+ *   than a language is kept as prose, see `fenceLineText`), `>` quotes (a quote runs to
  *   the next blank line, so lines after it belong to it), paragraphs whose line breaks are kept;
  * - inline: `**bold**` / `__bold__`, `*italic*` / `_italic_`, `~~strikethrough~~`,
  *   `==highlight==`, `` `code` ``, backslash escapes;
@@ -47,7 +48,8 @@ const MAX_LINK_TARGET_LENGTH = 4096
 
 const QUOTE_PREFIX_RE = /^\s*>\s?/
 const EXPLICIT_SAFE_SCHEME_RE = /^(?:https?|mailto):/i
-const BARE_URL_RE = /(?:https?:\/\/|mailto:(?=[^\s@]{1,256}@))[^\s<>"`]+/iy
+const BARE_URL_START_RE = /(?:https?:\/\/|mailto:(?=[^\s@]{1,256}@))/iy
+const BARE_URL_END_RE = /[\s<>"`]/
 const AUTOLINK_RE = /<([a-z]+:[^\s<>]+)>/iy
 /** `(target)` or `(<target>)`, with an optional `"title"`, without the outer parentheses. */
 const LINK_TARGET_RE = /^\s*<?([^\s<>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*$/
@@ -56,6 +58,7 @@ const TAG_RE = /#([^\s#,;!?"'`()[\]{}<>*~=|^\\]+)/y
 /** Before `#`: part of a word, URL path or HTML entity, so not a tag. */
 const NO_TAG_AFTER_RE = /[a-z0-9&/#]/i
 const ESCAPABLE_RE = /[!-/:-@[-`{-~]/
+const ESCAPE_RE = /\\([!-/:-@[-`{-~])/g
 const PUNCTUATION_RE = /[\p{P}\p{S}]/u
 
 /** Parses a comment's body (`CommentRecord.body`). */
@@ -78,13 +81,20 @@ function parseBlocks(lines: readonly string[], quoteDepth: number): CommentMarkd
     const line = lines[i]
     const fenceEnd = fenceEnds.get(i)
     if (fenceEnd !== undefined) {
-      endParagraph()
+      const openText = fenceLineText(line, true)
+      const closeText = fenceLineText(lines[fenceEnd], false)
+      if (openText) paragraph.push(openText)
       // Code in an indented fence is indented with it.
       const indent = /^\s*/.exec(line)![0].length
       const code = lines
         .slice(i + 1, fenceEnd)
         .map((codeLine) => codeLine.slice(Math.min(indent, codeLine.length - codeLine.trimStart().length)))
-      blocks.push({ type: 'code-block', code: code.join('\n') })
+      // Two lines of ```` ```code``` ```` in a row have nothing between them to show.
+      if (code.length > 0 || !(openText || closeText)) {
+        endParagraph()
+        blocks.push({ type: 'code-block', code: code.join('\n') })
+      }
+      if (closeText) paragraph.push(closeText)
       i = fenceEnd
     } else if (!line.trim()) {
       endParagraph()
@@ -102,6 +112,18 @@ function parseBlocks(lines: readonly string[], quoteDepth: number): CommentMarkd
   }
   endParagraph()
   return blocks
+}
+
+/**
+ * The text on a code fence's delimiter line that must stay visible. Any line starting with a
+ * marker is a delimiter for Logseq, also ```` ```npm install``` ```` (kept whole, so it reads as
+ * inline code) and ```` ``` see the docs ````. A single word on the opening line is the language.
+ */
+function fenceLineText(line: string, isOpening: boolean): string {
+  const [, marker, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)!
+  if (rest.includes(marker)) return line.trim()
+  const text = rest.trim()
+  return isOpening && !/\s/.test(text) ? '' : text
 }
 
 /** A run of `*`, `_`, `~~` or `==` that may still open a styled range; else it is text. */
@@ -125,7 +147,51 @@ interface BracketPairs {
   round: Map<number, number>
 }
 
-function pairBrackets(text: string): BracketPairs {
+interface CodeSpan {
+  code: string
+  end: number
+}
+
+/** The inline code of `text` by start position: backtick runs closed by an equal one on the line. */
+function findCodeSpans(text: string): Map<number, CodeSpan> {
+  const spans = new Map<number, CodeSpan>()
+  /** Run lengths with no closing run on the line ending at the stored position. */
+  const unclosed = new Map<number, number>()
+  const runLength = (at: number) => {
+    let length = 1
+    while (text[at + length] === '`') length++
+    return length
+  }
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '\\' && ESCAPABLE_RE.test(text[i + 1] ?? '')) {
+      i++
+      continue
+    }
+    if (text[i] !== '`') continue
+    const ticks = runLength(i)
+    const lineEnd = lineEndAt(text, i)
+    let close = unclosed.get(ticks) === lineEnd ? lineEnd : i + ticks
+    while (close < lineEnd) {
+      const run = text[close] === '`' ? runLength(close) : 0
+      if (run === ticks) break
+      close += run || 1
+    }
+    if (close < lineEnd) {
+      const code = text.slice(i + ticks, close)
+      // One space on each side separates code that itself starts or ends with a backtick.
+      const padded = code.startsWith(' ') && code.endsWith(' ') && code.trim() !== ''
+      spans.set(i, { code: padded ? code.slice(1, -1) : code, end: close + ticks })
+      i = close + ticks - 1
+    } else {
+      unclosed.set(ticks, lineEnd)
+      i += ticks - 1
+    }
+  }
+  return spans
+}
+
+/** Brackets inside `codeSpans` are code, so they pair with nothing. */
+function pairBrackets(text: string, codeSpans: ReadonlyMap<number, CodeSpan>): BracketPairs {
   const pairs: BracketPairs = { wiki: new Map(), square: new Map(), round: new Map() }
   let wiki: number[] = []
   let square: number[] = []
@@ -134,7 +200,10 @@ function pairBrackets(text: string): BracketPairs {
   let wikiTokenEnd = 0
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
-    if (char === '\n') {
+    const codeSpan = codeSpans.get(i)
+    if (codeSpan) {
+      i = codeSpan.end - 1
+    } else if (char === '\n') {
       wiki = []
       square = []
       round = []
@@ -168,12 +237,11 @@ function pairBrackets(text: string): BracketPairs {
 
 /** Parses one paragraph, or with `links: false` a link's label, which can't hold other links. */
 function parseInline(text: string, links: boolean): CommentInline[] {
-  const pairs = links ? pairBrackets(text) : null
+  const codeSpans = findCodeSpans(text)
+  const pairs = links ? pairBrackets(text, codeSpans) : null
   const items: Item[] = []
   /** Delimiters in `items` that may still open a range, by index. */
   let openers: number[] = []
-  /** Backtick run lengths with no closing run on the line ending at the stored position. */
-  const unclosedCode = new Map<number, number>()
   let plain = ''
   let i = 0
 
@@ -198,29 +266,6 @@ function parseInline(text: string, links: boolean): CommentInline[] {
       if (!closesRange) break
     }
     return end
-  }
-
-  const readCodeSpan = (): void => {
-    let ticks = 1
-    while (text[i + ticks] === '`') ticks++
-    const lineEnd = lineEndAt(text, i)
-    if (unclosedCode.get(ticks) !== lineEnd) {
-      for (let at = i + ticks; at < lineEnd; at++) {
-        if (text[at] !== '`') continue
-        let run = 1
-        while (text[at + run] === '`') run++
-        if (run === ticks) {
-          const code = text.slice(i + ticks, at)
-          // One space on each side separates code that itself starts or ends with a backtick.
-          const padded = code.startsWith(' ') && code.endsWith(' ') && code.trim() !== ''
-          push({ type: 'code', code: padded ? code.slice(1, -1) : code }, at + ticks)
-          return
-        }
-        at += run - 1
-      }
-      unclosedCode.set(ticks, lineEnd)
-    }
-    pushText(i + ticks)
   }
 
   const readPage = (at: number, end: number, isTag: boolean, label: string | null, tokenEnd = end): boolean => {
@@ -252,7 +297,7 @@ function parseInline(text: string, links: boolean): CommentInline[] {
 
     const targetEnd = round.get(labelEnd + 1)
     if (targetEnd === undefined || targetEnd - targetAt > MAX_LINK_TARGET_LENGTH) return false
-    const target = LINK_TARGET_RE.exec(text.slice(targetAt, targetEnd))?.[1]
+    const target = LINK_TARGET_RE.exec(text.slice(targetAt, targetEnd))?.[1].replace(ESCAPE_RE, '$1')
     if (!target) return false
     const href = safeHref(target)
     if (href) {
@@ -265,20 +310,21 @@ function parseInline(text: string, links: boolean): CommentInline[] {
 
   const readBareUrl = (): boolean => {
     if (i > 0 && /[a-z0-9]/i.test(text[i - 1])) return false
-    const match = matchAt(BARE_URL_RE, text, i)
-    if (!match) return false
-    const matchEnd = i + match[0].length
+    const start = matchAt(BARE_URL_START_RE, text, i)
+    if (!start) return false
     // A closing bracket is part of the URL only when its opening one is.
     const unclosed: Record<string, number> = { ')': 0, ']': 0 }
-    let end = i
-    for (; end < matchEnd; end++) {
+    // Stops where the URL does, so a run of URLs without spaces is read once.
+    let end = i + start[0].length
+    for (; end < text.length; end++) {
       const char = text[end]
+      if (BARE_URL_END_RE.test(char)) break
       if (char === '(') unclosed[')']++
       else if (char === '[') unclosed[']']++
       else if ((char === ')' || char === ']') && --unclosed[char] < 0) break
     }
     end = trimTokenEnd(i, end, `.,;:!?'`)
-    const url = text.slice(i, end)
+    const url = text.slice(i, end).replace(ESCAPE_RE, '$1')
     const href = safeHref(url)
     if (href) push({ type: 'url', href, children: [{ type: 'text', text: url }] }, end)
     else pushText(end)
@@ -379,7 +425,9 @@ function parseInline(text: string, links: boolean): CommentInline[] {
       plain += text[i + 1]
       i += 2
     } else if (char === '`') {
-      readCodeSpan()
+      const span = codeSpans.get(i)
+      if (span) push({ type: 'code', code: span.code }, span.end)
+      else pushText(i + 1)
     } else if (char === '*' || char === '_' || char === '~' || char === '=') {
       readDelimiter()
     } else if (!pairs || !readLink(pairs)) {

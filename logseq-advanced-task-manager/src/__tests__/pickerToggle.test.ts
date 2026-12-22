@@ -264,7 +264,7 @@ it('the inline pill status toggles, also after a re-render', async () => {
       doc: document,
       entity: task,
       fallback: task,
-      settings: ctx.store.settings,
+      getSettings: () => ctx.store.settings,
       onUpdateStatus: vi.fn(),
       onOpenPage: vi.fn(),
     })

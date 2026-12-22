@@ -416,7 +416,9 @@ async function main(): Promise<void> {
 
     // `renameEntity` itself clears an empty stub at the target name (or reports a non-empty one).
     const { sanitized } = sanitizeTitleForPageName(nextTitle)
-    const res = await mutations.renameEntity(entity.originalName, nextTitle)
+    const res = await mutations.renameEntity(entity.originalName, nextTitle, {
+      expectedUuid: entity.uuid,
+    })
     if (res.renamed && sanitized) {
       showToast(formatRenameNotification(entity.ticketId, entity.title, sanitized), 'success')
     }

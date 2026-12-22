@@ -113,8 +113,9 @@ export function findCodeFences(lines: readonly string[]): Array<{ open: number; 
   const fences: Array<{ open: number; close: number }> = []
   for (let i = 0; i < lines.length; i++) {
     if (!FENCE_RE.test(lines[i])) continue
-    const close = lines.findIndex((line, j) => j > i && FENCE_RE.test(line))
-    if (close === -1) break
+    let close = i + 1
+    while (close < lines.length && !FENCE_RE.test(lines[close])) close++
+    if (close === lines.length) break
     fences.push({ open: i, close })
     i = close
   }

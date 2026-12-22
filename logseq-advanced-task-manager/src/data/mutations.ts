@@ -1756,15 +1756,24 @@ export class EntityMutations {
    * once an earlier one moved it, so the last wins) and ignored by the reconciler meanwhile
    * (`isRenaming`). See `clearRenameTarget` and `verifyRenameLanded` for the safety checks; the
    * store moves to the new name right after verification, before any step that can still fail.
+   *
+   * `expectedUuid` is the page the user chose to rename (e.g. in a popover open for a while). With
+   * it only that page is renamed: when it is gone this throws, where the name alone could resolve
+   * to another page holding the same ticket ID.
    */
   public async renameEntity(
     oldPageName: string,
-    newRawTitle: string
+    newRawTitle: string,
+    opts: { expectedUuid?: string } = {}
   ): Promise<{ newPageName: string; titleChanged: boolean; renamed: boolean }> {
     const epoch = this.store.graphEpoch
     // `getLiveEntity`, not the exact name: a bare stub cached at `oldPageName` (the empty page
     // Logseq creates at a stale name) must never be renamed in place of the real entity (M-13).
-    const initial = this.store.getLiveEntity(oldPageName)
+    const find = () =>
+      opts.expectedUuid
+        ? this.store.getEntityByUuid(opts.expectedUuid)
+        : this.store.getLiveEntity(oldPageName)
+    const initial = find()
     if (!initial) {
       throw new Error(`Entity "${oldPageName}" not found.`)
     }
@@ -1780,8 +1789,7 @@ export class EntityMutations {
       // while another page holds the same ticket ID.
       const byUuid = this.store.getEntityByUuid(initial.uuid)
       const existing =
-        (byUuid?.entityType === initial.entityType ? byUuid : null) ??
-        this.store.getLiveEntity(oldPageName)
+        (byUuid?.entityType === initial.entityType ? byUuid : null) ?? find()
       if (!existing) throw new Error(`Entity "${oldPageName}" not found.`)
       const newPageName = formatEntityPageName(existing.entityType, existing.numericId, sanitized)
       if (newPageName === existing.originalName) {

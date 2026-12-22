@@ -131,6 +131,38 @@ describe('comment body: Task and Project pills', () => {
     expect(ctx.openPage).not.toHaveBeenCalled()
   })
 
+  it('never act on another page with the same ticket ID once theirs is gone', async () => {
+    const alpha = createTaskRecord({ numericId: 1, title: 'Alpha', uuid: 'a' })
+    const beta = createTaskRecord({ numericId: 1, title: 'Beta', uuid: 'b' })
+    const store = createMockStore({ tasks: [alpha, beta] })
+    const renameEntity = vi.fn(async () => {})
+    const { ctx, root } = setup('[[Tasks/(T-1) Alpha]]', { store, renameEntity })
+    click(statusButton(root))
+    store.removeLocalEntity(alpha.originalName)
+    click(document.querySelector('.latm-popover [role="option"]')!)
+    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(alpha.originalName, expect.anything())
+
+    click(root.querySelector('[aria-label="Rename T-1"]')!)
+    const popover = document.querySelector('.latm-rename-popover')!
+    popover.querySelector('input')!.value = 'New'
+    click([...popover.querySelectorAll('button')].find((b) => b.textContent === 'Save')!)
+    await vi.waitFor(() => expect(renameEntity).toHaveBeenCalled())
+    expect(renameEntity).toHaveBeenCalledWith(expect.objectContaining({ uuid: 'a' }), 'New')
+  })
+
+  it('offer the statuses configured when the menu opens', () => {
+    const store = seed()
+    const { root } = setup('[[Tasks/(T-12) New title]]', { store })
+    const [first, ...rest] = store.settings.taskStatuses
+    store.updateGraphState(
+      { taskStatuses: [first, ...rest, { ...first, name: 'Blocked' }] },
+      { persist: false }
+    )
+    click(statusButton(root))
+    const options = [...document.querySelectorAll('.latm-popover [role="option"]')]
+    expect(options.some((option) => option.textContent?.includes('Blocked'))).toBe(true)
+  })
+
   it('offer renaming only when the context supports it', () => {
     const body = '[[Tasks/(T-12) New title]]'
     expect(setup(body, { store: seed() }).root.querySelector('[aria-label="Rename T-12"]')).toBeNull()
@@ -159,14 +191,14 @@ describe('comment body: block references', () => {
   })
 
   it.each([
-    ['is missing', { getBlockContent: async () => null }],
-    ['cannot be read', { getBlockContent: () => Promise.reject(new Error('offline')) }],
-    ['cannot be looked up', {}],
-  ])('stay plain text when the block %s', async (_name, api) => {
+    ['is missing', 'Block not found', { getBlockContent: async () => null }],
+    ['cannot be read', 'Could not load this block', { getBlockContent: () => Promise.reject(new Error('offline')) }],
+    ['cannot be looked up', 'Could not load this block', {}],
+  ])('stay plain text when the block %s', async (_name, reason, api) => {
     const openBlock = vi.fn()
     const { root } = setup(`see ((${UUID}))`, { ...api, openBlock })
     const ref = await vi.waitFor(() => {
-      const el = root.querySelector('[title="Block not found"]')
+      const el = root.querySelector(`[title="${reason}"]`)
       expect(el).not.toBeNull()
       return el!
     })

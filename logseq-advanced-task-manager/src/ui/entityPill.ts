@@ -33,7 +33,8 @@ export interface RenderEntityPillOptions {
   doc: Document
   entity: EntityRecord | null
   fallback: EntityPillFallback
-  settings: PluginSettings
+  /** Read again when the status menu opens, so it lists the statuses of that moment. */
+  getSettings: () => PluginSettings
   onUpdateStatus: (entity: EntityRecord, nextStatus: string) => Promise<void> | void
   onOpenPage: (pageName: string, shiftKey: boolean) => void
   onRename?: (entity: EntityRecord, newTitle: string) => Promise<void> | void
@@ -97,7 +98,8 @@ export function renderEntityPillContent(
   pillEl: HTMLSpanElement,
   opts: RenderEntityPillOptions
 ): void {
-  const { doc, entity, fallback, settings } = opts
+  const { doc, entity, fallback } = opts
+  const settings = opts.getSettings()
   const entityType = entity?.entityType ?? fallback.entityType
   const ticketId = entity?.ticketId ?? fallback.ticketId
   const title = entity?.title ?? fallback.title
@@ -136,6 +138,7 @@ export function renderEntityPillContent(
     const targetEntity = entity ?? buildFallbackEntityRecord(fallback, statusDef.name)
 
     togglePicker(statusBtn, entityPickerId(targetEntity, 'status'), () => {
+      const settings = opts.getSettings()
       openStatusPopover(doc, toAnchorRect(statusBtn), {
         entityType: targetEntity.entityType,
         statuses: getStatusList(targetEntity.entityType, settings),

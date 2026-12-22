@@ -106,6 +106,17 @@ describe('comment Markdown: URLs', () => {
     ])
   })
 
+  it('reads escaped punctuation in a URL as the character itself', () => {
+    const wiki = 'https://en.wikipedia.org/wiki/Foo_(bar)'
+    expect(inline('[Foo](https://en.wikipedia.org/wiki/Foo_\\(bar\\))')).toEqual([url(wiki, 'Foo')])
+    expect(inline('https://en.wikipedia.org/wiki/Foo\\_\\(bar\\)')).toEqual([url(wiki)])
+    expect(inline('[x](javascript\\:alert(1))')).toEqual([text('[x](javascript\\:alert(1))')])
+  })
+
+  it('shows an image as a link', () => {
+    expect(inline('![d](https://a.dev/d.png)')).toEqual([text('!'), url('https://a.dev/d.png', 'd')])
+  })
+
   it('ends bare URLs before the punctuation and markers around them', () => {
     expect(inline('(see https://a.dev/w_(x)), ok')).toEqual([
       text('(see '),
@@ -182,6 +193,17 @@ describe('comment Markdown: formatting', () => {
     ])
   })
 
+  it('does not pair brackets inside inline code', () => {
+    expect(inline('[the `[[` and `]` syntax](https://a.dev/x)')).toEqual([
+      {
+        type: 'url',
+        href: 'https://a.dev/x',
+        children: [text('the '), { type: 'code', code: '[[' }, text(' and '), { type: 'code', code: ']' }, text(' syntax')],
+      },
+    ])
+    expect(inline('`[[` opens [[A]]')).toEqual([{ type: 'code', code: '[[' }, text(' opens '), page('A')])
+  })
+
   it('keeps line breaks and splits paragraphs at blank lines', () => {
     expect(parseCommentMarkdown('a\nb\r\n\n\nc')).toEqual([
       paragraph(text('a'), { type: 'break' }, text('b')),
@@ -203,6 +225,21 @@ describe('comment Markdown: formatting', () => {
       text('```'),
       { type: 'break' },
       { type: 'bold', children: [text('a')] },
+    ])
+  })
+
+  it('keeps text on the fence lines visible', () => {
+    const code = (value: string): CommentInline => ({ type: 'code', code: value })
+    expect(parseCommentMarkdown('```npm install```\nthen run\n```npm start```')).toEqual([
+      paragraph(code('npm install')),
+      { type: 'code-block', code: 'then run' },
+      paragraph(code('npm start')),
+    ])
+    expect(parseCommentMarkdown('```a```\n```b```')).toEqual([paragraph(code('a'), { type: 'break' }, code('b'))])
+    expect(parseCommentMarkdown('``` run this:\nx\n``` see the docs\nok')).toEqual([
+      paragraph(text('run this:')),
+      { type: 'code-block', code: 'x' },
+      paragraph(text('see the docs'), { type: 'break' }, text('ok')),
     ])
   })
 
@@ -244,6 +281,8 @@ describe('comment Markdown: hostile input', () => {
     ['mailto', 'mailto:'.repeat(15_000)],
     ['invalid URLs', 'http://['.repeat(12_000)],
     ['closing parentheses', 'https://a.dev/' + ')'.repeat(100_000)],
+    ['URLs without spaces', 'https://a)'.repeat(40_000)],
+    ['fences', '```\n'.repeat(100_000)],
     ['quotes', '> '.repeat(50_000) + 'x'],
   ])('parses many %s quickly and without deep nesting', (_name, body) => {
     expect(nesting(parseCommentMarkdown(body))).toBeLessThan(250)

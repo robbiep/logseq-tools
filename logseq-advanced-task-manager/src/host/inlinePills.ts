@@ -257,7 +257,7 @@ export class InlinePillsManager {
         originalName: parsed.originalName || pageLower,
         lowerName: pageLower,
       },
-      settings: this.api.getSettings(),
+      getSettings: () => this.api.getSettings(),
       // A popover may stay open across a rename: act on the entity as cached now (M-22).
       onUpdateStatus: (t, nextStatus) => this.api.updateStatus(this.liveEntity(pillEl, t), nextStatus),
       onRename: this.api.renameEntity
