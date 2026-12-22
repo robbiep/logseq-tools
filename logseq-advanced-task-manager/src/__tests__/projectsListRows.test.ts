@@ -340,12 +340,11 @@ describe('Projects List narrow layout', () => {
     expect(boxes().some((b) => isShown(b))).toBe(false)
   })
 
-  it('keeps the comment count but not the Add comment placeholder', () => {
+  it('keeps the comment count', () => {
     const commented = { ...full, commentCount: 2 }
     const store = createMockStore({ projects: [commented, bare] })
     renderTasksHub(hub, createMockUiContext({ store }), hubState('default', 'list'))
     expect(isShown(rowOf(commented).querySelector('.latm-row-comments-btn'))).toBe(true)
-    expect(isShown(rowOf(bare).querySelector('.latm-row-comments-btn'))).toBe(false)
   })
 
   it('leaves the Projects Table view alone', () => {

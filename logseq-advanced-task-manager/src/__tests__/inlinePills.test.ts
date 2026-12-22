@@ -640,7 +640,7 @@ describe('inline pills in Linked References stay inside narrow containers (U-88)
   })
 
   it('lets every reference container holding a pill shrink with the reference card', () => {
-    expect(ruleBody('.references:has(.latm-pill),\n.references :has(.latm-pill)')).toMatch(
+    expect(ruleBody('.references:has(.latm-pill, .latm-ref-comment),\n.references :has(.latm-pill, .latm-ref-comment)')).toMatch(
       /min-width:\s*0;/
     )
   })
