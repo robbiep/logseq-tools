@@ -621,8 +621,9 @@ export interface OptionPickerOptions {
  * positioned once. (The `latm-labels-*` hooks predate U-18 and are shared by every option picker.)
  *
  * Edit menu (U-29): values with a Color section (`onColorChange` + `canEditColor`) or Rename /
- * Delete (`edit` + `edit.canEdit`) get an edit (pencil) button `[data-latm-option-edit]`: on
- * Selected rows next to the remove `×`, on list rows revealed on row hover / keyboard focus. It
+ * Delete (`edit` + `edit.canEdit`) get an edit (pencil) button `[data-latm-option-edit]`,
+ * first of the controls right of the chip (T-21156): on Selected rows before the filter / open
+ * actions and the remove `×`, on list rows revealed on row hover / keyboard focus. It
  * opens `openOptionEditMenu` (a floating overlay outside the scroll sections, never clipped);
  * it is the picker's child popover, so while it is open `Esc` and outside clicks close only the
  * menu (`hasOpenChildPopover`). A rename / delete updates the picker's lists at once (`applyEdit`) and
@@ -1025,10 +1026,10 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       row.className = 'latm-popover-item-row latm-labels-selected-row'
       row.setAttribute('data-latm-labels-selected-row', value)
       row.appendChild(optionItem(value))
-      const actions = createPropertyActionButtons(doc, opts.valueActions?.(value), close)
-      if (actions) row.appendChild(actions)
       const edit = editButton(value)
       if (edit) row.appendChild(edit)
+      const actions = createPropertyActionButtons(doc, opts.valueActions?.(value), close)
+      if (actions) row.appendChild(actions)
       const remove = button('latm-prop-action-btn latm-labels-remove-btn', ['data-latm-label-remove', value], () =>
         toggle(value)
       )
