@@ -143,7 +143,7 @@ Machine-local behavior preferences remain in Logseq's Plugin Settings (and the *
 
 ### Comments
 
-Comments on a Task or Project are ordinary blocks on its own page, so they sync, search and link like any other note. Task and Project pages (main view and Right Sidebar) show them in a **Comments** section below the page's notes, above Status Change History: read, add, edit and delete them there. `Enter` sends a comment, `Shift+Enter` starts a new line, and `[[` suggests pages.
+Comments on a Task or Project are ordinary blocks on its own page, so they sync, search and link like any other note. Task and Project pages (main view and Right Sidebar) show them in a **Comments** section below the page's notes, above Status Change History: read, add, edit and delete them there. `Enter` sends a comment, `Shift+Enter` starts a new line, and `[[` suggests pages. URLs become links with `http:`, `https:` or `mailto:`, or when they start with `www.` (opened as `https://`); `google.com` alone stays text.
 
 You don't have to open the page: every task row (Tasks Hub List and Table, a Project's Tasks, a Task's Subtasks) and every project row or card in the Hub's Projects pane has a comments button. It shows `💬 N` when there are comments; without any, `💬` appears when you hover the row or reach it with the keyboard. Click it to read, add, edit and delete comments in a popover next to the row, with the cursor already in the comment box; **Open page** goes to the Task or Project (`Shift+Click`: Right Sidebar). `Esc` closes page suggestions first, then a comment you are editing, then the popover; clicking outside it, or on the button again, closes it too. The row's count updates in place. A dimmed parent row that is only shown for context has a read-only count.
 

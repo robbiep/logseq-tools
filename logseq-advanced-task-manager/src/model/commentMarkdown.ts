@@ -12,9 +12,10 @@
  *   `[label](((block-uuid)))`, `[label](url)`, `<url>` and bare URLs.
  *
  * Anything else, including HTML, headings and list markers, stays text as typed. A URL becomes a
- * link only with an explicit `http:`, `https:` or `mailto:` scheme; other link targets
- * (`javascript:`, `data:`, relative paths) leave their Markdown source as text, so the reader
- * sees where it pointed.
+ * link only with an explicit `http:`, `https:` or `mailto:` scheme, or when it starts with `www.`
+ * (opened as `https://`, shown as typed; not in `<url>`). Other link targets (`javascript:`,
+ * `data:`, relative paths, `google.com`) leave their Markdown source as text, so the reader sees
+ * where it pointed.
  *
  * Bodies can come from other people through a shared graph, so parsing never fails, takes about
  * linear time, and limits how deep nodes nest (`MAX_OPEN_DELIMITERS`, `MAX_QUOTE_DEPTH`).
@@ -49,6 +50,16 @@ const MAX_LINK_TARGET_LENGTH = 4096
 const QUOTE_PREFIX_RE = /^\s*>\s?/
 const EXPLICIT_SAFE_SCHEME_RE = /^(?:https?|mailto):/i
 const BARE_URL_START_RE = /(?:https?:\/\/|mailto:(?=[^\s@]{1,256}@))/iy
+/** What may be the host and port of a bare `www.` URL; `WWW_URL_RE` decides. */
+const BARE_WWW_HOST_RE = /www\.[\p{L}\p{M}\p{N}._-]*(?::\d+)?/iuy
+/**
+ * `www.` and at least two more host labels (`www.foo` has no domain). Only a port, path, query or
+ * fragment may follow: in `www.google.com@evil.dev` the host would be `evil.dev`.
+ */
+const WWW_URL_RE =
+  /^www\.(?:(?!-)[\p{L}\p{M}\p{N}_-]+(?<!-)\.)+(?!-)[\p{L}\p{M}\p{N}-]+(?<!-)\.?(?::\d+)?(?=[/?#]|$)/iu
+/** Before `www.`: part of a word, host, path, scheme, query or `<url>`, so not a URL of its own. */
+const NO_WWW_AFTER_RE = /[\p{L}\p{M}\p{N}_.\-/\\@:#&=%+$<]/u
 const BARE_URL_END_RE = /[\s<>"`]/
 const AUTOLINK_RE = /<([a-z]+:[^\s<>]+)>/iy
 /** `(target)` or `(<target>)`, with an optional `"title"`, without the outer parentheses. */
@@ -311,12 +322,31 @@ function parseInline(text: string, links: boolean): CommentInline[] {
   const readBareUrl = (): boolean => {
     if (i > 0 && /[a-z0-9]/i.test(text[i - 1])) return false
     const start = matchAt(BARE_URL_START_RE, text, i)
-    if (!start) return false
+    if (!start) return readBareWwwUrl()
+    readBareUrlFrom(i + start[0].length)
+    return true
+  }
+
+  const readBareWwwUrl = (): boolean => {
+    // In `_www.a.dev_` the character before is a marker, not part of a word.
+    const afterMarker = !plain && items[items.length - 1]?.type === 'delimiter'
+    if (i > 0 && !afterMarker && NO_WWW_AFTER_RE.test(text[i - 1])) return false
+    const host = matchAt(BARE_WWW_HOST_RE, text, i)
+    if (!host) return false
+    const hostEnd = i + host[0].length
+    const end = trimTokenEnd(i, hostEnd, '.-')
+    // Checked before reading the path, so a run of invalid hosts is read once.
+    if (text[hostEnd] === '@' || !safeHref(text.slice(i, end))) pushText(end)
+    else readBareUrlFrom(end, /[/?#]/.test(text[end] ?? ''))
+    return true
+  }
+
+  /** Reads the bare URL at `i`, known to reach to `end` and, if `hasMore`, possibly further. */
+  const readBareUrlFrom = (end: number, hasMore = true): void => {
     // A closing bracket is part of the URL only when its opening one is.
     const unclosed: Record<string, number> = { ')': 0, ']': 0 }
     // Stops where the URL does, so a run of URLs without spaces is read once.
-    let end = i + start[0].length
-    for (; end < text.length; end++) {
+    for (; hasMore && end < text.length; end++) {
       const char = text[end]
       if (BARE_URL_END_RE.test(char)) break
       if (char === '(') unclosed[')']++
@@ -328,7 +358,6 @@ function parseInline(text: string, links: boolean): CommentInline[] {
     const href = safeHref(url)
     if (href) push({ type: 'url', href, children: [{ type: 'text', text: url }] }, end)
     else pushText(end)
-    return true
   }
 
   const readTag = ({ wiki }: BracketPairs): boolean => {
@@ -363,7 +392,7 @@ function parseInline(text: string, links: boolean): CommentInline[] {
       push({ type: 'url', href, children: [{ type: 'text', text: match[1] }] }, i + match[0].length)
       return true
     }
-    return /[hm]/i.test(char) && readBareUrl()
+    return /[hmw]/i.test(char) && readBareUrl()
   }
 
   /** CommonMark's delimiter algorithm: closes ranges opened before, then may open one. */
@@ -492,8 +521,12 @@ function lineEndAt(text: string, at: number): number {
   return end === -1 ? text.length : end
 }
 
-/** Unlike `getLinkHref`, never guesses a scheme: `[a](notes.md)` is not `https://notes.md`. */
+/**
+ * Unlike `getLinkHref`, guesses a scheme only for `www.` URLs: `[a](notes.md)` is not
+ * `https://notes.md`.
+ */
 function safeHref(url: string): string | null {
+  if (WWW_URL_RE.test(url)) return getLinkHref(`https://${url}`)
   return EXPLICIT_SAFE_SCHEME_RE.test(url) ? getLinkHref(url) : null
 }
 

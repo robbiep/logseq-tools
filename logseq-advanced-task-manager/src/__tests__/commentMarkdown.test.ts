@@ -151,6 +151,88 @@ describe('comment Markdown: URLs', () => {
   })
 })
 
+describe('comment Markdown: www. URLs', () => {
+  it.each([
+    ['www.google.com', 'https://www.google.com/'],
+    ['www.example.com/path?q=1#top', 'https://www.example.com/path?q=1#top'],
+    ['www.example.com?q=1', 'https://www.example.com/?q=1'],
+    ['WWW.example.com/a', 'https://www.example.com/a'],
+    ['www.example.co.uk:8080/a', 'https://www.example.co.uk:8080/a'],
+    ['www.my-site.dev/w_(x)', 'https://www.my-site.dev/w_(x)'],
+    ['www.a.dev/x@y', 'https://www.a.dev/x@y'],
+  ])('links bare and labelled %s, shown as typed', (typed, href) => {
+    expect(inline(typed)).toEqual([url(href, typed)])
+    expect(inline(`see ${typed} now`)).toEqual([text('see '), url(href, typed), text(' now')])
+    expect(inline(`[label](${typed})`)).toEqual([url(href, 'label')])
+    expect(inline(`[](${typed})`)).toEqual([url(href, typed)])
+  })
+
+  it('ends them before the punctuation and markers around them', () => {
+    const google = url('https://www.google.com/', 'www.google.com')
+    expect(inline('(see www.google.com).')).toEqual([text('(see '), google, text(').')])
+    for (const after of [',', '...', '?', '!', ': yes', '-', '"', ']', '</b>']) {
+      expect(inline(`www.google.com${after}`)).toEqual([google, text(after)])
+    }
+    expect(inline('(www.a.dev/w_(x)), ok')).toEqual([
+      text('('),
+      url('https://www.a.dev/w_(x)', 'www.a.dev/w_(x)'),
+      text('), ok'),
+    ])
+    for (const [marker, type] of [
+      ['**', 'bold'],
+      ['__', 'bold'],
+      ['*', 'italic'],
+      ['_', 'italic'],
+      ['~~', 'strikethrough'],
+      ['==', 'highlight'],
+    ] as const) {
+      expect(inline(`${marker}www.google.com${marker}.`)).toEqual([{ type, children: [google] }, text('.')])
+      expect(inline(`${marker}www.a.dev/x${marker}`)).toEqual([
+        { type, children: [url('https://www.a.dev/x', 'www.a.dev/x')] },
+      ])
+    }
+  })
+
+  it.each([
+    'awww.google.com',
+    'foo.www.google.com',
+    'foo-www.google.com',
+    'foo_www.google.com',
+    'jo@www.google.com',
+    'a.dev/www.google.com',
+    'javascript:www.google.com',
+    'ftp://www.google.com',
+    '<www.google.com>',
+    'www.',
+    'www..com',
+    'www.foo',
+    'www.foo.',
+    'www.foo/a.b',
+    'www.-foo.com',
+    'www.foo.1',
+    'www.google.com:99999',
+    'www.google.com@evil.dev',
+    'www.google.com:80@evil.dev',
+    'google.com',
+    'notes.md',
+    '../file',
+  ])('leaves %s as text', (body) => {
+    expect(inline(body)).toEqual([text(body)])
+    if (!body.startsWith('<')) expect(inline(`[x](${body})`)).toEqual([text(`[x](${body})`)])
+  })
+
+  it('leaves them alone in code, page names and labels, and keeps formatting around invalid ones', () => {
+    expect(inline('`www.google.com`')).toEqual([{ type: 'code', code: 'www.google.com' }])
+    expect(parseCommentMarkdown('```\nwww.google.com\n```')).toEqual([
+      { type: 'code-block', code: 'www.google.com' },
+    ])
+    expect(inline('[[www.google.com]]')).toEqual([page('www.google.com')])
+    expect(inline('[www.google.com](https://a.dev/x)')).toEqual([url('https://a.dev/x', 'www.google.com')])
+    expect(inline('_www.foo_')).toEqual([{ type: 'italic', children: [text('www.foo')] }])
+    expect(inline('www.foo/[[A]]')).toEqual([text('www.foo/'), page('A')])
+  })
+})
+
 describe('comment Markdown: formatting', () => {
   it('reads every inline style, nested too', () => {
     expect(inline('**b** *i* ~~s~~ ==h== `c`')).toEqual([
@@ -282,6 +364,12 @@ describe('comment Markdown: hostile input', () => {
     ['invalid URLs', 'http://['.repeat(12_000)],
     ['closing parentheses', 'https://a.dev/' + ')'.repeat(100_000)],
     ['URLs without spaces', 'https://a)'.repeat(40_000)],
+    ['www. URLs without spaces', 'www.a.dev)'.repeat(40_000)],
+    ['invalid www. URLs', 'www.a/('.repeat(40_000)],
+    ['www. URLs with an invalid port', 'www.a.dev:99999/('.repeat(20_000)],
+    ['www. host labels', 'www.' + 'a.'.repeat(50_000) + '@'],
+    ['www. host hyphens', 'www.a' + '-'.repeat(100_000) + '!'],
+    ['repeated www.', 'www.'.repeat(50_000)],
     ['fences', '```\n'.repeat(100_000)],
     ['quotes', '> '.repeat(50_000) + 'x'],
   ])('parses many %s quickly and without deep nesting', (_name, body) => {

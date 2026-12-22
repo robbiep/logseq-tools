@@ -274,7 +274,7 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
   - `[[Page]]`, `[label]([[Page]])`, `#tag` and `#[[Multi Word Tag]]` open the page; `Shift+Click` opens it in the Right Sidebar.
   - Links to Tasks and Projects are pills with the entity's current status and title, even when the link has a name from before a rename.
   - `((block-uuid))` shows the block's first line and opens the block; it stays plain text when the block doesn't exist.
-  - `[text](url)` and bare URLs open in a new tab (`noopener noreferrer`), only for `http:`, `https:` and `mailto:`. Other targets stay visible as text. Images are never loaded: `![alt](url)` shows as `!` and a link.
+  - `[text](url)` and bare URLs open in a new tab (`noopener noreferrer`), only for `http:`, `https:` and `mailto:`, plus URLs starting with `www.` (any case), which open as `https://` but show as typed; the stored Markdown is unchanged. Other targets (`google.com`, `notes.md`, `<www.google.com>`) stay visible as text. Images are never loaded: `![alt](url)` shows as `!` and a link.
   - `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==`, `` `code` ``, fenced code blocks, `>` quotes and line breaks. A comment's text is never inserted as HTML.
 - The comment thread (one component for every place that shows comments) lists comments oldest first above a composer:
   - Each shows when it was created (full timestamp on hover) and `(edited)`, with the edit time on hover, once `edited` differs from `created`.
