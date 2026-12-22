@@ -75,6 +75,7 @@ export function renderTaskHeader(
   })
   addSubtaskBtn.setAttribute('data-latm-add-subtask-btn', '')
   const addSubtaskSplit = createAddTaskSplitButton(ctx, {
+    owner: container,
     primary: addSubtaskBtn,
     getTarget: () => latestEntity(ctx, task),
     onSelect: (picked) => moveUnderTask(ctx, picked, task),
@@ -207,7 +208,7 @@ function moveUnderTask(ctx: UiContext, picked: TaskRecord, target: TaskRecord): 
     ctx,
     mutations.updateTaskFields(moved.originalName, {
       parentTask: parent.originalName,
-      ...(moved.project !== parent.project ? { project: parent.project } : {}),
+      ...((moved.project ?? '').toLowerCase() !== (parent.project ?? '').toLowerCase() ? { project: parent.project } : {}),
     })
   )
 }

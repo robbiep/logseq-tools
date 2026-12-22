@@ -147,8 +147,9 @@ export type SubtaskLinkBlock = 'self' | 'ancestor' | 'subtask'
 
 /**
  * Why a task can't be moved directly under `parent` (`null` = it can): it is `parent` itself, one
- * of its ancestors (a cycle), or already its direct subtask. `parent-task::` references are
- * matched by ticket ID, so a stale name left by a rename still counts.
+ * of its ancestors (a cycle), or already its direct subtask. Ancestors are matched by ticket ID, so
+ * a stale name left by a rename can't hide a cycle. Direct subtasks are matched by page name, like
+ * the Subtasks list: one with a stale name is missing there, and moving it again repairs its link.
  */
 export function createSubtaskLinkCheck(
   parent: TaskRecord,
@@ -172,7 +173,7 @@ export function createSubtaskLinkCheck(
   return (task) => {
     if (task.ticketId === parent.ticketId) return 'self'
     if (ancestorIds.has(task.ticketId)) return 'ancestor'
-    return parentIdOf(task) === parent.ticketId ? 'subtask' : null
+    return task.parentTask?.toLowerCase() === parent.lowerName ? 'subtask' : null
   }
 }
 

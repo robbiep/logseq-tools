@@ -72,6 +72,7 @@ export function renderProjectHeader(
     onClick: () => ctx.openCreateTaskModal({ project: latestEntity(ctx, project).originalName }),
   })
   const addTaskSplit = createAddTaskSplitButton(ctx, {
+    owner: container,
     primary: addTaskBtn,
     getTarget: () => latestEntity(ctx, project),
     onSelect: (task) => {

@@ -239,13 +239,19 @@ export function openTaskLinkPicker(
   return close
 }
 
+/** The picker last opened from each header container (which, unlike the chevron, survives re-renders). */
+const pickerByOwner = new WeakMap<HTMLElement, Element>()
+
 /**
  * The split button of a page's Tasks / Subtasks section: `primary` opens the Create Task modal,
- * the chevron toggles the task-linking popover anchored to the whole button.
+ * the chevron toggles the task-linking popover anchored to the whole button. A picker opened from
+ * another header (main view vs. Right Sidebar) is replaced, not just closed.
  */
 export function createAddTaskSplitButton(
   ctx: UiContext,
   opts: {
+    /** The header's container. */
+    owner: HTMLElement
     primary: HTMLButtonElement
     /** Read on each opening: the page's record may have changed since the header rendered. */
     getTarget: () => ProjectRecord | TaskRecord
@@ -260,7 +266,9 @@ export function createAddTaskSplitButton(
     icon: 'chevronDown',
     title: 'Add existing task',
     onClick: () => {
-      if (doc.querySelector(`[data-latm-mount="${TASK_LINK_PICKER_MOUNT}"]`)) {
+      const openPicker = () => doc.querySelector(`[data-latm-mount="${TASK_LINK_PICKER_MOUNT}"]`)
+      const current = openPicker()
+      if (current && pickerByOwner.get(opts.owner) === current) {
         closeActivePicker()
         return
       }
@@ -272,6 +280,8 @@ export function createAddTaskSplitButton(
         onSelect: opts.onSelect,
         onCreateNewTask: opts.onCreateNewTask,
       })
+      const opened = openPicker()
+      if (opened) pickerByOwner.set(opts.owner, opened)
     },
   })
   linkBtn.setAttribute('data-latm-link-task-btn', 'true')

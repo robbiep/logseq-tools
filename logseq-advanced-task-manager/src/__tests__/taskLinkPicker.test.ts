@@ -60,18 +60,20 @@ describe('linkable task helpers (U-25)', () => {
     expect(ids(getLinkableTasks(tasks, 'P-1', DEFAULT_SETTINGS, byLower))).toEqual(['T-5', 'T-2', 'T-1'])
   })
 
-  it('for a parent task: excludes itself, its ancestors and direct subtasks, also under stale names', () => {
+  it('for a parent task: excludes itself, its ancestors (also under stale names) and direct subtasks', () => {
     const parent = createTaskRecord({ numericId: 3, title: 'Parent', parentTask: 'Tasks/(T-2) Old name' })
     const tasks = [
       createTaskRecord({ numericId: 1, title: 'Grandparent' }),
       createTaskRecord({ numericId: 2, title: 'Middle', parentTask: 'Tasks/(T-1) Grandparent' }),
       parent,
-      createTaskRecord({ numericId: 4, title: 'Child', parentTask: 'Tasks/(T-3) Old parent name' }),
+      createTaskRecord({ numericId: 4, title: 'Child', parentTask: 'tasks/(t-3) parent' }),
       createTaskRecord({ numericId: 5, title: 'Grandchild', parentTask: 'Tasks/(T-4) Child' }),
       createTaskRecord({ numericId: 6, title: 'Sibling', parentTask: 'Tasks/(T-2) Middle' }),
       createTaskRecord({ numericId: 7, title: 'Closed', status: 'Complete' }),
+      // Missing from the Subtasks list, so it is offered again: picking it repairs its link.
+      createTaskRecord({ numericId: 8, title: 'Stale child', parentTask: 'Tasks/(T-3) Old name' }),
     ]
-    expect(ids(getLinkableSubtasks(tasks, parent, DEFAULT_SETTINGS))).toEqual(['T-6', 'T-5', 'T-7'])
+    expect(ids(getLinkableSubtasks(tasks, parent, DEFAULT_SETTINGS))).toEqual(['T-8', 'T-6', 'T-5', 'T-7'])
   })
 
   it('for a parent task in a hand-edited parent loop: terminates and excludes the loop', () => {
@@ -360,6 +362,35 @@ describe('Task page Add Subtask split button', () => {
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith(same.originalName, {
       parentTask: parent.originalName,
     })
+  })
+
+  it('leaves the project alone when it differs only in letter case', () => {
+    const ctx = mount()
+    ctx.store.upsertLocalEntity({ ...same, project: alpha.originalName.toUpperCase() })
+    chevron().click()
+    rows()[0].click()
+    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith(same.originalName, {
+      parentTask: parent.originalName,
+    })
+  })
+
+  it('another header\'s chevron opens its own picker in one click; a re-rendered one still closes it', () => {
+    const ctx = mount()
+    const sidebar = document.createElement('div')
+    document.body.appendChild(sidebar)
+    const renderSidebar = () => renderTaskHeader(sidebar, ctx, other, { expandedSubtasks: new Set() })
+    renderSidebar()
+    const sidebarChevron = () => sidebar.querySelector<HTMLElement>('[data-latm-link-task-btn]')!
+
+    chevron().click()
+    expect(rowIds()).toEqual(['T-5', 'T-4'])
+    sidebarChevron().click()
+    expect(document.querySelectorAll('[data-latm-mount="task-link-picker"]')).toHaveLength(1)
+    expect(rowIds()).toEqual(['T-5', 'T-3', 'T-2', 'T-1'])
+
+    renderSidebar()
+    sidebarChevron().click()
+    expect(picker()).toBeNull()
   })
 
   it('uses the live names of tasks renamed while the popover was open', () => {
