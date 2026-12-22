@@ -4666,7 +4666,7 @@ ${tableLayoutCss()}
   color: #ef4444;
 }
 
-/* Create modal custom properties (U-44): two columns that never overflow; URL fields span both. */
+/* New Project modal custom properties (U-44): two columns that never overflow; URL fields span both. */
 .latm-modal-cprops {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   column-gap: 10px;
@@ -4686,6 +4686,121 @@ ${tableLayoutCss()}
   justify-content: flex-end;
   gap: 8px;
   margin-top: 16px;
+}
+
+/* Create Task dialog (src/ui/createTaskDialog.ts): large title, Properties table, description outliner. */
+.latm-modal.latm-modal-create-task {
+  max-width: 680px;
+}
+
+/* Borderless: !important keeps Logseq's and themes' input styles (focus ring included) out. */
+.latm-create-task-title {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0 !important;
+  padding: 0 6px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ls-primary-text-color, inherit);
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.35;
+  outline: none !important;
+}
+
+/* Same look as a Task page's description placeholder (.latm-description-placeholder-text), which
+   also goes away once the description is being edited. */
+.latm-create-task-title::placeholder,
+.latm-desc-input::placeholder {
+  color: var(--ls-primary-text-color, currentColor);
+  opacity: 0.35;
+}
+
+.latm-desc-input:focus::placeholder {
+  opacity: 0;
+}
+
+.latm-modal-create-task .latm-form-error {
+  padding: 0 6px;
+}
+
+.latm-create-task-props {
+  --latm-props-label-width: 124px;
+  margin-top: 12px;
+}
+
+/* Description outliner (src/ui/descriptionEditor.ts). */
+.latm-desc-editor {
+  min-height: 120px;
+  margin-top: 12px;
+  padding: 12px 6px 0;
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.3));
+  font-size: 14px;
+  line-height: 1.5;
+  cursor: text;
+}
+
+.latm-desc-bullet {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+  padding-left: calc(var(--latm-desc-depth, 0) * 24px);
+}
+
+.latm-desc-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  /* Centered on the first line (1.5em high). */
+  margin: calc(0.75em - 3px) 4px 0;
+  border-radius: 50%;
+  background: var(--ls-block-bullet-color, #94a3b8);
+}
+
+/* The hidden copy of the text gives the cell, and so the textarea on top of it, its height. */
+.latm-desc-text {
+  display: grid;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.latm-desc-text::after {
+  content: attr(data-latm-desc-text) ' ';
+  visibility: hidden;
+}
+
+.latm-desc-text::after,
+.latm-desc-input {
+  grid-area: 1 / 1;
+  min-width: 0;
+  /* !important as on the title: the textarea must wrap exactly like the copy that sizes it. */
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.latm-desc-input {
+  width: 100%;
+  height: 100%;
+  min-height: 0 !important;
+  resize: none;
+  overflow: hidden;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: var(--ls-primary-text-color, inherit);
+  outline: none !important;
 }
 
 /* Bulk update progress warning (src/ui/bulkProgress.ts): above other plugin modals. */

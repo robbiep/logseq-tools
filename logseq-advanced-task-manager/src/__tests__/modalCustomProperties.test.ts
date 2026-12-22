@@ -1,19 +1,20 @@
 /**
- * U-44: configured custom properties in the New Task / New Project modals — rendering by
+ * U-44: configured custom properties in the New Project modal — rendering by
  * `appliesTo`, per-type controls on the shared header editors (no F1.6 actions), validation,
  * popover interplay with the modal, and persistence in the initial Block 1 write. The editors'
  * own behavior (page-filter / DT-5 checks, link and number rules) is covered by
- * `customPropertiesUi` and `linkProperty`; here only the modal wiring is.
+ * `customPropertiesUi` and `linkProperty`; here only the modal wiring is. The Create Task dialog's
+ * custom properties are covered by `createTaskDialog`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { formatJournalDateLink } from '../model/dates'
-import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
+import type { CustomPropertyDef, ProjectRecord } from '../model/types'
 import type { UiContext } from '../ui/context'
 import { closeActiveDatePicker } from '../ui/datePicker'
-import { closeActiveModal, openCreateProjectModal, openCreateTaskModal } from '../ui/modals'
+import { closeActiveModal, openCreateProjectModal } from '../ui/modals'
 import { closeActivePageAutocomplete } from '../ui/pageAutocomplete'
 import { closeActivePicker } from '../ui/pickers'
 import {
@@ -21,22 +22,21 @@ import {
   createMockStore,
   createMockUiContext,
   createProjectRecord,
-  createTaskRecord,
 } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
 import { clickValue, pressEnter as pressPickerEnter, type as typeInPicker } from './helpers/optionPicker'
 
 const DEFS: CustomPropertyDef[] = [
   { key: 'phase', label: 'Phase', type: 'select', appliesTo: 'both', options: [{ value: 'Alpha', color: '#ff0000' }, { value: 'Beta' }] },
-  { key: 'areas', label: 'Areas', type: 'multi-select', appliesTo: 'task', options: [{ value: 'UI' }, { value: 'API' }] },
-  { key: 'budget', label: 'Budget', type: 'number', appliesTo: 'task' },
-  { key: 'notes', label: 'Notes', type: 'text', appliesTo: 'task' },
-  { key: 'deadline', label: 'Deadline', type: 'date', appliesTo: 'task' },
-  { key: 'billable', label: 'Billable', type: 'checkbox', appliesTo: 'task' },
-  { key: 'owner', label: 'Owner', type: 'page-link', appliesTo: 'task' },
-  { key: 'reviewers', label: 'Reviewers', type: 'page-link', appliesTo: 'task', multiple: true },
-  { key: 'spec', label: 'Spec', type: 'link', appliesTo: 'task' },
-  { key: 'sponsor', label: 'Sponsor', type: 'text', appliesTo: 'project' },
+  { key: 'areas', label: 'Areas', type: 'multi-select', appliesTo: 'project', options: [{ value: 'UI' }, { value: 'API' }] },
+  { key: 'budget', label: 'Budget', type: 'number', appliesTo: 'project' },
+  { key: 'notes', label: 'Notes', type: 'text', appliesTo: 'project' },
+  { key: 'deadline', label: 'Deadline', type: 'date', appliesTo: 'project' },
+  { key: 'billable', label: 'Billable', type: 'checkbox', appliesTo: 'project' },
+  { key: 'owner', label: 'Owner', type: 'page-link', appliesTo: 'project' },
+  { key: 'reviewers', label: 'Reviewers', type: 'page-link', appliesTo: 'project', multiple: true },
+  { key: 'spec', label: 'Spec', type: 'link', appliesTo: 'project' },
+  { key: 'sponsor', label: 'Sponsor', type: 'text', appliesTo: 'task' },
 ]
 
 const q = <T extends Element = HTMLElement>(sel: string) => document.querySelector<T>(sel)
@@ -65,25 +65,24 @@ const clickCreate = () => {
   q<HTMLButtonElement>('.latm-modal .latm-btn-primary')!.click()
 }
 
-describe('create modals: custom properties (U-44)', () => {
+describe('New Project modal: custom properties (U-44)', () => {
   let ctx: UiContext
   let createSpy: Mock
 
   const buildCtx = (defs: CustomPropertyDef[], extra: Partial<UiContext> = {}) => {
     const store = createMockStore({ settings: { customProperties: defs } })
     createSpy = vi.fn(async (inp: { title: string }) => ({
-      task: createTaskRecord({ numericId: 1, title: inp.title }) as TaskRecord,
       project: createProjectRecord({ numericId: 1, title: inp.title }) as ProjectRecord,
       titleChanged: false,
     }))
     ctx = createMockUiContext({
       store,
-      mutations: createMockMutations({ createTask: createSpy, createProject: createSpy }, { store }),
+      mutations: createMockMutations({ createProject: createSpy }, { store }),
       ...extra,
     })
   }
 
-  /** Creates, returning the `extraProperties` passed to `createTask` / `createProject`. */
+  /** Creates, returning the `extraProperties` passed to `createProject`. */
   const submit = async () => {
     clickCreate()
     await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
@@ -104,8 +103,8 @@ describe('create modals: custom properties (U-44)', () => {
   })
 
   describe('rendering by appliesTo', () => {
-    it('New Task lists task and both definitions in definition order, each with its control', () => {
-      openCreateTaskModal(ctx)
+    it('lists project and both definitions in definition order, each with its control', () => {
+      openCreateProjectModal(ctx)
       const section = q('[data-latm-custom-properties]')!
       expect(Array.from(section.querySelectorAll('.latm-form-label')).map((l) => l.textContent)).toEqual([
         'Phase', 'Areas', 'Budget', 'Notes', 'Deadline', 'Billable', 'Owner', 'Reviewers', 'Spec',
@@ -123,10 +122,7 @@ describe('create modals: custom properties (U-44)', () => {
       expect(trigger('billable').getAttribute('aria-checked')).toBe('false')
     })
 
-    it('New Project lists project and both definitions; no section when none applies', () => {
-      openCreateProjectModal(ctx)
-      expect(Array.from(document.querySelectorAll('[data-latm-cprop-field]')).map((el) => el.getAttribute('data-latm-cprop-field'))).toEqual(['phase', 'sponsor'])
-      closeActiveModal()
+    it('has no section when no definition applies', () => {
       buildCtx(DEFS.filter((d) => d.appliesTo === 'task'))
       openCreateProjectModal(ctx)
       expect(q('[data-latm-custom-properties]')).toBeNull()
@@ -136,7 +132,7 @@ describe('create modals: custom properties (U-44)', () => {
   describe('pickers and values', () => {
     it('submits every populated type as raw Block 1 values, without F1.6 actions in the pickers', async () => {
       buildCtx(DEFS, { searchPages: vi.fn(async (query: string) => (query ? [{ name: query, isNew: true }] : [])) })
-      openCreateTaskModal(ctx)
+      openCreateProjectModal(ctx)
 
       trigger('phase').click()
       noActions(q('.latm-option-picker'))
@@ -192,23 +188,15 @@ describe('create modals: custom properties (U-44)', () => {
     })
 
     it('omits unchecked checkboxes and untouched fields', async () => {
-      openCreateTaskModal(ctx)
+      openCreateProjectModal(ctx)
       trigger('billable').click()
       trigger('billable').click()
       expect(trigger('billable').getAttribute('aria-checked')).toBe('false')
       expect(await submit()).toEqual({})
     })
 
-    it('New Project submits its custom properties', async () => {
-      openCreateProjectModal(ctx)
-      trigger('phase').click()
-      clickValue('Beta')
-      setValue(input('sponsor'), 'Ada')
-      expect(await submit()).toEqual({ phase: 'Beta', sponsor: 'Ada' })
-    })
-
     it('mirrors a graph-wide option rename into the field', () => {
-      openCreateTaskModal(ctx)
+      openCreateProjectModal(ctx)
       trigger('phase').click()
       clickValue('Alpha')
       trigger('phase').click()
@@ -221,7 +209,7 @@ describe('create modals: custom properties (U-44)', () => {
     })
 
     it('creates a new select option from the picker and selects it', async () => {
-      openCreateTaskModal(ctx)
+      openCreateProjectModal(ctx)
       trigger('phase').click()
       typeInPicker('Delta')
       pressPickerEnter()
@@ -232,7 +220,7 @@ describe('create modals: custom properties (U-44)', () => {
 
   describe('validation', () => {
     it('blocks Create on a non-numeric number until it is cleared, also checked on leaving the field', async () => {
-      openCreateTaskModal(ctx)
+      openCreateProjectModal(ctx)
       setValue(input('budget'), '1,2x')
       input('budget').dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
       expect(fieldError('budget').textContent).toBe('Enter a number.')
@@ -251,8 +239,8 @@ describe('create modals: custom properties (U-44)', () => {
     })
 
     it('shows every invalid field on Create and focuses the first', async () => {
-      buildCtx([...DEFS, { key: 'hours', label: 'Hours', type: 'number', appliesTo: 'task' }])
-      openCreateTaskModal(ctx)
+      buildCtx([...DEFS, { key: 'hours', label: 'Hours', type: 'number', appliesTo: 'project' }])
+      openCreateProjectModal(ctx)
       setValue(input('budget'), 'abc')
       setValue(input('hours'), 'xyz')
       clickCreate()
@@ -264,7 +252,7 @@ describe('create modals: custom properties (U-44)', () => {
     })
 
     it('blocks Create on a title without a URL or an unsafe URL', async () => {
-      openCreateTaskModal(ctx)
+      openCreateProjectModal(ctx)
       setValue(linkTitle(), 'Only a title')
       // Moving from the title to the URL input is not leaving the field.
       linkTitle().dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: input('spec') }))
@@ -285,7 +273,7 @@ describe('create modals: custom properties (U-44)', () => {
     it('keeps a Page link unset when the page picker refuses the page', async () => {
       const prepare = ctx.mutations.prepareNodePage as unknown as Mock
       prepare.mockResolvedValueOnce('T-4 already exists as [[Tasks/(T-4) Real]].')
-      openCreateTaskModal(ctx)
+      openCreateProjectModal(ctx)
       trigger('owner').click()
       pickPage('owner', 'Tasks/(T-4) Old')
       await vi.waitFor(() =>
@@ -296,7 +284,7 @@ describe('create modals: custom properties (U-44)', () => {
   })
 
   it('opening one picker closes the other; Escape and backdrop close popovers before the modal', async () => {
-    openCreateTaskModal(ctx)
+    openCreateProjectModal(ctx)
     trigger('deadline').click()
     expect(q('[data-latm-mount="date-popover"]')).not.toBeNull()
     trigger('phase').click()
@@ -326,7 +314,7 @@ describe('create modals: custom properties (U-44)', () => {
   })
 })
 
-describe('create modals write custom properties in the initial Block 1 write (U-44)', () => {
+describe('New Project writes custom properties in the initial Block 1 write (U-44)', () => {
   let restore: (() => void) | null = null
   afterEach(() => {
     closeActiveModal()
@@ -334,26 +322,21 @@ describe('create modals write custom properties in the initial Block 1 write (U-
     restore = null
   })
 
-  it.each([
-    ['task', openCreateTaskModal, 'notes'],
-    ['project', openCreateProjectModal, 'sponsor'],
-  ] as const)('New %s', async (type, open, key) => {
+  it('writes them once', async () => {
     const fake = createFakeLogseq({ pages: [{ name: 'Some note', uuid: 'page-note', blocks: ['hello'] }] })
     restore = installFakeLogseq(fake)
     const store = new TaskManagerStore()
     await store.hydrate()
     store.updateGraphState({ customProperties: DEFS }, { persist: false })
     const mutations = new EntityMutations(store, new TodoSyncManager(store))
-    const ctx = createMockUiContext({ store, mutations })
 
-    open(ctx)
-    setValue(input(key), 'Ada')
+    openCreateProjectModal(createMockUiContext({ store, mutations }))
+    setValue(input('notes'), 'Ada')
     clickCreate()
-    const entities = () => (type === 'task' ? store.getAllTasks() : store.getAllProjects())
-    await vi.waitFor(() => expect(entities()).toHaveLength(1))
-    const entity = entities()[0]
-    expect(fake.inspect.contents(entity.originalName)[0]).toMatch(new RegExp(`^${key}:: Ada$`, 'm'))
-    expect(entity.customProperties[key]).toBe('Ada')
+    await vi.waitFor(() => expect(store.getAllProjects()).toHaveLength(1))
+    const project = store.getAllProjects()[0]
+    expect(fake.inspect.contents(project.originalName)[0]).toMatch(/^notes:: Ada$/m)
+    expect(project.customProperties.notes).toBe('Ada')
     expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
   })
 })
