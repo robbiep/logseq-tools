@@ -2,6 +2,7 @@
  * Task/Project comments end to end on the data layer (T-21183.1): startup counts, lazy loading and
  * caching, and add/edit/delete against the in-memory Logseq.
  */
+import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DbChangeProcessor } from '../data/dbChangeProcessor'
 import { GraphChangedError } from '../data/graphChanged'
@@ -58,6 +59,12 @@ const commentTree = (page = TASK) =>
     .blocks(page)
     .filter((b) => b.content.includes('latm-comments'))
     .map((b) => (b.children as Array<{ content: string }>).map((c) => c.content))
+/** Holds back the next page tree read; the result answers it. */
+function holdNextRead() {
+  let answer!: (tree: BlockEntity[]) => void
+  fake.Editor.getPageBlocksTree.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+  return (tree: unknown) => answer(tree as BlockEntity[])
+}
 const bodies = (page = TASK) => store.getCachedComments(store.getEntityByPageName(page)!)?.map((c) => c.body)
 
 beforeEach(() => {
@@ -126,6 +133,30 @@ describe('startup hydration', () => {
     expect(store.getTask(TASK)?.commentCount).toBe(1)
   })
 
+  it('counts comments without property pages although a note links to the marker page', async () => {
+    await setup([{ uuid: 'note', content: 'see [[latm-comments]]' }, container([comment('c1', 'one')])])
+    const answer = fake.DB.datascriptQuery.getMockImplementation()!
+    // The container isn't indexed then, but the note's own link is.
+    fake.DB.datascriptQuery.mockImplementation(async (q: string) =>
+      q.includes('[?c :block/refs ?ref]')
+        ? [[{ uuid: 'note', content: 'see [[latm-comments]]', parent: { name: TASK.toLowerCase() } }]]
+        : answer(q)
+    )
+    fake.App.getCurrentGraphConfigs.mockResolvedValue(false)
+    store = new TaskManagerStore()
+    await store.hydrate()
+    expect(store.getTask(TASK)).toMatchObject({ commentCount: 1, commentsBlockUuid: 'box' })
+  })
+
+  it('counts comments when the graph config cannot be read', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await setup([container([comment('c1', 'one')])])
+    fake.App.getCurrentGraphConfigs.mockRejectedValue(new Error('boom'))
+    store = new TaskManagerStore()
+    await store.hydrate()
+    expect(store.getTask(TASK)?.commentCount).toBe(1)
+  })
+
   it('keeps known counts when the query fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     await setup([container([comment('c1', 'one')])])
@@ -187,16 +218,128 @@ describe('loading and caching', () => {
     expect(store.getCachedComments(store.getTask(names[1])!)).toBeNull()
   })
 
-  it('forgets loaded comments whose blocks were re-indexed under new uuids', async () => {
+  it('stays within the limit when a refresh lands during a load', async () => {
+    await setup()
+    const names = Array.from({ length: 50 }, (_, i) => `Tasks/(T-${100 + i}) Bulk`)
+    names.forEach((name) => fake.addPage({ name, blocks: ['status:: Todo'] }))
+    await store.hydrate()
+    for (const name of names) await store.loadComments(name)
+    const answer = holdNextRead()
+    const loading = store.loadComments(TASK)
+    await store.refreshPages([TASK])
+    expect(names.filter((name) => store.getCachedComments(store.getTask(name)!))).toHaveLength(49)
+    answer(await fake.Editor.getPageBlocksTree('task-page'))
+    await loading
+  })
+
+  it('loads comments again after a hydration, even when only a body changed', async () => {
     await setup([container([comment('c1', 'one')])])
     await store.loadComments(TASK)
     await store.hydrate()
-    expect(bodies()).toEqual(['one'])
-    await fake.Editor.removeBlock('box')
-    const last = fake.inspect.blocks(TASK).at(-1)!
-    await fake.Editor.insertBatchBlock(last.uuid, [container([comment('c1b', 'one')], 'box-new')] as never, { sibling: true })
+    await store.loadComments(TASK)
+    const listener = vi.fn()
+    store.subscribe(listener)
+    // Same count and container: nothing in the counts tells.
+    await fake.Editor.updateBlock('c1', `synced\ncreated:: ${COMMENT_OLD}`)
     await store.hydrate()
     expect(store.getCachedComments(task())).toBeNull()
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(await store.loadComments(TASK)).toMatchObject([{ uuid: 'c1', body: 'synced' }])
+  })
+
+  it('keeps a comment just written through a hydration, until its window is over', async () => {
+    await setup()
+    await mutations.addComment(TASK, 'mine')
+    await store.hydrate()
+    expect(bodies()).toEqual(['mine'])
+    vi.setSystemTime(NOW.getTime() + store.localWriteConfirmMs)
+    await store.hydrate()
+    expect(store.getCachedComments(task())).toBeNull()
+  })
+
+  it('reads the page again when a hydration overtakes a load', async () => {
+    await setup([container([comment('c1', 'one')])])
+    const stale = structuredClone(await fake.Editor.getPageBlocksTree('task-page'))
+    const answer = holdNextRead()
+    const loading = store.loadComments(TASK)
+    await fake.Editor.updateBlock('c1', 'synced')
+    await store.hydrate()
+    answer(stale)
+    expect((await loading).map((c) => c.body)).toEqual(['synced'])
+    expect(bodies()).toEqual(['synced'])
+  })
+
+  it.each([
+    ['ignores a page refresh begun before a hydration', true, 2],
+    ['applies a page refresh begun during a hydration', false, 1],
+  ])('%s', async (_name, before, count) => {
+    await setup([container([comment('c1', 'one')])])
+    await store.loadComments(TASK)
+    const oneComment = structuredClone(await fake.Editor.getPageBlocksTree('task-page'))
+    await fake.Editor.insertBlock('box', 'two', { sibling: false })
+    const answer = holdNextRead()
+    const reads = fake.Editor.getPageBlocksTree.mock.calls.length
+    const refresh = async () => {
+      const refreshing = store.refreshPages([TASK])
+      await vi.waitFor(() => expect(fake.Editor.getPageBlocksTree.mock.calls.length).toBeGreaterThan(reads))
+      return { refreshing }
+    }
+    let run: { refreshing: Promise<void> }
+    if (before) {
+      run = await refresh()
+      await store.hydrate()
+    } else {
+      // Starts once the hydration has asked for the counts (2); the page then loses a comment.
+      const query = fake.DB.datascriptQuery.getMockImplementation()!
+      let started: Promise<{ refreshing: Promise<void> }> | undefined
+      fake.DB.datascriptQuery.mockImplementation(async (q: string) => {
+        const rows = await query(q)
+        if (q.includes('latm-comments')) await (started = refresh())
+        return rows
+      })
+      await store.hydrate()
+      run = await started!
+    }
+    expect(task().commentCount).toBe(2)
+    answer(oneComment)
+    await run.refreshing
+    expect(task().commentCount).toBe(count)
+  })
+
+  it('caches nothing for a page that stopped being an entity while it was read', async () => {
+    await setup([container([comment('c1', 'one')])])
+    const tree = structuredClone(await fake.Editor.getPageBlocksTree('task-page'))
+    await store.hydrate()
+    const answer = holdNextRead()
+    const deleting = mutations.deleteComment(TASK, 'gone')
+    await vi.waitFor(() => expect(fake.Editor.getPageBlocksTree).toHaveBeenCalledTimes(2))
+    store.tasksByLower.delete(TASK.toLowerCase())
+    answer(tree)
+    await deleting
+    expect(store.getCachedComments({ uuid: 'task-page' })).toBeNull()
+  })
+
+  it('ignores a page refresh older than what was loaded meanwhile', async () => {
+    await setup([container([comment('c1', 'one')])])
+    const stale = structuredClone(await fake.Editor.getPageBlocksTree('task-page'))
+    const answer = holdNextRead()
+    const refreshing = store.refreshPages([TASK])
+    await vi.waitFor(() => expect(fake.Editor.getPageBlocksTree).toHaveBeenCalledTimes(2))
+    await fake.Editor.insertBlock('box', 'two', { sibling: false })
+    await store.loadComments(TASK)
+    answer(stale)
+    await refreshing
+    expect(bodies()).toEqual(['one', 'two'])
+    expect(task().commentCount).toBe(2)
+  })
+
+  it('keeps loaded comments when the page is renamed elsewhere', async () => {
+    await setup([container([comment('c1', 'one')])])
+    await store.loadComments(TASK)
+    await fake.Editor.renamePage(TASK, 'Tasks/(T-1) Renamed')
+    await store.refreshPages(['Tasks/(T-1) Renamed'])
+    expect(store.getTask(TASK)).toBeNull()
+    expect(bodies('Tasks/(T-1) Renamed')).toEqual(['one'])
   })
 
   it('caches nothing from a graph that was closed while reading', async () => {
@@ -315,6 +458,21 @@ describe('addComment', () => {
     expect(task().commentCount).toBe(1)
   })
 
+  it('marks removing the new container as its own write after a slow failure', async () => {
+    await setup()
+    const insert = fake.Editor.insertBlock.getMockImplementation()!
+    fake.Editor.insertBlock.mockImplementationOnce(insert).mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + 3000)
+      throw new Error('disk full')
+    })
+    let own: boolean | undefined
+    fake.Editor.removeBlock.mockImplementationOnce(async () => {
+      own = mutations.isEditedTouchSuppressed(TASK)
+    })
+    await expect(mutations.addComment(TASK, 'x')).rejects.toThrow('disk full')
+    expect(own).toBe(true)
+  })
+
   it('keeps a saved comment when only the edited:: stamp fails', async () => {
     await setup()
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -431,6 +589,22 @@ describe('deleteComment', () => {
     expect(task().commentCount).toBe(1)
   })
 
+  it.each([
+    ['deleting', (uuid: string) => mutations.deleteComment(TASK, uuid)],
+    [
+      'editing',
+      (uuid: string) =>
+        expect(mutations.editComment(TASK, uuid, 'x')).rejects.toThrow('no longer exists'),
+    ],
+  ])('shows at once that a just added comment is gone when %s it', async (_name, write) => {
+    await setup([container([comment('c1', 'one')])])
+    const added = await mutations.addComment(TASK, 'two')
+    await fake.Editor.removeBlock(added.uuid)
+    await write(added.uuid)
+    expect(bodies()).toEqual(['one'])
+    expect(task().commentCount).toBe(1)
+  })
+
   it('fails rather than pretend while the page reads as empty', async () => {
     await setup([container([comment('c1', 'one')])])
     fake.Editor.getPageBlocksTree.mockResolvedValueOnce([])
@@ -528,6 +702,35 @@ describe('DB.onChanged', () => {
   })
 })
 
+describe('slow writes', () => {
+  it('keeps every write marked as its own although Logseq answers slowly', async () => {
+    await setup()
+    const read = fake.Editor.getPageBlocksTree.getMockImplementation()!
+    // Longer than the own-write window.
+    fake.Editor.getPageBlocksTree.mockImplementation(async (ref) => {
+      vi.setSystemTime(Date.now() + 3000)
+      return read(ref)
+    })
+    const suppressed: Array<[string, boolean]> = []
+    for (const name of ['insertBlock', 'updateBlock', 'removeBlock'] as const) {
+      const write = fake.Editor[name].getMockImplementation() as (...args: unknown[]) => Promise<never>
+      fake.Editor[name].mockImplementation(async (...args: unknown[]) => {
+        suppressed.push([name, mutations.isEditedTouchSuppressed(TASK)])
+        return write(...args)
+      })
+    }
+    const added = await mutations.addComment(TASK, 'one')
+    vi.setSystemTime(Date.now() + 60_000)
+    await mutations.editComment(TASK, added.uuid, 'two')
+    vi.setSystemTime(Date.now() + 60_000)
+    await mutations.deleteComment(TASK, added.uuid)
+    expect(new Set(suppressed.map(([name]) => name))).toEqual(
+      new Set(['insertBlock', 'updateBlock', 'removeBlock'])
+    )
+    expect(suppressed.filter(([, own]) => !own)).toEqual([])
+  })
+})
+
 describe('other entity operations', () => {
   it('clones a task without its comments', async () => {
     await setup(['A note', container([comment('c1', 'one')])])
@@ -540,6 +743,38 @@ describe('other entity operations', () => {
     await setup([container([comment('c1', 'one')])])
     const { newPageName } = await mutations.convertEntity(TASK, 'project')
     expect(store.getProject(newPageName)).toMatchObject({ commentCount: 1, commentsBlockUuid: 'box' })
+  })
+
+  it('counts a comment that lands while its task is being converted', async () => {
+    await setup([container([comment('c1', 'one')])])
+    const insert = fake.Editor.insertBlock.getMockImplementation()!
+    let release!: () => void
+    const released = new Promise<void>((resolve) => (release = resolve))
+    fake.Editor.insertBlock.mockImplementationOnce(async (...args) => {
+      await released
+      return insert(...args)
+    })
+    const adding = mutations.addComment(TASK, 'two')
+    await vi.waitFor(() => expect(fake.Editor.insertBlock).toHaveBeenCalled())
+    const rename = fake.Editor.renamePage.getMockImplementation()!
+    fake.Editor.renamePage.mockImplementationOnce(async (...args) => {
+      release()
+      await adding
+      return rename(...args)
+    })
+    const { newPageName } = await mutations.convertEntity(TASK, 'project')
+    expect(store.getProject(newPageName)?.commentCount).toBe(2)
+  })
+
+  it('shows what changed on the page between two conversions', async () => {
+    await setup([container([comment('c1', 'one')])])
+    await store.loadComments(TASK)
+    const page = (await mutations.convertEntity(TASK, 'page')).newPageName
+    expect(store.getCachedComments({ uuid: 'task-page' })).toBeNull()
+    await fake.Editor.updateBlock('c1', 'by hand')
+    const { newPageName } = await mutations.convertPageToEntity(page, 'task')
+    await store.loadComments(newPageName)
+    expect(bodies(newPageName)).toEqual(['by hand'])
   })
 
   it('counts the comments of a page that becomes a task', async () => {

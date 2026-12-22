@@ -114,6 +114,12 @@ type Block1Updates =
   | Record<string, string | null | undefined>
   | ((raw: Record<string, string>) => Record<string, string | null | undefined>)
 
+/** The `edited::` stamp of a comment write, and Block 1 as written with it. */
+interface CommentStamp {
+  at: string
+  block1: string
+}
+
 /** Metadata update appending one status transition to the history. */
 function appendTransitionMeta(transition: StatusTransition): Block1MetaUpdate {
   return (current) => ({ ...current, history: appendStatusTransition(current.history, transition) })
@@ -483,22 +489,33 @@ export class EntityMutations {
   }
 
   /**
-   * Runs `fn` after every earlier `withRenameLock` call for the same ticket has settled, so two
-   * renames of one entity never interleave their `renamePage` / link repair / Block 1 writes.
-   * A rejection is returned to the caller but never blocks later callers. Not reentrant.
+   * Runs `fn` after every earlier call queued under `key` in `locks` has settled. A rejection is
+   * returned to the caller but never blocks later callers. Not reentrant.
    */
-  private withRenameLock<T>(ticketId: string, fn: () => Promise<T>): Promise<T> {
-    const key = normalizeTicketKey(ticketId)
-    const run = (this.renameLocks.get(key) ?? Promise.resolve()).then(fn)
+  private runSerialized<T>(
+    locks: Map<string, Promise<void>>,
+    key: string,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const run = (locks.get(key) ?? Promise.resolve()).then(fn)
     const tail = run.then(
       () => undefined,
       () => undefined
     )
-    this.renameLocks.set(key, tail)
+    locks.set(key, tail)
     void tail.then(() => {
-      if (this.renameLocks.get(key) === tail) this.renameLocks.delete(key)
+      if (locks.get(key) === tail) locks.delete(key)
     })
     return run
+  }
+
+  /**
+   * Runs `fn` after every earlier `withRenameLock` call for the same ticket has settled, so two
+   * renames of one entity never interleave their `renamePage` / link repair / Block 1 writes.
+   * Not reentrant.
+   */
+  private withRenameLock<T>(ticketId: string, fn: () => Promise<T>): Promise<T> {
+    return this.runSerialized(this.renameLocks, normalizeTicketKey(ticketId), fn)
   }
 
   /**
@@ -742,6 +759,15 @@ export class EntityMutations {
     return true
   }
 
+  /**
+   * (Re)opens the own-write windows of `pageName`, right before the plugin writes to it: no
+   * `edited::` stamp, and no TODO sync (which only looks at Tasks) for what `DB.onChanged` reports.
+   */
+  private suppressOwnWriteEcho(pageName: string): void {
+    this.suppressEditedTouch(pageName)
+    this.todoSync.suppress(`page:${pageName.toLowerCase()}`)
+  }
+
   private formatNowTimestamp(): string {
     return formatTimestamp(new Date(), this.store.dateFormat)
   }
@@ -962,8 +988,7 @@ export class EntityMutations {
     const labels = (input.labels ?? []).map((l) => l.trim()).filter(Boolean)
     const nowTs = this.formatNowTimestamp()
 
-    this.suppressEditedTouch(alloc.pageName)
-    this.todoSync.suppress(`page:${alloc.pageName.toLowerCase()}`)
+    this.suppressOwnWriteEcho(alloc.pageName)
     this.assertGraph(epoch)
     const page = await logseq.Editor.createPage(
       alloc.pageName,
@@ -1315,7 +1340,7 @@ export class EntityMutations {
           await this.whenRenameSettled(existing.ticketId)
         }
         const lockKey = existing.uuid ?? (await this.resolveEntityPageUuid(existing, epoch))
-        await this.withBlock1WriteLock(lockKey, epoch, async () => {
+        await this.withBlock1WriteLock(lockKey, async () => {
           try {
             await this.writeEntityBlock1Toggle(existing, field, expanded, epoch, pageKey, fieldKey)
           } finally {
@@ -1346,29 +1371,12 @@ export class EntityMutations {
 
   /**
    * Runs `fn` after every earlier Block 1 write queued for `pageKey` has settled, so concurrent
-   * Block 1 read-modify-writes on one page never interleave or clobber each other. A rejection
-   * propagates to the caller without poisoning the queue. Not reentrant. Lock order: always
+   * Block 1 read-modify-writes on one page never interleave or clobber each other. Not
+   * reentrant. Lock order: always
    * acquire `renameLocks` before `block1Writes` (never await a rename while holding this lock).
    */
-  private withBlock1WriteLock<T>(
-    pageKey: string,
-    epoch: number,
-    fn: () => Promise<T>
-  ): Promise<T> {
-    const key = pageKey.toLowerCase()
-    const prev = this.block1Writes.get(key) ?? Promise.resolve()
-    const run = prev.then(fn)
-    const tail = run.then(
-      () => undefined,
-      () => undefined
-    )
-    this.block1Writes.set(key, tail)
-    void tail.then(() => {
-      if (this.store.graphEpoch === epoch && this.block1Writes.get(key) === tail) {
-        this.block1Writes.delete(key)
-      }
-    })
-    return run
+  private withBlock1WriteLock<T>(pageKey: string, fn: () => Promise<T>): Promise<T> {
+    return this.runSerialized(this.block1Writes, pageKey.toLowerCase(), fn)
   }
 
   /**
@@ -1532,8 +1540,7 @@ export class EntityMutations {
       propUpdates['status-changed'] = nextStatusChangedAt
     }
 
-    this.suppressEditedTouch(existing.originalName)
-    this.todoSync.suppress(`page:${existing.lowerName}`)
+    this.suppressOwnWriteEcho(existing.originalName)
     // Linked `TODO` markers live on other pages (the user's own blocks), so they are separate
     // undo entries: written BEFORE Block 1, so the first `Cmd+Z` reverts the status (B2.6).
     if (statusChanged && opts.syncTodos !== false) {
@@ -1826,10 +1833,7 @@ export class EntityMutations {
     )
 
     const nowTs = this.formatNowTimestamp()
-    this.suppressEditedTouch(newPageName)
-    if (existing.entityType === 'task') {
-      this.todoSync.suppress(`page:${newPageName.toLowerCase()}`)
-    }
+    this.suppressOwnWriteEcho(newPageName)
     // Renaming keeps the page uuid, so the cached record still addresses the page.
     const nextBlock1 = await this.patchPageBlock1(
       { ...existing, originalName: newPageName },
@@ -1919,7 +1923,7 @@ export class EntityMutations {
         : getDescendantTasks(existing.lowerName, this.store.tasksByLower.values())
     const { pageName: newPageName, ticketId } = await this.withCreationLock(async () => {
       const alloc = await this.allocateUniquePageName(target, existing.title, epoch)
-      this.suppressConversionEcho(alloc.pageName)
+      this.suppressOwnWriteEcho(alloc.pageName)
       await this.renamePageVerified(existing, alloc.pageName, false, epoch)
       this.advanceNextEntityIdCounter(target, alloc.numericId)
       return alloc
@@ -2029,7 +2033,7 @@ export class EntityMutations {
 
       const alloc = await this.allocateUniquePageName(target, originalName, epoch)
       const source = { uuid: page.uuid, originalName, lowerName: originalName.toLowerCase() }
-      this.suppressConversionEcho(alloc.pageName)
+      this.suppressOwnWriteEcho(alloc.pageName)
       await this.renamePageVerified(source, alloc.pageName, false, epoch)
       this.advanceNextEntityIdCounter(target, alloc.numericId)
       return { source, alloc }
@@ -2096,18 +2100,10 @@ export class EntityMutations {
   }
 
   /**
-   * (Re)opens the own-write windows of a converted page. No `edited::` stamp, and no TODO sync:
-   * the rename alone turns `TODO [[Projects/(P-1) X]]` blocks into linked TODOs of the new task,
-   * and that echo must not set its status.
-   */
-  private suppressConversionEcho(newPageName: string): void {
-    this.suppressEditedTouch(newPageName)
-    this.todoSync.suppress(`page:${newPageName.toLowerCase()}`)
-  }
-
-  /**
    * Everything after a conversion's rename, as one store notification. Returns the pages that
-   * failed to update.
+   * failed to update. The new page's own-write windows stay open throughout: the rename alone turns
+   * `TODO [[Projects/(P-1) X]]` blocks into linked TODOs of the new task, and that echo must not
+   * set its status.
    */
   private async finishConversion(
     source: PageIdentity,
@@ -2135,23 +2131,30 @@ export class EntityMutations {
       this.assertGraph(epoch)
     }
     await this.store.batch(async () => {
+      // As cached now: a comment can have been written while the rename was on its way.
+      const retiredComments =
+        steps.retired && (this.store.getEntityByUuid(source.uuid) ?? steps.retired)
       if (steps.retired) {
         this.cleanUpRemovedEntityGraphState(steps.retired)
         this.store.removeLocalEntity(source.originalName)
         this.store.markEntityConverted(source.originalName, newPageName, source.uuid)
       }
-      this.suppressConversionEcho(newPageName)
+      this.suppressOwnWriteEcho(newPageName)
       await attempt(newPageName, async () => {
         const page = { uuid: source.uuid, originalName: newPageName, lowerName: newPageName.toLowerCase() }
         const block1 = await steps.writeBlock1(page)
         this.assertGraph(epoch)
         // Comments stay on the page: an entity's are known, a regular page's have to be read.
-        let comments: CommentsSummary | null = steps.retired
+        let comments: CommentsSummary | null = retiredComments
         if (!comments && source.uuid) {
-          comments = summarizeComments(
-            findCommentsContainers(await logseq.Editor.getPageBlocksTree(source.uuid))
-          )
+          const tree = await logseq.Editor.getPageBlocksTree(source.uuid)
           this.assertGraph(epoch)
+          // `null` is Logseq still indexing, not a page without comments.
+          if (Array.isArray(tree)) {
+            const containers = findCommentsContainers(tree)
+            comments = summarizeComments(containers)
+            this.store.setLocalComments(source.uuid, containers, { confirmed: true })
+          }
         }
         this.store.upsertFromBlock1(source.uuid, newPageName, block1, comments ?? NO_COMMENTS)
       })
@@ -2171,7 +2174,7 @@ export class EntityMutations {
 
       // What still links the old name: `clones::`, Page link properties and stale property anchors.
       await this.repairReferencesAfterRename(steps.linkType, source.originalName, newPageName, epoch)
-      this.suppressConversionEcho(newPageName)
+      this.suppressOwnWriteEcho(newPageName)
     })
     return [...failedPages]
   }
@@ -2670,8 +2673,7 @@ export class EntityMutations {
         // that no longer links the new name has nothing to refresh (M-04).
         if (blockContentLinks(content, oldLower) || !blockContentLinks(content, newLower)) continue
         if (typeof pageName === 'string') {
-          this.suppressEditedTouch(pageName)
-          this.todoSync.suppress(`page:${pageName.toLowerCase()}`)
+          this.suppressOwnWriteEcho(pageName)
         }
         // `TodoSyncManager` checks linked TODO blocks by `block:<uuid>`.
         this.todoSync.suppress(`block:${uuid}`)
@@ -3008,8 +3010,7 @@ export class EntityMutations {
 
     for (const { entity, map } of targets) {
       try {
-        this.suppressEditedTouch(entity.originalName)
-        if (entity.entityType === 'task') this.todoSync.suppress(`page:${entity.lowerName}`)
+        this.suppressOwnWriteEcho(entity.originalName)
         const nextBlock1 = await this.patchPageBlock1(entity, {}, epoch, { renameKeys: map })
         this.assertGraph(epoch)
         const fields = block1RecordFields(nextBlock1)
@@ -3103,8 +3104,7 @@ export class EntityMutations {
       const planned = plan(entity)
       if (!planned) return
       try {
-        this.suppressEditedTouch(entity.originalName)
-        if (entity.entityType === 'task') this.todoSync.suppress(`page:${entity.lowerName}`)
+        this.suppressOwnWriteEcho(entity.originalName)
         const nextBlock1 = await this.patchPageBlock1(entity, planned.updates, epoch)
         this.assertGraph(epoch)
         const live = this.liveRecord(entity)
@@ -3152,8 +3152,7 @@ export class EntityMutations {
 
       for (const { task, oldLower, nextStatus } of targets) {
         try {
-          this.suppressEditedTouch(task.originalName)
-          this.todoSync.suppress(`page:${task.lowerName}`)
+          this.suppressOwnWriteEcho(task.originalName)
           const nextBlock1 = await this.patchPageBlock1(task, { status: nextStatus }, epoch)
           this.assertGraph(epoch)
           const live = this.liveRecord(task)
@@ -3336,10 +3335,11 @@ export class EntityMutations {
     epoch: number
   ): Promise<CommentRecord> {
     let blocks = await this.readTopLevelBlocks(pageUuid, epoch)
+    let stamp: CommentStamp | null = null
     if (blocks.length === 0) {
       // Also what a deleted or still loading page reads as. Writing Block 1 first throws for those
       // and otherwise gives the page its properties block, which the comments go below.
-      await this.patchPageBlock1(entity, { edited: this.formatNowTimestamp() }, epoch)
+      stamp = await this.stampCommentWrite(entity, epoch)
       blocks = await this.readTopLevelBlocks(pageUuid, epoch)
       if (blocks.length === 0) throw new Error('The page is still loading. Try again.')
     }
@@ -3349,11 +3349,13 @@ export class EntityMutations {
     const containers = findCommentsContainers(blocks)
     const isNewContainer = containers.length === 0
     if (isNewContainer) {
+      this.suppressCommentEcho(entity)
       const created = await logseq.Editor.insertBlock(
         blocks[blocks.length - 1].uuid,
         COMMENTS_CONTAINER_CONTENT,
         { sibling: true, before: false, focus: false }
       )
+      // Not `assertGraphAfterWrite`: the comment itself isn't saved yet.
       this.assertGraph(epoch)
       if (!created?.uuid) throw new Error('Could not create the comments section.')
       containers.push({ uuid: created.uuid, children: [] })
@@ -3367,6 +3369,7 @@ export class EntityMutations {
     )
     let commentUuid: string | undefined
     try {
+      this.suppressCommentEcho(entity)
       const inserted = await logseq.Editor.insertBlock(container.uuid, content, {
         sibling: false,
         before: false,
@@ -3378,6 +3381,7 @@ export class EntityMutations {
       this.assertGraph(epoch)
       // Never leave an empty section behind.
       if (isNewContainer) {
+        this.suppressCommentEcho(entity)
         await logseq.Editor.removeBlock(container.uuid).catch((cleanupErr) => {
           console.warn('[logseq-advanced-task-manager] could not remove empty comments section:', cleanupErr)
         })
@@ -3386,7 +3390,7 @@ export class EntityMutations {
     }
     this.assertGraphAfterWrite(epoch)
     container.children.push({ uuid: commentUuid, content })
-    await this.finishCommentWrite(entity, pageUuid, containers, epoch)
+    await this.finishCommentWrite(entity, pageUuid, containers, epoch, stamp)
     return toCommentRecord(commentUuid, content)
   }
 
@@ -3405,18 +3409,20 @@ export class EntityMutations {
     return this.withCommentPage(pageName, async (entity, pageUuid, epoch) => {
       const { containers, found } = await this.findComment(pageUuid, commentUuid, epoch)
       if (!found) throw new Error('This comment no longer exists.')
-      const current = toCommentRecord(commentUuid, found.block.content)
+      const uuid = found.block.uuid ?? commentUuid
+      const current = toCommentRecord(uuid, found.block.content)
       if (current.body === text) return current
       const content = editedCommentContent(
         found.block.content ?? '',
         text,
         formatTimestampWithSeconds(new Date(), this.store.dateFormat)
       )
-      await logseq.Editor.updateBlock(commentUuid, content)
+      this.suppressCommentEcho(entity)
+      await logseq.Editor.updateBlock(uuid, content)
       this.assertGraphAfterWrite(epoch)
       found.block.content = content
       await this.finishCommentWrite(entity, pageUuid, containers, epoch)
-      return toCommentRecord(commentUuid, content)
+      return toCommentRecord(uuid, content)
     })
   }
 
@@ -3427,14 +3433,11 @@ export class EntityMutations {
   public deleteComment(pageName: string, commentUuid: string): Promise<void> {
     return this.withCommentPage(pageName, async (entity, pageUuid, epoch) => {
       const { containers, found } = await this.findComment(pageUuid, commentUuid, epoch)
-      if (!found) {
-        // Deleted elsewhere: only show what is on the page now.
-        await this.store.refreshPages([entity.originalName])
-        return
-      }
+      if (!found) return
       const { container, block } = found
       const isLast = container.children.length === 1
-      await logseq.Editor.removeBlock(isLast ? container.uuid : commentUuid)
+      this.suppressCommentEcho(entity)
+      await logseq.Editor.removeBlock(isLast ? container.uuid : (block.uuid ?? commentUuid))
       this.assertGraphAfterWrite(epoch)
       container.children = container.children.filter((child) => child !== block)
       const left = containers.filter((c) => !isLast || c !== container)
@@ -3445,23 +3448,29 @@ export class EntityMutations {
   /**
    * Moves the comments in `sources`, containers of a duplicate page about to be deleted, into the
    * comments of `entity` (`moveCommentsToPage`: same block uuids and timestamps, one container).
-   * Leaves `edited::` to the rename that follows.
+   * Leaves `edited::` to the rename that follows. `epoch`: the graph the merge was started in.
    */
   public mergeComments(
     entity: EntityRecord,
-    sources: ReadonlyArray<CommentsContainer>
+    sources: ReadonlyArray<CommentsContainer>,
+    epoch: number = this.store.graphEpoch
   ): Promise<void> {
-    return this.withCommentPage(entity.originalName, async (live, pageUuid, epoch) => {
+    const merge = async (live: EntityRecord, pageUuid: string): Promise<void> => {
       const container = await moveCommentsToPage(pageUuid, sources, {
-        assertCurrent: () => this.assertGraph(epoch),
+        assertCurrent: () => {
+          this.assertGraph(epoch)
+          this.suppressCommentEcho(live)
+        },
         dateFormat: this.store.dateFormat,
       })
       this.assertGraphAfterWrite(epoch)
       if (!container) return
-      this.store.setLocalComments(pageUuid, [container], { confirmed: true })
+      this.store.setLocalComments(pageUuid, [container])
       const latest = this.liveRecord(live)
       if (latest) this.store.upsertLocalEntity({ ...latest, ...summarizeComments([container]) })
-    })
+    }
+    // By uuid: the duplicate has the same ticket ID, so the name alone could find that page.
+    return this.withCommentPage(entity.originalName, merge, { expectedUuid: entity.uuid, epoch })
   }
 
   /**
@@ -3469,39 +3478,38 @@ export class EntityMutations {
    * writes never both create a container or work from an outdated tree. Waits for a rename in
    * flight first (renames never wait for comments), and hands `fn` the record as it is named by
    * then. `fn` may take the page's `withBlock1WriteLock`; nothing holding that may call this.
+   *
+   * With `expectedUuid` only that page is written to (see `renameEntity`). `epoch` is the graph a
+   * larger operation started in.
    */
   private async withCommentPage<T>(
     pageName: string,
-    fn: (entity: EntityRecord, pageUuid: string, epoch: number) => Promise<T>
+    fn: (entity: EntityRecord, pageUuid: string, epoch: number) => Promise<T>,
+    opts: { expectedUuid?: string; epoch?: number } = {}
   ): Promise<T> {
-    const epoch = this.store.graphEpoch
-    const initial = this.store.getLiveEntity(pageName)
+    const epoch = opts.epoch ?? this.store.graphEpoch
+    this.assertGraph(epoch)
+    const initial = opts.expectedUuid
+      ? this.store.getEntityByUuid(opts.expectedUuid)
+      : this.store.getLiveEntity(pageName)
     if (!initial) throw new Error(`Entity "${pageName}" not found.`)
     const pageUuid = await this.resolveEntityPageUuid(initial, epoch)
-    const key = pageUuid.toLowerCase()
-    const run = (this.commentLocks.get(key) ?? Promise.resolve()).then(async () => {
+    return this.runSerialized(this.commentLocks, pageUuid.toLowerCase(), async () => {
       if (this.isRenaming(initial.ticketId)) await this.whenRenameSettled(initial.ticketId)
       this.assertGraph(epoch)
       const entity = this.liveRecord(initial)
       if (!entity) throw new Error(`Page "${initial.originalName}" no longer exists.`)
-      this.suppressCommentEcho(entity)
       return fn(entity, pageUuid, epoch)
     })
-    const tail = run.then(
-      () => undefined,
-      () => undefined
-    )
-    this.commentLocks.set(key, tail)
-    void tail.then(() => {
-      if (this.commentLocks.get(key) === tail) this.commentLocks.delete(key)
-    })
-    return run
   }
 
-  /** Keeps `DbChangeProcessor` from handling a comment write as the user's own edit. */
+  /**
+   * Keeps `DbChangeProcessor` from handling a comment write as the user's own edit. Call it right
+   * before each write, not once per operation: the window is short, and the page may have been
+   * renamed while the operation waited.
+   */
   private suppressCommentEcho(entity: EntityRecord): void {
-    this.suppressEditedTouch(entity.originalName)
-    if (entity.entityType === 'task') this.todoSync.suppress(`page:${entity.lowerName}`)
+    this.suppressOwnWriteEcho((this.liveRecord(entity) ?? entity).originalName)
   }
 
   private async readTopLevelBlocks(pageUuid: string, epoch: number): Promise<BlockEntity[]> {
@@ -3510,7 +3518,10 @@ export class EntityMutations {
     return Array.isArray(tree) ? tree : []
   }
 
-  /** A page's comments containers as on disk, and the comment `uuid` in them (`null`: gone). */
+  /**
+   * A page's comments containers as on disk, and the comment `uuid` in them. `null`: it was deleted
+   * elsewhere, and the store now shows what is on the page.
+   */
   private async findComment(
     pageUuid: string,
     uuid: string,
@@ -3519,6 +3530,7 @@ export class EntityMutations {
     containers: CommentsContainer[]
     found: { container: CommentsContainer; block: CommentBlockNode } | null
   }> {
+    const readAt = this.store.beginCommentsRead()
     const blocks = await this.readTopLevelBlocks(pageUuid, epoch)
     // Not "gone": Logseq can briefly report no blocks while it re-reads the page's file.
     if (blocks.length === 0) throw new Error('The page is still loading. Try again.')
@@ -3527,6 +3539,7 @@ export class EntityMutations {
       const block = container.children.find((child) => sameUuid(child.uuid, uuid))
       if (block) return { containers, found: { container, block } }
     }
+    this.store.applyReadComments(pageUuid, containers, readAt)
     return { containers, found: null }
   }
 
@@ -3534,19 +3547,19 @@ export class EntityMutations {
    * After a comment write landed: stamps the entity's `edited::` and puts the page's comments, as
    * the write left them (`containers`), and their count in the store, with one notification. The
    * comment itself is saved by now, so a failing stamp is only logged: reporting it would make the
-   * user submit the comment again.
+   * user submit the comment again. `stamp`: Block 1 was already stamped for this write.
    */
   private async finishCommentWrite(
     entity: EntityRecord,
     pageUuid: string,
     containers: CommentsContainer[],
-    epoch: number
+    epoch: number,
+    stamp: CommentStamp | null = null
   ): Promise<void> {
-    const nowTs = this.formatNowTimestamp()
+    // The write's `DB.onChanged` can arrive after a slow write: keep the window open.
     this.suppressCommentEcho(entity)
-    let block1: string | null = null
     try {
-      block1 = await this.patchPageBlock1(entity, { edited: nowTs }, epoch)
+      stamp ??= await this.stampCommentWrite(entity, epoch)
     } catch (err) {
       this.assertGraphAfterWrite(epoch)
       console.error(
@@ -3562,8 +3575,18 @@ export class EntityMutations {
     this.store.upsertLocalEntity({
       ...live,
       ...summarizeComments(containers),
-      ...(block1 !== null ? { editedAt: nowTs, ...this.block1FieldsForStore(live, block1) } : {}),
+      ...(stamp ? { editedAt: stamp.at, ...this.block1FieldsForStore(live, stamp.block1) } : {}),
     })
+  }
+
+  private async stampCommentWrite(entity: EntityRecord, epoch: number): Promise<CommentStamp> {
+    const at = this.formatNowTimestamp()
+    // Evaluated right before the write, which may have waited for others of the same Block 1.
+    const updates = () => {
+      this.suppressCommentEcho(entity)
+      return { edited: at }
+    }
+    return { at, block1: await this.patchPageBlock1(entity, updates, epoch) }
   }
 
   /**
@@ -3669,7 +3692,7 @@ export class EntityMutations {
   ): Promise<string | null> {
     this.assertGraph(epoch)
     const pageUuid = entity.uuid ?? (await this.resolveEntityPageUuid(entity, epoch))
-    return this.withBlock1WriteLock(pageUuid, epoch, () =>
+    return this.withBlock1WriteLock(pageUuid, () =>
       this.patchPageBlock1Locked(pageUuid, entity, updates, epoch, opts)
     )
   }
@@ -3805,10 +3828,7 @@ export class EntityMutations {
     const updates: Record<string, string | null> = { edited: nowTs }
     if (stampStatus) updates['status-changed'] = nowTs
 
-    this.suppressEditedTouch(existing.originalName)
-    if (existing.entityType === 'task') {
-      this.todoSync.suppress(`page:${existing.lowerName}`)
-    }
+    this.suppressOwnWriteEcho(existing.originalName)
     const epoch = this.store.graphEpoch
     let nextBlock1: string | null
     try {
@@ -3894,8 +3914,7 @@ export class EntityMutations {
       content = replacePageLinkListTarget(content, key, oldPageName, newPageName).content
     }
     if (content === first.content) return { content, written: false, uuid: first.uuid }
-    this.suppressEditedTouch(pageName)
-    this.todoSync.suppress(`page:${pageName.toLowerCase()}`)
+    this.suppressOwnWriteEcho(pageName)
     await logseq.Editor.updateBlock(first.uuid, content)
     return { content, written: true, uuid: first.uuid }
   }

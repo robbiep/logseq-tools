@@ -311,15 +311,16 @@ export class TicketReconciler {
           // Into canonical's Block 1 `latm` comment, addressed by uuid only.
           if (dupHistory.length > 0 && canonPage?.uuid) {
             assertGraph()
-            await this.mutations.mergeStatusHistoryIntoBlock1(canonical, dupHistory)
+            await this.mutations.mergeStatusHistoryIntoBlock1(canonical, dupHistory, epoch)
             assertGraph()
           }
         }
         if (dupComments.length > 0) {
           await moveOrAbort('comments', async () => {
-            await this.mutations.mergeComments(canonical, dupComments)
+            await this.mutations.mergeComments(canonical, dupComments, epoch)
             // One added to the duplicate meanwhile would be deleted with it.
             const left = await logseq.Editor.getPageBlocksTree(pageTreeId(dupPage, actualDupName))
+            assertGraph()
             if (!Array.isArray(left) || left.some(holdsComments)) {
               throw new Error('not every comment could be moved')
             }
