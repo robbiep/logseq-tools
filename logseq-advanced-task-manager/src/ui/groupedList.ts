@@ -218,7 +218,7 @@ export interface GroupedListOptions {
   filterDefaults?: TaskCreationDefaults
   /**
    * Omit the quick-add footer rows: each group's `+ Add task to <Group>...` row and the
-   * `Add subtask...` row under expanded subtasks (RED-5: embedded Project/Task detail lists, whose
+   * `Add subtask to <TICKET_ID>...` row under expanded subtasks (RED-5: embedded Project/Task detail lists, whose
    * header carries the Add control). Group header `+` buttons stay and open the New Task dialog.
    * Default `false` (Tasks Hub).
    */
@@ -1505,6 +1505,9 @@ function getGroupDefaults(
   return defaults
 }
 
+/** Pixel indent per subtask depth in the Table view's Name column. */
+const TABLE_SUBTASK_INDENT_PX = 24
+
 interface QuickAddRowOptions {
   /** Class besides `latm-quick-add-row`. */
   rowClass?: string
@@ -1737,7 +1740,7 @@ interface TaskRowRenderOptions {
   lockedProjectName: string | null
   defaultStatusForQuickAdd?: string
   filterDefaults?: TaskCreationDefaults
-  /** `GroupedListOptions.hideQuickAddRows`: no `Add subtask...` row under expanded subtasks. */
+  /** `GroupedListOptions.hideQuickAddRows`: no `Add subtask to <TICKET_ID>...` row under expanded subtasks. */
   hideQuickAddRows: boolean
   expandedSubtasks: Set<string>
   canDrag: boolean
@@ -1986,7 +1989,7 @@ function renderTaskRowAndSubtasks(
       trailing,
     })
     if (opts.depth > 0) {
-      nameCol.style.paddingLeft = `${opts.depth * 24}px`
+      nameCol.style.paddingLeft = `${opts.depth * TABLE_SUBTASK_INDENT_PX}px`
     }
     row.appendChild(nameCol)
 
@@ -2223,7 +2226,7 @@ function renderTaskRowAndSubtasks(
       rowClass: 'latm-subtask-quick-add-row',
       buttonAttr: ['data-latm-add-subtask-modal-btn', task.ticketId],
       buttonTitle: `Open New Subtask dialog for ${task.ticketId}`,
-      placeholder: 'Add subtask...',
+      placeholder: `Add subtask to ${task.ticketId}...`,
       getDefaults: () => {
         // The parent row may have been patched in place since: read its latest record.
         const parent = store.getTask(task.lowerName) ?? task
@@ -2237,7 +2240,12 @@ function renderTaskRowAndSubtasks(
     })
     addSubRow.setAttribute('data-latm-add-subtask-for', task.ticketId)
     addSubRow.setAttribute('data-latm-subtask-depth', String(childDepth))
-    addSubRow.style.paddingLeft = isTable ? `${16 + childDepth * 24}px` : `${37 + childDepth * LIST_SUBTASK_INDENT_PX}px`
+    // The `+` sits under the subtasks' drag handles: a child row's inline padding and indent, plus
+    // the checkbox space before its handle (`--latm-row-select-space`, set per layout in styles.ts).
+    const childIndent = isTable
+      ? `var(--latm-table-pad-inline, 16px) + ${childDepth * TABLE_SUBTASK_INDENT_PX}px`
+      : `${16 + childDepth * LIST_SUBTASK_INDENT_PX}px`
+    addSubRow.style.paddingLeft = `calc(${childIndent} + var(--latm-row-select-space, 21px))`
     addSubInput.setAttribute('data-latm-add-subtask-input', task.ticketId)
     parentEl.appendChild(addSubRow)
     entry.addSubtaskRowEl = addSubRow

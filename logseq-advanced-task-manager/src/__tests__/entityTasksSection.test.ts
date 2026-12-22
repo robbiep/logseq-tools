@@ -618,7 +618,7 @@ describe('quick-add rows (RED-5)', () => {
     )
   })
 
-  it('omits the footer and expanded `Add subtask...` rows in embedded Task lists', () => {
+  it('omits the footer and expanded `Add subtask to <TICKET_ID>...` rows in embedded Task lists', () => {
     const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
     const sub = createTaskRecord({ numericId: 11, parentTask: parent.originalName })
     const subSub = createTaskRecord({ numericId: 12, parentTask: sub.originalName })

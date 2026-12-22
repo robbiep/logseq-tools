@@ -3283,7 +3283,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(host.querySelector('[data-latm-bulk-bar="true"]')).toBeTruthy()
   })
 
-  it('renders subtask dropdown toggle on all tasks (including 0-subtask and subtask rows) and creates subtasks via inline "Add subtask..." row', async () => {
+  it('renders subtask dropdown toggle on all tasks (including 0-subtask and subtask rows) and creates subtasks via inline "Add subtask to T-1..." row', async () => {
     let nextId = 20
       ; (ctx.mutations.createTask as ReturnType<typeof vi.fn>).mockImplementation(
         async (input: { title: string; parentTask?: string | null; project?: string | null; status?: string }) => {
@@ -3313,7 +3313,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(STYLES).toMatch(/\.latm-subtask-toggle-empty\s*\{[^}]*opacity:\s*10%;/s)
     expect(STYLES).toContain('.latm-task-row:hover .latm-subtask-toggle-empty')
 
-    // Expanding T-1 reveals an "Add subtask..." row directly underneath
+    // Expanding T-1 reveals an "Add subtask to T-1..." row directly underneath
     t1Toggle.click()
     expect(state.expandedSubtasks.has('tasks/(t-1) build top segmented bar')).toBe(true)
     const addSubRow = container.querySelector('[data-latm-add-subtask-for="T-1"]') as HTMLElement
@@ -3321,7 +3321,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     const addSubInput = container.querySelector(
       '[data-latm-add-subtask-input="T-1"]'
     ) as HTMLInputElement
-    expect(addSubInput.placeholder).toBe('Add subtask...')
+    expect(addSubInput.placeholder).toBe('Add subtask to T-1...')
 
     addSubInput.value = 'Draft API contract'
     addSubInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -3334,7 +3334,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       status: undefined,
     })
 
-    // Newly created subtask T-20 appears above the "Add subtask..." row, T-1 loses empty-caret class, and T-20 has its own empty toggle
+    // Newly created subtask T-20 appears above the "Add subtask to T-1..." row, T-1 loses empty-caret class, and T-20 has its own empty toggle
     const t1ToggleAfter = container.querySelector('[data-latm-subtask-toggle="T-1"]') as HTMLButtonElement
     expect(t1ToggleAfter.classList.contains('latm-subtask-toggle-empty')).toBe(false)
     const rowsAfterFirst = Array.from(container.querySelectorAll('.latm-task-row'))
@@ -3595,7 +3595,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     // RED-5: no quick-add footer rows in the embedded list (the header's `+ Add Subtask` adds).
     expect(grouped.querySelector('.latm-quick-add-row')).toBeNull()
 
-    // Subtask T-80 has subtask dropdown chevron; clicking expands T-82 (no inline "Add subtask..." row)
+    // Subtask T-80 has subtask dropdown chevron; clicking expands T-82 (no inline "Add subtask to T-80..." row)
     const t80Toggle = grouped.querySelector('[data-latm-subtask-toggle="T-80"]') as HTMLButtonElement
     expect(t80Toggle).toBeTruthy()
     expect(t80Toggle.getAttribute('aria-expanded')).toBe('false')
@@ -3689,7 +3689,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       parentTask: undefined,
     })
 
-    // 3. Expanding a task and clicking the + button on its "Add subtask..." row opens New Task modal with parentTask & inherited project
+    // 3. Expanding a task and clicking the + button on its "Add subtask to T-1..." row opens New Task modal with parentTask & inherited project
     const t1Toggle = container.querySelector('[data-latm-subtask-toggle="T-1"]') as HTMLButtonElement
     t1Toggle.click()
     const subPlus = container.querySelector(

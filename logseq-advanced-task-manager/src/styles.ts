@@ -57,6 +57,11 @@ ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
   display: none;
 }
 
+/* No checkbox before the subtasks' drag handles, so none before the add-subtask +. */
+${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-subtask-quick-add-row {
+  --latm-row-select-space: 0px;
+}
+
 ${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row {
   flex-wrap: nowrap;
 }
@@ -2228,7 +2233,11 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 5%, transparent);
 }
 
+/* --latm-row-select-space: the select checkbox (14px) and the gap after it, i.e. what precedes a
+   task row's drag handle. The row's inline padding (ui/groupedList.ts) adds it to the subtask
+   indent so the + lines up with the subtasks' handles. Compact and narrow lists override it. */
 .latm-subtask-quick-add-row {
+  --latm-row-select-space: 21px;
   padding-right: 16px;
 }
 
@@ -5845,6 +5854,11 @@ ${tableLayoutCss()}
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left {
   gap: 5px;
+}
+
+/* 14px checkbox + the 5px gap above (Table view keeps its 7px gap). */
+.latm-hub-compact ${TASK_LIST_CONTAINER_SELECTOR} .latm-subtask-quick-add-row {
+  --latm-row-select-space: 19px;
 }
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-title,
