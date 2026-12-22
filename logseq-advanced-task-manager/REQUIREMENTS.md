@@ -292,7 +292,7 @@ An embedded triage list of open native Logseq marker blocks that have not been p
 - **Entry point:** The third segment of the Hub's top-bar pane switcher (`Tasks` | `Projects` | `Logseq TODOs`), also present in the compact right-sidebar Hub. The segment shows a count badge of all unpromoted open blocks, unaffected by search or marker filter and hidden when the count is zero.
 - **Listed blocks:** Blocks across the graph with a leading `TODO`, `DOING`, `LATER`, `NOW`, or `WAITING` marker, **excluding** blocks that already contain a `[[Tasks/(T-N) ...]]` link.
 - **Marker tabs:** `All` plus one tab for each marker present (ordered `TODO`, `DOING`, `NOW`, `WAITING`, `LATER`), each with its count. If the selected marker no longer has any blocks, the selection returns to `All`.
-- **Search:** A top-bar search icon expands into an input that live-filters (case-insensitive) on marker, block content, and source page name, combined with the selected marker tab. `Escape` or the clear button clears and collapses it.
+- **Search:** A top-bar search icon expands into an input that live-filters (case-insensitive) on marker, block content, and source page name, combined with the selected marker tab. `Escape` or the clear button clears and collapses it (see the Hub's `Escape` layering, Tasks Pane → Search).
 - **Rows:** Marker badge, block content, and clickable source page name (`Shift+Click` opens the page in the right sidebar), plus actions:
   - **Open** — jumps to the block on its page (`Shift+Click` opens the block in the right sidebar).
   - **Promote...** — opens the `"Promote to Task"` dialog pre-filled for that block; the list and badge refresh after a successful promotion.
@@ -437,7 +437,7 @@ When the user navigates to any Project page:
 #### Tasks Pane
 - **Status-group tabs:** `Active` *(default)* | `Backlog` | `Closed` | `All`.
 - **Saved Views** bar (Notion-style): save the current tab/layout/filters/grouping/sort/subtask settings as a named view; switch views; `Update view`, `Save as new`, or `Reset` when the active view is modified; left-click the active tab or right-click any tab to rename / duplicate / delete; an `N more...` overflow picker with search and the same context menu; an active overflowed view is promoted into the last visible slot and at least one view always stays visible. Stored in `savedViews`.
-- **Search:** expandable live search matching task title, ticket ID (`T-42`), labels, and the project's name/ticket ID.
+- **Search:** expandable live search matching task title, ticket ID (`T-42`), labels, and the project's name/ticket ID. On every pane, `Escape` clears and collapses an active search even when its input isn't focused, one layer per press: an open picker, popover, menu, modal or drawer, an inline edit or other focused text field, a drag/keyboard reorder, a row selection, or a Logseq dialog, menu or block selection takes `Escape` first.
 - **Layout toggle:** **List** | **Table** (Table columns: Task, Status, Priority, Project, Due, Labels).
 - **Table layout (shared with Projects):** group headers render at the top level; each expanded group shows its own table header row directly below its group header (collapsed groups show none; an ungrouped table shows one). The select-all checkbox sits at the start of each table header row (one per expanded group, or the single header when ungrouped), aligned with the row checkboxes; the group header holds no checkbox. Either way the first column label ("Task") lines up with the ticket IDs below. List view keeps the select-all in the group header. Ungrouped (`None`): Table view renders no "All Tasks" group header (the table header row, rows and quick-add row render directly), while List view keeps the collapsible "All Tasks" header; collapsing it in List view never hides Table rows.
 - **`+ Filter` popover:** Project (including `No Project (Standalone)`), Priority, Status Group, Status, Due Date (`Overdue`, `Due Today`, `Upcoming`, `No Due Date`), and Labels; active filters show as removable chips with a `Clear` action.
@@ -612,6 +612,7 @@ logseq-advanced-task-manager/
     │   ├── groupedList.ts               # Grouped List / Table rows, quick-add, multi-select & bulk bar
     │   ├── headerLabelsFit.ts           # Header pills row fit and Labels pill
     │   ├── headerPropertiesRegion.ts    # Header pills / table toggle / ▸ Properties region, side panel button
+    │   ├── hubSearchEscape.ts           # Hub-wide Escape that clears the topbar search
     │   ├── iconPicker.ts                # Status icon & color picker (Settings)
     │   ├── icons.ts                     # Status & UI SVG icons
     │   ├── inlineTitleCell.ts           # Inline title rename + Open button + Cmd/Shift+Click open in list rows

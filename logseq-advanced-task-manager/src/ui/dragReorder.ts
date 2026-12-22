@@ -209,6 +209,14 @@ export function setDraggingActive(doc: Document, active: boolean): void {
   doc.body?.classList.toggle('latm-dragging-active', active)
 }
 
+/** Documents with a pointer session (pressed or dragging) in progress. */
+const pointerSessions = new WeakSet<Document>()
+
+/** Whether a reorder in `doc` (pointer press/drag, or a keyboard grab) would take an `Escape`. */
+export function isReorderActive(doc: Document): boolean {
+  return pointerSessions.has(doc) || Boolean(doc.querySelector(`.${DRAG_CLASSES.kbdGrabbed}`))
+}
+
 /** Drops the document's keyboard grab if it belongs to `scope` (e.g. a list rendered empty). */
 export function clearKeyboardGrab(doc: Document, scope: string): void {
   if (keyboardGrabs.get(doc)?.scope === scope) keyboardGrabs.delete(doc)
@@ -675,7 +683,10 @@ export function bindDragReorder<TDrop>(
       indicatorEl = null
       rectCache = new Map()
       if (dragging) adapter.onDragEnd?.()
-      if (cancelSession === cancel) cancelSession = null
+      if (cancelSession === cancel) {
+        cancelSession = null
+        pointerSessions.delete(doc)
+      }
     }
 
     /** Ends the session with a snap-back of the ghost and an announcement, when lifted. */
@@ -775,6 +786,7 @@ export function bindDragReorder<TDrop>(
 
     const cancel = () => cleanup()
     cancelSession = cancel
+    pointerSessions.add(doc)
     doc.addEventListener('pointermove', onPointerMove as EventListener, true)
     doc.addEventListener('pointerup', onPointerUp as EventListener, true)
     doc.addEventListener('pointercancel', onPointerCancel as EventListener, true)

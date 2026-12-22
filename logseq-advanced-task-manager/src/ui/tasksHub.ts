@@ -112,6 +112,8 @@ import {
   type ProjectSelectionController,
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
+import { bindHubSearchEscape } from './hubSearchEscape'
+import { HUB_SEARCH_INPUT_ATTR } from './selectionController'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   type AnchorRect,
@@ -458,6 +460,9 @@ function bindHubGroupScrollSync(
   )
 }
 
+/** Removes the rendered pane's search `Escape` listener (T-21236), per Hub container. */
+const searchEscapeCleanups = new WeakMap<HTMLElement, () => void>()
+
 function clearViewsBarCleanup(hubContainer: HTMLElement): void {
   const existing = viewsBarCleanups.get(hubContainer)
   if (existing) {
@@ -468,6 +473,8 @@ function clearViewsBarCleanup(hubContainer: HTMLElement): void {
 
 export function clearTasksHubResources(container: HTMLElement): void {
   clearViewsBarCleanup(container)
+  searchEscapeCleanups.get(container)?.()
+  searchEscapeCleanups.delete(container)
   tasksPanePatchers.delete(container)
   groupScrollSyncs.get(container)?.destroy()
   groupScrollSyncs.delete(container)
@@ -820,8 +827,13 @@ interface TopbarSearchControl {
   collapse: () => void
 }
 
+/**
+ * The pane's topbar search. Its clear button, and `Escape` once nothing else needs it
+ * (`bindHubSearchEscape`, also while the input is focused), clear and collapse it.
+ */
 function createTopbarSearchControl(
   doc: Document,
+  hubContainer: HTMLElement,
   opts: {
     value: string
     placeholder: string
@@ -837,6 +849,15 @@ function createTopbarSearchControl(
   let currentValue = opts.value
   let expanded = opts.expanded || currentValue.length > 0
   let inputEl: HTMLInputElement | null = null
+
+  const clear = () => {
+    const hadText = currentValue.length > 0
+    currentValue = ''
+    expanded = false
+    opts.onExpandedChange(false)
+    if (hadText) opts.onInput('')
+    render(false)
+  }
 
   const render = (focusInput = false) => {
     wrap.textContent = ''
@@ -872,6 +893,7 @@ function createTopbarSearchControl(
     const input = doc.createElement('input')
     input.type = 'text'
     input.className = 'latm-search-input forbid-edit'
+    input.setAttribute(HUB_SEARCH_INPUT_ATTR, 'true')
     input.placeholder = opts.placeholder
     input.value = currentValue
     stopEvents(input, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup'])
@@ -879,18 +901,6 @@ function createTopbarSearchControl(
     input.addEventListener('input', () => {
       currentValue = input.value
       opts.onInput(currentValue)
-    })
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
-        const hadText = currentValue.length > 0
-        currentValue = ''
-        expanded = false
-        opts.onExpandedChange(false)
-        if (hadText) opts.onInput('')
-        render(false)
-      }
     })
     input.addEventListener('blur', () => {
       if (!currentValue.trim()) {
@@ -915,12 +925,7 @@ function createTopbarSearchControl(
     clearBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      const hadText = currentValue.length > 0
-      currentValue = ''
-      expanded = false
-      opts.onExpandedChange(false)
-      if (hadText) opts.onInput('')
-      render(false)
+      clear()
     })
 
     box.append(input, clearBtn)
@@ -932,6 +937,16 @@ function createTopbarSearchControl(
   }
 
   render(false)
+
+  searchEscapeCleanups.get(hubContainer)?.()
+  searchEscapeCleanups.set(
+    hubContainer,
+    bindHubSearchEscape(doc, {
+      searchEl: wrap,
+      hasText: () => currentValue.length > 0,
+      clear,
+    })
+  )
 
   return {
     el: wrap,
@@ -1594,7 +1609,7 @@ function renderTasksPane(
   displaySortDot.style.display = 'none'
   displayBtn.appendChild(displaySortDot)
 
-  const searchCtrl = createTopbarSearchControl(doc, {
+  const searchCtrl = createTopbarSearchControl(doc, hubContainer, {
     value: state.filter.search,
     placeholder: 'Search tasks...',
     ariaLabel: 'Search tasks',
@@ -2759,7 +2774,7 @@ function renderProjectsPane(
   subbar.append(presetBar, divider, viewsBar.el, controls)
   shell.appendChild(subbar)
 
-  const searchCtrl = createTopbarSearchControl(doc, {
+  const searchCtrl = createTopbarSearchControl(doc, hubContainer, {
     value: projectFilter.search,
     placeholder: 'Search projects...',
     ariaLabel: 'Search projects',
@@ -4110,7 +4125,7 @@ function renderLegacyPane(
   subbar.append(markerTabs, controls)
   shell.appendChild(subbar)
 
-  const searchCtrl = createTopbarSearchControl(doc, {
+  const searchCtrl = createTopbarSearchControl(doc, hubContainer, {
     value: state.legacySearch,
     placeholder: 'Search TODOs...',
     ariaLabel: 'Search TODOs',
