@@ -5627,6 +5627,13 @@ ${tableLayoutCss()}
   font-size: 12px;
 }
 
+/* Dimmed here, not on the head, so the action and delete controls keep full strength. */
+.latm-comment-time,
+.latm-comment-edited {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .latm-comment-actions,
 .latm-comment-confirm {
   display: inline-flex;

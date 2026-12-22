@@ -5,7 +5,6 @@
  *
  *   - ## Comments
  *     latm-comments:: true
- *     collapsed:: true
  *     - Comment body, possibly
  *       several lines
  *       created:: Dec 4th, 2026 16:45:09
@@ -34,7 +33,8 @@ import { parseTimestamp } from './dates'
 /** Property marking the container block; also the page the startup query finds it by. */
 export const COMMENTS_MARKER_KEY = 'latm-comments'
 
-export const COMMENTS_CONTAINER_CONTENT = `## Comments\n${COMMENTS_MARKER_KEY}:: true\ncollapsed:: true`
+/** No `collapsed::`: whether the section is collapsed is view state (`data/commentsCollapse.ts`). */
+export const COMMENTS_CONTAINER_CONTENT = `## Comments\n${COMMENTS_MARKER_KEY}:: true`
 
 /** One comment, as read from (or just written to) its block. */
 export interface CommentRecord {

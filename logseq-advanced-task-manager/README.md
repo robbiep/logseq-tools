@@ -151,12 +151,11 @@ Click the section's header to collapse or expand it. That is remembered for each
 
 When a comment links to another page, that page's Linked References (main view and Right Sidebar) list it under its Task or Project, in a bordered box titled **Comments**, as a single line: the text with its links and pills, the time, `(edited)`, and on hover the edit and delete buttons. Longer or multi-line comments are cut with `…`; hover the text to read all of it. Edit works like in the Comments section (`Enter` saves, `Shift+Enter` starts a new line, `Esc` cancels), and delete asks first. New comments can't be added there. Unlinked References, queries and embeds still show the block as Logseq does.
 
-In the page's Markdown the comments sit below one folded `## Comments` block, which is added with the first comment and removed with the last:
+In the page's Markdown the comments sit below one `## Comments` block, which is added with the first comment and removed with the last:
 
 ```markdown
 - ## Comments
   latm-comments:: true
-  collapsed:: true
   - Waiting for [[Jane Doe]] to confirm the date
     created:: Dec 4th, 2026 16:45:09
     edited:: Dec 4th, 2026 16:52:31

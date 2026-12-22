@@ -37,11 +37,12 @@ const children = (inner: string) => `<div class="block-children-container">${inn
 const editing = (id: string, value = '') =>
   `<div class="ls-block" blockid="${id}"><div class="editor-wrapper"><textarea>${value}</textarea></div></div>`
 const PROPS = '<div class="ls-block pre-block" blockid="props"><div class="block-content">status:: Todo</div></div>'
-/** The container as Logseq OG renders it: heading, properties, folded children. */
+/** The container as Logseq OG renders it: heading, properties, its comments below. */
 const container = (id = 'box') =>
   block(
     id,
-    '<h2>Comments</h2><div class="block-properties"><div><a class="page-ref page-property-key" data-ref="latm-comments">latm-comments</a><span>:</span><div class="page-property-value">true</div></div></div>'
+    '<h2>Comments</h2><div class="block-properties"><div><a class="page-ref page-property-key" data-ref="latm-comments">latm-comments</a><span>:</span><div class="page-property-value">true</div></div></div>',
+    children(block(`${id}-comment`, 'A comment'))
   )
 const REFS = `<div class="references page-linked">${container('ref-box')}</div>`
 
