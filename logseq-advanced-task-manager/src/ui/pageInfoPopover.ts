@@ -7,6 +7,7 @@ import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { closeAllPopovers, POPOVER_KEYS } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
+import { bindTextSelectionGuard } from './textSelectionGuard'
 
 /**
  * The Task/Project header's `(i)` **Page Info** button and popover.
@@ -77,6 +78,8 @@ export function togglePageInfoPopover(ctx: UiContext, rendered: EntityRecord, an
       closeOnOtherOpen: true,
     }
   )
+  // U-71: Shift+Click on the Clones pill never highlights text.
+  onClose(bindTextSelectionGuard(pop))
   let restoreFocus = false
   /** Closes and gives focus back to `(i)` (see the module comment). */
   const dismiss = () => {

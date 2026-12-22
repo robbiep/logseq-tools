@@ -647,7 +647,7 @@ logseq-advanced-task-manager/
     │   ├── taskHeader.ts                # Task Page Header + editable title + subtasks section
     │   ├── taskLinkPicker.ts            # Add an existing task to a Project
     │   ├── tasksHub.ts                  # [[Tasks Hub]]: top bar, Tasks / Projects / Logseq TODOs panes, filters, display
-    │   ├── textSelectionGuard.ts        # No accidental text selection in the Hub
+    │   ├── textSelectionGuard.ts        # No accidental text selection in the Hub and on Task/Project pages
     │   ├── textUndo.ts                  # Word-grouped undo history for text inputs
     │   ├── ticketColumn.ts              # Aligned ticket-ID column
     │   └── titleEditGuard.ts            # Holds re-renders during an inline title edit

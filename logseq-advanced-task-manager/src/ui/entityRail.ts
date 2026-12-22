@@ -18,9 +18,9 @@
  * - **Details** (`[data-latm-rail-section="details"]`): `Created`, `Edited`, `Last changed` and, for
  *   a clone, `Clones` (shared with the `(i)` Page Info popover).
  *
- * The rail's resources are the Properties table's fit observer and an open `...` menu anchored to
- * its button: each render drops both first, and hosts call `releaseEntityRail` on the mount before
- * hiding or removing it.
+ * The rail's resources are the Properties table's fit observer, the text selection guard on the mount
+ * and an open `...` menu anchored to its button: each render drops them first, and hosts call
+ * `releaseEntityRail` on the mount before hiding or removing it.
  */
 
 import type { ProjectRecord, TaskRecord } from '../model/types'
@@ -30,6 +30,10 @@ import { capturePropsTableFocus, renderEntityPropertiesTable } from './entityPro
 import { createSidePanelToggle, type HeaderPropertiesViewState } from './headerPropertiesRegion'
 import { createEntityDetailRows } from './pageInfoPopover'
 import { destroyPropsTableFitsIn } from './propsRowFit'
+import { bindTextSelectionGuard } from './textSelectionGuard'
+
+/** Per rendered rail mount: the cleanup of its text selection guard. */
+const selectionGuards = new WeakMap<HTMLElement, () => void>()
 
 /** Renders `entity`'s rail into `container` (the `entity-rail` mount), replacing its contents. */
 export function renderEntityRail(
@@ -41,6 +45,8 @@ export function renderEntityRail(
   const { doc } = ctx
   const restorePropsFocus = capturePropsTableFocus(container)
   releaseEntityRail(container)
+  // U-71: on the mount, not the body, so the space around the body is guarded too.
+  selectionGuards.set(container, bindTextSelectionGuard(container))
 
   const actions = doc.createElement('div')
   actions.className = 'latm-rail-actions'
@@ -82,12 +88,15 @@ export function renderEntityRail(
 }
 
 /**
- * Releases what a rendered rail holds: closes a `...` menu opened from its actions row and stops
- * its Properties table's fit observer. Call before re-rendering, hiding or removing `container`.
+ * Releases what a rendered rail holds: closes a `...` menu opened from its actions row, stops its
+ * Properties table's fit observer and unbinds its text selection guard. Call before re-rendering,
+ * hiding or removing `container`.
  */
 export function releaseEntityRail(container: HTMLElement): void {
   closeEntityContextMenuIn(container)
   destroyPropsTableFitsIn(container)
+  selectionGuards.get(container)?.()
+  selectionGuards.delete(container)
 }
 
 function createHeading(doc: Document, text: string): HTMLElement {
