@@ -4,6 +4,7 @@ import type { TaskManagerStore } from '../data/store'
 import type { TodoSyncManager } from '../data/todoSync'
 import type { PageSearchOptions, PageSearchResult } from '../model/pageIndex'
 import type {
+  EntityRecord,
   FilterState,
   GraphState,
   HubPane,
@@ -32,6 +33,12 @@ export interface UiContext {
   /** Every page property key in the graph (Settings: Node filter property picker). */
   listPagePropertyKeys?: () => Promise<string[]>
   openPage: (pageName: string, shiftKey?: boolean) => void
+  /** Opens a block zoomed in (in the Right Sidebar with `shiftKey`), or warns when it is gone. */
+  openBlock?: (blockUuid: string, shiftKey?: boolean) => void
+  /** A block's current content, or `null` when the graph has no such block. */
+  getBlockContent?: (blockUuid: string) => Promise<string | null>
+  /** Renames a Task/Project from a pill's rename popover, with the usual toast. */
+  renameEntity?: (entity: EntityRecord, newTitle: string) => Promise<void>
   openTasksHub?: (pane?: HubPane, shiftKey?: boolean) => void
   /**
    * Opens the main Tasks Hub on an unsaved temporary view filtered to one property value

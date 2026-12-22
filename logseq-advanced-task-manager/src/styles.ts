@@ -5449,6 +5449,78 @@ ${tableLayoutCss()}
   background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 12%, transparent);
 }
 
+/* ---------- Comment Bodies (T-21183.2) ---------- */
+/* Line breaks are <br>s, so \`pre-wrap\` only keeps typed indentation. */
+.latm-comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.latm-comment-body :is(p, .latm-comment-quote, .latm-comment-code-block) {
+  margin: 0 0 6px;
+}
+
+.latm-comment-body :is(p, .latm-comment-quote, .latm-comment-code-block):last-child {
+  margin-bottom: 0;
+}
+
+.latm-comment-body code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.latm-comment-code-block {
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.latm-comment-code-block code {
+  padding: 0;
+  background: none;
+}
+
+.latm-comment-quote {
+  padding: 0 0 0 10px;
+  border: none;
+  border-left: 3px solid var(--ls-border-color, rgba(148, 163, 184, 0.4));
+  background: none;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-comment-body mark {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: var(--ls-page-mark-bg-color, #fef3ac);
+  color: var(--ls-page-mark-color, #262626);
+}
+
+:is(.latm-comment-link, .latm-comment-block-ref[role="link"]) {
+  color: var(--ls-link-text-color, #3b82f6);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+:is(.latm-comment-link, .latm-comment-block-ref[role="link"]):hover {
+  text-decoration: underline;
+}
+
+.latm-comment-block-ref[role="link"] {
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.4));
+}
+
+.latm-comment-block-ref-missing {
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
 /* ---------- Row Checkboxes, Selection, Bulk Bar, Sort UI & Remove-Sort Modal ---------- */
 .latm-row-select {
   --latm-check-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'><path d='M3.5 8.5l3 3 6-7'/></svg>");

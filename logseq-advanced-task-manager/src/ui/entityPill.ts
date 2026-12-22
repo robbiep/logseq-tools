@@ -70,6 +70,29 @@ export function buildFallbackEntityRecord(fallback: EntityPillFallback, statusNa
   } as EntityRecord
 }
 
+/** Changes whenever `renderEntityPillContent` would draw the pill differently. */
+export function entityPillRenderKey(
+  entity: EntityRecord | null,
+  fallback: EntityPillFallback,
+  settings: PluginSettings,
+  canRename: boolean
+): string {
+  const { entityType, ticketId, title, lowerName } = entity ?? fallback
+  const status = resolveStatusDefinition(entityType, entity?.status ?? '', settings)
+  return [
+    lowerName,
+    entityType,
+    ticketId,
+    title,
+    status.name,
+    status.category,
+    status.group,
+    status.icon,
+    status.color,
+    canRename ? '1' : '0',
+  ].join('|')
+}
+
 export function renderEntityPillContent(
   pillEl: HTMLSpanElement,
   opts: RenderEntityPillOptions
