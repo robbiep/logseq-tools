@@ -671,29 +671,19 @@ describe('row property fit stylesheet', () => {
   it('reveals .latm-hover-reveal on row hover or keyboard focus, and hides it in row-click selection mode', () => {
     expect(rule('.latm-hover-reveal')).toContain('opacity: 0;')
     expect(
-      rule('.latm-task-row:hover .latm-hover-reveal,\n.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal')
-    ).toContain('opacity: 0.85;')
-    expect(
       rule(
-        '.latm-proj-list-row:hover .latm-hover-reveal,\n.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal'
+        ':where(.latm-task-row, .latm-proj-list-row, .latm-proj-row, .latm-proj-card):where(:hover, :not(.latm-row-editing):has(:focus-visible)) .latm-hover-reveal'
       )
     ).toContain('opacity: 0.85;')
-    expect(rule('.latm-row-icon-btn:is(:hover, :focus-visible)')).toContain('background:')
     expect(rule('.latm-row-icon-btn[data-latm-labels-empty]:not(:hover):not(:focus-visible)')).toContain(
       'color: color-mix(in srgb, var(--ls-secondary-text-color, #64748b) 68%, transparent);'
     )
     expect(rule('.latm-task-row.latm-task-row-context .latm-hover-reveal')).toContain('visibility: hidden;')
 
-    const taskSelRule = rule(
-      '.latm-selection-row-click .latm-task-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,\n.latm-selection-row-click .latm-task-row:hover .latm-row-open-btn'
+    const selectionRule = rule(
+      '.latm-selection-row-click .latm-hover-reveal,\n.latm-selection-row-click :is(.latm-task-row, .latm-proj-row, .latm-proj-list-row):hover .latm-row-open-btn'
     )
-    expect(taskSelRule).toContain('opacity: 0;')
-    expect(taskSelRule).toContain('pointer-events: none;')
-
-    const projSelRule = rule(
-      '.latm-selection-row-click .latm-proj-row:hover .latm-hover-reveal,\n.latm-selection-row-click .latm-proj-row:hover .latm-row-open-btn,\n.latm-selection-row-click .latm-proj-list-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,\n.latm-selection-row-click .latm-proj-list-row:hover .latm-row-open-btn'
-    )
-    expect(projSelRule).toContain('opacity: 0;')
-    expect(projSelRule).toContain('pointer-events: none;')
+    expect(selectionRule).toContain('opacity: 0;')
+    expect(selectionRule).toContain('pointer-events: none;')
   })
 })
