@@ -3,12 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
-import { getLinkableTasks, matchLinkableTasks } from '../model/query'
+import { getLinkableSubtasks, getLinkableTasks, matchLinkableTasks } from '../model/query'
 import type { TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { closeActivePicker } from '../ui/pickers'
 import { renderProjectHeader, type ProjectViewState } from '../ui/projectHeader'
+import { renderTaskHeader } from '../ui/taskHeader'
 import { TASK_LINK_PICKER_CHUNK } from '../ui/taskLinkPicker'
 import {
   createMockStore,
@@ -57,6 +58,28 @@ describe('linkable task helpers (U-25)', () => {
     ]
     const byLower = new Map([alpha, beta].map((p) => [p.lowerName, p]))
     expect(ids(getLinkableTasks(tasks, 'P-1', DEFAULT_SETTINGS, byLower))).toEqual(['T-5', 'T-2', 'T-1'])
+  })
+
+  it('for a parent task: excludes itself, its ancestors (also under stale names) and direct subtasks', () => {
+    const parent = createTaskRecord({ numericId: 3, title: 'Parent', parentTask: 'Tasks/(T-2) Old name' })
+    const tasks = [
+      createTaskRecord({ numericId: 1, title: 'Grandparent' }),
+      createTaskRecord({ numericId: 2, title: 'Middle', parentTask: 'Tasks/(T-1) Grandparent' }),
+      parent,
+      createTaskRecord({ numericId: 4, title: 'Child', parentTask: 'tasks/(t-3) parent' }),
+      createTaskRecord({ numericId: 5, title: 'Grandchild', parentTask: 'Tasks/(T-4) Child' }),
+      createTaskRecord({ numericId: 6, title: 'Sibling', parentTask: 'Tasks/(T-2) Middle' }),
+      createTaskRecord({ numericId: 7, title: 'Closed', status: 'Complete' }),
+      // Missing from the Subtasks list, so it is offered again: picking it repairs its link.
+      createTaskRecord({ numericId: 8, title: 'Stale child', parentTask: 'Tasks/(T-3) Old name' }),
+    ]
+    expect(ids(getLinkableSubtasks(tasks, parent, DEFAULT_SETTINGS))).toEqual(['T-8', 'T-6', 'T-5', 'T-7'])
+  })
+
+  it('for a parent task in a hand-edited parent loop: terminates and excludes the loop', () => {
+    const a = createTaskRecord({ numericId: 1, title: 'A', parentTask: 'Tasks/(T-2) B' })
+    const b = createTaskRecord({ numericId: 2, title: 'B', parentTask: 'Tasks/(T-1) A' })
+    expect(getLinkableSubtasks([a, b], a, DEFAULT_SETTINGS)).toEqual([])
   })
 
   it('matches ticket ID or title case-insensitively, exact ticket ID first', () => {
@@ -263,6 +286,211 @@ describe('linking through the real mutations (U-25)', () => {
       expect(ctx.showToast).not.toHaveBeenCalled()
     } finally {
       restore()
+    }
+  })
+})
+
+describe('Task page Add Subtask split button', () => {
+  let container: HTMLElement
+  const grand = createTaskRecord({ numericId: 1, title: 'Grand', uuid: 'u1', project: alpha.originalName })
+  const parent = createTaskRecord({
+    numericId: 2,
+    title: 'Parent',
+    uuid: 'u2',
+    project: alpha.originalName,
+    parentTask: grand.originalName,
+  })
+  const child = createTaskRecord({
+    numericId: 3,
+    title: 'Child',
+    uuid: 'u3',
+    project: alpha.originalName,
+    parentTask: parent.originalName,
+  })
+  const other = createTaskRecord({ numericId: 4, title: 'Other', uuid: 'u4', project: beta.originalName })
+  const same = createTaskRecord({ numericId: 5, title: 'Same project', uuid: 'u5', project: alpha.originalName })
+
+  beforeEach(() => {
+    document.body.innerHTML = ''
+    container = document.createElement('div')
+    document.body.appendChild(container)
+  })
+  afterEach(() => closeActivePicker())
+
+  function mount(target = parent): UiContext {
+    const store = createMockStore({ tasks: [grand, parent, child, other, same], projects: [alpha, beta] })
+    const ctx = createMockUiContext({ store })
+    renderTaskHeader(container, ctx, target, { expandedSubtasks: new Set() })
+    return ctx
+  }
+
+  it('the chevron toggles a picker of eligible tasks, tagged only with a project they would leave', () => {
+    const ctx = mount()
+    chevron().click()
+    expect(ctx.openCreateTaskModal).not.toHaveBeenCalled()
+    expect(rowIds()).toEqual(['T-5', 'T-4'])
+    expect(rows()[0].textContent).not.toContain('Alpha')
+    expect(rows()[1].textContent).toContain('P-2 Beta')
+    chevron().click()
+    expect(picker()).toBeNull()
+  })
+
+  it.each([
+    ['t-2', 'This is the current task'],
+    ['Grand', 'A parent of this task cannot be its subtask'],
+    ['child', 'Already a subtask of this task'],
+  ])('explains why "%s" is not listed and hides the create row', (query, message) => {
+    mount()
+    chevron().click()
+    type(query)
+    expect(rowIds()).toEqual([])
+    expect(picker()!.textContent).toContain(message)
+    expect(createRowHidden()).toBe(true)
+  })
+
+  it('moves the task under this one, setting its project only when it differs', () => {
+    const ctx = mount()
+    chevron().click()
+    rows()[1].click()
+    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith(other.originalName, {
+      parentTask: parent.originalName,
+      project: alpha.originalName,
+    })
+    vi.mocked(ctx.mutations.updateTaskFields).mockClear()
+    chevron().click()
+    rows()[0].click()
+    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith(same.originalName, {
+      parentTask: parent.originalName,
+    })
+  })
+
+  it('leaves the project alone when it differs only in letter case', () => {
+    const ctx = mount()
+    ctx.store.upsertLocalEntity({ ...same, project: alpha.originalName.toUpperCase() })
+    chevron().click()
+    rows()[0].click()
+    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith(same.originalName, {
+      parentTask: parent.originalName,
+    })
+  })
+
+  it('another header\'s chevron opens its own picker in one click; a re-rendered one still closes it', () => {
+    const ctx = mount()
+    const sidebar = document.createElement('div')
+    document.body.appendChild(sidebar)
+    const renderSidebar = () => renderTaskHeader(sidebar, ctx, other, { expandedSubtasks: new Set() })
+    renderSidebar()
+    const sidebarChevron = () => sidebar.querySelector<HTMLElement>('[data-latm-link-task-btn]')!
+
+    chevron().click()
+    expect(rowIds()).toEqual(['T-5', 'T-4'])
+    sidebarChevron().click()
+    expect(document.querySelectorAll('[data-latm-mount="task-link-picker"]')).toHaveLength(1)
+    expect(rowIds()).toEqual(['T-5', 'T-3', 'T-2', 'T-1'])
+
+    renderSidebar()
+    sidebarChevron().click()
+    expect(picker()).toBeNull()
+  })
+
+  it('uses the live names of tasks renamed while the popover was open', () => {
+    const ctx = mount()
+    chevron().click()
+    ctx.store.renameLocalEntity(parent.originalName, 'Tasks/(T-2) New parent')
+    ctx.store.renameLocalEntity(other.originalName, 'Tasks/(T-4) New other')
+    rows()[1].click()
+    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith('Tasks/(T-4) New other', {
+      parentTask: 'Tasks/(T-2) New parent',
+      project: alpha.originalName,
+    })
+  })
+
+  it('refuses a task that became an ancestor, or was deleted, while the popover was open', () => {
+    const ctx = mount()
+    chevron().click()
+    ctx.store.upsertLocalEntity({ ...grand, parentTask: other.originalName })
+    rows()[1].click()
+    expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('T-4 is now a parent of T-2'), 'warning')
+
+    chevron().click()
+    ctx.store.removeLocalEntity(same.originalName)
+    rows()[0].click()
+    expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('no longer exists'), 'warning')
+    expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
+  })
+
+  it('the create row adds a subtask in the same project', () => {
+    const ctx = mount()
+    chevron().click()
+    type('Brand new')
+    createRow().click()
+    expect(ctx.mutations.createTask).toHaveBeenCalledExactlyOnceWith({
+      title: 'Brand new',
+      parentTask: parent.originalName,
+      project: alpha.originalName,
+    })
+  })
+})
+
+describe('moving a subtree through the real mutations', () => {
+  it.each([
+    ['another project', `project:: [[${alpha.originalName}]]`, alpha.originalName],
+    ['no project', 'priority:: High', null],
+  ])('to a task in %s: keeps the hierarchy, cascades project::, updates the page live', async (_, line, expected) => {
+    const inBeta = `project:: [[${beta.originalName}]]`
+    const names = {
+      parent: 'Tasks/(T-1) Parent',
+      moved: 'Tasks/(T-2) Moved',
+      child: 'Tasks/(T-3) Child',
+      deep: 'Tasks/(T-4) Deep',
+    }
+    const fake = createFakeLogseq({
+      pages: [
+        { name: alpha.originalName, uuid: 'p1', blocks: ['status:: Backlog'] },
+        { name: beta.originalName, uuid: 'p2', blocks: ['status:: Backlog'] },
+        { name: names.parent, uuid: 't1', blocks: [`status:: Todo\n${line}\n<!-- latm: {"v":1,"tasksExpanded":true} -->`] },
+        { name: names.moved, uuid: 't2', blocks: [`status:: Todo\n${inBeta}\ncustom:: keep`] },
+        { name: names.child, uuid: 't3', blocks: [`status:: Todo\n${inBeta}\nparent-task:: [[${names.moved}]]`] },
+        { name: names.deep, uuid: 't4', blocks: [`status:: Todo\n${inBeta}\nparent-task:: [[${names.child}]]`] },
+      ],
+    })
+    const restore = installFakeLogseq(fake)
+    try {
+      document.body.innerHTML = '<div id="root"></div>'
+      const container = document.getElementById('root')!
+      const store = new TaskManagerStore()
+      await store.hydrate()
+      await store.refreshPages(Object.values(names))
+      const todoSync = new TodoSyncManager(store)
+      const mutations = new EntityMutations(store, todoSync)
+      const ctx = createMockUiContext({ store, todoSync, mutations })
+      const state = { expandedSubtasks: new Set<string>() }
+      const render = () => renderTaskHeader(container, ctx, store.getTask(names.parent)!, state)
+      store.subscribe(render)
+      render()
+      fake.Editor.updateBlock.mockClear()
+
+      chevron().click()
+      rows().find((r) => r.dataset.latmLinkTask === 'T-2')!.click()
+      await vi.waitFor(() => expect(container.textContent).toMatch(/0\s*\/\s*3/))
+
+      // One Block 1 write per task of the subtree.
+      expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(3)
+      const block1 = (name: string) => fake.inspect.contents(name)[0]
+      expect(block1(names.moved)).toContain(`parent-task:: [[${names.parent}]]`)
+      expect(block1(names.moved)).toContain('custom:: keep')
+      expect(block1(names.child)).toContain(`parent-task:: [[${names.moved}]]`)
+      expect(block1(names.deep)).toContain(`parent-task:: [[${names.child}]]`)
+      for (const name of [names.moved, names.child, names.deep]) {
+        expect(store.getTask(name)!.project).toBe(expected)
+        if (expected) expect(block1(name)).toContain(`project:: [[${expected}]]`)
+        else expect(block1(name)).not.toContain('project::')
+      }
+      expect(container.querySelector('[data-latm-grouped-list="true"]')!.textContent).toContain('Moved')
+      expect(ctx.showToast).not.toHaveBeenCalled()
+    } finally {
+      restore()
+      closeActivePicker()
     }
   })
 })

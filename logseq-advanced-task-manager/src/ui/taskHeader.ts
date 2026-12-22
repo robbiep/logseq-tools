@@ -1,7 +1,8 @@
-import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
+import { createSubtaskLinkCheck, getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
 import { formatPageDisplayName } from '../model/naming'
 import { createDefaultFilterState, filterTasks } from '../model/query'
 import type { TaskRecord } from '../model/types'
+import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { createEntityHeaderShell, renderEntityPills } from './entityHeaderShell'
 import { latestEntity, openTaskProjectDialog } from './entityPropertyDialogs'
@@ -13,6 +14,7 @@ import { createUiIcon } from './icons'
 import { createMetaPill } from './metaPill'
 import { handleTaskListReorder } from './sortUi'
 import { createTaskBreadcrumbAncestors } from './taskBreadcrumb'
+import { createAddTaskSplitButton, createTaskInline } from './taskLinkPicker'
 
 export interface TaskViewState {
   /** Session-only: the Subtasks filter query. */
@@ -59,7 +61,8 @@ export function renderTaskHeader(
   // Subtasks section: this task's descendants (`entityTasksSection.ts`).
   const prog = getSubtaskProgress(task.lowerName, store.getAllTasks(), settings)
 
-  // `+ Add Subtask` (shown collapsed and expanded): the New Task dialog for a child of this task.
+  // Add Subtask split button (shown collapsed and expanded): the New Task dialog for a child of
+  // this task; the chevron moves an existing task under it instead.
   const addSubtaskBtn = createTasksActionButton(doc, {
     icon: 'plus',
     title: 'Add Subtask',
@@ -71,6 +74,16 @@ export function renderTaskHeader(
     },
   })
   addSubtaskBtn.setAttribute('data-latm-add-subtask-btn', '')
+  const addSubtaskSplit = createAddTaskSplitButton(ctx, {
+    owner: container,
+    primary: addSubtaskBtn,
+    getTarget: () => latestEntity(ctx, task),
+    onSelect: (picked) => moveUnderTask(ctx, picked, task),
+    onCreateNewTask: (title) => {
+      const latest = latestEntity(ctx, task)
+      void createTaskInline(ctx, title, { parentTask: latest.originalName, project: latest.project })
+    },
+  })
 
   if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
   if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
@@ -148,7 +161,7 @@ export function renderTaskHeader(
     entity: task,
     // No subtasks at all: no progress bar or count.
     progress: prog.allCount > 0 ? prog : null,
-    addControl: addSubtaskBtn,
+    addControl: addSubtaskSplit,
     search: uiState.search ?? '',
     searchOpen: Boolean(uiState.searchOpen || uiState.search),
     searchPlaceholder: 'Filter subtasks...',
@@ -171,6 +184,33 @@ export function renderTaskHeader(
   controllers.push(subtasksSection)
   card.appendChild(subtasksSection.el)
   mount()
+}
+
+/**
+ * Makes `picked` a direct subtask of `target`, in `target`'s project (which cascades to `picked`'s
+ * descendants; they keep their parents, so the subtree moves intact). Both are re-read first:
+ * either may have been renamed, moved or deleted while the picker was open.
+ */
+function moveUnderTask(ctx: UiContext, picked: TaskRecord, target: TaskRecord): void {
+  const { store, mutations } = ctx
+  const moved = latestEntity(ctx, picked)
+  const parent = latestEntity(ctx, target)
+  if (!store.getTask(moved.originalName) || !store.getTask(parent.originalName)) {
+    ctx.showToast('Could not move the task: it no longer exists.', 'warning')
+    return
+  }
+  const block = createSubtaskLinkCheck(parent, store.getAllTasks())(moved)
+  if (block === 'self' || block === 'ancestor') {
+    ctx.showToast(`${moved.ticketId} is now a parent of ${parent.ticketId}, so it cannot be its subtask.`, 'warning')
+    return
+  }
+  reportFailure(
+    ctx,
+    mutations.updateTaskFields(moved.originalName, {
+      parentTask: parent.originalName,
+      ...((moved.project ?? '').toLowerCase() !== (parent.project ?? '').toLowerCase() ? { project: parent.project } : {}),
+    })
+  )
 }
 
 /**
