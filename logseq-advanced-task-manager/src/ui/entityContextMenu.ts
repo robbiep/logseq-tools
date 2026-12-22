@@ -30,6 +30,7 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { confirmConvertToPage, convertEntity } from './conversion'
 import { createCheckboxBox, CUSTOM_PROPERTY_TYPE_ICONS, openCustomPropertyEditor } from './customPropertyFields'
+import { isPointerClick } from './dom'
 import {
   latestEntity,
   openEntityDatesDialog,
@@ -49,6 +50,8 @@ export interface EntityContextMenuOptions {
    * deletes the open page.
    */
   onEntityPage?: boolean
+  /** The trigger was clicked with the mouse: `Esc` does not focus it, nor does closing by a second click (T-21157). */
+  fromPointer?: boolean
 }
 
 /** Set on the trigger while its menu is open (keeps a hover-only handle visible, see `styles.ts`). */
@@ -188,7 +191,10 @@ export function openEntityContextMenu(
   // A press on a drag handle fires no `mousedown` (the drag engine cancels its `pointerdown`),
   // so popovers open elsewhere do not see it as an outside click: close them here.
   closeAllPopovers()
-  if (wasOpenHere) return
+  if (wasOpenHere) {
+    if (opts.fromPointer) anchor.blur()
+    return
+  }
 
   const entity = latestEntity(ctx, rendered)
   const { pop, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
@@ -406,7 +412,9 @@ export function openEntityContextMenu(
     buttons[next].focus()
   })
 
-  attachGlobalListeners(() => anchor.focus({ preventScroll: true }))
+  attachGlobalListeners(() => {
+    if (!opts.fromPointer) anchor.focus({ preventScroll: true })
+  })
   showActions()
 }
 
@@ -425,7 +433,7 @@ export function createEntityMenuButton(ctx: UiContext, entity: EntityRecord): HT
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    openEntityContextMenu(ctx, entity, btn, { onEntityPage: true })
+    openEntityContextMenu(ctx, entity, btn, { onEntityPage: true, fromPointer: isPointerClick(e) })
   })
   return btn
 }

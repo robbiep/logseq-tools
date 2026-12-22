@@ -141,6 +141,26 @@ describe('(i) Page Info popover (RED-1)', () => {
     expect(document.activeElement).toBe(btn)
   })
 
+  it('does not leave (i) focused after a mouse click, on Esc or a second click (T-21157)', () => {
+    const { container } = mountTaskHeader()
+    const btn = infoButton(container)
+    // The browser focuses a button on mousedown; keyboard clicks have `detail` 0.
+    const mouseClick = () => {
+      btn.focus()
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+    }
+    mouseClick()
+    expect(infoPopover()).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(infoPopover()).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+
+    mouseClick()
+    mouseClick()
+    expect(infoPopover()).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
   it('closes on outside click (not inside), leaving focus where the user clicked or un-focused', async () => {
     const { container } = mountTaskHeader()
     const btn = infoButton(container)

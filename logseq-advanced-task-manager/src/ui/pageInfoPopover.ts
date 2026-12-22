@@ -3,6 +3,7 @@ import { parseEntityPageName } from '../model/naming'
 import type { EntityRecord } from '../model/types'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
+import { isPointerClick } from './dom'
 import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { closeAllPopovers, POPOVER_KEYS } from './popoverManager'
@@ -25,7 +26,8 @@ import { bindTextSelectionGuard } from './textSelectionGuard'
  * call `closePageInfoPopoverIn(root)` before discarding the button, so the popover never
  * outlives its anchor. Focus returns to `(i)` only when the popover is dismissed from the keyboard
  * or its own controls (`Esc`, `(i)` again, the Clones pill), never on an outside mousedown or when
- * something else closes it.
+ * something else closes it. A mouse click on `(i)` never leaves it focused: neither `Esc` after it
+ * nor a second click does (T-21157).
  */
 
 /** Set on the button while its popover is open (mousedowns on it do not count as outside). */
@@ -53,17 +55,28 @@ export function createPageInfoButton(ctx: UiContext, entity: EntityRecord): HTML
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    togglePageInfoPopover(ctx, entity, btn)
+    togglePageInfoPopover(ctx, entity, btn, isPointerClick(e))
   })
   return btn
 }
 
-/** Opens the Page Info popover under `anchor`, or closes it when it is already open there. */
-export function togglePageInfoPopover(ctx: UiContext, rendered: EntityRecord, anchor: HTMLElement): void {
+/**
+ * Opens the Page Info popover under `anchor`, or closes it when it is already open there.
+ * `fromPointer`: toggled with the mouse, so `anchor` is not left focused.
+ */
+export function togglePageInfoPopover(
+  ctx: UiContext,
+  rendered: EntityRecord,
+  anchor: HTMLElement,
+  fromPointer = false
+): void {
   const wasOpenHere = activeInfo?.anchor === anchor
   if (wasOpenHere) activeInfo?.dismiss()
   closeAllPopovers()
-  if (wasOpenHere) return
+  if (wasOpenHere) {
+    if (fromPointer) anchor.blur()
+    return
+  }
 
   const entity = latestEntity(ctx, rendered)
   const { pop, close, attachGlobalListeners, onClose, reposition } = createBasePopover(
@@ -112,7 +125,7 @@ export function togglePageInfoPopover(ctx: UiContext, rendered: EntityRecord, an
   pop.appendChild(createPageInfoContent(ctx, entity, dismiss))
   reposition()
   attachGlobalListeners(() => {
-    restoreFocus = true
+    restoreFocus = !fromPointer
   })
   pop.focus()
 }
