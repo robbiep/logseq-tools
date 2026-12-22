@@ -5873,9 +5873,10 @@ ${tableLayoutCss()}
   flex: 0 1 auto;
 }
 
-/* The popover can be short, and only its list shrinks: a taller field would push Send out of it. */
+/* Only the list shrinks, so a taller field would push Send out of a short popover. That gets at
+   least about half the window (planCommentsPopover); 95px covers its header, padding and gaps. */
 .latm-comments-popover .latm-comment-composer .latm-comment-field::after {
-  max-height: min(140px, 35vh);
+  max-height: min(140px, 50vh - 95px);
 }
 
 /* ---------- Row Checkboxes, Selection, Bulk Bar, Sort UI & Remove-Sort Modal ---------- */

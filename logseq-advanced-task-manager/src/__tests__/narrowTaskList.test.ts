@@ -190,7 +190,7 @@ describe('RED-14 narrow List view rows: real computed styles', () => {
       const left = rowOf(ticket).querySelector('.latm-task-row-left')!
       const kinds = Array.from(left.children)
         // `Add comment` is hidden under `@media (hover: hover)`, which jsdom does not apply.
-        .filter((el) => isShown(el) && !el.matches('.latm-hover-reveal'))
+        .filter((el) => isShown(el) && !el.matches('.latm-row-comments-btn.latm-hover-reveal'))
         .map((el) => {
           if (el.hasAttribute('data-latm-drag-handle')) return 'handle'
           if (el.hasAttribute('data-latm-subtask-toggle')) return 'subtasks'
