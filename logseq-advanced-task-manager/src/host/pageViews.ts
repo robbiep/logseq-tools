@@ -5,6 +5,7 @@ import { sameUuid } from '../data/uuid'
 import { parseEntityPageName } from '../model/naming'
 import { deferRenderWhileTitleEditing } from '../ui/titleEditGuard'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
+import { isCommentsOnlyChange } from '../data/store'
 import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
 import {
   cloneFilterState,
@@ -56,6 +57,7 @@ import {
   type HubTempViewRequest,
   type TasksHubState,
 } from '../ui/tasksHub'
+import { patchEntityTasksSection } from '../ui/entityTasksSection'
 import { clearGroupedListResources } from '../ui/groupedList'
 import { closeAllPopovers, closePopoversAnchoredIn } from '../ui/popoverManager'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
@@ -372,7 +374,7 @@ export class PageViewsManager {
 
   /**
    * Brings a mounted Hub up to the current store version. When the only change since its
-   * last render is one task's update (`store.lastChange`, S6.7) and `allowPatch`, the Hub is
+   * last render is one entity's update (`store.lastChange`, S6.7) and `allowPatch`, the Hub is
    * patched in place (`patchTasksHub`: the edited row and the counts); otherwise, or when the
    * patch declines, it is fully re-rendered.
    */
@@ -388,7 +390,7 @@ export class PageViewsManager {
     const change = store.lastChange
     const patched =
       allowPatch &&
-      change.kind === 'task-updated' &&
+      change.kind !== 'full' &&
       change.version === store.version &&
       mount.renderedVersion === store.version - 1 &&
       patchTasksHub(mount.mountEl, state, change)
@@ -1158,6 +1160,22 @@ export class PageViewsManager {
   }
 
   /**
+   * When all that changed since the header's last render is a comment on another task, updates that
+   * task's row in the header's list in place (T-21183.5). `false`: render the header.
+   */
+  private patchSubtaskComments(mounted: MountedView, entity: EntityRecord): boolean {
+    const { version, lastChange: change } = this.ctx.store
+    return (
+      change.kind === 'task-updated' &&
+      change.version === version &&
+      mounted.renderedVersion === version - 1 &&
+      change.lowerName !== entity.lowerName &&
+      isCommentsOnlyChange(change) &&
+      patchEntityTasksSection(mounted.mountEl, change)
+    )
+  }
+
+  /**
    * Renders a mounted detail view's header (when `force`, or when `store.version` moved since
    * its last render, so unchanged scans cause zero DOM churn) and keeps its Comments and Status
    * Change History sections (and, in the main view, its Wide right rail) placed and current.
@@ -1168,7 +1186,8 @@ export class PageViewsManager {
     ui: EntityViewUiState,
     force: boolean
   ): void {
-    if (
+    if (this.patchSubtaskComments(mounted, entity)) mounted.renderedVersion = this.ctx.store.version
+    else if (
       (force || mounted.renderedVersion !== this.ctx.store.version) &&
       // DT-4: never replace the header's title input mid-edit; catch up once the edit ends.
       !deferRenderWhileTitleEditing(mounted.mountEl, this.rerenderAfterTitleEdit)
@@ -1980,7 +1999,7 @@ export class PageViewsManager {
     const entry = this.mountedSidebarHubs.get(itemEl)
     if (!entry) return
     entry.cleanupReadOnly()
-    clearTasksHubResources(entry.mountEl)
+    this.clearMountResources(entry.mountEl)
     entry.mountEl.remove()
     this.mountedSidebarHubs.delete(itemEl)
   }
@@ -2171,6 +2190,8 @@ export class PageViewsManager {
    * controllers, selection controllers and their document listeners) before it is removed.
    */
   private clearMountResources(mountEl: HTMLElement): void {
+    // Popovers render on <body>, and keyboard navigation sends no outside mousedown.
+    closePopoversAnchoredIn(mountEl)
     clearTasksHubResources(mountEl)
     clearGroupedListResources(mountEl)
     clearProjectSelectionResources(mountEl)
@@ -2185,8 +2206,6 @@ export class PageViewsManager {
     this.detachHubReadOnlyGuards()
     this.detachEntityWideObserver()
     if (this.mountedMain) {
-      // Pickers render on <body> and keyboard navigation sends no outside mousedown.
-      closePopoversAnchoredIn(this.mountedMain.mountEl)
       if (this.mountedMain.railEl) closePopoversAnchoredIn(this.mountedMain.railEl)
       this.clearMountResources(this.mountedMain.mountEl)
     }

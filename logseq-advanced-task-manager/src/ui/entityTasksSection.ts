@@ -1,8 +1,14 @@
+import type { TaskUpdatedChange } from '../data/store'
 import type { EntityRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
-import { clearGroupedListResources } from './groupedList'
+import {
+  clearGroupedListResources,
+  patchGroupedList,
+  renderGroupedList,
+  type GroupedListOptions,
+} from './groupedList'
 import { createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
@@ -81,8 +87,11 @@ export interface EntityTasksSectionOptions {
    * and names the sort in its title. Re-read on every Display `refresh()`. Omit when there is no sort.
    */
   displaySortLabel?: () => string | null
-  /** Renders the (filtered) list into `listWrap`, using `bulkBarHost` mounted above the scroller. */
-  renderList: (listWrap: HTMLElement, bulkBarHost: HTMLElement) => void
+  /**
+   * The options to render the (filtered) list with now, read again for every render and in-place
+   * patch. `bulkBarHost` is mounted above the scroller; `rerender` renders the list again.
+   */
+  listOptions: (bulkBarHost: HTMLElement, rerender: () => void) => GroupedListOptions
 }
 
 export interface EntityTasksSection {
@@ -185,6 +194,8 @@ interface LiveSection {
   refreshList: () => void
   /** Re-applies the Display button's sort indicator (`displaySortLabel`). */
   syncDisplayIndicator: () => void
+  /** `patchGroupedList` for the section's list; `false` while it is collapsed. */
+  patchList: (change: TaskUpdatedChange) => boolean
   /** Re-syncs scroll edge shadows after programmatic scroll restoration. */
   updateScrollShadows: () => void
 }
@@ -211,6 +222,15 @@ let activeDisplay: {
   render: () => void
   reposition: () => void
 } | null = null
+
+/**
+ * Applies one task's store change to the list of the header rendered in `owner`, without
+ * re-rendering the header (`patchGroupedList`). `false`: the header must be rendered again. Only for
+ * changes the rest of the header doesn't show (`isCommentsOnlyChange`).
+ */
+export function patchEntityTasksSection(owner: HTMLElement, change: TaskUpdatedChange): boolean {
+  return liveSections.get(owner)?.patchList(change) ?? false
+}
 
 /** Closes the Display popover opened from the header rendered in `owner` (header unmount). */
 export function closeTasksDisplayPopoverIn(owner: HTMLElement): void {
@@ -463,6 +483,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   controls.appendChild(opts.addControl)
   header.appendChild(controls)
 
+  let patchList: LiveSection['patchList'] = () => false
   let updateScrollShadows = () => {}
   let destroy = () => {}
 
@@ -480,9 +501,14 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     const shadows = bindScrollShadows(shell, { content: listWrap })
     updateScrollShadows = () => shadows.update()
     refreshList = () => {
-      opts.renderList(listWrap, bulkBarHost)
+      renderGroupedList(listWrap, ctx, listOptions())
       shadows.update()
     }
+    const listOptions = () =>
+      opts.listOptions(bulkBarHost, () => {
+        if (listWrap.isConnected) refreshList()
+      })
+    patchList = (change) => patchGroupedList(listWrap, listOptions(), change)
 
     section.append(bulkBarHost, shell)
     refreshList()
@@ -509,6 +535,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     renderDisplayBody: opts.renderDisplayBody,
     refreshList,
     syncDisplayIndicator,
+    patchList,
     updateScrollShadows,
   }
   liveSections.set(opts.owner, live)

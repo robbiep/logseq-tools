@@ -408,6 +408,7 @@ export type UiIconName =
   | 'status'
   | 'star'
   | 'openPanel'
+  | 'comment'
   | 'selectCircle'
   | 'info'
 
@@ -625,6 +626,9 @@ export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVG
         ...common,
         'stroke-width': '1.45',
       })
+      break
+    case 'comment':
+      addPath(doc, svg, 'M2.5 3.5H13.5V11H7.5L4.5 13.5V11H2.5V3.5Z', common)
       break
     case 'text':
       addPath(doc, svg, 'M3 4H11M7 4V12.5M10.5 7.5H14M12.2 7.5V12.5', {

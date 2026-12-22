@@ -23,6 +23,8 @@ import { stopEvents, stopTypingEvents } from './popoverPosition'
 export interface CommentThread {
   el: HTMLElement
   focusComposer: () => void
+  /** The entity as cached now, e.g. renamed; `null` when its page is gone. */
+  currentEntity: () => EntityRecord | null
   /**
    * `Esc` for a host popover that listens on the document (and so sees the key first): closes the
    * page autocomplete, else cancels an open edit or delete confirmation. `false` when there was
@@ -212,6 +214,7 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
   return {
     el,
     focusComposer: () => composer.field.focus(),
+    currentEntity,
     handleEscape: () => {
       if (composer.field.closeAutocomplete()) return true
       const open = rows.filter((row) => row.isOpen())

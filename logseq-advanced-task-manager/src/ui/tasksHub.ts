@@ -87,7 +87,8 @@ import {
   resolveStatusDefinition,
   SETTINGS_STATUS_GROUP_ORDER,
 } from '../model/workflows'
-import type { TaskUpdatedChange } from '../data/store'
+import { isCommentsOnlyChange, type EntityUpdatedChange, type TaskUpdatedChange } from '../data/store'
+import { createCommentsTrigger, openCommentsPopover, updateCommentsTriggers } from './commentsPopover'
 import type { UiContext } from './context'
 import {
   openEntityDatesDialog,
@@ -475,19 +476,32 @@ export function clearTasksHubResources(container: HTMLElement): void {
 }
 
 /**
- * Applies a single-task store change to a Hub that `renderTasksHub` rendered into `container`
+ * Applies a single-entity store change to a Hub that `renderTasksHub` rendered into `container`
  * from the previous store version, without re-rendering it (S6.7): the Tasks list patches the
  * edited row in place (`patchGroupedList`), and the status-tab and saved-view counts are
- * updated in place. Returns `false`, changing nothing in the list, when a full
- * `renderTasksHub` is needed: another pane is shown, or the list cannot be patched (the task
- * moves, enters or leaves the view, ...). The caller must then re-render.
+ * updated in place. The Projects pane only patches a project's comment count. Returns `false`,
+ * changing nothing in the list, when a full `renderTasksHub` is needed: the pane doesn't show the
+ * change that way, or the list cannot be patched (the task moves, enters or leaves the view, ...).
+ * The caller must then re-render.
  */
 export function patchTasksHub(
   container: HTMLElement,
   state: TasksHubState,
-  change: TaskUpdatedChange
+  change: EntityUpdatedChange
 ): boolean {
-  if (state.activePane !== 'tasks') return false
+  if (state.activePane === 'projects') {
+    // Any other change can alter a project row's controls or place; so can `edited::` when sorting by it.
+    if (
+      change.kind !== 'project-updated' ||
+      state.projectFilter.sortBy === 'edited' ||
+      !isCommentsOnlyChange(change)
+    ) {
+      return false
+    }
+    updateCommentsTriggers(container, change.next)
+    return true
+  }
+  if (state.activePane !== 'tasks' || change.kind !== 'task-updated') return false
   const patcher = tasksPanePatchers.get(container)
   return patcher ? patcher(change) : false
 }
@@ -3631,6 +3645,13 @@ function bindProjectCellAction(btn: HTMLButtonElement, property: string, open: (
   })
 }
 
+/** A project row's or card's comments button (T-21183.5). */
+function createProjectCommentsTrigger(ctx: UiContext, proj: ProjectRecord): HTMLButtonElement {
+  const btn = createCommentsTrigger(ctx.doc, proj)
+  bindProjectCellAction(btn, 'comments', () => openCommentsPopover(ctx, proj, btn))
+  return btn
+}
+
 function renderProjectsTable(
   container: HTMLElement,
   projects: ProjectRecord[],
@@ -3693,6 +3714,7 @@ function renderProjectsTable(
       lead: [selection?.registerItem(proj, row), createProjectDragHandle(doc, proj)],
       ticketId: proj.ticketId,
       titleArea,
+      trailing: [createProjectCommentsTrigger(ctx, proj)],
     })
 
     const status = createTableStatusCell(doc, st)
@@ -3767,7 +3789,7 @@ function renderProjectsList(
     row.className = 'latm-proj-list-row forbid-edit'
     row.setAttribute('data-latm-project-ticket', proj.ticketId)
 
-    // Left cluster: Priority icon + P-N + Status icon + Title + Progress pill
+    // Left cluster: Priority icon + P-N + Status icon + Title + Progress pill + Comments
     const left = doc.createElement('div')
     left.className = 'latm-proj-list-left'
 
@@ -3826,7 +3848,7 @@ function renderProjectsList(
 
     if (selection) left.appendChild(selection.registerItem(proj, row))
     left.appendChild(createProjectDragHandle(doc, proj))
-    left.append(prioBtn, ticket, statusBtn, titleArea, progPill)
+    left.append(prioBtn, ticket, statusBtn, titleArea, progPill, createProjectCommentsTrigger(ctx, proj))
 
     // Right cluster: Labels (up to 2 + +N) + Dates + Quick +Task
     const right = doc.createElement('div')
@@ -4052,7 +4074,7 @@ function renderProjectsGrid(
       e.stopPropagation()
       openEntityDatesDialog(ctx, proj, datesBtn, dateSideFromEvent(e))
     })
-    footRight.appendChild(datesBtn)
+    footRight.append(datesBtn, createProjectCommentsTrigger(ctx, proj))
     const addTaskBtn = doc.createElement('button')
     addTaskBtn.type = 'button'
     addTaskBtn.className = 'latm-icon-btn forbid-edit'
