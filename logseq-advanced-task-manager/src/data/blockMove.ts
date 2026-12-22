@@ -1,4 +1,11 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
+import {
+  findCommentsContainers,
+  isCommentsContainerContent,
+  planCommentMerge,
+  type CommentsContainer,
+} from '../model/comments'
+import { sameUuid } from './uuid'
 
 export interface MoveBlocksOptions {
   /**
@@ -19,7 +26,8 @@ export interface MoveBlocksOptions {
  * children: false })` places `src` and its subtree right after `target` as a sibling, across
  * pages, with all UUIDs intact. `children: true` would nest it under `target` instead.
  *
- * - Blocks land after the page's last top-level block.
+ * - Blocks land after the page's last top-level block, or directly above its `## Comments` block
+ *   (`model/comments.ts`), so the page stays ordered as properties, notes, comments.
  * - The target page must exist; it is never created (an unknown name throws).
  * - When the page has no top-level block to anchor on (a transient `null`/`[]` tree right after
  *   creation), a temporary empty anchor is appended and removed again once the moves finish.
@@ -43,13 +51,14 @@ export async function moveBlocksToPageEnd(
 
   const targetBlocks = await logseq.Editor.getPageBlocksTree(targetPage.uuid)
   const topLevel = Array.isArray(targetBlocks) ? targetBlocks : []
-  let anchorUuid: string | null = null
-  for (let i = topLevel.length - 1; i >= 0; i--) {
-    const blk = topLevel[i]
-    if (blk?.uuid) {
-      anchorUuid = blk.uuid
-      break
-    }
+  const commentsAt = topLevel.findIndex((blk) => isCommentsContainerContent(blk?.content))
+  const notes = commentsAt === -1 ? topLevel : topLevel.slice(0, commentsAt)
+  let anchorUuid: string | null = notes.filter((blk) => blk?.uuid).at(-1)?.uuid ?? null
+  // Nothing above the comments: the first block goes before them, the rest after that one.
+  let before = false
+  if (!anchorUuid && commentsAt !== -1) {
+    anchorUuid = topLevel[commentsAt].uuid
+    before = true
   }
   let tempAnchorUuid: string | null = null
   if (!anchorUuid) {
@@ -65,8 +74,9 @@ export async function moveBlocksToPageEnd(
   try {
     for (const srcUuid of sourceBlockUuids) {
       assertCurrent()
-      await logseq.Editor.moveBlock(srcUuid, anchorUuid, { before: false, children: false })
+      await logseq.Editor.moveBlock(srcUuid, anchorUuid, { before, children: false })
       anchorUuid = srcUuid
+      before = false
     }
   } finally {
     // Moves are siblings of the anchor (`children: false`), so it never owns moved blocks and is
@@ -86,4 +96,69 @@ export async function moveBlocksToPageEnd(
       throw new Error('the moved blocks could not be confirmed on the target page')
     }
   }
+}
+
+/**
+ * Moves every comment of `sources` (another page's comments containers) into the one container of
+ * `targetPageUuid`, oldest first by `created::`, and resolves that container as read back. Moved
+ * with `moveBlock`, so each comment keeps its uuid, timestamps and nested blocks.
+ *
+ * - A page without a container gets the first source container itself, at its end.
+ * - Further containers of the target page (a sync conflict) are merged and removed as well.
+ * - Emptied source containers stay behind: the caller deletes their page.
+ * - Throws when the target can't be read or a comment is not confirmed in the container; as with
+ *   `moveBlocksToPageEnd`, whatever was moved by then stays moved and nothing is lost.
+ */
+export async function moveCommentsToPage(
+  targetPageUuid: string,
+  sources: ReadonlyArray<CommentsContainer>,
+  opts: MoveBlocksOptions & { dateFormat?: string } = {}
+): Promise<CommentsContainer | null> {
+  if (sources.length === 0) return null
+  const assertCurrent = opts.assertCurrent ?? (() => {})
+  const readContainers = async (): Promise<CommentsContainer[]> => {
+    const tree = await logseq.Editor.getPageBlocksTree(targetPageUuid)
+    if (!Array.isArray(tree)) throw new Error('the target page could not be read')
+    return findCommentsContainers(tree)
+  }
+
+  const own = await readContainers()
+  let target = own[0]
+  let others = [...own.slice(1), ...sources]
+  if (!target) {
+    await moveBlocksToPageEnd(targetPageUuid, [sources[0].uuid], opts)
+    target = sources[0]
+    others = sources.slice(1)
+  }
+
+  const moves = planCommentMerge(
+    target.children,
+    others.map((container) => container.children),
+    opts.dateFormat
+  )
+  for (const { uuid, anchorUuid, before } of moves) {
+    assertCurrent()
+    await logseq.Editor.moveBlock(uuid, anchorUuid ?? target.uuid, {
+      before,
+      children: anchorUuid === null,
+    })
+  }
+
+  const after = await readContainers()
+  const merged = after.find((container) => sameUuid(container.uuid, target.uuid))
+  const leftovers = after.filter((container) => container !== merged)
+  if (
+    !merged ||
+    leftovers.some((container) => container.children.length > 0) ||
+    [...target.children, ...moves].some(
+      ({ uuid }) => !merged.children.some((child) => sameUuid(child.uuid, uuid))
+    )
+  ) {
+    throw new Error('the moved comments could not be confirmed on the target page')
+  }
+  for (const { uuid } of leftovers) {
+    assertCurrent()
+    await logseq.Editor.removeBlock(uuid)
+  }
+  return merged
 }

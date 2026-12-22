@@ -72,6 +72,8 @@ interface DeferredEditedPage {
   initialStatus: string | undefined
   /** Changed blocks of the page seen while deferred; editing any of them keeps it deferred. */
   blockUuids: Set<string>
+  /** Those whose latest change was not an undo/redo. None left: nothing to stamp any more. */
+  editedUuids: Set<string>
 }
 
 /** Delay of the safety re-check scheduled when a page is first deferred (as `TicketReconciler`). */
@@ -150,6 +152,24 @@ export function isHistoryTx(txMeta: unknown): boolean {
   return meta['undo?'] === true || meta['redo?'] === true || meta.undo === true || meta.redo === true
 }
 
+/**
+ * The db ids of the pages that blocks were moved away from in a transaction. Its `blocks` name only
+ * the page a moved block is on now, so without this the page it left (e.g. one that lost its last
+ * comment to a drag, or to the undo of one) would keep showing it.
+ */
+function pagesLeftIn(txData: unknown): number[] {
+  if (!Array.isArray(txData)) return []
+  const ids = new Set<number>()
+  for (const datom of txData as unknown[]) {
+    if (!Array.isArray(datom)) continue
+    const [, attr, value, , added] = datom as unknown[]
+    if (added !== false || typeof value !== 'number') continue
+    // Logseq strips the namespace of `:block/page` for plugins.
+    if (typeof attr === 'string' && /^(?::?block\/)?page$/.test(attr)) ids.add(value)
+  }
+  return Array.from(ids)
+}
+
 function nameOf(entity:{ originalName?: unknown; name?: unknown } | null | undefined): string | null {
   const name = entity?.originalName || entity?.name
   return typeof name === 'string' && name ? name : null
@@ -203,13 +223,20 @@ export class DbChangeProcessor {
    * status transition or syncs linked `TODO`s. Any such write would push a new entry onto
    * Logseq's undo stack, clearing its redo stack and recording the undone change as a new one.
    * Its blocks still go to the reconciler (DT-6, see `processBatch`).
+   *
+   * `txData`: the transaction's datoms, for the pages blocks were moved away from (`pagesLeftIn`).
+   * Those are only refreshed, never stamped.
    */
   public enqueue(
     blocks: BlockEntity[] | null | undefined,
-    opts: { fromHistory?: boolean } = {}
+    opts: { fromHistory?: boolean; txData?: unknown } = {}
   ): void {
     if (this.destroyed) return
     const fromHistory = opts.fromHistory === true
+    for (const pageId of pagesLeftIn(opts.txData)) {
+      this.pendingPageIds.add(pageId)
+      if (fromHistory) this.pendingHistoryPageIds.add(pageId)
+    }
     if (Array.isArray(blocks)) {
       for (const blk of blocks) {
         if (!blk) continue
@@ -458,6 +485,16 @@ export class DbChangeProcessor {
       })
       if (!ok) return
     }
+    // An edit undone before this batch ran leaves nothing to stamp, and the stamp would clear
+    // Logseq's redo stack: a page stays edited only while one of its blocks last changed otherwise.
+    const editedUuids = new Set(blockBatch.map((b) => b.uuid))
+    for (const name of historyPages) {
+      const uuids = pageBlocks.get(name)
+      if (uuids && !Array.from(uuids).some((uuid) => editedUuids.has(uuid))) editedPages.delete(name)
+    }
+    for (const entry of this.deferredEditedPages.values()) {
+      for (const { uuid } of historyBlocks) entry.editedUuids.delete(uuid)
+    }
     const pageBatch = Array.from(changedPages)
     const editedPageBatch = Array.from(editedPages)
 
@@ -490,7 +527,15 @@ export class DbChangeProcessor {
       }
     }
 
-    if (!(await this.processEditedPages(editedPageBatch, statusBefore, pageBlocks, runStage))) {
+    if (
+      !(await this.processEditedPages(
+        editedPageBatch,
+        statusBefore,
+        pageBlocks,
+        editedUuids,
+        runStage
+      ))
+    ) {
       return
     }
 
@@ -531,6 +576,7 @@ export class DbChangeProcessor {
     editedPageBatch: string[],
     statusBefore: Map<string, string | undefined>,
     pageBlocks: Map<string, Set<string>>,
+    batchEditedUuids: ReadonlySet<string>,
     runStage: StageRunner
   ): Promise<boolean> {
     const handled = new Set<string>()
@@ -541,11 +587,20 @@ export class DbChangeProcessor {
       const ok = await runStage('touch-edited', async () => {
         const deferred = this.deferredEditedPages.get(lower)
         const blockUuids = new Set(deferred?.blockUuids)
-        for (const uuid of pageBlocks.get(pageName) ?? []) blockUuids.add(uuid)
+        const editedUuids = new Set(deferred?.editedUuids)
+        for (const uuid of pageBlocks.get(pageName) ?? []) {
+          blockUuids.add(uuid)
+          if (batchEditedUuids.has(uuid)) editedUuids.add(uuid)
+        }
         // The baseline is the status from before editing started, never a partial one.
         const initialStatus = deferred ? deferred.initialStatus : statusBefore.get(pageName)
         if (await isAnyBlockActivelyEditing(Array.from(blockUuids), this.deps.getHostDoc())) {
-          this.deferredEditedPages.set(lower, { pageName, initialStatus, blockUuids })
+          this.deferredEditedPages.set(lower, {
+            pageName,
+            initialStatus,
+            blockUuids,
+            editedUuids,
+          })
           deferredNow = true
           return
         }
@@ -563,7 +618,8 @@ export class DbChangeProcessor {
   /**
    * Stamp each deferred page (except `skip`, lower-case names already handled by the caller)
    * that is no longer being edited, after re-reading it so the comparison uses the settled
-   * status. Pages still being edited stay deferred and get another re-check.
+   * status. Pages still being edited stay deferred and get another re-check. A page whose deferred
+   * edits were all undone is dropped without a stamp, which would clear Logseq's redo stack.
    */
   private async settleDeferredPages(skip: Set<string>, runStage: StageRunner): Promise<boolean> {
     for (const [lower, entry] of Array.from(this.deferredEditedPages)) {
@@ -574,6 +630,7 @@ export class DbChangeProcessor {
       // A graph switch clears the map; skip entries dropped while awaiting.
       if (this.deferredEditedPages.get(lower) !== entry) continue
       this.deferredEditedPages.delete(lower)
+      if (entry.editedUuids.size === 0) continue
       if (!(await runStage('refresh-pages', () => this.deps.store.refreshPages([entry.pageName])))) {
         return false
       }
