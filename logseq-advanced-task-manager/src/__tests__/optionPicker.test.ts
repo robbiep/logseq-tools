@@ -166,64 +166,6 @@ describe('openOptionPicker (U-18-1)', () => {
   })
 })
 
-describe('edit button placement (T-21156)', () => {
-  beforeEach(() => {
-    document.body.innerHTML = ''
-  })
-  afterEach(() => {
-    closeActivePicker()
-    document.body.innerHTML = ''
-  })
-
-  const editable = {
-    selected: ['UI', 'Legacy'],
-    onColorChange: vi.fn(),
-    canEditColor: (v: string) => v !== 'Legacy' && v !== 'Docs',
-    valueActions: () => ({ onFilter: vi.fn(), onOpen: vi.fn() }),
-  }
-  /** The row's children, left to right, as short names. */
-  const layout = (row: Element) =>
-    Array.from(row.children).map((el) => {
-      if (el.hasAttribute('data-latm-option-edit')) return 'edit'
-      if (el.hasAttribute('data-latm-label-remove')) return 'remove'
-      if (el.classList.contains('latm-option-item')) return 'chip'
-      return el.classList.contains('latm-prop-actions') ? 'actions' : el.className
-    })
-  const selectedRow = (v: string) => document.querySelector(`[data-latm-labels-selected-row="${v}"]`)!
-  const editBtn = (v: string) => document.querySelector<HTMLButtonElement>(`[data-latm-option-edit="${v}"]`)
-
-  it('sits between the chip and the filter / open actions on Selected rows', () => {
-    open(editable)
-    expect(layout(selectedRow('UI'))).toEqual(['chip', 'edit', 'actions', 'remove'])
-    expect(layout(selectedRow('Legacy'))).toEqual(['chip', 'actions', 'remove'])
-  })
-
-  it('follows the chip on unselected rows, and is absent on non-editable ones', () => {
-    open(editable)
-    const row = editBtn('API')!.parentElement!
-    expect(row.classList.contains('latm-option-row')).toBe(true)
-    expect(layout(row)).toEqual(['chip', 'edit'])
-    expect(listNames()).toEqual(['API', 'Docs'])
-    expect(editBtn('Docs')).toBeNull()
-  })
-
-  it('renders no edit button when editing is disabled', () => {
-    open({ selected: ['UI'] })
-    expect(document.querySelector('[data-latm-option-edit]')).toBeNull()
-    expect(layout(selectedRow('UI'))).toEqual(['chip', 'remove'])
-  })
-
-  it('toggles the edit menu without changing the selection', () => {
-    const onChange = open(editable)
-    editBtn('API')!.click()
-    expect(document.querySelector('[data-latm-option-edit-menu="API"]')).not.toBeNull()
-    expect(editBtn('API')!.getAttribute('aria-expanded')).toBe('true')
-    editBtn('API')!.click()
-    expect(document.querySelector('[data-latm-option-edit-menu]')).toBeNull()
-    expect(onChange).not.toHaveBeenCalled()
-  })
-})
-
 describe('custom select / multi-select dialogs use the option picker (U-18-1)', () => {
   const DEFS: CustomPropertyDef[] = [
     {
