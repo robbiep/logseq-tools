@@ -203,9 +203,9 @@ Every status belongs to one of three fixed groups, which users cannot create, re
 2. `TODO` (`unstarted`, Active group, open circle, grey)
 3. `In Progress` (`started`, Active group, half circle, blue)
 4. `In Review` (`started`, Active group, eye, violet)
-5. `Canceled` (`canceled`, Closed group, x circle, grey)
-6. `Duplicate` (`canceled`, Closed group, ban, slate)
-7. `Complete` (`completed`, Closed group, check circle, green)
+5. `Complete` (`completed`, Closed group, check circle, green)
+6. `Canceled` (`canceled`, Closed group, x circle, grey)
+7. `Duplicate` (`canceled`, Closed group, ban, slate)
 
 #### Default Project Statuses
 1. `Backlog` (`backlog`, Backlog group, slate)

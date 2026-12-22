@@ -207,8 +207,8 @@ describe('query & grouping', () => {
       'In Review',
       'TODO',
       'Backlog',
-      'Canceled',
       'Complete',
+      'Canceled',
     ])
 
     const byStatusGroup = groupTasks({
