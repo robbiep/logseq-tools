@@ -1417,6 +1417,19 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 /* ---------- Custom Entity Page Header (Task & Project) ---------- */
+/* U-71: clicking, Shift+Clicking or dragging across the Task/Project page UI never highlights text;
+   only text fields allow selection (Shift+mousedown is also guarded in ui/textSelectionGuard.ts). */
+:is(.latm-entity-header, [data-latm-mount="entity-rail"], .latm-page-info-popover) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+:is(.latm-entity-header, [data-latm-mount="entity-rail"], .latm-page-info-popover)
+  :is(input, textarea, [contenteditable="true"], [contenteditable=""]) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .latm-entity-header {
   margin: 0 0 18px 0;
   padding: var(--latm-header-pad-top, 16px) 18px 16px;
@@ -1549,7 +1562,6 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   font-size: 11.5px;
   font-weight: 600;
   cursor: default;
-  user-select: text;
 }
 
 .latm-identity-spacer {

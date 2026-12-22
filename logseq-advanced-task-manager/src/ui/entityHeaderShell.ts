@@ -51,6 +51,7 @@ import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
 import { stopEvents } from './popoverPosition'
 import { destroyPropsTableFitsIn } from './propsRowFit'
 import { appendRichTitle } from './richTitle'
+import { bindTextSelectionGuard } from './textSelectionGuard'
 import { beginTitleEdit } from './titleEditGuard'
 
 type Entity = TaskRecord | ProjectRecord
@@ -122,6 +123,8 @@ export function createEntityHeaderShell(
 
   const card = doc.createElement('div')
   card.className = 'latm-entity-header forbid-edit'
+  // U-71: Shift+Click on links, controls and rows never highlights text.
+  controllers.push({ destroy: bindTextSelectionGuard(card) })
   const ancestors = createAncestors?.() ?? null
   if (ancestors) controllers.push(ancestors)
   card.append(createIdentityRow(ctx, entity, ancestors?.el ?? null), createTitleRow(ctx, entity, controllers))
