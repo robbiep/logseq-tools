@@ -32,11 +32,25 @@ This repository is a multi-project monorepo containing independent sub-projects 
 
 - **Minimal, scoped diffs:** Match the sub-project's existing conventions, style, and tooling. Avoid drive-by refactors, unrelated formatting, and speculative abstractions.
 - **Testing:** Write or update automated tests for non-trivial logic changes in sub-projects that have a test runner (e.g., Vitest in `logseq-notion-table`, `e2e_test.sh` in `LogSeqToObsidian`). For single-file vanilla JS/DOM Logseq plugins without a test runner, do not force a test framework unless introducing non-trivial pure logic; verify with available checks and document manual Logseq smoke tests.
+- **UI tests:** Test behavior, not appearance. See [UI Testing](#ui-testing) below.
 - **Verification:** Run relevant lint, typecheck, test, or smoke checks in the touched sub-project before finishing. Never claim unverified results; explicitly state what was run and what could not be verified.
 - **Build:** Do not build unless explicitly asked to do so.
 - **Dependencies & shared config:** Reuse existing libraries and tooling. Keep new dependencies justified, and ask before adding heavy dependencies or changing shared/root configuration.
 - **Docs in sync:** Update the sub-project's `README.md` when changes affect its behavior, setup, configuration, CLI, or usage. Document meaningful functionality in the relevant source files, particularly non-obvious runtime behavior, API contracts, data schemas, configuration options, UI hooks, and integration points. Add or update code comments where they clarify intent, explain non-obvious logic, document constraints, or describe expected behavior. Avoid redundant comments that merely restate what the code already makes clear. Documentation must accurately reflect the current implementation.
 - **Secrets & hygiene:** Never read, print, hardcode, or commit secrets (`.env`, API keys, tokens, credentials). Clean up or `.gitignore` temporary and generated artifacts.
+
+### UI Testing
+
+A UI test should fail when behavior breaks and survive a harmless restyle or refactor. If it would not, do not write it.
+
+- **Do test:** interaction results (click, keyboard, focus), data written to the graph, whether content is present/hidden/disabled/selected, accessibility roles and labels, and functional regressions.
+- **Do not test:** static CSS values (colors, fonts, spacing, sizes, placement), stylesheet text or rule order, exact `className` strings, decorative DOM structure, or large markup snapshots. jsdom has no layout engine, so it cannot verify placement anyway.
+- **CSS-only changes, including visual bug fixes:** add no automated test. Cover them in the manual smoke testing plan.
+- **Allowed, because they are behavior:**
+  - Classes that represent real state (hidden, selected, active). Prefer `aria-*`, `hidden`, or `disabled` when the element already exposes them.
+  - Sizes or positions our own code calculates (e.g., label fitting, drag offsets). Prefer testing the calculation as a pure function.
+  - Colors that are user data (e.g., a saved label color persists).
+- **Existing tests:** Some predate this rule; do not copy them as a pattern. Do not remove or rewrite them as part of other work; a dedicated cleanup is planned. If an intended change breaks one, make the smallest update that gets it passing.
 
 ## 6. Git Guardrails
 

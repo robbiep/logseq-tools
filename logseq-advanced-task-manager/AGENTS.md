@@ -185,6 +185,7 @@ Preserve these contracts unless explicitly asked to change them:
 
 ## Testing Expectations
 
+- Follow the root [UI Testing](../AGENTS.md#ui-testing) rules: test behavior, not CSS or placement.
 - Keep all new domain logic pure in `src/model/` with corresponding Vitest tests in `src/__tests__/`.
 - Build `UiContext`s, stores, and mutations in tests with `src/__tests__/helpers/factories.ts` and the `logseq` host with `helpers/logseqFake.ts`. Never add `typeof store.x === 'function'`-style guards (or fallbacks) to production code to tolerate incomplete test stubs; fix the test double instead.
 - Keep host-DOM stability regressions (cross-realm observer filtering, zero DOM churn on repeated scans, popover interactions, cleanup) covered in `src/__tests__/inlinePills.test.ts`.
