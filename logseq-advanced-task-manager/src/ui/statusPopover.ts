@@ -3,6 +3,7 @@ import { orderStatusesByGroup } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
 import { createPropertyActionBar, type PropertyDialogActions } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { isTriggerPress } from './pickerToggle'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import { ListNavigation } from './listNavigation'
 
@@ -121,9 +122,9 @@ export function openStatusPopover(
   }
 
   const onOutside = (e: MouseEvent) => {
-    if (!pop.contains(e.target as Node)) {
-      close()
-    }
+    if (pop.contains(e.target as Node)) return
+    if (isTriggerPress(POPOVER_KEYS.status, e)) return
+    close()
   }
 
   const onKeyDown = (e: KeyboardEvent) => {

@@ -46,11 +46,24 @@ const closeOnOtherOpenKeys = new Set<string>()
 /** Where each open popover registered with `anchor` was opened from (`closePopoversAnchoredIn`). */
 const anchors = new Map<string, { el: Element; mount: Element | null }>()
 
+/** The control a property picker was opened from; matched by `ui/pickerToggle.ts` (T-21158). */
+export interface PopoverTrigger {
+  id: string
+  /** Its tagged control (`<attr>=<value>`), if it has one. */
+  control: string | null
+  surface: Element
+  surfaceKind: string
+  mount: Element | null
+}
+/** Triggers of the open popovers that have one (`setPopoverTrigger`). */
+const triggers = new Map<string, PopoverTrigger>()
+
 /** Drops every trace of `key` from the registry (its `close` has not run yet). */
 function forget(key: string): void {
   activePopovers.delete(key)
   closeOnOtherOpenKeys.delete(key)
   anchors.delete(key)
+  triggers.delete(key)
 }
 
 /**
@@ -116,6 +129,19 @@ export function closePopoversAnchoredIn(root: Element): void {
   for (const [key, { el, mount }] of Array.from(anchors)) {
     if (root.contains(el) || (mount && root.contains(mount))) closePopover(key)
   }
+}
+
+/** Records `trigger` for the popover(s) currently open with `anchor` as their anchor, if any. */
+export function setPopoverTrigger(anchor: Element, trigger: PopoverTrigger): void {
+  for (const [key, { el }] of anchors) if (el === anchor) triggers.set(key, trigger)
+}
+
+export function getPopoverTrigger(key: string): PopoverTrigger | null {
+  return triggers.get(key) ?? null
+}
+
+export function listPopoverTriggers(): Array<[key: string, trigger: PopoverTrigger]> {
+  return Array.from(triggers)
 }
 
 export function isPopoverOpen(key: string): boolean {

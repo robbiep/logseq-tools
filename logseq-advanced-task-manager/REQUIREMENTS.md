@@ -622,6 +622,7 @@ logseq-advanced-task-manager/
     │   ├── pageAutocomplete.ts          # [[Page]] autocomplete for title inputs
     │   ├── pageInfoPopover.ts           # (i) Page Info popover and shared Details rows
     │   ├── pickers.ts                   # Project, Priority, and Labels pickers
+    │   ├── pickerToggle.ts              # Second click on a property trigger dismisses its picker
     │   ├── popoverManager.ts            # Registry of open popovers
     │   ├── popoverPosition.ts           # Anchored popover positioning
     │   ├── projectHeader.ts             # Project Page Header + progress bar + embedded tasks

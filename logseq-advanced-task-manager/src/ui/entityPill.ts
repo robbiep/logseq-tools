@@ -13,7 +13,9 @@ import {
   isStatusClosed,
   resolveStatusDefinition,
 } from '../model/workflows'
+import { entityPickerId } from './entityPropertyDialogs'
 import { createStatusIcon, createUiIcon } from './icons'
+import { togglePicker } from './pickerToggle'
 import { toAnchorRect } from './popoverPosition'
 import { openRenamePopover } from './renamePopover'
 import { appendRichTitle } from './richTitle'
@@ -90,6 +92,7 @@ export function renderEntityPillContent(
   const statusBtn = doc.createElement('button')
   statusBtn.type = 'button'
   statusBtn.className = 'latm-pill-status-btn forbid-edit'
+  statusBtn.setAttribute('data-latm-picker', 'status')
   statusBtn.setAttribute('aria-label', `Change status (${statusDef.name})`)
   statusBtn.title = `${statusDef.name} — click to change status`
   statusBtn.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
@@ -107,14 +110,16 @@ export function renderEntityPillContent(
 
     const targetEntity = entity ?? buildFallbackEntityRecord(fallback, statusDef.name)
 
-    openStatusPopover(doc, toAnchorRect(statusBtn), {
-      entityType: targetEntity.entityType,
-      statuses: getStatusList(targetEntity.entityType, settings),
-      statusGroups: getStatusGroupList(targetEntity.entityType, settings),
-      currentStatus: targetEntity.status,
-      onSelect: (nextStatus) => {
-        void opts.onUpdateStatus(targetEntity, nextStatus)
-      },
+    togglePicker(statusBtn, entityPickerId(targetEntity, 'status'), () => {
+      openStatusPopover(doc, toAnchorRect(statusBtn), {
+        entityType: targetEntity.entityType,
+        statuses: getStatusList(targetEntity.entityType, settings),
+        statusGroups: getStatusGroupList(targetEntity.entityType, settings),
+        currentStatus: targetEntity.status,
+        onSelect: (nextStatus) => {
+          void opts.onUpdateStatus(targetEntity, nextStatus)
+        },
+      })
     })
   })
 

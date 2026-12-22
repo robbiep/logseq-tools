@@ -3617,7 +3617,9 @@ function runProjectRendererCleanups(container: HTMLElement): void {
 }
 
 /** Opens a Projects row control's dialog on click (table cells, List labels), keeping the click away from Logseq. */
-function bindProjectCellAction(btn: HTMLButtonElement, open: (e: MouseEvent) => void): void {
+/** Wires a project row control to the picker of `property`, tagged for `isTriggerPress`. */
+function bindProjectCellAction(btn: HTMLButtonElement, property: string, open: (e: MouseEvent) => void): void {
+  btn.setAttribute('data-latm-picker', property)
   btn.addEventListener('mousedown', (e) => {
     e.preventDefault()
     e.stopPropagation()
@@ -3694,10 +3696,10 @@ function renderProjectsTable(
     })
 
     const status = createTableStatusCell(doc, st)
-    bindProjectCellAction(status.button, () => openEntityStatusDialog(ctx, proj, status.button))
+    bindProjectCellAction(status.button, 'status', () => openEntityStatusDialog(ctx, proj, status.button))
 
     const priority = createTablePriorityCell(doc, proj.priority)
-    bindProjectCellAction(priority.button, () => openEntityPriorityDialog(ctx, proj, priority.button))
+    bindProjectCellAction(priority.button, 'priority', () => openEntityPriorityDialog(ctx, proj, priority.button))
 
     const progress = createTableProgressCell(doc, getProgressFromMap(projectProgress, proj.lowerName))
 
@@ -3717,11 +3719,11 @@ function renderProjectsTable(
     })
     applyDateRangeTitle(target.button, dateRangeFieldsFor('project'), dateValues, store.dateFormat)
     bindDateRangeHalves(target.button)
-    bindProjectCellAction(target.button, (e) => openEntityDatesDialog(ctx, proj, target.button, dateSideFromEvent(e)))
+    bindProjectCellAction(target.button, 'dates', (e) => openEntityDatesDialog(ctx, proj, target.button, dateSideFromEvent(e)))
 
     const labels = createTableLabelsCell(doc, proj.labels, settings.labelColors)
     for (const control of labels.controls) {
-      bindProjectCellAction(control, () => openEntityLabelsDialog(ctx, proj, control))
+      bindProjectCellAction(control, 'labels', () => openEntityLabelsDialog(ctx, proj, control))
     }
 
     row.append(nameCol, status.cell, priority.cell, progress, target.cell, labels.cell)
@@ -3777,6 +3779,7 @@ function renderProjectsList(
     if (proj.priority) {
       prioBtn.style.color = PRIORITY_COLORS[proj.priority]
     }
+    prioBtn.setAttribute('data-latm-picker', 'priority')
     prioBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3792,6 +3795,7 @@ function renderProjectsList(
     statusBtn.className = 'latm-pill-status-btn forbid-edit'
     statusBtn.title = `Status: ${st.name}`
     statusBtn.appendChild(createStatusIcon(doc, st.icon, st.color, 14))
+    statusBtn.setAttribute('data-latm-picker', 'status')
     statusBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3831,18 +3835,18 @@ function renderProjectsList(
     if (proj.labels.length > 0) {
       for (const lb of proj.labels.slice(0, 2)) {
         const chip = createRowLabelPill(doc, 'button', lb, getLabelColor(lb, settings.labelColors))
-        bindProjectCellAction(chip, () => openEntityLabelsDialog(ctx, proj, chip))
+        bindProjectCellAction(chip, 'labels', () => openEntityLabelsDialog(ctx, proj, chip))
         right.appendChild(chip)
       }
       if (proj.labels.length > 2) {
         // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
         const more = createLabelsMoreButton(doc, proj.labels.slice(2))
-        bindProjectCellAction(more, () => openEntityLabelsDialog(ctx, proj, more))
+        bindProjectCellAction(more, 'labels', () => openEntityLabelsDialog(ctx, proj, more))
         right.appendChild(more)
       }
     } else {
       const addLabelsBtn = createRowEmptyLabelsButton(doc)
-      bindProjectCellAction(addLabelsBtn, () => openEntityLabelsDialog(ctx, proj, addLabelsBtn))
+      bindProjectCellAction(addLabelsBtn, 'labels', () => openEntityLabelsDialog(ctx, proj, addLabelsBtn))
       right.appendChild(addLabelsBtn)
     }
 
@@ -3855,6 +3859,7 @@ function renderProjectsList(
       overdue,
     })
     bindDateRangeHalves(targetBtn)
+    targetBtn.setAttribute('data-latm-picker', 'dates')
     targetBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3932,6 +3937,7 @@ function renderProjectsGrid(
     stBtn.className = 'latm-pill-status-btn forbid-edit'
     stBtn.title = `Status: ${st.name}`
     stBtn.appendChild(createStatusIcon(doc, st.icon, st.color, 15))
+    stBtn.setAttribute('data-latm-picker', 'status')
     stBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3958,6 +3964,7 @@ function renderProjectsGrid(
     prioBtn.className = 'latm-row-icon-btn forbid-edit'
     prioBtn.title = proj.priority ? `Priority: ${proj.priority}` : 'Set priority'
     prioBtn.appendChild(createPriorityIcon(doc, proj.priority, 13))
+    prioBtn.setAttribute('data-latm-picker', 'priority')
     prioBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -3993,6 +4000,7 @@ function renderProjectsGrid(
     labelsRow.className = 'latm-proj-card-labels'
     for (const lb of proj.labels) {
       const chip = createRowLabelPill(doc, 'button', lb, getLabelColor(lb, settings.labelColors))
+      chip.setAttribute('data-latm-picker', 'labels')
       chip.addEventListener('mousedown', (e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -4034,6 +4042,7 @@ function renderProjectsGrid(
       overdue,
     })
     bindDateRangeHalves(datesBtn)
+    datesBtn.setAttribute('data-latm-picker', 'dates')
     datesBtn.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()

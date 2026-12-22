@@ -1445,7 +1445,11 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     ;(populated.querySelector('[data-latm-date-side="first"]') as HTMLElement).click()
     const active = () => document.querySelector('.latm-dp-side-active')?.getAttribute('data-latm-date-side')
     expect(active()).toBe('first')
-    ;(populated.querySelector('[data-latm-date-side="second"]') as HTMLElement).click()
+    // Both halves are one trigger: a second click dismisses the picker (T-21158).
+    const second = populated.querySelector('[data-latm-date-side="second"]') as HTMLElement
+    second.click()
+    expect(active()).toBeUndefined()
+    second.click()
     expect(active()).toBe('second')
   })
 
