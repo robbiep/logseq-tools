@@ -486,7 +486,9 @@ export class PageAutocompleteController {
     this.onApplied?.(nextValue)
   }
 
+  /** Closes the dropdown and drops a search still running, so its results can't reopen it. */
   public close(): void {
+    this.requestSeq++
     this.activeTrigger = null
     this.results = []
     this.selectedIndex = 0

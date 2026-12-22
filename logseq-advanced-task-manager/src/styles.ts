@@ -5521,6 +5521,167 @@ ${tableLayoutCss()}
   color: var(--ls-secondary-text-color, #64748b);
 }
 
+/* ---------- Comment Thread & Composer (T-21183.3) ---------- */
+/* In a host with a limited height only the list scrolls; the composer stays at the bottom. */
+.latm-comment-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 13.5px;
+}
+
+.latm-comment-thread [hidden] {
+  display: none !important;
+}
+
+.latm-comment-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.latm-comment-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12.5px;
+}
+
+.latm-comment {
+  padding: 6px 0 8px;
+}
+
+.latm-comment + .latm-comment {
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
+}
+
+.latm-comment-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 26px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12px;
+}
+
+.latm-comment-actions,
+.latm-comment-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* Hidden by opacity, so the buttons stay reachable with the keyboard. */
+.latm-comment-actions {
+  opacity: 0;
+}
+
+.latm-comment:hover .latm-comment-actions,
+.latm-comment-actions:focus-within {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .latm-comment-actions {
+    opacity: 1;
+  }
+}
+
+.latm-comment-action {
+  padding: 4px;
+}
+
+.latm-comment-thread .latm-btn:disabled,
+.latm-comment-thread .latm-btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The textarea and a hidden copy of its text (::after) share one grid cell: the copy sets the
+   height, up to a limit from which the textarea scrolls (see createCommentField). */
+.latm-comment-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.latm-comment-field > .latm-comment-input,
+.latm-comment-field::after {
+  grid-area: 1 / 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.latm-comment-field::after {
+  /* The space gives an empty text, or an empty last line, its height. */
+  content: attr(data-latm-comment-text) ' ';
+  max-height: 240px;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.latm-comment-field > .latm-comment-input {
+  display: block;
+  resize: none;
+  overflow-y: auto;
+  border-color: var(--ls-border-color, rgba(148, 163, 184, 0.35));
+  border-radius: 7px;
+  background: var(--ls-primary-background-color, #ffffff);
+  color: var(--ls-primary-text-color, inherit);
+  outline: none;
+}
+
+.latm-comment-field > .latm-comment-input:focus {
+  border-color: var(--ls-link-text-color, #3b82f6);
+}
+
+.latm-comment-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.latm-comment-note {
+  margin-right: auto;
+  color: #d97706;
+  font-size: 12px;
+}
+
+.latm-comment-composer {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.latm-comment-submit {
+  flex: none;
+  padding: 9px;
+}
+
 /* ---------- Row Checkboxes, Selection, Bulk Bar, Sort UI & Remove-Sort Modal ---------- */
 .latm-row-select {
   --latm-check-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'><path d='M3.5 8.5l3 3 6-7'/></svg>");
