@@ -16,6 +16,7 @@
  *   clicking it or pressing Enter/Space on it (never mere focus) hides its text and asks `EntityMutations.ensureDescriptionBlock` for a blank note block and opens
  *   it in the editor (a blank block never stamps `edited::`, U-7). Until that block shows its
  *   editor, the caller passes `suppressBlock` so the blank-bullet placeholder doesn't flash on it.
+ * The page's `## Comments` block (T-21183) is not body content: it never counts here.
  * Anything else (text, media, more than one body block, nested or collapsed children) is `none`.
  */
 
@@ -26,7 +27,7 @@ export const DESCRIPTION_PLACEHOLDER_MOUNT = 'description-placeholder'
 export const DESCRIPTION_ACTIVATING_CLASS = 'latm-description-placeholder-activating'
 
 /** Blocks that never belong to the page's own outline. */
-const FOREIGN_BLOCK_SCOPE = '[data-latm-mount], .embed-page, .embed-block, .custom-query, .references'
+export const FOREIGN_BLOCK_SCOPE = '[data-latm-mount], .embed-page, .embed-block, .custom-query, .references'
 
 /** Non-text content that makes a block non-blank even with no text. */
 const NON_TEXT_CONTENT =
@@ -51,7 +52,6 @@ export function* iterateTopLevelBlocks(blocksRoot: HTMLElement): Generator<HTMLE
     yield el
   }
 }
-
 
 /** The block's own editor textarea while it is being edited (not a child block's). */
 function ownEditorTextarea(blockEl: HTMLElement): HTMLTextAreaElement | null {
@@ -97,21 +97,30 @@ export function isDomBlockBlank(blockEl: HTMLElement): boolean {
  *
  * Runs before every paint, so it stops as soon as the answer is known: a first body block that
  * is not blank (text, children: its subtree is never walked) or a second body block means `none`.
+ * `commentsBlocks` are skipped.
  */
 export function resolveDescriptionPlaceholder(
   blocksRoot: HTMLElement | null,
-  hasPropertiesBlock: boolean
+  hasPropertiesBlock: boolean,
+  commentsBlocks?: ReadonlySet<HTMLElement>
 ): DescriptionPlaceholderState {
   if (!blocksRoot) return { kind: 'none' }
   const blocks = iterateTopLevelBlocks(blocksRoot)
-  const first = blocks.next()
-  if (first.done) return { kind: 'none' }
-  const firstIsBlock1 = hasPropertiesBlock || first.value.classList.contains('pre-block')
-  const body = firstIsBlock1 ? blocks.next() : first
-  if (body.done) return { kind: 'no-body' }
-  if (!isDomBlockBlank(body.value)) return { kind: 'none' }
-  if (!blocks.next().done) return { kind: 'none' }
-  return { kind: 'block', blockEl: body.value }
+  let rendered = false
+  const next = (): HTMLElement | null => {
+    for (let item = blocks.next(); !item.done; item = blocks.next()) {
+      rendered = true
+      if (!commentsBlocks?.has(item.value)) return item.value
+    }
+    return null
+  }
+  const first = next()
+  const firstIsBlock1 = hasPropertiesBlock || first?.classList.contains('pre-block')
+  const body = first && firstIsBlock1 ? next() : first
+  if (!body) return { kind: rendered ? 'no-body' : 'none' }
+  if (!isDomBlockBlank(body)) return { kind: 'none' }
+  if (next()) return { kind: 'none' }
+  return { kind: 'block', blockEl: body }
 }
 
 /** Removes every class this module put under `rootEl` (except the mount row). */
@@ -187,10 +196,11 @@ export function syncDescriptionPlaceholder(
   hasPropertiesBlock: boolean,
   rowEl: HTMLDivElement | undefined,
   createRow: () => HTMLDivElement,
-  suppressBlock?: (blockEl: HTMLElement) => boolean
+  suppressBlock?: (blockEl: HTMLElement) => boolean,
+  commentsBlocks?: ReadonlySet<HTMLElement>
 ): HTMLDivElement | undefined {
   const blocksRoot = containerEl.querySelector<HTMLElement>('.page-blocks-inner')
-  const state = resolveDescriptionPlaceholder(blocksRoot, hasPropertiesBlock)
+  const state = resolveDescriptionPlaceholder(blocksRoot, hasPropertiesBlock, commentsBlocks)
 
   const target =
     state.kind === 'block' && !suppressBlock?.(state.blockEl) ? state.blockEl : null
