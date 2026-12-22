@@ -205,7 +205,6 @@ export interface GroupedListOptions {
   hideProjectPillOnRows?: boolean
   hideUnassignedIfEmpty?: boolean
   hideGroupHeader?: boolean
-  hideEmptyGroupMessage?: boolean
   lockedProjectName?: string | null
   rootParentTaskName?: string | null
   quickAddPlaceholder?: string
@@ -1207,22 +1206,13 @@ export function renderGroupedList(
         )
       }
 
-      if (group.tasks.length === 0) {
-        if (!opts.hideEmptyGroupMessage) {
-          const emptyMsg = doc.createElement('div')
-          emptyMsg.className = 'latm-empty-group-msg'
-          emptyMsg.textContent = 'No tasks in this group yet.'
-          body.appendChild(emptyMsg)
-        }
-      } else {
-        for (const task of group.tasks) {
-          renderTaskRowAndSubtasks(
-            body,
-            ctx,
-            task,
-            rowRenderOptions(groupEntry, 0, rootParentOriginalName, registerRow)
-          )
-        }
+      for (const task of group.tasks) {
+        renderTaskRowAndSubtasks(
+          body,
+          ctx,
+          task,
+          rowRenderOptions(groupEntry, 0, rootParentOriginalName, registerRow)
+        )
       }
 
       // Not in embedded detail lists, whose section header has its own Add control.
@@ -1701,7 +1691,6 @@ function listConfigKey(o: GroupedListOptions): string {
     Boolean(o.hideProjectPillOnRows),
     Boolean(o.hideUnassignedIfEmpty),
     Boolean(o.hideGroupHeader),
-    Boolean(o.hideEmptyGroupMessage),
     o.lockedProjectName ?? null,
     o.rootParentTaskName ?? null,
     o.quickAddPlaceholder ?? null,
