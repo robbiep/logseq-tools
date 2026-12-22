@@ -3255,7 +3255,8 @@ export class EntityMutations {
    * `Add description...` placeholder to open in the editor. Returns the first note block
    * (the block after a properties Block 1) when there is one; on a page holding only Block 1,
    * appends one blank note block first (blank, so it never stamps `edited::`; own-write
-   * suppressed as well). Never writes placeholder text. Throws when the page reads with no
+   * suppressed as well). The `## Comments` block is not a note: it is never returned, and the new
+   * block goes above it. Never writes placeholder text. Throws when the page reads with no
    * blocks at all (a transient read while Logseq re-parses the file), rather than create a
    * block that would become Block 1.
    */
@@ -3266,10 +3267,20 @@ export class EntityMutations {
     this.assertGraph(epoch)
     const blocks = Array.isArray(tree) ? tree : []
     if (blocks.length === 0) throw new Error('The page is still loading. Try again.')
-    const notes = isPropertiesBlock(blocks[0].content ?? '') ? blocks.slice(1) : blocks
+    const notes = (isPropertiesBlock(blocks[0].content ?? '') ? blocks.slice(1) : blocks).filter(
+      (block) => !isCommentsContainerContent(block.content)
+    )
     if (notes[0]?.uuid) return notes[0].uuid
     this.suppressEditedTouch(entity.originalName)
-    const created = await logseq.Editor.appendBlockInPage(pageUuid, '')
+    const commentsAt = blocks.findIndex((block) => isCommentsContainerContent(block.content))
+    const created =
+      commentsAt === -1
+        ? await logseq.Editor.appendBlockInPage(pageUuid, '')
+        : await logseq.Editor.insertBlock(blocks[Math.max(commentsAt - 1, 0)].uuid, '', {
+            sibling: true,
+            before: commentsAt === 0,
+            focus: false,
+          })
     this.assertGraphAfterWrite(epoch)
     if (!created?.uuid) throw new Error('Could not add a description block.')
     return created.uuid

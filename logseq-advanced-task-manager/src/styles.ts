@@ -268,6 +268,12 @@ export const STYLES = `
   display: none !important;
 }
 
+/* T-21183.4: the native "## Comments" block in the outliner of its own Task/Project page, shown
+   by the Comments section instead (host/commentsBlock.ts). */
+.latm-hidden-comments-block {
+  display: none !important;
+}
+
 /* Hide native page properties on Task & Project pages (main view & right sidebar) */
 .latm-hide-page-props :is(.page-blocks-inner, .sidebar-item-content) .pre-block:not(.ls-block .ls-block):not(.embed-page .pre-block):not(.references .pre-block),
 .latm-hide-page-props :is(.page-blocks-inner, .sidebar-item-content) .page-properties:not(.ls-block .ls-block .page-properties):not(.embed-page .page-properties):not(.references .page-properties),
@@ -1965,9 +1971,20 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   border-color: currentColor;
 }
 
-/* ---------- Status Change History (above Linked References) ---------- */
-[data-latm-mount="status-history"] {
+/* ---------- Comments & Status Change History (above Linked References) ---------- */
+[data-latm-mount="status-history"],
+.latm-comments-header {
   user-select: none;
+}
+
+.latm-comments-header:focus-visible {
+  outline: 2px solid var(--ls-active-primary-color, #3b82f6);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.latm-comments-body {
+  margin-top: 8px;
 }
 
 /* U-81: the fold arrow sits in the left gutter (\`.block-control\` margin-left: -30px, as in
@@ -1975,12 +1992,13 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
    scroll container clips the arrow. Logseq OG gives its sidebar \`.references\` a 28px side
    margin for exactly this reason; mirror it so the arrow and heading line up with the
    native Linked References header below. Main view is unaffected. */
-:is(#right-sidebar, .cp__right-sidebar) [data-latm-mount="status-history"] {
+:is(#right-sidebar, .cp__right-sidebar) :is([data-latm-mount="comments"], [data-latm-mount="status-history"]) {
   margin-left: 28px;
   margin-right: 28px;
   min-width: 0;
 }
 
+.latm-comments-count,
 .latm-status-history-count {
   margin-left: 8px;
   vertical-align: middle;
