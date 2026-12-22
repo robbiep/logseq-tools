@@ -1037,7 +1037,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   background: var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
-/* U-25: Project page task-linking popover (ui/taskLinkPicker.ts). */
+/* U-25: Project / Task page task-linking popover (ui/taskLinkPicker.ts). */
 .latm-task-link-picker {
   width: 380px;
   max-width: calc(100vw - 20px);
@@ -2864,7 +2864,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: var(--ls-link-text-color, #3b82f6);
 }
 
-/* Two joined buttons: a main action and a chevron (U-25 Project page "Add Task"). */
+/* Two joined buttons: a main action and a chevron (U-25 "Add Task" / "Add Subtask"). */
 .latm-split-btn {
   display: inline-flex;
   align-items: stretch;

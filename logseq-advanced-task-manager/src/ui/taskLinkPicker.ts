@@ -1,13 +1,16 @@
 import { parseEntityPageName, sanitizeTitleForPageName } from '../model/naming'
-import { getLinkableTasks, matchLinkableTasks } from '../model/query'
+import type { CreateTaskInput } from '../data/mutations'
+import { createSubtaskLinkCheck, type SubtaskLinkBlock } from '../model/hierarchy'
+import { getLinkableSubtasks, getLinkableTasks, matchLinkableTasks } from '../model/query'
 import type { PluginSettings, ProjectRecord, TaskRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
 import { showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
+import { createTasksActionButton } from './entityTasksSection'
 import { createStatusIcon, createUiIcon } from './icons'
 import { ListNavigation } from './listNavigation'
-import { createBasePopover } from './pickers'
-import { stopTypingEvents, type AnchorRect } from './popoverPosition'
+import { closeActivePicker, createBasePopover } from './pickers'
+import { stopTypingEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
 
 /** `data-latm-mount` of the open task-linking popover (U-25). */
 export const TASK_LINK_PICKER_MOUNT = 'task-link-picker'
@@ -16,18 +19,18 @@ export const TASK_LINK_PICKER_MOUNT = 'task-link-picker'
 export const TASK_LINK_PICKER_CHUNK = 100
 const LOAD_MORE_THRESHOLD_PX = 120
 
-/** Creates a task titled `title` in `project`, reporting the outcome as a toast. */
+/** Creates a task titled `title` with `fields` (its project and parent), reporting the outcome as a toast. */
 export async function createTaskInline(
   ctx: Pick<UiContext, 'mutations' | 'showToast'>,
   title: string,
-  project: string
+  fields: Pick<CreateTaskInput, 'project' | 'parentTask'>
 ): Promise<TaskRecord | null> {
   if (!sanitizeTitleForPageName(title).sanitized) {
     ctx.showToast('Please enter a valid task title.', 'warning')
     return null
   }
   try {
-    const { task, titleChanged } = await ctx.mutations.createTask({ title, project })
+    const { task, titleChanged } = await ctx.mutations.createTask({ title, ...fields })
     if (titleChanged) {
       ctx.showToast(`Created ${task.ticketId} (title adjusted to "${task.title}")`, 'info')
     } else {
@@ -49,19 +52,27 @@ function projectRefLabel(
   return project ? `${project.ticketId} ${project.title}` : ref
 }
 
+/** Shown when the query names exactly one of the tasks that can't be moved under a task. */
+const SUBTASK_BLOCK_MESSAGES: Record<SubtaskLinkBlock, string> = {
+  self: 'This is the current task',
+  ancestor: 'A parent of this task cannot be its subtask',
+  subtask: 'Already a subtask of this task',
+}
+
 /**
- * Task-linking popover of a Project page (U-25), the task counterpart of `openProjectPicker`:
- * search by ticket ID or title, one row per task that isn't in `project` yet (tagged with its
- * current project, if any), and a create row. The create row is pinned below the scrolling list
+ * Task-linking popover of a Project page (U-25) or Task page, the task counterpart of
+ * `openProjectPicker`: search by ticket ID or title, one row per task that can be added to
+ * `target` (tagged with its current project when moving changes it), and a create row. The create row is pinned below the scrolling list
  * so it stays reachable however many tasks the graph has.
  */
 export function openTaskLinkPicker(
   doc: Document,
   anchor: AnchorRect,
   opts: {
-    /** Every task, including the project's own (they hide the create row on an exact match). */
+    /** Every task, including those `target` can't take (they hide the create row on an exact match). */
     tasks: TaskRecord[]
-    project: ProjectRecord
+    /** The Project to add tasks to, or the Task to move them under. */
+    target: ProjectRecord | TaskRecord
     projectsByLower: ReadonlyMap<string, ProjectRecord>
     settings: PluginSettings
     onSelect: (task: TaskRecord) => void
@@ -80,12 +91,13 @@ export function openTaskLinkPicker(
       keepOpenOnSelector: '[data-latm-link-task-btn]',
     }
   )
-  const candidates = getLinkableTasks(
-    opts.tasks,
-    opts.project.ticketId,
-    opts.settings,
-    opts.projectsByLower
-  )
+  const { target } = opts
+  const candidates =
+    target.entityType === 'project'
+      ? getLinkableTasks(opts.tasks, target.ticketId, opts.settings, opts.projectsByLower)
+      : getLinkableSubtasks(opts.tasks, target, opts.settings)
+  /** Never set for a Project: its candidates are all outside it. */
+  const keptProject = target.entityType === 'task' ? target.project?.toLowerCase() : undefined
 
   const searchWrap = doc.createElement('div')
   searchWrap.className = 'latm-popover-search-wrap'
@@ -132,7 +144,7 @@ export function openTaskLinkPicker(
     label.textContent = `[${task.ticketId}] ${task.title}`
     btn.title = label.textContent
     btn.append(createStatusIcon(doc, status.icon, status.color, 13), label)
-    if (task.project) {
+    if (task.project && task.project.toLowerCase() !== keptProject) {
       const current = projectRefLabel(task.project, opts.projectsByLower)
       const tag = doc.createElement('span')
       tag.className = 'latm-task-link-project'
@@ -145,6 +157,13 @@ export function openTaskLinkPicker(
       opts.onSelect(task)
     })
     return btn
+  }
+
+  /** Why an exact match isn't listed; for a Project it can only be one of its own tasks. */
+  const blockedMessage = (task: TaskRecord): string => {
+    if (target.entityType === 'project') return 'Already in this project'
+    const block = createSubtaskLinkCheck(target, opts.tasks)(task)
+    return block ? SUBTASK_BLOCK_MESSAGES[block] : 'No matching tasks'
   }
 
   let matched: TaskRecord[] = []
@@ -164,17 +183,16 @@ export function openTaskLinkPicker(
     list.scrollTop = 0
     appendChunk()
 
-    const exactExists =
-      q.length > 0 &&
-      opts.tasks.some((t) => t.title.toLowerCase() === q || t.ticketId.toLowerCase() === q)
+    const exact = q
+      ? opts.tasks.find((t) => t.title.toLowerCase() === q || t.ticketId.toLowerCase() === q)
+      : undefined
     if (matched.length === 0) {
       const empty = doc.createElement('div')
       empty.className = 'latm-task-link-empty'
-      // An exact match that isn't a candidate can only be one of the project's own tasks.
-      empty.textContent = exactExists ? 'Already in this project' : 'No matching tasks'
+      empty.textContent = exact ? blockedMessage(exact) : 'No matching tasks'
       list.appendChild(empty)
     }
-    createWrap.hidden = exactExists
+    createWrap.hidden = exact !== undefined
     createLabel.textContent = rawQuery ? `Create "${rawQuery}"` : 'New Task...'
   }
 
@@ -219,4 +237,45 @@ export function openTaskLinkPicker(
   attachGlobalListeners()
   setTimeout(() => searchInput.focus(), 0)
   return close
+}
+
+/**
+ * The split button of a page's Tasks / Subtasks section: `primary` opens the Create Task modal,
+ * the chevron toggles the task-linking popover anchored to the whole button.
+ */
+export function createAddTaskSplitButton(
+  ctx: UiContext,
+  opts: {
+    primary: HTMLButtonElement
+    /** Read on each opening: the page's record may have changed since the header rendered. */
+    getTarget: () => ProjectRecord | TaskRecord
+    onSelect: (task: TaskRecord) => void
+    onCreateNewTask: (title: string) => void
+  }
+): HTMLElement {
+  const { doc, store } = ctx
+  const split = doc.createElement('div')
+  split.className = 'latm-split-btn'
+  const linkBtn = createTasksActionButton(doc, {
+    icon: 'chevronDown',
+    title: 'Add existing task',
+    onClick: () => {
+      if (doc.querySelector(`[data-latm-mount="${TASK_LINK_PICKER_MOUNT}"]`)) {
+        closeActivePicker()
+        return
+      }
+      openTaskLinkPicker(doc, toAnchorRect(split), {
+        tasks: store.getAllTasks(),
+        target: opts.getTarget(),
+        projectsByLower: store.projectsByLower,
+        settings: store.settings,
+        onSelect: opts.onSelect,
+        onCreateNewTask: opts.onCreateNewTask,
+      })
+    },
+  })
+  linkBtn.setAttribute('data-latm-link-task-btn', 'true')
+  linkBtn.setAttribute('aria-haspopup', 'dialog')
+  split.append(opts.primary, linkBtn)
+  return split
 }

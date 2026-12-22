@@ -9,8 +9,6 @@ import { latestEntity } from './entityPropertyDialogs'
 import { createEntityTasksSection, createShowCompletedToggle, createTasksActionButton } from './entityTasksSection'
 import { renderGroupedList } from './groupedList'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
-import { closeActivePicker } from './pickers'
-import { toAnchorRect } from './popoverPosition'
 import {
   formatSortChipLabel,
   handleTaskListReorder,
@@ -19,7 +17,7 @@ import {
   TASK_SORT_OPTIONS,
   withCustomPropertySortOptions,
 } from './sortUi'
-import { createTaskInline, openTaskLinkPicker, TASK_LINK_PICKER_MOUNT } from './taskLinkPicker'
+import { createAddTaskSplitButton, createTaskInline } from './taskLinkPicker'
 
 export interface ProjectViewState {
   search: string
@@ -73,36 +71,20 @@ export function renderProjectHeader(
     label: 'Add Task',
     onClick: () => ctx.openCreateTaskModal({ project: latestEntity(ctx, project).originalName }),
   })
-  const linkTaskBtn = createTasksActionButton(doc, {
-    icon: 'chevronDown',
-    title: 'Add existing task',
-    onClick: () => {
-      if (doc.querySelector(`[data-latm-mount="${TASK_LINK_PICKER_MOUNT}"]`)) {
-        closeActivePicker()
-        return
-      }
-      openTaskLinkPicker(doc, toAnchorRect(addTaskSplit), {
-        tasks: store.getAllTasks(),
-        project: latestEntity(ctx, project),
-        projectsByLower: store.projectsByLower,
-        settings: store.settings,
-        onSelect: (task) => {
-          // The task or the project may have been renamed while the popover was open.
-          const { originalName } = latestEntity(ctx, task)
-          reportFailure(
-            ctx,
-            mutations.updateTaskFields(originalName, { project: latestEntity(ctx, project).originalName })
-          )
-        },
-        onCreateNewTask: (title) => void createTaskInline(ctx, title, latestEntity(ctx, project).originalName),
-      })
+  const addTaskSplit = createAddTaskSplitButton(ctx, {
+    primary: addTaskBtn,
+    getTarget: () => latestEntity(ctx, project),
+    onSelect: (task) => {
+      // The task or the project may have been renamed while the popover was open.
+      const { originalName } = latestEntity(ctx, task)
+      reportFailure(
+        ctx,
+        mutations.updateTaskFields(originalName, { project: latestEntity(ctx, project).originalName })
+      )
     },
+    onCreateNewTask: (title) =>
+      void createTaskInline(ctx, title, { project: latestEntity(ctx, project).originalName }),
   })
-  linkTaskBtn.setAttribute('data-latm-link-task-btn', 'true')
-  linkTaskBtn.setAttribute('aria-haspopup', 'dialog')
-  const addTaskSplit = doc.createElement('div')
-  addTaskSplit.className = 'latm-split-btn'
-  addTaskSplit.append(addTaskBtn, linkTaskBtn)
 
   if (!viewState.selectedTasks) viewState.selectedTasks = new Set<string>()
   if (!viewState.selectionAnchor) viewState.selectionAnchor = { current: null }
