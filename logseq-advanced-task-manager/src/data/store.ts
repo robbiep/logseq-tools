@@ -3,6 +3,7 @@ import {
   COMMENTS_MARKER_KEY,
   findCommentsContainers,
   isCommentsContainerContent,
+  primaryContainerUuid,
   NO_COMMENTS,
   readComments,
   summarizeComments,
@@ -110,7 +111,7 @@ const MAX_CACHED_COMMENT_PAGES = 50
  * count is exact once the page is read.)
  */
 const COMMENT_CONTAINER_PULL =
-  '(pull ?c [:db/id :block/uuid :block/content {:block/parent [:block/name]} {:block/_parent [:db/id]}])'
+  '(pull ?c [:block/uuid :block/content {:block/parent [:block/name]} {:block/_parent [:db/id]}])'
 
 /** Containers via the page Logseq indexes the marker property under (`:block/refs`). */
 const COMMENT_CONTAINERS_QUERY = `
@@ -132,11 +133,12 @@ const COMMENT_CONTAINERS_SCAN_QUERY = `
 interface LoadedComments {
   comments: CommentRecord[]
   containerUuid: string | null
+  /** When a local write left these comments, until a read of the page confirms it. */
+  writtenAt?: number
 }
 
 /** A pulled container as Logseq's plugin API returns it (keywords become plain names). */
 interface PulledCommentContainer {
-  id?: number
   uuid?: unknown
   content?: string
   parent?: { name?: string } | null
@@ -1239,6 +1241,7 @@ export class TaskManagerStore {
     // undo/redo echoes).
     const record = this.buildEntityRecord(page, block1Content, comments)
     if (!record) return false
+    if (containers && this.rejectsStaleComments(page.uuid, containers, name)) return false
     // A stale read of a page just written locally: keep the local state; a re-read is
     // scheduled. See `unconfirmedWrites`.
     if (this.rejectsReadForUnconfirmedWrite(lowerName, record)) return false
@@ -1428,7 +1431,12 @@ export class TaskManagerStore {
    * (B2.6) deliberately reverts or reapplies the plugin's own write, and must show at once.
    */
   public dropUnconfirmedWrites(pageNames: Iterable<string>): void {
-    for (const name of pageNames) this.unconfirmedWrites.delete(name.trim().toLowerCase())
+    for (const name of pageNames) {
+      this.unconfirmedWrites.delete(name.trim().toLowerCase())
+      const uuid = this.getEntityByPageName(name)?.uuid
+      const loaded = uuid ? this.commentCache.get(uuid.toLowerCase()) : undefined
+      if (loaded) delete loaded.writtenAt
+    }
   }
 
   /** Cancels the pending re-read of `scheduleUnconfirmedRecheck` (graph switch, unload). */
@@ -1725,8 +1733,6 @@ export class TaskManagerStore {
       if (rows.length === 0 && (await this.arePropertyPagesDisabled())) {
         rows = await this.pullCommentContainers(COMMENT_CONTAINERS_SCAN_QUERY)
       }
-      // Several containers on one page (a sync conflict): the oldest block is the primary one.
-      rows.sort((a, b) => (a.id ?? 0) - (b.id ?? 0))
       const summaries = new Map<string, CommentsSummary>()
       for (const row of rows) {
         // Only a page has a name: a container nested in another block doesn't count, nor does a
@@ -1734,10 +1740,11 @@ export class TaskManagerStore {
         const pageLower = row.parent?.name?.toLowerCase()
         const uuid = normalizeUuid(row.uuid)
         if (!pageLower || !uuid || !isCommentsContainerContent(row.content)) continue
+        // Known already: several containers on one page (a sync conflict).
         const known = summaries.get(pageLower)
         summaries.set(pageLower, {
           commentCount: (known?.commentCount ?? 0) + (row._parent?.length ?? 0),
-          commentsBlockUuid: known?.commentsBlockUuid ?? uuid,
+          commentsBlockUuid: primaryContainerUuid([known?.commentsBlockUuid ?? uuid, uuid]),
         })
       }
       return summaries
@@ -1830,7 +1837,32 @@ export class TaskManagerStore {
     this.cacheComments(key, {
       comments: readComments(containers),
       containerUuid: summarizeComments(containers).commentsBlockUuid,
+      writtenAt: Date.now(),
     })
+  }
+
+  /**
+   * `rejectsReadForUnconfirmedWrite` for the comments of a page read: an edited body changes no
+   * record field (`edited::` only within the same minute), so the records can agree although the
+   * read is older than the edit.
+   */
+  private rejectsStaleComments(
+    pageUuid: string,
+    containers: ReadonlyArray<CommentsContainer>,
+    pageName: string
+  ): boolean {
+    const cached = this.commentCache.get(pageUuid.toLowerCase())
+    if (cached?.writtenAt === undefined) return false
+    const dueAt = cached.writtenAt + this.localWriteConfirmMs
+    if (
+      Date.now() >= dueAt ||
+      JSON.stringify(cached.comments) === JSON.stringify(readComments(containers))
+    ) {
+      delete cached.writtenAt
+      return false
+    }
+    this.scheduleUnconfirmedRecheck(pageName.trim().toLowerCase(), pageName, dueAt)
+    return true
   }
 
   private commentWriteCount(pageUuid: string): number {

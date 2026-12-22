@@ -156,7 +156,7 @@ Comments on a Task or Project are ordinary blocks on its own page, so they sync,
 
 - The `latm-comments:: true` line marks the section. Keep it when editing by hand; a `## Comments` heading of your own without it is left alone. Every block directly below the section counts as a comment.
 - Adding, editing or deleting a comment also updates the page's own `edited::`, as a separate `Cmd+Z` step.
-- A line starting with `- ` is saved as `• `, because Logseq would otherwise split the comment into several blocks. Lines that start with `# ` or look like `key:: value` are kept as text with an invisible character. Code blocks are saved as typed, except that below a list their `- `, `# ` and `key::` lines get that character too.
+- A line starting with `- ` is saved as `• `, because Logseq would otherwise split the comment into several blocks. Lines that start with `# ` or look like `key:: value`, and a `TODO`, `DONE` or similar at the start of a comment, are kept as text with an invisible character, so a comment never becomes a task. Code blocks are saved as typed, except that below a list their `- `, `# ` and `key::` lines get that character too.
 - **Clone** does not copy comments; converting between Task, Project and page keeps them.
 
 ## Manual Logseq OG Smoke-Test Checklist

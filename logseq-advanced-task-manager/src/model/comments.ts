@@ -16,7 +16,7 @@
  * - Every direct child of a container is one comment, blank ones included, so the count read by
  *   the startup query (which never loads bodies) always equals the number of loaded comments.
  * - Normally there is one container. Sync conflicts can leave several: their comments are read
- *   as one list (document order) and the first is the primary one, which new comments go to.
+ *   as one list (document order), and new comments go to the last one, the end of that list.
  *
  * What a body may contain is limited by how Logseq OG re-reads the file (checked against its
  * parser, mldoc 1.6.3). Outside a fenced code block, a line starting with `- ` or `# ` starts a new
@@ -24,7 +24,9 @@
  * `serializeCommentContent` therefore rewrite them:
  * - `- ` → `• ` (visible and permanent);
  * - `# ` and `key::` get a zero-width space, which `parseCommentContent` removes again, so they
- *   round-trip exactly as typed. So does `- ` in code below a list, where fences don't protect it.
+ *   round-trip exactly as typed. So does `- ` in code below a list, where fences don't protect it;
+ * - so does a task marker (`TODO`, `Done`, ...) at the start of the body, which would make the
+ *   comment a task: for Logseq, for linked `TODO` sync and for the Hub's Logseq TODOs pane.
  */
 
 /** Property marking the container block; also the page the startup query finds it by. */
@@ -47,7 +49,7 @@ export interface CommentRecord {
 /** What every Task/Project record knows about its comments without loading them. */
 export interface CommentsSummary {
   commentCount: number
-  /** The primary container block, or `null` when the page has none. */
+  /** The container block (`primaryContainerUuid` of several), or `null` when the page has none. */
   commentsBlockUuid: string | null
 }
 
@@ -85,6 +87,11 @@ const ESCAPED_PROPERTY_PREFIX_RE = /^(\s*[^\s:]+):\u200b(:(?:\s|$))/
 /** `# ` and `- `, which start a new block. */
 const BLOCK_PREFIX_RE = /^(\s*)((?:#+|-)(?:\s|$))/
 const ESCAPED_BLOCK_PREFIX_RE = /^(\s*)\u200b((?:#+|-)(?:\s|$))/
+/** mldoc's task markers, in any case, because the plugin's own (`model/legacy.ts`) ignore it. */
+const TASK_MARKER =
+  '(?:TODO|DOING|DONE|LATER|NOW|WAITING|WAIT|STARTED|IN-PROGRESS|CANCELED|CANCELLED)\\b'
+const TASK_MARKER_PREFIX_RE = new RegExp(`^(?=${TASK_MARKER})`, 'i')
+const ESCAPED_TASK_MARKER_PREFIX_RE = new RegExp(`^${ZWSP}(?=${TASK_MARKER})`, 'i')
 const BULLET_PREFIX_RE = /^(\s*)-(?=[ \t]|$)/
 const FENCE_RE = /^\s*(?:```|~~~)/
 /**
@@ -155,7 +162,7 @@ export function parseCommentContent(content: string | null | undefined): ParsedC
     line.replace(ESCAPED_PROPERTY_PREFIX_RE, '$1:$2').replace(ESCAPED_BLOCK_PREFIX_RE, '$1$2')
   )
   return {
-    body: trimBody(unescaped),
+    body: trimBody(unescaped).replace(ESCAPED_TASK_MARKER_PREFIX_RE, ''),
     createdAt: propertyValue(propertyLines, 'created'),
     editedAt: propertyValue(propertyLines, 'edited'),
     propertyLines,
@@ -188,6 +195,7 @@ export function serializeCommentContent(body: string, propertyLines: readonly st
           .replace(PROPERTY_PREFIX_RE, `$1:${ZWSP}$2`)
           .replace(BLOCK_PREFIX_RE, `$1${ZWSP}$2`)
   )
+  escaped[0] = escaped[0].replace(TASK_MARKER_PREFIX_RE, ZWSP)
   return (swallowsFrom !== -1 ? [...propertyLines, ...escaped] : [...escaped, ...propertyLines]).join('\n')
 }
 
@@ -249,9 +257,17 @@ export function readComments(containers: ReadonlyArray<CommentsContainer>): Comm
   )
 }
 
+/**
+ * The container that stands for a page's comments: the lowest uuid, so that the startup query,
+ * which can't see their order on the page, picks the same one as a read of the page.
+ */
+export function primaryContainerUuid(uuids: readonly string[]): string | null {
+  return uuids.length === 0 ? null : uuids.reduce((min, uuid) => (uuid < min ? uuid : min))
+}
+
 export function summarizeComments(containers: ReadonlyArray<CommentsContainer>): CommentsSummary {
   return {
     commentCount: containers.reduce((sum, c) => sum + c.children.length, 0),
-    commentsBlockUuid: containers[0]?.uuid ?? null,
+    commentsBlockUuid: primaryContainerUuid(containers.map((c) => c.uuid)),
   }
 }

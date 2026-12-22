@@ -5,6 +5,7 @@
  * without Block 1's raw `key:: value` properties.
  */
 
+import { isCommentsContainerContent, parseCommentContent } from './comments'
 import { isLatmBlock1Line } from './latmBlock1'
 import { findTopLevelWikiLinks, parseEntityPageName } from './naming'
 import { isPropertiesBlock } from './properties'
@@ -65,13 +66,24 @@ function stripInternalBlockLines(content: string): string[] {
   return content.split(/\r?\n/).filter((line) => !INTERNAL_BLOCK_LINE_RE.test(line))
 }
 
-function normalizeBlock(node: MarkdownBlockNode): NormalizedBlock {
+/** A comment as it was typed, without the stored escapes, and its properties always below it. */
+function commentLines(content: string): string[] {
+  const { body, propertyLines } = parseCommentContent(content)
+  return [
+    ...body.split('\n'),
+    ...propertyLines.filter((line) => !INTERNAL_BLOCK_LINE_RE.test(line)),
+  ]
+}
+
+function normalizeBlock(node: MarkdownBlockNode, isComment = false): NormalizedBlock {
+  const content = node.content ?? ''
+  const isContainer = isCommentsContainerContent(content)
   const rawChildren = Array.isArray(node.children) ? node.children : []
   const children = rawChildren
     .filter((c): c is MarkdownBlockNode => typeof c === 'object' && c !== null && 'content' in c)
-    .map(normalizeBlock)
+    .map((child) => normalizeBlock(child, isContainer))
   return {
-    lines: stripInternalBlockLines(node.content ?? ''),
+    lines: isComment ? commentLines(content) : stripInternalBlockLines(content),
     children,
   }
 }
@@ -110,7 +122,7 @@ export function formatEntityPageMarkdown(
     rawBody = blocks.slice(1)
   }
 
-  const bodyBlocks = rawBody.map(normalizeBlock)
+  const bodyBlocks = rawBody.map((block) => normalizeBlock(block))
   const isBlankStarterOnly =
     bodyBlocks.length === 1 &&
     bodyBlocks[0].children.length === 0 &&

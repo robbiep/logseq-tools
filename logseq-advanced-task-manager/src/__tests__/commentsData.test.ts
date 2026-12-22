@@ -362,6 +362,50 @@ describe('editComment', () => {
   })
 })
 
+describe('stale page reads after a comment write', () => {
+  // Same minute as the entity's own `edited::`, so nothing on the record tells the reads apart.
+  async function addThenEdit() {
+    await setup()
+    const added = await mutations.addComment(TASK, 'old')
+    await store.refreshPages([TASK])
+    const staleTree = structuredClone(await fake.Editor.getPageBlocksTree('task-page'))
+    await mutations.editComment(TASK, added.uuid, 'new')
+    return { added, staleTree }
+  }
+
+  it('keeps the edited body, then follows the page once the window is over', async () => {
+    const { added, staleTree } = await addThenEdit()
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(staleTree)
+    await store.refreshPages([TASK])
+    expect(bodies()).toEqual(['new'])
+
+    await fake.Editor.updateBlock(added.uuid, 'by hand')
+    vi.setSystemTime(NOW.getTime() + store.localWriteConfirmMs)
+    await store.refreshPages([TASK])
+    expect(bodies()).toEqual(['by hand'])
+  })
+
+  it('applies an undo at once', async () => {
+    const { staleTree } = await addThenEdit()
+    store.dropUnconfirmedWrites([TASK])
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(staleTree)
+    await store.refreshPages([TASK])
+    expect(bodies()).toEqual(['old'])
+  })
+})
+
+describe('several containers (a sync conflict)', () => {
+  it('adds to the end of the list and survives a hydration in any order', async () => {
+    await setup([container([comment('a1', 'a')], 'box-b'), container([comment('b1', 'b')], 'box-a')])
+    await store.loadComments(TASK)
+    await mutations.addComment(TASK, 'new')
+    expect(bodies()).toEqual(['a', 'b', 'new'])
+    expect(task().commentsBlockUuid).toBe('box-a')
+    await store.hydrate()
+    expect(bodies()).toEqual(['a', 'b', 'new'])
+  })
+})
+
 describe('deleteComment', () => {
   it('removes one comment and keeps the rest', async () => {
     await setup([container([comment('c1', 'one'), comment('c2', 'two')])])

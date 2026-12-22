@@ -3338,7 +3338,8 @@ export class EntityMutations {
       if (!created?.uuid) throw new Error('Could not create the comments section.')
       containers.push({ uuid: created.uuid, children: [] })
     }
-    const container = containers[0]
+    // The last one, so the new comment ends the list `readComments` returns.
+    const container = containers[containers.length - 1]
 
     const content = newCommentContent(
       body,

@@ -10,6 +10,7 @@ import {
   readComments,
   summarizeComments,
 } from '../model/comments'
+import { isUnpromotedLegacyTodo, parseLinkedTodoBlock } from '../model/legacy'
 import { isReservedPropertyKey } from '../model/customProperties'
 import { formatTimestampWithSeconds, parseTimestamp } from '../model/dates'
 import { formatEntityPageMarkdown } from '../model/markdownExport'
@@ -86,6 +87,24 @@ describe('comment serialization', () => {
   })
 })
 
+describe('comments starting with a task marker', () => {
+  it.each(['TODO check', 'DONE in [[Tasks/(T-2) Beta]]', 'Done, see [[Tasks/(T-2) Beta]]', 'IN-PROGRESS', 'TODO:: x', 'LATER\n* list'])(
+    'keeps %j as text',
+    (body) => {
+      const content = newCommentContent(body, T1)
+      expect(parseLinkedTodoBlock(content)).toBeNull()
+      expect(isUnpromotedLegacyTodo(content)).toBe(false)
+      expect(content).toContain('\u200b')
+      expect(parseCommentContent(content)).toMatchObject({ body, createdAt: T1 })
+      expect(parseCommentContent(editedCommentContent(content, body, T2)).body).toBe(body)
+    }
+  )
+
+  it('leaves other words and later lines alone', () => {
+    expect(newCommentContent('Todos\nTODO x', T1)).not.toContain('\u200b')
+  })
+})
+
 describe('comment parsing', () => {
   it('finds properties wherever Logseq put them', () => {
     // Logseq inserts `id::` right after the first line.
@@ -153,6 +172,7 @@ describe('comments containers', () => {
       ['k3', ''],
     ])
     expect(summarizeComments(containers)).toEqual({ commentCount: 3, commentsBlockUuid: 'c1' })
+    expect(summarizeComments([...containers].reverse()).commentsBlockUuid).toBe('c1')
     expect(summarizeComments(findCommentsContainers(null))).toEqual({
       commentCount: 0,
       commentsBlockUuid: null,
@@ -177,5 +197,12 @@ describe('internal marker hygiene', () => {
       { content: COMMENTS_CONTAINER_CONTENT, children: [{ content: 'hi' }] },
     ])
     expect(md).toBe('# (T-1) A\n\n- ## Comments\n  - hi')
+
+    const typed = formatEntityPageMarkdown('Tasks/(T-1) A', [
+      { content: COMMENTS_CONTAINER_CONTENT, children: [{ content: newCommentContent('TODO x\n# Title\n* item', T1) }] },
+    ])
+    expect(typed).toBe(
+      `# (T-1) A\n\n- ## Comments\n  - TODO x\n    # Title\n    * item\n    created:: ${T1}\n    edited:: ${T1}`
+    )
   })
 })
