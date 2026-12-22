@@ -15,6 +15,8 @@ export interface RenamePopoverOptions {
   currentTitle: string
   searchPages?: (query: string) => Promise<PageSearchResult[]>
   onSave: (newTitle: string) => Promise<void> | void
+  /** `onSave` failed after the popover closed, so the error can't be shown in it. */
+  onFailedAfterClose?: (err: unknown) => void
   onClose?: () => void
 }
 
@@ -121,6 +123,10 @@ export function openRenamePopover(
       await opts.onSave(input.value)
       close()
     } catch (err) {
+      if (closed) {
+        opts.onFailedAfterClose?.(err)
+        return
+      }
       saving = false
       saveBtn.disabled = false
       errorEl.textContent = err instanceof Error ? err.message : 'Failed to rename.'

@@ -290,9 +290,11 @@ describe('collapsed state', () => {
     store.hasHydratedGraph = false
     await manager.sync()
     expect(composer()).toBeNull()
+    expect(section()!.textContent).toContain('Loading comments…')
     store.hasHydratedGraph = true
     await manager.sync()
     await vi.waitFor(() => expect(section()!.textContent).toContain('Second'))
+    expect(section()!.querySelectorAll('[role="status"]:not([hidden])')).toHaveLength(0)
   })
 
   it('closes a picker opened from a Task pill in a comment, also once the pill was redrawn', async () => {

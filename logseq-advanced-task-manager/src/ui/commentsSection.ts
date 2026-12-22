@@ -45,6 +45,12 @@ export function createCommentsSection(
   const body = doc.createElement('div')
   body.className = 'latm-comments-body'
   section.column.appendChild(body)
+  /** Shown until the thread is created. */
+  const waiting = doc.createElement('div')
+  waiting.className = 'latm-comment-status'
+  waiting.setAttribute('role', 'status')
+  waiting.textContent = 'Loading comments…'
+  body.appendChild(waiting)
 
   const save = () => {
     const graphUrl = store.lastHydratedGraphUrl
@@ -59,7 +65,7 @@ export function createCommentsSection(
     const settled = restored || toggled || store.hasHydratedGraph
     if (collapsed || thread || !settled) return
     thread = createCommentThread(ctx, entity)
-    body.appendChild(thread.el)
+    waiting.replaceWith(thread.el)
   }
 
   const restore = () => {

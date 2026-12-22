@@ -656,6 +656,37 @@ describe('host integration', () => {
     expect(isPopoverOpen(POPOVER_KEYS.rename)).toBe(false)
   })
 
+  it('reports a rename that fails after it rewrote the comment and so closed its popover', async () => {
+    await mount([comment('c1', `see [[${BETA}]]`)], {
+      renameEntity: vi.fn(async () => {
+        await changeOutside(() => fake.Editor.updateBlock('c1', content('see [[Tasks/(T-2) New]]')))
+        await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.rename)).toBe(false))
+        throw new Error('Block 1 write failed')
+      }),
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    rows()[0].querySelector<HTMLElement>(`[aria-label="Rename T-2"]`)!.click()
+    const popover = document.querySelector<HTMLElement>('.latm-rename-popover')!
+    popover.querySelector('input')!.value = 'New'
+    button('Save', popover)!.click()
+    await vi.waitFor(() =>
+      expect(ctx.showToast).toHaveBeenCalledWith(expect.stringContaining('Block 1 write failed'), 'error')
+    )
+  })
+
+  it('shows a failed rename in its popover while that is open', async () => {
+    await mount([comment('c1', `see [[${BETA}]]`)], {
+      renameEntity: vi.fn(async () => {
+        throw new Error('Name taken')
+      }),
+    })
+    rows()[0].querySelector<HTMLElement>(`[aria-label="Rename T-2"]`)!.click()
+    const popover = document.querySelector<HTMLElement>('.latm-rename-popover')!
+    button('Save', popover)!.click()
+    await vi.waitFor(() => expect(popover.textContent).toContain('Name taken'))
+    expect(ctx.showToast).not.toHaveBeenCalled()
+  })
+
   it('closes a rename popover opened from a Task pill when destroyed', async () => {
     await mount([comment('c1', `see [[${BETA}]]`)], { renameEntity: vi.fn(async () => {}) })
     rows()[0].querySelector<HTMLElement>(`[aria-label="Rename T-2"]`)!.click()

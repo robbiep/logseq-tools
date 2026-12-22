@@ -17,7 +17,7 @@ import {
 } from '../model/commentMarkdown'
 import { parseEntityPageName } from '../model/naming'
 import type { EntityRecord } from '../model/types'
-import { reportFailure } from '../reportFailure'
+import { reportFailure, showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
 import { entityPillRenderKey, renderEntityPillContent } from './entityPill'
 
@@ -190,6 +190,8 @@ function drawEntityPill(ctx: UiContext, pill: HTMLSpanElement, pageName: string)
       )
     },
     onRename: renameEntity && ((rendered, title) => renameEntity(current(rendered), title)),
+    // The rename rewrites the link in this comment, which redraws it and closes the popover.
+    onRenameFailedAfterClose: (err) => showFailureToast(ctx, err, `Could not rename ${parsed.ticketId}`),
     searchPages: ctx.searchPages,
     onOpenPage: (name, shiftKey) => ctx.openPage(store.resolveEntityPageName(name), shiftKey),
   })

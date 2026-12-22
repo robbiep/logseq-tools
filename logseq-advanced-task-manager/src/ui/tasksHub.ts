@@ -496,9 +496,9 @@ export function clearTasksHubResources(container: HTMLElement): void {
  * from the previous store version, without re-rendering it (S6.7): the Tasks list patches the
  * edited row in place (`patchGroupedList`), and the status-tab and saved-view counts are
  * updated in place. The Projects pane only patches a project's comment count. A comment on an entity
- * of the other pane changes nothing here. Returns `false`, changing nothing in the list, when a full `renderTasksHub` is needed: the pane doesn't show the
- * change that way, or the list cannot be patched (the task moves, enters or leaves the view, ...).
- * The caller must then re-render.
+ * of the other pane changes nothing here. Returns `false`, changing nothing in the list, when a full
+ * `renderTasksHub` is needed: the pane doesn't show the change that way, or the list cannot be
+ * patched (the task moves, enters or leaves the view, ...). The caller must then re-render.
  */
 export function patchTasksHub(
   container: HTMLElement,
