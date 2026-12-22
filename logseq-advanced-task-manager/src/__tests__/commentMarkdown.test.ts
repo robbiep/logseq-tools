@@ -74,7 +74,7 @@ describe('comment Markdown: tags', () => {
   })
 
   it('does not see tags inside words, headings or a lone #', () => {
-    for (const body of ['C# a#b', '# Title', '## Title', 'a # b', '&#x27;']) {
+    for (const body of ['C# a#b', 'café#b', '# Title', '## Title', 'a # b', '&#x27;']) {
       expect(inline(body)).toEqual([text(body)])
     }
   })
@@ -106,11 +106,26 @@ describe('comment Markdown: URLs', () => {
     ])
   })
 
-  it('reads escaped punctuation in a URL as the character itself', () => {
+  it('reads escaped punctuation in a link target as the character itself', () => {
     const wiki = 'https://en.wikipedia.org/wiki/Foo_(bar)'
     expect(inline('[Foo](https://en.wikipedia.org/wiki/Foo_\\(bar\\))')).toEqual([url(wiki, 'Foo')])
-    expect(inline('https://en.wikipedia.org/wiki/Foo\\_\\(bar\\)')).toEqual([url(wiki)])
     expect(inline('[x](javascript\\:alert(1))')).toEqual([text('[x](javascript\\:alert(1))')])
+  })
+
+  it('keeps backslashes in a bare URL, so that its host stays the one shown', () => {
+    const typed = 'https://example.com\\@evil.dev'
+    expect(inline(typed)).toEqual([url('https://example.com/@evil.dev', typed)])
+    expect(inline('https://a.dev/?q=a\\_b')).toEqual([url('https://a.dev/?q=a\\_b')])
+  })
+
+  it('reads a target in angle brackets only when both are there', () => {
+    expect(inline('[a](<https://a.dev/x>)')).toEqual([url('https://a.dev/x', 'a')])
+    expect(inline('[a](<https://a.dev/x)')).toEqual([text('[a](<'), url('https://a.dev/x'), text(')')])
+    expect(inline('[a](https://a.dev/x>)')).toEqual([text('[a]('), url('https://a.dev/x'), text('>)')])
+  })
+
+  it('does not see bare URLs inside words', () => {
+    for (const body of ['xhttps://a.dev', 'caféhttps://a.dev']) expect(inline(body)).toEqual([text(body)])
   })
 
   it('shows an image as a link', () => {
@@ -172,6 +187,10 @@ describe('comment Markdown: www. URLs', () => {
     expect(inline('(see www.google.com).')).toEqual([text('(see '), google, text(').')])
     for (const after of [',', '...', '?', '!', ': yes', '-', '"', ']', '</b>']) {
       expect(inline(`www.google.com${after}`)).toEqual([google, text(after)])
+      expect(inline(`www.google.com:8080${after}`)).toEqual([
+        url('https://www.google.com:8080/', 'www.google.com:8080'),
+        text(after),
+      ])
     }
     expect(inline('(www.a.dev/w_(x)), ok')).toEqual([
       text('('),
@@ -213,6 +232,12 @@ describe('comment Markdown: www. URLs', () => {
     'www.google.com:99999',
     'www.google.com@evil.dev',
     'www.google.com:80@evil.dev',
+    'www.google.com:8080abc',
+    'www.google.com:8080é',
+    'www.google.com:8080_a',
+    'www.google.com:8080.1',
+    'www.google.com:8080:9000',
+    'www.google.com:abc',
     'google.com',
     'notes.md',
     '../file',
@@ -354,6 +379,9 @@ describe('comment Markdown: hostile input', () => {
   it.each([
     ['open brackets', '['.repeat(100_000)],
     ['open links', '[a]('.repeat(25_000)],
+    ['nested open links', '['.repeat(25_000) + ']('.repeat(25_000)],
+    ['nested links with an invalid target', '['.repeat(25_000) + '](a b)'.repeat(25_000)],
+    ['nested links to a blank page', '['.repeat(25_000) + ']([[ ]])'.repeat(25_000)],
     ['open page links', '[[a '.repeat(25_000)],
     ['nested page links', '[['.repeat(25_000) + ']]'.repeat(25_000)],
     ['open emphasis', '*a _b '.repeat(20_000) + 'c_ '.repeat(20_000)],
@@ -367,6 +395,7 @@ describe('comment Markdown: hostile input', () => {
     ['www. URLs without spaces', 'www.a.dev)'.repeat(40_000)],
     ['invalid www. URLs', 'www.a/('.repeat(40_000)],
     ['www. URLs with an invalid port', 'www.a.dev:99999/('.repeat(20_000)],
+    ['www. URLs with a glued port', 'www.a.dev:80x('.repeat(20_000)],
     ['www. host labels', 'www.' + 'a.'.repeat(50_000) + '@'],
     ['www. host hyphens', 'www.a' + '-'.repeat(100_000) + '!'],
     ['repeated www.', 'www.'.repeat(50_000)],
@@ -382,6 +411,8 @@ describe('blockRefPreview', () => {
     expect(blockRefPreview(`## Plan for **[[Jane]]** #x\nid:: ${UUID}\nmore`)).toBe('Plan for Jane #x')
     expect(blockRefPreview('[docs](https://a.dev) in [[Tasks/(T-1) Ship]]')).toBe('docs in T-1 Ship')
     expect(blockRefPreview('> quoted\ntext')).toBe('quoted')
+    expect(blockRefPreview('> ## Title\n> text')).toBe('Title')
+    expect(blockRefPreview('**bold\nstill bold** end')).toBe('bold')
     expect(blockRefPreview('```js\nrun()\n```')).toBe('run()')
     expect(blockRefPreview(`id:: ${UUID}`)).toBe('')
   })

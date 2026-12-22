@@ -13,7 +13,8 @@
  *
  * Anything else, including HTML, headings and list markers, stays text as typed. A URL becomes a
  * link only with an explicit `http:`, `https:` or `mailto:` scheme, or when it starts with `www.`
- * (opened as `https://`, shown as typed; not in `<url>`). Other link targets (`javascript:`,
+ * (opened as `https://`, shown as typed; not in `<url>`). Backslashes in a bare URL are part of it:
+ * unescaping `https://a.dev\@evil.dev` would change its host. Other link targets (`javascript:`,
  * `data:`, relative paths, `google.com`) leave their Markdown source as text, so the reader sees
  * where it pointed.
  *
@@ -58,16 +59,19 @@ const BARE_WWW_HOST_RE = /www\.[\p{L}\p{M}\p{N}._-]*(?::\d+)?/iuy
  */
 const WWW_URL_RE =
   /^www\.(?:(?!-)[\p{L}\p{M}\p{N}_-]+(?<!-)\.)+(?!-)[\p{L}\p{M}\p{N}-]+(?<!-)\.?(?::\d+)?(?=[/?#]|$)/iu
-/** Before `www.`: part of a word, host, path, scheme, query or `<url>`, so not a URL of its own. */
-const NO_WWW_AFTER_RE = /[\p{L}\p{M}\p{N}_.\-/\\@:#&=%+$<]/u
+/** After the host and port: more of a word, host or port, or user info, so not a URL at all. */
+const WWW_HOST_GOES_ON_RE = /[\\@]|[.:_-]?[\p{L}\p{M}\p{N}]/uy
+const WORD_CHAR_RE = /[\p{L}\p{M}\p{N}]/u
+/** Besides a word, before `www.`: a host, path, scheme, query or `<url>`, so not a URL of its own. */
+const NO_WWW_AFTER = '_.-/\\@:#&=%+$<'
+/** Besides a word, before `#`: a URL path or HTML entity, so not a tag. */
+const NO_TAG_AFTER = '&/#'
 const BARE_URL_END_RE = /[\s<>"`]/
 const AUTOLINK_RE = /<([a-z]+:[^\s<>]+)>/iy
 /** `(target)` or `(<target>)`, with an optional `"title"`, without the outer parentheses. */
-const LINK_TARGET_RE = /^\s*<?([^\s<>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*$/
+const LINK_TARGET_RE = /^\s*(?:<([^\s<>]+)>|([^\s<>]+))(?:\s+(?:"[^"]*"|'[^']*'))?\s*$/
 const BLOCK_REF_RE = /\(\(([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\)\)/iy
 const TAG_RE = /#([^\s#,;!?"'`()[\]{}<>*~=|^\\]+)/y
-/** Before `#`: part of a word, URL path or HTML entity, so not a tag. */
-const NO_TAG_AFTER_RE = /[a-z0-9&/#]/i
 const ESCAPABLE_RE = /[!-/:-@[-`{-~]/
 const ESCAPE_RE = /\\([!-/:-@[-`{-~])/g
 const PUNCTUATION_RE = /[\p{P}\p{S}]/u
@@ -279,10 +283,20 @@ function parseInline(text: string, links: boolean): CommentInline[] {
     return end
   }
 
-  const readPage = (at: number, end: number, isTag: boolean, label: string | null, tokenEnd = end): boolean => {
+  /** Whether the token at `i` directly follows a word or one of the `others`. */
+  const isGluedTo = (others: string): boolean =>
+    i > 0 && (WORD_CHAR_RE.test(text[i - 1]) || others.includes(text[i - 1]))
+
+  const readPage = (
+    at: number,
+    end: number,
+    isTag: boolean,
+    readLabel: () => CommentInline[] | null = () => null,
+    tokenEnd = end
+  ): boolean => {
     const name = text.slice(at + 2, end - 2).trim()
     if (!name) return false
-    push({ type: 'page', name, isTag, label: parseLabel(label) }, tokenEnd)
+    push({ type: 'page', name, isTag, label: readLabel() }, tokenEnd)
     return true
   }
 
@@ -290,17 +304,18 @@ function parseInline(text: string, links: boolean): CommentInline[] {
   const readLabelledLink = ({ wiki, square, round }: BracketPairs): boolean => {
     const labelEnd = square.get(i)
     if (labelEnd === undefined || text[labelEnd + 1] !== '(') return false
-    const label = text.slice(i + 1, labelEnd)
+    // Read only once the target is valid: labels of failed links can nest.
+    const readLabel = () => parseLabel(text.slice(i + 1, labelEnd))
     const targetAt = labelEnd + 2
 
     const pageEnd = wiki.get(targetAt)
     if (pageEnd !== undefined && text[pageEnd] === ')') {
-      return readPage(targetAt, pageEnd, false, label, pageEnd + 1)
+      return readPage(targetAt, pageEnd, false, readLabel, pageEnd + 1)
     }
     const ref = matchAt(BLOCK_REF_RE, text, targetAt)
     if (ref && text[targetAt + ref[0].length] === ')') {
       push(
-        { type: 'block-ref', uuid: ref[1].toLowerCase(), label: parseLabel(label) },
+        { type: 'block-ref', uuid: ref[1].toLowerCase(), label: readLabel() },
         targetAt + ref[0].length + 1
       )
       return true
@@ -308,11 +323,12 @@ function parseInline(text: string, links: boolean): CommentInline[] {
 
     const targetEnd = round.get(labelEnd + 1)
     if (targetEnd === undefined || targetEnd - targetAt > MAX_LINK_TARGET_LENGTH) return false
-    const target = LINK_TARGET_RE.exec(text.slice(targetAt, targetEnd))?.[1].replace(ESCAPE_RE, '$1')
-    if (!target) return false
+    const match = LINK_TARGET_RE.exec(text.slice(targetAt, targetEnd))
+    if (!match) return false
+    const target = (match[1] ?? match[2]).replace(ESCAPE_RE, '$1')
     const href = safeHref(target)
     if (href) {
-      push({ type: 'url', href, children: parseLabel(label) ?? [{ type: 'text', text: target }] }, targetEnd + 1)
+      push({ type: 'url', href, children: readLabel() ?? [{ type: 'text', text: target }] }, targetEnd + 1)
     } else {
       pushText(targetEnd + 1)
     }
@@ -320,7 +336,7 @@ function parseInline(text: string, links: boolean): CommentInline[] {
   }
 
   const readBareUrl = (): boolean => {
-    if (i > 0 && /[a-z0-9]/i.test(text[i - 1])) return false
+    if (isGluedTo('')) return false
     const start = matchAt(BARE_URL_START_RE, text, i)
     if (!start) return readBareWwwUrl()
     readBareUrlFrom(i + start[0].length)
@@ -330,23 +346,28 @@ function parseInline(text: string, links: boolean): CommentInline[] {
   const readBareWwwUrl = (): boolean => {
     // In `_www.a.dev_` the character before is a marker, not part of a word.
     const afterMarker = !plain && items[items.length - 1]?.type === 'delimiter'
-    if (i > 0 && !afterMarker && NO_WWW_AFTER_RE.test(text[i - 1])) return false
+    if (!afterMarker && isGluedTo(NO_WWW_AFTER)) return false
     const host = matchAt(BARE_WWW_HOST_RE, text, i)
     if (!host) return false
     const hostEnd = i + host[0].length
     const end = trimTokenEnd(i, hostEnd, '.-')
     // Checked before reading the path, so a run of invalid hosts is read once.
-    if (text[hostEnd] === '@' || !safeHref(text.slice(i, end))) pushText(end)
-    else readBareUrlFrom(end, /[/?#]/.test(text[end] ?? ''))
+    const href = matchAt(WWW_HOST_GOES_ON_RE, text, hostEnd) ? null : safeHref(text.slice(i, end))
+    if (!href) pushText(end)
+    else if (/[/?#]/.test(text[end] ?? '')) readBareUrlFrom(end)
+    else pushBareUrl(href, end)
     return true
   }
 
-  /** Reads the bare URL at `i`, known to reach to `end` and, if `hasMore`, possibly further. */
-  const readBareUrlFrom = (end: number, hasMore = true): void => {
+  const pushBareUrl = (href: string, end: number): void =>
+    push({ type: 'url', href, children: [{ type: 'text', text: text.slice(i, end) }] }, end)
+
+  /** Reads the bare URL at `i`, known to reach at least to `end`. */
+  const readBareUrlFrom = (end: number): void => {
     // A closing bracket is part of the URL only when its opening one is.
     const unclosed: Record<string, number> = { ')': 0, ']': 0 }
     // Stops where the URL does, so a run of URLs without spaces is read once.
-    for (; hasMore && end < text.length; end++) {
+    for (; end < text.length; end++) {
       const char = text[end]
       if (BARE_URL_END_RE.test(char)) break
       if (char === '(') unclosed[')']++
@@ -354,16 +375,15 @@ function parseInline(text: string, links: boolean): CommentInline[] {
       else if ((char === ')' || char === ']') && --unclosed[char] < 0) break
     }
     end = trimTokenEnd(i, end, `.,;:!?'`)
-    const url = text.slice(i, end).replace(ESCAPE_RE, '$1')
-    const href = safeHref(url)
-    if (href) push({ type: 'url', href, children: [{ type: 'text', text: url }] }, end)
+    const href = safeHref(text.slice(i, end))
+    if (href) pushBareUrl(href, end)
     else pushText(end)
   }
 
   const readTag = ({ wiki }: BracketPairs): boolean => {
-    if (i > 0 && NO_TAG_AFTER_RE.test(text[i - 1])) return false
+    if (isGluedTo(NO_TAG_AFTER)) return false
     const pageEnd = wiki.get(i + 1)
-    if (pageEnd !== undefined) return readPage(i + 1, pageEnd, true, null)
+    if (pageEnd !== undefined) return readPage(i + 1, pageEnd, true)
     const match = matchAt(TAG_RE, text, i)
     if (!match) return false
     const end = trimTokenEnd(i + 1, i + match[0].length, '.:')
@@ -376,7 +396,7 @@ function parseInline(text: string, links: boolean): CommentInline[] {
     const char = text[i]
     if (char === '[') {
       const pageEnd = brackets.wiki.get(i)
-      if (pageEnd !== undefined && readPage(i, pageEnd, false, null)) return true
+      if (pageEnd !== undefined && readPage(i, pageEnd, false)) return true
       return readLabelledLink(brackets)
     }
     if (char === '#') return readTag(brackets)
@@ -535,14 +555,14 @@ function safeHref(url: string): string | null {
  * syntax or properties. Empty when the block has no text.
  */
 export function blockRefPreview(content: string): string {
+  // The heading may be in a quote: `> ## Title`.
   let block: CommentMarkdownBlock | undefined = parseCommentMarkdown(
-    parseCommentContent(content).body.replace(/^#{1,6}\s+/, '')
+    parseCommentContent(content).body.replace(/^((?:\s*>)*)\s*#{1,6}\s+/, '$1')
   )[0]
   while (block?.type === 'quote') block = block.children[0]
   if (!block) return ''
   if (block.type === 'code-block') return block.code.trim().split('\n')[0]
-  const lineEnd = block.children.findIndex((inline) => inline.type === 'break')
-  return inlineText(lineEnd === -1 ? block.children : block.children.slice(0, lineEnd)).trim()
+  return inlineText(block.children).split('\n')[0].trim()
 }
 
 function inlineText(inlines: readonly CommentInline[]): string {
@@ -552,7 +572,7 @@ function inlineText(inlines: readonly CommentInline[]): string {
         case 'text':
           return inline.text
         case 'break':
-          return ' '
+          return '\n'
         case 'code':
           return inline.code
         case 'page':

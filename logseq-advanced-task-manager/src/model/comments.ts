@@ -92,8 +92,8 @@ const ESCAPED_BLOCK_PREFIX_RE = /^(\s*)\u200b((?:#+|-)(?:\s|$))/
 /** mldoc's task markers, in any case, because the plugin's own (`model/legacy.ts`) ignore it. */
 const TASK_MARKER =
   '(?:TODO|DOING|DONE|LATER|NOW|WAITING|WAIT|STARTED|IN-PROGRESS|CANCELED|CANCELLED)\\b'
-const TASK_MARKER_PREFIX_RE = new RegExp(`^(?=${TASK_MARKER})`, 'i')
-const ESCAPED_TASK_MARKER_PREFIX_RE = new RegExp(`^${ZWSP}(?=${TASK_MARKER})`, 'i')
+const TASK_MARKER_PREFIX_RE = new RegExp(`^(\\s*)(?=${TASK_MARKER})`, 'i')
+const ESCAPED_TASK_MARKER_PREFIX_RE = new RegExp(`^(\\s*)${ZWSP}(?=${TASK_MARKER})`, 'i')
 const BULLET_PREFIX_RE = /^(\s*)-(?=[ \t]|$)/
 const FENCE_RE = /^\s*(?:```|~~~)/
 /**
@@ -131,28 +131,45 @@ function fencedLines(lines: readonly string[]): boolean[] {
   return fenced
 }
 
-/** Rewrites each line outside fenced code. */
-function mapProseLines(lines: readonly string[], fn: (line: string) => string): string[] {
-  const fenced = fencedLines(lines)
-  return lines.map((line, i) => (fenced[i] ? line : fn(line)))
+/** The first line that swallows the lines after it (see `SWALLOWS_NEXT_LINES_RE`), or -1. */
+function findSwallowingLine(lines: readonly string[], fenced: readonly boolean[]): number {
+  return lines.findIndex((line, i) => !fenced[i] && SWALLOWS_NEXT_LINES_RE.test(line))
 }
 
-/** Drops blank lines around `lines` and trailing whitespace; the first line loses its indent. */
-function trimBody(lines: readonly string[]): string {
-  return lines
-    .map((line) => line.trimEnd())
-    .join('\n')
-    .trim()
+/**
+ * Drops blank lines around `lines`, trailing whitespace, and the indent all lines share, so that
+ * they stay aligned with each other. At least one line, `''` when all are blank.
+ */
+function trimBody(lines: readonly string[]): string[] {
+  const trimmed = lines.map((line) => line.trimEnd())
+  while (trimmed.length > 1 && !trimmed[trimmed.length - 1]) trimmed.pop()
+  const start = trimmed.findIndex((line) => line !== '')
+  if (start === -1) return ['']
+  const body = trimmed.slice(start)
+  let indent = /^\s*/.exec(body[0])![0]
+  for (const line of body) {
+    while (line && !line.startsWith(indent)) indent = indent.slice(0, -1)
+  }
+  return body.map((line) => line.slice(indent.length))
+}
+
+/** The lines of `normalizeCommentBody(raw)`, and which of them are fenced code. */
+function normalizeLines(raw: string): { lines: string[]; fenced: boolean[] } {
+  const lines = trimBody(splitLines(raw))
+  const fenced = fencedLines(lines)
+  return {
+    lines: lines.map((line, i) => (fenced[i] ? line : line.replace(BULLET_PREFIX_RE, '$1•'))),
+    fenced,
+  }
 }
 
 /**
  * The body a comment typed as `raw` is saved and shown with: `\n` line ends, no surrounding blank
- * lines, and leading `- ` turned into `• ` outside code. Empty when there is nothing to save.
+ * lines or shared indent, and leading `- ` turned into `• ` outside code. Empty when there is
+ * nothing to save.
  */
 export function normalizeCommentBody(raw: string): string {
-  return mapProseLines(splitLines(trimBody(splitLines(raw))), (line) =>
-    line.replace(BULLET_PREFIX_RE, '$1•')
-  ).join('\n')
+  return normalizeLines(raw).lines.join('\n')
 }
 
 /**
@@ -172,7 +189,7 @@ export function parseCommentContent(content: string | null | undefined): ParsedC
     line.replace(ESCAPED_PROPERTY_PREFIX_RE, '$1:$2').replace(ESCAPED_BLOCK_PREFIX_RE, '$1$2')
   )
   return {
-    body: trimBody(unescaped).replace(ESCAPED_TASK_MARKER_PREFIX_RE, ''),
+    body: trimBody(unescaped).join('\n').replace(ESCAPED_TASK_MARKER_PREFIX_RE, '$1'),
     createdAt: propertyValue(propertyLines, 'created'),
     editedAt: propertyValue(propertyLines, 'edited'),
     propertyLines,
@@ -190,23 +207,25 @@ function propertyValue(lines: readonly string[], key: string): string | null {
 
 /**
  * Block content for a comment with this `body` (run through `normalizeCommentBody`) and these
- * property lines. They follow the body, except when the body has a list, quote or footnote:
- * Logseq would read lines after those as part of it and lose the comment's `id::` on re-index,
- * so they go first.
+ * property lines. They follow the body, but go first when it:
+ * - has a list, quote or footnote: Logseq would read lines after those as part of it and lose the
+ *   comment's `id::` on re-index;
+ * - starts with fenced code: Logseq inserts `id::` after the first line, which would be in the code;
+ * - starts with an indented line: a block's first line loses its indent on re-index.
  */
-export function serializeCommentContent(body: string, propertyLines: readonly string[]): string {
-  const clean = splitLines(normalizeCommentBody(body))
-  const fenced = fencedLines(clean)
-  const swallowsFrom = clean.findIndex((line, i) => !fenced[i] && SWALLOWS_NEXT_LINES_RE.test(line))
-  const escaped = clean.map((line, i) =>
+function serializeCommentContent(body: string, propertyLines: readonly string[]): string {
+  const { lines, fenced } = normalizeLines(body)
+  const swallowsFrom = findSwallowingLine(lines, fenced)
+  const escaped = lines.map((line, i) =>
     fenced[i] && (swallowsFrom === -1 || i < swallowsFrom)
       ? line
       : line
           .replace(PROPERTY_PREFIX_RE, `$1:${ZWSP}$2`)
           .replace(BLOCK_PREFIX_RE, `$1${ZWSP}$2`)
   )
-  escaped[0] = escaped[0].replace(TASK_MARKER_PREFIX_RE, ZWSP)
-  return (swallowsFrom !== -1 ? [...propertyLines, ...escaped] : [...escaped, ...propertyLines]).join('\n')
+  escaped[0] = escaped[0].replace(TASK_MARKER_PREFIX_RE, `$1${ZWSP}`)
+  const propertiesFirst = swallowsFrom !== -1 || fenced[0] || /^\s/.test(lines[0])
+  return (propertiesFirst ? [...propertyLines, ...escaped] : [...escaped, ...propertyLines]).join('\n')
 }
 
 /** Block content for a new comment written at `timestamp`. */
@@ -229,13 +248,18 @@ export function editedCommentContent(content: string, body: string, timestamp: s
   return serializeCommentContent(body, next)
 }
 
-/** Whether `content` is a comments container's: it holds the `latm-comments:: true` property. */
+/**
+ * Whether `content` is a comments container's: it holds the `latm-comments:: true` property. Below
+ * a list, quote or footnote that line is part of it, not a property (`parseCommentContent` is less
+ * strict, for comments edited by hand).
+ */
 export function isCommentsContainerContent(content: string | null | undefined): boolean {
   if (!content?.toLowerCase().includes(COMMENTS_MARKER_KEY)) return false
-  return (
-    propertyValue(parseCommentContent(content).propertyLines, COMMENTS_MARKER_KEY)?.toLowerCase() ===
-    'true'
-  )
+  const lines = splitLines(content)
+  const fenced = fencedLines(lines)
+  const swallowsFrom = findSwallowingLine(lines, fenced)
+  const properties = lines.filter((_, i) => !fenced[i] && (swallowsFrom === -1 || i < swallowsFrom))
+  return propertyValue(properties, COMMENTS_MARKER_KEY)?.toLowerCase() === 'true'
 }
 
 function isBlockNode(value: unknown): value is CommentBlockNode {
@@ -269,10 +293,12 @@ export function readComments(containers: ReadonlyArray<CommentsContainer>): Comm
 
 /**
  * The container that stands for a page's comments: the lowest uuid, so that the startup query,
- * which can't see their order on the page, picks the same one as a read of the page.
+ * which can't see their order on the page, picks the same one as a read of the page. Letter case
+ * is ignored, as in `sameUuid`.
  */
 export function primaryContainerUuid(uuids: readonly string[]): string | null {
-  return uuids.length === 0 ? null : uuids.reduce((min, uuid) => (uuid < min ? uuid : min))
+  if (uuids.length === 0) return null
+  return uuids.reduce((min, uuid) => (uuid.toLowerCase() < min.toLowerCase() ? uuid : min))
 }
 
 export function summarizeComments(containers: ReadonlyArray<CommentsContainer>): CommentsSummary {

@@ -7,6 +7,7 @@ import {
   newCommentContent,
   normalizeCommentBody,
   parseCommentContent,
+  primaryContainerUuid,
   readComments,
   summarizeComments,
 } from '../model/comments'
@@ -33,9 +34,39 @@ describe('comment timestamps', () => {
 
 describe('comment serialization', () => {
   it('writes the body followed by created and edited', () => {
-    expect(newCommentContent('  Hello\nworld \n\n', T1)).toBe(
+    expect(newCommentContent('\n  Hello\n  world \n\n', T1)).toBe(
       `Hello\nworld\ncreated:: ${T1}\nedited:: ${T1}`
     )
+  })
+
+  it.each([
+    ['  one line', 'one line'],
+    [' \n  ```\n  a\n    b\n  ```\n', '```\na\n  b\n```'],
+    ['\tif (a) {\n\t\tb()\n\n\t}', 'if (a) {\n\tb()\n\n}'],
+    ['    deep\n  less', '  deep\nless'],
+    [' \n\t\n', ''],
+  ])('drops only the indent that all lines share: %j', (raw, body) => {
+    expect(normalizeCommentBody(raw)).toBe(body)
+    expect(normalizeCommentBody(body)).toBe(body)
+    expect(parseCommentContent(newCommentContent(raw, T1)).body).toBe(body)
+  })
+
+  it('puts properties first when the first line is indented, which Logseq would drop', () => {
+    const content = newCommentContent('  TODO deep\nless', T1)
+    expect(content).toBe(`created:: ${T1}\nedited:: ${T1}\n  ${Z}TODO deep\nless`)
+    expect(parseCommentContent(content).body).toBe('  TODO deep\nless')
+  })
+
+  it('keeps an id:: that Logseq adds to a comment starting with code out of the code', () => {
+    const body = '```js\nconst a = 1\n```\nend'
+    const [first, ...rest] = newCommentContent(body, T1).split('\n')
+    // Logseq inserts `id::` right after the first line.
+    const content = [first, 'id:: abc', ...rest].join('\n')
+    expect(parseCommentContent(content)).toMatchObject({ body, createdAt: T1, editedAt: T1 })
+    expect(parseCommentContent(editedCommentContent(content, 'new', T2))).toMatchObject({
+      body: 'new',
+      propertyLines: [`created:: ${T1}`, 'id:: abc', `edited:: ${T2}`],
+    })
   })
 
   it('turns leading dashes into bullets so Logseq never splits the comment', () => {
@@ -155,6 +186,21 @@ describe('comments containers', () => {
     expect(isCommentsContainerContent('see [[latm-comments]]')).toBe(false)
     expect(isCommentsContainerContent('latm-comments:: false')).toBe(false)
     expect(isCommentsContainerContent('```\nlatm-comments:: true\n```')).toBe(false)
+    expect(isCommentsContainerContent('```\n> x\n```\nlatm-comments:: true')).toBe(true)
+  })
+
+  it.each(['> quote', '* item', '1. item', '[^1]: note'])(
+    'are not blocks where the marker is part of %j',
+    (line) => {
+      expect(isCommentsContainerContent(`${line}\nlatm-comments:: true`)).toBe(false)
+      expect(isCommentsContainerContent(`latm-comments:: true\n${line}`)).toBe(true)
+    }
+  )
+
+  it('are represented by the lowest uuid, whatever its letter case', () => {
+    expect(primaryContainerUuid(['a1', 'B0'])).toBe('a1')
+    expect(primaryContainerUuid(['b0', 'A1'])).toBe('A1')
+    expect(primaryContainerUuid([])).toBeNull()
   })
 
   it('are read top level only, several as one list', () => {
@@ -203,6 +249,22 @@ describe('internal marker hygiene', () => {
     ])
     expect(typed).toBe(
       `# (T-1) A\n\n- ## Comments\n  - TODO x\n    # Title\n    * item\n    created:: ${T1}\n    edited:: ${T1}`
+    )
+  })
+
+  it('exports a comment without text as its properties alone', () => {
+    const md = formatEntityPageMarkdown('Tasks/(T-1) A', [
+      { content: COMMENTS_CONTAINER_CONTENT, children: [{ content: `created:: ${T1}` }, { content: '' }] },
+    ])
+    expect(md).toBe(`# (T-1) A\n\n- ## Comments\n  - created:: ${T1}\n  -`)
+  })
+
+  it('exports blocks below a nested container as they are', () => {
+    const child = { content: `created:: ${T1}\ntext` }
+    const container = { content: COMMENTS_CONTAINER_CONTENT, children: [child] }
+    expect(formatEntityPageMarkdown('Tasks/(T-1) A', [container])).toContain(`- text\n    created:: ${T1}`)
+    expect(formatEntityPageMarkdown('Tasks/(T-1) A', [{ content: 'note', children: [container] }])).toBe(
+      `# (T-1) A\n\n- note\n  - ## Comments\n    - created:: ${T1}\n      text`
     )
   })
 })
