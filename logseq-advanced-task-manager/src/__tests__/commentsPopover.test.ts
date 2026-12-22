@@ -222,6 +222,19 @@ describe('subtasks on a Task page', () => {
     expect(main().querySelector('.latm-entity-header')).toBe(header)
     expect(popover()).not.toBeNull()
   })
+
+  it('keeps a title being edited in the list when a comment lands on that row', async () => {
+    await openPage(ALPHA)
+    click(row('T-3').querySelector('.latm-row-title-area')!)
+    const input = row('T-3').querySelector<HTMLInputElement>('[data-latm-row-title-input]')!
+    input.value = 'Half-typed'
+    await mutations.addComment(CHILD, 'Landed meanwhile')
+    expect(input.isConnected).toBe(true)
+    expect(input.value).toBe('Half-typed')
+
+    press(input, 'Escape')
+    await vi.waitFor(() => expect(trigger('T-3').textContent).toBe('1'))
+  })
 })
 
 describe('when the rows render again', () => {
@@ -356,6 +369,75 @@ describe('the popover', () => {
     press(document.activeElement!, 'Escape')
     expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(false)
     expect(popover()).not.toBeNull()
+  })
+
+  it('stays open under that picker after the pill was redrawn', async () => {
+    await openComments('T-1')
+    const pill = () => popover()!.querySelector('.latm-comment-body [data-latm-picker="status"]')!
+    const before = pill()
+    click(before)
+    await tick()
+    await mutations.updateTaskFields(BETA, { status: 'In Progress' })
+    expect(before.isConnected).toBe(false)
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
+
+    press(document.body, 'Escape')
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(false)
+    expect(popover()).not.toBeNull()
+  })
+
+  it('brings back a sent comment that failed to save after it was closed', async () => {
+    await openComments('T-2')
+    let fail!: (err: Error) => void
+    vi.spyOn(mutations, 'addComment').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+    type(composer(), 'Important')
+    press(composer(), 'Enter')
+    press(composer(), 'Escape')
+    expect(popover()).toBeNull()
+    fail(new Error('disk full'))
+    await vi.waitFor(() => expect(ctx.showToast).toHaveBeenCalled())
+
+    await openComments('T-1')
+    expect(composer().value).toBe('')
+    await openComments('T-2')
+    expect(composer().value).toBe('Important')
+    press(composer(), 'Escape')
+    await openComments('T-2')
+    expect(composer().value).toBe('')
+  })
+
+  it('follows its page to a new uuid after a re-index', async () => {
+    await openComments('T-2')
+    type(composer(), 'Draft')
+    store.upsertLocalEntity({ ...store.getEntityByPageName(BETA)!, uuid: 'beta-page-2' })
+    expect(composer().value).toBe('Draft')
+    expect(trigger('T-2').getAttribute('aria-expanded')).toBe('true')
+    press(composer(), 'Escape')
+    expect(document.activeElement).toBe(trigger('T-2'))
+
+    await openComments('T-2')
+    store.upsertLocalEntity({ ...store.getEntityByPageName(BETA)!, uuid: 'beta-page-3' })
+    click(trigger('T-2'))
+    expect(popover()).toBeNull()
+  })
+
+  it('switches between two tasks with the same ticket ID in one click', async () => {
+    const twin = 'Tasks/(T-2) Twin'
+    store.upsertLocalEntity({
+      ...store.getEntityByPageName(BETA)!,
+      uuid: 'twin-page',
+      title: 'Twin',
+      originalName: twin,
+      lowerName: twin.toLowerCase(),
+    })
+    const buttons = () => [...main().querySelectorAll('button[aria-label$="to T-2"]')]
+    click(buttons()[0])
+    await tick()
+    const first = popover()
+    store.notify()
+    click(buttons()[1])
+    expect(popover()).not.toBeNull()
+    expect(popover()).not.toBe(first)
   })
 
   it('does not start a row drag or change the selection', async () => {

@@ -5918,6 +5918,12 @@ ${tableLayoutCss()}
   pointer-events: none;
 }
 
+.latm-selection-row-click .latm-proj-row:has(:focus-visible) .latm-hover-reveal,
+.latm-selection-row-click .latm-proj-card:is(:hover, :has(:focus-visible)) .latm-hover-reveal {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .latm-bulk-bar-host {
   display: none;
   position: sticky;

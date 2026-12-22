@@ -1186,14 +1186,17 @@ export class PageViewsManager {
     ui: EntityViewUiState,
     force: boolean
   ): void {
-    if (this.patchSubtaskComments(mounted, entity)) mounted.renderedVersion = this.ctx.store.version
-    else if (
+    if (
       (force || mounted.renderedVersion !== this.ctx.store.version) &&
-      // DT-4: never replace the header's title input mid-edit; catch up once the edit ends.
+      // DT-4: never replace the title input of the header or of a row in its list mid-edit; catch
+      // up once the edit ends.
       !deferRenderWhileTitleEditing(mounted.mountEl, this.rerenderAfterTitleEdit)
     ) {
+      const patched = this.patchSubtaskComments(mounted, entity)
       mounted.renderedVersion = this.ctx.store.version
-      if (entity.entityType === 'task') {
+      if (patched) {
+        // Its row is up to date; the rest of the header did not change.
+      } else if (entity.entityType === 'task') {
         renderTaskHeader(mounted.mountEl, this.ctx, entity, ui.task(entity.lowerName))
       } else {
         renderProjectHeader(mounted.mountEl, this.ctx, entity, ui.project(entity.lowerName))

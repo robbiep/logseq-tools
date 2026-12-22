@@ -133,9 +133,14 @@ export function closePopoversAnchoredIn(root: Element): void {
   }
 }
 
-/** Whether a popover opened from inside `root` is open, e.g. from a Task pill in a comment. */
+/**
+ * Whether a popover opened from inside `root` is open, e.g. from a Task pill in a comment. As in
+ * `closePopoversAnchoredIn`, also when its anchor was redrawn since.
+ */
 export function hasPopoverAnchoredIn(root: Element): boolean {
-  for (const { el } of anchors.values()) if (root.contains(el)) return true
+  for (const { el, mount } of anchors.values()) {
+    if (root.contains(el) || (mount && root.contains(mount))) return true
+  }
   return false
 }
 

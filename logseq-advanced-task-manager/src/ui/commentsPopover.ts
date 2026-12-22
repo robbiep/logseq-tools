@@ -8,21 +8,18 @@
  * comment thread, which follows the store itself.
  */
 import type { EntityRecord } from '../model/types'
-import { createCommentThread } from './commentThread'
+import { createCommentThread, entityKey } from './commentThread'
 import type { UiContext } from './context'
 import { createUiIcon } from './icons'
 import { togglePicker } from './pickerToggle'
 import { createBasePopover } from './pickers'
-import { POPOVER_KEYS } from './popoverManager'
+import { getPopoverTrigger, POPOVER_KEYS } from './popoverManager'
 import { stopTypingEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { bindScrollShadows } from './scrollShadows'
 
 /** On every comments button, with its entity's `entityKey`. */
 const TRIGGER_ATTR = 'data-latm-comments-trigger'
-
-/** Not the ticket ID: two pages can hold the same one until the user resolves the conflict. */
-const entityKey = (entity: EntityRecord): string => entity.uuid ?? entity.lowerName
 
 /** `entityKey` of the entity whose comments are open. */
 let openKey: string | null = null
@@ -130,13 +127,15 @@ function placeCommentsPopover(doc: Document, pop: HTMLElement, anchor: AnchorRec
   pop.style.bottom = side === 'above' ? `${viewport.height - anchor.top + GAP_PX}px` : 'auto'
 }
 
+const toggleId = (entity: EntityRecord): string => `${entityKey(entity)}:comments`
+
 /**
  * Opens `entity`'s comments at `anchor`, its comments button, with the composer focused; closes them
  * when they are already open from there. Also closed by `Esc` (after the page autocomplete and an
  * open comment edit), an outside click, `Open page`, and its view unmounting.
  */
 export function openCommentsPopover(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
-  togglePicker(anchor, `${entity.entityType}:${entity.ticketId}:comments`, () => show(ctx, entity, anchor))
+  togglePicker(anchor, toggleId(entity), () => show(ctx, entity, anchor))
 }
 
 function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
@@ -202,14 +201,24 @@ function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
   const unsubscribe = store.subscribe(() => {
     drawTitle()
     shadows?.update()
+    followReindex()
   })
 
-  const key = entityKey(entity)
+  let key = entityKey(entity)
   const setExpanded = (expanded: boolean) => {
     for (const btn of triggersOf(doc, key)) btn.setAttribute('aria-expanded', String(expanded))
   }
   openKey = key
   setExpanded(true)
+  /** A re-index gives the page a new uuid, and so its rows' buttons a new key. */
+  const followReindex = () => {
+    const live = thread.currentEntity()
+    if (!live || entityKey(live) === key) return
+    openKey = key = entityKey(live)
+    setExpanded(true)
+    const trigger = getPopoverTrigger(POPOVER_KEYS.comments)
+    if (trigger) trigger.id = toggleId(live)
+  }
 
   let dismissedByKey = false
   onClose(() => {
@@ -217,10 +226,12 @@ function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
     shadows?.destroy()
     thread.destroy()
     openKey = null
+    if (dismissedByKey) {
+      // While still expanded: narrow lists hide an empty button that is neither that nor focused.
+      const trigger = anchor.isConnected ? anchor : view && triggersOf(view, key)[0]
+      trigger?.focus({ preventScroll: true })
+    }
     setExpanded(false)
-    if (!dismissedByKey) return
-    const trigger = anchor.isConnected ? anchor : view && triggersOf(view, key)[0]
-    trigger?.focus({ preventScroll: true })
   })
   attachGlobalListeners(() => {
     if (thread.handleEscape()) return true
