@@ -562,11 +562,13 @@ export function bindDragReorder<TDrop>(
       if (container.closest('.latm-hub-compact')) overlay.classList.add('latm-hub-compact')
       if (container.closest('.latm-entity-compact')) overlay.classList.add('latm-entity-compact')
       if (container.closest('.latm-has-selection')) overlay.classList.add('latm-has-selection')
-      const ticketColWidth = container.style.getPropertyValue('--latm-ticket-col-width')
-      if (ticketColWidth) overlay.style.setProperty('--latm-ticket-col-width', ticketColWidth)
+      // The List view's list element: `container` itself for tasks, the pane body around the
+      // group bodies for projects.
       const taskListEl = container.closest<HTMLElement>(TASK_LIST_CONTAINER_SELECTOR)
+      const ticketColWidth = (taskListEl ?? container).style.getPropertyValue('--latm-ticket-col-width')
+      if (ticketColWidth) overlay.style.setProperty('--latm-ticket-col-width', ticketColWidth)
       if (taskListEl) {
-        // `.latm-grouped-list` has no border/padding, so border-box width matches `@container latm-task-list`.
+        // The list element has no border/padding, so border-box width matches `@container latm-task-list`.
         const listRectWidth = taskListEl.getBoundingClientRect().width
         const listWidth = listRectWidth > 0 ? listRectWidth : taskListEl.clientWidth
         if (listWidth > 0 && listWidth < TASK_LIST_NARROW_WIDTH_PX) {

@@ -35,12 +35,16 @@ export const TASK_LIST_NARROW_WIDTH_PX = 460
 /** Container query of the narrow List view rows; the container is the list itself (`TASK_LIST_CONTAINER_SELECTOR`). */
 const TASK_LIST_NARROW_QUERY = `@container latm-task-list (width < ${TASK_LIST_NARROW_WIDTH_PX}px)`
 
-/** The List view grouped list. Table view lists (`latm-grouped-list-table`) scroll sideways instead. */
-export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-grouped-list-table)'
+/**
+ * The List view lists: a grouped task list, or the Hub's Projects pane body while it shows its List
+ * view. Table view lists (`latm-grouped-list-table`) scroll sideways instead.
+ */
+export const TASK_LIST_CONTAINER_SELECTOR =
+  ':is(.latm-grouped-list:not(.latm-grouped-list-table), .latm-proj-list-body)'
 
 /**
  * What the narrow List view hides: the select checkboxes (kept while a selection is active, so
- * click-to-select mode is never invisible), the subtask progress pill and the right cluster.
+ * click-to-select mode is never invisible), the progress pill (subtasks / project) and the right cluster.
  */
 const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
   `${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-row-select`,
@@ -62,7 +66,7 @@ ${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-subtask-quick-add
   --latm-row-select-space: 0px;
 }
 
-${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row {
+${TASK_LIST_CONTAINER_SELECTOR} :is(.latm-task-row, .latm-proj-list-row) {
   flex-wrap: nowrap;
 }
 
@@ -88,7 +92,7 @@ ${TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(',\n')} {
   display: none;
 }
 
-.latm-drag-overlay.latm-task-list-narrow .latm-task-row {
+.latm-drag-overlay.latm-task-list-narrow :is(.latm-task-row, .latm-proj-list-row) {
   flex-wrap: nowrap;
   overflow: hidden;
 }
@@ -4234,21 +4238,6 @@ ${tableLayoutCss()}
   opacity: 1;
 }
 
-.latm-proj-list-left {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  flex: 1;
-}
-
-.latm-proj-list-right {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-shrink: 0;
-}
-
 .latm-proj-row {
   transition: background 0.1s ease;
 }
@@ -5905,8 +5894,7 @@ ${tableLayoutCss()}
 
 .latm-hub-compact .latm-proj-list-row {
   padding: 5px 10px;
-  gap: 4px 8px;
-  flex-wrap: wrap;
+  gap: 8px;
   font-size: 13px;
 }
 

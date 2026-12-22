@@ -278,7 +278,8 @@ export interface RowDateRangeButtonOptions extends DateRangeValues {
 
 /**
  * The Tasks Hub list-row / project-card dates button (U-67): the Hub-style range display
- * (`emptyMarker`), or a ghost `<calendar> —` revealed on row hover while both dates are unset.
+ * (`emptyMarker`), or a ghost `<calendar> —` while both dates are unset. Only project cards show the
+ * ghost: List rows render no dates control then (`createDatesSlot`, `ui/rowSlots.ts`).
  * The caller binds the click (`dateSideFromEvent` picks the side) and the half hover
  * (`bindDateRangeHalves` or the list's delegated `trackDateRangeHover`).
  */
