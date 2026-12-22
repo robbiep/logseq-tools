@@ -31,7 +31,16 @@ export const OVERLAY_CONTEXT_SELECTOR =
 /** Pointer targets that never dismiss a selection: the bulk bar plus overlay dialogs. */
 export const SELECTION_CONTEXT_SELECTOR = `[data-latm-bulk-bar="true"], ${OVERLAY_CONTEXT_SELECTOR}`
 
-const TEXT_INPUT_SELECTOR = 'input:not([type="checkbox"]), textarea, select'
+export const TEXT_INPUT_SELECTOR = 'input:not([type="checkbox"]), textarea, select'
+
+/** The host window plus the plugin iframe's own, so `Escape` works wherever focus is. */
+export function escapeKeyTargets(doc: Document): Array<Window | Document> {
+  const win = doc.defaultView || window
+  const targets: Array<Window | Document> = [win]
+  if (typeof window !== 'undefined' && window !== win) targets.push(window)
+  if (!doc.defaultView) targets.push(doc)
+  return targets
+}
 
 export interface SelectionControllerOptions {
   doc: Document
@@ -403,10 +412,7 @@ export class SelectionController {
 
   private attachEscapeListener(): void {
     const { doc } = this
-    // The plugin iframe's window as well as the host window, so Escape works wherever focus is.
-    const keyTargets: Array<Window | Document> = [this.win]
-    if (typeof window !== 'undefined' && window !== this.win) keyTargets.push(window)
-    if (!doc.defaultView) keyTargets.push(doc)
+    const keyTargets = escapeKeyTargets(doc)
     const onEscape = (e: KeyboardEvent) => {
       if (this.opts.selected.size === 0) return
       if (e.key !== 'Escape' && e.key !== 'Esc' && e.code !== 'Escape') return
