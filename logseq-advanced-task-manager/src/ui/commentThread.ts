@@ -324,7 +324,7 @@ function createCommentRow(
   confirm.className = 'latm-comment-confirm'
   confirm.setAttribute('role', 'group')
   confirm.setAttribute('aria-label', 'Delete this comment?')
-  confirm.append('Delete this comment?', confirmDeleteBtn, cancelDeleteBtn)
+  confirm.append(confirmDeleteBtn, cancelDeleteBtn)
   confirm.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return
     e.preventDefault()
