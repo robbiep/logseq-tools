@@ -228,6 +228,21 @@ describe('comment body: external links', () => {
   })
 })
 
+describe('comment body: www. links', () => {
+  it('open over https in a new tab and show the text as typed', () => {
+    const { root } = setup('WWW.a.dev/x [Google](www.google.com)')
+    const all = [...root.querySelectorAll<HTMLAnchorElement>('a[href]')]
+    expect(all.map((a) => [a.getAttribute('href'), a.textContent])).toEqual([
+      ['https://www.a.dev/x', 'WWW.a.dev/x'],
+      ['https://www.google.com/', 'Google'],
+    ])
+    for (const a of all) {
+      expect(a.target).toBe('_blank')
+      expect(a.rel).toBe('noopener noreferrer')
+    }
+  })
+})
+
 describe('comment body: Markdown', () => {
   it('renders formatting, code, quotes and line breaks as elements', () => {
     const { root } = setup('**b** *i* ~~s~~ `c` ==h==\nnext\n\n> q\n\n```js\n<i>x</i>\n  y\n```')
