@@ -5,7 +5,8 @@
  * `openLabelsPicker`) as the Hub and the Task/Project headers, without F1.6 filter/open-page
  * actions. Each field owns its value; the modal reads it with `get()` on submit.
  *
- * Opening any picker closes every other popover first (`closeAllPopovers`). Escape / backdrop
+ * Opening any picker closes every other popover first (`closeAllPopovers`); a second click on its
+ * trigger dismisses it (`togglePicker`). Escape / backdrop
  * dismissal is handled by the modal shell (`createModalShell` in `modals.ts`).
  *
  * DOM hooks: every trigger is a `.latm-picker-trigger` button tagged `data-latm-field="<name>"`
@@ -57,6 +58,7 @@ import { labelColorSaver } from './labelColorPalette'
 import { labelEditHandlers } from './optionEditActions'
 import { applyLabelPillColor } from './metaPill'
 import { createProjectInline, openLabelsPicker, openPriorityPicker, openProjectPicker } from './pickers'
+import { togglePicker } from './pickerToggle'
 import { closeAllPopovers } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
 import { openStatusPopover } from './statusPopover'
@@ -92,8 +94,10 @@ function createPickerTrigger(
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    closeAllPopovers()
-    open(btn)
+    togglePicker(btn, `modal:${field}`, () => {
+      closeAllPopovers()
+      open(btn)
+    })
   })
   rerender()
   return { btn, rerender }
@@ -265,8 +269,10 @@ function createChipField(
   el.className = `latm-modal-labels-field ${className} forbid-edit`
   el.dataset.latmField = field
   const openFrom = (anchor: HTMLElement) => {
-    closeAllPopovers()
-    open(anchor)
+    togglePicker(anchor, `modal:${field}`, () => {
+      closeAllPopovers()
+      open(anchor)
+    })
   }
   const button = (cls: string) => {
     const btn = doc.createElement('button')

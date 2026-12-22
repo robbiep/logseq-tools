@@ -81,6 +81,7 @@ import {
   openPriorityPicker,
   openProjectPicker,
 } from './pickers'
+import { togglePicker } from './pickerToggle'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
 import {
@@ -585,7 +586,7 @@ export function renderGroupedList(
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        onClick(btn)
+        togglePicker(btn, `bulk:task:${actionKey}`, () => onClick(btn))
       })
       return btn
     }
@@ -1063,6 +1064,7 @@ export function renderGroupedList(
         const statusBtn = doc.createElement('button')
         statusBtn.type = 'button'
         statusBtn.className = 'latm-pill-status-btn forbid-edit'
+        statusBtn.setAttribute('data-latm-picker', 'status')
         statusBtn.title = `Project Status: ${st.name}`
         statusBtn.appendChild(createStatusIcon(doc, st.icon, st.color, 14))
         statusBtn.addEventListener('mousedown', (e) => {

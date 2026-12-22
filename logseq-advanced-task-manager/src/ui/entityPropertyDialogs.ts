@@ -13,6 +13,7 @@ import {
   openPriorityPicker,
   openProjectPicker,
 } from './pickers'
+import { togglePicker } from './pickerToggle'
 import { toAnchorRect } from './popoverPosition'
 import { createHeaderPropertyActions } from './propertyActions'
 import { openStatusPopover } from './statusPopover'
@@ -25,13 +26,18 @@ import { openStatusPopover } from './statusPopover'
  * several or not-yet-existing entities, so they keep calling the plain pickers.
  *
  * Each opener reads `entity` as given: callers pass the latest record (looked up when the event
- * fires). Writes look it up again, since the page may be renamed while the dialog is open.
+ * fires). Writes look it up again, since the page may be renamed while the dialog is open. Called
+ * again from the trigger whose dialog is open, it dismisses it instead (`togglePicker`).
  */
 
 type Entity = TaskRecord | ProjectRecord
 export type { EntityDateField } from './dateRange'
 
 type DialogContext = UiContext
+
+/** `togglePicker` id of one property of `entity`: its ticket id, which survives a rename. */
+export const entityPickerId = (entity: EntityRecord, property: string) =>
+  `${entity.entityType}:${entity.ticketId}:${property}`
 
 const paneOf = (entity: Entity) => (entity.entityType === 'task' ? 'tasks' : 'projects')
 
@@ -78,46 +84,52 @@ export function openEntityStatusDialog(ctx: DialogContext, entity: Entity, ancho
   const settings = ctx.store.settings
   const isTask = entity.entityType === 'task'
   const statusDef = resolveStatusDefinition(entity.entityType, entity.status, settings)
-  openStatusPopover(ctx.doc, toAnchorRect(anchor), {
-    entityType: entity.entityType,
-    statuses: isTask ? settings.taskStatuses : settings.projectStatuses,
-    statusGroups: isTask ? settings.taskStatusGroups : settings.projectStatusGroups,
-    currentStatus: entity.status,
-    actions: createHeaderPropertyActions(ctx, paneOf(entity)).status(statusDef.name),
-    onSelect: (status) => updateEntity(ctx, entity, { status }),
+  togglePicker(anchor, entityPickerId(entity, 'status'), () => {
+    openStatusPopover(ctx.doc, toAnchorRect(anchor), {
+      entityType: entity.entityType,
+      statuses: isTask ? settings.taskStatuses : settings.projectStatuses,
+      statusGroups: isTask ? settings.taskStatusGroups : settings.projectStatusGroups,
+      currentStatus: entity.status,
+      actions: createHeaderPropertyActions(ctx, paneOf(entity)).status(statusDef.name),
+      onSelect: (status) => updateEntity(ctx, entity, { status }),
+    })
   })
 }
 
 export function openEntityPriorityDialog(ctx: DialogContext, entity: Entity, anchor: HTMLElement): void {
-  openPriorityPicker(
-    ctx.doc,
-    toAnchorRect(anchor),
-    entity.priority,
-    (priority) => updateEntity(ctx, entity, { priority }),
-    createHeaderPropertyActions(ctx, paneOf(entity)).priority(entity.priority)
-  )
+  togglePicker(anchor, entityPickerId(entity, 'priority'), () => {
+    openPriorityPicker(
+      ctx.doc,
+      toAnchorRect(anchor),
+      entity.priority,
+      (priority) => updateEntity(ctx, entity, { priority }),
+      createHeaderPropertyActions(ctx, paneOf(entity)).priority(entity.priority)
+    )
+  })
 }
 
 /** A Task's project picker (creating a project inline assigns it to the task). */
 export function openTaskProjectDialog(ctx: DialogContext, task: TaskRecord, anchor: HTMLElement): void {
-  openProjectPicker(ctx.doc, toAnchorRect(anchor), {
-    projects: ctx.store.getAllProjects(),
-    currentProject: task.project,
-    settings: ctx.store.settings,
-    actions: createHeaderPropertyActions(ctx, 'tasks').project(task.project),
-    onSelect: (project) => updateEntity(ctx, task, { project }),
-    onCreateNewProject: (title) => {
-      reportFailure(
-        ctx,
-        createProjectInline(ctx, title).then(async (created) => {
-          if (created) {
-            await ctx.mutations.updateTaskFields(latestEntity(ctx, task).originalName, {
-              project: created.originalName,
-            })
-          }
-        })
-      )
-    },
+  togglePicker(anchor, entityPickerId(task, 'project'), () => {
+    openProjectPicker(ctx.doc, toAnchorRect(anchor), {
+      projects: ctx.store.getAllProjects(),
+      currentProject: task.project,
+      settings: ctx.store.settings,
+      actions: createHeaderPropertyActions(ctx, 'tasks').project(task.project),
+      onSelect: (project) => updateEntity(ctx, task, { project }),
+      onCreateNewProject: (title) => {
+        reportFailure(
+          ctx,
+          createProjectInline(ctx, title).then(async (created) => {
+            if (created) {
+              await ctx.mutations.updateTaskFields(latestEntity(ctx, task).originalName, {
+                project: created.originalName,
+              })
+            }
+          })
+        )
+      },
+    })
   })
 }
 
@@ -135,28 +147,32 @@ export function openEntityDatesDialog(
   const fields = dateRangeFieldsFor(entity.entityType)
   const raw = (field: EntityDateField) =>
     (entity as unknown as Record<EntityDateField, string | null | undefined>)[field] ?? null
-  openDateRangePicker(ctx.doc, toAnchorRect(anchor), {
-    first: { label: fields.firstLabel, currentRaw: raw(fields.first) },
-    second: { label: fields.secondLabel, currentRaw: raw(fields.second) },
-    initialSide: side,
-    onOpenDatePage: ctx.openPage,
-    dateFormat: ctx.store.dateFormat,
-    startOfWeek: ctx.store.startOfWeek,
-    onSelect: (s, formatted) => updateEntity(ctx, entity, { [fields[s]]: formatted }),
-    onClear: (s) => updateEntity(ctx, entity, { [fields[s]]: null }),
+  togglePicker(anchor, entityPickerId(entity, 'dates'), () => {
+    openDateRangePicker(ctx.doc, toAnchorRect(anchor), {
+      first: { label: fields.firstLabel, currentRaw: raw(fields.first) },
+      second: { label: fields.secondLabel, currentRaw: raw(fields.second) },
+      initialSide: side,
+      onOpenDatePage: ctx.openPage,
+      dateFormat: ctx.store.dateFormat,
+      startOfWeek: ctx.store.startOfWeek,
+      onSelect: (s, formatted) => updateEntity(ctx, entity, { [fields[s]]: formatted }),
+      onClear: (s) => updateEntity(ctx, entity, { [fields[s]]: null }),
+    })
   })
 }
 
 /** Labels dialog; selected label rows carry the filter/open buttons. */
 export function openEntityLabelsDialog(ctx: DialogContext, entity: Entity, anchor: HTMLElement): void {
-  openLabelsPicker(ctx.doc, toAnchorRect(anchor), {
-    selectedLabels: entity.labels,
-    live: liveEntityLabels(ctx.store, entity.entityType, () => latestEntity(ctx, entity).originalName),
-    availableLabels: Array.from(ctx.store.allLabels),
-    labelColors: ctx.store.settings.labelColors,
-    onLabelColorChange: labelColorSaver(ctx),
-    edit: labelEditHandlers(ctx),
-    labelActions: createHeaderPropertyActions(ctx, paneOf(entity)).label,
-    onChange: (labels) => updateEntity(ctx, entity, { labels }),
+  togglePicker(anchor, entityPickerId(entity, 'labels'), () => {
+    openLabelsPicker(ctx.doc, toAnchorRect(anchor), {
+      selectedLabels: entity.labels,
+      live: liveEntityLabels(ctx.store, entity.entityType, () => latestEntity(ctx, entity).originalName),
+      availableLabels: Array.from(ctx.store.allLabels),
+      labelColors: ctx.store.settings.labelColors,
+      onLabelColorChange: labelColorSaver(ctx),
+      edit: labelEditHandlers(ctx),
+      labelActions: createHeaderPropertyActions(ctx, paneOf(entity)).label,
+      onChange: (labels) => updateEntity(ctx, entity, { labels }),
+    })
   })
 }
