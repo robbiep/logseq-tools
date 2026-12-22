@@ -475,7 +475,7 @@ When the user navigates to any Project page:
 - **Shared table (U-53):** both tables use one implementation (`ui/table.ts`): columns shared with Tasks (Name, Status, Priority, Date, Labels) have identical widths, alignment, spacing and cell presentation, including row density, header styling and Compact mode; the Labels column shows fitted label pills with `+N` overflow and `—` when empty, like the Tasks table.
 - **`+ Filter` popover:** Priority, Status Group, Status, Target Date (overdue/today/upcoming/none), and Labels.
 - **`Display` popover:** layout; collapsible grouping by `Status`, `Status Group`, `Priority`, or `None` *(default)* that works in every layout; sort by `ID`, `Status`, `Priority`, `Target Date`, `Start Date`, `Created Time`, `Edited Time`, `Status Changed Time`, or `Name` (`Asc`/`Desc`).
-- Inline status / priority / `Start → Target` dates / labels pickers, progress rollups, and a per-project `+` (new task in that project).
+- Inline status / priority / `Start → Target` dates / labels pickers, progress rollups, and, on Card Grid cards only, a `+` (new task in that project).
 - Row/card checkboxes with `Shift+Click`/drag multi-select and per-group select-all; floating bulk-edit bar (`Status`, `Priority`, `Dates` (dual-date picker, opens on `Target`), `Labels`, `Delete`, where delete detaches linked tasks to Unassigned) in every layout, exiting on outside click or `Esc`.
 
 ---
