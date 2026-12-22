@@ -57,9 +57,8 @@ import {
   getDefaultStatusGroupTab,
   getPrimaryStatusForGroup,
   getStatusGroupList,
-  groupStatusesByStatusGroup,
   isStatusClosed,
-  orderStatusesByGroup,
+  orderStatusesForDisplay,
   PRIORITY_ORDER,
   resolveStatusDefinition,
   resolveStatusGroup,
@@ -552,8 +551,8 @@ function sortByMsKey<T extends { numericId: number }>(
 }
 
 /**
- * Sort by configured status order (from `orderStatusesByGroup`): configured statuses
- * first in `dir` order, unknown statuses after them by name, ties by `numericId`.
+ * Sort by status display order (`orderStatusesForDisplay`; `desc` is its exact mirror):
+ * configured statuses first in `dir` order, unknown statuses after them by name, ties by `numericId`.
  */
 function sortByStatusKey<T extends { status: string | null; numericId: number }>(
   items: readonly T[],
@@ -562,7 +561,8 @@ function sortByStatusKey<T extends { status: string | null; numericId: number }>
   dir: number
 ): T[] {
   const statusOrderMap = new Map<string, number>()
-  orderStatusesByGroup(
+  orderStatusesForDisplay(
+    entityType,
     entityType === 'task' ? settings.taskStatuses : settings.projectStatuses
   ).forEach((s, idx) => {
     statusOrderMap.set(s.name.toLowerCase(), idx)
@@ -963,11 +963,11 @@ export function groupTasks(opts: GroupTasksOptions): TaskGroup[] {
       }
     }
 
-    const orderedStatuses = groupStatusesByStatusGroup(
+    const orderedStatuses = orderStatusesForDisplay(
       'task',
-      orderStatusesByGroup(settings.taskStatuses),
+      settings.taskStatuses,
       FIXED_STATUS_GROUPS
-    ).flatMap((section) => [...section.statuses].reverse())
+    )
     for (const statusDef of orderedStatuses) {
       const bucket = byStatus.get(statusDef.name.toLowerCase()) ?? []
       if (!includeEmptyGroups && bucket.length === 0) continue
@@ -1471,11 +1471,11 @@ export function groupProjects(
       list.push(project)
       target.set(key, list)
     }
-    const orderedStatuses = groupStatusesByStatusGroup(
+    const orderedStatuses = orderStatusesForDisplay(
       'project',
-      orderStatusesByGroup(settings.projectStatuses),
+      settings.projectStatuses,
       FIXED_STATUS_GROUPS
-    ).flatMap((section) => [...section.statuses].reverse())
+    )
     const groups: ProjectGroup[] = []
     for (const statusDef of orderedStatuses) {
       const bucket = byStatus.get(statusDef.name.toLowerCase()) ?? []
