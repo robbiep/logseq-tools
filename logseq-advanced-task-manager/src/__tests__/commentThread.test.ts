@@ -7,6 +7,7 @@ import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
+import type { PageSearchResult } from '../model/pageIndex'
 import { createCommentThread, type CommentThread } from '../ui/commentThread'
 import type { UiContext } from '../ui/context'
 import { closeAllPopovers, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
@@ -148,6 +149,15 @@ describe('showing comments', () => {
     await vi.waitFor(() => expect(bodies()).toEqual(['one']))
     expect(statusText()).toBe('')
   })
+
+  it('offers a retry when Logseq has no blocks for a page with comments yet', async () => {
+    await setup([comment('c1', 'one')])
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as never)
+    thread = createCommentThread(ctx, store.getTask(TASK)!)
+    await vi.waitFor(() => expect(statusText()).toContain('Could not load comments'))
+    button('Retry')!.click()
+    await vi.waitFor(() => expect(bodies()).toEqual(['one']))
+  })
 })
 
 describe('composer', () => {
@@ -209,6 +219,44 @@ describe('composer', () => {
     expect(fake.Editor.insertBlock).not.toHaveBeenCalled()
     press(composer(), 'Enter')
     await vi.waitFor(() => expect(bodies()).toEqual(['ask Jane Doe']))
+  })
+
+  it('does not suggest pages found only after submitting', async () => {
+    let finish!: () => void
+    const searchPages = vi.fn(
+      () =>
+        new Promise<PageSearchResult[]>((resolve) => {
+          finish = () => resolve([{ name: 'Jane Doe', isJournal: false }])
+        })
+    )
+    await mount([], { searchPages })
+    type(composer(), 'ask [[ja')
+    press(composer(), 'Enter')
+    finish()
+    await vi.waitFor(() => expect(composer().value).toBe(''))
+    expect(rows()).toHaveLength(1)
+    expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
+  })
+
+  it('leaves Shift+Enter to the textarea while pages are suggested', async () => {
+    await mount([], { searchPages: vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }]) })
+    type(composer(), 'see [[ja')
+    await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(true))
+    expect(press(composer(), 'Enter', { shiftKey: true }).defaultPrevented).toBe(false)
+    expect(composer().value).toBe('see [[ja')
+    expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
+  })
+
+  it('moves focus from Send to the emptied field', async () => {
+    await mount()
+    type(composer(), 'one')
+    const send = button('Send comment')!
+    send.focus()
+    send.click()
+    // A disabled button would lose the focus.
+    expect(send.disabled).toBe(false)
+    await vi.waitFor(() => expect(composer().value).toBe(''))
+    expect(document.activeElement).toBe(composer())
   })
 })
 
@@ -315,11 +363,16 @@ describe('deleting', () => {
     await mount([comment('c1', 'one')])
     fake.Editor.removeBlock.mockRejectedValueOnce(new Error('nope'))
     button('Delete comment')!.click()
-    button('Delete')!.click()
+    const confirm = button('Delete')!
+    confirm.focus()
+    confirm.click()
+    // Unavailable but focusable: a disabled button would lose the focus.
+    expect(confirm).toMatchObject({ disabled: false, ariaDisabled: 'true' })
     await vi.waitFor(() =>
       expect(ctx.showToast).toHaveBeenCalledWith('Could not delete comment: nope', 'error')
     )
-    button('Delete')!.click()
+    expect(document.activeElement).toBe(confirm)
+    confirm.click()
     await vi.waitFor(() => expect(rows()).toEqual([]))
   })
 })
@@ -381,6 +434,15 @@ describe('store updates in the background', () => {
     expect(bodies()).toEqual(['three'])
   })
 
+  it('show the empty state once the edit of the only, deleted comment is cancelled', async () => {
+    await mount([comment('c1', 'one')])
+    type(edit(rows()[0]), 'my draft')
+    await changeOutside(() => fake.Editor.removeBlock('c1'))
+    expect(statusText()).toBe('')
+    button('Cancel')!.click()
+    expect(statusText()).toBe('No comments yet')
+  })
+
   it('carry an open edit over to the new block when a re-index changes its uuid', async () => {
     await mount([comment('c1', 'one'), comment('c2', 'two')])
     const input = edit(rows()[0])
@@ -411,9 +473,58 @@ describe('store updates in the background', () => {
     await vi.waitFor(() => expect(bodies()).toEqual(['one', 'two']))
     expect(store.getTask('Tasks/(T-1) Renamed')?.commentCount).toBe(2)
   })
+
+  it('follow a page that was re-indexed under a new uuid', async () => {
+    await mount([comment('c1', 'one')])
+    await fake.Editor.deletePage(TASK)
+    fake.addPage({
+      name: TASK,
+      uuid: 'task-page-2',
+      blocks: [
+        'status:: Todo',
+        { uuid: 'box-2', content: COMMENTS_CONTAINER_CONTENT, children: [comment('c1-2', 'one')] },
+      ],
+    })
+    await store.refreshPages([TASK])
+    type(composer(), 'two')
+    press(composer(), 'Enter')
+    await vi.waitFor(() => expect(bodies()).toEqual(['one', 'two']))
+    expect(composer().value).toBe('')
+  })
+
+  it('never write to another page with the same ticket ID once this one is gone', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount([comment('c1', 'one')])
+    const other = 'Tasks/(T-1) Other'
+    fake.addPage({ name: other, uuid: 'other-page', blocks: ['status:: Todo'] })
+    await fake.Editor.deletePage(TASK)
+    await store.refreshPages([other, TASK])
+    expect(store.getLiveEntity(TASK)?.originalName).toBe(other)
+
+    type(composer(), 'two')
+    press(composer(), 'Enter')
+    await vi.waitFor(() =>
+      expect(ctx.showToast).toHaveBeenCalledWith(
+        'Could not add comment: This page no longer exists.',
+        'error'
+      )
+    )
+    expect(composer()).toMatchObject({ value: 'two', readOnly: false })
+    expect(fake.Editor.insertBlock).not.toHaveBeenCalled()
+    expect(fake.Editor.appendBlockInPage).not.toHaveBeenCalled()
+    expect(store.getTask(other)?.commentCount).toBe(0)
+  })
 })
 
 describe('host integration', () => {
+  it('closes a rename popover opened from a Task pill when destroyed', async () => {
+    await mount([comment('c1', `see [[${BETA}]]`)], { renameEntity: vi.fn(async () => {}) })
+    rows()[0].querySelector<HTMLElement>(`[aria-label="Rename T-2"]`)!.click()
+    expect(isPopoverOpen(POPOVER_KEYS.rename)).toBe(true)
+    thread.destroy()
+    expect(isPopoverOpen(POPOVER_KEYS.rename)).toBe(false)
+  })
+
   it('keeps its events from the surrounding UI', async () => {
     await mount([comment('c1', 'one')])
     const seen = vi.fn()

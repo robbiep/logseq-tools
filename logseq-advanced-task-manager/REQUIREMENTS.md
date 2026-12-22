@@ -275,9 +275,9 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
   - `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==`, `` `code` ``, fenced code blocks, `>` quotes and line breaks. A comment's text is never inserted as HTML.
 - The comment thread (one component for every place that shows comments) lists comments oldest first above a composer:
   - Each shows when it was created (full timestamp on hover) and `(edited)`, with the edit time on hover, once `edited` differs from `created`.
-  - The composer grows with its text. `Enter` submits (never a blank text), `Shift+Enter` starts a new line, `[[` suggests pages.
+  - The composer grows with its text. `Enter` submits (never a blank text), `Shift+Enter` starts a new line (also while pages are suggested), `[[` suggests pages.
   - **Edit** turns the comment into the same kind of field with **Save** (or `Enter`) and **Cancel** (or `Esc`). **Delete** asks inline (`Delete` / `Cancel`), not in a modal.
-  - Updates from elsewhere refresh the list but never touch the text, caret or focus of the composer or an open edit. When a comment being edited is deleted elsewhere, its text stays visible until cancelled. A failed save keeps the text.
+  - Updates from elsewhere refresh the list but never touch the text, caret or focus of the composer or an open edit. When a comment being edited is deleted elsewhere, its text stays visible until cancelled. A failed save keeps the text, and so does one after the page itself was deleted.
 
 ---
 

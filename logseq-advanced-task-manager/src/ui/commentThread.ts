@@ -51,13 +51,27 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
   status.className = 'latm-comment-status'
   status.setAttribute('role', 'status')
 
-  /** The entity as cached now: it may have been renamed since the thread was opened. */
-  const currentEntity = (): EntityRecord => {
-    const byUuid = store.getEntityByUuid(entity.uuid)
-    if (byUuid) return byUuid
-    // Never another page that merely holds the same ticket ID.
-    const live = store.getLiveEntity(entity.originalName)
-    return live && (!entity.uuid || sameUuid(live.uuid, entity.uuid)) ? live : entity
+  /** The entity as last seen in the store. */
+  let known = entity
+  /**
+   * The entity as cached now: renamed (same uuid), or re-indexed (same name, new uuid). `null` when
+   * its page is gone. Its last record must not be used then: mutations resolve an unknown name by
+   * ticket ID, so they could write to another page holding the same one.
+   */
+  const currentEntity = (): EntityRecord | null => {
+    let live = store.getEntityByUuid(known.uuid)
+    if (!live) {
+      const named = store.getLiveEntity(known.originalName)
+      live = named?.lowerName === known.lowerName ? named : null
+    }
+    if (live) known = live
+    return live
+  }
+  /** The page to write to. Throws when it is gone, so the write fails and the text is kept. */
+  const pageName = (): string => {
+    const live = currentEntity()
+    if (!live) throw new Error('This page no longer exists.')
+    return live.originalName
   }
 
   // ---------- Comment list ----------
@@ -88,6 +102,12 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
     if (hadFocus) composer.field.focus()
   }
 
+  /** Removes a row that no list update will: its comment was already gone, or was just deleted. */
+  const closeRow = (row: CommentRow) => {
+    removeRow(row)
+    if (rows.length === 0) showStatus('empty')
+  }
+
   const showComments = (comments: readonly CommentRecord[]) => {
     shown = comments
     const previous = rows
@@ -100,17 +120,17 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
       }
       return undefined
     }
-    const known = comments.map((comment) => take((row) => sameUuid(row.comment.uuid, comment.uuid)))
+    const matched = comments.map((comment) => take((row) => sameUuid(row.comment.uuid, comment.uuid)))
     const next = comments.map((comment, i) => {
       // A re-index gives blocks new uuids: an open edit moves on to the same comment's new one.
       const row =
-        known[i] ??
+        matched[i] ??
         take(
           ({ comment: old, isOpen }) =>
             isOpen() && old.createdAt === comment.createdAt && old.body === comment.body
         )
       row?.update(comment)
-      return row ?? createCommentRow(ctx, comment, { pageName: () => currentEntity().originalName, remove: removeRow })
+      return row ?? createCommentRow(ctx, comment, { pageName, remove: closeRow })
     })
 
     // Deleted elsewhere. An open edit stays where it was, so its text isn't lost.
@@ -140,7 +160,13 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
   /** Shows the cached comments, or loads them (again, when the store dropped them). */
   function refresh(): void {
     if (destroyed) return
-    const cached = store.getCachedComments(currentEntity())
+    const live = currentEntity()
+    if (!live) {
+      // The page is gone (or not cached yet). What is on screen stays.
+      if (!shown) showStatus('error')
+      return
+    }
+    const cached = store.getCachedComments(live)
     if (cached) {
       showComments(cached)
       return
@@ -150,14 +176,18 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
     // While reloading, what is already on screen stays.
     if (!shown) showStatus('loading')
     store
-      .loadComments(currentEntity().originalName)
+      .loadComments(live.originalName)
       .then(() => {
         loading = false
         if (destroyed) return
-        const loaded = store.getCachedComments(currentEntity())
+        const now = currentEntity()
+        const loaded = now && store.getCachedComments(now)
         if (loaded) showComments(loaded)
-        // Not cached: the page is still being indexed. The next store update tries again.
-        else if (!shown && currentEntity().commentCount === 0) showStatus('empty')
+        // Re-indexed while loading: these were the old page's.
+        else if (now && !sameUuid(now.uuid, live.uuid)) refresh()
+        // Not cached: Logseq is still indexing the page. The next store update tries again, but
+        // none may come, so offer a retry.
+        else if (!shown) showStatus(now?.commentCount === 0 ? 'empty' : 'error')
       })
       .catch((err: unknown) => {
         loading = false
@@ -169,7 +199,7 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
   // ---------- Composer ----------
 
   const composer = createComposer(ctx, async (body) => {
-    await ctx.mutations.addComment(currentEntity().originalName, body)
+    await ctx.mutations.addComment(pageName(), body)
     if (destroyed) return
     refresh()
     list.scrollTop = list.scrollHeight
@@ -323,7 +353,8 @@ function createCommentRow(
 
   const syncEdit = () => {
     if (!edit) return
-    edit.saveBtn.disabled = busy || deleted || !edit.field.input.value.trim()
+    edit.saveBtn.disabled = deleted || !edit.field.input.value.trim()
+    setBusyButton(edit.saveBtn, busy)
     edit.field.input.readOnly = busy
     edit.note.hidden = !deleted
   }
@@ -391,8 +422,8 @@ function createCommentRow(
     if (busy) return
     const setBusy = (next: boolean) => {
       busy = next
-      confirmDeleteBtn.disabled = next
-      cancelDeleteBtn.disabled = next
+      setBusyButton(confirmDeleteBtn, next)
+      setBusyButton(cancelDeleteBtn, next)
     }
     setBusy(true)
     try {
@@ -457,7 +488,8 @@ function createComposer(
   let busy = false
 
   const sync = () => {
-    submitBtn.disabled = busy || !field.input.value.trim()
+    submitBtn.disabled = !field.input.value.trim()
+    setBusyButton(submitBtn, busy)
     field.input.readOnly = busy
   }
   const submit = async () => {
@@ -467,6 +499,8 @@ function createComposer(
     sync()
     try {
       await add(field.input.value)
+      // The emptied composer disables the button, which would drop its focus.
+      if (doc.activeElement === submitBtn) field.focus()
       field.setValue('')
     } catch (err) {
       showFailureToast(ctx, err, 'Could not add comment')
@@ -503,7 +537,7 @@ interface CommentField {
   setValue: (value: string) => void
   /** Focuses the field with the caret at the end of its text. */
   focus: () => void
-  /** Returns whether it was open. */
+  /** Closes it, also when its search is still running. Returns whether it was open. */
   closeAutocomplete: () => boolean
   destroy: () => void
 }
@@ -550,8 +584,13 @@ function createCommentField(
   input.addEventListener('keydown', (e) => {
     // Enter and Esc then belong to the input method (e.g. picking a Japanese conversion).
     if (e.isComposing) return
+    if (e.key === 'Enter' && e.shiftKey) {
+      // Always a new line, never the highlighted suggestion.
+      autocomplete?.close()
+      return
+    }
     if (autocomplete?.handleKeyDown(e)) return
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter') {
       e.preventDefault()
       opts.onSubmit()
     } else if (e.key === 'Escape' && opts.onEscape) {
@@ -572,9 +611,9 @@ function createCommentField(
       input.setSelectionRange(input.value.length, input.value.length)
     },
     closeAutocomplete: () => {
-      if (!autocomplete?.isOpen()) return false
-      autocomplete.close()
-      return true
+      const wasOpen = autocomplete?.isOpen() ?? false
+      autocomplete?.close()
+      return wasOpen
     },
     destroy: () => autocomplete?.destroy(),
   }
@@ -602,6 +641,15 @@ function createButton(
     opts.onClick()
   })
   return btn
+}
+
+/**
+ * Marks a button unavailable while a write runs; its handler ignores clicks meanwhile. Not
+ * `disabled`: that drops keyboard focus to the page body, so keys would reach Logseq's shortcuts.
+ */
+function setBusyButton(btn: HTMLButtonElement, busy: boolean): void {
+  if (busy) btn.setAttribute('aria-disabled', 'true')
+  else btn.removeAttribute('aria-disabled')
 }
 
 /** Writes only on change: Logseq's DOM is watched, and unchanged rows must not cause mutations. */

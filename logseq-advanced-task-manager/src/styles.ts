@@ -5597,7 +5597,8 @@ ${tableLayoutCss()}
   padding: 4px;
 }
 
-.latm-comment-thread .latm-btn:disabled {
+.latm-comment-thread .latm-btn:disabled,
+.latm-comment-thread .latm-btn[aria-disabled='true'] {
   opacity: 0.45;
   cursor: default;
 }
