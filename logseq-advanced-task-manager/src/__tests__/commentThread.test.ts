@@ -1,0 +1,463 @@
+/**
+ * The shared comment thread (T-21183.3) on the real store and mutations, against the in-memory
+ * Logseq: rendering, add/edit/delete, keyboard, and drafts surviving store updates.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EntityMutations } from '../data/mutations'
+import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
+import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
+import { createCommentThread, type CommentThread } from '../ui/commentThread'
+import type { UiContext } from '../ui/context'
+import { closeAllPopovers, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
+import { createMockUiContext } from './helpers/factories'
+import { createFakeLogseq, installFakeLogseq, type FakeBlockSeed, type FakeLogseq } from './helpers/logseqFake'
+
+const TASK = 'Tasks/(T-1) Alpha'
+const BETA = 'Tasks/(T-2) Beta'
+const NOW = new Date(2026, 11, 4, 16, 45, 9)
+const OLD = 'Jan 1st, 2026 09:00:00'
+const LATER = 'Jan 1st, 2026 09:00:30'
+
+const content = (body: string, edited = OLD) => `${body}\ncreated:: ${OLD}\nedited:: ${edited}`
+const comment = (uuid: string, body: string, edited?: string): FakeBlockSeed => ({
+  uuid,
+  content: content(body, edited),
+})
+
+let fake: FakeLogseq
+let store: TaskManagerStore
+let mutations: EntityMutations
+let ctx: UiContext
+let thread: CommentThread
+let restore: () => void
+
+async function setup(comments: FakeBlockSeed[], overrides: Partial<UiContext> = {}) {
+  fake = createFakeLogseq({
+    pages: [
+      {
+        name: TASK,
+        uuid: 'task-page',
+        blocks: [
+          'status:: Todo',
+          ...(comments.length ? [{ uuid: 'box', content: COMMENTS_CONTAINER_CONTENT, children: comments }] : []),
+        ],
+      },
+      { name: BETA, uuid: 'beta-page', blocks: ['status:: Todo', ''] },
+    ],
+  })
+  restore = installFakeLogseq(fake)
+  store = new TaskManagerStore()
+  const todoSync = new TodoSyncManager(store)
+  mutations = new EntityMutations(store, todoSync)
+  await store.hydrate()
+  ctx = createMockUiContext({ store, todoSync, mutations, ...overrides })
+}
+
+/** Mounts the thread and waits until its comments (or the empty state) show. */
+async function mount(comments: FakeBlockSeed[] = [], overrides: Partial<UiContext> = {}) {
+  await setup(comments, overrides)
+  thread = createCommentThread(ctx, store.getTask(TASK)!)
+  document.body.appendChild(thread.el)
+  await vi.waitFor(() => expect(statusText()).not.toBe('Loading comments…'))
+}
+
+/** An edit made outside the thread (by hand, or synced from another computer). */
+async function changeOutside(change: () => Promise<unknown>) {
+  await change()
+  await store.refreshPages([TASK])
+}
+
+const statusText = () => {
+  const el = thread.el.querySelector<HTMLElement>('.latm-comment-status')!
+  return el.hidden ? '' : el.textContent
+}
+const rows = () => [...thread.el.querySelectorAll<HTMLElement>('[role="listitem"]')]
+const bodies = () => rows().map((row) => row.querySelector('.latm-comment-body')!.textContent)
+const composer = () => thread.el.querySelector<HTMLTextAreaElement>('[aria-label="Add a comment"]')!
+const editor = (row = rows()[0]) => row.querySelector<HTMLTextAreaElement>('textarea')
+/** A visible button by its label. */
+const button = (label: string, root: HTMLElement = thread.el) =>
+  [...root.querySelectorAll('button')].find(
+    (b) => (b.getAttribute('aria-label') ?? b.textContent) === label && !b.closest('[hidden]')
+  )
+const type = (input: HTMLTextAreaElement, value: string) => {
+  input.focus()
+  input.value = value
+  input.setSelectionRange(value.length, value.length)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+const press = (el: Element, key: string, init: KeyboardEventInit = {}) => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
+  el.dispatchEvent(event)
+  return event
+}
+const edit = (row: HTMLElement) => {
+  button('Edit comment', row)!.click()
+  return editor(row)!
+}
+const taskContent = (uuid: string) => fake.Editor.getBlock(uuid).then((b) => b?.content)
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+})
+
+afterEach(() => {
+  thread?.destroy()
+  closeAllPopovers()
+  store.cancelUnconfirmedRechecks()
+  restore()
+  document.body.replaceChildren()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('showing comments', () => {
+  it('lists them oldest first, with rendered bodies and full timestamps on hover', async () => {
+    await mount([comment('c1', 'first **bold** [[Jane]]'), comment('c2', 'second', LATER)])
+    expect(bodies()).toEqual(['first bold Jane', 'second'])
+    const [first, second] = rows()
+    expect(first.querySelector('strong')?.textContent).toBe('bold')
+    expect(first.querySelector<HTMLElement>('.latm-comment-time')).toMatchObject({
+      textContent: 'Jan 1, 09:00',
+      title: OLD,
+    })
+    // Same minute, different second.
+    expect(first.querySelector<HTMLElement>('.latm-comment-edited')!.hidden).toBe(true)
+    expect(second.querySelector<HTMLElement>('.latm-comment-edited')).toMatchObject({
+      hidden: false,
+      title: `Edited ${LATER}`,
+    })
+  })
+
+  it('says so while loading and when there are none', async () => {
+    await setup([])
+    thread = createCommentThread(ctx, store.getTask(TASK)!)
+    expect(statusText()).toBe('Loading comments…')
+    await vi.waitFor(() => expect(statusText()).toBe('No comments yet'))
+  })
+
+  it('offers a retry when loading fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await setup([comment('c1', 'one')])
+    fake.Editor.getPageBlocksTree.mockRejectedValueOnce(new Error('boom'))
+    thread = createCommentThread(ctx, store.getTask(TASK)!)
+    await vi.waitFor(() => expect(statusText()).toContain('Could not load comments'))
+    button('Retry')!.click()
+    await vi.waitFor(() => expect(bodies()).toEqual(['one']))
+    expect(statusText()).toBe('')
+  })
+})
+
+describe('composer', () => {
+  it('adds the comment on Enter and is ready for the next one', async () => {
+    await mount([comment('c1', 'one')])
+    type(composer(), 'two')
+    expect(press(composer(), 'Enter').defaultPrevented).toBe(true)
+    // A second Enter while it is being saved adds nothing.
+    press(composer(), 'Enter')
+    await vi.waitFor(() => expect(composer().value).toBe(''))
+    expect(bodies()).toEqual(['one', 'two'])
+    expect(document.activeElement).toBe(composer())
+    expect(composer().readOnly).toBe(false)
+    expect(button('Send comment')!.disabled).toBe(true)
+  })
+
+  it('leaves Shift+Enter to the textarea, and Enter to an input method', async () => {
+    await mount()
+    type(composer(), 'one')
+    expect(press(composer(), 'Enter', { shiftKey: true }).defaultPrevented).toBe(false)
+    expect(press(composer(), 'Enter', { isComposing: true }).defaultPrevented).toBe(false)
+    type(composer(), 'one\ntwo')
+    button('Send comment')!.click()
+    await vi.waitFor(() => expect(rows()).toHaveLength(1))
+    expect(store.getCachedComments(store.getTask(TASK)!)?.[0].body).toBe('one\ntwo')
+  })
+
+  it('does not submit a blank text', async () => {
+    await mount()
+    expect(button('Send comment')!.disabled).toBe(true)
+    type(composer(), ' \n ')
+    expect(button('Send comment')!.disabled).toBe(true)
+    press(composer(), 'Enter')
+    expect(fake.Editor.insertBlock).not.toHaveBeenCalled()
+    type(composer(), 'x')
+    expect(button('Send comment')!.disabled).toBe(false)
+  })
+
+  it('keeps the text when saving fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount([comment('c1', 'one')])
+    fake.Editor.insertBlock.mockRejectedValueOnce(new Error('disk full'))
+    type(composer(), 'two')
+    press(composer(), 'Enter')
+    await vi.waitFor(() =>
+      expect(ctx.showToast).toHaveBeenCalledWith('Could not add comment: disk full', 'error')
+    )
+    expect(composer()).toMatchObject({ value: 'two', readOnly: false })
+    press(composer(), 'Enter')
+    await vi.waitFor(() => expect(bodies()).toEqual(['one', 'two']))
+  })
+
+  it('completes [[ page links, with Enter choosing the page instead of submitting', async () => {
+    await mount([], { searchPages: vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }]) })
+    type(composer(), 'ask [[ja')
+    await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(true))
+    press(composer(), 'Enter')
+    expect(composer().value).toBe('ask [[Jane Doe]]')
+    expect(fake.Editor.insertBlock).not.toHaveBeenCalled()
+    press(composer(), 'Enter')
+    await vi.waitFor(() => expect(bodies()).toEqual(['ask Jane Doe']))
+  })
+})
+
+describe('editing', () => {
+  it('saves the new text in place and marks the comment edited', async () => {
+    await mount([comment('c1', 'one'), comment('c2', 'two')])
+    const input = edit(rows()[0])
+    expect(input.value).toBe('one')
+    expect(document.activeElement).toBe(input)
+    type(input, 'one, changed')
+    button('Save')!.click()
+    await vi.waitFor(() => expect(editor()).toBeNull())
+    expect(bodies()).toEqual(['one, changed', 'two'])
+    expect(rows()[0].querySelector<HTMLElement>('.latm-comment-edited')!.hidden).toBe(false)
+    expect(await taskContent('c1')).toContain('one, changed')
+    expect(document.activeElement).toBe(button('Edit comment', rows()[0]))
+  })
+
+  it('saves on Enter, but never a blank text', async () => {
+    await mount([comment('c1', 'one')])
+    const input = edit(rows()[0])
+    type(input, '  ')
+    expect(button('Save')!.disabled).toBe(true)
+    press(input, 'Enter')
+    expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+    type(input, 'new')
+    press(input, 'Enter')
+    await vi.waitFor(() => expect(bodies()).toEqual(['new']))
+  })
+
+  it('cancels on Esc and with the button, writing nothing', async () => {
+    await mount([comment('c1', 'one')])
+    type(edit(rows()[0]), 'draft')
+    press(editor()!, 'Escape')
+    expect(editor()).toBeNull()
+    type(edit(rows()[0]), 'draft')
+    button('Cancel')!.click()
+    expect(editor()).toBeNull()
+    expect(bodies()).toEqual(['one'])
+    expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the text when saving fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount([comment('c1', 'one')])
+    fake.Editor.updateBlock.mockRejectedValueOnce(new Error('disk full'))
+    type(edit(rows()[0]), 'draft')
+    button('Save')!.click()
+    await vi.waitFor(() =>
+      expect(ctx.showToast).toHaveBeenCalledWith('Could not save comment: disk full', 'error')
+    )
+    expect(editor()).toMatchObject({ value: 'draft', readOnly: false })
+    expect(button('Save')!.disabled).toBe(false)
+  })
+
+  it('closes the page suggestions first on Esc, then the edit', async () => {
+    await mount([comment('c1', 'one')], {
+      searchPages: vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }]),
+    })
+    type(edit(rows()[0]), 'one [[ja')
+    await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(true))
+    press(editor()!, 'Escape')
+    expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
+    expect(editor()!.value).toBe('one [[ja')
+    press(editor()!, 'Escape')
+    expect(editor()).toBeNull()
+  })
+})
+
+describe('deleting', () => {
+  it('asks inline first, and removes the comment on confirm', async () => {
+    await mount([comment('c1', 'one'), comment('c2', 'two')])
+    button('Delete comment', rows()[0])!.click()
+    expect(fake.Editor.removeBlock).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(button('Cancel'))
+    button('Delete')!.click()
+    await vi.waitFor(() => expect(bodies()).toEqual(['two']))
+    expect(fake.Editor.removeBlock).toHaveBeenCalledExactlyOnceWith('c1')
+  })
+
+  it('shows the empty state after the last one', async () => {
+    await mount([comment('c1', 'one')])
+    button('Delete comment')!.click()
+    button('Delete')!.click()
+    await vi.waitFor(() => expect(statusText()).toBe('No comments yet'))
+    expect(rows()).toEqual([])
+  })
+
+  it('keeps the comment on Cancel and Esc', async () => {
+    await mount([comment('c1', 'one')])
+    button('Delete comment')!.click()
+    button('Cancel')!.click()
+    expect(button('Delete')).toBeUndefined()
+    button('Delete comment')!.click()
+    press(button('Cancel')!, 'Escape')
+    expect(button('Delete')).toBeUndefined()
+    expect(document.activeElement).toBe(button('Delete comment'))
+    expect(bodies()).toEqual(['one'])
+    expect(fake.Editor.removeBlock).not.toHaveBeenCalled()
+  })
+
+  it('can be tried again when it fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount([comment('c1', 'one')])
+    fake.Editor.removeBlock.mockRejectedValueOnce(new Error('nope'))
+    button('Delete comment')!.click()
+    button('Delete')!.click()
+    await vi.waitFor(() =>
+      expect(ctx.showToast).toHaveBeenCalledWith('Could not delete comment: nope', 'error')
+    )
+    button('Delete')!.click()
+    await vi.waitFor(() => expect(rows()).toEqual([]))
+  })
+})
+
+describe('store updates in the background', () => {
+  it('refresh the list around a composer draft', async () => {
+    await mount([comment('c1', 'one')])
+    const input = composer()
+    type(input, 'half a thou')
+    input.setSelectionRange(4, 4)
+    await changeOutside(async () => {
+      await fake.Editor.updateBlock('c1', content('one, synced', LATER))
+      await fake.Editor.insertBlock('c1', content('two'), { sibling: true })
+    })
+    expect(bodies()).toEqual(['one, synced', 'two'])
+    expect(composer()).toBe(input)
+    expect(input).toMatchObject({ value: 'half a thou', selectionStart: 4 })
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('refresh the list around an open edit, which then shows the synced text if cancelled', async () => {
+    await mount([comment('c1', 'one'), comment('c2', 'two')])
+    const input = edit(rows()[1])
+    type(input, 'my draft')
+    await changeOutside(async () => {
+      await fake.Editor.updateBlock('c2', content('two, synced', LATER))
+      await fake.Editor.insertBlock('c1', content('between'), { sibling: true })
+    })
+    expect(rows()).toHaveLength(3)
+    expect(editor(rows()[2])).toBe(input)
+    expect(input.value).toBe('my draft')
+    expect(document.activeElement).toBe(input)
+    press(input, 'Escape')
+    expect(bodies()).toEqual(['one', 'between', 'two, synced'])
+  })
+
+  it('leave unchanged rows alone', async () => {
+    await mount([comment('c1', 'one'), comment('c2', 'two')])
+    const [first] = rows()
+    const body = first.querySelector('.latm-comment-body')
+    await changeOutside(() => fake.Editor.updateBlock('c2', content('changed')))
+    store.notify()
+    expect(rows()[0]).toBe(first)
+    expect(first.querySelector('.latm-comment-body')).toBe(body)
+  })
+
+  it('keep the text of an edit whose comment was deleted, until it is cancelled', async () => {
+    await mount([comment('c1', 'one'), comment('c2', 'two'), comment('c3', 'three')])
+    type(edit(rows()[1]), 'my draft')
+    await changeOutside(async () => {
+      await fake.Editor.removeBlock('c1')
+      await fake.Editor.removeBlock('c2')
+    })
+    expect(rows()).toHaveLength(2)
+    expect(editor()!.value).toBe('my draft')
+    expect(button('Save')!.disabled).toBe(true)
+    expect(rows()[0].textContent).toContain('This comment was deleted')
+    button('Cancel')!.click()
+    expect(bodies()).toEqual(['three'])
+  })
+
+  it('carry an open edit over to the new block when a re-index changes its uuid', async () => {
+    await mount([comment('c1', 'one'), comment('c2', 'two')])
+    const input = edit(rows()[0])
+    type(input, 'my draft')
+    await changeOutside(async () => {
+      await fake.Editor.insertBlock('c1', content('one'), { sibling: true })
+      await fake.Editor.removeBlock('c1')
+    })
+    expect(rows()).toHaveLength(2)
+    expect(editor()).toBe(input)
+    press(input, 'Enter')
+    await vi.waitFor(() => expect(bodies()).toEqual(['my draft', 'two']))
+  })
+
+  it('update Task pills in comments', async () => {
+    await mount([comment('c1', `see [[${BETA}]]`)])
+    store.upsertLocalEntity({ ...store.getTask(BETA)!, status: 'Done' })
+    expect(rows()[0].querySelector('[data-latm-picker="status"]')!.getAttribute('aria-label')).toBe(
+      'Change status (Done)'
+    )
+  })
+
+  it('follow a rename: new comments go to the renamed page', async () => {
+    await mount([comment('c1', 'one')])
+    await mutations.renameEntity(TASK, 'Renamed')
+    type(composer(), 'two')
+    press(composer(), 'Enter')
+    await vi.waitFor(() => expect(bodies()).toEqual(['one', 'two']))
+    expect(store.getTask('Tasks/(T-1) Renamed')?.commentCount).toBe(2)
+  })
+})
+
+describe('host integration', () => {
+  it('keeps its events from the surrounding UI', async () => {
+    await mount([comment('c1', 'one')])
+    const seen = vi.fn()
+    const types = ['mousedown', 'mouseup', 'click', 'keydown', 'keyup', 'input', 'paste']
+    types.forEach((t) => document.body.addEventListener(t, seen))
+    const targets = [composer(), edit(rows()[0]), button('Save')!]
+    for (const target of targets) {
+      types.forEach((t) => target.dispatchEvent(new Event(t, { bubbles: true, cancelable: true })))
+    }
+    types.forEach((t) => document.body.removeEventListener(t, seen))
+    expect(seen).not.toHaveBeenCalled()
+  })
+
+  it('handleEscape closes one layer at a time and then leaves Esc to the host', async () => {
+    await mount([comment('c1', 'one')], {
+      searchPages: vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }]),
+    })
+    edit(rows()[0])
+    type(composer(), '[[ja')
+    await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(true))
+    expect(thread.handleEscape()).toBe(true)
+    expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
+    expect(editor()).not.toBeNull()
+    expect(thread.handleEscape()).toBe(true)
+    expect(editor()).toBeNull()
+    expect(thread.handleEscape()).toBe(false)
+    expect(composer().value).toBe('[[ja')
+  })
+
+  it('releases every listener and open suggestion list on destroy', async () => {
+    const added = vi.spyOn(document, 'addEventListener')
+    const removed = vi.spyOn(document, 'removeEventListener')
+    const searchPages = vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }])
+    await mount([comment('c1', 'one')], { searchPages })
+    type(edit(rows()[0]), '[[ja')
+    await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(true))
+
+    const { el } = thread
+    thread.destroy()
+    expect(el.isConnected).toBe(false)
+    expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
+    expect(document.querySelector('.latm-page-ac')).toBeNull()
+    expect(removed.mock.calls.length).toBe(added.mock.calls.length)
+    await changeOutside(() => fake.Editor.updateBlock('c1', content('changed')))
+    expect(el.textContent).not.toContain('changed')
+  })
+})

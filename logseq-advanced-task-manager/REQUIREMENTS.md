@@ -273,6 +273,11 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
   - `((block-uuid))` shows the block's first line and opens the block; it stays plain text when the block doesn't exist.
   - `[text](url)` and bare URLs open in a new tab (`noopener noreferrer`), only for `http:`, `https:` and `mailto:`. Other targets stay visible as text. Images are never loaded: `![alt](url)` shows as `!` and a link.
   - `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==`, `` `code` ``, fenced code blocks, `>` quotes and line breaks. A comment's text is never inserted as HTML.
+- The comment thread (one component for every place that shows comments) lists comments oldest first above a composer:
+  - Each shows when it was created (full timestamp on hover) and `(edited)`, with the edit time on hover, once `edited` differs from `created`.
+  - The composer grows with its text. `Enter` submits (never a blank text), `Shift+Enter` starts a new line, `[[` suggests pages.
+  - **Edit** turns the comment into the same kind of field with **Save** (or `Enter`) and **Cancel** (or `Esc`). **Delete** asks inline (`Delete` / `Cancel`), not in a modal.
+  - Updates from elsewhere refresh the list but never touch the text, caret or focus of the composer or an open edit. When a comment being edited is deleted elsewhere, its text stays visible until cancelled. A failed save keeps the text.
 
 ---
 
@@ -603,6 +608,7 @@ logseq-advanced-task-manager/
     │   ├── bulkProgress.ts              # Bulk operation progress dialog
     │   ├── chips.ts                     # Removable chips & type-then-Enter input
     │   ├── commentBody.ts               # Safe DOM rendering of a comment body, live Task/Project pills
+    │   ├── commentThread.ts             # Shared comment list + composer: add, inline edit, delete
     │   ├── context.ts                   # UiContext passed to all components
     │   ├── conversion.ts                # Starts conversions and reports their outcome
     │   ├── customPropertiesSettings.ts  # Settings → Custom Properties tab
