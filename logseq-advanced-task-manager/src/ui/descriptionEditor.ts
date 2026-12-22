@@ -87,14 +87,17 @@ export function createDescriptionEditor(
     show(step)
   }
 
-  /** Stores the text typed (or completed) in bullet `index`; a burst of typing is one undo step. */
+  /**
+   * Stores the text typed (or completed) in bullet `index`; a burst of typing is one undo step.
+   * `separateStep` (a completion) joins neither the typing before it nor after it.
+   */
   const saveText = (index: number, separateStep = false) => {
     const now = Date.now()
     if (separateStep || lastTyping?.index !== index || now - lastTyping.at > UNDO_PAUSE_MS) {
       undoStack.push({ bullets, index, caret: bullets[index].text.length })
     }
     redoStack.length = 0
-    lastTyping = { index, at: now }
+    lastTyping = separateStep ? null : { index, at: now }
     const text = inputs[index].value
     bullets = bullets.map((b, i) => (i === index ? { ...b, text } : b))
     syncText(index)

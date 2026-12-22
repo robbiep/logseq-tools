@@ -4693,24 +4693,22 @@ ${tableLayoutCss()}
   max-width: 680px;
 }
 
+/* Borderless: !important keeps Logseq's and themes' input styles (focus ring included) out. */
 .latm-create-task-title {
   width: 100%;
   box-sizing: border-box;
-  padding: 0 6px;
-  border: none;
-  background: transparent;
-  box-shadow: none;
+  margin: 0 !important;
+  padding: 0 6px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--ls-primary-text-color, inherit);
   font-family: inherit;
   font-size: 24px;
   font-weight: 700;
   line-height: 1.35;
-  outline: none;
-}
-
-.latm-create-task-title:focus {
-  border: none;
-  box-shadow: none;
+  outline: none !important;
 }
 
 /* Same look as a Task page's description placeholder (.latm-description-placeholder-text), which
@@ -4779,26 +4777,30 @@ ${tableLayoutCss()}
 .latm-desc-input {
   grid-area: 1 / 1;
   min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: none;
-  font: inherit;
+  /* !important as on the title: the textarea must wrap exactly like the copy that sizes it. */
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.latm-desc-input,
-.latm-desc-input:focus {
+.latm-desc-input {
   width: 100%;
   height: 100%;
-  min-height: 0;
+  min-height: 0 !important;
   resize: none;
   overflow: hidden;
-  border: none;
-  background: transparent;
-  box-shadow: none;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
   color: var(--ls-primary-text-color, inherit);
-  outline: none;
+  outline: none !important;
 }
 
 /* Bulk update progress warning (src/ui/bulkProgress.ts): above other plugin modals. */

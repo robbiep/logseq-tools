@@ -73,6 +73,7 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
   const { doc, store } = ctx
   let draft = createDraft(ctx, defaults)
   let showEmpty = false
+  let destroyed = false
   const el = doc.createElement('div')
   el.className = 'latm-create-task-props'
 
@@ -171,6 +172,8 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
   }
 
   const render = () => {
+    // A project created from the picker can arrive after the dialog closed.
+    if (destroyed) return
     const restoreFocus = captureFocus()
     destroyPropsTableFitsIn(el)
     el.replaceChildren(
@@ -205,6 +208,7 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
       ),
     }),
     destroy: () => {
+      destroyed = true
       unsubscribe()
       destroyPropsTableFitsIn(el)
     },

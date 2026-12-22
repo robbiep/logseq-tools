@@ -228,6 +228,25 @@ describe('Create Task dialog', () => {
       expect((await submit()).project).toBe('Projects/(P-3) Q1 Roadmap')
     })
 
+    it('leaves a closed dialog alone when a project created from it arrives late', async () => {
+      let finish!: () => void
+      const project = createProjectRecord({ numericId: 3, title: 'Q1 Roadmap' })
+      ctx.mutations.createProject = vi.fn(
+        () => new Promise<{ project: typeof project; titleChanged: boolean }>((resolve) => (finish = () => resolve({ project, titleChanged: false })))
+      )
+      openCreateTaskModal(ctx)
+      const props = q('.latm-create-task-props')
+      value('project').click()
+      setInput(q<HTMLInputElement>('.latm-popover .latm-popover-search'), 'Q1 Roadmap')
+      pickerItem('Create "Q1 Roadmap"').click()
+      closeActiveModal()
+      const table = props.firstElementChild
+      finish()
+      await vi.waitFor(() => expect(ctx.showToast).toHaveBeenCalled())
+      await new Promise((r) => setTimeout(r, 0))
+      expect(props.firstElementChild).toBe(table)
+    })
+
     it('edits custom properties and submits only the populated ones as raw values', async () => {
       buildCtx({ searchPages: vi.fn(async (query: string) => (query ? [{ name: query, isNew: true }] : [])) })
       openCreateTaskModal(ctx)
@@ -411,6 +430,22 @@ describe('Create Task dialog', () => {
       key(active(), 'Enter')
       expect(bullets().map((b) => b.value)).toEqual(['See [[Architecture Doc]]'])
       expect((await submit()).bodyBlocks).toEqual([{ content: 'See [[Architecture Doc]]' }])
+    })
+
+    it('undoes text typed right after a completion without removing the link', async () => {
+      open({ searchPages: vi.fn(async () => [{ name: 'Architecture Doc' }]) })
+      // The dialog focuses its title once shown.
+      await new Promise((r) => setTimeout(r, 0))
+      bullets()[0].focus()
+      typeBullet('See [[Arch')
+      await vi.waitFor(() => expect(document.querySelector('.latm-page-ac-item')).not.toBeNull())
+      key(active(), 'Enter')
+      typeBullet(' now')
+      expect(bullets()[0].value).toBe('See [[Architecture Doc]] now')
+      key(active(), 'z', { metaKey: true })
+      expect(bullets()[0].value).toBe('See [[Architecture Doc]]')
+      key(active(), 'z', { metaKey: true })
+      expect(bullets()[0].value).toBe('See [[Arch')
     })
 
     it('Cmd+Enter creates the task', async () => {
