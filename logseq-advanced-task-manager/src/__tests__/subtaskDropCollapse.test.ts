@@ -187,6 +187,8 @@ describe('subtask toggle after a nesting drop (T-21223)', () => {
     expect(tickets()).toEqual(['T-1', 'T-2'])
     expect(toggle('T-1').getAttribute('aria-expanded')).toBe('false')
     expect(row('T-1').querySelector('.latm-progress-pill')?.textContent).toBe('0/3')
+    // Rows no longer shown leave the selection.
+    expect(selectedTasks.size).toBe(0)
   })
 
   it.each(CASES)('keeps an expanded task expanded (%s, %s sort)', async (surface, sortBy) => {
