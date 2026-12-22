@@ -189,11 +189,19 @@ describe('comments containers', () => {
     expect(isCommentsContainerContent('```\n> x\n```\nlatm-comments:: true')).toBe(true)
   })
 
-  it.each(['> quote', '* item', '1. item', '[^1]: note'])(
-    'are not blocks where the marker is part of %j',
-    (line) => {
-      expect(isCommentsContainerContent(`${line}\nlatm-comments:: true`)).toBe(false)
-      expect(isCommentsContainerContent(`latm-comments:: true\n${line}`)).toBe(true)
+  it.each(['> quote', '> quote\nstill quoted', '* item\n\n> quote', '> quote\n```\nx\n```'])(
+    'are not blocks where the marker is part of the quote in %j',
+    (text) => {
+      expect(isCommentsContainerContent(`## Comments\n${text}\nlatm-comments:: true`)).toBe(false)
+      expect(isCommentsContainerContent(`## Comments\nlatm-comments:: true\n${text}`)).toBe(true)
+    }
+  )
+
+  // Refusing these would leave the block hidden in the outline and missing in the Comments section.
+  it.each(['> quote\n', '> quote\n \ntext', '>', '* item', '* item\n', '1. item', '1. item\n', '[^1]: note', '[^1]: note\n'])(
+    'keep their comments when edited by hand to have %j above the marker',
+    (text) => {
+      expect(isCommentsContainerContent(`## Comments\n${text}\nlatm-comments:: true`)).toBe(true)
     }
   )
 

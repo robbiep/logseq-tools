@@ -101,6 +101,7 @@ const FENCE_RE = /^\s*(?:```|~~~)/
  * property line there is not read as one, and a code fence does not protect its lines.
  */
 const SWALLOWS_NEXT_LINES_RE = /^\s*(?:[*+]\s|\d+\.\s|>|\[\^[^\]]+\]:)/
+const QUOTE_RE = /^\s*>\s*\S/
 
 function splitLines(text: string): string[] {
   return text.split(/\r\n?|\n/)
@@ -129,11 +130,6 @@ function fencedLines(lines: readonly string[]): boolean[] {
   const fenced = lines.map(() => false)
   for (const { open, close } of findCodeFences(lines)) fenced.fill(true, open, close + 1)
   return fenced
-}
-
-/** The first line that swallows the lines after it (see `SWALLOWS_NEXT_LINES_RE`), or -1. */
-function findSwallowingLine(lines: readonly string[], fenced: readonly boolean[]): number {
-  return lines.findIndex((line, i) => !fenced[i] && SWALLOWS_NEXT_LINES_RE.test(line))
 }
 
 /**
@@ -215,7 +211,7 @@ function propertyValue(lines: readonly string[], key: string): string | null {
  */
 function serializeCommentContent(body: string, propertyLines: readonly string[]): string {
   const { lines, fenced } = normalizeLines(body)
-  const swallowsFrom = findSwallowingLine(lines, fenced)
+  const swallowsFrom = lines.findIndex((line, i) => !fenced[i] && SWALLOWS_NEXT_LINES_RE.test(line))
   const escaped = lines.map((line, i) =>
     fenced[i] && (swallowsFrom === -1 || i < swallowsFrom)
       ? line
@@ -249,16 +245,21 @@ export function editedCommentContent(content: string, body: string, timestamp: s
 }
 
 /**
- * Whether `content` is a comments container's: it holds the `latm-comments:: true` property. Below
- * a list, quote or footnote that line is part of it, not a property (`parseCommentContent` is less
- * strict, for comments edited by hand).
+ * Whether `content` is a comments container's: it holds the `latm-comments:: true` property. In a
+ * quote, which runs to the next blank line, that line is text. Below a list it counts, although
+ * Logseq may stop reading it as a property on re-index: `host/commentsBlock.ts` hides a block whose
+ * rendered properties include the marker, so refusing one here could leave its comments shown nowhere.
  */
 export function isCommentsContainerContent(content: string | null | undefined): boolean {
   if (!content?.toLowerCase().includes(COMMENTS_MARKER_KEY)) return false
   const lines = splitLines(content)
   const fenced = fencedLines(lines)
-  const swallowsFrom = findSwallowingLine(lines, fenced)
-  const properties = lines.filter((_, i) => !fenced[i] && (swallowsFrom === -1 || i < swallowsFrom))
+  let inQuote = false
+  const properties = lines.filter((line, i) => {
+    if (!line.trim()) inQuote = false
+    else if (!fenced[i] && QUOTE_RE.test(line)) inQuote = true
+    return !fenced[i] && !inQuote
+  })
   return propertyValue(properties, COMMENTS_MARKER_KEY)?.toLowerCase() === 'true'
 }
 
