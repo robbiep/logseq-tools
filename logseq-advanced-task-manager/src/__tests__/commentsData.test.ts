@@ -269,6 +269,56 @@ describe('loading and caching', () => {
     expect(bodies()).toEqual(['synced'])
   })
 
+  it.each([
+    ['ignores a page refresh begun before a hydration', true, 2],
+    ['applies a page refresh begun during a hydration', false, 1],
+  ])('%s', async (_name, before, count) => {
+    await setup([container([comment('c1', 'one')])])
+    await store.loadComments(TASK)
+    const oneComment = structuredClone(await fake.Editor.getPageBlocksTree('task-page'))
+    await fake.Editor.insertBlock('box', 'two', { sibling: false })
+    const answer = holdNextRead()
+    const reads = fake.Editor.getPageBlocksTree.mock.calls.length
+    const refresh = async () => {
+      const refreshing = store.refreshPages([TASK])
+      await vi.waitFor(() => expect(fake.Editor.getPageBlocksTree.mock.calls.length).toBeGreaterThan(reads))
+      return { refreshing }
+    }
+    let run: { refreshing: Promise<void> }
+    if (before) {
+      run = await refresh()
+      await store.hydrate()
+    } else {
+      // Starts once the hydration has asked for the counts (2); the page then loses a comment.
+      const query = fake.DB.datascriptQuery.getMockImplementation()!
+      let started: Promise<{ refreshing: Promise<void> }> | undefined
+      fake.DB.datascriptQuery.mockImplementation(async (q: string) => {
+        const rows = await query(q)
+        if (q.includes('latm-comments')) await (started = refresh())
+        return rows
+      })
+      await store.hydrate()
+      run = await started!
+    }
+    expect(task().commentCount).toBe(2)
+    answer(oneComment)
+    await run.refreshing
+    expect(task().commentCount).toBe(count)
+  })
+
+  it('caches nothing for a page that stopped being an entity while it was read', async () => {
+    await setup([container([comment('c1', 'one')])])
+    const tree = structuredClone(await fake.Editor.getPageBlocksTree('task-page'))
+    await store.hydrate()
+    const answer = holdNextRead()
+    const deleting = mutations.deleteComment(TASK, 'gone')
+    await vi.waitFor(() => expect(fake.Editor.getPageBlocksTree).toHaveBeenCalledTimes(2))
+    store.tasksByLower.delete(TASK.toLowerCase())
+    answer(tree)
+    await deleting
+    expect(store.getCachedComments({ uuid: 'task-page' })).toBeNull()
+  })
+
   it('ignores a page refresh older than what was loaded meanwhile', async () => {
     await setup([container([comment('c1', 'one')])])
     const stale = structuredClone(await fake.Editor.getPageBlocksTree('task-page'))
@@ -406,6 +456,21 @@ describe('addComment', () => {
     // The failure doesn't block the next one.
     await mutations.addComment(TASK, 'x')
     expect(task().commentCount).toBe(1)
+  })
+
+  it('marks removing the new container as its own write after a slow failure', async () => {
+    await setup()
+    const insert = fake.Editor.insertBlock.getMockImplementation()!
+    fake.Editor.insertBlock.mockImplementationOnce(insert).mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + 3000)
+      throw new Error('disk full')
+    })
+    let own: boolean | undefined
+    fake.Editor.removeBlock.mockImplementationOnce(async () => {
+      own = mutations.isEditedTouchSuppressed(TASK)
+    })
+    await expect(mutations.addComment(TASK, 'x')).rejects.toThrow('disk full')
+    expect(own).toBe(true)
   })
 
   it('keeps a saved comment when only the edited:: stamp fails', async () => {

@@ -3381,6 +3381,7 @@ export class EntityMutations {
       this.assertGraph(epoch)
       // Never leave an empty section behind.
       if (isNewContainer) {
+        this.suppressCommentEcho(entity)
         await logseq.Editor.removeBlock(container.uuid).catch((cleanupErr) => {
           console.warn('[logseq-advanced-task-manager] could not remove empty comments section:', cleanupErr)
         })

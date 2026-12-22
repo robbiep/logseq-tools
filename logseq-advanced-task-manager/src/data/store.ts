@@ -308,6 +308,8 @@ export class TaskManagerStore {
    */
   private commentClock = 0
   private commentsAsOf = new Map<string, number>()
+  /** The number of the last hydration's own read, which counts for every page. */
+  private commentsHydratedAt = 0
   /** Pages whose `primeContentBaseline` read is in flight (one read per page at a time). */
   private primingContentBaselines = new Set<string>()
   private recheckTimer: ReturnType<typeof setTimeout> | null = null
@@ -1018,6 +1020,7 @@ export class TaskManagerStore {
 
       await this.refreshUserConfigs()
       if (epoch !== this.epoch) return staleResult()
+      const commentsReadAt = this.beginCommentsRead()
       const [pages, preBlocksResult, commentSummaries, tasksGraphState] = await Promise.all([
         logseq.Editor.getAllPages(),
         this.queryPreBlocks(),
@@ -1162,7 +1165,7 @@ export class TaskManagerStore {
       this.projectsByLower = nextProjects
       this.rebuildTicketIndex()
       this.rebuildLabels()
-      const forgotComments = this.forgetUnverifiedComments()
+      const forgotComments = this.forgetUnverifiedComments(commentsReadAt)
 
       if (pages.length > 0) {
         this.hasHydratedGraph = true
@@ -1898,21 +1901,21 @@ export class TaskManagerStore {
    * Shows a page's comments as just read from it: caches them and corrects the record's count (one
    * the startup query got wrong or could not read), notifying only if something changed. The page
    * tree is the truth, so this also replaces an unconfirmed local write. Returns `false` and does
-   * nothing when newer comments than those of the read begun at `readAt` were applied meanwhile.
+   * nothing when newer comments than those of the read begun at `readAt` were applied meanwhile, or
+   * when the page is no longer an entity (nothing would keep its comments current).
    */
   public applyReadComments(
     pageUuid: string,
     containers: ReadonlyArray<CommentsContainer>,
     readAt: number
   ): boolean {
-    if (!this.claimComments(pageUuid, readAt)) return false
+    const record = this.getEntityByUuid(pageUuid)
+    if (!record || !this.claimComments(pageUuid, readAt)) return false
     const key = pageUuid.toLowerCase()
     const previous = this.commentCache.get(key)
     const loaded = toLoadedComments(containers)
     this.cacheComments(key, loaded)
 
-    const record = this.getEntityByUuid(pageUuid)
-    if (!record) return true
     const summary = summarizeComments(containers)
     if (
       record.commentCount !== summary.commentCount ||
@@ -1979,7 +1982,7 @@ export class TaskManagerStore {
    */
   private claimComments(pageUuid: string, readAt: number): boolean {
     const key = pageUuid.toLowerCase()
-    if (readAt < (this.commentsAsOf.get(key) ?? 0)) return false
+    if (readAt < Math.max(this.commentsAsOf.get(key) ?? 0, this.commentsHydratedAt)) return false
     this.commentsAsOf.set(key, readAt)
     return true
   }
@@ -2036,19 +2039,17 @@ export class TaskManagerStore {
   /**
    * After a hydration, which reads no comment bodies: forgets the loaded comments, since an edit
    * made elsewhere or a re-index (new block uuids) need not show in the counts. Mounted views load
-   * theirs again. Only a local write Logseq may not serve yet is kept. Returns whether any were
-   * forgotten.
+   * theirs again. Only a local write Logseq may not serve yet is kept. Reads begun before the
+   * hydration's own (`readAt`) are outdated: they may predate the re-index. Later ones still apply,
+   * as they can be newer than its counts. Returns whether any comments were forgotten.
    */
-  private forgetUnverifiedComments(): boolean {
+  private forgetUnverifiedComments(readAt: number): boolean {
+    this.commentsHydratedAt = readAt
     let forgot = false
     for (const [key, { writtenAt }] of this.commentCache) {
       if (writtenAt !== undefined && Date.now() - writtenAt < this.localWriteConfirmMs) continue
       this.commentCache.delete(key)
       forgot = true
-    }
-    // A load under way may have read the page before the re-index: it reads again.
-    for (const key of this.commentLoads.keys()) {
-      if (!this.commentCache.has(key)) this.outdateCommentReads(key)
     }
     return forgot
   }
