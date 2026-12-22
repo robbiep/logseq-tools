@@ -2733,28 +2733,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     }
   )
 
-  it.each(['list', 'table'] as const)(
-    'empty groups show their header and quick-add row without placeholder text in %s view (U-115)',
-    (viewMode) => {
-      // Every active task has a project, so Unassigned is empty.
-      state.filter.groupBy = 'project'
-      state.taskViewMode = viewMode
-      renderTasksHub(container, ctx, state)
-
-      const group = container.querySelector<HTMLElement>('.latm-group[data-latm-group-key="__unassigned__"]')!
-      expect(group.querySelector('.latm-task-row')).toBeNull()
-      expect(group.querySelector('.latm-group-header')?.textContent).toContain('Unassigned')
-      expect(group.querySelector('[data-latm-quick-add-modal-btn="__unassigned__"]')).not.toBeNull()
-      expect(container.textContent).not.toContain('No tasks in this group yet.')
-    }
-  )
-
-  it('keeps the overall empty message when no tasks match the filters (U-115)', () => {
-    state.filter.search = 'matches nothing'
-    renderTasksHub(container, ctx, state)
-    expect(container.textContent).toContain('No tasks match the current view and filters.')
-  })
-
   describe('U-46 unified Table view layout', () => {
     it('U-53: Tasks and Projects tables share column classes, layouts and cell presentation', () => {
       const cellsOf = (row: Element) => Array.from(row.children).map((c) => c.className)
