@@ -496,6 +496,7 @@ async function main(): Promise<void> {
     searchResults.refreshAll()
     referenceComments.sync()
     pageViews.refreshMounted()
+    pageViews.syncCloneIndicators()
   })
   // Status history is shown only on Task/Project entity pages: its loads/writes refresh just
   // those sections, never Hubs, inline pills, search results or the page index.

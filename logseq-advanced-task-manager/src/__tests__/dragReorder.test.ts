@@ -372,6 +372,23 @@ describe('bindDragReorder', () => {
     expect(moved.getAttribute('aria-pressed')).toBe('true')
   })
 
+  it('refocuses a focused grab on a later re-render, but not once the view was closed', async () => {
+    render()
+    handleOf('A').focus()
+    key(handleOf('A'), ' ')
+    // A store change re-renders without a new key press (e.g. an async write landing).
+    render()
+    expect(document.activeElement).toBe(handleOf('A'))
+
+    // Closed: no re-render follows, so a view opened later must not take focus.
+    binding!.destroy()
+    binding = null
+    container.textContent = ''
+    await Promise.resolve()
+    render()
+    expect(document.activeElement).not.toBe(handleOf('A'))
+  })
+
   it('ends the grab when the commit opens a modal (e.g. the remove-sort prompt)', () => {
     render()
     handleOf('A').focus()

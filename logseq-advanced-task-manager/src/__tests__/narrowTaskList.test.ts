@@ -144,7 +144,9 @@ function makeHubState(overrides: Partial<TasksHubState> = {}): TasksHubState {
 describe('RED-14 narrow List view rows: real computed styles', () => {
   it('gates TASK_LIST_NARROW_RULES inside @container latm-task-list (width < 460px) after compact row rules', () => {
     expect(TASK_LIST_NARROW_WIDTH_PX).toBe(460)
-    expect(TASK_LIST_CONTAINER_SELECTOR).toBe('.latm-grouped-list:not(.latm-grouped-list-table)')
+    expect(TASK_LIST_CONTAINER_SELECTOR).toBe(
+      ':is(.latm-grouped-list:not(.latm-grouped-list-table), .latm-proj-list-body)'
+    )
     expect(STYLES.match(/container:\s*latm-task-list\b/g)).toHaveLength(1)
     const queryAt = STYLES.indexOf(`@container latm-task-list (width < ${TASK_LIST_NARROW_WIDTH_PX}px) {`)
     expect(queryAt).toBeGreaterThan(STYLES.indexOf(':is(.latm-hub-compact, .latm-entity-compact) .latm-task-row-left {'))
@@ -275,20 +277,10 @@ describe('RED-14 narrow List view rows: real computed styles', () => {
       narrowTable.finish()
     }
   })
-
-  it('keeps Projects List compact rows wrapping', () => {
-    const compact = document.createElement('div')
-    compact.className = 'latm-hub-compact'
-    const projRow = document.createElement('div')
-    projRow.className = 'latm-proj-list-row'
-    compact.appendChild(projRow)
-    document.body.appendChild(compact)
-    expect(getComputedStyle(projRow).flexWrap).toBe('wrap')
-  })
 })
 
 describe('Tasks Hub narrow list smoke (RED-14)', () => {
-  it('supports patchGroupedList, selection, drag ghosts below 460px, and leaves Table & Projects pane unaffected', () => {
+  it('supports patchGroupedList, selection, drag ghosts below 460px, and leaves Table views unaffected', () => {
     const store = createMockStore({ tasks, projects: [project] })
     const ctx = createMockUiContext({ store })
     const hub = document.createElement('div')
@@ -335,12 +327,10 @@ describe('Tasks Hub narrow list smoke (RED-14)', () => {
     expect(tableChecks.length).toBeGreaterThan(0)
     for (const chk of tableChecks) expect(isShown(chk)).toBe(true)
 
-    // 5. Projects pane (both List and Table) is unaffected.
-    for (const projectViewMode of ['list', 'table'] as const) {
-      renderTasksHub(hub, ctx, makeHubState({ activePane: 'projects', projectViewMode }))
-      const projChecks = Array.from(hub.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
-      expect(projChecks.length).toBeGreaterThan(0)
-      for (const chk of projChecks) expect(isShown(chk)).toBe(true)
-    }
+    // 5. The Projects Table view is unaffected (its List view: projectsListRows.test.ts).
+    renderTasksHub(hub, ctx, makeHubState({ activePane: 'projects', projectViewMode: 'table' }))
+    const projChecks = Array.from(hub.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+    expect(projChecks.length).toBeGreaterThan(0)
+    for (const chk of projChecks) expect(isShown(chk)).toBe(true)
   })
 })

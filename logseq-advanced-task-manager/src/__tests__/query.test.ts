@@ -43,7 +43,7 @@ import {
 } from '../model/types'
 import {
   DEFAULT_SETTINGS,
-  orderStatusesByGroup,
+  orderStatusesForDisplay,
   parseSettings,
   resolveStatusDefinition,
 } from '../model/workflows'
@@ -211,8 +211,8 @@ describe('query & grouping', () => {
       'In Review',
       'TODO',
       'Backlog',
-      'Complete',
       'Canceled',
+      'Complete',
     ])
 
     const byStatusGroup = groupTasks({
@@ -414,17 +414,17 @@ describe('query & grouping', () => {
       )
     ).toEqual(['T-3', 'T-2', 'T-1'])
 
-    // Status asc / desc (workflow order: TODO -> In Progress -> Complete)
+    // Status asc / desc (display order: Active reversed, so In Progress -> TODO -> Complete)
     expect(
       sortTasks(pool, DEFAULT_SETTINGS, { sortBy: 'status', sortDir: 'asc', today }).map(
         (t) => t.ticketId
       )
-    ).toEqual(['T-1', 'T-2', 'T-3'])
+    ).toEqual(['T-2', 'T-1', 'T-3'])
     expect(
       sortTasks(pool, DEFAULT_SETTINGS, { sortBy: 'status', sortDir: 'desc', today }).map(
         (t) => t.ticketId
       )
-    ).toEqual(['T-3', 'T-2', 'T-1'])
+    ).toEqual(['T-3', 'T-1', 'T-2'])
 
     // Priority asc / desc (None always last)
     expect(
@@ -548,7 +548,43 @@ describe('query & grouping', () => {
       sortProjects(pool, DEFAULT_SETTINGS, { sortBy: 'status', sortDir: 'asc', today }).map(
         (p) => p.ticketId
       )
-    ).toEqual(['P-2', 'P-1', 'P-3'])
+    ).toEqual(['P-1', 'P-2', 'P-3'])
+  })
+})
+
+describe('status display order', () => {
+  const status = (name: string, group: 'backlog' | 'active' | 'closed') => ({ name, group })
+  const list = [
+    status('Icebox', 'backlog'),
+    status('Someday', 'backlog'),
+    status('Todo', 'active'),
+    status('Doing', 'active'),
+    status('Review', 'active'),
+    status('Shipped', 'closed'),
+    status('Dropped', 'closed'),
+  ]
+  const settings = parseSettings({ taskStatuses: list, projectStatuses: list })
+  const BACKLOG = ['Icebox', 'Someday']
+  const ACTIVE = ['Review', 'Doing', 'Todo']
+  const CLOSED = ['Shipped', 'Dropped']
+  // Ticket order matches none of the expected orders.
+  const scrambled = ['Dropped', 'Doing', 'Someday', 'Todo', 'Shipped', 'Review', 'Icebox']
+  const tasks = scrambled.map((s, i) => makeTask(i + 1, s, { status: s }))
+  const projects = scrambled.map((s, i) => makeProject(i + 1, s, s))
+
+  it('sorts tasks and projects by status with only Active reversed; desc mirrors asc', () => {
+    const asc = [...BACKLOG, ...ACTIVE, ...CLOSED]
+    const desc = [...asc].reverse()
+    for (const [sortDir, expected] of [['asc', asc], ['desc', desc]] as const) {
+      expect(sortTasks(tasks, settings, { sortBy: 'status', sortDir }).map((t) => t.status)).toEqual(expected)
+      expect(sortProjects(projects, settings, { sortBy: 'status', sortDir }).map((p) => p.status)).toEqual(expected)
+    }
+  })
+
+  it('groups tasks and projects by status with only Active reversed', () => {
+    const expected = [...ACTIVE, ...BACKLOG, ...CLOSED]
+    expect(groupTasks({ groupBy: 'status', tasks, projects: [], settings }).map((g) => g.label)).toEqual(expected)
+    expect(groupProjects(projects, 'status', settings).map((g) => g.label)).toEqual(expected)
   })
 })
 
@@ -817,7 +853,7 @@ function legacySortTasks(
 ): TaskRecord[] {
   const dir = sortDir === 'desc' ? -1 : 1
   const statusOrderMap = new Map<string, number>()
-  orderStatusesByGroup(DEFAULT_SETTINGS.taskStatuses).forEach((s, idx) => {
+  orderStatusesForDisplay('task', DEFAULT_SETTINGS.taskStatuses).forEach((s, idx) => {
     statusOrderMap.set(s.name.toLowerCase(), idx)
   })
   const ts = (
@@ -880,7 +916,7 @@ function legacySortProjects(
 ): ProjectRecord[] {
   const dir = sortDir === 'desc' ? -1 : 1
   const statusOrderMap = new Map<string, number>()
-  orderStatusesByGroup(DEFAULT_SETTINGS.projectStatuses).forEach((s, idx) => {
+  orderStatusesForDisplay('project', DEFAULT_SETTINGS.projectStatuses).forEach((s, idx) => {
     statusOrderMap.set(s.name.toLowerCase(), idx)
   })
   const ts = (a: string | null | undefined, b: string | null | undefined, x: ProjectRecord, y: ProjectRecord) =>

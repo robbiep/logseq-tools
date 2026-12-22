@@ -322,6 +322,7 @@ export function handleTaskListReorder(opts: {
   })
 
   if (
+    req.expandTargetParent &&
     req.targetParentName &&
     opts.expandedSubtasks &&
     req.targetParentName.toLowerCase() !== rootLower

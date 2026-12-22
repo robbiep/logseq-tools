@@ -12,8 +12,9 @@ import type { DragAdapter, DragItem, DropIndicator, KeyboardStep } from './dragR
  * add-subtask row), above the first / below the last root row, or into a group (empty group,
  * cross-group, or a parent change with no row target). Targets that would create a cycle
  * (`collectForbiddenDropTargets`) and drops that keep the current order are rejected.
+ * A pointer drop never expands or collapses the target.
  * Keyboard: Up/Down move one row (across groups), Right nests under the previous sibling,
- * Left promotes after the parent.
+ * Left promotes after the parent; the new parent is expanded so the grabbed row stays visible.
  */
 
 /** Pixel indent per subtask depth in list mode (drag handle 18px + row gap 7px). */
@@ -50,6 +51,11 @@ export interface TaskDrop {
   targetParentName: string | null
   isCrossGroup: boolean
   isParentChange: boolean
+  /**
+   * Keyboard moves only: expand the new parent so the grabbed row stays rendered and focused for
+   * the next key. Pointer drops leave the parent's expanded / collapsed state as it was.
+   */
+  expandTargetParent?: boolean
   /** Pointer drops only. */
   indicator?: DropIndicator
 }
@@ -500,6 +506,7 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
           targetParentName: prevSibling.originalName,
           isCrossGroup: false,
           isParentChange: true,
+          expandTargetParent: true,
         },
         message: `Nested ${entry.ticketId} under ${prevSibling.ticketId}.`,
       }
@@ -518,6 +525,7 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
           targetParentName: parentEntry.parentOriginalName,
           isCrossGroup: false,
           isParentChange: true,
+          expandTargetParent: true,
         },
         message: `Moved ${entry.ticketId} out of ${parentEntry.ticketId}.`,
       }
@@ -557,6 +565,7 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
           targetParentName: targetEntry.parentOriginalName,
           isCrossGroup: targetEntry.groupKey !== entry.groupKey,
           isParentChange: (entry.parentLowerName ?? null) !== (targetEntry.parentLowerName ?? null),
+          expandTargetParent: true,
         },
         message: `Moved ${entry.ticketId} to position ${nextIdx + 1} of ${rendered.length}.`,
       }
@@ -628,6 +637,7 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
         targetParentName: drop.targetParentName,
         isCrossGroup: drop.isCrossGroup,
         isParentChange: drop.isParentChange,
+        expandTargetParent: drop.expandTargetParent,
       })
     },
     describe(key) {

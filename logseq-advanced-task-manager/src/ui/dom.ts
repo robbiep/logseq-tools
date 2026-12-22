@@ -36,3 +36,12 @@ export function asHostElement(
 export function isEditableElement(el: Element): boolean {
   return el.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
 }
+
+/**
+ * Whether a `click` came from a pointer. Browsers report `detail` 0 for a click made with `Enter` /
+ * `Space` (or `el.click()`). Lets a popover return focus to its button only for keyboard users: after
+ * a mouse click, `Esc` would otherwise leave a focus ring on the icon (T-21157).
+ */
+export function isPointerClick(e: MouseEvent): boolean {
+  return e.detail > 0
+}

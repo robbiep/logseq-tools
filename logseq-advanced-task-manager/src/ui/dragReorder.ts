@@ -209,6 +209,14 @@ export function setDraggingActive(doc: Document, active: boolean): void {
   doc.body?.classList.toggle('latm-dragging-active', active)
 }
 
+/** Documents with a pointer session (pressed or dragging) in progress. */
+const pointerSessions = new WeakSet<Document>()
+
+/** Whether a reorder in `doc` (pointer press/drag, or a keyboard grab) would take an `Escape`. */
+export function isReorderActive(doc: Document): boolean {
+  return pointerSessions.has(doc) || Boolean(doc.querySelector(`.${DRAG_CLASSES.kbdGrabbed}`))
+}
+
 /** Drops the document's keyboard grab if it belongs to `scope` (e.g. a list rendered empty). */
 export function clearKeyboardGrab(doc: Document, scope: string): void {
   if (keyboardGrabs.get(doc)?.scope === scope) keyboardGrabs.delete(doc)
@@ -329,7 +337,11 @@ export function bindDragReorder<TDrop>(
     }, 30)
   }
 
+  /** Handle shown as grabbed. Kept here because `destroy` can run after the list dropped its rows. */
+  let grabbedHandle: HTMLElement | null = null
   const setGrabbed = (item: DragItem, grabbed: boolean) => {
+    if (grabbed) grabbedHandle = item.handle
+    else if (grabbedHandle === item.handle) grabbedHandle = null
     item.handle?.setAttribute('aria-pressed', String(grabbed))
     item.el.classList.toggle(DRAG_CLASSES.kbdGrabbed, grabbed)
   }
@@ -562,11 +574,13 @@ export function bindDragReorder<TDrop>(
       if (container.closest('.latm-hub-compact')) overlay.classList.add('latm-hub-compact')
       if (container.closest('.latm-entity-compact')) overlay.classList.add('latm-entity-compact')
       if (container.closest('.latm-has-selection')) overlay.classList.add('latm-has-selection')
-      const ticketColWidth = container.style.getPropertyValue('--latm-ticket-col-width')
-      if (ticketColWidth) overlay.style.setProperty('--latm-ticket-col-width', ticketColWidth)
+      // The List view's list element: `container` itself for tasks, the pane body around the
+      // group bodies for projects.
       const taskListEl = container.closest<HTMLElement>(TASK_LIST_CONTAINER_SELECTOR)
+      const ticketColWidth = (taskListEl ?? container).style.getPropertyValue('--latm-ticket-col-width')
+      if (ticketColWidth) overlay.style.setProperty('--latm-ticket-col-width', ticketColWidth)
       if (taskListEl) {
-        // `.latm-grouped-list` has no border/padding, so border-box width matches `@container latm-task-list`.
+        // The list element has no border/padding, so border-box width matches `@container latm-task-list`.
         const listRectWidth = taskListEl.getBoundingClientRect().width
         const listWidth = listRectWidth > 0 ? listRectWidth : taskListEl.clientWidth
         if (listWidth > 0 && listWidth < TASK_LIST_NARROW_WIDTH_PX) {
@@ -669,7 +683,10 @@ export function bindDragReorder<TDrop>(
       indicatorEl = null
       rectCache = new Map()
       if (dragging) adapter.onDragEnd?.()
-      if (cancelSession === cancel) cancelSession = null
+      if (cancelSession === cancel) {
+        cancelSession = null
+        pointerSessions.delete(doc)
+      }
     }
 
     /** Ends the session with a snap-back of the ghost and an announcement, when lifted. */
@@ -769,6 +786,7 @@ export function bindDragReorder<TDrop>(
 
     const cancel = () => cleanup()
     cancelSession = cancel
+    pointerSessions.add(doc)
     doc.addEventListener('pointermove', onPointerMove as EventListener, true)
     doc.addEventListener('pointerup', onPointerUp as EventListener, true)
     doc.addEventListener('pointercancel', onPointerCancel as EventListener, true)
@@ -928,6 +946,18 @@ export function bindDragReorder<TDrop>(
   return {
     destroy() {
       cancelSession?.()
+      // A keyboard move can re-render after `commit` returned (writes are async), and more than
+      // once (parent, then rank). While the grabbed handle has focus, ask the next binding to
+      // refocus it. A re-render is synchronous, so drop the request when none follows (the view
+      // was closed).
+      const current = keyboardGrabs.get(doc)
+      if (current?.scope === scope && !current.refocus && grabbedHandle && grabbedHandle === doc.activeElement) {
+        current.refocus = true
+        queueMicrotask(() => {
+          current.refocus = false
+          current.focus = null
+        })
+      }
       if (announceTimer !== null) {
         clearTimeout(announceTimer)
         announceTimer = null

@@ -196,8 +196,9 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
         const now = currentEntity()
         const loaded = now && store.getCachedComments(now)
         if (loaded) showComments(loaded)
-        // Re-indexed while loading: these were the old page's.
-        else if (now && !sameUuid(now.uuid, live.uuid)) refresh()
+        // Re-indexed while loading: these were the old page's. A page Logseq gave no uuid has nothing
+        // to read until a store update brings one; reading again at once would never end.
+        else if (now?.uuid && !sameUuid(now.uuid, live.uuid)) refresh()
         // Not cached: Logseq is still indexing the page. The next store update tries again, but
         // none may come, so offer a retry.
         else if (!shown) showStatus(now?.commentCount === 0 ? 'empty' : 'error')

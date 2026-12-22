@@ -628,6 +628,11 @@ export function hasDuplicateStatusName(
   )
 }
 
+/**
+ * Configured (stored) order: Backlog -> Active -> Closed, each group as the user arranged it.
+ * Used for persistence, the Settings editor and every control that picks a status (status popover,
+ * dialogs, filters). Lists sorted or grouped by status use `orderStatusesForDisplay`.
+ */
 export function orderStatusesByGroup(
   statuses: readonly StatusDefinition[]
 ): StatusDefinition[] {
@@ -1046,6 +1051,22 @@ export function groupStatusesByStatusGroup(
     }
   }
   return sections
+}
+
+/**
+ * Display order of tasks and projects sorted or grouped by status (not of status pickers, which
+ * keep the configured order of `orderStatusesByGroup`):
+ * Backlog and Closed in configured order, Active reversed (furthest along first, e.g.
+ * `In Review` above `In Progress`). `groups` sets only the order of the groups themselves.
+ */
+export function orderStatusesForDisplay(
+  entityType: EntityType,
+  statuses: readonly StatusDefinition[],
+  groups: readonly StatusGroupDefinition[] = SETTINGS_STATUS_GROUP_ORDER
+): StatusDefinition[] {
+  return groupStatusesByStatusGroup(entityType, statuses, groups).flatMap((section) =>
+    section.group.id === 'active' ? [...section.statuses].reverse() : section.statuses
+  )
 }
 
 export function markerToTaskCategory(marker: string): TaskStatusCategory {

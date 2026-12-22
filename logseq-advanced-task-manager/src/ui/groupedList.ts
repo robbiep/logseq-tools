@@ -1,6 +1,6 @@
 import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
-import { formatShortTimestampDateDisplay, formatShortTimestampDisplay, isDateOverdue } from '../model/dates'
+import { isDateOverdue } from '../model/dates'
 import { formatTableBadgeLabel } from '../model/views'
 import {
   buildFilteredTaskTree,
@@ -24,7 +24,6 @@ import type {
   TaskViewMode,
 } from '../model/types'
 import {
-  getLabelColor,
   getPrimaryStatusForGroup,
   isStatusClosed,
   PRIORITY_COLORS,
@@ -38,8 +37,6 @@ import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import {
   createDateRangeContent,
-  createRowDateCompactButton,
-  createRowDateRangeButton,
   dateRangeFieldsFor,
   applyDateRangeTitle,
   dateRangeTitle,
@@ -66,14 +63,16 @@ import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContext
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
-import {
-  createLabelsMoreButton,
-  createRowEmptyLabelsButton,
-  createRowLabelPill,
-  createRowLabelsCompactButton,
-} from './metaPill'
 import { appendRowPropertySlots, type RowPropertySlot } from './rowProps'
 import { bindRowPropsFit } from './rowPropsFit'
+import {
+  createDatesSlot,
+  createEmptyLabelsSlot,
+  createLabelsSlot,
+  createSortTimestampBadge,
+  createTimestampSlot,
+  sortTimestampOf,
+} from './rowSlots'
 import { openConfirmDeleteModal } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
 import {
@@ -188,6 +187,11 @@ export interface ReorderTasksRequest {
   targetParentName: string | null
   isCrossGroup: boolean
   isParentChange: boolean
+  /**
+   * Keyboard moves only: expand the new parent so the grabbed row stays rendered and focused for
+   * the next key. Pointer drops leave the parent's expanded / collapsed state as it was.
+   */
+  expandTargetParent?: boolean
 }
 
 export interface GroupedListOptions {
@@ -207,7 +211,6 @@ export interface GroupedListOptions {
   hideProjectPillOnRows?: boolean
   hideUnassignedIfEmpty?: boolean
   hideGroupHeader?: boolean
-  hideEmptyGroupMessage?: boolean
   lockedProjectName?: string | null
   rootParentTaskName?: string | null
   quickAddPlaceholder?: string
@@ -309,6 +312,7 @@ async function applyTaskDropMutationsUnbatched(
     const targetParent = ctx.store.getTask(req.targetParentName)
     if (!targetParent) return
     if (
+      req.expandTargetParent &&
       opts?.expandedSubtasks &&
       (opts.rootParentTaskName ?? '').toLowerCase() !== targetParent.lowerName
     ) {
@@ -1209,22 +1213,13 @@ export function renderGroupedList(
         )
       }
 
-      if (group.tasks.length === 0) {
-        if (!opts.hideEmptyGroupMessage) {
-          const emptyMsg = doc.createElement('div')
-          emptyMsg.className = 'latm-empty-group-msg'
-          emptyMsg.textContent = 'No tasks in this group yet.'
-          body.appendChild(emptyMsg)
-        }
-      } else {
-        for (const task of group.tasks) {
-          renderTaskRowAndSubtasks(
-            body,
-            ctx,
-            task,
-            rowRenderOptions(groupEntry, 0, rootParentOriginalName, registerRow)
-          )
-        }
+      for (const task of group.tasks) {
+        renderTaskRowAndSubtasks(
+          body,
+          ctx,
+          task,
+          rowRenderOptions(groupEntry, 0, rootParentOriginalName, registerRow)
+        )
       }
 
       // Not in embedded detail lists, whose section header has its own Add control.
@@ -1708,7 +1703,6 @@ function listConfigKey(o: GroupedListOptions): string {
     Boolean(o.hideProjectPillOnRows),
     Boolean(o.hideUnassignedIfEmpty),
     Boolean(o.hideGroupHeader),
-    Boolean(o.hideEmptyGroupMessage),
     o.lockedProjectName ?? null,
     o.rootParentTaskName ?? null,
     o.quickAddPlaceholder ?? null,
@@ -1948,14 +1942,7 @@ function renderTaskRowAndSubtasks(
 
   const dateValues = { first: task.scheduled, second: task.due }
   const dueOverdue = isDateOverdue(task.due, doneOrCanceled, undefined, store.dateFormat)
-  const rawTs =
-    opts.activeSortBy === 'created'
-      ? task.createdAt
-      : opts.activeSortBy === 'edited'
-        ? task.editedAt
-        : opts.activeSortBy === 'statusChanged'
-          ? task.statusChangedAt
-          : null
+  const sortTimestamp = sortTimestampOf(task, opts.activeSortBy)
 
   if (isTable) {
     // Cells follow TABLE_LAYOUTS (ui/table.ts): Name, Status, Priority, [Project], Due, Labels.
@@ -1987,15 +1974,7 @@ function renderTaskRowAndSubtasks(
     }
     if (commentsBtn) trailing.push(commentsBtn)
 
-    if (rawTs) {
-      const tsBadge = doc.createElement('span')
-      tsBadge.className = 'latm-row-timestamp latm-tabular-nums'
-      tsBadge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
-      const labelPrefix = getTimestampLabel(opts.activeSortBy)
-      tsBadge.title = `${labelPrefix}: ${rawTs}`
-      tsBadge.textContent = formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
-      trailing.push(tsBadge)
-    }
+    if (sortTimestamp) trailing.push(createSortTimestampBadge(doc, sortTimestamp, store.dateFormat))
 
     const nameCol = createTableNameCell(doc, {
       lead: [chkEl, handleEl, subChev],
@@ -2107,37 +2086,13 @@ function renderTaskRowAndSubtasks(
     right.className = 'latm-task-row-right'
     const slots: RowPropertySlot[] = []
 
+    // Controls are tagged for the list container's delegated listeners (`dispatchRowAction`).
+    const tag = (action: RowAction) => (btn: HTMLButtonElement) => btn.setAttribute('data-latm-row-action', action)
     if (task.labels.length > 0) {
-      // Labels: header-style pills (U-48), at most 2 plus `+N`; compact: tag icon + count.
-      const full: Node[] = []
-      for (const label of task.labels.slice(0, 2)) {
-        const chip = createRowLabelPill(doc, 'button', label, getLabelColor(label, settings.labelColors))
-        chip.setAttribute('data-latm-row-action', 'labels')
-        full.push(chip)
-      }
-      if (task.labels.length > 2) {
-        // U-48: the `+N` badge opens the Labels dialog too; its tooltip names the hidden labels.
-        const more = createLabelsMoreButton(doc, task.labels.slice(2))
-        more.setAttribute('data-latm-row-action', 'labels')
-        full.push(more)
-      }
-      const labels = task.labels
-      slots.push({
-        key: 'labels',
-        full,
-        compact: () => {
-          const btn = createRowLabelsCompactButton(doc, labels)
-          btn.setAttribute('data-latm-row-action', 'labels')
-          return [btn]
-        },
-      })
+      slots.push(createLabelsSlot(doc, task.labels, settings.labelColors, tag('labels')))
     } else if (!isContext) {
-      // Empty-state labels picker button: revealed only on row hover / keyboard focus.
-      // Omitted on read-only context rows so they never reserve space for an inert trigger;
-      // marked `optional` so `rowPropsFit` hides it before compressing visible properties.
-      const btn = createRowEmptyLabelsButton(doc)
-      btn.setAttribute('data-latm-row-action', 'labels')
-      slots.push({ key: 'labels', full: [btn], optional: true })
+      // Omitted on read-only context rows so they never reserve space for an inert trigger.
+      slots.push(createEmptyLabelsSlot(doc, tag('labels')))
     }
 
     const rowProject = task.project ? store.getProject(task.project) : null
@@ -2154,42 +2109,15 @@ function renderTaskRowAndSubtasks(
       })
     }
 
-    // Dates: Scheduled → Due (U-67); compact: the Due date only (else Scheduled). No slot while
-    // both are unset (List rows show no empty-dates control).
-    if (!isDateRangeEmpty(dateValues)) {
-      const dateOpts = {
-        ...dateValues,
-        fields: dateRangeFieldsFor('task'),
-        dateFormat: store.dateFormat,
-        overdue: dueOverdue,
-      }
-      const dateBtn = createRowDateRangeButton(doc, dateOpts)
-      dateBtn.setAttribute('data-latm-row-action', 'date')
-      slots.push({
-        key: 'dates',
-        full: [dateBtn],
-        compact: () => {
-          const btn = createRowDateCompactButton(doc, dateOpts)!
-          btn.setAttribute('data-latm-row-action', 'date')
-          return [btn]
-        },
-      })
-    }
+    // Dates: Scheduled → Due (U-67).
+    const datesSlot = createDatesSlot(
+      doc,
+      { ...dateValues, fields: dateRangeFieldsFor('task'), dateFormat: store.dateFormat, overdue: dueOverdue },
+      tag('date')
+    )
+    if (datesSlot) slots.push(datesSlot)
 
-    if (rawTs) {
-      // Sort timestamp (created / edited / status changed); compact: the date without the time.
-      const tsBadge = (compact: boolean) => {
-        const badge = doc.createElement('span')
-        badge.className = 'latm-row-timestamp latm-tabular-nums'
-        badge.setAttribute('data-latm-row-timestamp', opts.activeSortBy!)
-        badge.title = `${getTimestampLabel(opts.activeSortBy)}: ${rawTs}`
-        badge.textContent = compact
-          ? formatShortTimestampDateDisplay(rawTs, undefined, store.dateFormat)
-          : formatShortTimestampDisplay(rawTs, undefined, store.dateFormat)
-        return badge
-      }
-      slots.push({ key: 'timestamp', full: [tsBadge(false)], compact: () => [tsBadge(true)] })
-    }
+    if (sortTimestamp) slots.push(createTimestampSlot(doc, sortTimestamp, store.dateFormat))
 
     // Read-only context rows: the forms the fit builds later get the same disabled, untabbable
     // controls as the rest of the row (the pass after this branch only sees what exists now).
@@ -2266,10 +2194,4 @@ function renderTaskRowAndSubtasks(
     parentEl.appendChild(addSubRow)
     entry.addSubtaskRowEl = addSubRow
   }
-}
-
-function getTimestampLabel(sortBy: TaskSortBy | undefined): string {
-  if (sortBy === 'created') return 'Created'
-  if (sortBy === 'statusChanged') return 'Status changed'
-  return 'Edited'
 }

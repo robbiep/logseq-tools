@@ -61,9 +61,14 @@ function triggersOf(root: ParentNode, key: string): HTMLButtonElement[] {
   )
 }
 
-/** Brings `entity`'s comments buttons in `root` up to date without touching their rows. */
-export function updateCommentsTriggers(root: ParentNode, entity: EntityRecord): void {
-  for (const btn of triggersOf(root, entityKey(entity))) drawTrigger(btn, entity)
+/**
+ * Brings `entity`'s comments buttons in `root` up to date without touching their rows. Returns the
+ * buttons, whose width may have changed.
+ */
+export function updateCommentsTriggers(root: ParentNode, entity: EntityRecord): HTMLButtonElement[] {
+  const triggers = triggersOf(root, entityKey(entity))
+  for (const btn of triggers) drawTrigger(btn, entity)
+  return triggers
 }
 
 // ---------- Popover ----------

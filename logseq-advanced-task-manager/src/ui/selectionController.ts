@@ -16,7 +16,7 @@ import { hasAnyActivePopover } from './popoverManager'
  * - With `rowClickSelect`, clicking anywhere on an item while a selection exists adds it to the
  *   selection (capture phase) instead of triggering the clicked control.
  * - `Escape` clears the selection. The event is consumed only when no popover, modal or drawer is
- *   open (`hasAnyActivePopover()` / `OVERLAY_CONTEXT_SELECTOR`), focus is not in a text field, and
+ *   open (`hasOpenPluginOverlay`), focus is not in a text field (the Hub search aside), and
  *   `shouldYieldEscape` says nothing else needs it, so those still get their own Escape.
  * - With `dismissOnOutsideClick`, a pointer down outside the items, group checkboxes, the bulk bar
  *   and overlay dialogs clears the selection.
@@ -31,7 +31,28 @@ export const OVERLAY_CONTEXT_SELECTOR =
 /** Pointer targets that never dismiss a selection: the bulk bar plus overlay dialogs. */
 export const SELECTION_CONTEXT_SELECTOR = `[data-latm-bulk-bar="true"], ${OVERLAY_CONTEXT_SELECTOR}`
 
-const TEXT_INPUT_SELECTOR = 'input:not([type="checkbox"]), textarea, select'
+/**
+ * Marks a Hub topbar search input. It leaves `Escape` to the window listeners
+ * (`hubSearchEscape.ts`, T-21236), so unlike other text fields it does not own the key.
+ */
+export const HUB_SEARCH_INPUT_ATTR = 'data-latm-hub-search'
+
+/** Text fields that own their `Escape`. */
+export const TEXT_INPUT_SELECTOR = `input:not([type="checkbox"]):not([${HUB_SEARCH_INPUT_ATTR}]), textarea, select`
+
+/** Whether a plugin popover, modal, drawer or autocomplete is open and owns `Escape`. */
+export function hasOpenPluginOverlay(doc: Document): boolean {
+  return hasAnyActivePopover() || Boolean(doc.querySelector(OVERLAY_CONTEXT_SELECTOR))
+}
+
+/** The host window plus the plugin iframe's own, so `Escape` works wherever focus is. */
+export function escapeKeyTargets(doc: Document): Array<Window | Document> {
+  const win = doc.defaultView || window
+  const targets: Array<Window | Document> = [win]
+  if (typeof window !== 'undefined' && window !== win) targets.push(window)
+  if (!doc.defaultView) targets.push(doc)
+  return targets
+}
 
 export interface SelectionControllerOptions {
   doc: Document
@@ -403,15 +424,11 @@ export class SelectionController {
 
   private attachEscapeListener(): void {
     const { doc } = this
-    // The plugin iframe's window as well as the host window, so Escape works wherever focus is.
-    const keyTargets: Array<Window | Document> = [this.win]
-    if (typeof window !== 'undefined' && window !== this.win) keyTargets.push(window)
-    if (!doc.defaultView) keyTargets.push(doc)
+    const keyTargets = escapeKeyTargets(doc)
     const onEscape = (e: KeyboardEvent) => {
       if (this.opts.selected.size === 0) return
       if (e.key !== 'Escape' && e.key !== 'Esc' && e.code !== 'Escape') return
-      const hasOpenOverlay =
-        hasAnyActivePopover() || Boolean(doc.querySelector(OVERLAY_CONTEXT_SELECTOR))
+      const hasOpenOverlay = hasOpenPluginOverlay(doc)
       const activeEl = asHostElement(doc.activeElement)
       const inTextInput = Boolean(activeEl?.matches(TEXT_INPUT_SELECTOR))
       if (!hasOpenOverlay && !inTextInput && !this.opts.shouldYieldEscape?.()) {

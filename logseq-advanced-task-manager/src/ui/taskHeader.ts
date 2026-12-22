@@ -107,7 +107,6 @@ export function renderTaskHeader(
       showCompleted: uiState.showCompleted !== false,
       showSubtasks: true,
       hideGroupHeader: true,
-      hideEmptyGroupMessage: true,
       hideProjectPillOnRows: true,
       hideQuickAddRows: true,
       lockedProjectName: latest.project,

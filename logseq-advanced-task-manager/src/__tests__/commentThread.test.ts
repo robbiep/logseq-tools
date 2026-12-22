@@ -11,7 +11,7 @@ import type { PageSearchResult } from '../model/pageIndex'
 import { createCommentThread, type CommentThread } from '../ui/commentThread'
 import type { UiContext } from '../ui/context'
 import { closeAllPopovers, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
-import { createMockUiContext } from './helpers/factories'
+import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq, type FakeBlockSeed, type FakeLogseq } from './helpers/logseqFake'
 
 const TASK = 'Tasks/(T-1) Alpha'
@@ -157,6 +157,23 @@ describe('showing comments', () => {
     await vi.waitFor(() => expect(statusText()).toContain('Could not load comments'))
     button('Retry')!.click()
     await vi.waitFor(() => expect(bodies()).toEqual(['one']))
+  })
+})
+
+describe('a page without a uuid', () => {
+  it('shows no comments, reading once instead of forever', async () => {
+    await setup([])
+    const task = createTaskRecord({ numericId: 1, title: 'Alpha', uuid: undefined })
+    const mockStore = createMockStore({ tasks: [task] })
+    let reads = 0
+    mockStore.loadComments = async () => {
+      if (++reads > 5) throw new Error('reads the page over and over')
+      return []
+    }
+    thread = createCommentThread(createMockUiContext({ store: mockStore }), task)
+    document.body.appendChild(thread.el)
+    await vi.waitFor(() => expect(statusText()).toBe('No comments yet'))
+    expect(reads).toBe(1)
   })
 })
 

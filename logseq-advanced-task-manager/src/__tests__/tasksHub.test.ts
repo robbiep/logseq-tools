@@ -422,6 +422,24 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(optionNames).toEqual(['Backlog', 'Planned', 'Active', 'On Hold', 'Complete', 'Canceled'])
   })
 
+  it('sorts nested subtasks by status with Active reversed, Backlog and Closed as configured', () => {
+    const parent = makeTask(1, 'Build top segmented bar', { status: 'In Progress' })
+    const subtasks = ['Complete', 'TODO', 'In Review', 'Backlog', 'Canceled', 'In Progress'].map((status, i) =>
+      makeTask(10 + i, `Sub ${i}`, { status, parentTask: parent.originalName })
+    )
+    ctx.store.upsertLocalEntities([parent, ...subtasks])
+    state.preset = 'all'
+    state.filter.groupBy = 'none'
+    state.filter.sortBy = 'status'
+    state.filter.sortDir = 'asc'
+    state.expandedSubtasks.add(parent.lowerName)
+    renderTasksHub(container, ctx, state)
+
+    const statusByTicket = new Map(subtasks.map((t) => [t.ticketId, t.status]))
+    const shown = rowTickets(container).flatMap((id) => statusByTicket.get(id ?? '') ?? [])
+    expect(shown).toEqual(['Backlog', 'In Review', 'In Progress', 'TODO', 'Canceled', 'Complete'])
+  })
+
   it('enforces fixed groups, prevents duplicate status names, supports drag-and-drop between groups, and uses visual icon picker', () => {
     openSettingsDrawer(ctx)
     const drawer = document.querySelector('[data-latm-mount="settings-drawer"]')!
@@ -1646,7 +1664,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     pills = pillsIn(projRow())
     expect(pills.map((p) => p.title)).toEqual(['design', 'q4'])
     pills.forEach((p) => expectPill(p, p.title))
-    const projMore = projRow()!.querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-labels-more]')!
+    const projMore = projRow()!.querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-labels-more]')!
     expect(projMore.tagName).toBe('BUTTON')
     expect(projMore.textContent).toBe('+1')
     expect(projMore.title).toBe('infra')
@@ -1734,7 +1752,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     state.activePane = 'projects'
     state.projectViewMode = 'list'
     renderTasksHub(container, ctx, state)
-    const projEmptyBtn = projRow().querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-labels-empty]')!
+    const projEmptyBtn = projRow().querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-labels-empty]')!
     expect(projEmptyBtn).not.toBeNull()
     expect(projEmptyBtn.classList.contains('latm-hover-reveal')).toBe(true)
     expect(projEmptyBtn.getAttribute('aria-label')).toBe('Add labels')
@@ -1748,7 +1766,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     proj.labels = ['roadmap']
     renderTasksHub(container, ctx, state)
     expect(projRow().querySelector('[data-latm-labels-empty]')).toBeNull()
-    const projPill = projRow().querySelector<HTMLButtonElement>('.latm-proj-list-right [data-latm-label-pill="roadmap"]')!
+    const projPill = projRow().querySelector<HTMLButtonElement>('.latm-task-row-right [data-latm-label-pill="roadmap"]')!
     expect(projPill).not.toBeNull()
     expect(projPill.classList.contains('latm-hover-reveal')).toBe(false)
 
@@ -3445,7 +3463,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     document.dispatchEvent(makePointerEvent('pointerup', { clientX: 20, clientY: 100, pointerId: 11 }))
     expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
 
-    // 3. Nest top-level task T-13 into middle of C1 (y=100, relY=0.5) -> becomes subtask of T-11 and auto-expands T-11
+    // 3. Nest top-level task T-13 into middle of C1 (y=100, relY=0.5) -> becomes subtask of T-11, which stays collapsed
     rects = setupRects()
     const otherHandle = rects.rOther.querySelector('[data-latm-drag-handle="T-13"]') as HTMLButtonElement
     otherHandle.dispatchEvent(makePointerEvent('pointerdown', { clientX: 20, clientY: 180, pointerId: 12 }))
@@ -3456,7 +3474,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith('Tasks/(T-13) Top Sibling', {
       parentTask: 'Tasks/(T-11) Child One',
     })
-    expect(state.expandedSubtasks.has(c1.lowerName)).toBe(true)
+    expect(state.expandedSubtasks.has(c1.lowerName)).toBe(false)
+    expect(container.querySelector('[data-latm-task-ticket="T-13"]')).toBeNull()
+    ;(container.querySelector('[data-latm-subtask-toggle="T-11"]') as HTMLButtonElement).click()
 
     // 4. Drag subtask T-13 out of T-11 to top-level (above T-10 at y=5) -> clears parentTask to null
     const rT10Now = container.querySelector('[data-latm-task-ticket="T-10"]') as HTMLElement
@@ -4038,7 +4058,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     // Projects list view: priority icon, ticket column, status, title area
     state.projectViewMode = 'list'
     renderTasksHub(container, ctx, state)
-    const projListLeft = container.querySelector('.latm-proj-list-row .latm-proj-list-left') as HTMLElement
+    const projListLeft = container.querySelector('.latm-proj-list-row .latm-task-row-left') as HTMLElement
     expect(projListLeft).toBeTruthy()
     const projListClasses = Array.from(projListLeft.children).map((el) => el.className.split(' ')[0])
     expect(projListClasses.indexOf('latm-task-row-ticket-col')).toBeLessThan(
