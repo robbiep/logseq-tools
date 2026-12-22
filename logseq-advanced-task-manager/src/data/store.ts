@@ -69,17 +69,19 @@ export interface EntityPageMove {
 
 /**
  * What a store notification changed (S6.7), exposed as `store.lastChange` for the
- * `version` it was delivered at. Mounted Tasks Hubs use a `task-updated` change to patch
- * the edited row in place instead of re-rendering; anything else is `full`.
+ * `version` it was delivered at. Mounted views use it to patch the edited row in place instead
+ * of re-rendering: Tasks lists any `task-updated` change, the Projects pane and entity pages only
+ * a comment being added or removed (`isCommentsOnlyChange`).
  *
  * - `task-updated`: exactly one existing Task record was replaced (same `lowerName`) since
  *   the previous notification. `prev` is the record as of that previous notification, so a
  *   view rendered at `version - 1` can compare against it.
+ * - `project-updated`: the same for one existing Project record.
  * - `full`: everything else (several entities, creates, deletes, renames, graph state,
  *   settings, hydration, graph switches, or any plain `notify()`).
  *
- * Changes noted between two notifications merge: two updates of the same task stay one
- * `task-updated` (first `prev`, last `next`); any other combination becomes `full`. A
+ * Changes noted between two notifications merge: two updates of the same entity stay one
+ * update (first `prev`, last `next`); any other combination becomes `full`. A
  * `batch()` delivers what it accumulated, so a batch that touched one task stays
  * `task-updated` and a multi-entity batch is `full`.
  */
@@ -92,12 +94,21 @@ export type StoreChange =
       prev: TaskRecord
       next: TaskRecord
     }
+  | {
+      kind: 'project-updated'
+      version: number
+      lowerName: string
+      prev: ProjectRecord
+      next: ProjectRecord
+    }
 
 export type TaskUpdatedChange = Extract<StoreChange, { kind: 'task-updated' }>
+export type EntityUpdatedChange = Exclude<StoreChange, { kind: 'full' }>
 
 type PendingStoreChange =
   | { kind: 'full' }
   | { kind: 'task-updated'; lowerName: string; prev: TaskRecord; next: TaskRecord }
+  | { kind: 'project-updated'; lowerName: string; prev: ProjectRecord; next: ProjectRecord }
 
 const FULL_CHANGE: PendingStoreChange = { kind: 'full' }
 
@@ -180,6 +191,18 @@ function sameEntityState(a: EntityRecord | null, b: EntityRecord | null): boolea
     return JSON.stringify(Object.keys(fields).sort().map((key) => [key, fields[key]]))
   }
   return comparable(a) === comparable(b)
+}
+
+/**
+ * Whether `change` is only a comment being added, edited or deleted: nothing else differs but the
+ * comments summary and the `edited::` stamp that goes with it.
+ */
+export function isCommentsOnlyChange({ prev, next }: EntityUpdatedChange): boolean {
+  const { commentCount, commentsBlockUuid, editedAt } = next
+  return (
+    prev.uuid === next.uuid &&
+    sameEntityState({ ...prev, commentCount, commentsBlockUuid, editedAt }, next)
+  )
 }
 
 function areRecordMapsEqual<T extends EntityRecord>(
@@ -546,18 +569,26 @@ export class TaskManagerStore {
       pending.lowerName === change.lowerName
     ) {
       this.pendingChange = { ...pending, next: change.next }
+    } else if (
+      pending.kind === 'project-updated' &&
+      change.kind === 'project-updated' &&
+      pending.lowerName === change.lowerName
+    ) {
+      this.pendingChange = { ...pending, next: change.next }
     } else {
       this.pendingChange = FULL_CHANGE
     }
   }
 
-  /** Notes the replacement of `prev` by `record` (a `task-updated` change only for Tasks). */
+  /** Notes the replacement of `prev` by `record`: an update when both are the same page. */
   private noteEntityReplaced(prev: EntityRecord | undefined, record: EntityRecord): void {
-    this.noteChange(
-      prev && prev.entityType === 'task' && record.entityType === 'task' && prev.lowerName === record.lowerName
-        ? { kind: 'task-updated', lowerName: record.lowerName, prev, next: record }
-        : FULL_CHANGE
-    )
+    const { lowerName } = record
+    if (prev?.lowerName !== lowerName) this.noteChange(FULL_CHANGE)
+    else if (prev.entityType === 'task' && record.entityType === 'task') {
+      this.noteChange({ kind: 'task-updated', lowerName, prev, next: record })
+    } else if (prev.entityType === 'project' && record.entityType === 'project') {
+      this.noteChange({ kind: 'project-updated', lowerName, prev, next: record })
+    } else this.noteChange(FULL_CHANGE)
   }
 
   /** Delivers the noted changes: bumps `version`, sets `lastChange`, calls listeners. */

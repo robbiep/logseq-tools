@@ -6,7 +6,7 @@ import type { UiContext } from './context'
 import { createEntityHeaderShell, renderEntityPills } from './entityHeaderShell'
 import { latestEntity, openTaskProjectDialog } from './entityPropertyDialogs'
 import { createEntityTasksSection, createShowCompletedToggle, createTasksActionButton } from './entityTasksSection'
-import { renderGroupedList } from './groupedList'
+import type { GroupedListOptions } from './groupedList'
 import { markHeaderNoProjectFit, markHeaderProjectFit } from './headerLabelsFit'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
 import { createUiIcon } from './icons'
@@ -75,7 +75,9 @@ export function renderTaskHeader(
   if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
   if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
 
-  const renderSubtasksList = (listWrap: HTMLElement, bulkBarHost: HTMLElement) => {
+  // One set for every call: an in-place patch needs the options' state objects unchanged.
+  const collapsedGroups = new Set<string>()
+  const subtaskListOptions = (bulkBarHost: HTMLElement): GroupedListOptions => {
     const latestSettings = store.settings
     const latest = latestEntity(ctx, task)
     // Search and Show Completed filter the descendants; `renderGroupedList` keeps a match's
@@ -96,9 +98,8 @@ export function renderTaskHeader(
       store.dateFormat
     )
     const projects = store.getAllProjects()
-    const collapsedGroups = new Set<string>()
 
-    renderGroupedList(listWrap, ctx, {
+    return {
       groupBy: 'none',
       tasks: visibleDescendants,
       projects,
@@ -140,7 +141,7 @@ export function renderTaskHeader(
           onApplyCustomSort: () => {},
         })
       },
-    })
+    }
   }
 
   const subtasksSection = createEntityTasksSection(ctx, {
@@ -167,7 +168,7 @@ export function renderTaskHeader(
         })
       )
     },
-    renderList: renderSubtasksList,
+    listOptions: subtaskListOptions,
   })
   controllers.push(subtasksSection)
   card.appendChild(subtasksSection.el)

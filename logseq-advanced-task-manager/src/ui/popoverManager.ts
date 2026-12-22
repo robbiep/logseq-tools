@@ -28,6 +28,8 @@ export const POPOVER_KEYS = {
   tasksDisplay: 'tasksDisplay',
   /** The Task/Project header's `(i)` Page Info popover (RED-1, `ui/pageInfoPopover.ts`). */
   pageInfo: 'pageInfo',
+  /** The Comments popover of task rows and project rows/cards (T-21183.5, `ui/commentsPopover.ts`). */
+  comments: 'comments',
 } as const
 
 export interface PopoverFilterOptions {
@@ -129,6 +131,17 @@ export function closePopoversAnchoredIn(root: Element): void {
   for (const [key, { el, mount }] of Array.from(anchors)) {
     if (root.contains(el) || (mount && root.contains(mount))) closePopover(key)
   }
+}
+
+/**
+ * Whether a popover opened from inside `root` is open, e.g. from a Task pill in a comment. As in
+ * `closePopoversAnchoredIn`, also when its anchor was redrawn since.
+ */
+export function hasPopoverAnchoredIn(root: Element): boolean {
+  for (const { el, mount } of anchors.values()) {
+    if (root.contains(el) || (mount && root.contains(mount))) return true
+  }
+  return false
 }
 
 /** Records `trigger` for the popover(s) currently open with `anchor` as their anchor, if any. */

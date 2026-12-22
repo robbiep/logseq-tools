@@ -20,9 +20,20 @@ import { PageAutocompleteController } from './pageAutocomplete'
 import { closePopoversAnchoredIn } from './popoverManager'
 import { stopEvents, stopTypingEvents } from './popoverPosition'
 
+/**
+ * Sent comments whose write failed after their thread was closed, by `entityKey`: the entity's next
+ * thread starts with the text in its composer. In memory only.
+ */
+const failedComments = new Map<string, string>()
+
+/** Not the ticket ID: two pages can hold the same one until the user resolves the conflict. */
+export const entityKey = (entity: EntityRecord): string => entity.uuid ?? entity.lowerName
+
 export interface CommentThread {
   el: HTMLElement
   focusComposer: () => void
+  /** The entity as cached now, e.g. renamed; `null` when its page is gone. */
+  currentEntity: () => EntityRecord | null
   /**
    * `Esc` for a host popover that listens on the document (and so sees the key first): closes the
    * page autocomplete, else cancels an open edit or delete confirmation. `false` when there was
@@ -198,12 +209,22 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
 
   // ---------- Composer ----------
 
-  const composer = createComposer(ctx, async (body) => {
-    await ctx.mutations.addComment(pageName(), body)
+  const composer = createComposer(ctx, failedComments.get(entityKey(entity)) ?? '', async (body) => {
+    try {
+      await ctx.mutations.addComment(pageName(), body)
+    } catch (err) {
+      if (destroyed) {
+        const key = entityKey(known)
+        const earlier = failedComments.get(key)
+        failedComments.set(key, earlier ? `${earlier}\n${body}` : body)
+      }
+      throw err
+    }
     if (destroyed) return
     refresh()
     list.scrollTop = list.scrollHeight
   })
+  failedComments.delete(entityKey(entity))
 
   el.append(status, list, composer.el)
   refresh()
@@ -212,6 +233,7 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
   return {
     el,
     focusComposer: () => composer.field.focus(),
+    currentEntity,
     handleEscape: () => {
       if (composer.field.closeAutocomplete()) return true
       const open = rows.filter((row) => row.isOpen())
@@ -479,9 +501,10 @@ function createCommentRow(
 
 // ---------- Composer ----------
 
-/** `add` saves the comment; when it rejects, the text stays for another try. */
+/** Starts with `value`. `add` saves the comment; when it rejects, the text stays for another try. */
 function createComposer(
   ctx: UiContext,
+  value: string,
   add: (body: string) => Promise<void>
 ): { el: HTMLElement; field: CommentField } {
   const { doc } = ctx
@@ -512,7 +535,7 @@ function createComposer(
   const field = createCommentField(ctx, {
     label: 'Add a comment',
     placeholder: 'Add a comment…',
-    value: '',
+    value,
     onInput: sync,
     onSubmit: () => void submit(),
   })

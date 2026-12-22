@@ -40,11 +40,13 @@ export const TASK_LIST_CONTAINER_SELECTOR = '.latm-grouped-list:not(.latm-groupe
 
 /**
  * What the narrow List view hides: the select checkboxes (kept while a selection is active, so
- * click-to-select mode is never invisible), the subtask progress pill and the right cluster.
+ * click-to-select mode is never invisible), the subtask progress pill, the `Add comment` button
+ * (until the row is hovered or focused, so it reserves no room) and the right cluster.
  */
 const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
   `${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-row-select`,
   `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left > .latm-progress-pill`,
+  `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row:not(:hover, :has(:focus-visible)) .latm-row-comments-btn.latm-hover-reveal:not([aria-expanded='true'])`,
   `${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-right`,
 ] as const
 
@@ -3683,6 +3685,31 @@ body.latm-dragging-active,
   opacity: 0.85;
 }
 
+/* A row's comments button (T-21183.5); without comments it is a .latm-hover-reveal placeholder. */
+.latm-row-comments-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 11.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.latm-row-comments-btn:is(:hover, :focus-visible, [aria-expanded='true']) {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
+  color: var(--ls-primary-text-color, inherit);
+}
+
 .latm-row-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -4239,8 +4266,21 @@ ${tableLayoutCss()}
 
 :is(.latm-task-row, .latm-proj-list-row):hover .latm-hover-reveal:hover,
 :is(.latm-task-row, .latm-proj-list-row):not(.latm-row-editing) .latm-hover-reveal:focus-visible,
-.latm-hover-reveal:focus-visible {
+.latm-hover-reveal:focus-visible,
+.latm-hover-reveal[aria-expanded='true'] {
   opacity: 1;
+}
+
+.latm-proj-row:hover .latm-hover-reveal,
+.latm-proj-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal,
+.latm-proj-card:has(:focus-visible) .latm-hover-reveal {
+  opacity: 0.85;
+}
+
+@media (hover: none) {
+  .latm-row-comments-btn.latm-hover-reveal {
+    opacity: 0.85;
+  }
 }
 
 /* Keep the empty labels icon at full opacity when revealed so its 68% color-mix matches
@@ -5700,6 +5740,74 @@ ${tableLayoutCss()}
   padding: 9px;
 }
 
+/* ---------- Comments Popover (T-21183.5) ---------- */
+/* ui/commentsPopover.ts sets the side of the row it opens to, and its max-height there. */
+.latm-comments-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 380px;
+  max-width: calc(100vw - 20px);
+  padding: 10px 12px 12px;
+  animation: latm-comments-inflate 0.13s ease-out;
+}
+
+@keyframes latm-comments-inflate {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .latm-comments-popover {
+    animation: none;
+  }
+}
+
+.latm-comments-popover-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.latm-comments-popover-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.latm-comments-popover-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.latm-comments-popover-open:is(:hover, :focus-visible) {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-link-text-color, #3b82f6);
+  outline: none;
+}
+
+.latm-comments-popover > .latm-comment-thread {
+  flex: 0 1 auto;
+}
+
 /* ---------- Row Checkboxes, Selection, Bulk Bar, Sort UI & Remove-Sort Modal ---------- */
 .latm-row-select {
   --latm-check-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'><path d='M3.5 8.5l3 3 6-7'/></svg>");
@@ -5806,6 +5914,12 @@ ${tableLayoutCss()}
 .latm-selection-row-click .latm-proj-row:hover .latm-row-open-btn,
 .latm-selection-row-click .latm-proj-list-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,
 .latm-selection-row-click .latm-proj-list-row:hover .latm-row-open-btn {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.latm-selection-row-click .latm-proj-row:has(:focus-visible) .latm-hover-reveal,
+.latm-selection-row-click .latm-proj-card:is(:hover, :has(:focus-visible)) .latm-hover-reveal {
   opacity: 0;
   pointer-events: none;
 }

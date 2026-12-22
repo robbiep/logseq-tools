@@ -54,6 +54,7 @@ import {
   openEntityStatusDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
+import { createCommentsTrigger, openCommentsPopover } from './commentsPopover'
 import { asHostElement } from './dom'
 import {
   bindDragReorder,
@@ -134,7 +135,7 @@ const groupedListPatchers = new WeakMap<
 const TASK_DRAG_SCOPE = 'task'
 /** A row drag may start on the row body, except over these (they keep their own clicks). */
 const INTERACTIVE_DESCENDANT_SELECTOR =
-  'button, input, a, select, textarea, [role="button"], .latm-row-select, .latm-drag-handle, .latm-title-page-link'
+  'button, input, a, select, textarea, [role="button"], .latm-row-comments-btn, .latm-row-select, .latm-drag-handle, .latm-title-page-link'
 
 /**
  * Applies a single-task store change (`store.lastChange`, `task-updated`) to a list that
@@ -1595,6 +1596,7 @@ type RowAction =
   | 'date'
   | 'labels'
   | 'project-pick'
+  | 'comments'
 
 /**
  * Runs a row control's action for `task` (the latest record, looked up when the event fires,
@@ -1627,6 +1629,9 @@ function dispatchRowAction(
       // The pill's edit button anchors on the whole pill, like the old per-row handler did.
       openTaskProjectDialog(ctx, task, actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl)
       return
+    case 'comments':
+      openCommentsPopover(ctx, task, actionEl)
+      return
   }
 }
 
@@ -1637,6 +1642,7 @@ const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
   'date',
   'labels',
   'project-pick',
+  'comments',
 ])
 
 /**
@@ -1933,6 +1939,13 @@ function renderTaskRowAndSubtasks(
     return projBtn
   }
 
+  // Context rows are read-only: they show how many comments there are, but no `Add comment`.
+  let commentsBtn: HTMLButtonElement | null = null
+  if (!isContext || task.commentCount > 0) {
+    commentsBtn = createCommentsTrigger(doc, task)
+    commentsBtn.setAttribute('data-latm-row-action', 'comments')
+  }
+
   const dateValues = { first: task.scheduled, second: task.due }
   const dueOverdue = isDateOverdue(task.due, doneOrCanceled, undefined, store.dateFormat)
   const rawTs =
@@ -1946,7 +1959,8 @@ function renderTaskRowAndSubtasks(
 
   if (isTable) {
     // Cells follow TABLE_LAYOUTS (ui/table.ts): Name, Status, Priority, [Project], Due, Labels.
-    // Name: checkbox + drag handle + subtask chevron + ticket ID + title + subtask progress + timestamp.
+    // Name: checkbox + drag handle + subtask chevron + ticket ID + title + subtask progress +
+    // comments + timestamp.
     const titleArea = createInlineTitleArea({
       doc,
       ctx,
@@ -1971,6 +1985,7 @@ function renderTaskRowAndSubtasks(
       progPill.appendChild(txt)
       trailing.push(progPill)
     }
+    if (commentsBtn) trailing.push(commentsBtn)
 
     if (rawTs) {
       const tsBadge = doc.createElement('span')
@@ -2083,6 +2098,7 @@ function renderTaskRowAndSubtasks(
       progPill.appendChild(txt)
       left.appendChild(progPill)
     }
+    if (commentsBtn) left.appendChild(commentsBtn)
 
     // Right cluster (RED-14): position-based property slots (ui/rowProps.ts), compressed and
     // then hidden rightmost first by the list's fit (ui/rowPropsFit.ts). The order lives only in
