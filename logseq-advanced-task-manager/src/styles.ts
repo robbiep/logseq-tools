@@ -3991,13 +3991,6 @@ body.latm-dragging-active,
   opacity: 1 !important;
 }
 
-.latm-empty-group-msg {
-  padding: 10px 16px;
-  font-size: 12px;
-  color: var(--ls-secondary-text-color, #64748b);
-  font-style: italic;
-}
-
 /* ---------- Projects Pane (Table & Card Grid) ---------- */
 .latm-view-toggle {
   display: inline-flex;
