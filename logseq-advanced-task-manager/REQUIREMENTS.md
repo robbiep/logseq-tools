@@ -267,7 +267,8 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
 - Each comment holds its Markdown body plus `created::` and `edited::` with second precision. Editing keeps `created::`, `id::` and unknown properties. A multi-line body stays one block when Logseq re-indexes the page.
 - Adding, editing or deleting a comment updates the entity's `edited::`.
 - Task and Project pages (main view and Right Sidebar) show them in a collapsible **Comments** section with a count badge, below the page's notes and directly above Status Change History. Expanded by default; the collapsed state is saved per entity on this computer (`localStorage`), never in the graph.
-- The native `## Comments` block is hidden (CSS only) in the outliner of its own page unless raw properties are shown there; it stays visible in Linked References and embeds. Editing never lands in the hidden block, and a page whose notes were all deleted offers `Add description...`, which adds a note above it.
+- The native `## Comments` block is hidden (CSS only) in the outliner of its own page unless raw properties are shown there; it stays visible in embeds and queries. Editing never lands in the hidden block, and a page whose notes were all deleted offers `Add description...`, which adds a note above it.
+- In Linked References (main view and Right Sidebar) a comment that references the page shows as one line: rendered text (cut with an ellipsis), created time, `(edited)`, edit and delete. No comment can be added there. Each Task's or Project's comments share one bordered, tinted container titled `Comments`, in place of Logseq's breadcrumb. Raw comment properties are hidden; other blocks, regular pages, Unlinked References, queries and embeds are unchanged.
 - Blocks moved onto the page (Promote to Task, merging a duplicate's notes) go above the `## Comments` block. Merging a duplicate ticket ID also merges its comments into the remaining page's one `## Comments` block, oldest first, with their block uuids and timestamps.
 - Startup reads only counts and container uuids; comment bodies load on demand and follow external changes and undo/redo.
 - Comment bodies render these, and leave everything else (HTML, headings, list markers) as typed text:
@@ -603,6 +604,7 @@ logseq-advanced-task-manager/
     │   ├── pageMenuFilter.ts            # Shows only applicable conversion items in Logseq's page menu
     │   ├── pageViews.ts                 # Mounts Tasks Hub, Task Header, Project Header, Status History, side panel rail; compact sidebar Hub
     │   ├── projectsRedirect.ts          # Replaces the main-view [[Tasks]] / [[Projects]] route with [[Tasks Hub]]
+    │   ├── referenceComments.ts         # Single-line comments in Linked References (edit/delete, no composer)
     │   ├── referenceProps.ts            # Hides entity pages' Block 1 in Linked/Unlinked References
     │   ├── searchResults.ts             # Task/Project rendering in Logseq search (Cmd+K) and autocomplete
     │   ├── sidebar.ts                   # Injects "Tasks" shortcut into Logseq's left sidebar

@@ -7,6 +7,8 @@
  * uuid; the composer and open edits are never rebuilt, so a sync, an undo or a change to another
  * page can't take away the user's text or caret. Hosts must likewise keep `el` mounted across
  * their own re-renders.
+ *
+ * `createCommentRow` also draws the single comments in Linked References (`host/referenceComments.ts`).
  */
 import { sameUuid } from '../data/uuid'
 import type { CommentRecord } from '../model/comments'
@@ -255,7 +257,7 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
 
 // ---------- One comment ----------
 
-interface CommentRow {
+export interface CommentRow {
   el: HTMLElement
   comment: CommentRecord
   /** Shows `comment`. An open edit keeps its text and shows the new body once it is cancelled. */
@@ -268,10 +270,15 @@ interface CommentRow {
   destroy: () => void
 }
 
-function createCommentRow(
+/**
+ * One comment with its edit and delete actions. `host.pageName` is the page to write to (it throws
+ * when that is gone) and `host.remove` takes the row away once its comment is. With `singleLine` the
+ * text, times and actions share one line, in that order.
+ */
+export function createCommentRow(
   ctx: UiContext,
   initial: CommentRecord,
-  host: { pageName: () => string; remove: (row: CommentRow) => void }
+  host: { pageName: () => string; remove: (row: CommentRow) => void; singleLine?: boolean }
 ): CommentRow {
   const { doc, store } = ctx
   let mode: 'view' | 'edit' | 'confirm-delete' = 'view'
@@ -282,7 +289,12 @@ function createCommentRow(
 
   const el = doc.createElement('div')
   el.className = 'latm-comment'
-  el.setAttribute('role', 'listitem')
+  if (host.singleLine) {
+    el.setAttribute('role', 'group')
+    el.setAttribute('aria-label', 'Comment')
+  } else {
+    el.setAttribute('role', 'listitem')
+  }
 
   const created = doc.createElement('span')
   created.className = 'latm-comment-time latm-tabular-nums'
@@ -334,11 +346,14 @@ function createCommentRow(
   const head = doc.createElement('div')
   head.className = 'latm-comment-head'
   head.append(created, edited, actions, confirm)
-  let bodyEl = renderCommentBody(ctx, initial.body)
-  el.append(head, bodyEl)
+  const renderBody = (body: string) => renderCommentBody(ctx, body, { singleLine: host.singleLine })
+  let bodyEl = renderBody(initial.body)
+  if (host.singleLine) el.append(bodyEl, head)
+  else el.append(head, bodyEl)
 
   const setMode = (next: typeof mode) => {
     mode = next
+    el.dataset.mode = mode
     actions.hidden = mode !== 'view'
     confirm.hidden = mode !== 'confirm-delete'
     bodyEl.hidden = mode === 'edit'
@@ -472,7 +487,7 @@ function createCommentRow(
         return
       }
       closePopoversAnchoredIn(bodyEl)
-      const next = renderCommentBody(ctx, comment.body)
+      const next = renderBody(comment.body)
       next.hidden = bodyEl.hidden
       bodyEl.replaceWith(next)
       bodyEl = next

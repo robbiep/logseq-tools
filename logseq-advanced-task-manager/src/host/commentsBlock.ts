@@ -1,7 +1,7 @@
 /**
  * The native `## Comments` block (`model/comments.ts`) in the outliner of a Task/Project page
  * (T-21183.4). The Comments section shows its content, so the block is hidden there, by CSS only:
- * React owns the element. It stays visible everywhere else (Linked References, embeds, queries).
+ * React owns the element. It stays visible in embeds and queries; for Linked References see `referenceComments.ts`.
  *
  * Checked against Logseq OG 1.0.1: arrow keys, block selection and Backspace look for the next
  * block among the displayed ones (`offsetParent`), so they pass over the hidden block. What they

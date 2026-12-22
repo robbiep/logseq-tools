@@ -32,11 +32,38 @@ const STYLE_TAGS: Record<CommentInlineStyle, string> = {
 /** What each pill was drawn from, so a refresh can tell whether it changed. */
 const pillStates = new WeakMap<HTMLElement, { pageName: string; renderKey: string }>()
 
-export function renderCommentBody(ctx: UiContext, body: string): HTMLElement {
+/**
+ * With `singleLine`, paragraphs, quotes and code blocks follow each other as inline content, with
+ * spaces for the line breaks, and the whole text is the tooltip: the line may be cut short.
+ */
+export function renderCommentBody(
+  ctx: UiContext,
+  body: string,
+  opts: { singleLine?: boolean } = {}
+): HTMLElement {
   const root = ctx.doc.createElement('div')
   root.className = 'latm-comment-body'
-  root.append(...parseCommentMarkdown(body).map((block) => renderBlock(ctx, block)))
+  const blocks = parseCommentMarkdown(body)
+  if (opts.singleLine) {
+    root.append(...renderBlocksInline(ctx, blocks))
+    root.querySelectorAll('br').forEach((br) => br.replaceWith(' '))
+    root.title = body
+  } else {
+    root.append(...blocks.map((block) => renderBlock(ctx, block)))
+  }
   return root
+}
+
+function renderBlocksInline(ctx: UiContext, blocks: readonly CommentMarkdownBlock[]): Node[] {
+  const { doc } = ctx
+  return blocks.flatMap((block, i) => {
+    const nodes: Node[] = i > 0 ? [doc.createTextNode(' ')] : []
+    if (block.type === 'paragraph') return [...nodes, ...renderInlines(ctx, block.children)]
+    const el = doc.createElement(block.type === 'quote' ? 'q' : 'code')
+    if (block.type === 'quote') el.append(...renderBlocksInline(ctx, block.children))
+    else el.textContent = block.code.replace(/\s+/g, ' ').trim()
+    return [...nodes, el]
+  })
 }
 
 /**
