@@ -1,7 +1,7 @@
 /**
  * Consolidated built-in date range (U-67): a Task's `Scheduled → Due` or a Project's
- * `Start → Target` shown as ONE control everywhere except the Create Task/Project modals
- * (which keep separate fields) and custom `date` properties (unchanged).
+ * `Start → Target` shown as ONE control everywhere except the New Project modal
+ * (which keeps separate fields) and custom `date` properties (unchanged).
  *
  * Display (`createDateRangeContent`), Task/Project page headers:
  * - both unset: `<calendar> Dates`

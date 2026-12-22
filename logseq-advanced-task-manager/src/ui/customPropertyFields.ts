@@ -36,9 +36,9 @@
  * other picker, and `closeAllPopovers` (modal `Esc`, unload) closes them.
  *
  * The editors read and write through a `CustomPropertyValueTarget`: on the detail page an existing
- * entity (`entityValueTarget`), in the New Task / New Project modals (U-44,
- * `modalPickerFields.ts`) the modal field's own value, saved with the entity on Create. The
- * modals open them with `openCustomPropertyTargetEditor` and no F1.6 actions.
+ * entity (`entityValueTarget`), in the New Project modal (U-44, `modalPickerFields.ts`) the field's
+ * own value and in the Create Task dialog (`taskDraftProperties.ts`) the draft's, saved with the
+ * entity on Create. Both open them with `openCustomPropertyTargetEditor` and no F1.6 actions.
  */
 
 import {

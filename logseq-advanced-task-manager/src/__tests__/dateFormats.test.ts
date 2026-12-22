@@ -26,7 +26,8 @@ import {
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { closeActiveDatePicker, openDatePicker } from '../ui/datePicker'
 import { buildEntityTooltipRows } from '../ui/entityPill'
-import { closeActiveModal, openCreateTaskModal, openPromoteTaskModal } from '../ui/modals'
+import { openCreateTaskModal } from '../ui/createTaskDialog'
+import { closeActiveModal, openPromoteTaskModal } from '../ui/modals'
 import {
   createMockStore,
   createMockTodoSync,
@@ -391,18 +392,18 @@ describe('write paths keep the picked day', () => {
     })
   })
 
-  it('labels the New Task modal date triggers with the picked day', () => {
+  it('shows the picked day in the Create Task dialog', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 2, 5))
     const ctx = createMockUiContext({ store: createMockStore({ dateFormat: 'dd.MM.yyyy' }) })
 
     openCreateTaskModal(ctx)
-    const trigger = document.querySelector<HTMLButtonElement>('[data-latm-field="due"]')
-    trigger?.click()
+    const dates = () => document.querySelector<HTMLButtonElement>('.latm-modal [data-latm-prop-row="dates"] .latm-props-value')!
+    dates().click()
     const input = document.querySelector<HTMLInputElement>('.latm-dp-input')!
     input.value = '07.04.2026'
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
 
-    expect(trigger?.textContent).toContain('Apr 7')
+    expect(dates().textContent).toContain('Apr 7')
   })
 })

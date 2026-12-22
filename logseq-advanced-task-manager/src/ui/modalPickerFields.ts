@@ -1,9 +1,9 @@
 /**
- * Interactive property fields for the create modals (U-49): New Task and New Project build their
- * Status, Priority, Project, date and Labels controls from these, so both open the same shared
- * pickers (`openStatusPopover`, `openPriorityPicker`, `openProjectPicker`, `openDatePicker`,
- * `openLabelsPicker`) as the Hub and the Task/Project headers, without F1.6 filter/open-page
- * actions. Each field owns its value; the modal reads it with `get()` on submit.
+ * Interactive property fields for the New Project modal (U-49): its Status, Priority, date and
+ * Labels controls, which open the same shared pickers (`openStatusPopover`, `openPriorityPicker`,
+ * `openDatePicker`, `openLabelsPicker`) as the Hub and the Task/Project headers, without F1.6
+ * filter/open-page actions. Each field owns its value; the modal reads it with `get()` on submit.
+ * (The Create Task dialog shows the Properties table instead, `taskDraftProperties.ts`.)
  *
  * Opening any picker closes every other popover first (`closeAllPopovers`); a second click on its
  * trigger dismisses it (`togglePicker`). Escape / backdrop
@@ -20,8 +20,8 @@
  * create, color and graph-wide rename/delete mirrored into the field), date (date picker), Page
  * link (page picker with recents, page-filter check and DT-5 duplicate-ticket refusal; `multiple`
  * keeps removable chips). Text, number and URL (+ optional title) are inline inputs validated on
- * blur and on submit; a checkbox is a toggle. Values are handed to `createTask` /
- * `createProject` as `customProperties` and written in the initial Block 1 write.
+ * blur and on submit; a checkbox is a toggle. Values are handed to `createProject` as
+ * `extraProperties` and written in the initial Block 1 write.
  */
 import {
   findCustomPropertyDef,
@@ -36,10 +36,8 @@ import type {
   CustomPropertyDef,
   EntityType,
   Priority,
-  ProjectRecord,
 } from '../model/types'
 import { getLabelColor, PRIORITY_COLORS, resolveStatusDefinition } from '../model/workflows'
-import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import {
   createCheckboxBox,
@@ -57,7 +55,7 @@ import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } f
 import { labelColorSaver } from './labelColorPalette'
 import { labelEditHandlers } from './optionEditActions'
 import { applyLabelPillColor } from './metaPill'
-import { createProjectInline, openLabelsPicker, openPriorityPicker, openProjectPicker } from './pickers'
+import { openLabelsPicker, openPriorityPicker } from './pickers'
 import { togglePicker } from './pickerToggle'
 import { closeAllPopovers } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
@@ -145,11 +143,10 @@ export function createModalStatusField(
 
 /** Priority trigger (icon + priority color, muted `No Priority` when empty) + priority picker. */
 export function createModalPriorityField(
-  ctx: UiContext,
-  initial: Priority | null
+  ctx: UiContext
 ): ModalPickerField<Priority | null> {
   const { doc } = ctx
-  let value = initial
+  let value: Priority | null = null
   const { btn, rerender } = createPickerTrigger(
     doc,
     'priority',
@@ -168,49 +165,6 @@ export function createModalPriorityField(
   return { el: btn, get: () => value }
 }
 
-/** Project trigger + filterable project picker that can create a project inline (tasks only). */
-export function createModalProjectField(
-  ctx: UiContext,
-  initial: string | null
-): ModalPickerField<string | null> {
-  const { doc, store } = ctx
-  let value = initial
-  const { btn, rerender } = createPickerTrigger(
-    doc,
-    'project',
-    (b) => {
-      const proj: ProjectRecord | null = value ? store.getProject(value) : null
-      b.classList.toggle('latm-picker-trigger-muted', !value)
-      b.append(
-        createUiIcon(doc, 'project', 13),
-        triggerLabel(doc, proj ? `[${proj.ticketId}] ${proj.title}` : (value ?? 'No Project'))
-      )
-    },
-    (anchor) =>
-      openProjectPicker(doc, toAnchorRect(anchor), {
-        projects: store.getAllProjects(),
-        currentProject: value,
-        settings: store.settings,
-        onSelect: (next) => {
-          value = next
-          rerender()
-        },
-        onCreateNewProject: (title) => {
-          reportFailure(
-            ctx,
-            createProjectInline(ctx, title).then((created) => {
-              if (created) {
-                value = created.originalName
-                rerender()
-              }
-            })
-          )
-        },
-      })
-  )
-  return { el: btn, get: () => value }
-}
-
 /**
  * Date trigger + date picker in the graph's `dateFormat` / `startOfWeek` (quick picks,
  * natural-language entry, Clear). The value is the `[[<journal date>]]` link the picker returns,
@@ -218,11 +172,10 @@ export function createModalProjectField(
  */
 export function createModalDateField(
   ctx: UiContext,
-  field: string,
-  initial: string | null = null
+  field: string
 ): ModalPickerField<string | null> {
   const { doc, store } = ctx
-  let value = initial
+  let value: string | null = null
   const { btn, rerender } = createPickerTrigger(
     doc,
     field,
@@ -317,9 +270,9 @@ function createChipField(
  * them (or the field's blank area) opens the create-enabled labels picker with color editing and
  * graph-wide rename/delete, whose edits are mirrored into the selection (`onSelectionEdited`).
  */
-export function createModalLabelsField(ctx: UiContext, initial: string[] = []): ModalPickerField<string[]> {
+export function createModalLabelsField(ctx: UiContext): ModalPickerField<string[]> {
   const { doc, store } = ctx
-  let value = [...initial]
+  let value: string[] = []
   const setValue = (next: string[]) => {
     value = next
     render()
@@ -358,8 +311,7 @@ export interface ModalCustomPropertyFields {
   /** Shows each field's error; false (focusing the first invalid input) when any can't be saved. */
   validate(): boolean
   /**
-   * The set values as raw Block 1 lines by key, for `createTask` / `createProject`'s
-   * `extraProperties`; empty values and unchecked checkboxes are left out.
+   * The set values as raw Block 1 lines by key, for `createProject`'s `extraProperties`; empty values and unchecked checkboxes are left out.
    */
   get(): Record<string, string>
 }
@@ -372,16 +324,15 @@ interface BuiltCustomPropertyField extends ModalCustomPropertyField {
 }
 
 /**
- * The custom property fields of the New Task / New Project modal: every definition that applies
- * to `entityType` (`appliesTo` `tasks`/`projects`/`both`), in definition order.
+ * The custom property fields of the New Project modal: every definition that applies to
+ * `entityType` (`appliesTo`), in definition order.
  */
 export function createModalCustomPropertyFields(
   ctx: UiContext,
-  entityType: EntityType,
-  initial?: Record<string, string>
+  entityType: EntityType
 ): ModalCustomPropertyFields {
   const fields = getCustomPropertyDefsFor(ctx.store.settings.customProperties, entityType).map((def) =>
-    createModalCustomPropertyField(ctx, entityType, def, initial?.[def.key] ?? null)
+    createModalCustomPropertyField(ctx, entityType, def)
   )
   return {
     fields,
@@ -410,8 +361,7 @@ export function createModalCustomPropertyFields(
 function createModalCustomPropertyField(
   ctx: UiContext,
   entityType: EntityType,
-  def: CustomPropertyDef,
-  initialRaw: string | null = null
+  def: CustomPropertyDef
 ): BuiltCustomPropertyField {
   const { doc } = ctx
   const wrap = doc.createElement('div')
@@ -423,11 +373,11 @@ function createModalCustomPropertyField(
       case 'text':
       case 'number':
       case 'link':
-        return createInlineField(ctx, def, wrap, initialRaw)
+        return createInlineField(ctx, def, wrap)
       case 'date':
-        return createModalDateField(ctx, `cprop-${def.key}`, initialRaw)
+        return createModalDateField(ctx, `cprop-${def.key}`)
       default:
-        return createPickerValueField(ctx, entityType, def, initialRaw)
+        return createPickerValueField(ctx, entityType, def)
     }
   })()
   wrap.prepend(field.el)
@@ -441,8 +391,7 @@ function createModalCustomPropertyField(
 function createInlineField(
   ctx: UiContext,
   def: CustomPropertyDef,
-  wrap: HTMLElement,
-  initialRaw: string | null = null
+  wrap: HTMLElement
 ): ModalPickerField<string | null> & { validate(): HTMLElement | null } {
   const { doc } = ctx
   const error = createInputError(doc, 'latm-form-error')
@@ -454,11 +403,6 @@ function createInlineField(
     const url = createCustomPropertyInput(doc, 'data-latm-cprop-input', def.key, 'URL')
     url.inputMode = 'url'
     const title = createCustomPropertyInput(doc, 'data-latm-cprop-link-title', def.key, 'Title (optional)')
-    const parsedInitial = initialRaw ? readCustomPropertyValue(def, initialRaw) : null
-    if (parsedInitial && typeof parsedInitial === 'object' && !Array.isArray(parsedInitial)) {
-      url.value = parsedInitial.url
-      title.value = parsedInitial.title ?? ''
-    }
     const read = () => ({ url: url.value.trim(), title: title.value.trim() || null })
     inputs = [url, title]
     el = doc.createElement('div')
@@ -469,7 +413,6 @@ function createInlineField(
   } else {
     const input = createCustomPropertyInput(doc, 'data-latm-cprop-input', def.key, def.type === 'number' ? 'Number' : 'Value')
     if (def.type === 'number') input.inputMode = 'decimal'
-    if (initialRaw !== null) input.value = initialRaw
     inputs = [input]
     el = input
     check = () => customValueInputError(def, input.value)
@@ -498,13 +441,12 @@ function createInlineField(
 function createPickerValueField(
   ctx: UiContext,
   entityType: EntityType,
-  def: CustomPropertyDef,
-  initialRaw: string | null = null
+  def: CustomPropertyDef
 ): ModalPickerField<string | null> {
   const { doc, store } = ctx
   /** The definition as configured now: options created or recolored while the modal is open count. */
   const liveDef = () => findCustomPropertyDef(store.settings.customProperties, def.key, entityType) ?? def
-  let raw: string | null = initialRaw
+  let raw: string | null = null
   let render = () => {}
   const target: CustomPropertyValueTarget = {
     read: () => raw,

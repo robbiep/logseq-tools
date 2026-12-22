@@ -494,7 +494,12 @@ When the user navigates to any Project page:
   - `Advanced Task Manager: New Task` (also inserts the link into the current block if one is being edited; otherwise just creates the Task)
   - `Advanced Task Manager: New Project` (creates the Project; no link insertion)
   - `Advanced Task Manager: Promote Current Block to Task`
-- **Create modals:** New Task has Title (with `[[` page autocomplete), Status, Priority, Project, Scheduled Date, Due Date, and Labels; New Project has Title, Status, Priority, Start Date, Target Date, and Labels. Both build their property controls from the shared fields in `src/ui/modalPickerFields.ts` (U-49): status popover, priority picker, date pickers (graph `dateFormat` / `startOfWeek`, natural-language entry, `No date` clear), project picker (tasks), and the labels picker with colored chips, label creation, color editing, and rename/delete kept in sync with the modal's selection; no native `<select>` or free-text date/label inputs, and no F1.6 filter/open-page buttons.
+- **Create Task dialog (T-21260, `src/ui/createTaskDialog.ts`):** the one dialog of every New Task / Add Task / Add Subtask / group `+` / project card `+` control and of the New Task commands:
+  - **Title:** a large input with `[[` page autocomplete; `Enter` creates. An empty or invalid title is refused inline.
+  - **Properties:** the detail page's expanded two-column Properties table over an unsaved draft (`Status`, `Priority`, `Project`, `Dates`, `Labels`, then the applicable custom properties), edited with the shared pickers without F1.6 filter / open-page buttons. Empty custom properties are hidden behind `+ N empty` / `Hide N empty`. Page and URL values are plain text, so a click edits them instead of leaving the dialog.
+  - **Defaults:** active Tasks Hub filters and tab, the group, the Project (page or card) and the parent task (with its project) pre-fill the matching built-in and custom properties; pre-filled custom properties are therefore visible.
+  - **Description:** a bullet outliner that follows Logseq's editor: `Enter` splits / adds a bullet (outdents a blank last child), `Shift+Enter` adds a line, `Tab` / `Shift+Tab` indent / outdent with children, `Backspace` / `Delete` at an edge merge bullets, arrows cross bullets, `[[` page autocomplete, undo / redo, pasted Markdown lists become bullets, `Cmd/Ctrl+Enter` creates. On creation the bullets become nested body blocks below Block 1 (trailing blank ones dropped); an empty description keeps the initial blank block. Slash commands, `((` references and formatting shortcuts are out of scope.
+- **Create Project modal:** Title, Status, Priority, Start Date, Target Date, and Labels, built from the fields in `src/ui/modalPickerFields.ts` (U-49): status popover, priority picker, date pickers (graph `dateFormat` / `startOfWeek`, natural-language entry, `No date` clear), and the labels picker with colored chips, label creation, color editing, and rename/delete kept in sync with the modal's selection; no native `<select>` or free-text date/label inputs, and no F1.6 filter/open-page buttons.
 
 ---
 
@@ -544,6 +549,7 @@ logseq-advanced-task-manager/
     │   ├── convertEntity.ts             # Status & property mapping of Task/Project conversions
     │   ├── customProperties.ts          # Custom property definitions: validation, value read/serialize, filter tokens, sort keys
     │   ├── dates.ts                     # preferredDateFormat formatting, timestamps, natural-language & Org date parsing, overdue checks
+    │   ├── descriptionOutline.ts        # Bullet outline edits of the Create Task description, conversion to blocks
     │   ├── fractionalIndex.ts           # Base-62 fractional-index keys for manual order (generateKeyBetween, sanitize)
     │   ├── graphState.ts                # <!-- latm-state: ... --> serialize/parse/merge/migrate helpers, view-sort keys
     │   ├── hierarchy.ts                 # Cycle-safe subtask trees, filtered trees with context rows, descendants, progress rollups
@@ -597,9 +603,11 @@ logseq-advanced-task-manager/
     │   ├── context.ts                   # UiContext passed to all components
     │   ├── conversion.ts                # Starts conversions and reports their outcome
     │   ├── customPropertiesSettings.ts  # Settings → Custom Properties tab
+    │   ├── createTaskDialog.ts          # Create Task dialog: title, draft properties, description
     │   ├── customPropertyFields.ts      # Per-type custom property value editors, Page link list
     │   ├── datePicker.ts                # Calendar + natural-language date popover
     │   ├── dateRange.ts                 # Scheduled → Due / Start → Target control
+    │   ├── descriptionEditor.ts         # Bullet outliner of the Create Task dialog
     │   ├── dom.ts                       # Cross-realm element checks
     │   ├── dragReorder.ts               # Shared drag-to-reorder engine
     │   ├── entityContextMenu.ts         # Per-entity ... / drag handle menu
@@ -622,8 +630,8 @@ logseq-advanced-task-manager/
     │   ├── labelFit.ts                  # Shared rule for which pills fit a width (+N)
     │   ├── listNavigation.ts            # Keyboard navigation for list pickers
     │   ├── metaPill.ts                  # Header property pill
-    │   ├── modalPickerFields.ts         # Property fields of the New Task / New Project modals
-    │   ├── modals.ts                    # Create Task/Project, Promote, Delete, Ticket Conflict, Remove Sorting, Delete Status dialogs
+    │   ├── modalPickerFields.ts         # Property fields of the New Project modal
+    │   ├── modals.ts                    # Dialog shell; Create Project, Promote, Delete, Ticket Conflict, Remove Sorting, Delete Status dialogs
     │   ├── optionEditActions.ts         # Graph-wide label / option rename & delete
     │   ├── optionEditMenu.ts            # Option edit (pencil) menu
     │   ├── pageAutocomplete.ts          # [[Page]] autocomplete for title inputs
@@ -653,6 +661,7 @@ logseq-advanced-task-manager/
     │   ├── table.ts                     # Shared Tasks/Projects table: column layouts, scroll region, header row, cells
     │   ├── taskBreadcrumb.ts            # Task header ancestor breadcrumb (RED-10)
     │   ├── taskDragAdapter.ts           # Tasks list drag adapter
+    │   ├── taskDraftProperties.ts       # Properties table of the Create Task dialog's unsaved draft
     │   ├── taskHeader.ts                # Task Page Header + editable title + subtasks section
     │   ├── taskLinkPicker.ts            # Add an existing task to a Project
     │   ├── tasksHub.ts                  # [[Tasks Hub]]: top bar, Tasks / Projects / Logseq TODOs panes, filters, display
