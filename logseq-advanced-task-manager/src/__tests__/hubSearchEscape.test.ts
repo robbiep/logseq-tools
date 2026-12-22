@@ -96,11 +96,16 @@ describe('Tasks Hub search Escape (T-21236)', () => {
     return e
   }
 
-  function renderWithUnfocusedSearch(): void {
+  function renderWithFocusedSearch(): void {
     renderTasksHub(container, ctx, state)
     search('alpha')
-    searchInput()!.blur()
+    expect(document.activeElement).toBe(searchInput())
     expect(taskRows()).toBe(1)
+  }
+
+  function renderWithUnfocusedSearch(): void {
+    renderWithFocusedSearch()
+    searchInput()!.blur()
   }
 
   /** The next Escape after another layer took one clears the search. */
@@ -246,6 +251,34 @@ describe('Tasks Hub search Escape (T-21236)', () => {
     expectSearchKeptThenCleared()
   })
 
+  it('clears a row selection first while the search input keeps focus', () => {
+    renderWithFocusedSearch()
+    container.querySelector<HTMLInputElement>('[data-latm-row-select="T-1"]')!.click()
+    expect(state.selectedTasks?.size).toBe(1)
+    expect(document.activeElement).toBe(searchInput())
+    pressEscape()
+    expect(state.selectedTasks?.size).toBe(0)
+    expectSearchKeptThenCleared()
+  })
+
+  it('keeps the search while the Escape that closed a picker is held in the search input', () => {
+    renderWithFocusedSearch()
+    openRowStatusPicker()
+    searchInput()!.focus()
+    pressEscape()
+    expect(hasAnyActivePopover()).toBe(false)
+    pressEscape({ repeat: true })
+    expectSearchKeptThenCleared()
+  })
+
+  it('collapses an expanded, empty search', () => {
+    renderTasksHub(container, ctx, state)
+    container.querySelector<HTMLButtonElement>('[data-latm-open-search="true"]')!.click()
+    expect(document.activeElement).toBe(searchInput())
+    pressEscape()
+    expect(searchInput()).toBeNull()
+  })
+
   it('cancels a pointer drag first', () => {
     renderWithUnfocusedSearch()
     const pointer = (type: string, clientY: number) =>
@@ -266,6 +299,29 @@ describe('Tasks Hub search Escape (T-21236)', () => {
     expect(handle.getAttribute('aria-pressed')).toBe('true')
     pressEscape()
     expect(handle.getAttribute('aria-pressed')).toBe('false')
+    expectSearchKeptThenCleared()
+  })
+
+  it('leaves Escape to a Logseq block selection', () => {
+    renderWithUnfocusedSearch()
+    const block = document.createElement('div')
+    block.className = 'ls-block selected'
+    document.body.appendChild(block)
+    expect(pressEscape().defaultPrevented).toBe(false)
+    block.classList.remove('selected')
+    expectSearchKeptThenCleared()
+  })
+
+  it('clears only the focused search when two Hubs are searching', () => {
+    renderWithUnfocusedSearch()
+    const sidebar = document.createElement('div')
+    document.body.appendChild(sidebar)
+    renderTasksHub(sidebar, ctx, { ...state, filter: { ...state.filter } }, { compact: true })
+    sidebar.querySelector<HTMLInputElement>('.latm-search-input')!.focus()
+    pressEscape()
+    expect(sidebar.querySelector('.latm-search-input')).toBeNull()
+    clearTasksHubResources(sidebar)
+    sidebar.remove()
     expectSearchKeptThenCleared()
   })
 

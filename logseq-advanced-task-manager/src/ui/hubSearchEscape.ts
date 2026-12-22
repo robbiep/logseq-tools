@@ -1,11 +1,15 @@
 import { asHostElement } from './dom'
 import { isReorderActive } from './dragReorder'
-import { hasAnyActivePopover } from './popoverManager'
-import { escapeKeyTargets, OVERLAY_CONTEXT_SELECTOR, TEXT_INPUT_SELECTOR } from './selectionController'
+import {
+  escapeKeyTargets,
+  hasOpenPluginOverlay,
+  HUB_SEARCH_INPUT_ATTR,
+  TEXT_INPUT_SELECTOR,
+} from './selectionController'
 
 /**
- * Hub-wide `Escape` for the topbar search (T-21236): clears an active search even when its input
- * is not focused, as the lowest-priority layer (one layer per key press).
+ * The only `Escape` handling of the topbar search (T-21236): clears it whether or not its input is
+ * focused, as the lowest-priority layer (one layer per key press).
  *
  * The listener runs in the window's capture phase, before the document/element listeners of
  * popovers, modals, drawers, inline edits and drags, so it sees the layers that were open when the
@@ -16,14 +20,15 @@ import { escapeKeyTargets, OVERLAY_CONTEXT_SELECTOR, TEXT_INPUT_SELECTOR } from 
 const EDITABLE_SELECTOR = `${TEXT_INPUT_SELECTOR}, [contenteditable="true"], [contenteditable=""]`
 
 /**
- * Logseq's own menus that close on `Escape` and exist in the DOM only while open. Search (Cmd+K)
+ * Logseq's own menus that close on `Escape` and exist in the DOM only while open, plus its block
+ * selection, which `Escape` clears (e.g. on the main page beside a sidebar Hub). Search (Cmd+K)
  * is covered by its modal; `.cp__cmdk` alone is not a sign, since search can be docked in the
  * Right Sidebar.
  */
-const LOGSEQ_OVERLAY_SELECTOR = '#custom-context-menu, .dropdown-wrapper'
+const LOGSEQ_LAYER_SELECTOR = '#custom-context-menu, .dropdown-wrapper, .ls-block.selected'
 
-function hasOpenLogseqOverlay(doc: Document): boolean {
-  if (doc.querySelector(LOGSEQ_OVERLAY_SELECTOR)) return true
+function hasLogseqLayer(doc: Document): boolean {
+  if (doc.querySelector(LOGSEQ_LAYER_SELECTOR)) return true
   // Logseq keeps its modal root mounted while closed, with a negative inline z-index.
   return Array.from(doc.querySelectorAll<HTMLElement>('.ui__modal')).some(
     (el) => !(Number(el.style.zIndex) < 0)
@@ -34,28 +39,31 @@ function hasOpenLogseqOverlay(doc: Document): boolean {
 function isEscapeClaimed(doc: Document, e: KeyboardEvent): boolean {
   return (
     e.defaultPrevented ||
-    hasAnyActivePopover() ||
-    Boolean(doc.querySelector(OVERLAY_CONTEXT_SELECTOR)) ||
+    hasOpenPluginOverlay(doc) ||
     [e.target, doc.activeElement].some((t) => asHostElement(t)?.closest(EDITABLE_SELECTOR)) ||
     isReorderActive(doc) ||
     Boolean(doc.querySelector('.latm-has-selection')) ||
-    hasOpenLogseqOverlay(doc)
+    hasLogseqLayer(doc)
   )
 }
 
 /**
- * Calls `clear` on an unclaimed `Escape` while `isActive()`. Returns the disposer, which the Hub
+ * Calls `clear` on an unclaimed `Escape` while the search under `searchEl` has text or focus. A
+ * focused search of another Hub (main or sidebar) gets the key instead. Returns the disposer, which the Hub
  * runs on every re-render and unmount.
  */
 export function bindHubSearchEscape(
   doc: Document,
-  opts: { isActive: () => boolean; clear: () => void }
+  opts: { searchEl: HTMLElement; hasText: () => boolean; clear: () => void }
 ): () => void {
   const onKeyDown = (e: Event) => {
     const key = e as KeyboardEvent
     // A held key repeats: only a new press may dismiss the next layer.
     if (key.key !== 'Escape' || key.repeat) return
-    if (!opts.isActive() || isEscapeClaimed(doc, key)) return
+    if (!opts.searchEl.isConnected) return
+    const focusedSearch = asHostElement(doc.activeElement)?.closest(`[${HUB_SEARCH_INPUT_ATTR}]`)
+    if (focusedSearch ? !opts.searchEl.contains(focusedSearch) : !opts.hasText()) return
+    if (isEscapeClaimed(doc, key)) return
     key.preventDefault()
     key.stopPropagation()
     opts.clear()

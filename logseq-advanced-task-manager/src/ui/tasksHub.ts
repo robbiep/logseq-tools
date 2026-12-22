@@ -113,6 +113,7 @@ import {
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
 import { bindHubSearchEscape } from './hubSearchEscape'
+import { HUB_SEARCH_INPUT_ATTR } from './selectionController'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
   type AnchorRect,
@@ -827,8 +828,8 @@ interface TopbarSearchControl {
 }
 
 /**
- * The pane's topbar search. `Escape` in the input, its clear button, and `Escape` anywhere else in
- * the Hub once nothing else needs it (`bindHubSearchEscape`) all clear and collapse it.
+ * The pane's topbar search. Its clear button, and `Escape` once nothing else needs it
+ * (`bindHubSearchEscape`, also while the input is focused), clear and collapse it.
  */
 function createTopbarSearchControl(
   doc: Document,
@@ -892,6 +893,7 @@ function createTopbarSearchControl(
     const input = doc.createElement('input')
     input.type = 'text'
     input.className = 'latm-search-input forbid-edit'
+    input.setAttribute(HUB_SEARCH_INPUT_ATTR, 'true')
     input.placeholder = opts.placeholder
     input.value = currentValue
     stopEvents(input, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup'])
@@ -899,13 +901,6 @@ function createTopbarSearchControl(
     input.addEventListener('input', () => {
       currentValue = input.value
       opts.onInput(currentValue)
-    })
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
-        clear()
-      }
     })
     input.addEventListener('blur', () => {
       if (!currentValue.trim()) {
@@ -947,7 +942,8 @@ function createTopbarSearchControl(
   searchEscapeCleanups.set(
     hubContainer,
     bindHubSearchEscape(doc, {
-      isActive: () => currentValue.length > 0 && wrap.isConnected,
+      searchEl: wrap,
+      hasText: () => currentValue.length > 0,
       clear,
     })
   )
