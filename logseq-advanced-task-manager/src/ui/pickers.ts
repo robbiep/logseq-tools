@@ -20,12 +20,12 @@ import { isEditableElement } from './dom'
 import { WordUndoHistory, type TextState } from './textUndo'
 import { openOptionEditMenu, type OptionUsage } from './optionEditMenu'
 import { applyOptionChangeToList, validateOptionRename } from '../model/optionEdits'
-import { isTriggerPress, POPOVER_KEY_ATTR } from './pickerToggle'
+import { isTriggerPress } from './pickerToggle'
 import {
   closePopover,
   hasOpenChildPopover,
-  hasPopoverAnchoredIn,
   isPopoverOpen,
+  POPOVER_KEY_ATTR,
   POPOVER_KEYS,
   registerActivePopover,
 } from './popoverManager'
@@ -50,7 +50,8 @@ export interface BasePopoverOptions {
   /** `popoverManager` key (default `POPOVER_KEYS.picker`); opening replaces the popover there. */
   key?: string
   /**
-   * Key of the popover this one is a child of (`registerActivePopover`'s `parent`). Every base
+   * Key of the popover this one is a child of, if not the one its anchor is in
+   * (`registerActivePopover`'s `parent`). Every base
    * popover leaves `Esc` and outside mousedowns to an open child (`hasOpenChildPopover`).
    */
   parent?: string
@@ -120,7 +121,7 @@ export function createBasePopover(
     else closeHooks.push(fn)
   }
 
-  const hasOpenChild = () => hasOpenChildPopover(key) || hasPopoverAnchoredIn(pop)
+  const hasOpenChild = () => hasOpenChildPopover(key)
   const attachGlobalListeners = (
     onEscape?: () => boolean | void,
     onKey?: (e: KeyboardEvent) => void

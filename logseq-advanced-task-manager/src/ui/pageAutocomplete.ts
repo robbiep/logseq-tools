@@ -205,6 +205,11 @@ export class PageAutocompleteController {
 
   public async refresh(): Promise<void> {
     if (this.destroyed) return
+    // Locked while its text is being saved, but it still gets clicks and arrow keys.
+    if (this.input.readOnly) {
+      this.close()
+      return
+    }
     const cursorPos = this.input.selectionStart ?? this.input.value.length
     const trigger = this.detectTrigger(cursorPos)
     if (!trigger) {

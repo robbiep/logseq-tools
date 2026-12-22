@@ -38,6 +38,8 @@ export interface RenderEntityPillOptions {
   onUpdateStatus: (entity: EntityRecord, nextStatus: string) => Promise<void> | void
   onOpenPage: (pageName: string, shiftKey: boolean) => void
   onRename?: (entity: EntityRecord, newTitle: string) => Promise<void> | void
+  /** A rename failed after its popover, which otherwise shows the error, had closed. */
+  onRenameFailedAfterClose?: (err: unknown) => void
   searchPages?: (query: string) => Promise<PageSearchResult[]>
   onBeforeModalOrPopover?: () => void
   onHoverStart?: () => void
@@ -90,6 +92,7 @@ export function entityPillRenderKey(
     status.group,
     status.icon,
     status.color,
+    isStatusClosed(entityType, status, settings) ? '1' : '0',
     canRename ? '1' : '0',
   ].join('|')
 }
@@ -198,6 +201,7 @@ export function renderEntityPillContent(
         currentTitle: title,
         searchPages: opts.searchPages,
         onSave: (nextTitle) => renameFn(targetEntity, nextTitle),
+        onFailedAfterClose: opts.onRenameFailedAfterClose,
       })
     })
 

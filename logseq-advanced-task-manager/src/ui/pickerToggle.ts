@@ -14,6 +14,7 @@ import {
   closePopover,
   getPopoverTrigger,
   listPopoverTriggers,
+  popoverKeyAround,
   setPopoverTrigger,
   type PopoverTrigger,
 } from './popoverManager'
@@ -30,6 +31,7 @@ const SURFACE_SELECTORS = [
   '[data-latm-bulk-bar]',
   '[data-latm-field]',
   '[data-latm-mount="inline-pill"]',
+  '[data-latm-comment-pill]',
 ] as const
 
 /**
@@ -48,9 +50,6 @@ const CONTROL_SELECTOR = CONTROL_ATTRS.map((attr) => `[${attr}]`).join(', ')
 
 /** The actions menu opens pickers anchored to its own button / drag handle, which opens the menu, not a picker. */
 const MENU_ANCHOR_SELECTOR = '.latm-drag-handle, [aria-haspopup="menu"]'
-
-/** On a base popover: its registry key. */
-export const POPOVER_KEY_ATTR = 'data-latm-popover-key'
 
 /** `<attr>=<value>` of the tagged control `el`; every part of one trigger has the same. */
 function controlKey(el: Element | null): string | null {
@@ -113,7 +112,7 @@ export function togglePicker(anchor: HTMLElement, id: string, open: () => void):
     return
   }
   const clicked = describeTrigger(anchor, id)
-  const hostKey = anchor.closest(`[${POPOVER_KEY_ATTR}]`)?.getAttribute(POPOVER_KEY_ATTR)
+  const hostKey = popoverKeyAround(anchor)
   let dismiss = false
   for (const [key, opened] of listPopoverTriggers()) {
     if (key === hostKey) continue

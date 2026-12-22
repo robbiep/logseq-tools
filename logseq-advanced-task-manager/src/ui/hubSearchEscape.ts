@@ -1,6 +1,7 @@
 import { asHostElement } from './dom'
 import { isReorderActive } from './dragReorder'
 import {
+  COMMENT_CONFIRM_SELECTOR,
   escapeKeyTargets,
   hasOpenPluginOverlay,
   HUB_SEARCH_INPUT_ATTR,
@@ -34,9 +35,6 @@ function hasLogseqLayer(doc: Document): boolean {
     (el) => !(Number(el.style.zIndex) < 0)
   )
 }
-
-/** Holds focus on its buttons while open and cancels on `Escape` (`ui/commentThread.ts`). */
-const COMMENT_CONFIRM_SELECTOR = '.latm-comment-confirm'
 
 /** Whether something other than the Hub search should get this `Escape`. */
 function isEscapeClaimed(doc: Document, e: KeyboardEvent): boolean {

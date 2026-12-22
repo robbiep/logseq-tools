@@ -40,9 +40,11 @@ export function renderStatusHistorySection(
   const doc = ctx.doc
   // Parsed from Block 1's `latm` comment into the entity record (B2.6): never loading.
   const entries: ReadonlyArray<StatusTransition> = entity.statusHistory
+  // Only the header takes focus. It is built anew, also on store updates.
+  const hadFocus = container.contains(doc.activeElement)
   container.textContent = ''
 
-  const { card, column } = createFoldableSection(doc, {
+  const { card, column, header } = createFoldableSection(doc, {
     title: 'Status Change History',
     classPrefix: 'latm-status-history',
     count: entries.length,
@@ -99,4 +101,5 @@ export function renderStatusHistorySection(
   }
 
   container.appendChild(card)
+  if (hadFocus) header.focus({ preventScroll: true })
 }

@@ -3,9 +3,9 @@
  * opens it: read, add, edit and delete an entity's comments without opening its page.
  *
  * The popover mounts on `doc.body`, never in the row: rows clip what they contain
- * (`content-visibility`) and are replaced whenever their entity changes, which every comment written
- * here does. It is positioned once, from where the button was when it opened, and holds the shared
- * comment thread, which follows the store itself.
+ * (`content-visibility`) and are often replaced while it is open. It is positioned from where the
+ * button was when it opened, and again only when the window is resized. It holds the shared comment
+ * thread, which follows the store itself.
  */
 import type { EntityRecord } from '../model/types'
 import { createCommentThread, entityKey } from './commentThread'
@@ -13,7 +13,7 @@ import type { UiContext } from './context'
 import { createUiIcon } from './icons'
 import { togglePicker } from './pickerToggle'
 import { createBasePopover } from './pickers'
-import { getPopoverTrigger, POPOVER_KEYS } from './popoverManager'
+import { closePopoversAnchoredIn, getPopoverTrigger, POPOVER_KEYS } from './popoverManager'
 import { stopTypingEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
 import { bindScrollShadows } from './scrollShadows'
@@ -83,26 +83,33 @@ export interface CommentsPopoverPlacement {
   side: 'below' | 'above'
   maxHeight: number
   left: number
+  /** From the window's top edge to the popover's (`below`), or from bottom to bottom (`above`). */
+  offset: number
 }
 
 /**
  * Which side of the button the popover opens to, how tall it may get there, and its left edge: the
  * button's, or further left to stay in the viewport. The side is decided from the free room, not
  * from the popover's height: that grows as comments load and are added, and must neither leave the
- * viewport nor flip the popover to the other side while the user types in it.
+ * viewport nor flip the popover to the other side while the user types in it. A button scrolled
+ * partly out of the viewport counts as being at its edge.
  */
 export function planCommentsPopover(
   anchor: { top: number; bottom: number; left: number },
   viewport: { width: number; height: number },
   width: number
 ): CommentsPopoverPlacement {
-  const below = viewport.height - anchor.bottom - GAP_PX - MARGIN_PX
-  const above = anchor.top - GAP_PX - MARGIN_PX
+  const inView = (y: number) => Math.max(MARGIN_PX, Math.min(y, viewport.height - MARGIN_PX))
+  const top = inView(anchor.top)
+  const bottom = inView(anchor.bottom)
+  const below = viewport.height - bottom - GAP_PX - MARGIN_PX
+  const above = top - GAP_PX - MARGIN_PX
   const side = below >= COMFORTABLE_HEIGHT_PX || below >= above ? 'below' : 'above'
   return {
     side,
     maxHeight: Math.max(0, Math.min(MAX_HEIGHT_PX, side === 'below' ? below : above)),
     left: Math.max(MARGIN_PX, Math.min(anchor.left, viewport.width - width - MARGIN_PX)),
+    offset: (side === 'below' ? bottom : viewport.height - top) + GAP_PX,
   }
 }
 
@@ -116,20 +123,20 @@ function placeCommentsPopover(doc: Document, pop: HTMLElement, anchor: AnchorRec
     width: doc.defaultView?.innerWidth || doc.documentElement.clientWidth || 1024,
     height: doc.defaultView?.innerHeight || doc.documentElement.clientHeight || 768,
   }
-  const bottom = anchor.bottom ?? anchor.top
-  const { side, maxHeight, left } = planCommentsPopover(
-    { top: anchor.top, bottom, left: anchor.left },
+  const width = pop.offsetWidth
+  const { side, maxHeight, left, offset } = planCommentsPopover(
+    { top: anchor.top, bottom: anchor.bottom ?? anchor.top, left: anchor.left },
     viewport,
-    pop.offsetWidth
+    width
   )
-  pop.setAttribute('data-latm-side', side)
   pop.style.maxHeight = `${maxHeight}px`
   pop.style.left = `${left}px`
   // Inflates from the button, also when the popover had to move left of it.
-  pop.style.transformOrigin = `${anchor.left - left + 16}px ${side === 'below' ? 'top' : 'bottom'}`
+  const originX = Math.max(0, Math.min(anchor.left - left + 16, width))
+  pop.style.transformOrigin = `${originX}px ${side === 'below' ? 'top' : 'bottom'}`
   // Pinned at the edge next to the row, so the popover grows away from it.
-  pop.style.top = side === 'below' ? `${bottom + GAP_PX}px` : 'auto'
-  pop.style.bottom = side === 'above' ? `${viewport.height - anchor.top + GAP_PX}px` : 'auto'
+  pop.style.top = side === 'below' ? `${offset}px` : 'auto'
+  pop.style.bottom = side === 'above' ? `${offset}px` : 'auto'
 }
 
 const toggleId = (entity: EntityRecord): string => `${entityKey(entity)}:comments`
@@ -137,16 +144,22 @@ const toggleId = (entity: EntityRecord): string => `${entityKey(entity)}:comment
 /**
  * Opens `entity`'s comments at `anchor`, its comments button, with the composer focused; closes them
  * when they are already open from there. Also closed by `Esc` (after the page autocomplete and an
- * open comment edit), an outside click, `Open page`, and its view unmounting.
+ * open comment edit), an outside click, `Open page`, and its view unmounting. `fromPointer`: opened
+ * with the mouse, so `Esc` doesn't leave a focus ring on the button (T-21157).
  */
-export function openCommentsPopover(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
-  togglePicker(anchor, toggleId(entity), () => show(ctx, entity, anchor))
+export function openCommentsPopover(
+  ctx: UiContext,
+  entity: EntityRecord,
+  anchor: HTMLElement,
+  opts: { fromPointer?: boolean } = {}
+): void {
+  togglePicker(anchor, toggleId(entity), () => show(ctx, entity, anchor, opts.fromPointer ?? false))
 }
 
-function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
+function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement, fromPointer: boolean): void {
   const { doc, store } = ctx
-  const anchorRect = toAnchorRect(anchor)
-  // Outlives the button, which the first comment's store update replaces.
+  let anchorRect = toAnchorRect(anchor)
+  // Outlives the button, which is replaced when its row is rendered again.
   const view = anchor.closest<HTMLElement>('[data-latm-mount]')
 
   const { pop, close, attachGlobalListeners, onClose } = createBasePopover(
@@ -169,22 +182,11 @@ function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
   header.className = 'latm-comments-popover-header'
   const ticket = doc.createElement('span')
   ticket.className = 'latm-ticket-pill'
-  ticket.textContent = entity.ticketId
   const title = doc.createElement('span')
   title.className = 'latm-comments-popover-title'
-  let shownTitle: string | null = null
-  const drawTitle = () => {
-    const next = thread.currentEntity()?.title ?? shownTitle ?? entity.title
-    if (next === shownTitle) return
-    shownTitle = next
-    title.replaceChildren()
-    appendRichTitle(doc, title, next, ctx.openPage)
-  }
-  drawTitle()
   const openBtn = doc.createElement('button')
   openBtn.type = 'button'
   openBtn.className = 'latm-comments-popover-open forbid-edit'
-  openBtn.title = `Open ${entity.entityType} page (Shift+Click for right sidebar)`
   openBtn.append(createUiIcon(doc, 'openPanel', 12), 'Open page')
   openBtn.addEventListener('click', (e) => {
     e.preventDefault()
@@ -198,14 +200,28 @@ function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
     ctx.openPage(live.originalName, e.shiftKey)
   })
   header.append(ticket, title, openBtn)
+  let shown: Pick<EntityRecord, 'title' | 'ticketId' | 'entityType'> | null = null
+  /** Follows a rename, a new ticket ID and a conversion. Keeps the last ones once the page is gone. */
+  const drawHeader = () => {
+    const next = thread.currentEntity() ?? shown ?? entity
+    if (next.title !== shown?.title) {
+      title.replaceChildren()
+      appendRichTitle(doc, title, next.title, ctx.openPage)
+    }
+    if (next.ticketId !== shown?.ticketId || next.entityType !== shown.entityType) {
+      ticket.textContent = next.ticketId
+      openBtn.title = `Open ${next.entityType} page (Shift+Click for right sidebar)`
+      pop.setAttribute('aria-label', `Comments on ${next.ticketId}`)
+    }
+    shown = next
+  }
+  drawHeader()
 
   pop.append(header, thread.el)
-  const list = thread.el.querySelector<HTMLElement>('.latm-comment-list')
-  const shadows = list ? bindScrollShadows(list) : null
-  // After the thread's own subscription, so the list is already up to date.
+  const { scrollEl, contentEl } = thread.list
+  const shadows = bindScrollShadows(scrollEl, { content: contentEl })
   const unsubscribe = store.subscribe(() => {
-    drawTitle()
-    shadows?.update()
+    drawHeader()
     followReindex()
   })
 
@@ -219,28 +235,39 @@ function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): void {
   const followReindex = () => {
     const live = thread.currentEntity()
     if (!live || entityKey(live) === key) return
+    // Rows not rendered again yet still have the old key.
+    setExpanded(false)
     openKey = key = entityKey(live)
     setExpanded(true)
     const trigger = getPopoverTrigger(POPOVER_KEYS.comments)
     if (trigger) trigger.id = toggleId(live)
   }
 
-  let dismissedByKey = false
+  /** The button as rendered now. */
+  const currentTrigger = () => (anchor.isConnected ? anchor : view && triggersOf(view, key)[0])
+  const onResize = () => {
+    const trigger = currentTrigger()
+    // Without a box the row is not shown now: stay where it was.
+    if (trigger && trigger.getBoundingClientRect().width > 0) anchorRect = toAnchorRect(trigger)
+    placeCommentsPopover(doc, pop, anchorRect)
+  }
+  doc.defaultView?.addEventListener('resize', onResize)
+
+  let returnFocus = false
   onClose(() => {
+    doc.defaultView?.removeEventListener('resize', onResize)
     unsubscribe()
-    shadows?.destroy()
+    shadows.destroy()
+    closePopoversAnchoredIn(pop)
     thread.destroy()
     openKey = null
-    if (dismissedByKey) {
-      // While still expanded: narrow lists hide an empty button that is neither that nor focused.
-      const trigger = anchor.isConnected ? anchor : view && triggersOf(view, key)[0]
-      trigger?.focus({ preventScroll: true })
-    }
+    // While still expanded: narrow lists hide an empty button that is neither that nor focused.
+    if (returnFocus) currentTrigger()?.focus({ preventScroll: true })
     setExpanded(false)
   })
   attachGlobalListeners(() => {
     if (thread.handleEscape()) return true
-    dismissedByKey = true
+    returnFocus = !fromPointer
     return false
   })
   placeCommentsPopover(doc, pop, anchorRect)

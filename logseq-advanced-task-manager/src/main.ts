@@ -34,6 +34,7 @@ import type { EntityRecord } from './model/types'
 import { reportFailure, showFailureToast } from './reportFailure'
 import { STYLES } from './styles'
 import { BulkProgressDialog } from './ui/bulkProgress'
+import { clearFailedComments } from './ui/commentThread'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
 import { installTitleModifierCursor } from './ui/inlineTitleCell'
@@ -675,6 +676,7 @@ async function main(): Promise<void> {
     reconciler.resetForGraphChange()
     mutations.resetForGraphChange()
     pageMenuFilter.reset()
+    clearFailedComments()
   }
 
   /** `resetGraphScopedState` plus everything shown or indexed from the graph just left. */

@@ -10,7 +10,7 @@ import { TodoSyncManager } from '../data/todoSync'
 import { PageViewsManager } from '../host/pageViews'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
-import { planCommentsPopover } from '../ui/commentsPopover'
+import { createCommentsTrigger, planCommentsPopover } from '../ui/commentsPopover'
 import type { UiContext } from '../ui/context'
 import { closeAllPopovers, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
 import { createMockUiContext } from './helpers/factories'
@@ -64,9 +64,9 @@ const type = (input: HTMLTextAreaElement, value: string) => {
 const press = (el: Element, key: string, init: KeyboardEventInit = {}) =>
   el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
 /** A whole click, as the outside-press handlers see it. */
-const click = (el: Element) => {
+const click = (el: Element, init: MouseEventInit = {}) => {
   for (const name of ['mousedown', 'mouseup', 'click']) {
-    el.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true }))
+    el.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true, ...init }))
   }
 }
 /** Popovers listen for outside presses from the next task on. */
@@ -399,6 +399,55 @@ describe('the popover', () => {
     expect(popover()).not.toBeNull()
   })
 
+  it.each([
+    // From the keyboard: a press with the mouse closes the picker anyway.
+    ['its comment is edited', () => button('Edit comment', popover()!.querySelectorAll('[role="listitem"]')[1]).click()],
+    ['the page is opened', () => button('Open page').click()],
+  ])('closes the picker of a redrawn pill when %s', async (_when, act) => {
+    await openComments('T-1')
+    click(popover()!.querySelector('.latm-comment-body [data-latm-picker="status"]')!)
+    await tick()
+    await mutations.updateTaskFields(BETA, { status: 'In Progress' })
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
+    act()
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(false)
+  })
+
+  it('gives focus back on Esc only when it was opened from the keyboard', async () => {
+    for (const [detail, returned] of [[0, true], [1, false]] as const) {
+      click(trigger('T-1'), { detail })
+      await tick()
+      press(composer(), 'Escape')
+      expect(popover()).toBeNull()
+      expect(document.activeElement === trigger('T-1')).toBe(returned)
+    }
+  })
+
+  it('shows a ticket ID and type changed meanwhile', async () => {
+    await openComments('T-2')
+    const { priority, ...beta } = store.getTask(BETA)!
+    store.removeLocalEntity(BETA)
+    const name = 'Projects/(P-9) Beta'
+    store.upsertLocalEntity({
+      ...store.getProject(LATER)!,
+      ...{ uuid: beta.uuid, title: beta.title, priority },
+      ...{ ticketId: 'P-9', numericId: 9, originalName: name, lowerName: name.toLowerCase() },
+    })
+    expect(popover()!.getAttribute('aria-label')).toBe('Comments on P-9')
+    expect(popover()!.querySelector('.latm-ticket-pill')!.textContent).toBe('P-9')
+    expect(button('Open page').title).toContain('Open project page')
+  })
+
+  it('no longer marks a button of the old uuid as expanded after a re-index', async () => {
+    await openComments('T-2')
+    // In a row that was not rendered again yet.
+    const stale = createCommentsTrigger(document, store.getTask(BETA)!)
+    document.body.appendChild(stale)
+    expect(stale.getAttribute('aria-expanded')).toBe('true')
+    store.upsertLocalEntity({ ...store.getTask(BETA)!, uuid: 'beta-page-2' })
+    expect(stale.getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('brings back a sent comment that failed to save after it was closed', async () => {
     await openComments('T-2')
     let fail!: (err: Error) => void
@@ -489,6 +538,26 @@ describe('placement', () => {
     expect(plan(500, 900)).toMatchObject({ side: 'below', maxHeight: 366 })
     expect(plan(800, 900)).toMatchObject({ side: 'above', maxHeight: 480 })
     expect(plan(150, 400)).toMatchObject({ side: 'below', maxHeight: 216 })
+  })
+
+  it('stays in the window when the button is scrolled partly or wholly out of it', () => {
+    for (const top of [-300, -10, 895, 1200]) {
+      const { maxHeight, offset } = plan(top, 900)
+      expect(offset).toBeGreaterThanOrEqual(10)
+      expect(maxHeight).toBeGreaterThan(400)
+      expect(offset + maxHeight).toBeLessThanOrEqual(890)
+    }
+  })
+
+  it('moves back into the window when that gets smaller', async () => {
+    await openPage(TASKS_HUB_PAGE_NAME)
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(380)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(600, 100, 30, 20))
+    await openComments('T-1')
+    expect(popover()!.style.left).toBe('600px')
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(700)
+    window.dispatchEvent(new Event('resize'))
+    expect(popover()!.style.left).toBe('310px')
   })
 
   it('starts at the button, moved left as far as the window needs', () => {

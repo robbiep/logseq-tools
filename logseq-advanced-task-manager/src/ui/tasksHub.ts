@@ -96,7 +96,7 @@ import {
   openEntityPriorityDialog,
   openEntityStatusDialog,
 } from './entityPropertyDialogs'
-import { asHostElement } from './dom'
+import { asHostElement, isPointerClick } from './dom'
 import {
   clearGroupedListResources,
   type GroupedListOptions,
@@ -495,22 +495,25 @@ export function clearTasksHubResources(container: HTMLElement): void {
  * Applies a single-entity store change to a Hub that `renderTasksHub` rendered into `container`
  * from the previous store version, without re-rendering it (S6.7): the Tasks list patches the
  * edited row in place (`patchGroupedList`), and the status-tab and saved-view counts are
- * updated in place. The Projects pane only patches a project's comment count. Returns `false`,
- * changing nothing in the list, when a full `renderTasksHub` is needed: the pane doesn't show the
- * change that way, or the list cannot be patched (the task moves, enters or leaves the view, ...).
- * The caller must then re-render.
+ * updated in place. The Projects pane only patches a project's comment count. A comment on an entity
+ * of the other pane changes nothing here. Returns `false`, changing nothing in the list, when a full
+ * `renderTasksHub` is needed: the pane doesn't show the change that way, or the list cannot be
+ * patched (the task moves, enters or leaves the view, ...). The caller must then re-render.
  */
 export function patchTasksHub(
   container: HTMLElement,
   state: TasksHubState,
   change: EntityUpdatedChange
 ): boolean {
+  const commentsOnly = isCommentsOnlyChange(change)
+  const changedPane = change.kind === 'task-updated' ? 'tasks' : 'projects'
+  if (commentsOnly && state.activePane !== changedPane) return true
   if (state.activePane === 'projects') {
     // Any other change can alter a project row's controls or place; so can `edited::` when sorting by it.
     if (
       change.kind !== 'project-updated' ||
       state.projectFilter.sortBy === 'edited' ||
-      !isCommentsOnlyChange(change)
+      !commentsOnly
     ) {
       return false
     }
@@ -3681,8 +3684,10 @@ function runProjectRendererCleanups(container: HTMLElement): void {
   for (const fn of fns) fn()
 }
 
-/** Opens a Projects row control's dialog on click (table cells, List labels), keeping the click away from Logseq. */
-/** Wires a project row control to the picker of `property`, tagged for `isTriggerPress`. */
+/**
+ * Wires a project row control to the picker of `property`, tagged for `isTriggerPress`, keeping the
+ * click away from Logseq.
+ */
 function bindProjectCellAction(btn: HTMLButtonElement, property: string, open: (e: MouseEvent) => void): void {
   btn.setAttribute('data-latm-picker', property)
   btn.addEventListener('mousedown', (e) => {
@@ -3699,7 +3704,9 @@ function bindProjectCellAction(btn: HTMLButtonElement, property: string, open: (
 /** A project row's or card's comments button (T-21183.5). */
 function createProjectCommentsTrigger(ctx: UiContext, proj: ProjectRecord): HTMLButtonElement {
   const btn = createCommentsTrigger(ctx.doc, proj)
-  bindProjectCellAction(btn, 'comments', () => openCommentsPopover(ctx, proj, btn))
+  bindProjectCellAction(btn, 'comments', (e) =>
+    openCommentsPopover(ctx, proj, btn, { fromPointer: isPointerClick(e) })
+  )
   return btn
 }
 

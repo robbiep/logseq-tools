@@ -12,6 +12,7 @@ import { HIDDEN_COMMENTS_BLOCK_CLASS } from '../host/commentsBlock'
 import { PageViewsManager } from '../host/pageViews'
 import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
 import type { UiContext } from '../ui/context'
+import { isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
 import { createMockUiContext } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
 
@@ -268,6 +269,47 @@ describe('collapsed state', () => {
     expect(readCommentsCollapsed(document, 'graph-a', 'T-2')).toBe(false)
   })
 
+  it('loads nothing before it is known whether the section is collapsed', async () => {
+    saveCommentsCollapsed(document, 'graph-a', 'T-1', true)
+    const load = vi.spyOn(store, 'loadComments')
+    render(PROPS + block('note') + container())
+    store.lastHydratedGraphUrl = null
+    store.hasHydratedGraph = false
+    await manager.sync()
+    expect(section()).not.toBeNull()
+    store.hasHydratedGraph = true
+    store.lastHydratedGraphUrl = 'graph-a'
+    await manager.sync()
+    expect(isExpanded()).toBe(false)
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('shows the comments of a graph that has no URL once it is loaded', async () => {
+    render(PROPS + block('note') + container())
+    store.lastHydratedGraphUrl = null
+    store.hasHydratedGraph = false
+    await manager.sync()
+    expect(composer()).toBeNull()
+    expect(section()!.textContent).toContain('Loading comments…')
+    store.hasHydratedGraph = true
+    await manager.sync()
+    await vi.waitFor(() => expect(section()!.textContent).toContain('Second'))
+    expect(section()!.querySelectorAll('[role="status"]:not([hidden])')).toHaveLength(0)
+  })
+
+  it('closes a picker opened from a Task pill in a comment, also once the pill was redrawn', async () => {
+    render(PROPS + block('note') + container())
+    await manager.sync()
+    await mutations.addComment(TASK, `See [[${OTHER}]]`)
+    const pill = () => section()!.querySelector<HTMLElement>('.latm-comment-body [data-latm-picker="status"]')
+    await vi.waitFor(() => expect(pill()).not.toBeNull())
+    pill()!.click()
+    await mutations.updateTaskFields(OTHER, { status: 'In Progress' })
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
+    header().click()
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(false)
+  })
+
   it('is separate per graph', () => {
     saveCommentsCollapsed(document, 'graph-a', 'T-1', true)
     expect(readCommentsCollapsed(document, 'graph-a', 'T-1')).toBe(true)
@@ -293,6 +335,23 @@ describe('collapsed state', () => {
     })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     expect(() => saveCommentsCollapsed(document, 'g', 'T-1', true)).not.toThrow()
+  })
+})
+
+describe('Status Change History', () => {
+  it('toggles from the keyboard and keeps focus, also across store updates', async () => {
+    render(PROPS + block('note') + container())
+    await manager.sync()
+    const history = () =>
+      main().querySelector<HTMLElement>('[data-latm-mount="status-history"] [role="button"]')!
+    history().focus()
+    for (const [key, expanded] of [['Enter', 'true'], [' ', 'false']] as const) {
+      expect(document.activeElement).toBe(history())
+      history().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      expect(history().getAttribute('aria-expanded')).toBe(expanded)
+    }
+    store.notify()
+    expect(document.activeElement).toBe(history())
   })
 })
 

@@ -252,8 +252,9 @@ describe('Tasks Hub search Escape (T-21236)', () => {
     expectSearchKeptThenCleared()
   })
 
-  it('cancels a comment delete confirmation outside the Hub first', () => {
+  it.each([false, true])('cancels a comment delete confirmation outside the Hub first (with a row selection: %s)', (selecting) => {
     renderWithUnfocusedSearch()
+    if (selecting) container.querySelector<HTMLInputElement>('[data-latm-row-select="T-1"]')!.click()
     const task = createTaskRecord({ numericId: 1, title: 'Alpha task', status: 'TODO' })
     const store = createMockStore({ tasks: [task] })
     store.getCachedComments = () => [{ uuid: 'c-1', body: 'Hello', createdAt: null, editedAt: null }] as never
@@ -267,6 +268,11 @@ describe('Tasks Hub search Escape (T-21236)', () => {
     pressEscape()
     expect(confirm.hidden).toBe(true)
     ;(document.activeElement as HTMLElement).blur()
+    if (selecting) {
+      expect(state.selectedTasks?.size).toBe(1)
+      pressEscape()
+      expect(state.selectedTasks?.size).toBe(0)
+    }
     expectSearchKeptThenCleared()
     thread.destroy()
   })

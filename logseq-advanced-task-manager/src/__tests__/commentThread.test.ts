@@ -8,7 +8,7 @@ import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
 import type { PageSearchResult } from '../model/pageIndex'
-import { createCommentThread, type CommentThread } from '../ui/commentThread'
+import { clearFailedComments, createCommentThread, type CommentThread } from '../ui/commentThread'
 import type { UiContext } from '../ui/context'
 import { closeAllPopovers, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
@@ -106,6 +106,7 @@ beforeEach(() => {
 
 afterEach(() => {
   thread?.destroy()
+  clearFailedComments()
   closeAllPopovers()
   store.cancelUnconfirmedRechecks()
   restore()
@@ -255,6 +256,34 @@ describe('composer', () => {
     expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
   })
 
+  it('suggests no pages while the text is being saved', async () => {
+    const searchPages = vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }])
+    await mount([], { searchPages })
+    let saved!: () => void
+    vi.spyOn(mutations, 'addComment').mockReturnValueOnce(new Promise((resolve) => (saved = resolve as () => void)))
+    type(composer(), 'ask [[ja')
+    await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(true))
+    press(composer(), 'Escape')
+    press(composer(), 'Enter')
+    expect(composer().readOnly).toBe(true)
+    searchPages.mockClear()
+    composer().click()
+    composer().dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowLeft', bubbles: true }))
+    expect(searchPages).not.toHaveBeenCalled()
+    saved()
+    await vi.waitFor(() => expect(composer()).toMatchObject({ value: '', readOnly: false }))
+  })
+
+  it('drops a page search still running on Esc', async () => {
+    let found!: (pages: PageSearchResult[]) => void
+    await mount([], { searchPages: () => new Promise((resolve) => (found = resolve)) })
+    type(composer(), '[[ja')
+    press(composer(), 'Escape')
+    found([{ name: 'Jane Doe', isJournal: false }])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
+  })
+
   it('leaves Shift+Enter to the textarea while pages are suggested', async () => {
     await mount([], { searchPages: vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }]) })
     type(composer(), 'see [[ja')
@@ -327,6 +356,22 @@ describe('editing', () => {
     )
     expect(editor()).toMatchObject({ value: 'draft', readOnly: false })
     expect(button('Save')!.disabled).toBe(false)
+  })
+
+  it('marks both buttons unavailable while saving', async () => {
+    await mount([comment('c1', 'one')])
+    let fail!: (err: Error) => void
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(mutations, 'editComment').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+    press(edit(rows()[0]), 'Enter')
+    type(edit(rows()[0]), 'draft')
+    press(editor()!, 'Enter')
+    const unavailable = () => ['Save', 'Cancel'].map((label) => button(label)!.getAttribute('aria-disabled'))
+    expect(unavailable()).toEqual(['true', 'true'])
+    button('Cancel')!.click()
+    expect(editor()!.value).toBe('draft')
+    fail(new Error('disk full'))
+    await vi.waitFor(() => expect(unavailable()).toEqual([null, null]))
   })
 
   it('closes the page suggestions first on Esc, then the edit', async () => {
@@ -454,6 +499,35 @@ describe('store updates in the background', () => {
     expect(bodies()).toEqual(['three'])
   })
 
+  it('move focus from Save to the text when the comment is deleted', async () => {
+    await mount([comment('c1', 'one')])
+    const input = edit(rows()[0])
+    type(input, 'my draft')
+    button('Save')!.focus()
+    await changeOutside(() => fake.Editor.removeBlock('c1'))
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('show the times as of now', async () => {
+    vi.setSystemTime(new Date(2026, 0, 1, 23, 0))
+    await mount([comment('c1', 'one')])
+    const time = () => rows()[0].querySelector('.latm-comment-time')!.textContent
+    expect(time()).toBe('Today 09:00')
+    vi.setSystemTime(new Date(2026, 0, 2, 1, 0))
+    store.notify()
+    expect(time()).toBe('Yesterday 09:00')
+  })
+
+  it('keep saying there are no comments while an empty page can not be cached', async () => {
+    await setup([])
+    const task = createTaskRecord({ numericId: 1, title: 'Alpha', uuid: 'task-page' })
+    const mockStore = createMockStore({ tasks: [task] })
+    thread = createCommentThread(createMockUiContext({ store: mockStore }), task)
+    await vi.waitFor(() => expect(statusText()).toBe('No comments yet'))
+    mockStore.notify()
+    expect(statusText()).toBe('No comments yet')
+  })
+
   it('show the empty state once the edit of the only, deleted comment is cancelled', async () => {
     await mount([comment('c1', 'one')])
     type(edit(rows()[0]), 'my draft')
@@ -536,7 +610,83 @@ describe('store updates in the background', () => {
   })
 })
 
+describe('a sent comment that fails after its thread was closed', () => {
+  async function failAfterClose(before: () => void) {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mount()
+    let fail!: (err: Error) => void
+    vi.spyOn(mutations, 'addComment').mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+    const task = store.getTask(TASK)!
+    type(composer(), 'Important')
+    press(composer(), 'Enter')
+    thread.destroy()
+    before()
+    fail(new Error('disk full'))
+    await vi.waitFor(() => expect(ctx.showToast).toHaveBeenCalled())
+    return task
+  }
+
+  it('comes back on the same graph, until the graph changes', async () => {
+    const task = await failAfterClose(() => {})
+    thread = createCommentThread(ctx, task)
+    expect(composer().value).toBe('Important')
+    thread.destroy()
+
+    const again = await failAfterClose(() => {})
+    clearFailedComments()
+    thread = createCommentThread(ctx, again)
+    expect(composer().value).toBe('')
+  })
+
+  it('never shows up in a graph opened meanwhile', async () => {
+    const task = await failAfterClose(() => store.resetForGraphChange())
+    thread = createCommentThread(ctx, task)
+    expect(composer().value).toBe('')
+  })
+})
+
 describe('host integration', () => {
+  it('leaves Esc to an input method while renaming from a Task pill', async () => {
+    await mount([comment('c1', `see [[${BETA}]]`)], { renameEntity: vi.fn(async () => {}) })
+    rows()[0].querySelector<HTMLElement>(`[aria-label="Rename T-2"]`)!.click()
+    const input = document.querySelector('.latm-rename-popover input')!
+    press(input, 'Escape', { isComposing: true })
+    expect(isPopoverOpen(POPOVER_KEYS.rename)).toBe(true)
+    press(input, 'Escape')
+    expect(isPopoverOpen(POPOVER_KEYS.rename)).toBe(false)
+  })
+
+  it('reports a rename that fails after it rewrote the comment and so closed its popover', async () => {
+    await mount([comment('c1', `see [[${BETA}]]`)], {
+      renameEntity: vi.fn(async () => {
+        await changeOutside(() => fake.Editor.updateBlock('c1', content('see [[Tasks/(T-2) New]]')))
+        await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.rename)).toBe(false))
+        throw new Error('Block 1 write failed')
+      }),
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    rows()[0].querySelector<HTMLElement>(`[aria-label="Rename T-2"]`)!.click()
+    const popover = document.querySelector<HTMLElement>('.latm-rename-popover')!
+    popover.querySelector('input')!.value = 'New'
+    button('Save', popover)!.click()
+    await vi.waitFor(() =>
+      expect(ctx.showToast).toHaveBeenCalledWith(expect.stringContaining('Block 1 write failed'), 'error')
+    )
+  })
+
+  it('shows a failed rename in its popover while that is open', async () => {
+    await mount([comment('c1', `see [[${BETA}]]`)], {
+      renameEntity: vi.fn(async () => {
+        throw new Error('Name taken')
+      }),
+    })
+    rows()[0].querySelector<HTMLElement>(`[aria-label="Rename T-2"]`)!.click()
+    const popover = document.querySelector<HTMLElement>('.latm-rename-popover')!
+    button('Save', popover)!.click()
+    await vi.waitFor(() => expect(popover.textContent).toContain('Name taken'))
+    expect(ctx.showToast).not.toHaveBeenCalled()
+  })
+
   it('closes a rename popover opened from a Task pill when destroyed', async () => {
     await mount([comment('c1', `see [[${BETA}]]`)], { renameEntity: vi.fn(async () => {}) })
     rows()[0].querySelector<HTMLElement>(`[aria-label="Rename T-2"]`)!.click()
