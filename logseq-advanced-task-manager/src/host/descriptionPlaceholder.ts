@@ -40,17 +40,27 @@ export type DescriptionPlaceholderState =
 
 /**
  * The page's own top-level `.ls-block`s under `blocksRoot`, in document order, yielded lazily so
- * a caller that has seen enough stops before visiting the rest of the page.
+ * a caller that has seen enough stops before visiting the rest of the page. Never looks inside a
+ * block: the hidden `## Comments` block alone can hold hundreds, and this runs on every mutation.
  */
 export function* iterateTopLevelBlocks(blocksRoot: HTMLElement): Generator<HTMLElement> {
-  const all = blocksRoot.querySelectorAll<HTMLElement>('.ls-block')
-  for (let i = 0; i < all.length; i++) {
-    const el = all[i]
-    if (el.closest(FOREIGN_BLOCK_SCOPE)) continue
-    const parentBlock = el.parentElement?.closest('.ls-block')
-    if (parentBlock && blocksRoot.contains(parentBlock)) continue
-    yield el
+  if (blocksRoot.closest(FOREIGN_BLOCK_SCOPE)) return
+  yield* topLevelBlocksIn(blocksRoot)
+}
+
+function* topLevelBlocksIn(parent: Element): Generator<HTMLElement> {
+  for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
+    if (el.matches(FOREIGN_BLOCK_SCOPE)) continue
+    if (el.matches('.ls-block')) yield el as HTMLElement
+    else yield* topLevelBlocksIn(el)
   }
+}
+
+/** Whether `el`, a block or something outside any block, is at the top level of `blocksRoot`. */
+export function isTopLevelIn(el: Element, blocksRoot: Element): boolean {
+  if (el.closest(FOREIGN_BLOCK_SCOPE)) return false
+  const parentBlock = el.parentElement?.closest('.ls-block')
+  return !parentBlock || !blocksRoot.contains(parentBlock)
 }
 
 /** The block's own editor textarea while it is being edited (not a child block's). */

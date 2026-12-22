@@ -170,6 +170,19 @@ const VIEWS: Array<[name: string, open: () => Promise<void>, ticket: string, cou
   ['Project page tasks', () => openPage(PROJECT), 'T-1', 2, 'T-2'],
 ]
 
+describe('a Task/Project page', () => {
+  it('shows a view state change that comes with a comment on one of its tasks', async () => {
+    await openPage(PROJECT)
+    const header = main().querySelector('[data-latm-mount="project-header"]')!.firstElementChild!
+    const alpha = store.getTask(ALPHA)!
+    // Still to be rendered, as after an update held back by a title edit.
+    vi.spyOn(manager, 'refreshMounted').mockImplementationOnce(() => {})
+    store.upsertLocalEntity({ ...alpha, commentCount: alpha.commentCount + 1 })
+    manager.refreshMounted({ allowPatch: false })
+    expect(header.isConnected).toBe(false)
+  })
+})
+
 describe.each(VIEWS)('%s', (_name, open, ticket, count, empty) => {
   it('shows the count, or a placeholder without comments, and opens the thread', async () => {
     await open()

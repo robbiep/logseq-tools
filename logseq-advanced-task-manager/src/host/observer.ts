@@ -51,35 +51,13 @@ function mutationTouchesSearchUi(mut: MutationRecord): boolean {
   return false
 }
 
-function mutationTouchesRightSidebar(mut: MutationRecord): boolean {
+/** Whether the mutation is inside an element matching `selector`, or adds or removes one. */
+function mutationTouches(mut: MutationRecord, selector: string): boolean {
   // Cross-realm safe: never `instanceof Element` on host nodes (see `ui/dom.ts`).
-  const targetEl = asHostElement(mut.target)
-
-  if (targetEl && targetEl.closest('#right-sidebar')) {
-    return true
-  }
-
-  for (const node of Array.from(mut.addedNodes)) {
-    if (!isHostElement(node)) continue
-    if (
-      node.matches('#right-sidebar, .sidebar-item') ||
-      node.querySelector?.('#right-sidebar, .sidebar-item')
-    ) {
-      return true
-    }
-  }
-
-  for (const node of Array.from(mut.removedNodes)) {
-    if (!isHostElement(node)) continue
-    if (
-      node.matches('#right-sidebar, .sidebar-item') ||
-      node.querySelector?.('#right-sidebar, .sidebar-item')
-    ) {
-      return true
-    }
-  }
-
-  return false
+  if (asHostElement(mut.target)?.closest(selector)) return true
+  return [...mut.addedNodes, ...mut.removedNodes].some(
+    (node) => isHostElement(node) && (node.matches(selector) || Boolean(node.querySelector(selector)))
+  )
 }
 
 export class HostDomObserver {
@@ -125,9 +103,12 @@ export class HostDomObserver {
         this.pageViews.syncPageBlocks()
         // Hide Task/Project Block 1 in Linked/Unlinked References before paint (U-19).
         syncReferenceEntityProps(this.doc)
-        // Show comments in Linked References as single lines before paint (T-21253).
-        this.referenceComments?.sync()
-        if (mutations.some(mutationTouchesRightSidebar)) {
+        // Show comments in Linked References as single lines before paint (T-21253). Typing
+        // elsewhere doesn't concern them.
+        if (mutations.some((mut) => mutationTouches(mut, '.references-blocks'))) {
+          this.referenceComments?.sync()
+        }
+        if (mutations.some((mut) => mutationTouches(mut, '#right-sidebar, .sidebar-item'))) {
           this.pageViews.syncRightSidebarPages()
         }
         // U-116: after the sidebar mounts it depends on.
@@ -158,11 +139,12 @@ export class HostDomObserver {
   public runScan(): void {
     if (this.destroyed) return
     this.sidebar.ensureInjected()
-    this.inlinePills.scan()
     syncReferenceEntityProps(this.doc)
     this.referenceComments?.sync()
-    this.searchResults?.scan()
     void this.pageViews.sync()
+    // After what hides native blocks: links in those get no pill.
+    this.inlinePills.scan()
+    this.searchResults?.scan()
   }
 
   public destroy(): void {

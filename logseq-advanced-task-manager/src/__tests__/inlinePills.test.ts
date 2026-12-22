@@ -127,6 +127,29 @@ describe('InlinePillsManager (jsdom)', () => {
     manager.destroy()
   })
 
+  it('gives links in native blocks the plugin hides no pill, until they show again', () => {
+    const link =
+      '<a class="page-ref" data-ref="tasks/(t-42) call dad">Tasks/(T-42) Call dad</a>'
+    document.body.innerHTML = `<div id="main-content-container">
+      <div class="ls-block latm-hidden-comments-block"><div class="ls-block">${link}</div></div>
+      <div class="ls-block latm-hidden-raw-props-block">${link}</div>
+      <div class="ls-block latm-ref-props-hidden">${link}</div>
+      <div class="block-main-container latm-ref-comment-block"><div class="block-content-wrapper">${link}</div></div>
+      <div class="ls-block" id="shown">${link}</div></div>`
+    const pills = () => document.querySelectorAll('[data-latm-mount="inline-pill"]')
+    manager.scan()
+    expect(pills()).toHaveLength(1)
+    expect(document.querySelector('#shown')!.contains(pills()[0])).toBe(true)
+
+    const props = document.querySelector('.latm-hidden-raw-props-block')!
+    props.classList.remove('latm-hidden-raw-props-block')
+    manager.scan()
+    expect(pills()).toHaveLength(2)
+    props.classList.add('latm-hidden-raw-props-block')
+    manager.scan()
+    expect(pills()).toHaveLength(1)
+  })
+
   it('renders pills in main content and right sidebar without replacing React DOM nodes', () => {
     manager.scan()
 
