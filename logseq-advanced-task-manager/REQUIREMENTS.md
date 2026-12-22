@@ -464,7 +464,7 @@ When the user navigates to any Project page:
 - **Drag-and-drop:**
   - Reordering within a group writes a fractional-index key only on the moved task(s) (one Block 1 write per moved task, in its hidden `latm` comment; its properties and `[[Tasks]]` are unchanged). Reordering while a sort is active asks `"Would you like to remove sorting?"`; confirming switches the view to manual order without moving anything (drag again to reorder).
   - Dropping a row onto another group updates the grouping attribute (`project::`, `status::`, or `priority::`); moving a parent task to another Project cascades `project::` to its subtasks.
-- **Inline Quick-Add Row:** each group has an `Add task to <group>...` input; `Enter` creates `Tasks/(T-N) <Title>` with that group's Project/Status/Priority (and the active tab's primary status when not on the default tab) pre-populated. Supports `[[` page autocomplete.
+- **Inline Quick-Add Row:** each group has an `Add task to <group>...` input; `Enter` creates `Tasks/(T-N) <Title>` with that group's Project/Status/Priority (and the active tab's primary status when not on the default tab) pre-populated. An expanded task ends with an `Add subtask to <TICKET_ID>...` input naming that immediate parent, its `+` aligned with the drag handles of that parent's subtasks (List and Table, normal and compact, any depth). Both support `[[` page autocomplete.
 
 #### Projects Pane
 - **Status-group tabs:** `Active` *(default)* | `Backlog` | `Closed` | `All`.
