@@ -353,6 +353,7 @@ export class EntityMutations {
   private suppressedEditedPages = new Map<string, number>()
   private bulkProgressListener: BulkProgressListener | null = null
   private entityDeletedListener: ((deleted: DeletedEntityRef) => void) | null = null
+  private routeRestoringListener: ((pageName: string) => void) | null = null
   private bulkSeq = 0
   /**
    * Route guard for page deletes (see `withRoutePreserved`): nesting depth, the route captured
@@ -402,6 +403,14 @@ export class EntityMutations {
    */
   public setEntityDeletedListener(listener: ((deleted: DeletedEntityRef) => void) | null): void {
     this.entityDeletedListener = listener
+  }
+
+  /**
+   * Called just before the main route is put back on page `pageName` after Logseq redirected away
+   * from it (page deletes and renames), so views can tell it from the user navigating there.
+   */
+  public setRouteRestoringListener(listener: ((pageName: string) => void) | null): void {
+    this.routeRestoringListener = listener
   }
 
   /**
@@ -658,6 +667,7 @@ export class EntityMutations {
   /** Navigates back to `route`, replacing the history entry Logseq's redirect added. */
   private restoreRoute(route: RouteSnapshot): void {
     if (route.pageName) {
+      this.routeRestoringListener?.(route.pageName)
       logseq.App.replaceState('page', { name: route.pageName })
     } else if (route.blockUuid) {
       logseq.App.replaceState('page', { name: route.blockUuid })
@@ -2375,6 +2385,7 @@ export class EntityMutations {
       try {
         const prevHashPage = pageNameFromRouteHash(prevHash)
         if (prevPageName) {
+          this.routeRestoringListener?.(prevPageName)
           // Another Task/Project page may have been renamed since it was opened.
           logseq.App.replaceState('page', { name: this.store.resolveEntityPageName(prevPageName) })
         } else if (prevHashPage && parseEntityPageName(prevHashPage)) {

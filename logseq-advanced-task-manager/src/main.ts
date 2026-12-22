@@ -181,6 +181,8 @@ async function main(): Promise<void> {
       })
       reportFailure({ showToast }, opening, 'Could not open page')
     } else {
+      // Already at the top of the Hub: no duplicate history entry (one Back press per repeated click).
+      if (pageName.trim().toLowerCase() === TASKS_HUB_PAGE_LOWER && pageViews.reopenMountedHub()) return
       logseq.App.pushState('page', { name: pageName })
     }
   }
@@ -204,11 +206,7 @@ async function main(): Promise<void> {
 
   const openTasksHubPage = async (shiftKey = false) => {
     await mutations.ensureTasksHubPage()
-    if (shiftKey) {
-      openPage(TASKS_HUB_PAGE_NAME, true)
-    } else {
-      logseq.App.pushState('page', { name: TASKS_HUB_PAGE_NAME })
-    }
+    openPage(TASKS_HUB_PAGE_NAME, shiftKey)
   }
 
   const openTasksHubFromUi = (shiftKey = false) =>
@@ -367,6 +365,7 @@ async function main(): Promise<void> {
 
   pageViews = new PageViewsManager(ctx)
   mutations.setEntityDeletedListener((deleted) => pageViews.pruneDeletedEntityFromHubs(deleted))
+  mutations.setRouteRestoringListener((pageName) => pageViews.onRouteRestoring(pageName))
   store.setPageMovedListener((move) =>
     reportFailure(ctx, mutations.repairReferencesAfterPageMove(move), 'Repairing renamed links')
   )
@@ -774,6 +773,7 @@ async function main(): Promise<void> {
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
     mutations.setEntityDeletedListener(null)
+    mutations.setRouteRestoringListener(null)
     store.setPageMovedListener(null)
     bulkProgress.destroy()
     removeTitleModifierCursor()
