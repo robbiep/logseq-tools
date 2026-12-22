@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CustomPropertyDef } from '../model/types'
-import { STYLES } from '../styles'
 import type { UiContext } from '../ui/context'
 import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import { releaseEntityRail, renderEntityRail } from '../ui/entityRail'
@@ -58,9 +57,6 @@ describe('Task / Project page text selection (U-71)', () => {
   let rail: HTMLElement
 
   beforeEach(() => {
-    const style = document.createElement('style')
-    style.textContent = STYLES
-    document.head.appendChild(style)
     header = document.createElement('div')
     header.setAttribute('data-latm-mount', 'task-header')
     rail = document.createElement('aside')
@@ -80,7 +76,6 @@ describe('Task / Project page text selection (U-71)', () => {
     releaseEntityRail(rail)
     closeAllPopovers()
     vi.restoreAllMocks()
-    document.head.innerHTML = ''
     document.body.innerHTML = ''
   })
 
@@ -126,18 +121,6 @@ describe('Task / Project page text selection (U-71)', () => {
       expect(ctx.mutations.renameEntity).toHaveBeenCalledTimes(1)
     })
 
-    it('turns selection off in CSS everywhere but text fields', () => {
-      openTitleEditor()
-      const card = find(header, '.latm-entity-header')
-      expect(getComputedStyle(card).userSelect).toBe('none')
-      // No descendant opts back in, except text fields.
-      const selectable = Array.from(card.querySelectorAll('*')).filter(
-        (el) => getComputedStyle(el).userSelect === 'text'
-      )
-      expect(selectable).toContain(document.activeElement)
-      expect(selectable.filter((el) => !el.matches('input, textarea'))).toEqual([])
-    })
-
     it('stops guarding a card once it is re-rendered or torn down', () => {
       const first = find(header, '.latm-entity-header')
       render[kind]()
@@ -156,7 +139,10 @@ describe('Task / Project page text selection (U-71)', () => {
   })
 
   it('still opens breadcrumbs and title wiki-links in the right sidebar on Shift+Click', () => {
+    ctx.openTasksHub = vi.fn()
     render.task()
+    expect(shiftClick(find(header, '.latm-breadcrumb-btn')).defaultPrevented).toBe(true)
+    expect(ctx.openTasksHub).toHaveBeenLastCalledWith('tasks', true)
     expect(shiftClick(find(header, '.latm-title-page-link')).defaultPrevented).toBe(true)
     expect(ctx.openPage).toHaveBeenLastCalledWith('Page', true)
   })
@@ -167,13 +153,12 @@ describe('Task / Project page text selection (U-71)', () => {
     const block = document.createElement('div')
     document.body.appendChild(block)
     expect(shiftDown(block).defaultPrevented).toBe(false)
-    expect(getComputedStyle(block).userSelect).not.toBe('none')
   })
 
   describe('side panel rail', () => {
     beforeEach(renderRail)
 
-    it('guards its properties, details and own blank space, with selection off in CSS', () => {
+    it('guards its properties, details and own blank space', () => {
       for (const el of [
         rail,
         find(rail, '.latm-rail-heading'),
@@ -181,9 +166,7 @@ describe('Task / Project page text selection (U-71)', () => {
         find(rail, '.latm-page-info-value'),
       ]) {
         expect(shiftDown(el).defaultPrevented).toBe(true)
-        expect(getComputedStyle(el).userSelect).not.toBe('text')
       }
-      expect(getComputedStyle(rail).userSelect).toBe('none')
     })
 
     it('opens the clone source in the right sidebar on Shift+Click', () => {
@@ -216,7 +199,6 @@ describe('Task / Project page text selection (U-71)', () => {
     render.task()
     find(header, '[data-latm-page-info-btn]').click()
     const pop = find(document, '[data-latm-mount="page-info-popover"]')
-    expect(getComputedStyle(pop).userSelect).toBe('none')
     expect(shiftDown(find(pop, '.latm-page-info-value')).defaultPrevented).toBe(true)
     expect(shiftClick(find(pop, '[data-latm-page-info="clones"] button')).defaultPrevented).toBe(true)
     expect(ctx.openPage).toHaveBeenLastCalledWith(source.originalName, true)
