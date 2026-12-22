@@ -393,8 +393,10 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
       schedule()
     },
     remeasure(row) {
-      // Rows out of view are measured when they next come near it.
-      if (metrics.delete(row)) schedule()
+      // Rows out of view are measured when they next come near it. `visible` can lag behind.
+      if (!metrics.delete(row)) return
+      if (!visible.has(row)) pending.add(row)
+      schedule()
     },
     destroy() {
       destroyed = true

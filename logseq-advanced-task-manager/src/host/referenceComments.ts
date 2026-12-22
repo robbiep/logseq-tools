@@ -305,10 +305,8 @@ export class ReferenceCommentsManager {
     const row = createCommentRow(ctx, comment, {
       singleLine: true,
       pageName: () => {
-        const known = entry.entity
-        const live = store.getEntityByUuid(known.uuid) ?? store.getLiveEntity(known.originalName)
-        // Re-indexed: the same name with a new uuid. Any other page only shares the ticket ID.
-        if (!live || !isSamePage(live, known)) throw new Error('This page no longer exists.')
+        const live = store.getSamePageEntity(entry.entity)
+        if (!live) throw new Error('This page no longer exists.')
         return live.originalName
       },
       remove: () => this.unmount(entry),

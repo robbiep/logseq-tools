@@ -171,7 +171,38 @@ describe('comment body: Task and Project pills', () => {
   })
 })
 
+describe('comment body: pickers of pills', () => {
+  it('move to another pill of the same Task after the first one was redrawn', () => {
+    const task = createTaskRecord({ numericId: 1, title: 'Alpha', uuid: 'a', status: 'Todo' })
+    const { ctx, root } = setup('[[Tasks/(T-1) Alpha]] [[Tasks/(T-1) Alpha]]', { store: createMockStore({ tasks: [task] }) })
+    const buttons = () => [...root.querySelectorAll('button[data-latm-picker="status"]')]
+    click(buttons()[0])
+    ctx.store.upsertLocalEntity({ ...task, status: 'Done' })
+    refreshCommentBodyPills(ctx, root)
+    click(buttons()[1])
+    expect(document.querySelector('.latm-popover')).not.toBeNull()
+    click(buttons()[1])
+    expect(document.querySelector('.latm-popover')).toBeNull()
+  })
+})
+
 describe('comment body: block references', () => {
+  it('show the text without a link when blocks can not be opened', async () => {
+    const { root } = setup(`((${UUID}))`, { openBlock: undefined, getBlockContent: async () => 'Ship it' })
+    await vi.waitFor(() => expect(root.textContent).toBe('Ship it'))
+    expect(links(root)).toHaveLength(0)
+  })
+
+  it('ignore an answer that arrives after a graph switch', async () => {
+    let answer!: (content: string) => void
+    const getBlockContent = () => new Promise<string>((resolve) => (answer = resolve))
+    const { ctx, root } = setup(`((${UUID}))`, { openBlock: vi.fn(), getBlockContent })
+    ctx.store.resetForGraphChange()
+    answer('Of the old graph')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(root.textContent).toBe(`((${UUID}))`)
+  })
+
   it('show the text of the block and open it', async () => {
     const openBlock = vi.fn()
     const getBlockContent = vi.fn(async () => `Ship **it** <b>now</b>\nid:: ${UUID}`)

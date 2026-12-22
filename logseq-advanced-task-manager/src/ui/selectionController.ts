@@ -17,7 +17,8 @@ import { hasAnyActivePopover } from './popoverManager'
  *   selection (capture phase) instead of triggering the clicked control.
  * - `Escape` clears the selection. The event is consumed only when no popover, modal or drawer is
  *   open (`hasOpenPluginOverlay`), focus is not in a text field (the Hub search aside), and
- *   `shouldYieldEscape` says nothing else needs it, so those still get their own Escape.
+ *   `shouldYieldEscape` says nothing else needs it, so those still get their own Escape. A comment's
+ *   delete confirmation goes first: the selection stays until the next `Escape`.
  * - With `dismissOnOutsideClick`, a pointer down outside the items, group checkboxes, the bulk bar
  *   and overlay dialogs clears the selection.
  *
@@ -39,6 +40,12 @@ export const HUB_SEARCH_INPUT_ATTR = 'data-latm-hub-search'
 
 /** Text fields that own their `Escape`. */
 export const TEXT_INPUT_SELECTOR = `input:not([type="checkbox"]):not([${HUB_SEARCH_INPUT_ATTR}]), textarea, select`
+
+/**
+ * A comment's inline delete confirmation (`ui/commentThread.ts`): holds focus on its buttons while
+ * open and cancels on `Escape`.
+ */
+export const COMMENT_CONFIRM_SELECTOR = '.latm-comment-confirm'
 
 /** Whether a plugin popover, modal, drawer or autocomplete is open and owns `Escape`. */
 export function hasOpenPluginOverlay(doc: Document): boolean {
@@ -428,8 +435,9 @@ export class SelectionController {
     const onEscape = (e: KeyboardEvent) => {
       if (this.opts.selected.size === 0) return
       if (e.key !== 'Escape' && e.key !== 'Esc' && e.code !== 'Escape') return
-      const hasOpenOverlay = hasOpenPluginOverlay(doc)
       const activeEl = asHostElement(doc.activeElement)
+      if (activeEl?.closest(COMMENT_CONFIRM_SELECTOR)) return
+      const hasOpenOverlay = hasOpenPluginOverlay(doc)
       const inTextInput = Boolean(activeEl?.matches(TEXT_INPUT_SELECTOR))
       if (!hasOpenOverlay && !inTextInput && !this.opts.shouldYieldEscape?.()) {
         e.preventDefault()

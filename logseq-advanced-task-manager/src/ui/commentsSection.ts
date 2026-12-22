@@ -13,8 +13,9 @@ export interface CommentsSection {
 /**
  * The collapsible "Comments" section of a Task/Project page (T-21183.4), above Status Change
  * History. Expanded unless the user collapsed it (`data/commentsCollapse.ts`). The thread is
- * created, and so the comments loaded, when the section first shows expanded; collapsing only hides
- * it, so a half-written comment is still there when it is expanded again.
+ * created, and so the comments loaded, when the section first shows expanded and it is known whether
+ * the user collapsed it; collapsing only hides it, so a half-written comment is still there when it is
+ * expanded again.
  */
 export function createCommentsSection(
   container: HTMLElement,
@@ -41,14 +42,6 @@ export function createCommentsSection(
       draw()
     },
   })
-  section.header.tabIndex = 0
-  section.header.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' && e.key !== ' ') return
-    e.preventDefault()
-    // Logseq would also act on it (e.g. open a selected block).
-    e.stopPropagation()
-    section.header.click()
-  })
   const body = doc.createElement('div')
   body.className = 'latm-comments-body'
   section.column.appendChild(body)
@@ -61,7 +54,10 @@ export function createCommentsSection(
   const draw = () => {
     section.setCollapsed(collapsed)
     body.hidden = collapsed
-    if (collapsed || thread) return
+    if (collapsed) thread?.closePopovers()
+    // A graph Logseq gives no URL for has no saved state to wait for.
+    const settled = restored || toggled || store.hasHydratedGraph
+    if (collapsed || thread || !settled) return
     thread = createCommentThread(ctx, entity)
     body.appendChild(thread.el)
   }
@@ -84,7 +80,7 @@ export function createCommentsSection(
       section.setCount(entity.commentCount)
       if (restored) return
       restore()
-      if (restored) draw()
+      draw()
     },
     destroy: () => {
       thread?.destroy()

@@ -32,7 +32,7 @@ import {
 } from '../model/workflows'
 import { reportFailure, showFailureToast } from '../reportFailure'
 import type { CreateTaskInput } from '../data/mutations'
-import type { TaskUpdatedChange } from '../data/store'
+import { isCommentsOnlyChange, type TaskUpdatedChange } from '../data/store'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import {
@@ -51,8 +51,8 @@ import {
   openEntityStatusDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
-import { createCommentsTrigger, openCommentsPopover } from './commentsPopover'
-import { asHostElement } from './dom'
+import { createCommentsTrigger, openCommentsPopover, updateCommentsTriggers } from './commentsPopover'
+import { asHostElement, isPointerClick } from './dom'
 import {
   bindDragReorder,
   clearKeyboardGrab,
@@ -134,7 +134,7 @@ const groupedListPatchers = new WeakMap<
 const TASK_DRAG_SCOPE = 'task'
 /** A row drag may start on the row body, except over these (they keep their own clicks). */
 const INTERACTIVE_DESCENDANT_SELECTOR =
-  'button, input, a, select, textarea, [role="button"], .latm-row-comments-btn, .latm-row-select, .latm-drag-handle, .latm-title-page-link'
+  'button, input, a, select, textarea, [role="button"], .latm-row-select, .latm-drag-handle, .latm-title-page-link'
 
 /**
  * Applies a single-task store change (`store.lastChange`, `task-updated`) to a list that
@@ -1453,6 +1453,21 @@ export function renderGroupedList(
       grp.group = nextGroups[i]
     })
 
+    // A comment only changes the row's comment count, unless the row also shows when it was edited.
+    // Read-only context rows have no button without comments, so theirs are built again.
+    const changedMeta = rowMetaByLower.get(change.lowerName)
+    if (
+      isCommentsOnlyChange(change) &&
+      opts.activeSortBy !== 'edited' &&
+      !(changedMeta && contextLowerNames.has(change.lowerName))
+    ) {
+      if (changedMeta) {
+        updateCommentsTriggers(changedMeta.rowEl, store.getTask(change.lowerName) ?? change.next)
+        propsFit?.remeasure(changedMeta.rowEl)
+      }
+      return true
+    }
+
     const seen = new Set<string>()
     let cur: TaskRecord | null = store.getTask(change.lowerName) ?? change.next
     while (cur && !seen.has(cur.lowerName)) {
@@ -1625,7 +1640,7 @@ function dispatchRowAction(
       openTaskProjectDialog(ctx, task, actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl)
       return
     case 'comments':
-      openCommentsPopover(ctx, task, actionEl)
+      openCommentsPopover(ctx, task, actionEl, { fromPointer: isPointerClick(event) })
       return
   }
 }

@@ -8,7 +8,6 @@
  * `InlinePillsManager` skips plugin UI, so Task/Project links are drawn as pills here. The body
  * doesn't watch the store: whoever shows it calls `refreshCommentBodyPills` on store changes.
  */
-import { sameUuid } from '../data/uuid'
 import {
   blockRefPreview,
   parseCommentMarkdown,
@@ -153,7 +152,7 @@ function renderPageLink(ctx: UiContext, link: Extract<CommentInline, { type: 'pa
     return pill
   }
   const a = ctx.doc.createElement('a')
-  a.className = link.isTag ? 'latm-comment-link latm-comment-tag forbid-edit' : 'latm-comment-link forbid-edit'
+  a.className = 'latm-comment-link forbid-edit'
   a.title = `Open [[${link.name}]] (Shift+Click for right sidebar)`
   if (link.label) a.append(...renderInlines(ctx, link.label))
   else a.textContent = link.isTag ? `#${link.name}` : link.name
@@ -174,12 +173,7 @@ function drawEntityPill(ctx: UiContext, pill: HTMLSpanElement, pageName: string)
 
   // A popover can stay open across a rename: act on the entity as cached then. Never on another
   // page that holds the same ticket ID, which `getLiveEntity` finds once this one is gone.
-  const current = (rendered: EntityRecord) => {
-    const byUuid = store.getEntityByUuid(rendered.uuid)
-    if (byUuid) return byUuid
-    const live = store.getLiveEntity(rendered.originalName)
-    return live && (!rendered.uuid || sameUuid(live.uuid, rendered.uuid)) ? live : rendered
-  }
+  const current = (rendered: EntityRecord) => store.getSamePageEntity(rendered) ?? rendered
   const { renameEntity } = ctx
   renderEntityPillContent(pill, {
     doc: ctx.doc,
@@ -207,7 +201,7 @@ function drawEntityPill(ctx: UiContext, pill: HTMLSpanElement, pageName: string)
  * create a page for it.
  */
 function renderBlockRef(ctx: UiContext, ref: Extract<CommentInline, { type: 'block-ref' }>): HTMLElement {
-  const { doc } = ctx
+  const { doc, store, openBlock } = ctx
   const el = doc.createElement('span')
   el.className = 'latm-comment-block-ref'
   if (ref.label) el.append(...renderInlines(ctx, ref.label))
@@ -224,13 +218,26 @@ function renderBlockRef(ctx: UiContext, ref: Extract<CommentInline, { type: 'blo
     }
     const preview = blockRefPreview(content) || 'Empty block'
     if (!ref.label) el.textContent = preview
+    el.title = preview
+    if (!openBlock) return
     el.classList.add('forbid-edit')
-    el.title = `${preview}\nClick to open the block (Shift+Click for right sidebar)`
-    makeInternalLink(el, (shiftKey) => ctx.openBlock?.(ref.uuid, shiftKey))
+    el.title += '\nClick to open the block (Shift+Click for right sidebar)'
+    makeInternalLink(el, (shiftKey) => openBlock(ref.uuid, shiftKey))
   }
   const showFailed = () => showPlain('Could not load this block')
-  if (ctx.getBlockContent) ctx.getBlockContent(ref.uuid).then(showBlock).catch(showFailed)
-  else showFailed()
+  if (!ctx.getBlockContent) {
+    showFailed()
+    return el
+  }
+  // An answer that comes after a graph switch is about the wrong graph.
+  const epoch = store.graphEpoch
+  const ifCurrent = (draw: () => void) => {
+    if (store.graphEpoch === epoch) draw()
+  }
+  ctx
+    .getBlockContent(ref.uuid)
+    .then((content) => ifCurrent(() => showBlock(content)))
+    .catch(() => ifCurrent(showFailed))
   return el
 }
 

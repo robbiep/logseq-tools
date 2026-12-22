@@ -156,6 +156,8 @@ export function openRenamePopover(
 
   input.addEventListener('keydown', (e) => {
     e.stopPropagation()
+    // Enter and Esc then belong to the input method.
+    if (e.isComposing) return
     if (pageAc?.handleKeyDown(e)) return
     if (e.key === 'Enter') {
       e.preventDefault()
@@ -175,7 +177,7 @@ export function openRenamePopover(
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (closed) return
+    if (closed || e.isComposing) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()

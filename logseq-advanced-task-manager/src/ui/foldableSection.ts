@@ -10,7 +10,8 @@ export interface FoldableSection {
 /**
  * The frame of a section shown among Logseq's own Linked References (Comments, Status Change
  * History): a header with the rotating fold arrow, title and count badge. It only draws
- * `collapsed`; the caller shows and hides the content.
+ * `collapsed`; the caller shows and hides the content. A click, `Enter` or `Space` on the header
+ * toggles it.
  *
  * Mirrors Logseq's own Linked References DOM (`.references > .content.pt-6 > .flex.flex-col >
  * .content > .foldable-title > a.block-control > .rotating-arrow` + `h2.font-medium`), so the
@@ -36,6 +37,7 @@ export function createFoldableSection(
   const header = doc.createElement('div')
   header.className = `${opts.classPrefix}-header flex-1 flex-row foldable-title cursor`
   header.setAttribute('role', 'button')
+  header.tabIndex = 0
   const headerRow = doc.createElement('div')
   headerRow.className = 'flex flex-row items-center'
 
@@ -86,6 +88,13 @@ export function createFoldableSection(
   })
   header.addEventListener('click', (e) => {
     e.preventDefault()
+    e.stopPropagation()
+    opts.onToggle()
+  })
+  header.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    e.preventDefault()
+    // Logseq would also act on it (e.g. open a selected block).
     e.stopPropagation()
     opts.onToggle()
   })

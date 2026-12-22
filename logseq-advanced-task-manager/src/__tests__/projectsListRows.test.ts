@@ -252,10 +252,14 @@ describe('Projects List responsive fit', () => {
     expect(document.activeElement).toBe(before)
   })
 
-  it('fits a row again when its comment count, patched in place, takes more room', () => {
+  it.each([
+    ['', true],
+    [' before the browser reported it in view', false],
+  ])('fits a row again when its comment count, patched in place, takes more room%s', (_when, reported) => {
+    if (!reported) vi.spyOn(FakeIO.prototype, 'observe').mockImplementation(() => {})
+    listWidth = 725 // 324px for the 320px cluster
     render('created')
     flush()
-    resize(725) // 324px for the 320px cluster
     expect(states(full)).toEqual(['full', 'full', 'full'])
     commentsWidth = 10
     const row = rowOf(full)

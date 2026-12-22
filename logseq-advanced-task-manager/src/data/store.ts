@@ -814,6 +814,19 @@ export class TaskManagerStore {
   }
 
   /**
+   * The page of `entity`, a record from earlier, as cached now: renamed (same uuid) or re-indexed (same
+   * name, new uuid). `null` when it is gone, never another page that holds the same ticket ID.
+   */
+  public getSamePageEntity(
+    entity: Pick<EntityRecord, 'uuid' | 'originalName' | 'lowerName'>
+  ): EntityRecord | null {
+    const byUuid = this.getEntityByUuid(entity.uuid)
+    if (byUuid) return byUuid
+    const named = this.getLiveEntity(entity.originalName)
+    return named?.lowerName === entity.lowerName ? named : null
+  }
+
+  /**
    * Records that the entity cached as `oldName` now lives under a different ticket ID (e.g.
    * duplicate-ID reassignment renamed `Tasks/(T-1) Foo` to `Tasks/(T-9) Foo`), so
    * `getLiveEntity(oldName)` stops resolving to whichever page still holds the old ID.

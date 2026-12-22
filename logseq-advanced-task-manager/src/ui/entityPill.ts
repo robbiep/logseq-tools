@@ -90,6 +90,7 @@ export function entityPillRenderKey(
     status.group,
     status.icon,
     status.color,
+    isStatusClosed(entityType, status, settings) ? '1' : '0',
     canRename ? '1' : '0',
   ].join('|')
 }
