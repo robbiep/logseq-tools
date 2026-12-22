@@ -299,6 +299,27 @@ describe('graphState model & hydration', () => {
     expect(store.getTask('Tasks/(T-1) Default check')?.status).toBe('In Progress')
   })
 
+  it('keeps a persisted status order that differs from the defaults', () => {
+    const state = createEmptyGraphState()
+    const savedOrder = [
+      'Backlog',
+      'TODO',
+      'In Progress',
+      'In Review',
+      'Canceled',
+      'Duplicate',
+      'Complete',
+    ]
+    state.taskStatuses = savedOrder.map(
+      (name) => state.taskStatuses.find((s) => s.name === name)!
+    )
+
+    const { parsed } = extractGraphStateFromBlocks([
+      { uuid: 'blk-state', content: serializeGraphStateComment(state) } as BlockEntity,
+    ])
+    expect(sanitizeGraphState(parsed).taskStatuses.map((s) => s.name)).toEqual(savedOrder)
+  })
+
   it('extracts and losslessly merges multiple latm-state entries regardless of order', () => {
     const viewSdf = createSavedViewFromState(
       'sdfadsf',
