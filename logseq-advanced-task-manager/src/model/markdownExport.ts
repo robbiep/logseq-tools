@@ -24,7 +24,7 @@ interface NormalizedBlock {
 }
 
 const ENTITY_NAMESPACE_PREFIX_RE = /^(?:Tasks|Projects)\//i
-const INTERNAL_BLOCK_LINE_RE = /^\s*(?:id|collapsed)::/i
+const INTERNAL_BLOCK_LINE_RE = /^\s*(?:id|collapsed|latm-comments)::/i
 
 /**
  * Strips the page's namespace/hierarchy prefix for use in an H1 heading.

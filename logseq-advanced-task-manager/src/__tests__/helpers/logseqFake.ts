@@ -8,7 +8,8 @@
  *
  * Deliberate simplifications (override the spy when a test needs more fidelity):
  * - `DB.datascriptQuery` returns `[]`; Datalog is not evaluated, except the `:block/name`
- *   prefix query of ID allocation (`liveEntityNameRows`), answered from the fake's pages.
+ *   prefix query of ID allocation (`liveEntityNameRows`) and the comment container query of
+ *   hydration (`commentContainerRows`), answered from the fake's pages.
  * - Page `properties` come from the seed / `createPage` argument only; they are NOT re-derived
  *   from Block 1 content after `updateBlock`.
  * - `prependBlockInPage(<page uuid>)` appends, as Logseq OG does (see `patchPageBlock1`).
@@ -495,10 +496,31 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
 
   // ---------- DB / App / UI / settings ----------
 
+  /**
+   * Answers hydration's `latm-comments` pull (`store.ts`) as Logseq does: every block mentioning
+   * the marker's page, at any depth, with its parent's name (pages only) and children as bare ids.
+   */
+  const commentContainerRows = (query: string): unknown[] | undefined => {
+    if (!query.includes('(pull ?c') || !query.includes('latm-comments')) return undefined
+    return Array.from(blocksByUuid.values())
+      .filter((b) => b.content.includes('latm-comments'))
+      .map((b) => [
+        {
+          id: b.id,
+          uuid: b.uuid,
+          content: b.content,
+          ...(b.parent ? {} : { parent: { name: b.page.originalName.toLowerCase() } }),
+          ...(b.children.length > 0 ? { _parent: b.children.map((c) => ({ id: c.id })) } : {}),
+        },
+      ])
+  }
+
   const DB = {
     datascriptQuery: vi.fn(
       async (query: string, ..._inputs: unknown[]): Promise<unknown> =>
-        liveEntityNameRows(query, Array.from(pages.values(), (p) => p.originalName)) ?? []
+        liveEntityNameRows(query, Array.from(pages.values(), (p) => p.originalName)) ??
+        commentContainerRows(query) ??
+        []
     ),
     onChanged: vi.fn((cb: (payload: DbChangedPayload) => void) => {
       dbListeners.add(cb)
@@ -513,6 +535,8 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       state.graph ? { ...state.graph } : null
     ),
     getUserConfigs: vi.fn(async (): Promise<Record<string, unknown>> => ({ ...state.userConfigs })),
+    /** One `config.edn` value; `null` when unset. */
+    getCurrentGraphConfigs: vi.fn(async (..._keys: string[]): Promise<unknown> => null),
     pushState: vi.fn((route: string, params?: Record<string, unknown>): void => {
       if (route === 'page' && typeof params?.name === 'string') state.currentPage = params.name
     }),

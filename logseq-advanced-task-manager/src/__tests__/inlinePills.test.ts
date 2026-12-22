@@ -61,6 +61,8 @@ describe('InlinePillsManager (jsdom)', () => {
           propsExpanded: false,
           tasksExpanded: false,
           customProperties: {},
+          commentCount: 0,
+          commentsBlockUuid: null,
         },
       ],
     ])
@@ -87,6 +89,8 @@ describe('InlinePillsManager (jsdom)', () => {
           propsExpanded: false,
           tasksExpanded: false,
           customProperties: {},
+          commentCount: 0,
+          commentsBlockUuid: null,
         },
       ],
     ])

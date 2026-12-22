@@ -1,0 +1,257 @@
+/**
+ * Task/Project comments as native Markdown blocks (T-21183; pure, no @logseq/libs or DOM).
+ *
+ * Comments live on the entity's own page, below one top-level container block:
+ *
+ *   - ## Comments
+ *     latm-comments:: true
+ *     collapsed:: true
+ *     - Comment body, possibly
+ *       several lines
+ *       created:: Dec 4th, 2026 16:45:09
+ *       edited:: Dec 4th, 2026 16:45:09
+ *
+ * - The `latm-comments:: true` property, never the heading text, identifies the container, so a
+ *   user's own `## Comments` heading is not mistaken for it. Only top-level blocks count.
+ * - Every direct child of a container is one comment, blank ones included, so the count read by
+ *   the startup query (which never loads bodies) always equals the number of loaded comments.
+ * - Normally there is one container. Sync conflicts can leave several: their comments are read
+ *   as one list (document order) and the first is the primary one, which new comments go to.
+ *
+ * What a body may contain is limited by how Logseq OG re-reads the file (checked against its
+ * parser, mldoc 1.6.3). Outside a fenced code block, a line starting with `- ` or `# ` starts a new
+ * block, and a `key:: value` line becomes a block property. `normalizeCommentBody` and
+ * `serializeCommentContent` therefore rewrite them:
+ * - `- ` → `• ` (visible and permanent);
+ * - `# ` and `key::` get a zero-width space, which `parseCommentContent` removes again, so they
+ *   round-trip exactly as typed. So does `- ` in code below a list, where fences don't protect it.
+ */
+
+/** Property marking the container block; also the page the startup query finds it by. */
+export const COMMENTS_MARKER_KEY = 'latm-comments'
+
+export const COMMENTS_CONTAINER_CONTENT = `## Comments\n${COMMENTS_MARKER_KEY}:: true\ncollapsed:: true`
+
+/** One comment, as read from (or just written to) its block. */
+export interface CommentRecord {
+  /** The comment's block uuid. */
+  uuid: string
+  /** Markdown body without its property lines; may be empty (a blank block added by hand). */
+  body: string
+  /** `created::` as stored (second precision), or `null` when the block has none. */
+  createdAt: string | null
+  /** `edited::` as stored; differs from `createdAt` once the comment was edited. */
+  editedAt: string | null
+}
+
+/** What every Task/Project record knows about its comments without loading them. */
+export interface CommentsSummary {
+  commentCount: number
+  /** The primary container block, or `null` when the page has none. */
+  commentsBlockUuid: string | null
+}
+
+export const NO_COMMENTS: Readonly<CommentsSummary> = Object.freeze({
+  commentCount: 0,
+  commentsBlockUuid: null,
+})
+
+/** Minimal block shape read from `Editor.getPageBlocksTree`. */
+export interface CommentBlockNode {
+  uuid?: string
+  content?: string | null
+  children?: ReadonlyArray<unknown> | null
+}
+
+export interface CommentsContainer {
+  uuid: string
+  /** The comment blocks, in document order. */
+  children: CommentBlockNode[]
+}
+
+export interface ParsedCommentContent {
+  body: string
+  createdAt: string | null
+  editedAt: string | null
+  /** Every property line in document order, verbatim apart from surrounding whitespace. */
+  propertyLines: string[]
+}
+
+const ZWSP = '\u200b'
+/** Logseq's parser accepts any key without spaces or colons, followed by a space or line end. */
+const PROPERTY_LINE_RE = /^\s*([^\s:]+)::(?:\s+(.*))?$/
+const PROPERTY_PREFIX_RE = /^(\s*[^\s:]+):(:(?:\s|$))/
+const ESCAPED_PROPERTY_PREFIX_RE = /^(\s*[^\s:]+):\u200b(:(?:\s|$))/
+/** `# ` and `- `, which start a new block. */
+const BLOCK_PREFIX_RE = /^(\s*)((?:#+|-)(?:\s|$))/
+const ESCAPED_BLOCK_PREFIX_RE = /^(\s*)\u200b((?:#+|-)(?:\s|$))/
+const BULLET_PREFIX_RE = /^(\s*)-(?=[ \t]|$)/
+const FENCE_RE = /^\s*(?:```|~~~)/
+/**
+ * Lists, quotes and footnotes swallow the lines after them, blank lines included for a list: a
+ * property line there is not read as one, and a code fence does not protect its lines.
+ */
+const SWALLOWS_NEXT_LINES_RE = /^\s*(?:[*+]\s|\d+\.\s|>|\[\^[^\]]+\]:)/
+
+function splitLines(text: string): string[] {
+  return text.split(/\r\n?|\n/)
+}
+
+/**
+ * For each line, whether it is part of a closed fenced code block (delimiters included), as
+ * Logseq's parser sees it: the first later line starting with either marker closes a fence, and an
+ * unclosed fence is plain text.
+ */
+function fencedLines(lines: readonly string[]): boolean[] {
+  const fenced = lines.map(() => false)
+  for (let i = 0; i < lines.length; i++) {
+    if (!FENCE_RE.test(lines[i])) continue
+    const close = lines.findIndex((line, j) => j > i && FENCE_RE.test(line))
+    if (close === -1) break
+    fenced.fill(true, i, close + 1)
+    i = close
+  }
+  return fenced
+}
+
+/** Rewrites each line outside fenced code. */
+function mapProseLines(lines: readonly string[], fn: (line: string) => string): string[] {
+  const fenced = fencedLines(lines)
+  return lines.map((line, i) => (fenced[i] ? line : fn(line)))
+}
+
+/** Drops blank lines around `lines` and trailing whitespace; the first line loses its indent. */
+function trimBody(lines: readonly string[]): string {
+  return lines
+    .map((line) => line.trimEnd())
+    .join('\n')
+    .trim()
+}
+
+/**
+ * The body a comment typed as `raw` is saved and shown with: `\n` line ends, no surrounding blank
+ * lines, and leading `- ` turned into `• ` outside code. Empty when there is nothing to save.
+ */
+export function normalizeCommentBody(raw: string): string {
+  return mapProseLines(splitLines(trimBody(splitLines(raw))), (line) =>
+    line.replace(BULLET_PREFIX_RE, '$1•')
+  ).join('\n')
+}
+
+/**
+ * Splits a comment block's content into its body and property lines. Properties are found
+ * wherever they are outside code: Logseq itself inserts `id::` right after the first line.
+ */
+export function parseCommentContent(content: string | null | undefined): ParsedCommentContent {
+  const lines = splitLines(content ?? '')
+  const fenced = fencedLines(lines)
+  const propertyLines: string[] = []
+  const bodyLines = lines.filter((line, i) => {
+    if (fenced[i] || !PROPERTY_LINE_RE.test(line)) return true
+    propertyLines.push(line.trim())
+    return false
+  })
+  const unescaped = bodyLines.map((line) =>
+    line.replace(ESCAPED_PROPERTY_PREFIX_RE, '$1:$2').replace(ESCAPED_BLOCK_PREFIX_RE, '$1$2')
+  )
+  return {
+    body: trimBody(unescaped),
+    createdAt: propertyValue(propertyLines, 'created'),
+    editedAt: propertyValue(propertyLines, 'edited'),
+    propertyLines,
+  }
+}
+
+/** The first non-empty value of `key` (lower case) in `lines`. */
+function propertyValue(lines: readonly string[], key: string): string | null {
+  for (const line of lines) {
+    const match = PROPERTY_LINE_RE.exec(line)
+    if (match?.[1].toLowerCase() === key && match[2]?.trim()) return match[2].trim()
+  }
+  return null
+}
+
+/**
+ * Block content for a comment with this `body` (run through `normalizeCommentBody`) and these
+ * property lines. They follow the body, except when the body has a list, quote or footnote:
+ * Logseq would read lines after those as part of it and lose the comment's `id::` on re-index,
+ * so they go first.
+ */
+export function serializeCommentContent(body: string, propertyLines: readonly string[]): string {
+  const clean = splitLines(normalizeCommentBody(body))
+  const fenced = fencedLines(clean)
+  const swallowsFrom = clean.findIndex((line, i) => !fenced[i] && SWALLOWS_NEXT_LINES_RE.test(line))
+  const escaped = clean.map((line, i) =>
+    fenced[i] && (swallowsFrom === -1 || i < swallowsFrom)
+      ? line
+      : line
+          .replace(PROPERTY_PREFIX_RE, `$1:${ZWSP}$2`)
+          .replace(BLOCK_PREFIX_RE, `$1${ZWSP}$2`)
+  )
+  return (swallowsFrom !== -1 ? [...propertyLines, ...escaped] : [...escaped, ...propertyLines]).join('\n')
+}
+
+/** Block content for a new comment written at `timestamp`. */
+export function newCommentContent(body: string, timestamp: string): string {
+  return serializeCommentContent(body, [`created:: ${timestamp}`, `edited:: ${timestamp}`])
+}
+
+/**
+ * `content` with its body replaced and `edited::` set to `timestamp`. `created::`, `id::` and any
+ * other property line are kept as they are, in order.
+ */
+export function editedCommentContent(content: string, body: string, timestamp: string): string {
+  const { propertyLines } = parseCommentContent(content)
+  const stamp = `edited:: ${timestamp}`
+  const isEdited = (line: string) => PROPERTY_LINE_RE.exec(line)?.[1].toLowerCase() === 'edited'
+  const at = propertyLines.findIndex(isEdited)
+  const next = propertyLines.filter((line, i) => i === at || !isEdited(line))
+  if (at === -1) next.push(stamp)
+  else next[at] = stamp
+  return serializeCommentContent(body, next)
+}
+
+/** Whether `content` is a comments container's: it holds the `latm-comments:: true` property. */
+export function isCommentsContainerContent(content: string | null | undefined): boolean {
+  if (!content?.toLowerCase().includes(COMMENTS_MARKER_KEY)) return false
+  return (
+    propertyValue(parseCommentContent(content).propertyLines, COMMENTS_MARKER_KEY)?.toLowerCase() ===
+    'true'
+  )
+}
+
+function isBlockNode(value: unknown): value is CommentBlockNode {
+  // Unexpanded children come as `["uuid", "..."]` tuples.
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** The comments containers among a page's top-level `blocks`, in document order. */
+export function findCommentsContainers(
+  blocks: ReadonlyArray<CommentBlockNode> | null | undefined
+): CommentsContainer[] {
+  const containers: CommentsContainer[] = []
+  for (const block of blocks ?? []) {
+    if (!block?.uuid || !isCommentsContainerContent(block.content)) continue
+    containers.push({ uuid: block.uuid, children: (block.children ?? []).filter(isBlockNode) })
+  }
+  return containers
+}
+
+export function toCommentRecord(uuid: string, content: string | null | undefined): CommentRecord {
+  const { body, createdAt, editedAt } = parseCommentContent(content)
+  return { uuid, body, createdAt, editedAt }
+}
+
+/** Every comment in a page's `containers`, oldest first (document order). */
+export function readComments(containers: ReadonlyArray<CommentsContainer>): CommentRecord[] {
+  return containers.flatMap((container) =>
+    container.children.map((child) => toCommentRecord(child.uuid ?? '', child.content))
+  )
+}
+
+export function summarizeComments(containers: ReadonlyArray<CommentsContainer>): CommentsSummary {
+  return {
+    commentCount: containers.reduce((sum, c) => sum + c.children.length, 0),
+    commentsBlockUuid: containers[0]?.uuid ?? null,
+  }
+}

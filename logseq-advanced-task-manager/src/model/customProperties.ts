@@ -25,6 +25,7 @@
  * values back. Filters and sorts that name a key with no (applicable) definition are ignored.
  */
 
+import { COMMENTS_MARKER_KEY } from './comments'
 import { formatJournalDateLink, formatShortDateDisplay, parsePlaintextDate, startOfLocalDay } from './dates'
 import { formatLinkMarkdown, linkDisplayText, parseLinkValue } from './linkValue'
 import {
@@ -102,6 +103,8 @@ export const RESERVED_PROPERTY_KEYS: ReadonlySet<string> = new Set([
   'exclude-from-graph-view',
   'heading',
   'background-color',
+  // Marks the comments container block (`model/comments.ts`), never a page property.
+  COMMENTS_MARKER_KEY,
 ])
 
 export const MAX_CUSTOM_PROPERTY_KEY_CHARS = 40

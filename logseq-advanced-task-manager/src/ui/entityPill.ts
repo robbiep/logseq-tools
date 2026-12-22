@@ -62,6 +62,8 @@ export function buildFallbackEntityRecord(fallback: EntityPillFallback, statusNa
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
     ...(fallback.entityType === 'task'
       ? { project: null, scheduled: null, due: null, parentTask: null }
       : { startDate: null, targetDate: null }),

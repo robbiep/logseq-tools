@@ -56,6 +56,8 @@ function makeTask(
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
     ...overrides,
   }
 }

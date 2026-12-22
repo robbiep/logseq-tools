@@ -1,3 +1,4 @@
+import type { CommentsSummary } from './comments'
 import type { StatusTransition } from './statusHistory'
 import type { LinkValue } from './linkValue'
 import type { NotificationSettings } from './notifications'
@@ -307,7 +308,8 @@ export interface ParsedEntityName {
   lowerName: string
 }
 
-export interface TaskRecord {
+/** `CommentsSummary`: the page's comment count and container block, never the comments. */
+export interface TaskRecord extends CommentsSummary {
   entityType: 'task'
   uuid?: string
   originalName: string
@@ -365,7 +367,8 @@ export interface TaskRecord {
   clones?: string | null
 }
 
-export interface ProjectRecord {
+/** `CommentsSummary`: the page's comment count and container block, never the comments. */
+export interface ProjectRecord extends CommentsSummary {
   entityType: 'project'
   uuid?: string
   originalName: string

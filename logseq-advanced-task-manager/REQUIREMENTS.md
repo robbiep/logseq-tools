@@ -262,6 +262,12 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
 - Manual mode is purely manual: ranked tasks in key order (reversed for `Desc`), then unranked tasks in ticket-number order. Status, priority and due date never affect it.
 - A drop writes only the moved task(s) (plus, on the first drop deep into an unranked list, the unranked rows above the drop point so nothing else moves). Reordering never stamps `edited::` / `status-changed::`.
 
+### 4.6 Comments (per Task / Project page)
+- Comments are native blocks on the entity's page: direct children of one top-level `## Comments` block marked `latm-comments:: true` (and `collapsed:: true`), created with the first comment and removed with the last. Never in `latm-state`, `latm-hub-view` or the `latm` comment.
+- Each comment holds its Markdown body plus `created::` and `edited::` with second precision. Editing keeps `created::`, `id::` and unknown properties. A multi-line body stays one block when Logseq re-indexes the page.
+- Adding, editing or deleting a comment updates the entity's `edited::`.
+- Startup reads only counts and container uuids; comment bodies load on demand and follow external changes and undo/redo.
+
 ---
 
 ## 5. Native Logseq `TODO`/`DOING`/`DONE` Interoperability
@@ -536,6 +542,7 @@ logseq-advanced-task-manager/
     ├── model/                           # 100% pure logic (zero @logseq/libs or DOM imports)
     │   ├── breadcrumb.ts                # Task ancestor chain and the plan that fits it on one line (RED-10)
     │   ├── commentJson.ts               # HTML-comment-safe JSON serialization
+    │   ├── comments.ts                  # Comment blocks: parse, serialize, containers, summaries
     │   ├── contentSignature.ts          # Meaningful-content signature, so blank edits never stamp edited::
     │   ├── convertEntity.ts             # Status & property mapping of Task/Project conversions
     │   ├── customProperties.ts          # Custom property definitions: validation, value read/serialize, filter tokens, sort keys
