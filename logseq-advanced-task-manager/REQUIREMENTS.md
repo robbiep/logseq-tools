@@ -263,7 +263,7 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
 - A drop writes only the moved task(s) (plus, on the first drop deep into an unranked list, the unranked rows above the drop point so nothing else moves). Reordering never stamps `edited::` / `status-changed::`.
 
 ### 4.6 Comments (per Task / Project page)
-- Comments are native blocks on the entity's page: direct children of one top-level `## Comments` block marked `latm-comments:: true` (and `collapsed:: true`), created with the first comment and removed with the last. Never in `latm-state`, `latm-hub-view` or the `latm` comment.
+- Comments are native blocks on the entity's page: direct children of one top-level `## Comments` block marked `latm-comments:: true` (never `collapsed::`), created with the first comment and removed with the last. Never in `latm-state`, `latm-hub-view` or the `latm` comment.
 - Each comment holds its Markdown body plus `created::` and `edited::` with second precision. Editing keeps `created::`, `id::` and unknown properties. A multi-line body stays one block when Logseq re-indexes the page.
 - Adding, editing or deleting a comment updates the entity's `edited::`.
 - Task and Project pages (main view and Right Sidebar) show them in a collapsible **Comments** section with a count badge, below the page's notes and directly above Status Change History. Expanded by default; the collapsed state is saved per entity on this computer (`localStorage`), never in the graph.

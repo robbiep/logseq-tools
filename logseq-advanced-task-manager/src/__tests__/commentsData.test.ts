@@ -224,7 +224,7 @@ describe('addComment', () => {
     expect(fake.inspect.contents(TASK)).toEqual([
       `status:: Todo\nedited:: ${NOW_MINUTE}`,
       'A note',
-      COMMENTS_CONTAINER_CONTENT,
+      '## Comments\nlatm-comments:: true',
     ])
     expect(commentTree()).toEqual([[`Hello\n• item\ncreated:: ${NOW_SECOND}\nedited:: ${NOW_SECOND}`]])
     expect(task()).toMatchObject({

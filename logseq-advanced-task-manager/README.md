@@ -149,12 +149,11 @@ You don't have to open the page: every task row (Tasks Hub List and Table, a Pro
 
 Click the section's header to collapse or expand it. That is remembered for each Task and Project on this computer only (it changes no file and adds no `Cmd+Z` step); sections start expanded.
 
-In the page's Markdown the comments sit below one folded `## Comments` block, which is added with the first comment and removed with the last:
+In the page's Markdown the comments sit below one `## Comments` block, which is added with the first comment and removed with the last:
 
 ```markdown
 - ## Comments
   latm-comments:: true
-  collapsed:: true
   - Waiting for [[Jane Doe]] to confirm the date
     created:: Dec 4th, 2026 16:45:09
     edited:: Dec 4th, 2026 16:52:31
