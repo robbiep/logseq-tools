@@ -16,6 +16,7 @@ import { TASKS_HUB_PAGE_LOWER, TASKS_HUB_PAGE_NAME } from './hubPage'
 import { redirectNamespacePagesToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
+import { TopbarShortcutManager } from './host/topbar'
 import {
   isPossiblyStaleEntityName,
   redirectStaleRoute,
@@ -431,7 +432,18 @@ async function main(): Promise<void> {
     openTasksHubFromUi(shiftKey)
   })
 
-  const observer = new HostDomObserver(hostDoc, inlinePills, pageViews, sidebar, searchResults)
+  const topbar = new TopbarShortcutManager(hostDoc, (shiftKey) => {
+    openTasksHubFromUi(shiftKey)
+  })
+
+  const observer = new HostDomObserver(
+    hostDoc,
+    inlinePills,
+    pageViews,
+    sidebar,
+    searchResults,
+    topbar
+  )
 
   hydration = new GraphHydrationController({
     store,
@@ -754,6 +766,7 @@ async function main(): Promise<void> {
     searchResults.destroy()
     pageViews.destroy()
     sidebar.destroy()
+    topbar.destroy()
     // Every popover registers with `ui/popoverManager` while open. `pageViews.destroy()` already
     // closed them all; this also catches any opened since, before the modal and drawer go.
     closeAllPopovers()
