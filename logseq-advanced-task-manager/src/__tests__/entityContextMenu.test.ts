@@ -458,6 +458,29 @@ describe('entity context menu (U-21)', () => {
       expect(hasAnyActivePopover()).toBe(false)
     })
 
+    it.each(['task', 'project'] as const)(
+      'does not leave the %s header button focused after a mouse click, on Escape or a second click (T-21157)',
+      (kind) => {
+        if (kind === 'task') renderTask()
+        else renderProject()
+        // The browser focuses a button on mousedown; keyboard clicks have `detail` 0.
+        const mouseClick = () => {
+          headerButton().focus()
+          headerButton().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+        }
+        mouseClick()
+        expect(menus()).toHaveLength(1)
+        key(document.activeElement!, 'Escape')
+        expect(menus()).toHaveLength(0)
+        expect(document.activeElement).toBe(document.body)
+
+        mouseClick()
+        mouseClick()
+        expect(menus()).toHaveLength(0)
+        expect(document.activeElement).toBe(document.body)
+      }
+    )
+
     it('toggles closed on a full mouse click of the header button', async () => {
       renderTask()
       headerButton().click()
