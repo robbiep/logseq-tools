@@ -244,7 +244,7 @@ describe('showing referenced comments', () => {
 
   it('reads no page whose references are only top-level blocks', async () => {
     await setup(references(group(TASK, list('', blockHtml('note')))))
-    const load = vi.spyOn(store, 'loadComments')
+    const load = vi.spyOn(store, 'loadCommentsRead')
     manager.sync()
     await settle()
     expect(load).not.toHaveBeenCalled()
@@ -254,7 +254,7 @@ describe('showing referenced comments', () => {
     await setup(TASK_REFS)
     await shown('c1')
     vi.spyOn(store, 'getCachedComments').mockReturnValue(null)
-    const load = vi.spyOn(store, 'loadComments').mockRejectedValue(new Error('offline'))
+    const load = vi.spyOn(store, 'loadCommentsRead').mockRejectedValue(new Error('offline'))
     vi.spyOn(console, 'error').mockImplementation(() => {})
     await store.refreshPages([TASK])
     for (const reads of [1, 2]) {
@@ -265,6 +265,26 @@ describe('showing referenced comments', () => {
       expect(load).toHaveBeenCalledTimes(reads)
       expect(text('c1')).toBe('See Jane')
     }
+  })
+
+  it('follows a change or the last deletion that lands as a page is read, with the cache full', async () => {
+    await setup(TASK_REFS)
+    await shown('c1')
+    // As if other pages always pushed this one out of the store's cache.
+    vi.spyOn(store, 'getCachedComments').mockReturnValue(null)
+    const read = store.loadCommentsRead.bind(store)
+    vi.spyOn(store, 'loadCommentsRead').mockImplementationOnce(async (name) => {
+      const before = await read(name)
+      await changeOutside(() => fake.Editor.updateBlock('c1', comment('c1', 'Newer [[Jane]]').content))
+      return before
+    })
+    await store.refreshPages([TASK])
+    manager.sync()
+    await vi.waitFor(() => expect(text('c1')).toBe('Newer Jane'))
+
+    await changeOutside(() => fake.Editor.removeBlock('c1'))
+    manager.sync()
+    await vi.waitFor(() => expect(line('c1')).toBeNull())
   })
 
   it('reads each page once although the store cannot keep them all, then only changed ones', async () => {
@@ -283,7 +303,7 @@ describe('showing referenced comments', () => {
     await vi.waitFor(() => names.forEach((_, i) => expect(text(`m${i}`)).toBe(`No. ${i} Jane`)))
     expect(names.some((name) => !store.getCachedComments(store.getTask(name)!))).toBe(true)
 
-    const load = vi.spyOn(store, 'loadComments')
+    const load = vi.spyOn(store, 'loadCommentsRead')
     store.notify()
     await store.refreshPages([TASK])
     await settle()

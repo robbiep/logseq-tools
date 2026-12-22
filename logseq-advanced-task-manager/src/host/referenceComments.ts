@@ -19,6 +19,7 @@
  * scans, and on every store change, so it only touches the rows that need it.
  */
 import { sameUuid } from '../data/uuid'
+import type { CommentsRead } from '../data/store'
 import type { CommentRecord } from '../model/comments'
 import type { EntityRecord } from '../model/types'
 import { createCommentRow, type CommentRow } from '../ui/commentThread'
@@ -267,27 +268,25 @@ export class ReferenceCommentsManager {
 
     this.loading.add(key)
     const epoch = store.graphEpoch
-    const finish = (read: readonly CommentRecord[]) => {
+    const finish = (read: CommentsRead | null) => {
       if (this.destroyed || epoch !== store.graphEpoch) return
       this.loading.delete(key)
-      const revision = store.commentsRevision(key)
-      // Other pages read at the same time may already have pushed this one out of the cache.
-      const comments = store.getCachedComments(entity) ?? (read.length > 0 ? read : null)
-      // None: the read failed or Logseq is still indexing the page. What was known stays until the
-      // next store change tries again.
+      // Kept with the revision of the read, not today's: if the page changed since, `sync` reads it
+      // again. Without one the read failed or Logseq is still indexing the page: what was known stays
+      // until the next store change tries again.
       this.loaded.set(
         key,
-        comments
-          ? { comments, revision }
-          : { comments: last?.comments ?? [], revision, failedAt: store.version }
+        read && read.revision !== null
+          ? { comments: read.comments, revision: read.revision }
+          : { comments: last?.comments ?? [], revision: 0, failedAt: store.version }
       )
       this.sync()
     }
     void store
-      .loadComments(entity.originalName)
+      .loadCommentsRead(entity.originalName)
       .catch((err: unknown) => {
         console.error('[logseq-advanced-task-manager] could not load referenced comments:', err)
-        return []
+        return null
       })
       .then(finish)
     return null

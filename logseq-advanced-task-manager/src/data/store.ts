@@ -148,6 +148,15 @@ interface LoadedComments {
   writtenAt?: number
 }
 
+/** A page's comments and the `commentsRevision` they are from. */
+export interface CommentsRead {
+  comments: readonly CommentRecord[]
+  /** `null` when the page could not be read (yet), so `comments` says nothing about it. */
+  revision: number | null
+}
+
+const NOTHING_READ: CommentsRead = { comments: [], revision: null }
+
 /** A pulled container as Logseq's plugin API returns it (keywords become plain names). */
 interface PulledCommentContainer {
   uuid?: unknown
@@ -299,7 +308,7 @@ export class TaskManagerStore {
    * `refreshPages`; every other record just carries its `CommentsSummary`.
    */
   private commentCache = new Map<string, LoadedComments>()
-  private commentLoads = new Map<string, Promise<CommentRecord[]>>()
+  private commentLoads = new Map<string, Promise<CommentsRead>>()
   /**
    * Orders page reads and comment writes, which can finish in another order than they started: a
    * read takes the next number before it asks Logseq (`beginCommentsRead`), a local write when it
@@ -1868,13 +1877,21 @@ export class TaskManagerStore {
    * indexed, or whose graph was closed meanwhile. Rejects when Logseq can't be read.
    */
   public async loadComments(pageName: string): Promise<readonly CommentRecord[]> {
+    return (await this.loadCommentsRead(pageName)).comments
+  }
+
+  /**
+   * `loadComments` for a view that keeps the comments itself: by the time it gets them, the page may
+   * have left the cache or changed again, so `commentsRevision` must not be asked for only then.
+   */
+  public async loadCommentsRead(pageName: string): Promise<CommentsRead> {
     const uuid = this.getLiveEntity(pageName)?.uuid
-    if (!uuid) return []
+    if (!uuid) return NOTHING_READ
     const key = uuid.toLowerCase()
     const cached = this.commentCache.get(key)
     if (cached) {
       this.cacheComments(key, cached)
-      return cached.comments
+      return { comments: cached.comments, revision: this.commentsRevision(key) }
     }
     const pending = this.commentLoads.get(key)
     if (pending) return pending
@@ -1885,18 +1902,18 @@ export class TaskManagerStore {
     return load
   }
 
-  private async readPageComments(uuid: string, key: string): Promise<CommentRecord[]> {
+  private async readPageComments(uuid: string, key: string): Promise<CommentsRead> {
     const epoch = this.epoch
     for (;;) {
       const readAt = this.beginCommentsRead()
       const blocks = await logseq.Editor.getPageBlocksTree(uuid)
-      if (epoch !== this.epoch || !Array.isArray(blocks)) return []
-      const isNewest = this.applyReadComments(uuid, findCommentsContainers(blocks), readAt)
-      // Otherwise written locally or refreshed after a change (e.g. an undo) meanwhile.
+      if (epoch !== this.epoch || !Array.isArray(blocks)) return NOTHING_READ
+      this.applyReadComments(uuid, findCommentsContainers(blocks), readAt)
+      // What was just read, or what was written or refreshed (e.g. after an undo) meanwhile.
       const loaded = this.commentCache.get(key)
-      if (isNewest || loaded) return loaded?.comments ?? []
+      if (loaded) return { comments: loaded.comments, revision: this.commentsRevision(key) }
       // Forgotten meanwhile (a hydration, a conversion): read again if it still is an entity.
-      if (!this.getEntityByUuid(uuid)) return []
+      if (!this.getEntityByUuid(uuid)) return NOTHING_READ
     }
   }
 
