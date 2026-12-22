@@ -20,7 +20,7 @@ import { isEditableElement } from './dom'
 import { WordUndoHistory, type TextState } from './textUndo'
 import { openOptionEditMenu, type OptionUsage } from './optionEditMenu'
 import { applyOptionChangeToList, validateOptionRename } from '../model/optionEdits'
-import { noteOutsidePress } from './pickerToggle'
+import { isTriggerPress } from './pickerToggle'
 import { closePopover, hasOpenChildPopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import { showErrorMessageToast } from '../reportFailure'
 import { ListNavigation } from './listNavigation'
@@ -116,7 +116,7 @@ export function createBasePopover(
       const target = e.target as HTMLElement | null
       if (options.keepOpenOnSelector && target?.closest?.(options.keepOpenOnSelector)) return
       if (pop.contains(e.target as Node)) return
-      noteOutsidePress(doc, key, e)
+      if (isTriggerPress(key, e)) return
       close()
     }
     const onKeyDown = (e: KeyboardEvent) => {

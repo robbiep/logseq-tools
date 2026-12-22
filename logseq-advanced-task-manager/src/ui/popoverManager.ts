@@ -49,6 +49,8 @@ const anchors = new Map<string, { el: Element; mount: Element | null }>()
 /** The control a property picker was opened from; matched by `ui/pickerToggle.ts` (T-21158). */
 export interface PopoverTrigger {
   id: string
+  /** Its tagged control (`<attr>=<value>`), if it has one. */
+  control: string | null
   surface: Element
   surfaceKind: string
   mount: Element | null

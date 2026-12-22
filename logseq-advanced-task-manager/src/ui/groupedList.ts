@@ -1064,6 +1064,7 @@ export function renderGroupedList(
         const statusBtn = doc.createElement('button')
         statusBtn.type = 'button'
         statusBtn.className = 'latm-pill-status-btn forbid-edit'
+        statusBtn.setAttribute('data-latm-picker', 'status')
         statusBtn.title = `Project Status: ${st.name}`
         statusBtn.appendChild(createStatusIcon(doc, st.icon, st.color, 14))
         statusBtn.addEventListener('mousedown', (e) => {

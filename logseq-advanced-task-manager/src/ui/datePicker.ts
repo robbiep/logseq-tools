@@ -10,7 +10,7 @@ import {
 import { createUiIcon } from './icons'
 import { createPropertyActionButtons } from './propertyActions'
 import { positionAnchoredElement, stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
-import { noteOutsidePress } from './pickerToggle'
+import { isTriggerPress } from './pickerToggle'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface DatePickerOptions {
@@ -446,7 +446,7 @@ function openPicker(
 
   const onOutside = (e: MouseEvent) => {
     if (pop.contains(e.target as Node)) return
-    noteOutsidePress(doc, POPOVER_KEYS.date, e)
+    if (isTriggerPress(POPOVER_KEYS.date, e)) return
     close()
   }
   const onDocKey = (e: KeyboardEvent) => {

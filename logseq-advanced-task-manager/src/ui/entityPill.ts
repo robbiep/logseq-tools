@@ -92,6 +92,7 @@ export function renderEntityPillContent(
   const statusBtn = doc.createElement('button')
   statusBtn.type = 'button'
   statusBtn.className = 'latm-pill-status-btn forbid-edit'
+  statusBtn.setAttribute('data-latm-picker', 'status')
   statusBtn.setAttribute('aria-label', `Change status (${statusDef.name})`)
   statusBtn.title = `${statusDef.name} — click to change status`
   statusBtn.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))

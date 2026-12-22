@@ -130,7 +130,7 @@ describe('Properties table', () => {
     await press(label('cprop:owners'))
     await press(q('[data-latm-prop-row="cprop:owners"] .latm-props-value button, [data-latm-prop-row="cprop:owners"] .latm-props-value a'))
     expect(ctx.openPage).toHaveBeenCalledTimes(1)
-    // The link's press is over: the row opens its editor again.
+    expect(popovers()).toHaveLength(0)
     await press(label('cprop:owners'))
     expect(popovers()).toHaveLength(1)
   })
@@ -162,11 +162,22 @@ describe('task rows, group headers and the bulk bar', () => {
     await press(control('T-1', 'labels'))
     await press(control('T-2', 'labels'))
     expect(popovers()).toHaveLength(1)
+    // Also when a re-render replaced both rows.
+    render()
+    await press(control('T-1', 'labels'))
+    expect(popovers()).toHaveLength(1)
+    await press(control('T-1', 'labels'))
+    expect(popovers()).toHaveLength(0)
   })
 
-  it('the project group header status toggles', async () => {
+  it('the project group header status toggles, also after a re-render', async () => {
     render()
-    await expectToggles(() => q('.latm-group-header .latm-pill-status-btn'))
+    const status = () => q('.latm-group-header .latm-pill-status-btn')
+    await expectToggles(status)
+    await press(status())
+    render()
+    await press(status())
+    expect(popovers()).toHaveLength(0)
   })
 
   it('a bulk action toggles, also after the bar re-rendered', async () => {
@@ -196,7 +207,7 @@ describe('task rows, group headers and the bulk bar', () => {
 })
 
 describe('Projects pane', () => {
-  it.each(['list', 'table', 'grid'] as const)('%s status toggles', async (projectViewMode) => {
+  it.each(['list', 'table', 'grid'] as const)('%s controls toggle, also after a re-render', async (projectViewMode) => {
     const state: TasksHubState = {
       activePane: 'projects',
       preset: 'all',
@@ -215,7 +226,15 @@ describe('Projects pane', () => {
       legacyCount: 0,
     }
     renderTasksHub(container, ctx, state)
-    await expectToggles(() => q('[data-latm-project-ticket="P-1"] button[title^="Status: "]'))
+    for (const property of ['status', 'priority', 'dates', 'labels']) {
+      const control = () => q(`[data-latm-project-ticket="P-1"] [data-latm-picker="${property}"]`)
+      await expectToggles(control)
+      await press(control())
+      renderTasksHub(container, ctx, state)
+      expect(popovers()).toHaveLength(1)
+      await press(control())
+      expect(popovers()).toHaveLength(0)
+    }
   })
 })
 
@@ -236,17 +255,24 @@ describe('Create modals', () => {
   })
 })
 
-it('the inline pill status toggles', async () => {
+it('the inline pill status toggles, also after a re-render', async () => {
   const pillEl = document.createElement('span')
   pillEl.setAttribute('data-latm-mount', 'inline-pill')
   container.appendChild(pillEl)
-  renderEntityPillContent(pillEl, {
-    doc: document,
-    entity: task,
-    fallback: task,
-    settings: ctx.store.settings,
-    onUpdateStatus: vi.fn(),
-    onOpenPage: vi.fn(),
-  })
-  await expectToggles(() => q('.latm-pill-status-btn', pillEl))
+  const render = () =>
+    renderEntityPillContent(pillEl, {
+      doc: document,
+      entity: task,
+      fallback: task,
+      settings: ctx.store.settings,
+      onUpdateStatus: vi.fn(),
+      onOpenPage: vi.fn(),
+    })
+  const status = () => q('.latm-pill-status-btn', pillEl)
+  render()
+  await expectToggles(status)
+  await press(status())
+  render()
+  await press(status())
+  expect(popovers()).toHaveLength(0)
 })
