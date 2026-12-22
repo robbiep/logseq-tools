@@ -109,9 +109,9 @@ interface DbChangeBatch {
   /** Page names (from the payload) changed by at least one undo/redo transaction. */
   historyPageBatch: string[]
   editedPageBatch: string[]
-  /** Changed block uuids per page name (blocks whose payload carried the page name). */
+  /** Changed block uuids (lower-cased) per page name, where the payload carried the name. */
   pageBlocks: Map<string, string[]>
-  /** Changed block uuids per unresolved page db id. */
+  /** Changed block uuids (lower-cased) per unresolved page db id. */
   pageIdBlocks: Map<number, string[]>
   blockBatch: BlockEntity[]
   /** Blocks changed by an undo/redo: reconciled only (DT-6). */
@@ -194,7 +194,7 @@ export class DbChangeProcessor {
   private readonly pendingPageBlocks = new Map<string, Set<string>>()
   /** Changed block uuids per page db id (resolved to a name at batch start). */
   private readonly pendingPageIdBlocks = new Map<number, Set<string>>()
-  /** Latest version of each changed block, keyed by uuid. */
+  /** Latest version of each changed block, keyed by lower-cased uuid. */
   private readonly pendingChangedBlocks = new Map<string, BlockEntity>()
   private readonly pendingHistoryBlocks = new Map<string, BlockEntity>()
   private pendingTasksPageChanged = false
@@ -240,16 +240,17 @@ export class DbChangeProcessor {
     if (Array.isArray(blocks)) {
       for (const blk of blocks) {
         if (!blk) continue
-        if (blk.uuid) {
+        const uuid = blk.uuid?.toLowerCase()
+        if (uuid) {
           // Last writer wins per block (M-09): an undo right after an edit must not leave the
           // pre-undo block queued as a regular change (its todo sync would revert the undo),
           // and a plugin write right after an undo must not keep the block marked as history.
           if (fromHistory) {
-            this.pendingChangedBlocks.delete(blk.uuid)
-            this.pendingHistoryBlocks.set(blk.uuid, blk)
+            this.pendingChangedBlocks.delete(uuid)
+            this.pendingHistoryBlocks.set(uuid, blk)
           } else {
-            this.pendingHistoryBlocks.delete(blk.uuid)
-            this.pendingChangedBlocks.set(blk.uuid, blk)
+            this.pendingHistoryBlocks.delete(uuid)
+            this.pendingChangedBlocks.set(uuid, blk)
           }
         }
         const page = blk.page as { id?: unknown; originalName?: unknown; name?: unknown } | undefined
@@ -257,7 +258,7 @@ export class DbChangeProcessor {
           nameOf(page) ?? (page ? null : nameOf(blk as { originalName?: unknown; name?: unknown }))
         if (pageName) {
           // A block of a named page, or a page entity itself (pages have no `page`).
-          if (page && blk.uuid) addToSetMap(this.pendingPageBlocks, pageName, blk.uuid)
+          if (page && uuid) addToSetMap(this.pendingPageBlocks, pageName, uuid)
           if (fromHistory) this.pendingHistoryPages.add(pageName)
           if (
             this.classifyPage(
@@ -275,7 +276,7 @@ export class DbChangeProcessor {
           this.pendingPageIdReceivedAt.set(page.id, Date.now())
           if (fromHistory) this.pendingHistoryPageIds.add(page.id)
           else this.pendingEditablePageIds.add(page.id)
-          if (blk.uuid) addToSetMap(this.pendingPageIdBlocks, page.id, blk.uuid)
+          if (uuid) addToSetMap(this.pendingPageIdBlocks, page.id, uuid)
         }
         // Either `[[Tasks]]` metadata block (durable `latm-state` or Hub `latm-hub-view`).
         if (
@@ -450,10 +451,13 @@ export class DbChangeProcessor {
     const { runStage } = this.createStageRunner(gen)
 
     const { pageIdBatch, blockBatch, historyBlocks } = batch
+    // By lower-cased page name: one transaction can name a page `Tasks/(T-1) Foo` and the next, its
+    // undo, `tasks/(t-1) foo`. A miss would stamp the undone edit, clearing Logseq's redo stack.
     const pageBlocks = new Map<string, Set<string>>()
-    for (const [name, uuids] of batch.pageBlocks) {
-      for (const uuid of uuids) addToSetMap(pageBlocks, name, uuid)
+    const addPageBlocks = (name: string, uuids: Iterable<string>) => {
+      for (const uuid of uuids) addToSetMap(pageBlocks, name.toLowerCase(), uuid)
     }
+    for (const [name, uuids] of batch.pageBlocks) addPageBlocks(name, uuids)
 
     if (
       !(await runStage('hydrate', () => {
@@ -475,7 +479,7 @@ export class DbChangeProcessor {
       const ok = await runStage('resolve-pages', async () => {
         const name = await this.deps.resolvePageName(pageId)
         if (!name) return
-        for (const uuid of batch.pageIdBlocks.get(pageId) ?? []) addToSetMap(pageBlocks, name, uuid)
+        addPageBlocks(name, batch.pageIdBlocks.get(pageId) ?? [])
         const receivedAt = batch.pageIdReceivedAt.get(pageId)
         const edited = batch.editablePageIds.has(pageId) ? editedPages : new Set<string>()
         if (batch.historyPageIds.has(pageId)) historyPages.add(name)
@@ -487,16 +491,23 @@ export class DbChangeProcessor {
     }
     // An edit undone before this batch ran leaves nothing to stamp, and the stamp would clear
     // Logseq's redo stack: a page stays edited only while one of its blocks last changed otherwise.
-    const editedUuids = new Set(blockBatch.map((b) => b.uuid))
-    for (const name of historyPages) {
-      const uuids = pageBlocks.get(name)
-      if (uuids && !Array.from(uuids).some((uuid) => editedUuids.has(uuid))) editedPages.delete(name)
+    const editedUuids = new Set(blockBatch.map((b) => b.uuid.toLowerCase()))
+    const historyLower = new Set(Array.from(historyPages, (name) => name.toLowerCase()))
+    const pageBatch = uniqueByLowerCase(changedPages)
+    const editedPageBatch = uniqueByLowerCase(editedPages).filter((name) => {
+      const lower = name.toLowerCase()
+      if (!historyLower.has(lower)) return true
+      return Array.from(pageBlocks.get(lower) ?? []).some((uuid) => editedUuids.has(uuid))
+    })
+    const editedLower = new Set(editedPageBatch.map((name) => name.toLowerCase()))
+    for (const [lower, entry] of this.deferredEditedPages) {
+      for (const { uuid } of historyBlocks) entry.editedUuids.delete(uuid.toLowerCase())
+      // All undone: nothing left to wait for. Kept for a page also edited in this batch, which
+      // still needs the status from before the first deferred keystroke.
+      if (entry.editedUuids.size === 0 && !editedLower.has(lower)) {
+        this.deferredEditedPages.delete(lower)
+      }
     }
-    for (const entry of this.deferredEditedPages.values()) {
-      for (const { uuid } of historyBlocks) entry.editedUuids.delete(uuid)
-    }
-    const pageBatch = Array.from(changedPages)
-    const editedPageBatch = Array.from(editedPages)
 
     if (shouldRefreshTasksState) {
       if (!(await runStage('tasks-state', () => store.refreshGraphStateFromTasksPage()))) return
@@ -521,7 +532,8 @@ export class DbChangeProcessor {
       // U-7: content changed by something other than a user edit (the plugin's own writes,
       // undo/redo) becomes the new baseline, so only later user edits are judged against it.
       for (const pageName of pageBatch) {
-        if (!editedPages.has(pageName) && !this.deferredEditedPages.has(pageName.toLowerCase())) {
+        const lower = pageName.toLowerCase()
+        if (!editedLower.has(lower) && !this.deferredEditedPages.has(lower)) {
           store.acceptContentSignature(pageName)
         }
       }
@@ -588,7 +600,7 @@ export class DbChangeProcessor {
         const deferred = this.deferredEditedPages.get(lower)
         const blockUuids = new Set(deferred?.blockUuids)
         const editedUuids = new Set(deferred?.editedUuids)
-        for (const uuid of pageBlocks.get(pageName) ?? []) {
+        for (const uuid of pageBlocks.get(lower) ?? []) {
           blockUuids.add(uuid)
           if (batchEditedUuids.has(uuid)) editedUuids.add(uuid)
         }
@@ -688,6 +700,16 @@ function addToSetMap<K>(map: Map<K, Set<string>>, key: K, value: string): void {
     map.set(key, set)
   }
   set.add(value)
+}
+
+/** `names` without those that differ only in case from an earlier one. */
+function uniqueByLowerCase(names: Iterable<string>): string[] {
+  const byLower = new Map<string, string>()
+  for (const name of names) {
+    const lower = name.toLowerCase()
+    if (!byLower.has(lower)) byLower.set(lower, name)
+  }
+  return Array.from(byLower.values())
 }
 
 function toArrayMap<K>(map: Map<K, Set<string>>): Map<K, string[]> {

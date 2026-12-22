@@ -9,9 +9,9 @@ import { sameUuid } from './uuid'
 
 export interface MoveBlocksOptions {
   /**
-   * Called before every write (the temporary anchor and each `moveBlock`). Throw from it (e.g. a
-   * `GraphChangedError` once `store.graphEpoch` moved on) to stop before the next write lands in
-   * a different graph.
+   * Called before every write (the temporary anchor and each `moveBlock`), and after
+   * `moveCommentsToPage` read the page. Throw from it (e.g. a `GraphChangedError` once
+   * `store.graphEpoch` moved on) to stop before the next write lands in a different graph.
    */
   assertCurrent?: () => void
 }
@@ -57,8 +57,8 @@ export async function moveBlocksToPageEnd(
   // Nothing above the comments: the first block goes before them, the rest after that one.
   let before = false
   if (!anchorUuid && commentsAt !== -1) {
-    anchorUuid = topLevel[commentsAt].uuid
-    before = true
+    anchorUuid = topLevel[commentsAt]?.uuid ?? null
+    before = anchorUuid !== null
   }
   let tempAnchorUuid: string | null = null
   if (!anchorUuid) {
@@ -118,6 +118,7 @@ export async function moveCommentsToPage(
   const assertCurrent = opts.assertCurrent ?? (() => {})
   const readContainers = async (): Promise<CommentsContainer[]> => {
     const tree = await logseq.Editor.getPageBlocksTree(targetPageUuid)
+    assertCurrent()
     if (!Array.isArray(tree)) throw new Error('the target page could not be read')
     return findCommentsContainers(tree)
   }
@@ -151,7 +152,7 @@ export async function moveCommentsToPage(
     !merged ||
     leftovers.some((container) => container.children.length > 0) ||
     [...target.children, ...moves].some(
-      ({ uuid }) => !merged.children.some((child) => sameUuid(child.uuid, uuid))
+      ({ uuid }) => uuid && !merged.children.some((child) => sameUuid(child.uuid, uuid))
     )
   ) {
     throw new Error('the moved comments could not be confirmed on the target page')

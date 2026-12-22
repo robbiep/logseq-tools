@@ -255,6 +255,40 @@ describe('merging a duplicate ticket', () => {
     expectDuplicateKept()
   })
 
+  it('reports a graph switch during the final check as one', async () => {
+    await setup({ [TASK]: [box('box', comment('a1', 1))], [DUP]: [box('dup-box', comment('b2', 2))] })
+    const read = fake.Editor.getPageBlocksTree.getMockImplementation()!
+    fake.Editor.getPageBlocksTree.mockImplementation(async (ref) => {
+      if (ref !== `page-${DUP}` || childUuids('dup-box').length > 0) return read(ref)
+      store.resetForGraphChange()
+      return null as never
+    })
+    expect(isGraphChangedError(await merge().catch((e: unknown) => e))).toBe(true)
+    expectDuplicateKept()
+  })
+
+  it('never merges into the other page with the same ticket ID', async () => {
+    await setup({ [TASK]: [box('box', comment('a1', 1))], [DUP]: [box('dup-box', comment('b2', 2))] })
+    const canonical = store.getEntityByPageName(TASK)!
+    store.removeLocalEntity(TASK)
+    await expect(
+      mutations.mergeComments(canonical, [{ uuid: 'dup-box', children: [{ uuid: 'b2', content: '' }] }])
+    ).rejects.toThrow('not found')
+    expect(fake.Editor.moveBlock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the merged comments when an older read arrives after the merge', async () => {
+    await setup({ [TASK]: [box('box', comment('a1', 1))], [DUP]: [box('dup-box', comment('b2', 2))] })
+    const stale = structuredClone(await fake.Editor.getPageBlocksTree(`page-${TASK}`))
+    await mutations.mergeComments(store.getEntityByPageName(TASK)!, [
+      { uuid: 'dup-box', children: [{ uuid: 'b2', content: fake.inspect.block('b2')!.content }] },
+    ])
+    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(stale)
+    await store.refreshPages([TASK])
+    expect(store.getTask(TASK)?.commentCount).toBe(2)
+    expect(store.getCachedComments(store.getTask(TASK)!)?.map((c) => c.uuid)).toEqual(['a1', 'b2'])
+  })
+
   it('refuses a page that cannot be read', async () => {
     await setup({ [TASK]: [] })
     fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as never)
