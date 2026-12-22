@@ -268,6 +268,7 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
 - Adding, editing or deleting a comment updates the entity's `edited::`.
 - Task and Project pages (main view and Right Sidebar) show them in a collapsible **Comments** section with a count badge, below the page's notes and directly above Status Change History. Expanded by default; the collapsed state is saved per entity on this computer (`localStorage`), never in the graph.
 - The native `## Comments` block is hidden (CSS only) in the outliner of its own page unless raw properties are shown there; it stays visible in Linked References and embeds. Editing never lands in the hidden block, and a page whose notes were all deleted offers `Add description...`, which adds a note above it.
+- Blocks moved onto the page (Promote to Task, merging a duplicate's notes) go above the `## Comments` block. Merging a duplicate ticket ID also merges its comments into the remaining page's one `## Comments` block, oldest first, with their block uuids and timestamps.
 - Startup reads only counts and container uuids; comment bodies load on demand and follow external changes and undo/redo.
 - Comment bodies render these, and leave everything else (HTML, headings, list markers) as typed text:
   - `[[Page]]`, `[label]([[Page]])`, `#tag` and `#[[Multi Word Tag]]` open the page; `Shift+Click` opens it in the Right Sidebar.

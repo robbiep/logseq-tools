@@ -261,7 +261,9 @@ export class TaskManagerStore {
    * local write, `refreshPages` / `hydrate` do not apply a read that disagrees with it
    * (`sameEntityState`): the local state stays and the page is re-read once the window ends
    * (`scheduleUnconfirmedRecheck`), when a disagreeing read (a genuine external edit) applies
-   * normally. A read that agrees confirms and clears the entry. Cleared by
+   * normally. A read that agrees confirms and clears the entry. The comments summary only counts
+   * while a comment write itself is unconfirmed (`LoadedComments.writtenAt`): any other write says
+   * nothing about the page's comments, so a comment changed elsewhere shows at once. Cleared by
    * `resetForGraphChange()`.
    */
   private unconfirmedWrites = new Map<
@@ -1448,7 +1450,16 @@ export class TaskManagerStore {
     const pending = this.unconfirmedWrites.get(lowerName)
     if (!pending) return false
     const now = Date.now()
-    if (sameEntityState(pending.record, read) || now - pending.at >= this.localWriteConfirmMs) {
+    const { record } = pending
+    const written =
+      record && read && !this.hasUnconfirmedComments(record.uuid)
+        ? {
+            ...record,
+            commentCount: read.commentCount,
+            commentsBlockUuid: read.commentsBlockUuid,
+          }
+        : record
+    if (sameEntityState(written, read) || now - pending.at >= this.localWriteConfirmMs) {
       this.unconfirmedWrites.delete(lowerName)
       return false
     }
@@ -1832,11 +1843,11 @@ export class TaskManagerStore {
 
   private async readPageComments(uuid: string, key: string): Promise<CommentRecord[]> {
     const epoch = this.epoch
-    const writes = this.commentWriteCount(key)
     const blocks = await logseq.Editor.getPageBlocksTree(uuid)
     if (epoch !== this.epoch || !Array.isArray(blocks)) return []
-    const written = this.commentCache.get(key)
-    if (written && this.commentWriteCount(key) !== writes) return written.comments
+    // Written locally or refreshed after a change (e.g. an undo) while this read was on its way.
+    const newer = this.commentCache.get(key)
+    if (newer) return newer.comments
     const containers = findCommentsContainers(blocks)
     const comments = readComments(containers)
     const summary = summarizeComments(containers)
@@ -1850,25 +1861,28 @@ export class TaskManagerStore {
         record.commentsBlockUuid !== summary.commentsBlockUuid)
     ) {
       const next = { ...record, ...summary }
-      if (!this.rejectsReadForUnconfirmedWrite(record.lowerName, next)) {
-        this.noteEntityReplaced(this.applyLocalUpsert(next), next)
-        this.deliver()
-      }
+      this.noteEntityReplaced(this.applyLocalUpsert(next), next)
+      this.deliver()
     }
     return comments
   }
 
   /**
    * Stores a page's comments `containers` as a mutation just left them. The caller updates the
-   * entity record (`upsertLocalEntity`), which notifies.
+   * entity record (`upsertLocalEntity`), which notifies. `confirmed`: they were read back from the
+   * page after the write, so any later read that differs is a newer change and applies at once.
    */
-  public setLocalComments(pageUuid: string, containers: ReadonlyArray<CommentsContainer>): void {
+  public setLocalComments(
+    pageUuid: string,
+    containers: ReadonlyArray<CommentsContainer>,
+    opts: { confirmed?: boolean } = {}
+  ): void {
     const key = pageUuid.toLowerCase()
     this.commentWrites.set(key, this.commentWriteCount(key) + 1)
     this.cacheComments(key, {
       comments: readComments(containers),
       containerUuid: summarizeComments(containers).commentsBlockUuid,
-      writtenAt: Date.now(),
+      ...(opts.confirmed ? {} : { writtenAt: Date.now() }),
     })
   }
 
@@ -1896,6 +1910,11 @@ export class TaskManagerStore {
     return true
   }
 
+  /** Whether a local comment write of this page is not confirmed by a read yet. */
+  private hasUnconfirmedComments(pageUuid: string | undefined): boolean {
+    return this.commentCache.get(pageUuid?.toLowerCase() ?? '')?.writtenAt !== undefined
+  }
+
   private commentWriteCount(pageUuid: string): number {
     return this.commentWrites.get(pageUuid.toLowerCase()) ?? 0
   }
@@ -1913,7 +1932,8 @@ export class TaskManagerStore {
 
   /**
    * Replaces a page's cached comments with those in `containers`, read when `writes` local writes had
-   * been made. Returns whether they changed; does nothing for a page whose comments aren't loaded.
+   * been made. Returns whether they changed; does nothing for a page whose comments aren't loaded
+   * or being loaded (that read may be older than this one, which then wins).
    */
   private refreshCachedComments(
     pageUuid: string,
@@ -1922,13 +1942,16 @@ export class TaskManagerStore {
   ): boolean {
     const key = pageUuid.toLowerCase()
     const cached = this.commentCache.get(key)
-    if (!cached || this.commentWriteCount(key) !== writes) return false
+    if (this.commentWriteCount(key) !== writes) return false
+    if (!cached && !this.commentLoads.has(key)) return false
     const comments = readComments(containers)
     // Set in place: a background refresh is not a use.
     this.commentCache.set(key, {
       comments,
       containerUuid: summarizeComments(containers).commentsBlockUuid,
     })
+    // Not shown yet: the load resolves with these.
+    if (!cached) return false
     return JSON.stringify(cached.comments) !== JSON.stringify(comments)
   }
 

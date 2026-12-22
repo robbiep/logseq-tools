@@ -87,6 +87,7 @@ import {
 import { getDefaultStatusName, resolveStatusDefinition } from '../model/workflows'
 import { isReservedPageName, TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { pageNameFromRouteHash } from '../routeHash'
+import { moveCommentsToPage } from './blockMove'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import { hasPageProperties, isPageConfirmedEmpty } from './pageEmptiness'
 import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
@@ -3438,6 +3439,28 @@ export class EntityMutations {
       container.children = container.children.filter((child) => child !== block)
       const left = containers.filter((c) => !isLast || c !== container)
       await this.finishCommentWrite(entity, pageUuid, left, epoch)
+    })
+  }
+
+  /**
+   * Moves the comments in `sources`, containers of a duplicate page about to be deleted, into the
+   * comments of `entity` (`moveCommentsToPage`: same block uuids and timestamps, one container).
+   * Leaves `edited::` to the rename that follows.
+   */
+  public mergeComments(
+    entity: EntityRecord,
+    sources: ReadonlyArray<CommentsContainer>
+  ): Promise<void> {
+    return this.withCommentPage(entity.originalName, async (live, pageUuid, epoch) => {
+      const container = await moveCommentsToPage(pageUuid, sources, {
+        assertCurrent: () => this.assertGraph(epoch),
+        dateFormat: this.store.dateFormat,
+      })
+      this.assertGraphAfterWrite(epoch)
+      if (!container) return
+      this.store.setLocalComments(pageUuid, [container], { confirmed: true })
+      const latest = this.liveRecord(live)
+      if (latest) this.store.upsertLocalEntity({ ...latest, ...summarizeComments([container]) })
     })
   }
 

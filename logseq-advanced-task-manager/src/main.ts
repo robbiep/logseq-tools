@@ -721,8 +721,8 @@ async function main(): Promise<void> {
 
   // Undo/redo transactions refresh pages but never trigger plugin writes (B2.6): any write
   // would clear Logseq's redo stack and record the undone change as a new one.
-  const offDb = logseq.DB.onChanged(({ blocks, txMeta }) => {
-    dbChangeProcessor.enqueue(blocks, { fromHistory: isHistoryTx(txMeta) })
+  const offDb = logseq.DB.onChanged(({ blocks, txData, txMeta }) => {
+    dbChangeProcessor.enqueue(blocks, { fromHistory: isHistoryTx(txMeta), txData })
   })
 
   const offGraph = logseq.App.onCurrentGraphChanged(() => {

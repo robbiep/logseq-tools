@@ -29,6 +29,8 @@
  *   comment a task: for Logseq, for linked `TODO` sync and for the Hub's Logseq TODOs pane.
  */
 
+import { parseTimestamp } from './dates'
+
 /** Property marking the container block; also the page the startup query finds it by. */
 export const COMMENTS_MARKER_KEY = 'latm-comments'
 
@@ -278,4 +280,49 @@ export function summarizeComments(containers: ReadonlyArray<CommentsContainer>):
     commentCount: containers.reduce((sum, c) => sum + c.children.length, 0),
     commentsBlockUuid: primaryContainerUuid(containers.map((c) => c.uuid)),
   }
+}
+
+/** One step of `planCommentMerge`: where the comment `uuid` goes. */
+export interface CommentMove {
+  uuid: string
+  /** The comment to place it next to, or `null` for the first one of an empty container. */
+  anchorUuid: string | null
+  /** Directly before the anchor instead of directly after it. */
+  before: boolean
+}
+
+/**
+ * The moves, in order, that merge the comments of other containers (`incoming`, one list per
+ * container) into the list `target`, oldest first by `created::`. Comments already in `target` stay
+ * where they are, and those written in the same second keep `target`'s first. A comment without a
+ * readable `created::` counts as written right after the one above it, so it stays with that one.
+ */
+export function planCommentMerge(
+  target: ReadonlyArray<CommentBlockNode>,
+  incoming: ReadonlyArray<ReadonlyArray<CommentBlockNode>>,
+  dateFormat?: string
+): CommentMove[] {
+  const timed = (nodes: ReadonlyArray<CommentBlockNode>): Array<{ uuid: string; time: number }> => {
+    let time = -Infinity
+    return nodes.flatMap(({ uuid, content }) => {
+      const created = parseTimestamp(parseCommentContent(content).createdAt, undefined, dateFormat)
+      time = created?.getTime() ?? time
+      return uuid ? [{ uuid, time }] : []
+    })
+  }
+
+  const list = timed(target)
+  const moves: CommentMove[] = []
+  for (const comment of incoming.flatMap(timed)) {
+    const later = list.findIndex((other) => other.time > comment.time)
+    const at = later === -1 ? list.length : later
+    const anchor = list[at - 1] ?? list[at]
+    moves.push({
+      uuid: comment.uuid,
+      anchorUuid: anchor?.uuid ?? null,
+      before: at === 0 && anchor !== undefined,
+    })
+    list.splice(at, 0, comment)
+  }
+  return moves
 }
