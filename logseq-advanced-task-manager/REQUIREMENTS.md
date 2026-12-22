@@ -196,7 +196,7 @@ type ProjectStatusCategory =
 ```
 
 #### Fixed Status Groups
-Every status belongs to one of three fixed groups, which users cannot create, rename, or delete: **Backlog**, **Active**, and **Closed** (Closed is the only "closed" group). Hub tabs show them in the order `Active` | `Backlog` | `Closed` (+ `All`); the Settings drawer shows them in lifecycle order Backlog → Active → Closed. A status's `category` is derived from its group (and icon) when it is moved between groups or its icon changes: Backlog → `backlog`; Closed → `canceled` for cancel-like icons (`x-circle`, `ban`) or an existing `canceled` category, else `completed`; Active keeps an existing active-group category or infers one from the icon.
+Every status belongs to one of three fixed groups, which users cannot create, rename, or delete: **Backlog**, **Active**, and **Closed** (Closed is the only "closed" group). Hub tabs show them in the order `Active` | `Backlog` | `Closed` (+ `All`); the Settings drawer shows them in lifecycle order Backlog → Active → Closed. Wherever tasks or projects are sorted or grouped by status (Hub, Project page and nested subtask lists), Backlog and Closed statuses keep their configured order and Active statuses are reversed (`In Review` above `In Progress`); a `Desc` status sort mirrors the whole `Asc` order. Controls that pick a status (status dropdowns, dialogs, filters) list statuses in the same order as the Settings drawer. A status's `category` is derived from its group (and icon) when it is moved between groups or its icon changes: Backlog → `backlog`; Closed → `canceled` for cancel-like icons (`x-circle`, `ban`) or an existing `canceled` category, else `completed`; Active keeps an existing active-group category or infers one from the icon.
 
 #### Default Task Statuses
 1. `Backlog` (`backlog`, Backlog group, dashed circle, slate)
@@ -451,7 +451,7 @@ When the user navigates to any Project page:
 - **When grouped by `Project`:**
   - Displays each Project (including projects with **0 tasks**; closed Projects only on the `Closed`/`All` tabs or when `showCompletedByDefault` is on) as a collapsible group header containing: expand/collapse chevron, clickable Project `<status indicator>`, `[P-5]` badge, clickable Project title (opens Project page; `Shift+Click` opens right sidebar), progress bar, target date pill (red when overdue), and a `+` button to add a task to that Project.
   - Displays an **"Unassigned"** group for standalone tasks with no `project::` (hidden when a Project filter excludes it).
-- **When grouped by `Status`, `Status Group`, `Priority`, or `None`:** collapsible groups ordered by configured status order, status-group order, or priority order (`Urgent → High → Medium → Low → None`); empty groups are hidden.
+- **When grouped by `Status`, `Status Group`, `Priority`, or `None`:** collapsible groups ordered by status display order (Section 4.1's fixed status groups: Active reversed, Backlog and Closed as configured), status-group order, or priority order (`Urgent → High → Medium → Low → None`); empty groups are hidden.
 - **Group toggle scroll anchoring (U-76):** expanding or collapsing any group (Tasks Hub Tasks and Projects panes, Project page tasks subsection) keeps the clicked group header at the same place in the viewport, so its rows open and close below it and push later groups down (or pull them up); when collapsing shrinks the page below the current position, the view stops at the natural scroll bound.
 - **Task Row Anatomy:**
   - Selection checkbox and drag handle.

@@ -422,6 +422,24 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(optionNames).toEqual(['Backlog', 'Planned', 'Active', 'On Hold', 'Complete', 'Canceled'])
   })
 
+  it('sorts nested subtasks by status with Active reversed, Backlog and Closed as configured', () => {
+    const parent = makeTask(1, 'Build top segmented bar', { status: 'In Progress' })
+    const subtasks = ['Complete', 'TODO', 'In Review', 'Backlog', 'Canceled', 'In Progress'].map((status, i) =>
+      makeTask(10 + i, `Sub ${i}`, { status, parentTask: parent.originalName })
+    )
+    ctx.store.upsertLocalEntities([parent, ...subtasks])
+    state.preset = 'all'
+    state.filter.groupBy = 'none'
+    state.filter.sortBy = 'status'
+    state.filter.sortDir = 'asc'
+    state.expandedSubtasks.add(parent.lowerName)
+    renderTasksHub(container, ctx, state)
+
+    const statusByTicket = new Map(subtasks.map((t) => [t.ticketId, t.status]))
+    const shown = rowTickets(container).flatMap((id) => statusByTicket.get(id ?? '') ?? [])
+    expect(shown).toEqual(['Backlog', 'In Review', 'In Progress', 'TODO', 'Canceled', 'Complete'])
+  })
+
   it('enforces fixed groups, prevents duplicate status names, supports drag-and-drop between groups, and uses visual icon picker', () => {
     openSettingsDrawer(ctx)
     const drawer = document.querySelector('[data-latm-mount="settings-drawer"]')!
