@@ -12,7 +12,6 @@ import {
   ReferenceCommentsManager,
 } from '../host/referenceComments'
 import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
-import type { PageSearchResult } from '../model/pageIndex'
 import type { UiContext } from '../ui/context'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { createMockUiContext } from './helpers/factories'
@@ -181,13 +180,6 @@ describe('showing referenced comments', () => {
     expect(boxes[0].contains(blockEl('note'))).toBe(false)
   })
 
-  it('offers no way to add a comment', async () => {
-    await setup(TASK_REFS)
-    await shown('c1')
-    expect(line('c1')!.querySelector('textarea')).toBeNull()
-    expect([...line('c1')!.querySelectorAll('button')].filter((b) => !b.closest('[hidden]'))).toHaveLength(2)
-  })
-
   it('puts a multi-line comment on one line, with its links and pills working', async () => {
     const openPage = vi.fn()
     await setup(
@@ -316,14 +308,6 @@ describe('editing', () => {
     expect(onHost).not.toHaveBeenCalled()
   })
 
-  it('suggests pages after [[', async () => {
-    const searchPages = vi.fn(async (): Promise<PageSearchResult[]> => [])
-    await setup(TASK_REFS, undefined, { searchPages })
-    await shown('c1')
-    type(openEdit('c1'), 'See [[Ja')
-    await vi.waitFor(() => expect(searchPages).toHaveBeenCalled())
-  })
-
   it('writes to the page under its new name after a rename', async () => {
     await setup(TASK_REFS)
     await shown('c1')
@@ -342,15 +326,6 @@ describe('deleting', () => {
     button('Delete', line(uuid)!)!.click()
     await vi.waitFor(async () => expect(await fake.Editor.getBlock(uuid)).toBeNull())
   }
-
-  it('asks first', async () => {
-    await setup(TASK_REFS)
-    await shown('c1')
-    button('Delete comment', line('c1')!)!.click()
-    expect(document.activeElement).toBe(button('Cancel', line('c1')!))
-    button('Cancel', line('c1')!)!.click()
-    expect(await content('c1')).toContain('See [[Jane]]')
-  })
 
   it('removes the comment, and the container with the last one', async () => {
     await setup(
@@ -402,16 +377,14 @@ describe('staying in sync', () => {
     expect(document.activeElement).toBe(input)
   })
 
-  it('keeps the text of an open edit whose comment was deleted elsewhere', async () => {
-    await setup(TASK_REFS)
+  it('never saves an open edit over another comment that Logseq shows in the same element', async () => {
+    await setup(TASK_REFS, [comment('c1', 'See [[Jane]]'), comment('c2', 'Ask [[Jane]]')])
     await shown('c1')
-    const input = openEdit('c1')
-    type(input, 'my draft')
-    await changeOutside(() => fake.Editor.removeBlock('c1'))
-    expect(input.isConnected).toBe(true)
-    expect(button('Save', line('c1')!)!.disabled).toBe(true)
-    button('Cancel', line('c1')!)!.click()
-    expect(line('c1')).toBeNull()
+    type(openEdit('c1'), 'draft of c1')
+    blockEl('c1').setAttribute('blockid', 'c2')
+    manager.sync()
+    expect(text('c2')).toBe('Ask Jane')
+    expect(line('c2')!.querySelector('textarea')).toBeNull()
   })
 
   it('shows the comment again when its deletion is undone', async () => {

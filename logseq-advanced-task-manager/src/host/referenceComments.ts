@@ -167,6 +167,11 @@ export class ReferenceCommentsManager {
     if (!containerEl) return false
     if (comments) {
       const comment = comments.find((c) => sameUuid(c.uuid, uuid))
+      // Logseq shows another block in this element now: an open edit must not be saved over it.
+      if (entry && !sameUuid(entry.row.comment.uuid, uuid) && !isReindexed(entry.row, comment)) {
+        this.unmount(entry)
+        entry = undefined
+      }
       if (comment) {
         entry ??= this.takeDetached(blockEl, comment) ?? this.mount(blockEl, comment)
         entry.pageUuid = entity.uuid
@@ -272,10 +277,7 @@ export class ReferenceCommentsManager {
     const detached = [...this.mounted.values()].filter((entry) => entry.detachedAt !== null)
     const entry =
       detached.find(({ row }) => sameUuid(row.comment.uuid, comment.uuid)) ??
-      detached.find(
-        ({ row }) =>
-          row.comment.createdAt === comment.createdAt && row.comment.body === comment.body
-      )
+      detached.find(({ row }) => isReindexed(row, comment))
     if (!entry) return undefined
     this.mounted.delete(entry.blockEl)
     entry.blockEl = blockEl
@@ -288,6 +290,11 @@ export class ReferenceCommentsManager {
     }
     return entry
   }
+}
+
+/** Whether `comment` is the one `row` shows: a re-index gives it a new uuid but no new text. */
+function isReindexed({ comment: old }: CommentRow, comment: CommentRecord | undefined): boolean {
+  return old.createdAt === comment?.createdAt && old.body === comment?.body
 }
 
 /** The breadcrumb shown above `blockEl`'s list of blocks, if any. */
