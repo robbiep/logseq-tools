@@ -20,6 +20,7 @@ import type { UiContext } from '../ui/context'
 import { asHostElement, isEditableElement } from '../ui/dom'
 import { stopEvents } from '../ui/popoverPosition'
 import { reportFailure } from '../reportFailure'
+import { clearCloneIndicators, syncCloneIndicators } from './cloneIndicators'
 import {
   clearDescriptionPlaceholderMarks,
   createDescriptionPlaceholderRow,
@@ -415,6 +416,7 @@ export class PageViewsManager {
       this.unmountSidebarEntity(itemEl)
     }
     clearDescriptionPlaceholderMarks(this.ctx.doc)
+    clearCloneIndicators(this.ctx.doc)
     clearHostClassesIn(this.ctx.doc)
     this.taskSubtaskState.clear()
     this.projectViewState.clear()
@@ -871,12 +873,26 @@ export class PageViewsManager {
         if (unresolvedEntityLower !== null) this.entityRouteFallbackLower = unresolvedEntityLower
         // Settle the entity-route pre-hide against what is mounted now.
         this.syncEntityRoute()
+        this.syncCloneIndicators()
       }
       if (this.resyncRequested && !this.destroyed) {
         this.resyncRequested = false
         void this.sync()
       }
     }
+  }
+
+  /**
+   * U-116: `<source ID> cloned as` before clones' pills in the Linked References of every mounted Task/Project view
+   * (main and Right Sidebar). Needs the views mounted, so it also runs at the end of `sync()`.
+   */
+  public syncCloneIndicators(): void {
+    if (this.destroyed) return
+    syncCloneIndicators(this.ctx, (el) => {
+      const views = [this.mountedMain, ...this.mountedSidebarEntities.values()]
+      const view = views.find((v) => v && v.kind !== 'hub' && v.containerEl.contains(el))
+      return view?.pageLower ?? null
+    })
   }
 
   /** Re-runs the renders `deferRenderWhileTitleEditing` skipped (one shared instance dedupes). */
@@ -942,6 +958,7 @@ export class PageViewsManager {
       )
       .forEach((el) => el.remove())
     clearDescriptionPlaceholderMarks(this.ctx.doc)
+    clearCloneIndicators(this.ctx.doc)
     clearHostClassesIn(this.ctx.doc)
   }
 
