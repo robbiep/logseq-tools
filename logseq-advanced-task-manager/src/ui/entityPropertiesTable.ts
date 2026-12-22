@@ -1,7 +1,9 @@
 /**
  * The unified single-column Properties table of a Task / Project detail page: one
  * Notion-style key–value list holding the built-in AND the custom properties, shared by the
- * redesigned Default (expanded), Sidebar (expanded) and Wide (right rail) layouts.
+ * redesigned Default (expanded), Sidebar (expanded) and Wide (right rail) layouts, and by the
+ * Create Task dialog, whose unsaved task supplies its own editors (`PropertyRowEditors`,
+ * `taskDraftProperties.ts`).
  *
  * Layout (`.latm-props-table[data-latm-props-table]`, label column width from
  * `--latm-props-label-width`):
@@ -32,7 +34,8 @@
  *   with an ellipsis (tooltip: the full value / URL). A safe `link` is a real `<a>` that opens the
  *   URL; `page-link` values are page links (`createPageLinksList`: `ctx.openPage`, Shift+Click for
  *   the sidebar, `+N` overflow) — those links keep their clicks to themselves, while the label,
- *   an empty value or the `+N` opens the editor.
+ *   an empty value or the `+N` opens the editor. With `plainLinks` both are plain text instead, so
+ *   the whole row opens the editor.
  *
  * The `Labels`, `select`, `multi-select` and `page-link` values are responsive single-line rows
  * (rule and lifecycle in `ui/propsRowFit.ts`).
@@ -48,7 +51,7 @@ import { formatCustomPropertyDisplay, listEntityCustomPropertyRows, readCustomPr
 import type { EntityCustomPropertyRow } from '../model/customProperties'
 import { getLinkHref, linkPillText, parseLinkValue } from '../model/linkValue'
 import { formatPageDisplayName, stripWikiLink } from '../model/naming'
-import type { ProjectRecord, TaskRecord } from '../model/types'
+import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
 import { getLabelColor, isStatusClosed, PRIORITY_COLORS, resolveStatusDefinition } from '../model/workflows'
 import type { UiContext } from './context'
 import {
@@ -87,11 +90,23 @@ type Entity = TaskRecord | ProjectRecord
 /** Text of an unset value. */
 const EMPTY_VALUE_TEXT = 'Empty'
 
+/** Opens the editors of the table's rows (default: `savedEntityEditors`, for a page's record). */
+export interface PropertyRowEditors {
+  /** The record as it is now (the table may show an older one). */
+  latest(): Entity
+  openBuiltIn(row: BuiltInPropertyRow, anchor: HTMLElement, e: MouseEvent): void
+  openCustom(def: CustomPropertyDef, anchor: HTMLElement, unmapped: boolean): void
+}
+
 export interface EntityPropertiesTableOptions {
   /** Whether empty custom properties are shown (session-only, owned by the caller's view). */
   showEmpty?: boolean
   /** Told of every `+ N empty` / `Hide N empty` toggle (the table has already re-rendered). */
   onToggleShowEmpty?: (showEmpty: boolean) => void
+  /** Editors for a record that is not a page yet. */
+  editors?: PropertyRowEditors
+  /** Show `link` / `page-link` values as text: clicking one edits it instead of leaving a dialog. */
+  plainLinks?: boolean
 }
 
 /** The built-in rows, in their fixed order. */
@@ -101,6 +116,38 @@ export type BuiltInPropertyRow = (typeof BUILT_IN_PROPERTY_ROWS)[number]
 /** The built-in rows `entity` shows, in order: `Project` is for Tasks only. */
 export function builtInPropertyRowsFor(entityType: Entity['entityType']): BuiltInPropertyRow[] {
   return BUILT_IN_PROPERTY_ROWS.filter((row) => row !== 'project' || entityType === 'task')
+}
+
+/** The editors of an existing Task / Project: each change is written to its page. */
+function savedEntityEditors(ctx: UiContext, entity: Entity): PropertyRowEditors {
+  const latest = () => latestEntity(ctx, entity)
+  return {
+    latest,
+    openBuiltIn: (row, anchor, e) => {
+      switch (row) {
+        case 'status':
+          return openEntityStatusDialog(ctx, latest(), anchor)
+        case 'priority':
+          return openEntityPriorityDialog(ctx, latest(), anchor)
+        case 'project':
+          return openTaskProjectDialog(ctx, latest() as TaskRecord, anchor)
+        case 'dates':
+          // A click on the label (outside the range control) opens the delivery side.
+          return openEntityDatesDialog(ctx, latest(), anchor, dateSideFromEvent(e))
+        case 'labels':
+          return openEntityLabelsDialog(ctx, latest(), anchor)
+      }
+    },
+    openCustom: (def, anchor, unmapped) =>
+      openCustomPropertyEditor(ctx, latest(), def, anchor, { hubFilter: !unmapped }),
+  }
+}
+
+/** What the rows need besides the record. */
+interface RowContext {
+  ctx: UiContext
+  editors: PropertyRowEditors
+  plainLinks: boolean
 }
 
 /** Renders `entity`'s Properties table (see the module comment). */
@@ -116,13 +163,18 @@ export function renderEntityPropertiesTable(
   // Keep Logseq's outliner from treating clicks here as block clicks / edits.
   stopEvents(table, ['mousedown', 'mouseup'])
 
+  const rowCtx: RowContext = {
+    ctx,
+    editors: opts.editors ?? savedEntityEditors(ctx, entity),
+    plainLinks: opts.plainLinks === true,
+  }
   let showEmpty = opts.showEmpty === true
   let current = entity
   const render = () => {
-    table.replaceChildren(...buildTableContent(ctx, current, showEmpty, () => {
+    table.replaceChildren(...buildTableContent(rowCtx, current, showEmpty, () => {
       showEmpty = !showEmpty
       // Re-rendered from the record as cached now: it may have changed since the table was built.
-      current = latestEntity(ctx, entity)
+      current = rowCtx.editors.latest()
       render()
       table.querySelector<HTMLElement>('[data-latm-props-empty-toggle]')?.focus()
       opts.onToggleShowEmpty?.(showEmpty)
@@ -159,14 +211,14 @@ export function capturePropsTableFocus(container: HTMLElement): () => void {
   }
 }
 
-function buildTableContent(ctx: UiContext, entity: Entity, showEmpty: boolean, onToggleEmpty: () => void): Node[] {
-  const { doc, store } = ctx
+function buildTableContent(rowCtx: RowContext, entity: Entity, showEmpty: boolean, onToggleEmpty: () => void): Node[] {
+  const { doc, store } = rowCtx.ctx
   const nodes: Node[] = []
 
   const builtIns = doc.createElement('div')
   builtIns.className = 'latm-props-section'
   builtIns.setAttribute('data-latm-props-builtin', 'true')
-  for (const row of builtInPropertyRowsFor(entity.entityType)) builtIns.appendChild(createBuiltInRow(ctx, entity, row))
+  for (const row of builtInPropertyRowsFor(entity.entityType)) builtIns.appendChild(createBuiltInRow(rowCtx, entity, row))
   nodes.push(builtIns)
 
   const customRows = listEntityCustomPropertyRows(store.settings.customProperties, entity)
@@ -183,7 +235,7 @@ function buildTableContent(ctx: UiContext, entity: Entity, showEmpty: boolean, o
     const custom = doc.createElement('div')
     custom.className = 'latm-props-section'
     custom.setAttribute('data-latm-props-custom', 'true')
-    for (const row of shownRows) custom.appendChild(createCustomRow(ctx, entity, row))
+    for (const row of shownRows) custom.appendChild(createCustomRow(rowCtx, row))
     nodes.push(custom)
   }
 
@@ -264,10 +316,10 @@ function createValueCell<K extends 'button' | 'div'>(doc: Document, tag: K, cont
   return cell
 }
 
-function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRow): HTMLDivElement {
+function createBuiltInRow({ ctx, editors }: RowContext, entity: Entity, row: BuiltInPropertyRow): HTMLDivElement {
   const { doc, store } = ctx
   const settings = store.settings
-  const latest = () => latestEntity(ctx, entity)
+  const onActivate = (anchor: HTMLElement, e: MouseEvent) => editors.openBuiltIn(row, anchor, e)
   const icon = (name: UiIconName) => createUiIcon(doc, name, 13)
 
   switch (row) {
@@ -283,7 +335,7 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         label: 'Status',
         value,
         valueText: statusDef.name,
-        onActivate: (anchor) => openEntityStatusDialog(ctx, latest(), anchor),
+        onActivate,
       })
     }
     case 'priority': {
@@ -298,7 +350,7 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         label: 'Priority',
         value,
         valueText: entity.priority ?? EMPTY_VALUE_TEXT,
-        onActivate: (anchor) => openEntityPriorityDialog(ctx, latest(), anchor),
+        onActivate,
       })
     }
     case 'project': {
@@ -317,7 +369,7 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         label: 'Project',
         value,
         valueText: text ?? EMPTY_VALUE_TEXT,
-        onActivate: (anchor) => openTaskProjectDialog(ctx, latest() as TaskRecord, anchor),
+        onActivate,
       })
     }
     case 'dates': {
@@ -346,8 +398,7 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         icon: icon('calendar'),
         label: 'Dates',
         value,
-        // A click on the label (outside the range control) opens the delivery side.
-        onActivate: (anchor, e) => openEntityDatesDialog(ctx, latest(), anchor, dateSideFromEvent(e)),
+        onActivate,
       })
     }
     case 'labels': {
@@ -369,7 +420,7 @@ function createBuiltInRow(ctx: UiContext, entity: Entity, row: BuiltInPropertyRo
         label: 'Labels',
         value,
         valueText: labels.join(', ') || EMPTY_VALUE_TEXT,
-        onActivate: (anchor) => openEntityLabelsDialog(ctx, latest(), anchor),
+        onActivate,
       })
     }
   }
@@ -382,18 +433,17 @@ function coloredText(doc: Document, text: string, color: string): HTMLSpanElemen
   return span
 }
 
-function createCustomRow(ctx: UiContext, entity: Entity, row: EntityCustomPropertyRow): HTMLDivElement {
-  const { doc } = ctx
+function createCustomRow(rowCtx: RowContext, row: EntityCustomPropertyRow): HTMLDivElement {
+  const { doc } = rowCtx.ctx
   const { def, unmapped, raw, empty } = row
-  const value = createValueCell(doc, 'div', createCustomValueContent(ctx, row))
+  const value = createValueCell(doc, 'div', createCustomValueContent(rowCtx, row))
   const el = createRow(doc, {
     key: `cprop:${def.key}`,
     icon: createUiIcon(doc, CUSTOM_PROPERTY_TYPE_ICONS[def.type], 13),
     label: def.label,
     labelTitle: unmapped ? `${def.key}:: (not a configured custom property)` : `${def.label} (${def.key}::)`,
     value,
-    onActivate: (anchor) =>
-      openCustomPropertyEditor(ctx, latestEntity(ctx, entity), def, anchor, { hubFilter: !unmapped }),
+    onActivate: (anchor) => rowCtx.editors.openCustom(def, anchor, unmapped),
   })
   el.setAttribute('data-latm-cprop-row', def.key)
   if (unmapped) el.setAttribute('data-latm-cprop-unmapped', 'true')
@@ -409,7 +459,7 @@ function createCustomRow(ctx: UiContext, entity: Entity, row: EntityCustomProper
   return el
 }
 
-function createCustomValueContent(ctx: UiContext, row: EntityCustomPropertyRow): Node[] {
+function createCustomValueContent({ ctx, plainLinks }: RowContext, row: EntityCustomPropertyRow): Node[] {
   const { doc, store } = ctx
   const { def, raw } = row
 
@@ -419,6 +469,7 @@ function createCustomValueContent(ctx: UiContext, row: EntityCustomPropertyRow):
 
   switch (def.type) {
     case 'link': {
+      if (plainLinks) break
       const link = parseLinkValue(raw)
       const href = link && getLinkHref(link.url)
       if (!link || !href) break
@@ -434,6 +485,7 @@ function createCustomValueContent(ctx: UiContext, row: EntityCustomPropertyRow):
       return [a]
     }
     case 'page-link': {
+      if (plainLinks) break
       const pages = readNodePages(def, raw)
       if (pages.length === 0) break
       return [createPageLinksList(ctx, pages)]
@@ -456,7 +508,7 @@ function createCustomValueContent(ctx: UiContext, row: EntityCustomPropertyRow):
     default:
       break
   }
-  // text / number / date, and link / page-link / select values that can't be read as such.
+  // text / number / date, plain links, and link / page-link / select values that can't be read as such.
   const display = formatCustomPropertyDisplay(def, raw, { dateFormat: store.dateFormat })
   return [createTextValue(doc, display, def.type === 'date' ? stripWikiLink(raw) : display)]
 }

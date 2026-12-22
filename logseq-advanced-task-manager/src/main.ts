@@ -35,6 +35,7 @@ import { STYLES } from './styles'
 import { BulkProgressDialog } from './ui/bulkProgress'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
+import { openCreateTaskModal } from './ui/createTaskDialog'
 import { installTitleModifierCursor } from './ui/inlineTitleCell'
 import { destroyLabelTextMeasurers } from './ui/labelFit'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
@@ -42,7 +43,6 @@ import {
   closeActiveModal,
   openConfirmDeleteModal,
   openCreateProjectModal,
-  openCreateTaskModal,
   openPromoteModalForLegacyItem,
   openPromoteTaskModal,
   openTicketConflictModal,

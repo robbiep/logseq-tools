@@ -12,7 +12,8 @@ import { renderEntityPills } from '../ui/entityHeaderShell'
 import { renderEntityPillContent } from '../ui/entityPill'
 import { renderEntityPropertiesTable } from '../ui/entityPropertiesTable'
 import { renderGroupedList } from '../ui/groupedList'
-import { closeActiveModal, openCreateTaskModal } from '../ui/modals'
+import { openCreateTaskModal } from '../ui/createTaskDialog'
+import { closeActiveModal, openCreateProjectModal } from '../ui/modals'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
@@ -238,19 +239,30 @@ describe('Projects pane', () => {
   })
 })
 
-describe('Create modals', () => {
-  it('a button field toggles', async () => {
-    openCreateTaskModal(ctx)
+describe('Create dialogs', () => {
+  it('a New Project button field toggles', async () => {
+    openCreateProjectModal(ctx)
     await expectToggles(() => q('[data-latm-field="status"]'))
   })
 
-  it('a chip field dismisses after an edit replaced its chips', async () => {
-    openCreateTaskModal(ctx)
+  it('a New Project chip field dismisses after an edit replaced its chips', async () => {
+    openCreateProjectModal(ctx)
     const add = () => q('[data-latm-field="labels"] button:last-child')
     await press(add())
     await press(q('.latm-popover .latm-option-item'))
     expect(document.querySelectorAll('[data-latm-field="labels"] .latm-label-chip')).toHaveLength(1)
     await press(add())
+    expect(popovers()).toHaveLength(0)
+  })
+
+  it('a Create Task row toggles, also after an edit re-rendered the table', async () => {
+    openCreateTaskModal(ctx)
+    const labels = () => q('.latm-modal [data-latm-prop-row="labels"] .latm-props-value')
+    await expectToggles(labels)
+    await press(labels())
+    await press(q('.latm-popover .latm-option-item'))
+    expect(popovers()).toHaveLength(1)
+    await press(labels())
     expect(popovers()).toHaveLength(0)
   })
 })
