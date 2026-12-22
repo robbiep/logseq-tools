@@ -332,6 +332,9 @@ describe('deleting', () => {
     button('Delete comment', rows()[0])!.click()
     expect(fake.Editor.removeBlock).not.toHaveBeenCalled()
     expect(document.activeElement).toBe(button('Cancel'))
+    // The question is only in the accessible name; the buttons are all that shows.
+    const group = rows()[0].querySelector('[role="group"][aria-label="Delete this comment?"]')!
+    expect(group.textContent).toBe('DeleteCancel')
     button('Delete')!.click()
     await vi.waitFor(() => expect(bodies()).toEqual(['two']))
     expect(fake.Editor.removeBlock).toHaveBeenCalledExactlyOnceWith('c1')
