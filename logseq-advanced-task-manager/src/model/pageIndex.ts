@@ -1,3 +1,4 @@
+import { COMMENTS_MARKER_KEY } from './comments'
 import { isLogseqReservedPageName } from './logseqPageNames'
 import { normalizePropertyObject } from './properties'
 import type { CustomPropertyPageFilter, EntityType, StatusIconId } from './types'
@@ -168,10 +169,14 @@ export function parseTitleSegments(title: string): TitleSegment[] {
   return segments
 }
 
-/** Every page property key used in the graph (kebab-case, sorted), e.g. for Settings pickers. */
+/**
+ * Every page property key used in the graph (kebab-case, sorted), e.g. for Settings pickers.
+ * Without the plugin's internal comments marker.
+ */
 export function collectPagePropertyKeys(candidates: readonly PageCandidate[]): string[] {
   const keys = new Set<string>()
   for (const c of candidates) for (const k of Object.keys(c.properties)) keys.add(k)
+  keys.delete(COMMENTS_MARKER_KEY)
   return Array.from(keys).sort()
 }
 
@@ -193,6 +198,7 @@ function extractAliases(properties?: Record<string, unknown>): string[] {
 /**
  * Normalize Logseq PageEntity objects into deduplicated searchable candidates.
  * `pagesWithBlocks`: lower-case names of pages that own at least one block (`hasContent`).
+ * Leaves out the page Logseq creates for the plugin's internal comments marker property.
  */
 export function normalizePageEntities(
   pages: RawPageEntity[] | null | undefined,
@@ -207,7 +213,7 @@ export function normalizePageEntities(
     const name = String(page.originalName || page.name || '').trim()
     if (!name) continue
     const lowerName = name.toLowerCase()
-    if (seen.has(lowerName)) continue
+    if (seen.has(lowerName) || lowerName === COMMENTS_MARKER_KEY) continue
     seen.add(lowerName)
 
     out.push({
@@ -353,7 +359,7 @@ export function rankPageMatches(
     isJournal: entry.candidate.isJournal,
   }))
 
-  if (trimmed && !hasExact) {
+  if (trimmed && !hasExact && lowerQuery !== COMMENTS_MARKER_KEY) {
     results.push({
       name: trimmed,
       isNew: true,

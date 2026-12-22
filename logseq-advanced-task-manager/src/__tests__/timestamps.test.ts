@@ -53,6 +53,8 @@ function makeTask(
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
     ...extra,
   }
 }
@@ -85,6 +87,8 @@ function makeProject(
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
     ...extra,
   }
 }

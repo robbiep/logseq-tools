@@ -1,5 +1,25 @@
 import type { BlockEntity, IBatchBlock, PageEntity } from '@logseq/libs/dist/LSPlugin'
-import { formatJournalDateLink, formatTimestamp, parsePlaintextDate } from '../model/dates'
+import {
+  COMMENTS_CONTAINER_CONTENT,
+  editedCommentContent,
+  findCommentsContainers,
+  isCommentsContainerContent,
+  newCommentContent,
+  NO_COMMENTS,
+  normalizeCommentBody,
+  summarizeComments,
+  toCommentRecord,
+  type CommentBlockNode,
+  type CommentRecord,
+  type CommentsContainer,
+  type CommentsSummary,
+} from '../model/comments'
+import {
+  formatJournalDateLink,
+  formatTimestamp,
+  formatTimestampWithSeconds,
+  parsePlaintextDate,
+} from '../model/dates'
 import {
   customPropertyKeyRenameMaps,
   describePageFilterMismatch,
@@ -440,6 +460,8 @@ export class EntityMutations {
     this.block1Writes.clear()
     this.block1TogglePending.clear()
     this.block1ToggleConfirmed.clear()
+    this.commentLocks.clear()
+    this.pendingCommentAdds.clear()
   }
 
   /**
@@ -1009,6 +1031,7 @@ export class EntityMutations {
       // New tasks start unranked: they sort after ranked tasks in custom order.
       order: null,
       ...block1RecordFields(block1Content),
+      ...NO_COMMENTS,
     }
 
     this.store.upsertLocalEntity(record)
@@ -1093,6 +1116,7 @@ export class EntityMutations {
       // New projects start unranked: they sort after ranked projects in manual order.
       order: null,
       ...block1RecordFields(block1Content),
+      ...NO_COMMENTS,
     }
 
     this.store.upsertLocalEntity(record)
@@ -2112,7 +2136,15 @@ export class EntityMutations {
         const page = { uuid: source.uuid, originalName: newPageName, lowerName: newPageName.toLowerCase() }
         const block1 = await steps.writeBlock1(page)
         this.assertGraph(epoch)
-        this.store.upsertFromBlock1(source.uuid, newPageName, block1)
+        // Comments stay on the page: an entity's are known, a regular page's have to be read.
+        let comments: CommentsSummary | null = steps.retired
+        if (!comments && source.uuid) {
+          comments = summarizeComments(
+            findCommentsContainers(await logseq.Editor.getPageBlocksTree(source.uuid))
+          )
+          this.assertGraph(epoch)
+        }
+        this.store.upsertFromBlock1(source.uuid, newPageName, block1, comments ?? NO_COMMENTS)
       })
       // The write failed: show what is on disk.
       if (!this.store.getEntityByPageName(newPageName)) {
@@ -3245,6 +3277,253 @@ export class EntityMutations {
     await logseq.Editor.insertBatchBlock(block1.uuid, blocks, { sibling: true })
   }
 
+  // ---------- Comments (`model/comments.ts`) ----------
+
+  /** Tail of each page's queued comment writes, by lower-cased page uuid. */
+  private readonly commentLocks = new Map<string, Promise<void>>()
+  /** `addComment` calls not settled yet, by page and body. */
+  private readonly pendingCommentAdds = new Map<string, Promise<CommentRecord>>()
+
+  /**
+   * Adds a comment to the Task/Project page `pageName` (a pre-rename name works too) and resolves
+   * it. Creates the page's `## Comments` container with the first comment. A second call with the
+   * same body while the first is still running (a double submit) adds nothing and resolves the same
+   * comment. Throws for a blank body.
+   *
+   * Like every comment write, it stamps the entity's `edited::` in a second write (Block 1), so
+   * `Cmd+Z` undoes the stamp first, then the comment (then, for a first comment, the container).
+   */
+  public addComment(pageName: string, body: string): Promise<CommentRecord> {
+    const text = normalizeCommentBody(body)
+    if (!text) return Promise.reject(new Error('Comment cannot be empty.'))
+    const entity = this.store.getLiveEntity(pageName)
+    const key = `${entity ? this.block1PageKey(entity) : pageName}\n${text}`
+    const pending = this.pendingCommentAdds.get(key)
+    if (pending) return pending
+    const run = this.withCommentPage(pageName, (live, pageUuid, epoch) =>
+      this.addCommentLocked(live, pageUuid, text, epoch)
+    ).finally(() => {
+      if (this.pendingCommentAdds.get(key) === run) this.pendingCommentAdds.delete(key)
+    })
+    this.pendingCommentAdds.set(key, run)
+    return run
+  }
+
+  private async addCommentLocked(
+    entity: EntityRecord,
+    pageUuid: string,
+    body: string,
+    epoch: number
+  ): Promise<CommentRecord> {
+    let blocks = await this.readTopLevelBlocks(pageUuid, epoch)
+    if (blocks.length === 0) {
+      // Also what a deleted or still loading page reads as. Writing Block 1 first throws for those
+      // and otherwise gives the page its properties block, which the comments go below.
+      await this.patchPageBlock1(entity, { edited: this.formatNowTimestamp() }, epoch)
+      blocks = await this.readTopLevelBlocks(pageUuid, epoch)
+      if (blocks.length === 0) throw new Error('The page is still loading. Try again.')
+    }
+
+    // `focus: false` everywhere: Logseq otherwise opens the new block in its editor, taking the
+    // caret from wherever the user is typing (`insertBatchBlock` always does, so it is not used).
+    const containers = findCommentsContainers(blocks)
+    const isNewContainer = containers.length === 0
+    if (isNewContainer) {
+      const created = await logseq.Editor.insertBlock(
+        blocks[blocks.length - 1].uuid,
+        COMMENTS_CONTAINER_CONTENT,
+        { sibling: true, before: false, focus: false }
+      )
+      this.assertGraph(epoch)
+      if (!created?.uuid) throw new Error('Could not create the comments section.')
+      containers.push({ uuid: created.uuid, children: [] })
+    }
+    // The last one, so the new comment ends the list `readComments` returns.
+    const container = containers[containers.length - 1]
+
+    const content = newCommentContent(
+      body,
+      formatTimestampWithSeconds(new Date(), this.store.dateFormat)
+    )
+    let commentUuid: string | undefined
+    try {
+      const inserted = await logseq.Editor.insertBlock(container.uuid, content, {
+        sibling: false,
+        before: false,
+        focus: false,
+      })
+      commentUuid = inserted?.uuid
+      if (!commentUuid) throw new Error('Could not save the comment.')
+    } catch (err) {
+      this.assertGraph(epoch)
+      // Never leave an empty section behind.
+      if (isNewContainer) {
+        await logseq.Editor.removeBlock(container.uuid).catch((cleanupErr) => {
+          console.warn('[logseq-advanced-task-manager] could not remove empty comments section:', cleanupErr)
+        })
+      }
+      throw err
+    }
+    this.assertGraphAfterWrite(epoch)
+    container.children.push({ uuid: commentUuid, content })
+    await this.finishCommentWrite(entity, pageUuid, containers, epoch)
+    return toCommentRecord(commentUuid, content)
+  }
+
+  /**
+   * Replaces a comment's body and stamps its `edited::`; `created::`, `id::` and every other
+   * property of the block are kept. A body that is already the comment's writes nothing. Throws
+   * for a blank body and for a comment that is no longer on the page.
+   */
+  public async editComment(
+    pageName: string,
+    commentUuid: string,
+    body: string
+  ): Promise<CommentRecord> {
+    const text = normalizeCommentBody(body)
+    if (!text) throw new Error('Comment cannot be empty.')
+    return this.withCommentPage(pageName, async (entity, pageUuid, epoch) => {
+      const { containers, found } = await this.findComment(pageUuid, commentUuid, epoch)
+      if (!found) throw new Error('This comment no longer exists.')
+      const current = toCommentRecord(commentUuid, found.block.content)
+      if (current.body === text) return current
+      const content = editedCommentContent(
+        found.block.content ?? '',
+        text,
+        formatTimestampWithSeconds(new Date(), this.store.dateFormat)
+      )
+      await logseq.Editor.updateBlock(commentUuid, content)
+      this.assertGraphAfterWrite(epoch)
+      found.block.content = content
+      await this.finishCommentWrite(entity, pageUuid, containers, epoch)
+      return toCommentRecord(commentUuid, content)
+    })
+  }
+
+  /**
+   * Removes a comment (with any blocks nested in it by hand). The last one goes together with its
+   * container, in one `removeBlock`. A comment that is already gone is not an error.
+   */
+  public deleteComment(pageName: string, commentUuid: string): Promise<void> {
+    return this.withCommentPage(pageName, async (entity, pageUuid, epoch) => {
+      const { containers, found } = await this.findComment(pageUuid, commentUuid, epoch)
+      if (!found) {
+        // Deleted elsewhere: only show what is on the page now.
+        await this.store.refreshPages([entity.originalName])
+        return
+      }
+      const { container, block } = found
+      const isLast = container.children.length === 1
+      await logseq.Editor.removeBlock(isLast ? container.uuid : commentUuid)
+      this.assertGraphAfterWrite(epoch)
+      container.children = container.children.filter((child) => child !== block)
+      const left = containers.filter((c) => !isLast || c !== container)
+      await this.finishCommentWrite(entity, pageUuid, left, epoch)
+    })
+  }
+
+  /**
+   * Runs a comment write of `pageName`'s entity after every earlier one of the same page, so two
+   * writes never both create a container or work from an outdated tree. Waits for a rename in
+   * flight first (renames never wait for comments), and hands `fn` the record as it is named by
+   * then. `fn` may take the page's `withBlock1WriteLock`; nothing holding that may call this.
+   */
+  private async withCommentPage<T>(
+    pageName: string,
+    fn: (entity: EntityRecord, pageUuid: string, epoch: number) => Promise<T>
+  ): Promise<T> {
+    const epoch = this.store.graphEpoch
+    const initial = this.store.getLiveEntity(pageName)
+    if (!initial) throw new Error(`Entity "${pageName}" not found.`)
+    const pageUuid = await this.resolveEntityPageUuid(initial, epoch)
+    const key = pageUuid.toLowerCase()
+    const run = (this.commentLocks.get(key) ?? Promise.resolve()).then(async () => {
+      if (this.isRenaming(initial.ticketId)) await this.whenRenameSettled(initial.ticketId)
+      this.assertGraph(epoch)
+      const entity = this.liveRecord(initial)
+      if (!entity) throw new Error(`Page "${initial.originalName}" no longer exists.`)
+      this.suppressCommentEcho(entity)
+      return fn(entity, pageUuid, epoch)
+    })
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    )
+    this.commentLocks.set(key, tail)
+    void tail.then(() => {
+      if (this.commentLocks.get(key) === tail) this.commentLocks.delete(key)
+    })
+    return run
+  }
+
+  /** Keeps `DbChangeProcessor` from handling a comment write as the user's own edit. */
+  private suppressCommentEcho(entity: EntityRecord): void {
+    this.suppressEditedTouch(entity.originalName)
+    if (entity.entityType === 'task') this.todoSync.suppress(`page:${entity.lowerName}`)
+  }
+
+  private async readTopLevelBlocks(pageUuid: string, epoch: number): Promise<BlockEntity[]> {
+    const tree = await logseq.Editor.getPageBlocksTree(pageUuid)
+    this.assertGraph(epoch)
+    return Array.isArray(tree) ? tree : []
+  }
+
+  /** A page's comments containers as on disk, and the comment `uuid` in them (`null`: gone). */
+  private async findComment(
+    pageUuid: string,
+    uuid: string,
+    epoch: number
+  ): Promise<{
+    containers: CommentsContainer[]
+    found: { container: CommentsContainer; block: CommentBlockNode } | null
+  }> {
+    const blocks = await this.readTopLevelBlocks(pageUuid, epoch)
+    // Not "gone": Logseq can briefly report no blocks while it re-reads the page's file.
+    if (blocks.length === 0) throw new Error('The page is still loading. Try again.')
+    const containers = findCommentsContainers(blocks)
+    for (const container of containers) {
+      const block = container.children.find((child) => sameUuid(child.uuid, uuid))
+      if (block) return { containers, found: { container, block } }
+    }
+    return { containers, found: null }
+  }
+
+  /**
+   * After a comment write landed: stamps the entity's `edited::` and puts the page's comments, as
+   * the write left them (`containers`), and their count in the store, with one notification. The
+   * comment itself is saved by now, so a failing stamp is only logged: reporting it would make the
+   * user submit the comment again.
+   */
+  private async finishCommentWrite(
+    entity: EntityRecord,
+    pageUuid: string,
+    containers: CommentsContainer[],
+    epoch: number
+  ): Promise<void> {
+    const nowTs = this.formatNowTimestamp()
+    this.suppressCommentEcho(entity)
+    let block1: string | null = null
+    try {
+      block1 = await this.patchPageBlock1(entity, { edited: nowTs }, epoch)
+    } catch (err) {
+      this.assertGraphAfterWrite(epoch)
+      console.error(
+        `[logseq-advanced-task-manager] could not stamp edited:: of "${entity.originalName}" after a comment change:`,
+        err
+      )
+    }
+    this.assertGraphAfterWrite(epoch)
+
+    this.store.setLocalComments(pageUuid, containers)
+    const live = this.liveRecord(entity)
+    if (!live) return
+    this.store.upsertLocalEntity({
+      ...live,
+      ...summarizeComments(containers),
+      ...(block1 !== null ? { editedAt: nowTs, ...this.block1FieldsForStore(live, block1) } : {}),
+    })
+  }
+
   /**
    * Reads an entity page's live block tree and serializes it as Markdown (U-99).
    */
@@ -3264,6 +3543,7 @@ export class EntityMutations {
    * Reads an entity page for Clone (F1.8): Block 1's raw properties, and its note blocks
    * (everything below Block 1) as an `insertBatchBlock` batch. `id::` lines are dropped so the copies get fresh UUIDs (two
    * blocks with one UUID corrupt the graph); `((refs))` keep pointing at the original blocks.
+   * Comments are left out: they are the original's discussion, not part of its notes.
    */
   private async readPageForCopy(
     entity: EntityRecord,
@@ -3289,7 +3569,7 @@ export class EntityMutations {
         ...(children.length > 0 ? { children: children.map(toBatch) } : {}),
       }
     }
-    const batch = blocks.map(toBatch)
+    const batch = blocks.filter((b) => !isCommentsContainerContent(b.content)).map(toBatch)
     // A page holding only the blank starter note copies as a fresh blank note.
     const blankOnly = batch.length === 1 && !batch[0].content.trim() && !batch[0].children
     return { properties, bodyBlocks: blankOnly ? [] : batch }

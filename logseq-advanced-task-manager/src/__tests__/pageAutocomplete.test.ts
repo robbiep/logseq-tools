@@ -255,6 +255,8 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
         propsExpanded: false,
         tasksExpanded: false,
         customProperties: {},
+        commentCount: 0,
+        commentsBlockUuid: null,
       },
       titleChanged: false,
     }))
@@ -278,6 +280,8 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
         propsExpanded: false,
         tasksExpanded: false,
         customProperties: {},
+        commentCount: 0,
+        commentsBlockUuid: null,
       },
       titleChanged: false,
     }))

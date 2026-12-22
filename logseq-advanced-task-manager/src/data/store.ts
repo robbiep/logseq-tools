@@ -1,4 +1,16 @@
 import type { PageEntity } from '@logseq/libs/dist/LSPlugin'
+import {
+  COMMENTS_MARKER_KEY,
+  findCommentsContainers,
+  isCommentsContainerContent,
+  primaryContainerUuid,
+  NO_COMMENTS,
+  readComments,
+  summarizeComments,
+  type CommentRecord,
+  type CommentsContainer,
+  type CommentsSummary,
+} from '../model/comments'
 import { normalizeLogseqStartOfWeek } from '../model/dates'
 import {
   createEmptyGraphState,
@@ -43,7 +55,7 @@ import {
   type ReadGraphStateStatus,
 } from './graphState'
 import { isGraphChangedError } from './graphChanged'
-import { pageTreeId, sameUuid } from './uuid'
+import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
 
 type StoreListener = () => void
 
@@ -88,6 +100,50 @@ type PendingStoreChange =
   | { kind: 'task-updated'; lowerName: string; prev: TaskRecord; next: TaskRecord }
 
 const FULL_CHANGE: PendingStoreChange = { kind: 'full' }
+
+/** Entities whose loaded comments are kept in memory (`TaskManagerStore.loadComments`). */
+const MAX_CACHED_COMMENT_PAGES = 50
+
+/**
+ * What the startup query reads of each comments container: its own block, the page it sits on, and
+ * its children as bare ids, so no comment body is loaded. DataScript follows these links entity by
+ * entity; the equivalent joins would scan every block. (A pull returns at most 1000 children; the
+ * count is exact once the page is read.)
+ */
+const COMMENT_CONTAINER_PULL =
+  '(pull ?c [:block/uuid :block/content {:block/parent [:block/name]} {:block/_parent [:db/id]}])'
+
+/** Containers via the page Logseq indexes the marker property under (`:block/refs`). */
+const COMMENT_CONTAINERS_QUERY = `
+  [:find ${COMMENT_CONTAINER_PULL}
+   :where
+   [?ref :block/name "${COMMENTS_MARKER_KEY}"]
+   [?c :block/refs ?ref]]
+`
+
+/** The same without that index, for graphs with `:property-pages/enabled? false`; a full scan. */
+const COMMENT_CONTAINERS_SCAN_QUERY = `
+  [:find ${COMMENT_CONTAINER_PULL}
+   :where
+   [?c :block/properties ?props]
+   [(get ?props :${COMMENTS_MARKER_KEY}) ?marker]]
+`
+
+/** A page's loaded comments and the primary container they were read from. */
+interface LoadedComments {
+  comments: CommentRecord[]
+  containerUuid: string | null
+  /** When a local write left these comments, until a read of the page confirms it. */
+  writtenAt?: number
+}
+
+/** A pulled container as Logseq's plugin API returns it (keywords become plain names). */
+interface PulledCommentContainer {
+  uuid?: unknown
+  content?: string
+  parent?: { name?: string } | null
+  _parent?: unknown[]
+}
 
 interface PreBlockRow {
   pageLower: string
@@ -205,6 +261,18 @@ export class TaskManagerStore {
    * without one is treated as meaningfully changed (stamped, as before U-7).
    */
   private stampedContentSignatures = new Map<string, string>()
+  /**
+   * Loaded comments by lower-cased page uuid (which a rename keeps), least recently used first,
+   * at most `MAX_CACHED_COMMENT_PAGES`. Only pages in here have their comments kept current by
+   * `refreshPages`; every other record just carries its `CommentsSummary`.
+   */
+  private commentCache = new Map<string, LoadedComments>()
+  private commentLoads = new Map<string, Promise<CommentRecord[]>>()
+  /**
+   * How often a page's comments were written locally. A tree read that started before such a write
+   * holds the old comments, so it must not replace the cached ones.
+   */
+  private commentWrites = new Map<string, number>()
   /** Pages whose `primeContentBaseline` read is in flight (one read per page at a time). */
   private primingContentBaselines = new Set<string>()
   private recheckTimer: ReturnType<typeof setTimeout> | null = null
@@ -815,6 +883,9 @@ export class TaskManagerStore {
     this.cancelUnconfirmedRechecks()
     this.contentSignatures.clear()
     this.stampedContentSignatures.clear()
+    this.commentCache.clear()
+    this.commentLoads.clear()
+    this.commentWrites.clear()
     this.hasHydratedGraph = false
     this.lastHydratedGraphUrl = null
     this.lastHydratedGraphName = null
@@ -910,9 +981,10 @@ export class TaskManagerStore {
 
       await this.refreshUserConfigs()
       if (epoch !== this.epoch) return staleResult()
-      const [pages, preBlocksResult, tasksGraphState] = await Promise.all([
+      const [pages, preBlocksResult, commentSummaries, tasksGraphState] = await Promise.all([
         logseq.Editor.getAllPages(),
         this.queryPreBlocks(),
+        this.queryCommentSummaries(),
         this.graphPersistence.readFromTasksPage(this.settings.defaultHubGroupBy),
       ])
       if (epoch !== this.epoch) return staleResult()
@@ -1016,7 +1088,11 @@ export class TaskManagerStore {
         if (!parsed) continue
 
         const block1Content = preBlocksResult.map.get(parsed.lowerName) ?? null
-        const record = this.buildEntityRecord(page, block1Content)
+        const comments = commentSummaries
+          ? commentSummaries.get(parsed.lowerName)
+          : // The query failed: keep what is known instead of dropping every count.
+            this.getEntityByPageName(parsed.lowerName)
+        const record = this.buildEntityRecord(page, block1Content, comments ?? NO_COMMENTS)
         if (!record) continue
 
         if (record.entityType === 'task') {
@@ -1049,6 +1125,7 @@ export class TaskManagerStore {
       this.projectsByLower = nextProjects
       this.rebuildTicketIndex()
       this.rebuildLabels()
+      this.dropOutdatedComments()
 
       if (pages.length > 0) {
         this.hasHydratedGraph = true
@@ -1150,14 +1227,21 @@ export class TaskManagerStore {
       // The page was deleted (or moved) externally.
       return this.applyLocalRemove(name)
     }
+    const commentWrites = this.commentWriteCount(page.uuid)
     const blocks = await logseq.Editor.getPageBlocksTree(pageTreeId(page, name))
     if (epoch !== this.epoch) return false
     const block1Content = blocks?.[0]?.content ?? null
+    // A `null` tree is Logseq still indexing, not a page without comments.
+    const containers = Array.isArray(blocks) ? findCommentsContainers(blocks) : null
+    const comments = containers
+      ? summarizeComments(containers)
+      : (this.getEntityByPageName(lowerName) ?? NO_COMMENTS)
     // Status, timestamps, history and rank all come from Block 1, so a refresh after an
     // undo/redo brings every one of them back in step. Never writes (refreshes can be
     // undo/redo echoes).
-    const record = this.buildEntityRecord(page, block1Content)
+    const record = this.buildEntityRecord(page, block1Content, comments)
     if (!record) return false
+    if (containers && this.rejectsStaleComments(page.uuid, containers, name)) return false
     // A stale read of a page just written locally: keep the local state; a re-read is
     // scheduled. See `unconfirmedWrites`.
     if (this.rejectsReadForUnconfirmedWrite(lowerName, record)) return false
@@ -1170,6 +1254,11 @@ export class TaskManagerStore {
     if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
       // Read result, not a local write: no revision stamp.
       this.noteEntityReplaced(this.applyLocalUpsert(record), record)
+      changed = true
+    }
+    if (containers && this.refreshCachedComments(page.uuid, containers, commentWrites)) {
+      // An edited body changes no record field, but open comment views still have to update.
+      if (!changed) this.noteEntityReplaced(record, record)
       changed = true
     }
     // Only once the moved record is cached under its new name (M-08): the listener's link
@@ -1270,9 +1359,18 @@ export class TaskManagerStore {
     }
   }
 
-  /** Caches `pageName` as its just-written `block1` describes it; ignores regular pages. */
-  public upsertFromBlock1(uuid: string | undefined, pageName: string, block1: string): void {
-    const record = this.buildEntityRecord({ uuid, originalName: pageName } as PageEntity, block1)
+  /**
+   * Caches `pageName` as its just-written `block1` describes it, with the page's `comments`;
+   * ignores regular pages.
+   */
+  public upsertFromBlock1(
+    uuid: string | undefined,
+    pageName: string,
+    block1: string,
+    comments: CommentsSummary
+  ): void {
+    const page = { uuid, originalName: pageName } as PageEntity
+    const record = this.buildEntityRecord(page, block1, comments)
     if (record) this.upsertLocalEntity(record)
   }
 
@@ -1333,7 +1431,12 @@ export class TaskManagerStore {
    * (B2.6) deliberately reverts or reapplies the plugin's own write, and must show at once.
    */
   public dropUnconfirmedWrites(pageNames: Iterable<string>): void {
-    for (const name of pageNames) this.unconfirmedWrites.delete(name.trim().toLowerCase())
+    for (const name of pageNames) {
+      this.unconfirmedWrites.delete(name.trim().toLowerCase())
+      const uuid = this.getEntityByPageName(name)?.uuid
+      const loaded = uuid ? this.commentCache.get(uuid.toLowerCase()) : undefined
+      if (loaded) delete loaded.writtenAt
+    }
   }
 
   /** Cancels the pending re-read of `scheduleUnconfirmedRecheck` (graph switch, unload). */
@@ -1528,7 +1631,11 @@ export class TaskManagerStore {
    * by uuid, and caching it would add a second record for the ticket ID (a false duplicate that
    * the reconciler and the `edited::` stamper would then act on).
    */
-  private buildEntityRecord(page: PageEntity, block1Content: string | null): EntityRecord | null {
+  private buildEntityRecord(
+    page: PageEntity,
+    block1Content: string | null,
+    { commentCount, commentsBlockUuid }: Readonly<CommentsSummary>
+  ): EntityRecord | null {
     if (!page.uuid) return null
     const originalName = page.originalName || page.name
     const parsed = parseEntityPageName(originalName)
@@ -1581,6 +1688,8 @@ export class TaskManagerStore {
         tasksExpanded: meta.tasksExpanded === true,
         customProperties,
         clones,
+        commentCount,
+        commentsBlockUuid,
       }
     }
 
@@ -1609,6 +1718,202 @@ export class TaskManagerStore {
       tasksExpanded: meta.tasksExpanded === true,
       customProperties,
       clones,
+      commentCount,
+      commentsBlockUuid,
+    }
+  }
+
+  /**
+   * Comment counts and container uuids of every page that has comments, by lower-cased page name,
+   * without reading comment bodies or page trees. `null` when they could not be read.
+   */
+  private async queryCommentSummaries(): Promise<Map<string, CommentsSummary> | null> {
+    try {
+      let rows = await this.pullCommentContainers(COMMENT_CONTAINERS_QUERY)
+      if (rows.length === 0 && (await this.arePropertyPagesDisabled())) {
+        rows = await this.pullCommentContainers(COMMENT_CONTAINERS_SCAN_QUERY)
+      }
+      const summaries = new Map<string, CommentsSummary>()
+      for (const row of rows) {
+        // Only a page has a name: a container nested in another block doesn't count, nor does a
+        // block that merely links to the marker's page.
+        const pageLower = row.parent?.name?.toLowerCase()
+        const uuid = normalizeUuid(row.uuid)
+        if (!pageLower || !uuid || !isCommentsContainerContent(row.content)) continue
+        // Known already: several containers on one page (a sync conflict).
+        const known = summaries.get(pageLower)
+        summaries.set(pageLower, {
+          commentCount: (known?.commentCount ?? 0) + (row._parent?.length ?? 0),
+          commentsBlockUuid: primaryContainerUuid([known?.commentsBlockUuid ?? uuid, uuid]),
+        })
+      }
+      return summaries
+    } catch (err) {
+      console.warn('[logseq-advanced-task-manager] comment count query failed:', err)
+      return null
+    }
+  }
+
+  private async pullCommentContainers(query: string): Promise<PulledCommentContainer[]> {
+    const rows = (await logseq.DB.datascriptQuery(query)) as unknown
+    if (!Array.isArray(rows)) return []
+    return rows
+      .map((row: unknown): unknown => (Array.isArray(row) ? row[0] : row))
+      .filter((row): row is PulledCommentContainer => typeof row === 'object' && row !== null)
+  }
+
+  /** Whether the graph's config stops Logseq from indexing property names as pages. */
+  private async arePropertyPagesDisabled(): Promise<boolean> {
+    if (typeof logseq.App.getCurrentGraphConfigs !== 'function') return false
+    return (await logseq.App.getCurrentGraphConfigs('property-pages/enabled?')) === false
+  }
+
+  // ---------- Comments (loaded on demand) ----------
+
+  /** `entity`'s comments if they are loaded, oldest first; `null` when `loadComments` must run. */
+  public getCachedComments(entity: Pick<EntityRecord, 'uuid'>): readonly CommentRecord[] | null {
+    return this.commentCache.get(entity.uuid?.toLowerCase() ?? '')?.comments ?? null
+  }
+
+  /**
+   * The comments of the Task/Project page `pageName` (a pre-rename name works too), oldest first:
+   * from memory, else read from the page once. `refreshPages` then keeps them current (hand edits,
+   * sync, undo/redo) and notifies. Resolves `[]` for a page that is not an entity, is still being
+   * indexed, or whose graph was closed meanwhile. Rejects when Logseq can't be read.
+   */
+  public async loadComments(pageName: string): Promise<readonly CommentRecord[]> {
+    const uuid = this.getLiveEntity(pageName)?.uuid
+    if (!uuid) return []
+    const key = uuid.toLowerCase()
+    const cached = this.commentCache.get(key)
+    if (cached) {
+      this.cacheComments(key, cached)
+      return cached.comments
+    }
+    const pending = this.commentLoads.get(key)
+    if (pending) return pending
+    const load = this.readPageComments(uuid, key).finally(() => {
+      if (this.commentLoads.get(key) === load) this.commentLoads.delete(key)
+    })
+    this.commentLoads.set(key, load)
+    return load
+  }
+
+  private async readPageComments(uuid: string, key: string): Promise<CommentRecord[]> {
+    const epoch = this.epoch
+    const writes = this.commentWriteCount(key)
+    const blocks = await logseq.Editor.getPageBlocksTree(uuid)
+    if (epoch !== this.epoch || !Array.isArray(blocks)) return []
+    const written = this.commentCache.get(key)
+    if (written && this.commentWriteCount(key) !== writes) return written.comments
+    const containers = findCommentsContainers(blocks)
+    const comments = readComments(containers)
+    const summary = summarizeComments(containers)
+    this.cacheComments(key, { comments, containerUuid: summary.commentsBlockUuid })
+
+    // The page tree is the truth: correct a count the startup query got wrong or could not read.
+    const record = this.getEntityByUuid(uuid)
+    if (
+      record &&
+      (record.commentCount !== summary.commentCount ||
+        record.commentsBlockUuid !== summary.commentsBlockUuid)
+    ) {
+      const next = { ...record, ...summary }
+      if (!this.rejectsReadForUnconfirmedWrite(record.lowerName, next)) {
+        this.noteEntityReplaced(this.applyLocalUpsert(next), next)
+        this.deliver()
+      }
+    }
+    return comments
+  }
+
+  /**
+   * Stores a page's comments `containers` as a mutation just left them. The caller updates the
+   * entity record (`upsertLocalEntity`), which notifies.
+   */
+  public setLocalComments(pageUuid: string, containers: ReadonlyArray<CommentsContainer>): void {
+    const key = pageUuid.toLowerCase()
+    this.commentWrites.set(key, this.commentWriteCount(key) + 1)
+    this.cacheComments(key, {
+      comments: readComments(containers),
+      containerUuid: summarizeComments(containers).commentsBlockUuid,
+      writtenAt: Date.now(),
+    })
+  }
+
+  /**
+   * `rejectsReadForUnconfirmedWrite` for the comments of a page read: an edited body changes no
+   * record field (`edited::` only within the same minute), so the records can agree although the
+   * read is older than the edit.
+   */
+  private rejectsStaleComments(
+    pageUuid: string,
+    containers: ReadonlyArray<CommentsContainer>,
+    pageName: string
+  ): boolean {
+    const cached = this.commentCache.get(pageUuid.toLowerCase())
+    if (cached?.writtenAt === undefined) return false
+    const dueAt = cached.writtenAt + this.localWriteConfirmMs
+    if (
+      Date.now() >= dueAt ||
+      JSON.stringify(cached.comments) === JSON.stringify(readComments(containers))
+    ) {
+      delete cached.writtenAt
+      return false
+    }
+    this.scheduleUnconfirmedRecheck(pageName.trim().toLowerCase(), pageName, dueAt)
+    return true
+  }
+
+  private commentWriteCount(pageUuid: string): number {
+    return this.commentWrites.get(pageUuid.toLowerCase()) ?? 0
+  }
+
+  /** Caches `loaded` as the most recently used entry and evicts the least recently used one. */
+  private cacheComments(key: string, loaded: LoadedComments): void {
+    this.commentCache.delete(key)
+    this.commentCache.set(key, loaded)
+    if (this.commentCache.size <= MAX_CACHED_COMMENT_PAGES) return
+    for (const oldest of this.commentCache.keys()) {
+      this.commentCache.delete(oldest)
+      break
+    }
+  }
+
+  /**
+   * Replaces a page's cached comments with those in `containers`, read when `writes` local writes had
+   * been made. Returns whether they changed; does nothing for a page whose comments aren't loaded.
+   */
+  private refreshCachedComments(
+    pageUuid: string,
+    containers: ReadonlyArray<CommentsContainer>,
+    writes: number
+  ): boolean {
+    const key = pageUuid.toLowerCase()
+    const cached = this.commentCache.get(key)
+    if (!cached || this.commentWriteCount(key) !== writes) return false
+    const comments = readComments(containers)
+    // Set in place: a background refresh is not a use.
+    this.commentCache.set(key, {
+      comments,
+      containerUuid: summarizeComments(containers).commentsBlockUuid,
+    })
+    return JSON.stringify(cached.comments) !== JSON.stringify(comments)
+  }
+
+  /**
+   * After a hydration: forgets loaded comments that no longer match their record. A re-index gives
+   * pages and blocks new uuids, so editing by the old ones would fail.
+   */
+  private dropOutdatedComments(): void {
+    for (const [key, { comments, containerUuid }] of this.commentCache) {
+      const record = this.getEntityByUuid(key)
+      if (
+        record?.commentCount !== comments.length ||
+        record.commentsBlockUuid !== containerUuid
+      ) {
+        this.commentCache.delete(key)
+      }
     }
   }
 

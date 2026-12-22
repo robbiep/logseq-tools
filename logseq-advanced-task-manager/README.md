@@ -141,6 +141,24 @@ Machine-local behavior preferences remain in Logseq's Plugin Settings (and the *
 - `showNotifications`: Show plugin toast notifications at all (`true`); when `false`, no toast shows whatever the group settings say.
 - `showErrorNotifications` / `showInfoNotifications`: Show the **Errors** (errors and warnings) and **Info** (confirmations and notices) toasts (both `true`).
 
+### Comments
+
+Comments on a Task or Project are ordinary blocks on its own page, so they sync, search and link like any other note. (This is the storage only; the plugin has no comments UI yet.) They sit below one folded `## Comments` block, which is added with the first comment and removed with the last:
+
+```markdown
+- ## Comments
+  latm-comments:: true
+  collapsed:: true
+  - Waiting for [[Jane Doe]] to confirm the date
+    created:: Dec 4th, 2026 16:45:09
+    edited:: Dec 4th, 2026 16:52:31
+```
+
+- The `latm-comments:: true` line marks the section. Keep it when editing by hand; a `## Comments` heading of your own without it is left alone. Every block directly below the section counts as a comment.
+- Adding, editing or deleting a comment also updates the page's own `edited::`, as a separate `Cmd+Z` step.
+- A line starting with `- ` is saved as `• `, because Logseq would otherwise split the comment into several blocks. Lines that start with `# ` or look like `key:: value`, and a `TODO`, `DONE` or similar at the start of a comment, are kept as text with an invisible character, so a comment never becomes a task. Code blocks are saved as typed, except that below a list their `- `, `# ` and `key::` lines get that character too.
+- **Clone** does not copy comments; converting between Task, Project and page keeps them.
+
 ## Manual Logseq OG Smoke-Test Checklist
 
 - [ ] Load unpacked plugin in Logseq OG (`Settings → Advanced → Developer mode` → `Plugins → Load unpacked plugin`).
