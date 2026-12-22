@@ -67,8 +67,8 @@ export interface CommentsBlockGuard {
  * - An editor that opens in one anyway could never take focus, so keys would go nowhere: it moves
  *   to the next displayed block in the direction the caret came from, or back.
  * - `Delete` at the end of the note above would append the block (heading, marker) to that note, and
- *   `Tab` in the note below would nest it as a comment: Logseq picks both neighbors from its
- *   database, hidden or not. Neither key does anything there.
+ *   `Tab` in the note below, or with that note selected, would nest it as a comment: Logseq picks
+ *   both neighbors from its database, hidden or not. Neither key does anything there.
  *
  * `exitEditing` is called when no block is left to move to.
  */
@@ -126,8 +126,16 @@ export function guardHiddenCommentsBlock(
     if (e.key !== 'Delete' && e.key !== 'Tab') return
     if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
     const input = asHostElement(e.target)
-    const blockEl = input?.closest<HTMLElement>('.page-blocks-inner .ls-block')
-    if (!blockEl || input?.tagName !== 'TEXTAREA') return
+    const isTextField = Boolean(input?.closest('input, textarea, select, [contenteditable="true"]'))
+    // With blocks selected instead of edited, focus is usually on the body, and Logseq indents the
+    // selection below whatever precedes its first block.
+    const blockEl = isTextField
+      ? input?.closest<HTMLElement>('.page-blocks-inner .ls-block')
+      : e.key === 'Tab'
+        ? ownBlocks().find((el) => el.classList.contains('selected'))
+        : null
+    if (!blockEl || !rootEl.contains(blockEl)) return
+    if (isTextField && input?.tagName !== 'TEXTAREA') return
 
     let neighbor: HTMLElement | undefined
     if (e.key === 'Delete') {
@@ -146,13 +154,15 @@ export function guardHiddenCommentsBlock(
   }
 
   rootEl.addEventListener('focusin', onFocusIn)
-  // Capture: before Logseq's own handlers, on the editor and on the window.
-  rootEl.addEventListener('keydown', onKeyDown, true)
+  // Capture: before Logseq's own handlers, on the editor and on the window. On the document, since
+  // keys pressed with blocks selected don't pass through `rootEl`.
+  const doc = rootEl.ownerDocument
+  doc.addEventListener('keydown', onKeyDown, true)
   return {
     check,
     destroy: () => {
       rootEl.removeEventListener('focusin', onFocusIn)
-      rootEl.removeEventListener('keydown', onKeyDown, true)
+      doc.removeEventListener('keydown', onKeyDown, true)
     },
   }
 }

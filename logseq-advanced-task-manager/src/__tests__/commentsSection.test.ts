@@ -346,11 +346,13 @@ describe('editing around the hidden block', () => {
     // Logseq needs a moment to move the editor: later scans must not repeat the request.
     manager.syncPageBlocks()
   }
-  const press = (id: string, key: string, init: KeyboardEventInit = {}) => {
+  const press = (id: string, key: string, init: KeyboardEventInit = {}) =>
+    pressOn(native(id).querySelector('textarea')!, key, init)
+  const pressOn = (target: Element, key: string, init: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
     const reachedLogseq = vi.fn()
     window.addEventListener('keydown', reachedLogseq)
-    native(id).querySelector('textarea')!.dispatchEvent(event)
+    target.dispatchEvent(event)
     window.removeEventListener('keydown', reachedLogseq)
     return reachedLogseq.mock.calls.length > 0 ? 'handled by Logseq' : 'stopped'
   }
@@ -411,6 +413,30 @@ describe('editing around the hidden block', () => {
     expect(press('below', 'Tab', { shiftKey: true })).toBe('handled by Logseq')
     expect(press('last', 'Tab')).toBe('handled by Logseq')
     expect(press('note', 'Tab')).toBe('handled by Logseq')
+  })
+
+  it('stops Tab for selected notes that would become comments', async () => {
+    render(PROPS + block('note') + container() + block('below', 'Below', children(block('child'))) + block('last'))
+    await manager.sync()
+    const pressSelected = (ids: string[], init: KeyboardEventInit = {}, target: Element = document.body) => {
+      main().querySelectorAll('.selected').forEach((el) => el.classList.remove('selected'))
+      ids.forEach((id) => native(id).classList.add('selected'))
+      return pressOn(target, 'Tab', init)
+    }
+    expect(pressSelected(['below', 'child'])).toBe('stopped')
+    expect(pressSelected(['below', 'child', 'last'])).toBe('stopped')
+    expect(pressSelected(['below'], { shiftKey: true })).toBe('handled by Logseq')
+    expect(pressSelected(['child'])).toBe('handled by Logseq')
+    expect(pressSelected(['last'])).toBe('handled by Logseq')
+    expect(pressSelected(['note'])).toBe('handled by Logseq')
+    expect(pressSelected([])).toBe('handled by Logseq')
+    // Typing elsewhere is not the outliner's business.
+    const search = document.body.appendChild(document.createElement('input'))
+    expect(pressSelected(['below'], {}, search)).toBe('handled by Logseq')
+
+    manager.destroy()
+    native('box').classList.add(HIDDEN_COMMENTS_BLOCK_CLASS)
+    expect(pressSelected(['below'])).toBe('handled by Logseq')
   })
 })
 

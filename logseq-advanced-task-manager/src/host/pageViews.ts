@@ -670,7 +670,8 @@ export class PageViewsManager {
    * `## Comments` block (T-21183.4) and the `Add description...` placeholder (U-94).
    * `HostDomObserver` calls it synchronously on each mutation batch (pre-paint), so a page that
    * just gained a body block (Enter or click in the blank first bullet) never paints the
-   * placeholder for a frame before the debounced `sync()` runs. Cheap: stops at the first top-level
+   * placeholder for a frame before the debounced `sync()` runs. It therefore has to stay cheap: one
+   * query over the page's rendered property rows, then a walk that stops at the first top-level
    * block that rules the placeholder out.
    */
   public syncPageBlocks(): void {
