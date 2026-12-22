@@ -272,6 +272,24 @@ export const STYLES = `
   display: none !important;
 }
 
+/* U-116: "T-2 cloned as" before a clone's pill in its source's Linked References
+   (host/cloneIndicators.ts). The flex line keeps both on one row; a long pill title truncates. */
+.references :has(> .latm-clone-indicator) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.latm-clone-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--ls-primary-text-color, inherit);
+}
+
 /* Hide native page properties on Task & Project pages (main view & right sidebar) */
 .latm-hide-page-props :is(.page-blocks-inner, .sidebar-item-content) .pre-block:not(.ls-block .ls-block):not(.embed-page .pre-block):not(.references .pre-block),
 .latm-hide-page-props :is(.page-blocks-inner, .sidebar-item-content) .page-properties:not(.ls-block .ls-block .page-properties):not(.embed-page .page-properties):not(.references .page-properties),

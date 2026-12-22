@@ -123,6 +123,8 @@ export class HostDomObserver {
         if (mutations.some(mutationTouchesRightSidebar)) {
           this.pageViews.syncRightSidebarPages()
         }
+        // U-116: after the sidebar mounts it depends on.
+        this.pageViews.syncCloneIndicators()
         if (this.searchResults && mutations.some(mutationTouchesSearchUi)) {
           this.searchResults.scan()
         }
