@@ -267,6 +267,12 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
 - Each comment holds its Markdown body plus `created::` and `edited::` with second precision. Editing keeps `created::`, `id::` and unknown properties. A multi-line body stays one block when Logseq re-indexes the page.
 - Adding, editing or deleting a comment updates the entity's `edited::`.
 - Startup reads only counts and container uuids; comment bodies load on demand and follow external changes and undo/redo.
+- Comment bodies render these, and leave everything else (HTML, headings, list markers) as typed text:
+  - `[[Page]]`, `[label]([[Page]])`, `#tag` and `#[[Multi Word Tag]]` open the page; `Shift+Click` opens it in the Right Sidebar.
+  - Links to Tasks and Projects are pills with the entity's current status and title, even when the link has a name from before a rename.
+  - `((block-uuid))` shows the block's first line and opens the block; it stays plain text when the block doesn't exist.
+  - `[text](url)` and bare URLs open in a new tab (`noopener noreferrer`), only for `http:`, `https:` and `mailto:`. Other targets stay visible as text. Images are never loaded: `![alt](url)` shows as `!` and a link.
+  - `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==`, `` `code` ``, fenced code blocks, `>` quotes and line breaks. A comment's text is never inserted as HTML.
 
 ---
 
@@ -542,6 +548,7 @@ logseq-advanced-task-manager/
     ├── model/                           # 100% pure logic (zero @logseq/libs or DOM imports)
     │   ├── breadcrumb.ts                # Task ancestor chain and the plan that fits it on one line (RED-10)
     │   ├── commentJson.ts               # HTML-comment-safe JSON serialization
+    │   ├── commentMarkdown.ts           # Comment body Markdown -> syntax tree (links, formatting, URL allowlist)
     │   ├── comments.ts                  # Comment blocks: parse, serialize, containers, summaries
     │   ├── contentSignature.ts          # Meaningful-content signature, so blank edits never stamp edited::
     │   ├── convertEntity.ts             # Status & property mapping of Task/Project conversions
@@ -595,6 +602,7 @@ logseq-advanced-task-manager/
     ├── ui/                              # Vanilla TypeScript DOM components
     │   ├── bulkProgress.ts              # Bulk operation progress dialog
     │   ├── chips.ts                     # Removable chips & type-then-Enter input
+    │   ├── commentBody.ts               # Safe DOM rendering of a comment body, live Task/Project pills
     │   ├── context.ts                   # UiContext passed to all components
     │   ├── conversion.ts                # Starts conversions and reports their outcome
     │   ├── customPropertiesSettings.ts  # Settings → Custom Properties tab

@@ -105,19 +105,27 @@ function splitLines(text: string): string[] {
 }
 
 /**
- * For each line, whether it is part of a closed fenced code block (delimiters included), as
- * Logseq's parser sees it: the first later line starting with either marker closes a fence, and an
+ * The closed fenced code blocks among `lines` (indexes of their delimiter lines), as Logseq's
+ * parser sees them: the first later line starting with either marker closes a fence, and an
  * unclosed fence is plain text.
  */
-function fencedLines(lines: readonly string[]): boolean[] {
-  const fenced = lines.map(() => false)
+export function findCodeFences(lines: readonly string[]): Array<{ open: number; close: number }> {
+  const fences: Array<{ open: number; close: number }> = []
   for (let i = 0; i < lines.length; i++) {
     if (!FENCE_RE.test(lines[i])) continue
-    const close = lines.findIndex((line, j) => j > i && FENCE_RE.test(line))
-    if (close === -1) break
-    fenced.fill(true, i, close + 1)
+    let close = i + 1
+    while (close < lines.length && !FENCE_RE.test(lines[close])) close++
+    if (close === lines.length) break
+    fences.push({ open: i, close })
     i = close
   }
+  return fences
+}
+
+/** For each line, whether it is part of a closed fenced code block (delimiters included). */
+function fencedLines(lines: readonly string[]): boolean[] {
+  const fenced = lines.map(() => false)
+  for (const { open, close } of findCodeFences(lines)) fenced.fill(true, open, close + 1)
   return fenced
 }
 

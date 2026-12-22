@@ -201,6 +201,23 @@ async function main(): Promise<void> {
     reportFailure({ showToast }, opening, 'Could not open page')
   }
 
+  const getBlockContent = async (blockUuid: string): Promise<string | null> => {
+    const block = await logseq.Editor.getBlock(blockUuid)
+    return block?.content ?? null
+  }
+
+  // Looked up first: like an unknown page name, Logseq would open an unknown uuid as a new page.
+  const openBlock = (blockUuid: string, shiftKey = false) => {
+    const epoch = store.graphEpoch
+    const opening = getBlockContent(blockUuid).then((content) => {
+      if (!navigationStillValid(epoch)) return
+      if (content === null) showToast('This block no longer exists.', 'warning')
+      else if (shiftKey) logseq.Editor.openInRightSidebar(blockUuid)
+      else logseq.App.pushState('page', { name: blockUuid })
+    })
+    reportFailure({ showToast }, opening, 'Could not open block')
+  }
+
   const openTasksHubPage = async (shiftKey = false) => {
     await mutations.ensureTasksHubPage()
     if (shiftKey) {
@@ -264,6 +281,9 @@ async function main(): Promise<void> {
     searchPages: searchPagesForAutocomplete,
     listPagePropertyKeys: () => pageIndex.listPropertyKeys(),
     openPage,
+    openBlock,
+    getBlockContent,
+    renameEntity: (entity, nextTitle) => renameEntityFromUi(entity, nextTitle),
     openTasksHub: (pane = 'tasks', shiftKey = false) => {
       if (shiftKey) {
         pageViews.setPendingSidebarHubPane(pane)
@@ -396,7 +416,9 @@ async function main(): Promise<void> {
 
     // `renameEntity` itself clears an empty stub at the target name (or reports a non-empty one).
     const { sanitized } = sanitizeTitleForPageName(nextTitle)
-    const res = await mutations.renameEntity(entity.originalName, nextTitle)
+    const res = await mutations.renameEntity(entity.originalName, nextTitle, {
+      expectedUuid: entity.uuid,
+    })
     if (res.renamed && sanitized) {
       showToast(formatRenameNotification(entity.ticketId, entity.title, sanitized), 'success')
     }

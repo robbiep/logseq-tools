@@ -193,6 +193,21 @@ describe('EntityMutations.renameEntity hardening', () => {
     })
   })
 
+  it('renames only the page with the expected uuid, never another holder of its ticket ID', async () => {
+    const other = 'Projects/(P-1) Other'
+    const { fake, store, mutations } = await setup({
+      pages: [{ name: other, properties: { status: 'Active' }, blocks: ['status:: Active'] }],
+    })
+    const expectedUuid = store.getProject(PROJECT)!.uuid
+    store.removeLocalEntity(PROJECT)
+    await expect(mutations.renameEntity(PROJECT, 'Core V2', { expectedUuid })).rejects.toThrow('not found')
+    expect(fake.Editor.renamePage).not.toHaveBeenCalled()
+    expect(store.getProject(other)).not.toBeNull()
+
+    await mutations.renameEntity(other, 'Core V2', { expectedUuid: store.getProject(other)!.uuid })
+    expect(store.getProject(RENAMED)).not.toBeNull()
+  })
+
   describe('mid-rename DB.onChanged', () => {
     /**
      * Logseq rewrites the journal link to the new name and (as it sometimes does) leaves an empty
