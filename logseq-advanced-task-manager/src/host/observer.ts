@@ -1,6 +1,7 @@
 import { asHostElement, isHostElement } from '../ui/dom'
 import type { InlinePillsManager } from './inlinePills'
 import type { PageViewsManager } from './pageViews'
+import type { ReferenceCommentsManager } from './referenceComments'
 import { syncReferenceEntityProps } from './referenceProps'
 import type { SearchResultsManager } from './searchResults'
 import type { SidebarShortcutManager } from './sidebar'
@@ -87,6 +88,7 @@ export class HostDomObserver {
   private pageViews: PageViewsManager
   private sidebar: SidebarShortcutManager
   private searchResults: SearchResultsManager | null
+  private referenceComments: ReferenceCommentsManager | null
 
   private observer: MutationObserver | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -97,13 +99,15 @@ export class HostDomObserver {
     inlinePills: InlinePillsManager,
     pageViews: PageViewsManager,
     sidebar: SidebarShortcutManager,
-    searchResults: SearchResultsManager | null = null
+    searchResults: SearchResultsManager | null = null,
+    referenceComments: ReferenceCommentsManager | null = null
   ) {
     this.doc = doc
     this.inlinePills = inlinePills
     this.pageViews = pageViews
     this.sidebar = sidebar
     this.searchResults = searchResults
+    this.referenceComments = referenceComments
   }
 
   public start(): void {
@@ -121,6 +125,8 @@ export class HostDomObserver {
         this.pageViews.syncPageBlocks()
         // Hide Task/Project Block 1 in Linked/Unlinked References before paint (U-19).
         syncReferenceEntityProps(this.doc)
+        // Show comments in Linked References as single lines before paint (T-21253).
+        this.referenceComments?.sync()
         if (mutations.some(mutationTouchesRightSidebar)) {
           this.pageViews.syncRightSidebarPages()
         }
@@ -152,6 +158,7 @@ export class HostDomObserver {
     this.sidebar.ensureInjected()
     this.inlinePills.scan()
     syncReferenceEntityProps(this.doc)
+    this.referenceComments?.sync()
     this.searchResults?.scan()
     void this.pageViews.sync()
   }

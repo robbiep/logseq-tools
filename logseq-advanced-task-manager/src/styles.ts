@@ -5747,6 +5747,85 @@ ${tableLayoutCss()}
   padding: 9px;
 }
 
+/* ---------- Comments in Linked References (T-21253) ---------- */
+/* One line per comment: text (cut with an ellipsis), times, actions (host/referenceComments.ts). */
+.latm-ref-comment-block > .block-content-wrapper,
+.latm-ref-comments-box > .breadcrumb,
+.latm-ref-comment[hidden] {
+  display: none !important;
+}
+
+.latm-ref-comments-box {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 28%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 7%, transparent);
+}
+
+.latm-ref-comments-title {
+  margin-bottom: 4px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.latm-ref-comment {
+  flex: 1 1 0;
+}
+
+.latm-ref-comment .latm-comment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+}
+
+.latm-ref-comment .latm-comment-body {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-ref-comment .latm-comment-body q {
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-ref-comment .latm-comment-head {
+  flex: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+/* The field and the confirmation need the room of the times. */
+.latm-ref-comment .latm-comment[data-mode='edit'] > .latm-comment-head,
+.latm-ref-comment .latm-comment[data-mode='confirm-delete'] :is(.latm-comment-time, .latm-comment-edited) {
+  display: none;
+}
+
+.latm-ref-comment .latm-comment-edit {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* In a narrow sidebar the buttons go below the field. */
+.latm-ref-comment .latm-comment-field {
+  flex: 1 1 160px;
+}
+
+.latm-ref-comment .latm-comment-edit-actions {
+  flex: none;
+  max-width: 100%;
+  margin: 0 0 4px auto;
+}
+
 /* ---------- Comments Popover (T-21183.5) ---------- */
 /* ui/commentsPopover.ts sets the side of the row it opens to, and its max-height there. */
 .latm-comments-popover {

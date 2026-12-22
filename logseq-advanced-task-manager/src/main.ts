@@ -9,6 +9,7 @@ import { TaskManagerStore } from './data/store'
 import { TodoSyncManager } from './data/todoSync'
 import { InlinePillsManager } from './host/inlinePills'
 import { PAGE_MENU_CONVERSIONS, PageMenuFilter } from './host/pageMenuFilter'
+import { ReferenceCommentsManager } from './host/referenceComments'
 import { clearReferenceEntityProps } from './host/referenceProps'
 import { HostDomObserver } from './host/observer'
 import { PageViewsManager } from './host/pageViews'
@@ -453,7 +454,16 @@ async function main(): Promise<void> {
     openTasksHubFromUi(shiftKey)
   })
 
-  const observer = new HostDomObserver(hostDoc, inlinePills, pageViews, sidebar, searchResults)
+  const referenceComments = new ReferenceCommentsManager(ctx)
+
+  const observer = new HostDomObserver(
+    hostDoc,
+    inlinePills,
+    pageViews,
+    sidebar,
+    searchResults,
+    referenceComments
+  )
 
   hydration = new GraphHydrationController({
     store,
@@ -471,6 +481,7 @@ async function main(): Promise<void> {
       rawPropsOverrides.clear()
       pageIndex.invalidate()
       pageViews.resetForGraphChange()
+      referenceComments.resetForGraphChange()
     },
     onHydrated: () => {
       pageIndex.invalidate()
@@ -483,6 +494,7 @@ async function main(): Promise<void> {
     pageIndex.invalidate()
     inlinePills.refreshAll()
     searchResults.refreshAll()
+    referenceComments.sync()
     pageViews.refreshMounted()
   })
   // Status history is shown only on Task/Project entity pages: its loads/writes refresh just
@@ -732,6 +744,7 @@ async function main(): Promise<void> {
     resetGraphScopedState()
     dbChangeProcessor.resetForGraphChange()
     pageViews.resetForGraphChange()
+    referenceComments.resetForGraphChange()
     void hydration.trigger('graph-changed')
   })
 
@@ -771,6 +784,7 @@ async function main(): Promise<void> {
     observer.destroy()
     pageMenuFilter.destroy()
     inlinePills.destroy()
+    referenceComments.destroy()
     clearReferenceEntityProps(hostDoc)
     searchResults.destroy()
     pageViews.destroy()
