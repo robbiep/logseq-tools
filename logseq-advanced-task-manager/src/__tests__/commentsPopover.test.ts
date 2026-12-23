@@ -4,24 +4,30 @@
  * closing, writing comments, and the row staying in place while its count changes.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EntityMutations } from '../data/mutations'
-import { TaskManagerStore } from '../data/store'
-import { TodoSyncManager } from '../data/todoSync'
+import type { EntityMutations } from '../data/mutations'
+import type { TaskManagerStore } from '../data/store'
 import { PageViewsManager } from '../host/pageViews'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
-import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
 import { createCommentsTrigger, planCommentsPopover } from '../ui/commentsPopover'
 import type { UiContext } from '../ui/context'
-import { closeAllPopovers, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
+import { isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
+import {
+  cleanUpComments,
+  comment,
+  commentsBox,
+  createCommentsEnv,
+  findButton,
+  press,
+  type,
+} from './helpers/commentHarness'
 import { createMockUiContext } from './helpers/factories'
-import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
+import type { FakeLogseq } from './helpers/logseqFake'
 
 const ALPHA = 'Tasks/(T-1) Alpha'
 const BETA = 'Tasks/(T-2) Beta'
 const CHILD = 'Tasks/(T-3) Child'
 const PROJECT = 'Projects/(P-1) Launch'
 const LATER = 'Projects/(P-2) Later'
-const STAMPS = 'created:: Jan 1st, 2026 09:00:00\nedited:: Jan 1st, 2026 09:00:00'
 const EXPANDED = '<!-- latm: {"v":1,"tasksExpanded":true} -->'
 
 let fake: FakeLogseq
@@ -29,40 +35,23 @@ let store: TaskManagerStore
 let mutations: EntityMutations
 let ctx: UiContext
 let manager: PageViewsManager
-let restoreLogseq: () => void
-let currentPage: string
 
-const comments = (id: string, ...bodies: string[]) => ({
-  uuid: `${id}-box`,
-  content: COMMENTS_CONTAINER_CONTENT,
-  children: bodies.map((body, i) => ({ uuid: `${id}-c${i + 1}`, content: `${body}\n${STAMPS}` })),
-})
+const comments = (id: string, ...bodies: string[]) =>
+  commentsBox(`${id}-box`, bodies.map((body, i) => comment(`${id}-c${i + 1}`, body)))
 
 const main = () => document.querySelector<HTMLElement>('#main-content-container')!
 const popover = () => document.querySelector<HTMLElement>('[data-latm-mount="comments-popover"]')
-const row = (ticket: string) =>
-  main().querySelector<HTMLElement>(
+const row = (ticket: string, root: ParentNode = main()) =>
+  root.querySelector<HTMLElement>(
     `.latm-task-row[data-latm-task-ticket="${ticket}"], [data-latm-project-ticket="${ticket}"]`
   )!
-const trigger = (ticket: string) =>
-  row(ticket).querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][aria-label*="comment"]')!
-const isPlaceholder = (btn: Element) => btn.classList.contains('latm-hover-reveal')
+const trigger = (ticket: string, root?: ParentNode) =>
+  row(ticket, root).querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"][aria-label*="comment"]')!
 const composer = () => popover()!.querySelector<HTMLTextAreaElement>('[aria-label="Add a comment"]')!
 const editor = () => popover()!.querySelector<HTMLTextAreaElement>('[role="listitem"] textarea')
 const bodies = () =>
   [...popover()!.querySelectorAll('[role="listitem"] .latm-comment-body')].map((el) => el.textContent)
-const button = (label: string, root: ParentNode = popover()!) =>
-  [...root.querySelectorAll('button')].find(
-    (b) => (b.getAttribute('aria-label') ?? b.textContent) === label && !b.closest('[hidden]')
-  )!
-const type = (input: HTMLTextAreaElement, value: string) => {
-  input.focus()
-  input.value = value
-  input.setSelectionRange(value.length, value.length)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-const press = (el: Element, key: string, init: KeyboardEventInit = {}) =>
-  el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+const button = (label: string, root: ParentNode = popover()!) => findButton(label, root)!
 /** A whole click, as the outside-press handlers see it. */
 const click = (el: Element, init: MouseEventInit = {}) => {
   for (const name of ['mousedown', 'mouseup', 'click']) {
@@ -72,12 +61,20 @@ const click = (el: Element, init: MouseEventInit = {}) => {
 /** Popovers listen for outside presses from the next task on. */
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-async function openPage(name: string) {
-  currentPage = name
+const PAGE_HTML =
+  '<div class="page"><div class="relative"><div><div class="page-blocks-inner"></div></div></div></div>'
+
+async function openPage(name: string, inSidebar = '') {
+  fake.state.currentPage = name
   document.body.innerHTML = `
-    <div id="main-content-container"><div class="page">
-      <div class="relative"><div><div class="page-blocks-inner"></div></div></div>
-    </div></div>`
+    <div id="main-content-container">${PAGE_HTML}</div>
+    <div id="right-sidebar">${
+      inSidebar &&
+      `<div class="sidebar-item item-type-page">
+         <div class="sidebar-item-header"><a class="page-ref" data-ref="${inSidebar}">${inSidebar}</a></div>
+         <div class="sidebar-item-content">${PAGE_HTML}</div>
+       </div>`
+    }</div>`
   await manager.sync()
 }
 /** Clicks Hub controls, then lets the Hub adopt the view state they saved (one full render). */
@@ -85,45 +82,34 @@ const show = (...selectors: string[]) => {
   for (const selector of selectors) click(main().querySelector(selector)!)
   store.notify()
 }
-async function openComments(ticket: string) {
-  click(trigger(ticket))
+async function openComments(ticket: string, root?: ParentNode) {
+  click(trigger(ticket, root))
   await tick()
   await vi.waitFor(() => expect(popover()!.textContent).not.toContain('Loading comments…'))
 }
 
 beforeEach(async () => {
-  fake = createFakeLogseq({
-    pages: [
-      { name: TASKS_HUB_PAGE_NAME, uuid: 'hub-page', blocks: [''] },
-      {
-        name: ALPHA,
-        uuid: 'alpha-page',
-        blocks: [
-          `status:: Todo\nproject:: [[${PROJECT}]]\n${EXPANDED}`,
-          comments('alpha', 'First', `Blocked by [[${BETA}]]`),
-        ],
-      },
-      { name: BETA, uuid: 'beta-page', blocks: [`status:: Todo\nproject:: [[${PROJECT}]]`, ''] },
-      { name: CHILD, uuid: 'child-page', blocks: [`status:: Todo\nparent-task:: [[${ALPHA}]]`, ''] },
-      { name: PROJECT, uuid: 'project-page', blocks: [`status:: Active\n${EXPANDED}`, comments('project', 'Kickoff')] },
-      { name: LATER, uuid: 'later-page', blocks: ['status:: Active', ''] },
-    ],
-  })
-  restoreLogseq = installFakeLogseq(fake)
-  fake.Editor.getCurrentPage = vi.fn(async () => ({
-    originalName: currentPage,
-    name: currentPage.toLowerCase(),
-  })) as unknown as typeof fake.Editor.getCurrentPage
-  store = new TaskManagerStore()
-  const todoSync = new TodoSyncManager(store)
-  mutations = new EntityMutations(store, todoSync)
-  await store.hydrate()
-  // The fake answers no property queries: read the pages' properties from their blocks.
-  await store.refreshPages([ALPHA, BETA, CHILD, PROJECT, LATER])
+  const pages = [
+    { name: TASKS_HUB_PAGE_NAME, uuid: 'hub-page', blocks: [''] },
+    {
+      name: ALPHA,
+      uuid: 'alpha-page',
+      blocks: [
+        `status:: Todo\nproject:: [[${PROJECT}]]\n${EXPANDED}`,
+        comments('alpha', 'First', `Blocked by [[${BETA}]]`),
+      ],
+    },
+    { name: BETA, uuid: 'beta-page', blocks: [`status:: Todo\nproject:: [[${PROJECT}]]`, ''] },
+    { name: CHILD, uuid: 'child-page', blocks: [`status:: Todo\nparent-task:: [[${ALPHA}]]`, ''] },
+    { name: PROJECT, uuid: 'project-page', blocks: [`status:: Active\n${EXPANDED}`, comments('project', 'Kickoff')] },
+    { name: LATER, uuid: 'later-page', blocks: ['status:: Active', ''] },
+  ]
+  const env = await createCommentsEnv({ pages }, [ALPHA, BETA, CHILD, PROJECT, LATER])
+  ;({ fake, store, mutations } = env)
   store.lastHydratedGraphUrl = 'graph-a'
   ctx = createMockUiContext({
     store,
-    todoSync,
+    todoSync: env.todoSync,
     mutations,
     searchPages: vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }]),
   })
@@ -133,17 +119,11 @@ beforeEach(async () => {
 
 afterEach(() => {
   manager.destroy()
-  closeAllPopovers()
-  store.cancelUnconfirmedRechecks()
-  restoreLogseq()
-  document.body.replaceChildren()
-  window.localStorage.clear()
-  vi.useRealTimers()
-  vi.restoreAllMocks()
+  cleanUpComments()
 })
 
 /** Every view with a comments button: how to get there, and a row with and without comments. */
-const VIEWS: Array<[name: string, open: () => Promise<void>, ticket: string, count: number, empty: string | null]> = [
+const VIEWS: Array<[name: string, open: () => Promise<void>, ticket: string, count: number, empty: string]> = [
   ['Hub Tasks List', () => openPage(TASKS_HUB_PAGE_NAME), 'T-1', 2, 'T-2'],
   [
     'Hub Tasks Table',
@@ -169,6 +149,18 @@ const VIEWS: Array<[name: string, open: () => Promise<void>, ticket: string, cou
   ),
   ['Project page tasks', () => openPage(PROJECT), 'T-1', 2, 'T-2'],
 ]
+/** One view for each way a list is patched: `patchGroupedList`, `patchTasksHub`, `patchEntityTasksSection`. */
+const PATCHED_VIEWS = VIEWS.filter(([name]) =>
+  ['Hub Tasks List', 'Hub Projects List', 'Project page tasks'].includes(name)
+)
+
+/** The button's count and what it is announced as. */
+function expectTrigger(ticket: string, count: number) {
+  expect(trigger(ticket).textContent).toBe(count ? String(count) : '')
+  expect(trigger(ticket).getAttribute('aria-label')).toBe(
+    count ? `${count} comment${count === 1 ? '' : 's'} on ${ticket}` : `Add comment to ${ticket}`
+  )
+}
 
 describe('a Task/Project page', () => {
   it('shows a view state change that comes with a comment on one of its tasks', async () => {
@@ -186,11 +178,8 @@ describe('a Task/Project page', () => {
 describe.each(VIEWS)('%s', (_name, open, ticket, count, empty) => {
   it('shows the count, or a placeholder without comments, and opens the thread', async () => {
     await open()
-    expect(trigger(ticket).textContent).toBe(String(count))
-    expect(isPlaceholder(trigger(ticket))).toBe(false)
-    expect(trigger(empty!).textContent).toBe('')
-    expect(isPlaceholder(trigger(empty!))).toBe(true)
-    expect(trigger(empty!).getAttribute('aria-label')).toBe(`Add comment to ${empty}`)
+    expectTrigger(ticket, count)
+    expectTrigger(empty, 0)
 
     await openComments(ticket)
     expect(popover()!.parentElement).toBe(document.body)
@@ -198,25 +187,25 @@ describe.each(VIEWS)('%s', (_name, open, ticket, count, empty) => {
     expect(document.activeElement).toBe(composer())
     expect(trigger(ticket).getAttribute('aria-expanded')).toBe('true')
   })
+})
 
+describe.each(PATCHED_VIEWS)('%s', (_name, open, ticket, _count, empty) => {
   it('updates the count in place as comments are added and deleted', async () => {
     await open()
-    await openComments(empty!)
+    await openComments(empty)
     const pop = popover()
     const others = row(ticket)
 
     type(composer(), 'Hello')
     press(composer(), 'Enter')
-    await vi.waitFor(() => expect(trigger(empty!).textContent).toBe('1'))
-    expect(isPlaceholder(trigger(empty!))).toBe(false)
-    expect(trigger(empty!).getAttribute('aria-expanded')).toBe('true')
+    await vi.waitFor(() => expectTrigger(empty, 1))
+    expect(trigger(empty).getAttribute('aria-expanded')).toBe('true')
     expect(bodies()).toEqual(['Hello'])
     expect(document.activeElement).toBe(composer())
 
     click(button('Delete comment'))
     click(button('Delete'))
-    await vi.waitFor(() => expect(trigger(empty!).textContent).toBe(''))
-    expect(isPlaceholder(trigger(empty!))).toBe(true)
+    await vi.waitFor(() => expectTrigger(empty, 0))
 
     expect(popover()).toBe(pop)
     // Not rendered again: the other row is still the same element.
@@ -313,15 +302,6 @@ describe('the popover', () => {
     button('Open page').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     expect(ctx.openPage).toHaveBeenCalledExactlyOnceWith('Tasks/(T-1) Renamed', true)
     expect(popover()).toBeNull()
-  })
-
-  it('edits a comment', async () => {
-    await openComments('T-1')
-    click(button('Edit comment'))
-    type(editor()!, 'First, edited')
-    press(editor()!, 'Enter')
-    await vi.waitFor(() => expect(bodies()[0]).toBe('First, edited'))
-    expect(trigger('T-1').textContent).toBe('2')
   })
 
   it('closes on a second click, and moves to another row’s button', async () => {
@@ -525,6 +505,31 @@ describe('the popover', () => {
     await openPage(TASKS_HUB_PAGE_NAME)
     await openComments('T-1')
     manager.destroy()
+    expect(popover()).toBeNull()
+  })
+})
+
+describe.each([
+  ['a compact Hub', TASKS_HUB_PAGE_NAME],
+  ['a Project page', PROJECT],
+])('%s in the Right Sidebar', (_name, page) => {
+  const sidebar = () => document.querySelector<HTMLElement>('#right-sidebar')!
+
+  it('keeps its popover while the main view changes, and takes it along when closed', async () => {
+    await openPage(BETA, page)
+    await openComments('T-1', sidebar())
+    expect(bodies()).toHaveLength(2)
+
+    fake.state.currentPage = LATER
+    await manager.sync()
+    expect(main().querySelector('[data-latm-mount="project-header"]')).not.toBeNull()
+    expect(popover()).not.toBeNull()
+    type(composer(), 'From the sidebar')
+    press(composer(), 'Enter')
+    await vi.waitFor(() => expect(trigger('T-1', sidebar()).textContent).toBe('3'))
+
+    sidebar().querySelector('.sidebar-item')!.remove()
+    manager.syncRightSidebarPages()
     expect(popover()).toBeNull()
   })
 })

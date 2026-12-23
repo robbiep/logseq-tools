@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { UiContext } from '../ui/context'
 import { refreshCommentBodyPills, renderCommentBody } from '../ui/commentBody'
 import { closeAllPopovers } from '../ui/popoverManager'
+import { press } from './helpers/commentHarness'
 import {
   createMockStore,
   createMockUiContext,
@@ -20,8 +21,6 @@ function setup(body: string, overrides: Partial<UiContext> = {}) {
 
 const click = (el: Element, init: MouseEventInit = {}) =>
   el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...init }))
-const press = (el: Element, key: string, init: KeyboardEventInit = {}) =>
-  el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
 const links = (root: Element) => [...root.querySelectorAll<HTMLElement>('[role="link"]')]
 const statusButton = (root: Element) =>
   root.querySelector<HTMLButtonElement>('button[data-latm-picker="status"]')!
@@ -292,7 +291,7 @@ describe('comment body: Markdown', () => {
 describe('comment body: untrusted content', () => {
   const HTML = `<img src=x onerror="alert(1)"><script>alert(1)</script><a href="javascript:alert(1)">x</a>`
   const ALLOWED_TAGS = new Set(
-    'A BLOCKQUOTE BR BUTTON CODE DEL EM MARK P PRE SPAN STRONG svg path circle rect line polyline g'.split(' ')
+    'A BLOCKQUOTE BR BUTTON CODE DEL EM MARK P PRE Q SPAN STRONG svg path circle rect line polyline g'.split(' ')
   )
 
   it.each([
@@ -311,9 +310,11 @@ describe('comment body: untrusted content', () => {
     '![x](javascript:alert(1)) ![x](https://a.dev/pixel.png)',
     `((${UUID}))`,
   ])('never becomes markup: %s', async (body) => {
-    const { root } = setup(body, { getBlockContent: async () => HTML })
+    const { ctx, root } = setup(body, { getBlockContent: async () => HTML })
+    // As in Linked References, which renders the same text another way.
+    const line = renderCommentBody(ctx, body, { singleLine: true })
     await Promise.resolve()
-    for (const el of root.querySelectorAll('*')) {
+    for (const el of [root, line].flatMap((r) => [...r.querySelectorAll('*')])) {
       expect(ALLOWED_TAGS).toContain(el.tagName)
       for (const { name, value } of el.attributes) {
         expect(name).not.toMatch(/^on|^src$|^srcdoc$|^action$/i)

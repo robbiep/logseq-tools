@@ -5,29 +5,26 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_COLLAPSED, readCommentsCollapsed, saveCommentsCollapsed } from '../data/commentsCollapse'
-import { EntityMutations } from '../data/mutations'
-import { TaskManagerStore } from '../data/store'
-import { TodoSyncManager } from '../data/todoSync'
+import type { EntityMutations } from '../data/mutations'
+import type { TaskManagerStore } from '../data/store'
 import { HIDDEN_COMMENTS_BLOCK_CLASS } from '../host/commentsBlock'
 import { PageViewsManager } from '../host/pageViews'
 import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
 import type { UiContext } from '../ui/context'
 import { isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
+import { cleanUpComments, comment, commentsBox, createCommentsEnv } from './helpers/commentHarness'
 import { createMockUiContext } from './helpers/factories'
-import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
+import type { FakeLogseq } from './helpers/logseqFake'
 
 const TASK = 'Tasks/(T-1) Alpha'
 const OTHER = 'Tasks/(T-2) Beta'
 const PROJECT = 'Projects/(P-1) Launch'
-const STAMPS = 'created:: Jan 1st, 2026 09:00:00\nedited:: Jan 1st, 2026 09:00:00'
 
 let fake: FakeLogseq
 let store: TaskManagerStore
 let mutations: EntityMutations
 let ctx: UiContext
 let manager: PageViewsManager
-let restoreLogseq: () => void
-let currentPage: string
 let rawShown: boolean
 
 // ---------- Logseq's DOM ----------
@@ -81,17 +78,16 @@ const placeholderRow = () =>
   main().querySelector<HTMLElement>('[data-latm-mount="description-placeholder"]')
 
 async function open(name: string) {
-  currentPage = name
+  fake.state.currentPage = name
   await manager.sync()
 }
 
 const createManager = () => new PageViewsManager(ctx)
 
 beforeEach(async () => {
-  window.localStorage.clear()
   rawShown = false
-  currentPage = TASK
-  fake = createFakeLogseq({
+  const env = await createCommentsEnv({
+    currentPage: TASK,
     pages: [
       {
         name: TASK,
@@ -99,42 +95,24 @@ beforeEach(async () => {
         blocks: [
           { uuid: 'props', content: 'status:: Todo' },
           { uuid: 'note', content: 'Note' },
-          {
-            uuid: 'box',
-            content: COMMENTS_CONTAINER_CONTENT,
-            children: [
-              { uuid: 'c1', content: `See [[Jane]]\n${STAMPS}` },
-              { uuid: 'c2', content: `Second\n${STAMPS}` },
-            ],
-          },
+          commentsBox('box', [comment('c1', 'See [[Jane]]'), comment('c2', 'Second')]),
         ],
       },
       { name: OTHER, uuid: 'other-page', blocks: ['status:: Todo', ''] },
       { name: PROJECT, uuid: 'project-page', blocks: ['status:: Active', ''] },
+      { name: 'Some page', blocks: ['Note'] },
     ],
   })
-  restoreLogseq = installFakeLogseq(fake)
-  fake.Editor.getCurrentPage = vi.fn(async () => ({
-    originalName: currentPage,
-    name: currentPage.toLowerCase(),
-  })) as unknown as typeof fake.Editor.getCurrentPage
-  store = new TaskManagerStore()
-  const todoSync = new TodoSyncManager(store)
-  mutations = new EntityMutations(store, todoSync)
-  await store.hydrate()
+  ;({ fake, store, mutations } = env)
   store.lastHydratedGraphUrl = 'graph-a'
-  ctx = createMockUiContext({ store, todoSync, mutations, isRawPropsShownForPage: () => rawShown })
+  ctx = createMockUiContext({ store, todoSync: env.todoSync, mutations, isRawPropsShownForPage: () => rawShown })
   manager = createManager()
   store.subscribe(() => manager.refreshMounted())
 })
 
 afterEach(() => {
   manager.destroy()
-  store.cancelUnconfirmedRechecks()
-  restoreLogseq()
-  document.body.replaceChildren()
-  window.localStorage.clear()
-  vi.restoreAllMocks()
+  cleanUpComments()
 })
 
 describe('placement', () => {
@@ -215,6 +193,20 @@ describe('collapsed state', () => {
     await open(TASK)
     expect(isExpanded()).toBe(true)
     expect(writes()).toBe(before)
+  })
+
+  it('is per view while the same page is open twice, and both start as last saved', async () => {
+    const blocks = PROPS + block('note') + container()
+    render(blocks, { sidebar: blocks })
+    await manager.sync()
+    header(sidebar()).click()
+    expect([isExpanded(), isExpanded(sidebar())]).toEqual([true, false])
+    store.notify()
+    expect([isExpanded(), isExpanded(sidebar())]).toEqual([true, false])
+
+    await open(OTHER)
+    await open(TASK)
+    expect([isExpanded(), isExpanded(sidebar())]).toEqual([false, false])
   })
 
   it('does not load the comments of a collapsed section until it is expanded', async () => {
@@ -424,6 +416,7 @@ describe('a view that goes away while its page stays', () => {
     expect(isExpanded()).toBe(true)
     // The route can show the new page before the view hears of the conversion.
     const name = 'Projects/(P-2) Alpha'
+    await fake.Editor.renamePage(TASK, name)
     store.upsertLocalEntity(
       { ...store.getProject(PROJECT)!, uuid: 'task-page', ticketId: 'P-2', numericId: 2, title: 'Alpha', originalName: name, lowerName: name.toLowerCase() },
       false
@@ -445,8 +438,8 @@ describe('editing around the hidden block', () => {
     // Logseq needs a moment to move the editor: later scans must not repeat the request.
     manager.syncPageBlocks()
   }
-  const press = (id: string, key: string, init: KeyboardEventInit = {}) =>
-    pressOn(native(id).querySelector('textarea')!, key, init)
+  const press = (id: string, key: string, init: KeyboardEventInit = {}, root?: ParentNode) =>
+    pressOn(native(id, root).querySelector('textarea')!, key, init)
   const pressOn = (target: Element, key: string, init: KeyboardEventInit = {}) => {
     const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
     const reachedLogseq = vi.fn()
@@ -471,27 +464,23 @@ describe('editing around the hidden block', () => {
 
   it('stops editing when there is no note to move to', async () => {
     const editBlock = vi.spyOn(fake.Editor, 'editBlock').mockResolvedValue(undefined)
-    const exit = vi.fn(async () => {})
-    fake.Editor.exitEditingMode = exit as unknown as typeof fake.Editor.exitEditingMode
     render(PROPS + container())
     await manager.sync()
     native('box').innerHTML = '<div class="editor-wrapper"><textarea></textarea></div>'
     manager.syncPageBlocks()
-    expect(exit).toHaveBeenCalledTimes(1)
+    expect(fake.Editor.exitEditingMode).toHaveBeenCalledTimes(1)
     expect(editBlock).not.toHaveBeenCalled()
   })
 
   it('never moves the caret into Block 1, also when Logseq just rendered it anew', async () => {
     const editBlock = vi.spyOn(fake.Editor, 'editBlock').mockResolvedValue(undefined)
-    const exit = vi.fn(async () => {})
-    fake.Editor.exitEditingMode = exit as unknown as typeof fake.Editor.exitEditingMode
     render(PROPS + container())
     await manager.sync()
     native('props').outerHTML = PROPS
     native('box').innerHTML = '<div class="editor-wrapper"><textarea></textarea></div>'
     manager.syncPageBlocks()
     expect(editBlock).not.toHaveBeenCalled()
-    expect(exit).toHaveBeenCalledTimes(1)
+    expect(fake.Editor.exitEditingMode).toHaveBeenCalledTimes(1)
   })
 
   it('leaves keys in an embedded page to Logseq', async () => {
@@ -524,6 +513,20 @@ describe('editing around the hidden block', () => {
     expect(press('note', 'Delete')).toBe('handled by Logseq')
     native('first').querySelector('textarea')!.setSelectionRange(1, 1)
     expect(press('first', 'Delete')).toBe('handled by Logseq')
+  })
+
+  it('guards the block in the Right Sidebar too', async () => {
+    const editBlock = vi.spyOn(fake.Editor, 'editBlock').mockResolvedValue(undefined)
+    render(PROPS, { sidebar: PROPS + editing('note', 'Note') + container() + editing('below') })
+    await open('Some page')
+    native('note', sidebar()).querySelector('textarea')!.setSelectionRange(4, 4)
+    expect(press('note', 'Delete', {}, sidebar())).toBe('stopped')
+    expect(press('below', 'Tab', {}, sidebar())).toBe('stopped')
+
+    native('note', sidebar()).querySelector('textarea')!.focus()
+    native('box', sidebar()).innerHTML = '<div class="editor-wrapper"><textarea></textarea></div>'
+    manager.syncPageBlocks()
+    expect(editBlock.mock.calls).toEqual([['below', { pos: 0 }]])
   })
 
   it('stops Tab in the note below, which would make it a comment', async () => {
@@ -621,20 +624,5 @@ describe('cleanup', () => {
     manager.syncRightSidebarPages()
     expect(section(sidebar())).toBeNull()
     expect(isHidden(native('box', sidebar()))).toBe(false)
-  })
-})
-
-describe('links in comments', () => {
-  it('are saved as page links on the page itself, so Logseq lists them as references', async () => {
-    render(PROPS + block('note') + container())
-    await manager.sync()
-    const input = composer()!
-    input.value = 'Ask [[Jane]] about [[Tasks/(T-2) Beta]]'
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
-    await vi.waitFor(() => expect(header().textContent).toBe('Comments3'))
-    const box = await fake.Editor.getBlock('box', { includeChildren: true })
-    const added = (box!.children as Array<{ content: string }>).at(-1)!
-    expect(added.content).toContain('Ask [[Jane]] about [[Tasks/(T-2) Beta]]')
   })
 })

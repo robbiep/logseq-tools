@@ -266,7 +266,12 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
 - Comments are native blocks on the entity's page: direct children of one top-level `## Comments` block marked `latm-comments:: true` (never `collapsed::`), created with the first comment and removed with the last. Never in `latm-state`, `latm-hub-view` or the `latm` comment.
 - Each comment holds its Markdown body plus `created::` and `edited::` with second precision. Editing keeps `created::`, `id::` and unknown properties. A multi-line body stays one block when Logseq re-indexes the page.
 - Adding, editing or deleting a comment updates the entity's `edited::`.
-- Task and Project pages (main view and Right Sidebar) show them in a collapsible **Comments** section with a count badge, below the page's notes and directly above Status Change History. Expanded by default; the collapsed state is saved per entity on this computer (`localStorage`), never in the graph.
+- Task and Project pages (main view and Right Sidebar) show them in a collapsible **Comments** section with a count badge, below the page's notes and directly above Status Change History. Expanded by default; the collapsed state is saved per entity on this computer (`localStorage`), never in the graph. A page open in both the main view and the Right Sidebar folds separately in each; the last toggle is what either starts with next time.
+- **Comments popover:** every task row (Hub Tasks List and Table, Project Tasks, Subtasks) and every project row or card (Hub Projects List, Table and Card Grid) has a comments button: `💬 N`, or without comments a `💬` that appears on row hover or keyboard focus (always shown on touch screens). It opens the entity's comment thread in a popover next to the row, focused on the composer, without opening the page.
+  - The header shows the ticket ID and title, and **Open page** (`Shift+Click`: Right Sidebar).
+  - The count updates in place; the popover, its draft and focus survive the list rendering again.
+  - `Esc` closes page suggestions, then an open edit, then the popover. An outside click or a second click on the button closes it, and so does closing the view it was opened from.
+  - Dimmed context rows show a read-only count, and no button without comments. A List narrower than 460px keeps the count.
 - The native `## Comments` block is hidden (CSS only) in the outliner of its own page unless raw properties are shown there; it stays visible in embeds and queries. Editing never lands in the hidden block, and a page whose notes were all deleted offers `Add description...`, which adds a note above it.
 - In Linked References (main view and Right Sidebar) a comment that references the page shows as one line: rendered text (cut with an ellipsis), created time, `(edited)`, edit and delete. No comment can be added there. Each Task's or Project's comments share one bordered, tinted container titled `Comments`, in place of Logseq's breadcrumb. Raw comment properties are hidden; other blocks, regular pages, Unlinked References, queries and embeds are unchanged.
 - Blocks moved onto the page (Promote to Task, merging a duplicate's notes) go above the `## Comments` block. Merging a duplicate ticket ID also merges its comments into the remaining page's one `## Comments` block, oldest first, with their block uuids and timestamps.
@@ -281,7 +286,7 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
   - Each shows when it was created (full timestamp on hover) and `(edited)`, with the edit time on hover, once `edited` differs from `created`.
   - The composer grows with its text. `Enter` submits (never a blank text), `Shift+Enter` starts a new line (also while pages are suggested), `[[` suggests pages.
   - **Edit** turns the comment into the same kind of field with **Save** (or `Enter`) and **Cancel** (or `Esc`). **Delete** asks inline (`Delete` / `Cancel`), not in a modal.
-  - Updates from elsewhere refresh the list but never touch the text, caret or focus of the composer or an open edit. When a comment being edited is deleted elsewhere, its text stays visible until cancelled. A failed save keeps the text, and so does one after the page itself was deleted.
+  - Updates from elsewhere refresh the list but never touch the text, caret or focus of the composer or an open edit. When a comment being edited is deleted elsewhere, its text stays visible until cancelled (in Linked References only until Logseq removes the comment's block, which takes the line with it). A failed save keeps the text, and so does one after the page itself was deleted.
 
 ---
 
@@ -412,7 +417,7 @@ When the user navigates to any Task page in the main viewport:
   - **Default:** the header card above, with the single-line pills and the table toggle (and, in the main view at 860px or more, the side panel button right of it).
   - **Compact (RED-4, header below 350px wide, main view or right sidebar):** the pills row and table toggle are replaced by a full-width `▸ Properties (N)` / `▾ Properties (N)` toggle directly above Subtasks (`N`, RED-9: `Status`, plus `Priority`, `Project` (Tasks), `Dates` (once, either date) and `Labels` (once) when set, plus populated custom properties incl. unmapped Block 1 ones; the Default-width table toggle badge still counts populated custom properties only); it collapses all built-in and custom properties and flips the same persisted `propsExpanded`; expanded, it shows the Properties table with a narrow label column.
   - **Side panel (RED-6, main view only, main pane at least 860px wide):** opt-in from the side panel button (off by default; session-only, kept across entity pages and graph switches, never persisted). The page widens to `min(1000px, 100%)` (full width in Logseq Wide Mode) and becomes two columns: on the left the header card, styled like the single-column header (same border, radius, padding and background, RED-18), holding the breadcrumb without `...` or `(i)`, the title and Subtasks, with no properties region and no divider below Tasks/Subtasks, then the notes, Status Change History and Linked References; on the right a sticky ~295px rail with the always-visible Properties table (`+ N empty` included) and **Details** (`Created`, `Edited`, `Last changed`, and `Clones` only for a clone). The rail's first row, level with the header card's identity (breadcrumb) row, shows the Properties heading on the left and, on the right, the entity's `...` actions button (the same detail-page menu as the header's) and the button that closes the panel; the rail's left divider starts at that row (RED-15, RED-18). Below 860px the rail hides and the Default or Compact header returns. Whenever the rail and the header's properties swap (panel button or resize), popovers opened from the side that hides close, and the `+ N empty` choice carries over. The rail is a plugin sibling inside Logseq's page; Logseq's own blocks and references are never moved.
-- **Right sidebar:** Task/Project pages opened in the right sidebar get the same custom header, Comments and Status Change History as the main view, in a compact layout for narrow widths (the sidebar item's own title bar stays). The plugin also hides their Hierarchy section and (per `hideRawPropertiesOnEntityPages`) raw Block 1 properties. Each sidebar item keeps its own UI state (collapsed sections, filters, selection); edits go through the store, so the main view, the Hub and other sidebar items update live.
+- **Right sidebar:** Task/Project pages opened in the right sidebar get the same custom header, Comments and Status Change History as the main view, in a compact layout for narrow widths (the sidebar item's own title bar stays). The plugin also hides their Hierarchy section and (per `hideRawPropertiesOnEntityPages`) raw Block 1 properties. Each sidebar item keeps its own UI state (collapsed sections, filters, selection; the Comments section starts as last saved, Section 4.6); edits go through the store, so the main view, the Hub and other sidebar items update live.
 
 ---
 
@@ -480,6 +485,7 @@ When the user navigates to any Project page:
   - Clickable `<status indicator>` (opens inline status picker popover).
   - Ticket chip (`T-42`) in an aligned ticket column.
   - Task title (click to rename inline; `[[Page]]` links clickable); hovering reveals an **Open** button (`Shift+Click` opens the page in the right sidebar).
+  - Comments button (`💬 N`, or `💬` on hover) that opens the Comments popover (Section 4.6), in List and Table.
   - Subtask expand chevron + progress pill (`2/4`) when the task has subtasks.
   - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, the `Scheduled → Due` dates control (red accent when overdue; the calendar icon marks an empty value: `📅 —`, `Dec 16 → 📅 —`, or no icon when both are set). The Table view's `Dates` column shows the same range.
 - **Multi-select & bulk edit:** row checkboxes with `Shift+Click` range and drag selection show a floating bulk-edit bar (`Status`, `Priority`, `Project`, `Dates` (dual-date picker, opens on `Due`), `Labels`, `Delete`) that exits on outside click or `Esc`.
@@ -498,7 +504,7 @@ When the user navigates to any Project page:
 - **Shared table (U-53):** both tables use one implementation (`ui/table.ts`): columns shared with Tasks (Name, Status, Priority, Date, Labels) have identical widths, alignment, spacing and cell presentation, including row density, header styling and Compact mode; the Labels column shows fitted label pills with `+N` overflow and `—` when empty, like the Tasks table.
 - **`+ Filter` popover:** Priority, Status Group, Status, Target Date (overdue/today/upcoming/none), and Labels.
 - **`Display` popover:** layout; collapsible grouping by `Status`, `Status Group`, `Priority`, or `None` *(default)* that works in every layout; sort by `ID`, `Status`, `Priority`, `Target Date`, `Start Date`, `Created Time`, `Edited Time`, `Status Changed Time`, or `Name` (`Asc`/`Desc`).
-- Inline status / priority / `Start → Target` dates / labels pickers, progress rollups, and, on Card Grid cards only, a `+` (new task in that project).
+- Inline status / priority / `Start → Target` dates / labels pickers, progress rollups, a comments button in every layout (Section 4.6), and, on Card Grid cards only, a `+` (new task in that project).
 - Row/card checkboxes with `Shift+Click`/drag multi-select and per-group select-all; floating bulk-edit bar (`Status`, `Priority`, `Dates` (dual-date picker, opens on `Target`), `Labels`, `Delete`, where delete detaches linked tasks to Unassigned) in every layout, exiting on outside click or `Esc`.
 
 ---
@@ -587,6 +593,7 @@ logseq-advanced-task-manager/
     │   └── workflows.ts                 # Default statuses, fixed status groups, icon catalog, categories, marker <-> category, status migrations
     ├── data/                            # Logseq OG SDK integration & reactive in-memory store
     │   ├── blockMove.ts                 # UUID-preserving block moves between pages
+    │   ├── commentsCollapse.ts          # Which pages have their Comments section collapsed (localStorage)
     │   ├── dbChangeProcessor.ts         # DB.onChanged batching: refresh, edited:: stamps, TODO sync, reconciliation
     │   ├── editingState.ts              # Detects whether the user is typing in a block
     │   ├── graphChanged.ts              # GraphChangedError for writes interrupted by a graph switch
@@ -602,11 +609,12 @@ logseq-advanced-task-manager/
     │   └── uuid.ts                      # Block uuid normalization, page tree ids
     ├── host/                            # Host DOM observers & safe mounting
     │   ├── cloneIndicators.ts           # `T-N cloned as` before clones in their source's Linked References
+    │   ├── commentsBlock.ts             # Hides the native ## Comments block and keeps editing out of it
     │   ├── descriptionPlaceholder.ts    # "Add description..." on Task/Project pages with an empty body (U-94)
     │   ├── inlinePills.ts               # Enhances rendered a.page-ref links into interactive Task/Project pills
     │   ├── observer.ts                  # Debounced MutationObserver on the host document body
     │   ├── pageMenuFilter.ts            # Shows only applicable conversion items in Logseq's page menu
-    │   ├── pageViews.ts                 # Mounts Tasks Hub, Task Header, Project Header, Status History, side panel rail; compact sidebar Hub
+    │   ├── pageViews.ts                 # Mounts Tasks Hub, Task Header, Project Header, Comments, Status History, side panel rail; compact sidebar Hub
     │   ├── projectsRedirect.ts          # Replaces the main-view [[Tasks]] / [[Projects]] route with [[Tasks Hub]]
     │   ├── referenceComments.ts         # Single-line comments in Linked References (edit/delete, no composer)
     │   ├── referenceProps.ts            # Hides entity pages' Block 1 in Linked/Unlinked References
@@ -618,6 +626,8 @@ logseq-advanced-task-manager/
     │   ├── chips.ts                     # Removable chips & type-then-Enter input
     │   ├── commentBody.ts               # Safe DOM rendering of a comment body, live Task/Project pills
     │   ├── commentThread.ts             # Shared comment list + composer: add, inline edit, delete
+    │   ├── commentsPopover.ts           # Comments button of rows/cards and its popover
+    │   ├── commentsSection.ts           # Collapsible Comments section of Task/Project pages
     │   ├── context.ts                   # UiContext passed to all components
     │   ├── conversion.ts                # Starts conversions and reports their outcome
     │   ├── customPropertiesSettings.ts  # Settings → Custom Properties tab
@@ -634,6 +644,7 @@ logseq-advanced-task-manager/
     │   ├── entityRail.ts                # Side panel's sticky right rail (Properties heading + actions row, Properties, Details)
     │   ├── entityTasksSection.ts        # Tasks/Subtasks toggle bar, progress, Search/Display toolbar, scroll box
     │   ├── fitDom.ts                    # DOM helpers shared by the responsive fits
+    │   ├── foldableSection.ts           # Fold header shared by Comments and Status Change History
     │   ├── groupScrollSync.ts           # Keeps grouped tables at one horizontal scroll position
     │   ├── groupedList.ts               # Grouped List / Table rows, quick-add, multi-select & bulk bar
     │   ├── headerLabelsFit.ts           # Header pills row fit and Labels pill

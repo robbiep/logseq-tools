@@ -3,9 +3,7 @@
  * the in-memory Logseq. The references DOM is laid out as Logseq OG 1.0.1 renders it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EntityMutations } from '../data/mutations'
-import { TaskManagerStore } from '../data/store'
-import { TodoSyncManager } from '../data/todoSync'
+import type { TaskManagerStore } from '../data/store'
 import type { InlinePillsManager } from '../host/inlinePills'
 import { HostDomObserver } from '../host/observer'
 import type { PageViewsManager } from '../host/pageViews'
@@ -15,32 +13,24 @@ import {
   ReferenceCommentsManager,
 } from '../host/referenceComments'
 import type { SidebarShortcutManager } from '../host/sidebar'
-import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
 import type { UiContext } from '../ui/context'
-import { closeAllPopovers } from '../ui/popoverManager'
-import { createMockUiContext } from './helpers/factories'
+import { isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
 import {
-  createFakeLogseq,
-  installFakeLogseq,
-  type FakeBlockSeed,
-  type FakeLogseq,
-  type FakePageSeed,
-} from './helpers/logseqFake'
+  cleanUpComments,
+  comment,
+  COMMENT_STAMP as OLD,
+  commentsBox as box,
+  createCommentsEnv,
+  findButton as button,
+  press,
+  type,
+} from './helpers/commentHarness'
+import { createMockUiContext } from './helpers/factories'
+import type { FakeBlockSeed, FakeLogseq, FakePageSeed } from './helpers/logseqFake'
 
 const TASK = 'Tasks/(T-1) Alpha'
 const PROJECT = 'Projects/(P-1) Site'
 const NOW = new Date(2026, 11, 4, 16, 45, 9)
-const OLD = 'Jan 1st, 2026 09:00:00'
-
-const comment = (uuid: string, body: string) => ({
-  uuid,
-  content: `${body}\ncreated:: ${OLD}\nedited:: ${OLD}`,
-})
-const box = (uuid: string, children: FakeBlockSeed[]): FakeBlockSeed => ({
-  uuid,
-  content: COMMENTS_CONTAINER_CONTENT,
-  children,
-})
 
 const blockHtml = (uuid: string, children = '') => `
   <div class="ls-block" blockid="${uuid}">
@@ -67,7 +57,6 @@ let fake: FakeLogseq
 let store: TaskManagerStore
 let ctx: UiContext
 let manager: ReferenceCommentsManager
-let restore: () => void
 let unsubscribe: () => void
 
 async function setup(
@@ -76,7 +65,7 @@ async function setup(
   overrides: Partial<UiContext> = {},
   morePages: FakePageSeed[] = []
 ) {
-  fake = createFakeLogseq({
+  const env = await createCommentsEnv({
     pages: [
       {
         name: TASK,
@@ -91,16 +80,8 @@ async function setup(
       ...morePages,
     ],
   })
-  restore = installFakeLogseq(fake)
-  store = new TaskManagerStore()
-  const todoSync = new TodoSyncManager(store)
-  await store.hydrate()
-  ctx = createMockUiContext({
-    store,
-    todoSync,
-    mutations: new EntityMutations(store, todoSync),
-    ...overrides,
-  })
+  ;({ fake, store } = env)
+  ctx = createMockUiContext({ store, todoSync: env.todoSync, mutations: env.mutations, ...overrides })
   document.body.innerHTML = html
   manager = new ReferenceCommentsManager(ctx)
   unsubscribe = store.subscribe(() => manager.sync())
@@ -122,18 +103,9 @@ const shown = (uuid: string) => vi.waitFor(() => expect(line(uuid)).not.toBeNull
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 const titles = () =>
   [...document.querySelectorAll('[data-latm-mount="reference-comments-title"]')].map((el) => el.textContent)
-const button = (label: string, root: HTMLElement) =>
-  [...root.querySelectorAll('button')].find(
-    (b) => (b.getAttribute('aria-label') ?? b.textContent) === label && !b.closest('[hidden]')
-  )
 const openEdit = (uuid: string) => {
   button('Edit comment', line(uuid)!)!.click()
   return line(uuid)!.querySelector('textarea')!
-}
-const type = (input: HTMLTextAreaElement, value: string) => {
-  input.value = value
-  input.setSelectionRange(value.length, value.length)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 const content = async (uuid: string) => (await fake.Editor.getBlock(uuid))?.content
 async function changeOutside(change: () => Promise<unknown>) {
@@ -151,12 +123,7 @@ beforeEach(() => {
 afterEach(() => {
   unsubscribe()
   manager.destroy()
-  closeAllPopovers()
-  store.cancelUnconfirmedRechecks()
-  restore()
-  document.body.replaceChildren()
-  vi.useRealTimers()
-  vi.restoreAllMocks()
+  cleanUpComments()
 })
 
 describe('showing referenced comments', () => {
@@ -226,6 +193,24 @@ describe('showing referenced comments', () => {
     expect(
       document.querySelector(`.${REFERENCE_COMMENT_CLASS}, .${REFERENCE_COMMENTS_BOX_CLASS}`)
     ).toBeNull()
+  })
+
+  it('keeps the breadcrumb of comments listed together with other blocks', async () => {
+    await setup(references(group(TASK, list('Comments', blockHtml('c1'), blockHtml('other')))))
+    await shown('c1')
+    expect(line('other')).toBeNull()
+    expect(isRawHidden('other')).toBe(false)
+    expect(document.querySelector(`.${REFERENCE_COMMENTS_BOX_CLASS}`)).toBeNull()
+    expect(titles()).toEqual([])
+  })
+
+  it('leaves the blocks nested in a comment to Logseq', async () => {
+    const replied = { ...comment('c1', 'See [[Jane]]'), children: [{ uuid: 'reply', content: 'Yes' }] }
+    await setup(references(group(TASK, list('Comments', blockHtml('c1', blockHtml('reply'))))), [replied])
+    await shown('c1')
+    expect(line('reply')).toBeNull()
+    expect(isRawHidden('reply')).toBe(false)
+    expect(titles()).toEqual(['Comments'])
   })
 
   it('does not take a link in an earlier breadcrumb for the group header', async () => {
@@ -419,6 +404,24 @@ describe('editing', () => {
     expect(onHost).not.toHaveBeenCalled()
   })
 
+  it('takes Esc for an open edit and for a delete confirmation, one at a time', async () => {
+    await setup(TASK_REFS)
+    await shown('c1')
+    const onHost = vi.fn()
+    document.body.addEventListener('keydown', onHost)
+    type(openEdit('c1'), 'changed')
+    press(line('c1')!.querySelector('textarea')!, 'Escape')
+    expect(line('c1')!.querySelector('textarea')).toBeNull()
+
+    button('Delete comment', line('c1')!)!.click()
+    press(document.activeElement!, 'Escape')
+    expect(button('Delete', line('c1')!)).toBeUndefined()
+    document.body.removeEventListener('keydown', onHost)
+    expect(onHost).not.toHaveBeenCalled()
+    expect(text('c1')).toBe('See Jane')
+    expect(await content('c1')).toContain('See [[Jane]]')
+  })
+
   it('writes to the page under its new name after a rename', async () => {
     await setup(TASK_REFS)
     await shown('c1')
@@ -458,12 +461,11 @@ describe('editing', () => {
     const native = editor.appendChild(document.createElement('textarea'))
     blockEl('c1').querySelector('.block-content-wrapper')!.replaceWith(editor)
     native.focus()
-    const exit = vi.fn(async () => editor.remove())
-    fake.Editor.exitEditingMode = exit as unknown as typeof fake.Editor.exitEditingMode
+    fake.Editor.exitEditingMode.mockImplementation(async () => editor.remove())
     manager.sync()
     manager.sync()
     await vi.waitFor(() => expect(document.activeElement).toBe(input))
-    expect(exit).toHaveBeenCalledTimes(1)
+    expect(fake.Editor.exitEditingMode).toHaveBeenCalledTimes(1)
     expect(line('c1')!.hidden).toBe(false)
     expect(input.value).toBe('my draft')
   })
@@ -524,6 +526,44 @@ describe('staying in sync', () => {
     expect(line('c1')!.querySelector('textarea')).toBe(input)
     expect(input.value).toBe('my draft')
     expect(document.activeElement).toBe(input)
+  })
+
+  it('moves an open edit along when a re-index gives its comment a new uuid', async () => {
+    await setup(TASK_REFS)
+    await shown('c1')
+    const input = openEdit('c1')
+    type(input, 'my draft')
+    document.body.innerHTML = references(group(TASK, list('Comments', blockHtml('c1-2'))))
+    await changeOutside(async () => {
+      await fake.Editor.insertBlock('c1', comment('c1', 'See [[Jane]]').content, { sibling: true, customUUID: 'c1-2' })
+      await fake.Editor.removeBlock('c1')
+    })
+    expect(line('c1-2')!.querySelector('textarea')).toBe(input)
+    button('Save', line('c1-2')!)!.click()
+    await vi.waitFor(async () => expect(await content('c1-2')).toContain('my draft'))
+  })
+
+  it('keeps the text of an edit whose comment was deleted, until it is cancelled', async () => {
+    await setup(TASK_REFS)
+    await shown('c1')
+    type(openEdit('c1'), 'my draft')
+    // The store can know before Logseq takes the block away.
+    await changeOutside(() => fake.Editor.removeBlock('c1'))
+    expect(line('c1')!.querySelector('textarea')!.value).toBe('my draft')
+    expect(line('c1')!.textContent).toContain('This comment was deleted')
+    expect(button('Save', line('c1')!)!.disabled).toBe(true)
+    button('Cancel', line('c1')!)!.click()
+    expect(line('c1')).toBeNull()
+    expect(isRawHidden('c1')).toBe(false)
+  })
+
+  it('closes a status picker opened from a pill when its line goes away', async () => {
+    await setup(TASK_REFS, [comment('c1', `See [[${PROJECT}]]`)])
+    await shown('c1')
+    line('c1')!.querySelector<HTMLElement>('[data-latm-picker="status"]')!.click()
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(true)
+    manager.destroy()
+    expect(isPopoverOpen(POPOVER_KEYS.status)).toBe(false)
   })
 
   it('lets go of an open edit whose block does not come back', async () => {

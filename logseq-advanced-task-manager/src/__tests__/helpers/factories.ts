@@ -315,6 +315,7 @@ function nextNumericId(store: TaskManagerStore, entityType: EntityType): number 
  * - `withCreationLock` runs its callback immediately (no serialization);
  * - `applyStatusMigrations` resolves zero updates;
  * - `addComment` / `editComment` resolve a comment with the given body;
+ * - `ensureDescriptionBlock` resolves a made-up block uuid;
  * - every other write resolves `undefined` (`touchEditedTimeIfNeeded` resolves `false`).
  */
 export function createMockMutations(
@@ -408,6 +409,8 @@ export function createMockMutations(
       addComment: async (_pageName, body) => ({ uuid: 'comment-1', body, createdAt: null, editedAt: null }),
       editComment: async (_pageName, uuid, body) => ({ uuid, body, createdAt: null, editedAt: null }),
       deleteComment: noop,
+      mergeComments: noop,
+      ensureDescriptionBlock: async () => 'description-1',
     },
     ['suppressEditedTouch', 'isEditedTouchSuppressed', 'normalizeDateInput'],
     overrides

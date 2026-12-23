@@ -8,6 +8,7 @@ import { closeActiveModal, openCreateTaskModal } from '../ui/modals'
 import { closeAllPopovers, hasAnyActivePopover } from '../ui/popoverManager'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
 import { clearTasksHubResources, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
+import { comment, commentsBox } from './helpers/commentHarness'
 import {
   createMockStore,
   createMockTodoSync,
@@ -255,9 +256,9 @@ describe('Tasks Hub search Escape (T-21236)', () => {
   it.each([false, true])('cancels a comment delete confirmation outside the Hub first (with a row selection: %s)', (selecting) => {
     renderWithUnfocusedSearch()
     if (selecting) container.querySelector<HTMLInputElement>('[data-latm-row-select="T-1"]')!.click()
-    const task = createTaskRecord({ numericId: 1, title: 'Alpha task', status: 'TODO' })
+    const task = createTaskRecord({ numericId: 1, title: 'Alpha task', status: 'TODO', uuid: 'task-1' })
     const store = createMockStore({ tasks: [task] })
-    store.getCachedComments = () => [{ uuid: 'c-1', body: 'Hello', createdAt: null, editedAt: null }] as never
+    store.setLocalComments('task-1', [commentsBox('box', [comment('c-1', 'Hello')])])
     const thread = createCommentThread(createMockUiContext({ store }), task)
     document.body.appendChild(thread.el)
     const confirm = thread.el.querySelector<HTMLElement>('.latm-comment-confirm')!

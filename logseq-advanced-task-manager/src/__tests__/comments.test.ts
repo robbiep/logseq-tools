@@ -181,6 +181,9 @@ describe('comments containers', () => {
 
   it('are recognized by the marker property only', () => {
     expect(isCommentsContainerContent(COMMENTS_CONTAINER_CONTENT)).toBe(true)
+    // Written while containers were still collapsed (before T-21251).
+    expect(isCommentsContainerContent(`${COMMENTS_CONTAINER_CONTENT}\ncollapsed:: true`)).toBe(true)
+    expect(COMMENTS_CONTAINER_CONTENT).not.toContain('collapsed::')
     expect(isCommentsContainerContent('## Comments')).toBe(false)
     expect(isCommentsContainerContent('about latm-comments:: true')).toBe(false)
     expect(isCommentsContainerContent('see [[latm-comments]]')).toBe(false)
