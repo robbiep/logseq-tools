@@ -208,6 +208,39 @@ describe('Tasks Hub delegated row events and in-place patching (S6.7)', () => {
     expect(document.querySelector('.latm-popover, [data-latm-mount="picker-popover"]')).not.toBeNull()
   })
 
+  it('updates only the comment count for a comment, unless the row shows when it was edited', () => {
+    renderTasksHub(container, ctx, state)
+    const before = { t1: row('T-1'), t3: row('T-3') }
+    const comments = () => row('T-3')!.querySelector('[data-latm-row-action="comments"]')!
+    const comment = (commentCount: number) =>
+      asTaskUpdate(editTask(store, child.originalName, { commentCount, editedAt: `Dec ${commentCount}th, 2026` }))
+    expect(patchTasksHub(container, state, comment(4))).toBe(true)
+    expect(comments().textContent).toBe('4')
+    expect(row('T-3')).toBe(before.t3)
+    expect(row('T-1')).toBe(before.t1)
+
+    state.filter.sortBy = 'edited'
+    renderTasksHub(container, ctx, state)
+    const sorted = row('T-3')
+    expect(patchTasksHub(container, state, comment(5))).toBe(true)
+    expect(row('T-3')).not.toBe(sorted)
+  })
+
+  it('leaves a pane alone when a comment changes an entity of the other one', () => {
+    state.activePane = 'projects'
+    renderTasksHub(container, ctx, state)
+    const change = asTaskUpdate(editTask(store, loose.originalName, { commentCount: 1, editedAt: 'Dec 1st, 2026' }))
+    expect(patchTasksHub(container, state, change)).toBe(true)
+    // Any other change of a task can change a project's progress.
+    const status = asTaskUpdate(editTask(store, loose.originalName, { status: 'Done' }))
+    expect(patchTasksHub(container, state, status)).toBe(false)
+
+    state.activePane = 'tasks'
+    renderTasksHub(container, ctx, state)
+    store.upsertLocalEntity({ ...store.getProject(p1.originalName)!, commentCount: 1, editedAt: 'Dec 1st, 2026' })
+    expect(patchTasksHub(container, state, store.lastChange as never)).toBe(true)
+  })
+
   it('restores focus to the same labels control (+N badge or pill) after a patch (U-48)', () => {
     store.upsertLocalEntities([{ ...store.getTask(loose.originalName)!, labels: ['a', 'b', 'c', 'd'] }])
     renderTasksHub(container, ctx, state)

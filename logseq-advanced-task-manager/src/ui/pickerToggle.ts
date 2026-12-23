@@ -14,6 +14,7 @@ import {
   closePopover,
   getPopoverTrigger,
   listPopoverTriggers,
+  popoverKeyAround,
   setPopoverTrigger,
   type PopoverTrigger,
 } from './popoverManager'
@@ -30,6 +31,7 @@ const SURFACE_SELECTORS = [
   '[data-latm-bulk-bar]',
   '[data-latm-field]',
   '[data-latm-mount="inline-pill"]',
+  '[data-latm-comment-pill]',
 ] as const
 
 /**
@@ -102,7 +104,7 @@ export function isTriggerPress(key: string, e: MouseEvent): boolean {
 /**
  * Runs `open` (which opens a picker anchored at `anchor`) unless this click is a second one on the
  * trigger of the open picker: then the picker is dismissed. A picker opened from another trigger is
- * closed first. `id` names the property and what it belongs to (`task:T-1:labels`).
+ * closed first, except the popover `anchor` itself is in (a Task pill in a comment). `id` names the property and what it belongs to (`task:T-1:labels`).
  */
 export function togglePicker(anchor: HTMLElement, id: string, open: () => void): void {
   if (anchor.matches(MENU_ANCHOR_SELECTOR)) {
@@ -110,8 +112,10 @@ export function togglePicker(anchor: HTMLElement, id: string, open: () => void):
     return
   }
   const clicked = describeTrigger(anchor, id)
+  const hostKey = popoverKeyAround(anchor)
   let dismiss = false
   for (const [key, opened] of listPopoverTriggers()) {
+    if (key === hostKey) continue
     if (opened.id === clicked.id && isSameSurface(opened, clicked)) dismiss = true
     closePopover(key)
   }

@@ -1,6 +1,7 @@
 import { asHostElement } from './dom'
 import { isReorderActive } from './dragReorder'
 import {
+  COMMENT_CONFIRM_SELECTOR,
   escapeKeyTargets,
   hasOpenPluginOverlay,
   HUB_SEARCH_INPUT_ATTR,
@@ -40,7 +41,7 @@ function isEscapeClaimed(doc: Document, e: KeyboardEvent): boolean {
   return (
     e.defaultPrevented ||
     hasOpenPluginOverlay(doc) ||
-    [e.target, doc.activeElement].some((t) => asHostElement(t)?.closest(EDITABLE_SELECTOR)) ||
+    [e.target, doc.activeElement].some((t) => asHostElement(t)?.closest(`${EDITABLE_SELECTOR}, ${COMMENT_CONFIRM_SELECTOR}`)) ||
     isReorderActive(doc) ||
     Boolean(doc.querySelector('.latm-has-selection')) ||
     hasLogseqLayer(doc)

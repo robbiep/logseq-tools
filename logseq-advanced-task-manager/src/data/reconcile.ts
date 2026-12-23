@@ -5,6 +5,7 @@ import {
   replaceWikiLinkTarget,
   sanitizeTitleForPageName,
 } from '../model/naming'
+import { findCommentsContainers, isCommentsContainerContent } from '../model/comments'
 import { isPropertiesBlock } from '../model/properties'
 import { parseBlock1Meta } from '../model/latmBlock1'
 import { classifyEditedLinkCollision } from '../model/reconcile'
@@ -40,6 +41,14 @@ function isBlankSubtree(block: BlockEntity | BlockUUIDTuple): boolean {
   if (Array.isArray(block)) return false
   if (typeof block.content === 'string' && block.content.trim()) return false
   return (block.children ?? []).every(isBlankSubtree)
+}
+
+/** Whether `block` is a comments container with at least one comment that is not blank. */
+function holdsComments(block: BlockEntity): boolean {
+  return (
+    isCommentsContainerContent(block.content) &&
+    (block.children ?? []).some((child) => !isBlankSubtree(child))
+  )
 }
 
 /** Delay after a ticket's renames settle before a skipped block is re-checked (DB events land). */
@@ -269,39 +278,59 @@ export class TicketReconciler {
         // bullets land on canonical. Everything else moves with its subtree and UUIDs intact.
         // The duplicate's status history (in its Block 1 `latm` comment) is merged into
         // canonical's Block 1 history below; its rank stays behind (canonical keeps its own).
+        // Its comments join canonical's own `## Comments` block instead of adding a second one.
         const contentBlockUuids = dupBlocks
           .filter((b, idx) => !(idx === 0 && isPropertiesBlock(b.content)))
-          .filter((b) => !isBlankSubtree(b))
+          .filter((b) => !isBlankSubtree(b) && !isCommentsContainerContent(b.content))
           .map((b) => b.uuid)
+        const dupComments = findCommentsContainers(dupBlocks.filter(holdsComments))
         const dupHistory = isPropertiesBlock(dupBlocks[0]?.content)
           ? parseBlock1Meta(dupBlocks[0]?.content).history
           : []
+        const moveOrAbort = async (what: 'notes' | 'comments', move: () => Promise<void>) => {
+          try {
+            await move()
+          } catch (err) {
+            if (isGraphChangedError(err)) throw err
+            throw new Error(
+              `Could not move the ${what} from "${actualDupName}" to "${canonical.originalName}" ` +
+                `(${err instanceof Error ? err.message : String(err)}); nothing was renamed or ` +
+                'deleted.'
+            )
+          }
+        }
         if (contentBlockUuids.length > 0 || dupHistory.length > 0) {
           const canonPage = await logseq.Editor.getPage(canonical.originalName)
           assertGraph()
           if (contentBlockUuids.length > 0) {
             const targetId = canonPage?.uuid ?? canonical.originalName
-            try {
-              await moveBlocksToPageEnd(targetId, contentBlockUuids, { assertCurrent: assertGraph })
-            } catch (err) {
-              if (isGraphChangedError(err)) throw err
-              throw new Error(
-                `Could not move the notes from "${actualDupName}" to "${canonical.originalName}" ` +
-                  `(${err instanceof Error ? err.message : String(err)}); nothing was renamed or ` +
-                  'deleted.'
-              )
-            }
+            await moveOrAbort('notes', () =>
+              moveBlocksToPageEnd(targetId, contentBlockUuids, { assertCurrent: assertGraph })
+            )
           }
           // Into canonical's Block 1 `latm` comment, addressed by uuid only.
           if (dupHistory.length > 0 && canonPage?.uuid) {
             assertGraph()
-            await this.mutations.mergeStatusHistoryIntoBlock1(canonical, dupHistory)
+            await this.mutations.mergeStatusHistoryIntoBlock1(canonical, dupHistory, epoch)
             assertGraph()
           }
         }
+        if (dupComments.length > 0) {
+          await moveOrAbort('comments', async () => {
+            await this.mutations.mergeComments(canonical, dupComments, epoch)
+            // One added to the duplicate meanwhile would be deleted with it.
+            const left = await logseq.Editor.getPageBlocksTree(pageTreeId(dupPage, actualDupName))
+            assertGraph()
+            if (!Array.isArray(left) || left.some(holdsComments)) {
+              throw new Error('not every comment could be moved')
+            }
+          })
+          assertGraph()
+        }
       }
 
-      // Only reached once every note is confirmed on canonical: this deletes the duplicate.
+      // Only reached once every note and comment is confirmed on canonical: this deletes the
+      // duplicate.
       // Its Block 1 properties stay behind on purpose, so no emptiness re-check here.
       assertGraph()
       await this.renameCanonicalOverStub(canonical, actualDupName, nextRawTitle, triggeringBlockUuid, {

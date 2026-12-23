@@ -28,6 +28,8 @@ export const POPOVER_KEYS = {
   tasksDisplay: 'tasksDisplay',
   /** The Task/Project header's `(i)` Page Info popover (RED-1, `ui/pageInfoPopover.ts`). */
   pageInfo: 'pageInfo',
+  /** The Comments popover of task rows and project rows/cards (T-21183.5, `ui/commentsPopover.ts`). */
+  comments: 'comments',
 } as const
 
 export interface PopoverFilterOptions {
@@ -39,10 +41,15 @@ export interface PopoverFilterOptions {
 const MAX_CLOSE_ALL_PASSES = 10
 
 const activePopovers = new Map<string, () => void>()
-/** Parent key of each key last registered with `parent` (read only for open keys). */
+/** Parent key of each key last registered as a child (read only for open keys). */
 const parentKeys = new Map<string, string>()
 /** Open keys registered with `closeOnOtherOpen`: closed when a popover opens under another key. */
 const closeOnOtherOpenKeys = new Set<string>()
+/**
+ * What an anchor belongs to that outlives its re-renders. A comment's Task/Project pill counts: it is
+ * redrawn in place, and the comment around it can change while the rest of the mount stays.
+ */
+const ANCHOR_MOUNT_SELECTOR = '[data-latm-mount], [data-latm-comment-pill]'
 /** Where each open popover registered with `anchor` was opened from (`closePopoversAnchoredIn`). */
 const anchors = new Map<string, { el: Element; mount: Element | null }>()
 
@@ -58,6 +65,14 @@ export interface PopoverTrigger {
 /** Triggers of the open popovers that have one (`setPopoverTrigger`). */
 const triggers = new Map<string, PopoverTrigger>()
 
+/** On a base popover: its registry key. */
+export const POPOVER_KEY_ATTR = 'data-latm-popover-key'
+
+/** The key of the base popover `el` is in, if any. */
+export function popoverKeyAround(el: Element | undefined): string | null {
+  return el?.closest(`[${POPOVER_KEY_ATTR}]`)?.getAttribute(POPOVER_KEY_ATTR) ?? null
+}
+
 /** Drops every trace of `key` from the registry (its `close` has not run yet). */
 function forget(key: string): void {
   activePopovers.delete(key)
@@ -72,8 +87,9 @@ function forget(key: string): void {
  * the one registered under `key` (call it from the popover's own `close`).
  *
  * `parent`: the key of the popover this one belongs to (e.g. the option edit menu in a
- * `picker`). While a child is open its parent leaves `Esc` and outside clicks to it
- * (`hasOpenChildPopover`), and a modal's `Esc` closes only the child (`closeTopPopovers`).
+ * `picker`); by default the base popover `anchor` is in (e.g. a Task pill in a comment). While a
+ * child is open its parent leaves `Esc` and outside clicks to it (`hasOpenChildPopover`), and a
+ * modal's `Esc` closes only the child (`closeTopPopovers`).
  *
  * `closeOnOtherOpen`: a passive popover (the header's Page Info, RED-1) that closes as soon as a
  * popover registers under any other key, even one opened from the keyboard (no outside click).
@@ -93,15 +109,16 @@ export function registerActivePopover(
     forget(key)
     previous()
   }
+  const parent = opts.parent ?? popoverKeyAround(opts.anchor)
   for (const other of Array.from(closeOnOtherOpenKeys)) {
-    if (other !== key && other !== opts.parent) closePopover(other)
+    if (other !== key && other !== parent) closePopover(other)
   }
   activePopovers.set(key, close)
-  if (opts.parent) parentKeys.set(key, opts.parent)
+  if (parent && parent !== key) parentKeys.set(key, parent)
   else parentKeys.delete(key)
   if (opts.closeOnOtherOpen) closeOnOtherOpenKeys.add(key)
   else closeOnOtherOpenKeys.delete(key)
-  if (opts.anchor) anchors.set(key, { el: opts.anchor, mount: opts.anchor.closest('[data-latm-mount]') })
+  if (opts.anchor) anchors.set(key, { el: opts.anchor, mount: opts.anchor.closest(ANCHOR_MOUNT_SELECTOR) })
   else anchors.delete(key)
   return () => {
     // Also runs after `closePopover` / `closeAllPopovers` already dropped the entry; a newer
@@ -148,7 +165,7 @@ export function isPopoverOpen(key: string): boolean {
   return activePopovers.has(key)
 }
 
-/** Whether a popover registered with `parent: key` is open. */
+/** Whether a child of the popover `key` is open (`registerActivePopover`'s `parent`). */
 export function hasOpenChildPopover(key: string): boolean {
   for (const open of activePopovers.keys()) if (parentKeys.get(open) === key) return true
   return false

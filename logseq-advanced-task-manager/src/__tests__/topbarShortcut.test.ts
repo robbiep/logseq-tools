@@ -45,7 +45,7 @@ describe('TopbarShortcutManager (top navbar Tasks Hub icon)', () => {
     vi.useFakeTimers()
     const pageViews = {
       syncMainRoute: vi.fn(),
-      syncDescriptionPlaceholders: vi.fn(),
+      syncPageBlocks: vi.fn(),
       syncRightSidebarPages: vi.fn(),
       syncCloneIndicators: vi.fn(),
       sync: vi.fn().mockResolvedValue(undefined),

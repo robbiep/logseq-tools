@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { HubPane } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
+import { createCommentThread } from '../ui/commentThread'
 import type { UiContext } from '../ui/context'
 import { openCreateTaskModal } from '../ui/createTaskDialog'
 import { closeActiveModal } from '../ui/modals'
 import { closeAllPopovers, hasAnyActivePopover } from '../ui/popoverManager'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
 import { clearTasksHubResources, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
+import { comment, commentsBox } from './helpers/commentHarness'
 import {
   createMockStore,
   createMockTodoSync,
@@ -250,6 +252,31 @@ describe('Tasks Hub search Escape (T-21236)', () => {
     pressEscape()
     expect(state.selectedTasks?.size).toBe(0)
     expectSearchKeptThenCleared()
+  })
+
+  it.each([false, true])('cancels a comment delete confirmation outside the Hub first (with a row selection: %s)', (selecting) => {
+    renderWithUnfocusedSearch()
+    if (selecting) container.querySelector<HTMLInputElement>('[data-latm-row-select="T-1"]')!.click()
+    const task = createTaskRecord({ numericId: 1, title: 'Alpha task', status: 'TODO', uuid: 'task-1' })
+    const store = createMockStore({ tasks: [task] })
+    store.setLocalComments('task-1', [commentsBox('box', [comment('c-1', 'Hello')])])
+    const thread = createCommentThread(createMockUiContext({ store }), task)
+    document.body.appendChild(thread.el)
+    const confirm = thread.el.querySelector<HTMLElement>('.latm-comment-confirm')!
+    thread.el.querySelector<HTMLButtonElement>('[aria-label^="Delete"]:not([role="group"])')!.click()
+    expect(confirm.hidden).toBe(false)
+    expect(confirm.contains(document.activeElement)).toBe(true)
+
+    pressEscape()
+    expect(confirm.hidden).toBe(true)
+    ;(document.activeElement as HTMLElement).blur()
+    if (selecting) {
+      expect(state.selectedTasks?.size).toBe(1)
+      pressEscape()
+      expect(state.selectedTasks?.size).toBe(0)
+    }
+    expectSearchKeptThenCleared()
+    thread.destroy()
   })
 
   it('clears a row selection first while the search input keeps focus', () => {

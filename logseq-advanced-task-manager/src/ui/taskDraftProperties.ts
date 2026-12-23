@@ -66,6 +66,8 @@ function createDraft(ctx: UiContext, defaults: TaskCreationDefaults): TaskRecord
     propsExpanded: true,
     tasksExpanded: false,
     customProperties: { ...defaults.extraProperties },
+    commentCount: 0,
+    commentsBlockUuid: null,
   }
 }
 

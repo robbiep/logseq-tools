@@ -66,6 +66,8 @@ export function createTaskRecord(overrides: Partial<TaskRecord> = {}): TaskRecor
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
     ...overrides,
   }
 }
@@ -94,6 +96,8 @@ export function createProjectRecord(overrides: Partial<ProjectRecord> = {}): Pro
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
     ...overrides,
   }
 }
@@ -183,6 +187,8 @@ const STORE_PASS_THROUGH = [
   'removeLocalEntity',
   'renameLocalEntity',
   'batch',
+  'getCachedComments',
+  'setLocalComments',
 ] as const satisfies ReadonlyArray<MethodKeys<TaskManagerStore>>
 
 /**
@@ -245,6 +251,7 @@ export function createMockStore(
           tasksPageExists: false,
         }),
         refreshPages: async () => {},
+        loadComments: async () => [],
         refreshUserConfigs: async () => {},
         refreshGraphStateFromTasksPage: async () => false,
       }
@@ -256,6 +263,7 @@ export function createMockStore(
         'updateGraphState' as const,
         'hydrate' as const,
         'refreshPages' as const,
+        'loadComments' as const,
         'refreshUserConfigs' as const,
         'refreshGraphStateFromTasksPage' as const,
       ]
@@ -306,6 +314,8 @@ function nextNumericId(store: TaskManagerStore, entityType: EntityType): number 
  * - `renameEntity` resolves the renamed page name without touching the store;
  * - `withCreationLock` runs its callback immediately (no serialization);
  * - `applyStatusMigrations` resolves zero updates;
+ * - `addComment` / `editComment` resolve a comment with the given body;
+ * - `ensureDescriptionBlock` resolves a made-up block uuid;
  * - every other write resolves `undefined` (`touchEditedTimeIfNeeded` resolves `false`).
  */
 export function createMockMutations(
@@ -396,6 +406,11 @@ export function createMockMutations(
         formatEntityPageMarkdown(entity.originalName, [], opts),
       applyStatusMigrations: async () => ({ updatedCount: 0, failedPages: [] }),
       touchEditedTimeIfNeeded: async () => false,
+      addComment: async (_pageName, body) => ({ uuid: 'comment-1', body, createdAt: null, editedAt: null }),
+      editComment: async (_pageName, uuid, body) => ({ uuid, body, createdAt: null, editedAt: null }),
+      deleteComment: noop,
+      mergeComments: noop,
+      ensureDescriptionBlock: async () => 'description-1',
     },
     ['suppressEditedTouch', 'isEditedTouchSuppressed', 'normalizeDateInput'],
     overrides

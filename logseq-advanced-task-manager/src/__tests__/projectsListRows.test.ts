@@ -12,7 +12,7 @@ import { DEFAULT_SETTINGS } from '../model/workflows'
 import { STYLES, TASK_LIST_NARROW_RULES } from '../styles'
 import { ensureCompactVariant, ROW_PROP_ATTR, rowPropertySlotsOf, rowPropFitState } from '../ui/rowProps'
 import { ROW_PROPS_FIT_CLASS } from '../ui/rowPropsFit'
-import { clearTasksHubResources, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
+import { clearTasksHubResources, patchTasksHub, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createMockStore, createMockUiContext, createProjectRecord } from './helpers/factories'
 import { isShown } from './helpers/headerHarness'
 import { FakeResizeObserver } from './helpers/resizeObserver'
@@ -162,6 +162,7 @@ describe('Projects List responsive fit', () => {
     timestamp: [90, 40],
   }
   let listWidth = 1000
+  let commentsWidth = 0
   const frames: FrameRequestCallback[] = []
   const flush = () => {
     while (frames.length > 0) frames.shift()!(0)
@@ -188,6 +189,7 @@ describe('Projects List responsive fit', () => {
 
   beforeEach(() => {
     listWidth = 1000
+    commentsWidth = 0
     frames.length = 0
     FakeResizeObserver.all = []
     vi.stubGlobal('ResizeObserver', FakeResizeObserver)
@@ -197,6 +199,7 @@ describe('Projects List responsive fit', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this.matches('.latm-hub-body, .latm-proj-list-row')) return rect(0, listWidth)
       if (this.matches('.latm-row-title-area')) return rect(TITLE_LEFT, 0)
+      if (this.matches('.latm-row-comments-btn')) return rect(0, commentsWidth)
       if (this.matches('.latm-row-prop-variant')) {
         const [fullWidth, compact] = WIDTHS[this.parentElement!.getAttribute(ROW_PROP_ATTR)!]
         return rect(0, this.matches('.latm-row-prop-compact') ? compact : fullWidth)
@@ -247,6 +250,24 @@ describe('Projects List responsive fit', () => {
     expect(dates.contains(document.activeElement)).toBe(true)
     resize(1000)
     expect(document.activeElement).toBe(before)
+  })
+
+  it.each([
+    ['', true],
+    [' before the browser reported it in view', false],
+  ])('fits a row again when its comment count, patched in place, takes more room%s', (_when, reported) => {
+    if (!reported) vi.spyOn(FakeIO.prototype, 'observe').mockImplementation(() => {})
+    listWidth = 725 // 324px for the 320px cluster
+    render('created')
+    flush()
+    expect(states(full)).toEqual(['full', 'full', 'full'])
+    commentsWidth = 10
+    const row = rowOf(full)
+    const change = { kind: 'project-updated', prev: full, next: { ...full, commentCount: 1 } } as const
+    expect(patchTasksHub(hub, hubState('created', 'list'), change as never)).toBe(true)
+    flush()
+    expect(rowOf(full)).toBe(row)
+    expect(states(full)).toEqual(['full', 'full', 'compact'])
   })
 
   it('fits only the List view, with one live fitter per render', () => {

@@ -5,6 +5,7 @@ import { sameUuid } from '../data/uuid'
 import { parseEntityPageName } from '../model/naming'
 import { deferRenderWhileTitleEditing } from '../ui/titleEditGuard'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
+import { isCommentsOnlyChange } from '../data/store'
 import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
 import {
   cloneFilterState,
@@ -18,14 +19,25 @@ import {
 import { getDefaultStatusGroupTab, normalizeStatusGroupTab } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { asHostElement, isEditableElement } from '../ui/dom'
+import { createCommentsSection, type CommentsSection } from '../ui/commentsSection'
 import { stopEvents } from '../ui/popoverPosition'
 import { reportFailure } from '../reportFailure'
 import { clearCloneIndicators, syncCloneIndicators } from './cloneIndicators'
 import { HubScrollHistory } from './hubScrollHistory'
 import {
+  findCommentsBlocks,
+  guardHiddenCommentsBlock,
+  HIDDEN_COMMENTS_BLOCK_CLASS,
+  hideCommentsBlocks,
+  type CommentsBlockGuard,
+} from './commentsBlock'
+import {
   clearDescriptionPlaceholderMarks,
   createDescriptionPlaceholderRow,
   DESCRIPTION_ACTIVATING_CLASS,
+  FOREIGN_BLOCK_SCOPE,
+  isTopLevelIn,
+  iterateTopLevelBlocks,
   syncDescriptionPlaceholder,
 } from './descriptionPlaceholder'
 import {
@@ -50,6 +62,7 @@ import {
   type HubTempViewRequest,
   type TasksHubState,
 } from '../ui/tasksHub'
+import { patchEntityTasksSection } from '../ui/entityTasksSection'
 import { clearGroupedListResources } from '../ui/groupedList'
 import { closeAllPopovers, closePopoversAnchoredIn } from '../ui/popoverManager'
 import { clearProjectSelectionResources } from '../ui/projectSelection'
@@ -72,6 +85,10 @@ interface MountedView {
   historyEl?: HTMLDivElement
   /** `store.version` the history section was last rendered at. */
   historyRenderedVersion?: number
+  /** Task/Project pages only: the "Comments" section above Status Change History (T-21183.4). */
+  comments?: { el: HTMLDivElement; section: CommentsSection }
+  /** Task/Project pages only: keeps the caret out of the hidden native `## Comments` block. */
+  commentsGuard?: CommentsBlockGuard
   /** Task/Project views only: the page uuid, which a rename keeps (see `resolveMountedEntity`). */
   pageUuid?: string
   /** Main-view Task/Project views only (RED-6): keep a Wide-layout right rail mounted. */
@@ -104,7 +121,7 @@ interface EntityViewUiState {
   history(lowerName: string): StatusHistoryViewState
 }
 
-/** A Task/Project detail view (header + Status Change History) mounted in one Right Sidebar item. */
+/** A Task/Project detail view (header, Comments, Status Change History) mounted in one Right Sidebar item. */
 interface MountedSidebarEntity extends MountedView {
   kind: 'task' | 'project'
   ui: EntityViewUiState
@@ -174,6 +191,7 @@ const ALL_HOST_CLASSES = [
   'latm-hub-main-container',
   'latm-hidden-hierarchy-section',
   'latm-hidden-raw-props-block',
+  HIDDEN_COMMENTS_BLOCK_CLASS,
   ENTITY_MAIN_CONTAINER_CLASS,
   ENTITY_PAGE_CLASS,
   ENTITY_SIDE_PANEL_CLASS,
@@ -367,7 +385,7 @@ export class PageViewsManager {
 
   /**
    * Brings a mounted Hub up to the current store version. When the only change since its
-   * last render is one task's update (`store.lastChange`, S6.7) and `allowPatch`, the Hub is
+   * last render is one entity's update (`store.lastChange`, S6.7) and `allowPatch`, the Hub is
    * patched in place (`patchTasksHub`: the edited row and the counts); otherwise, or when the
    * patch declines, it is fully re-rendered.
    */
@@ -383,7 +401,7 @@ export class PageViewsManager {
     const change = store.lastChange
     const patched =
       allowPatch &&
-      change.kind === 'task-updated' &&
+      change.kind !== 'full' &&
       change.version === store.version &&
       mount.renderedVersion === store.version - 1 &&
       patchTasksHub(mount.mountEl, state, change)
@@ -394,7 +412,7 @@ export class PageViewsManager {
 
   /**
    * Drops every graph-scoped view: the mounted main view (Hub / Task / Project
-   * header + status history + right rail), sidebar views, and per-entity UI state keyed by page
+   * header + comments + status history + right rail), sidebar views, and per-entity UI state keyed by page
    * name, so nothing from the previous graph leaks into the next one (page names
    * like `tasks/(t-1) ...` routinely collide across graphs). Call AFTER
    * `store.resetForGraphChange()` so the fresh Hub state derives its default
@@ -689,13 +707,15 @@ export class PageViewsManager {
   }
 
   /**
-   * U-94: re-checks the `Add description...` placeholder of every mounted Task/Project view.
+   * Re-checks what depends on the rendered blocks of every mounted Task/Project view: the hidden
+   * `## Comments` block (T-21183.4) and the `Add description...` placeholder (U-94).
    * `HostDomObserver` calls it synchronously on each mutation batch (pre-paint), so a page that
    * just gained a body block (Enter or click in the blank first bullet) never paints the
-   * placeholder for a frame before the debounced `sync()` runs. Cheap: stops at the first top-level
+   * placeholder for a frame before the debounced `sync()` runs. It therefore has to stay cheap: one
+   * query over the page's rendered property rows, then a walk that stops at the first top-level
    * block that rules the placeholder out.
    */
-  public syncDescriptionPlaceholders(): void {
+  public syncPageBlocks(): void {
     if (this.destroyed) return
     const views: MountedView[] = []
     if (this.mountedMain) views.push(this.mountedMain)
@@ -704,7 +724,7 @@ export class PageViewsManager {
       if (mounted.kind === 'hub' || !mounted.mountEl.isConnected) continue
       // Same lookup as the click path and `renderEntityView`: follows a just-renamed page.
       const entity = this.resolveMountedEntity(mounted, mounted.pageLower)
-      if (entity) this.syncDescriptionPlaceholder(mounted, entity)
+      if (entity) this.syncEntityBlocks(mounted, entity)
     }
   }
 
@@ -945,14 +965,18 @@ export class PageViewsManager {
 
   /** Re-runs the renders `deferRenderWhileTitleEditing` skipped (one shared instance dedupes). */
   private readonly rerenderAfterTitleEdit = (): void => {
-    this.refreshMounted()
+    this.refreshMounted({ allowPatch: false })
   }
 
-  public refreshMounted(): void {
+  /**
+   * Brings every mounted view up to date after a store change. Pass `allowPatch: false` when view
+   * state changed instead: updating just the changed row (`store.lastChange`) would miss that.
+   */
+  public refreshMounted({ allowPatch = true }: { allowPatch?: boolean } = {}): void {
     if (this.destroyed) return
     // Re-render sidebar Task/Project headers even without a store change: a per-page
     // "Show raw properties" toggle also lands here.
-    this.syncRightSidebarPages({ forceEntityRender: true })
+    this.syncRightSidebarPages({ forceEntityRender: true, allowPatch })
     for (const entry of this.mountedSidebarHubs.values()) {
       if (!entry.mountEl.isConnected) continue
       this.refreshHub(entry, entry.state, true)
@@ -979,7 +1003,7 @@ export class PageViewsManager {
     }
 
     this.applyPageClasses(this.mountedMain.containerEl, entity)
-    this.renderEntityView(this.mountedMain, entity, this.mainEntityUi, true)
+    this.renderEntityView(this.mountedMain, entity, this.mainEntityUi, true, allowPatch)
   }
 
   public destroy(): void {
@@ -1003,7 +1027,7 @@ export class PageViewsManager {
     }
     this.ctx.doc
       .querySelectorAll(
-        '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"], [data-latm-mount="status-history"], [data-latm-mount="entity-rail"], [data-latm-mount="description-placeholder"]'
+        '[data-latm-mount="task-header"], [data-latm-mount="project-header"], [data-latm-mount="tasks-hub"], [data-latm-mount="comments"], [data-latm-mount="status-history"], [data-latm-mount="entity-rail"], [data-latm-mount="description-placeholder"]'
       )
       .forEach((el) => el.remove())
     clearDescriptionPlaceholderMarks(this.ctx.doc)
@@ -1030,6 +1054,7 @@ export class PageViewsManager {
       | 'tasks-hub'
       | 'task-header'
       | 'project-header'
+      | 'comments'
       | 'status-history'
       | 'description-placeholder'
   ): HTMLDivElement
@@ -1135,7 +1160,9 @@ export class PageViewsManager {
    * store's rename notify, then the `edited::` write), so when `lower` is not in the store the
    * record with the view's entity type, ticket ID and page uuid is used instead, whichever name
    * the view was last keyed by (M-21). The view (with the main view's page-name-keyed UI state)
-   * is then re-keyed to the record's name: updated in place, never remounted.
+   * is then re-keyed to the record's name: updated in place, never remounted. A page converted to
+   * the other type (U-22) keeps its uuid too, but needs a view of that type: the view stays keyed
+   * by the old name, so its caller remounts it.
    */
   private resolveMountedEntity(
     mounted: MountedView | null | undefined,
@@ -1153,7 +1180,13 @@ export class PageViewsManager {
             .find((e) => e.entityType === wanted.entityType && isSamePage(e)) ?? null
       }
     }
-    if (!mounted || !entity || mounted.pageLower === entity.lowerName || !isSamePage(entity)) {
+    if (
+      !mounted ||
+      !entity ||
+      mounted.pageLower === entity.lowerName ||
+      mounted.kind !== entity.entityType ||
+      !isSamePage(entity)
+    ) {
       return entity
     }
     if (mounted === this.mountedMain) {
@@ -1208,31 +1241,54 @@ export class PageViewsManager {
   }
 
   /**
+   * When all that changed since the header's last render is a comment on another task, updates that
+   * task's row in the header's list in place (T-21183.5). `false`: render the header.
+   */
+  private patchSubtaskComments(mounted: MountedView, entity: EntityRecord): boolean {
+    const { version, lastChange: change } = this.ctx.store
+    return (
+      change.kind === 'task-updated' &&
+      change.version === version &&
+      mounted.renderedVersion === version - 1 &&
+      change.lowerName !== entity.lowerName &&
+      isCommentsOnlyChange(change) &&
+      patchEntityTasksSection(mounted.mountEl, change)
+    )
+  }
+
+  /**
    * Renders a mounted detail view's header (when `force`, or when `store.version` moved since
-   * its last render, so unchanged scans cause zero DOM churn) and keeps its Status Change
-   * History section (and, in the main view, its Wide right rail) placed and current.
+   * its last render, so unchanged scans cause zero DOM churn) and keeps its Comments and Status
+   * Change History sections (and, in the main view, its Wide right rail) placed and current.
+   * `allowPatch: false` when `force` is for a view state change (see `refreshMounted`).
    */
   private renderEntityView(
     mounted: MountedView,
     entity: TaskRecord | ProjectRecord,
     ui: EntityViewUiState,
-    force: boolean
+    force: boolean,
+    allowPatch = true
   ): void {
     if (
       (force || mounted.renderedVersion !== this.ctx.store.version) &&
-      // DT-4: never replace the header's title input mid-edit; catch up once the edit ends.
+      // DT-4: never replace the title input of the header or of a row in its list mid-edit; catch
+      // up once the edit ends.
       !deferRenderWhileTitleEditing(mounted.mountEl, this.rerenderAfterTitleEdit)
     ) {
+      const patched = allowPatch && this.patchSubtaskComments(mounted, entity)
       mounted.renderedVersion = this.ctx.store.version
-      if (entity.entityType === 'task') {
+      if (patched) {
+        // Its row is up to date; the rest of the header did not change.
+      } else if (entity.entityType === 'task') {
         renderTaskHeader(mounted.mountEl, this.ctx, entity, ui.task(entity.lowerName))
       } else {
         renderProjectHeader(mounted.mountEl, this.ctx, entity, ui.project(entity.lowerName))
       }
     }
     this.syncStatusHistory(mounted, entity, ui)
+    this.syncComments(mounted, entity)
     if (mounted.withRail) this.syncEntityRail(mounted, entity, ui, force)
-    this.syncDescriptionPlaceholder(mounted, entity)
+    this.syncEntityBlocks(mounted, entity)
   }
 
   /**
@@ -1305,7 +1361,7 @@ export class PageViewsManager {
     if (!toggle) return
     const shown = toggle.getAttribute('data-latm-props-empty-toggle') === 'shown'
     if (shown !== (viewState.propsShowEmpty === true)) {
-      this.renderEntityView(mounted, entity, this.mainEntityUi, true)
+      this.renderEntityView(mounted, entity, this.mainEntityUi, true, false)
     }
   }
 
@@ -1333,13 +1389,41 @@ export class PageViewsManager {
     }
   }
 
+  /** Hides the native `## Comments` block, then places the description placeholder around it. */
+  private syncEntityBlocks(mounted: MountedView, entity: EntityRecord): void {
+    const commentsBlocks = findCommentsBlocks(mounted.containerEl, entity.commentsBlockUuid)
+    hideCommentsBlocks(
+      mounted.containerEl,
+      this.hidesRawProps(entity.lowerName) ? commentsBlocks : new Set()
+    )
+    mounted.commentsGuard ??= guardHiddenCommentsBlock(mounted.containerEl, () =>
+      this.safeExitEditingMode()
+    )
+    mounted.commentsGuard.check()
+    this.syncDescriptionPlaceholder(mounted, entity, commentsBlocks)
+  }
+
+  /**
+   * Whether the page hides its raw data (Block 1 and the `## Comments` block): the setting is on
+   * and the page's "Show raw properties" is off.
+   */
+  private hidesRawProps(pageLower: string): boolean {
+    return (
+      this.ctx.store.settings.hideRawPropertiesOnEntityPages &&
+      !this.ctx.isRawPropsShownForPage(pageLower)
+    )
+  }
+
   /**
    * U-94: shows `Add description...` where the first body bullet would be while the page has
    * no body content beyond Block 1 (see `host/descriptionPlaceholder.ts`). Runs on every sync;
    * touches the DOM only when the empty state changed.
    */
-  private syncDescriptionPlaceholder(mounted: MountedView, entity: EntityRecord): void {
-    if (mounted.kind === 'hub') return
+  private syncDescriptionPlaceholder(
+    mounted: MountedView,
+    entity: EntityRecord,
+    commentsBlocks: ReadonlySet<HTMLElement>
+  ): void {
     mounted.descriptionEl = syncDescriptionPlaceholder(
       mounted.containerEl,
       entity.hasPropertiesBlock,
@@ -1349,7 +1433,8 @@ export class PageViewsManager {
           () => this.createMountElement('description-placeholder'),
           () => this.startDescription(mounted)
         ),
-      (blockEl) => this.isDescriptionEditPending(mounted, blockEl)
+      (blockEl) => this.isDescriptionEditPending(mounted, blockEl),
+      commentsBlocks
     )
   }
 
@@ -1404,7 +1489,7 @@ export class PageViewsManager {
       if (this.descriptionRecheckTimer) clearTimeout(this.descriptionRecheckTimer)
       this.descriptionRecheckTimer = setTimeout(() => {
         this.descriptionRecheckTimer = null
-        this.syncDescriptionPlaceholders()
+        this.syncPageBlocks()
       }, DESCRIPTION_PENDING_MS + 50)
     }
     reportFailure(
@@ -1458,6 +1543,44 @@ export class PageViewsManager {
       mounted.historyRenderedVersion = this.ctx.store.version
       renderStatusHistorySection(el, this.ctx, entity, ui.history(entity.lowerName))
     }
+  }
+
+  /**
+   * Keeps the Comments section mounted directly above Status Change History, which
+   * `syncStatusHistory` has just placed. The section lives as long as the view: it is updated,
+   * never re-rendered, so a comment being written keeps its text and caret. That includes the move
+   * when Logseq renders Linked References late, as moving an element drops its focus.
+   */
+  private syncComments(mounted: MountedView, entity: EntityRecord): void {
+    const { historyEl } = mounted
+    if (!historyEl?.parentElement) return
+    if (!mounted.comments) {
+      const el = this.createMountElement('comments')
+      // Same layout classes as Logseq's `.references.page-linked` sibling.
+      el.classList.add('flex-1', 'flex-row')
+      mounted.comments = { el, section: createCommentsSection(el, this.ctx, entity) }
+    } else {
+      mounted.comments.section.update(entity)
+    }
+    const { el } = mounted.comments
+    if (el.nextElementSibling === historyEl) return
+    const active = asHostElement(this.ctx.doc.activeElement)
+    historyEl.parentElement.insertBefore(el, historyEl)
+    if (active && el.contains(active)) active.focus({ preventScroll: true })
+  }
+
+  /** Removes what a Task/Project view mounted around the page's blocks, except its header. */
+  private unmountEntitySections(mounted: MountedView): void {
+    if (mounted.comments) {
+      closePopoversAnchoredIn(mounted.comments.el)
+      mounted.comments.section.destroy()
+      mounted.comments.el.remove()
+    }
+    mounted.commentsGuard?.destroy()
+    hideCommentsBlocks(mounted.containerEl, new Set())
+    mounted.historyEl?.remove()
+    mounted.descriptionEl?.remove()
+    clearDescriptionPlaceholderMarks(mounted.containerEl)
   }
 
   private findLinkedReferencesEl(pageEl: HTMLElement): HTMLElement | null {
@@ -1548,9 +1671,7 @@ export class PageViewsManager {
     if (pageEl.classList.contains('latm-hub-page')) {
       pageEl.classList.remove('latm-hub-page')
     }
-    const shouldHidePageProps =
-      this.ctx.store.settings.hideRawPropertiesOnEntityPages &&
-      !this.ctx.isRawPropsShownForPage(entity.lowerName)
+    const shouldHidePageProps = this.hidesRawProps(entity.lowerName)
     const shouldHideRaw = shouldHidePageProps && entity.hasPropertiesBlock
     if (pageEl.classList.contains('latm-hide-page-props') !== shouldHidePageProps) {
       pageEl.classList.toggle('latm-hide-page-props', shouldHidePageProps)
@@ -1640,18 +1761,6 @@ export class PageViewsManager {
     }
   }
 
-  private findFirstTopLevelBlock(blocksRoot: HTMLElement): HTMLElement | null {
-    const blocks = blocksRoot.querySelectorAll('.ls-block')
-    for (const node of blocks) {
-      const el = node as HTMLElement
-      if (el.closest('[data-latm-mount], .embed-page, .custom-query, .references')) continue
-      const parentBlock = el.parentElement?.closest('.ls-block')
-      if (parentBlock && blocksRoot.contains(parentBlock)) continue
-      return el
-    }
-    return null
-  }
-
   private isDomPurePropertiesBlock(blockEl: HTMLElement): boolean {
     if (blockEl.classList.contains('pre-block')) return true
     const propsEl = blockEl.querySelector('.page-properties, .block-properties') as HTMLElement | null
@@ -1679,16 +1788,12 @@ export class PageViewsManager {
 
     if (hidePageProps && blocksRoot) {
       blocksRoot.querySelectorAll('.pre-block').forEach((node) => {
-        const el = node as HTMLElement
-        if (el.closest('[data-latm-mount], .embed-page, .custom-query, .references')) return
-        const parentBlock = el.parentElement?.closest('.ls-block')
-        if (parentBlock && blocksRoot.contains(parentBlock)) return
-        targets.add(el)
+        if (isTopLevelIn(node, blocksRoot)) targets.add(node as HTMLElement)
       })
 
       blocksRoot.querySelectorAll('.page-properties').forEach((node) => {
         const propsEl = node as HTMLElement
-        if (propsEl.closest('[data-latm-mount], .embed-page, .custom-query, .references')) return
+        if (propsEl.closest(FOREIGN_BLOCK_SCOPE)) return
         const ownerBlock = propsEl.closest('.ls-block') as HTMLElement | null
         if (ownerBlock && blocksRoot.contains(ownerBlock)) {
           const childrenContainer = propsEl.closest('.block-children-container')
@@ -1699,15 +1804,13 @@ export class PageViewsManager {
           ) {
             return
           }
-          const parentBlock = ownerBlock.parentElement?.closest('.ls-block')
-          if (parentBlock && blocksRoot.contains(parentBlock)) return
-          targets.add(ownerBlock)
+          if (isTopLevelIn(ownerBlock, blocksRoot)) targets.add(ownerBlock)
         } else {
           targets.add(propsEl)
         }
       })
 
-      const firstBlock = this.findFirstTopLevelBlock(blocksRoot)
+      const firstBlock = iterateTopLevelBlocks(blocksRoot).next().value
       if (firstBlock && (hasConfirmedPropertiesBlock || this.isDomPurePropertiesBlock(firstBlock))) {
         targets.add(firstBlock)
       }
@@ -1773,11 +1876,11 @@ export class PageViewsManager {
   /**
    * Syncs every Right Sidebar item: hides hierarchy / raw properties on Task, Project and Hub
    * pages, mounts the compact Tasks Hub on `[[Tasks Hub]]` and the compact Task/Project detail
-   * view (header + Status Change History, B2.5) on entity pages, and unmounts views whose item
+   * view (header, Comments, Status Change History, B2.5) on entity pages, and unmounts views whose item
    * was closed or now shows another page. `forceEntityRender` re-renders entity headers even
    * when `store.version` is unchanged.
    */
-  public syncRightSidebarPages(opts?: { forceEntityRender?: boolean }): void {
+  public syncRightSidebarPages(opts?: { forceEntityRender?: boolean; allowPatch?: boolean }): void {
     if (this.destroyed) return
     for (const [itemEl] of this.mountedSidebarHubs) {
       if (!itemEl.isConnected) {
@@ -1806,10 +1909,7 @@ export class PageViewsManager {
       // U-7: a sidebar page can be edited too; seed its content baseline (no-op once known).
       // Keyed by the record's name: the item may still show a name a rename just moved away from.
       if (entity) void this.ctx.store.primeContentBaseline(entity.originalName)
-      const shouldHidePageProps =
-        isEntity &&
-        this.ctx.store.settings.hideRawPropertiesOnEntityPages &&
-        !this.ctx.isRawPropsShownForPage(entity?.lowerName ?? lower)
+      const shouldHidePageProps = isEntity && this.hidesRawProps(entity?.lowerName ?? lower)
       const shouldHideRaw = shouldHidePageProps && Boolean(entity?.hasPropertiesBlock)
 
       if (itemEl.classList.contains('latm-hide-hierarchy') !== shouldHideHierarchy) {
@@ -1841,7 +1941,7 @@ export class PageViewsManager {
       }
 
       if (entity) {
-        this.mountSidebarEntity(itemEl, entity, opts?.forceEntityRender === true)
+        this.mountSidebarEntity(itemEl, entity, opts?.forceEntityRender === true, opts?.allowPatch)
       } else {
         if (isEntity && !this.ctx.store.hasHydratedGraph) {
           this.ctx.ensureHydrated?.('entity-page-mount')
@@ -1867,14 +1967,19 @@ export class PageViewsManager {
   private mountSidebarEntity(
     itemEl: HTMLElement,
     entity: TaskRecord | ProjectRecord,
-    force: boolean
+    force: boolean,
+    allowPatch?: boolean
   ): void {
     const contentRegion = this.findSidebarContentRegion(itemEl)
-    if (!contentRegion) return
+    if (!contentRegion) {
+      // Folded: Logseq removed the content but keeps the item.
+      this.unmountSidebarEntity(itemEl)
+      return
+    }
 
     const existing = this.mountedSidebarEntities.get(itemEl)
     if (this.isViewMountedIn(existing, contentRegion, entity.lowerName)) {
-      this.renderEntityView(existing, entity, existing.ui, force)
+      this.renderEntityView(existing, entity, existing.ui, force, allowPatch)
       return
     }
     if (existing) this.unmountSidebarEntity(itemEl)
@@ -1895,9 +2000,7 @@ export class PageViewsManager {
     if (!entry) return
     this.clearMountResources(entry.mountEl)
     entry.mountEl.remove()
-    entry.historyEl?.remove()
-    entry.descriptionEl?.remove()
-    clearDescriptionPlaceholderMarks(entry.containerEl)
+    this.unmountEntitySections(entry)
     entry.containerEl.classList.remove('latm-hidden-native-title')
     this.mountedSidebarEntities.delete(itemEl)
   }
@@ -1918,7 +2021,10 @@ export class PageViewsManager {
   private mountSidebarHub(itemEl: HTMLElement): void {
     const blocksInner = itemEl.querySelector('.page-blocks-inner') as HTMLElement | null
     const contentRegion = this.findSidebarContentRegion(itemEl)
-    if (!contentRegion) return
+    if (!contentRegion) {
+      this.unmountSidebarHub(itemEl)
+      return
+    }
 
     const insertParent = blocksInner?.parentElement ?? contentRegion
     const existing = this.mountedSidebarHubs.get(itemEl)
@@ -1969,7 +2075,7 @@ export class PageViewsManager {
     const entry = this.mountedSidebarHubs.get(itemEl)
     if (!entry) return
     entry.cleanupReadOnly()
-    clearTasksHubResources(entry.mountEl)
+    this.clearMountResources(entry.mountEl)
     entry.mountEl.remove()
     this.mountedSidebarHubs.delete(itemEl)
   }
@@ -2160,6 +2266,8 @@ export class PageViewsManager {
    * controllers, selection controllers and their document listeners) before it is removed.
    */
   private clearMountResources(mountEl: HTMLElement): void {
+    // Popovers render on <body>, and keyboard navigation sends no outside mousedown.
+    closePopoversAnchoredIn(mountEl)
     clearTasksHubResources(mountEl)
     clearGroupedListResources(mountEl)
     clearProjectSelectionResources(mountEl)
@@ -2174,8 +2282,6 @@ export class PageViewsManager {
     this.detachHubReadOnlyGuards()
     this.detachEntityWideObserver()
     if (this.mountedMain) {
-      // Pickers render on <body> and keyboard navigation sends no outside mousedown.
-      closePopoversAnchoredIn(this.mountedMain.mountEl)
       if (this.mountedMain.railEl) closePopoversAnchoredIn(this.mountedMain.railEl)
       this.clearMountResources(this.mountedMain.mountEl)
     }
@@ -2190,14 +2296,12 @@ export class PageViewsManager {
     this.mountedMain.containerEl.classList.remove(...ALL_HOST_CLASSES)
     clearHostClassesIn(this.mountedMain.containerEl)
     this.mountedMain.mountEl.remove()
-    this.mountedMain.historyEl?.remove()
+    this.unmountEntitySections(this.mountedMain)
     if (this.mountedMain.railEl) {
       // An open `...` menu (RED-15) and its Properties table's responsive fit observer (RED-8).
       releaseEntityRail(this.mountedMain.railEl)
       this.mountedMain.railEl.remove()
     }
-    this.mountedMain.descriptionEl?.remove()
-    clearDescriptionPlaceholderMarks(this.mountedMain.containerEl)
     this.mountedMain = null
   }
 

@@ -69,6 +69,8 @@ function makeProject(id: number, title: string, status = 'Active'): ProjectRecor
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
   }
 }
 
@@ -95,6 +97,8 @@ function makeTask(id: number, title: string, overrides: Partial<TaskRecord> = {}
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
     ...overrides,
   }
 }

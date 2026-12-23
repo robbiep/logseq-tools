@@ -50,6 +50,8 @@ describe('create modals: interactive property pickers', () => {
         propsExpanded: false,
         tasksExpanded: false,
         customProperties: {},
+        commentCount: 0,
+        commentsBlockUuid: null,
       }
       store.upsertLocalEntity(created)
       return { project: created, titleChanged: false }

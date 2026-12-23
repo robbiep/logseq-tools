@@ -5,6 +5,7 @@
  * without Block 1's raw `key:: value` properties.
  */
 
+import { COMMENTS_MARKER_KEY, isCommentsContainerContent, parseCommentContent } from './comments'
 import { isLatmBlock1Line } from './latmBlock1'
 import { findTopLevelWikiLinks, parseEntityPageName } from './naming'
 import { isPropertiesBlock } from './properties'
@@ -24,7 +25,7 @@ interface NormalizedBlock {
 }
 
 const ENTITY_NAMESPACE_PREFIX_RE = /^(?:Tasks|Projects)\//i
-const INTERNAL_BLOCK_LINE_RE = /^\s*(?:id|collapsed)::/i
+const INTERNAL_BLOCK_LINE_RE = new RegExp(`^\\s*(?:id|collapsed|${COMMENTS_MARKER_KEY})::`, 'i')
 
 /**
  * Strips the page's namespace/hierarchy prefix for use in an H1 heading.
@@ -65,13 +66,28 @@ function stripInternalBlockLines(content: string): string[] {
   return content.split(/\r?\n/).filter((line) => !INTERNAL_BLOCK_LINE_RE.test(line))
 }
 
-function normalizeBlock(node: MarkdownBlockNode): NormalizedBlock {
+/** A comment as it was typed, without the stored escapes, and its properties always below it. */
+function commentLines(content: string): string[] {
+  const { body, propertyLines } = parseCommentContent(content)
+  return [
+    ...(body ? body.split('\n') : []),
+    ...propertyLines.filter((line) => !INTERNAL_BLOCK_LINE_RE.test(line)),
+  ]
+}
+
+/** Only a top-level block can be a comments container; its direct children are the comments. */
+function normalizeBlock(
+  node: MarkdownBlockNode,
+  role: 'top-level' | 'comment' | 'nested'
+): NormalizedBlock {
+  const content = node.content ?? ''
+  const isContainer = role === 'top-level' && isCommentsContainerContent(content)
   const rawChildren = Array.isArray(node.children) ? node.children : []
   const children = rawChildren
     .filter((c): c is MarkdownBlockNode => typeof c === 'object' && c !== null && 'content' in c)
-    .map(normalizeBlock)
+    .map((child) => normalizeBlock(child, isContainer ? 'comment' : 'nested'))
   return {
-    lines: stripInternalBlockLines(node.content ?? ''),
+    lines: role === 'comment' ? commentLines(content) : stripInternalBlockLines(content),
     children,
   }
 }
@@ -110,7 +126,7 @@ export function formatEntityPageMarkdown(
     rawBody = blocks.slice(1)
   }
 
-  const bodyBlocks = rawBody.map(normalizeBlock)
+  const bodyBlocks = rawBody.map((block) => normalizeBlock(block, 'top-level'))
   const isBlankStarterOnly =
     bodyBlocks.length === 1 &&
     bodyBlocks[0].children.length === 0 &&

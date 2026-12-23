@@ -23,7 +23,7 @@
  * cached by element (rows are rebuilt, never mutated, when their task changes):
  *
  * - its fixed offset: the list width minus the room for title + properties (left controls,
- *   paddings, gaps, the progress pill), read from the live layout;
+ *   paddings, gaps, the progress pill, the comments button), read from the live layout;
  * - every slot's full, narrowest-cut and compact width (all drawn at once under
  *   `.latm-row-props-measuring`, the lazy variants built on demand) and the title's natural
  *   width (`scrollWidth`).
@@ -155,6 +155,8 @@ interface RowMetrics {
 export interface RowPropsFitter {
   /** Starts fitting a freshly rendered List row (fitted before paint when it is in view). */
   observe(row: HTMLElement): void
+  /** Measures an observed row again after its left cluster was changed in place (comment count). */
+  remeasure(row: HTMLElement): void
   /** Disconnects the observers and stops fitting. */
   destroy(): void
 }
@@ -234,10 +236,14 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
         padRight = px(rowStyle.paddingRight)
         leftGap = px(win.getComputedStyle(left).columnGap)
       }
-      const prog = left.querySelector<HTMLElement>(':scope > .latm-progress-pill')
-      const progExtra = prog ? prog.getBoundingClientRect().width + (leftGap ?? 0) : 0
+      // What follows the title in the left cluster. The comments button takes its room even while
+      // it is an invisible placeholder.
+      let trailing = 0
+      for (const el of left.querySelectorAll(':scope > :is(.latm-progress-pill, .latm-row-comments-btn)')) {
+        trailing += el.getBoundingClientRect().width + (leftGap ?? 0)
+      }
       const available =
-        rowRect.right - (padRight ?? 0) - titleArea.getBoundingClientRect().left - (rowGap ?? 0) - progExtra
+        rowRect.right - (padRight ?? 0) - titleArea.getBoundingClientRect().left - (rowGap ?? 0) - trailing
       reads.push({ row, slots: rowPropertySlotsOf(cluster), titleArea, available })
     }
     // Write: draw every variant (compact ones built on first use).
@@ -384,6 +390,12 @@ export function bindRowPropsFit(list: HTMLElement): RowPropsFitter | null {
       if (destroyed) return
       io.observe(row)
       pending.add(row)
+      schedule()
+    },
+    remeasure(row) {
+      // Rows out of view are measured when they next come near it. `visible` can lag behind.
+      if (!metrics.delete(row)) return
+      if (!visible.has(row)) pending.add(row)
       schedule()
     },
     destroy() {

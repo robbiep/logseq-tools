@@ -202,6 +202,11 @@ export function formatTimestamp(date: Date, pattern = 'MMM do, yyyy'): string {
   return `${datePart} ${timePart}`
 }
 
+/** `formatTimestamp` with seconds (`HH:mm:ss`), for comments; read back by `parseTimestamp`. */
+export function formatTimestampWithSeconds(date: Date, pattern = 'MMM do, yyyy'): string {
+  return `${formatTimestamp(date, pattern)}:${pad2(date.getSeconds())}`
+}
+
 /**
  * Parse a plaintext date+time timestamp (or date-only expression) into a local Date.
  * Supports 24h (`16:24`, `16:24:19`), 12h (`4:24 PM`), and ISO (`2026-11-25T16:24:19`) formats.

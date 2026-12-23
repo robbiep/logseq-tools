@@ -5,10 +5,11 @@ import { EntityMutations } from './data/mutations'
 import { GraphHydrationController } from './data/hydration'
 import { namesFromRows, PAGES_WITH_BLOCKS_QUERY, PageIndex } from './data/pageIndex'
 import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
-import { TaskManagerStore } from './data/store'
+import { isCommentsOnlyChange, TaskManagerStore } from './data/store'
 import { TodoSyncManager } from './data/todoSync'
 import { InlinePillsManager } from './host/inlinePills'
 import { PAGE_MENU_CONVERSIONS, PageMenuFilter } from './host/pageMenuFilter'
+import { ReferenceCommentsManager } from './host/referenceComments'
 import { clearReferenceEntityProps } from './host/referenceProps'
 import { HostDomObserver } from './host/observer'
 import { PageViewsManager } from './host/pageViews'
@@ -34,6 +35,7 @@ import type { EntityRecord } from './model/types'
 import { reportFailure, showFailureToast } from './reportFailure'
 import { STYLES } from './styles'
 import { BulkProgressDialog } from './ui/bulkProgress'
+import { clearFailedComments } from './ui/commentThread'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
 import { openCreateTaskModal } from './ui/createTaskDialog'
@@ -204,6 +206,23 @@ async function main(): Promise<void> {
     reportFailure({ showToast }, opening, 'Could not open page')
   }
 
+  const getBlockContent = async (blockUuid: string): Promise<string | null> => {
+    const block = await logseq.Editor.getBlock(blockUuid)
+    return block?.content ?? null
+  }
+
+  // Looked up first: like an unknown page name, Logseq would open an unknown uuid as a new page.
+  const openBlock = (blockUuid: string, shiftKey = false) => {
+    const epoch = store.graphEpoch
+    const opening = getBlockContent(blockUuid).then((content) => {
+      if (!navigationStillValid(epoch)) return
+      if (content === null) showToast('This block no longer exists.', 'warning')
+      else if (shiftKey) logseq.Editor.openInRightSidebar(blockUuid)
+      else logseq.App.pushState('page', { name: blockUuid })
+    })
+    reportFailure({ showToast }, opening, 'Could not open block')
+  }
+
   const openTasksHubPage = async (shiftKey = false) => {
     await mutations.ensureTasksHubPage()
     openPage(TASKS_HUB_PAGE_NAME, shiftKey)
@@ -263,6 +282,9 @@ async function main(): Promise<void> {
     searchPages: searchPagesForAutocomplete,
     listPagePropertyKeys: () => pageIndex.listPropertyKeys(),
     openPage,
+    openBlock,
+    getBlockContent,
+    renameEntity: (entity, nextTitle) => renameEntityFromUi(entity, nextTitle),
     openTasksHub: (pane = 'tasks', shiftKey = false) => {
       if (shiftKey) {
         pageViews.setPendingSidebarHubPane(pane)
@@ -297,7 +319,9 @@ async function main(): Promise<void> {
       } else {
         rawPropsOverrides.add(pageLower)
       }
-      pageViews.refreshMounted()
+      pageViews.refreshMounted({ allowPatch: false })
+      // Block 1's links have no pills while it is hidden.
+      inlinePills.scan()
     },
     openCreateTaskModal: (defaults) => openCreateTaskModal(ctx, defaults),
     openCreateProjectModal: (opts) => openCreateProjectModal(ctx, opts),
@@ -396,7 +420,9 @@ async function main(): Promise<void> {
 
     // `renameEntity` itself clears an empty stub at the target name (or reports a non-empty one).
     const { sanitized } = sanitizeTitleForPageName(nextTitle)
-    const res = await mutations.renameEntity(entity.originalName, nextTitle)
+    const res = await mutations.renameEntity(entity.originalName, nextTitle, {
+      expectedUuid: entity.uuid,
+    })
     if (res.renamed && sanitized) {
       showToast(formatRenameNotification(entity.ticketId, entity.title, sanitized), 'success')
     }
@@ -434,6 +460,7 @@ async function main(): Promise<void> {
   const topbar = new TopbarShortcutManager(hostDoc, (shiftKey) => {
     openTasksHubFromUi(shiftKey)
   })
+  const referenceComments = new ReferenceCommentsManager(ctx)
 
   const observer = new HostDomObserver(
     hostDoc,
@@ -441,7 +468,8 @@ async function main(): Promise<void> {
     pageViews,
     sidebar,
     searchResults,
-    topbar
+    topbar,
+    referenceComments
   )
 
   hydration = new GraphHydrationController({
@@ -455,12 +483,7 @@ async function main(): Promise<void> {
         return null
       }
     },
-    onGraphUrlChanged: () => {
-      resetGraphScopedState()
-      rawPropsOverrides.clear()
-      pageIndex.invalidate()
-      pageViews.resetForGraphChange()
-    },
+    onGraphUrlChanged: () => resetViewsForGraphChange(),
     onHydrated: () => {
       pageIndex.invalidate()
       observer.scheduleScan(40)
@@ -469,10 +492,15 @@ async function main(): Promise<void> {
   })
 
   const unsubscribeStore = store.subscribe(() => {
-    pageIndex.invalidate()
-    inlinePills.refreshAll()
-    searchResults.refreshAll()
+    const change = store.lastChange
+    referenceComments.sync()
     pageViews.refreshMounted()
+    // Nothing else shows comments or their count.
+    if (change.kind !== 'full' && isCommentsOnlyChange(change)) return
+    pageIndex.invalidate()
+    // Not `refreshAll`: the views above may just have shown a native block (a setting changed).
+    inlinePills.scan()
+    searchResults.refreshAll()
     pageViews.syncCloneIndicators()
   })
   // Status history is shown only on Task/Project entity pages: its loads/writes refresh just
@@ -652,6 +680,16 @@ async function main(): Promise<void> {
     reconciler.resetForGraphChange()
     mutations.resetForGraphChange()
     pageMenuFilter.reset()
+    clearFailedComments()
+  }
+
+  /** `resetGraphScopedState` plus everything shown or indexed from the graph just left. */
+  function resetViewsForGraphChange(): void {
+    resetGraphScopedState()
+    rawPropsOverrides.clear()
+    pageIndex.invalidate()
+    pageViews.resetForGraphChange()
+    referenceComments.resetForGraphChange()
   }
 
   /** Deletes the empty pages left at stale names the route has since moved off (DT-4). */
@@ -711,17 +749,14 @@ async function main(): Promise<void> {
 
   // Undo/redo transactions refresh pages but never trigger plugin writes (B2.6): any write
   // would clear Logseq's redo stack and record the undone change as a new one.
-  const offDb = logseq.DB.onChanged(({ blocks, txMeta }) => {
-    dbChangeProcessor.enqueue(blocks, { fromHistory: isHistoryTx(txMeta) })
+  const offDb = logseq.DB.onChanged(({ blocks, txData, txMeta }) => {
+    dbChangeProcessor.enqueue(blocks, { fromHistory: isHistoryTx(txMeta), txData })
   })
 
   const offGraph = logseq.App.onCurrentGraphChanged(() => {
-    rawPropsOverrides.clear()
-    pageIndex.invalidate()
     store.resetForGraphChange()
-    resetGraphScopedState()
     dbChangeProcessor.resetForGraphChange()
-    pageViews.resetForGraphChange()
+    resetViewsForGraphChange()
     void hydration.trigger('graph-changed')
   })
 
@@ -761,6 +796,7 @@ async function main(): Promise<void> {
     observer.destroy()
     pageMenuFilter.destroy()
     inlinePills.destroy()
+    referenceComments.destroy()
     clearReferenceEntityProps(hostDoc)
     searchResults.destroy()
     pageViews.destroy()

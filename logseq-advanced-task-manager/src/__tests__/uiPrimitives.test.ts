@@ -3,6 +3,7 @@ import { asHostElement, isHostElement } from '../ui/dom'
 import { closeActiveIconPicker, openIconPicker } from '../ui/iconPicker'
 import { closeActiveModal, openConfirmDeleteModal } from '../ui/modals'
 import { STYLES } from '../styles'
+import { createBasePopover } from '../ui/pickers'
 import {
   closeAllPopovers,
   closePopover,
@@ -89,6 +90,18 @@ describe('popoverManager', () => {
     registerActivePopover('k', close)
     expect(close).not.toHaveBeenCalled()
     expect(isPopoverOpen('k')).toBe(true)
+  })
+
+  it('a popover opened from inside a base popover is its child', () => {
+    const { pop } = createBasePopover(document, ANCHOR, 'Host', '', { key: 'host' })
+    const anchor = pop.appendChild(document.createElement('button'))
+    const closeChild = vi.fn()
+    registerActivePopover('child', closeChild, { anchor })
+    expect(hasOpenChildPopover('host')).toBe(true)
+    closeTopPopovers()
+    expect(closeChild).toHaveBeenCalledTimes(1)
+    expect(isPopoverOpen('host')).toBe(true)
+    closePopover('host')
   })
 
   it('child popovers: tracked per parent, and closeTopPopovers closes only them', () => {

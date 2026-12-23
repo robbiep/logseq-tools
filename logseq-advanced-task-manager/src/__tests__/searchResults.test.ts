@@ -34,6 +34,8 @@ describe('SearchResultsManager (jsdom)', () => {
           propsExpanded: false,
           tasksExpanded: false,
           customProperties: {},
+          commentCount: 0,
+          commentsBlockUuid: null,
         },
       ],
       [
@@ -59,6 +61,8 @@ describe('SearchResultsManager (jsdom)', () => {
           propsExpanded: false,
           tasksExpanded: false,
           customProperties: {},
+          commentCount: 0,
+          commentsBlockUuid: null,
         },
       ],
     ])
@@ -85,6 +89,8 @@ describe('SearchResultsManager (jsdom)', () => {
           propsExpanded: false,
           tasksExpanded: false,
           customProperties: {},
+          commentCount: 0,
+          commentsBlockUuid: null,
         },
       ],
     ])

@@ -309,6 +309,23 @@ describe('DbChangeProcessor', () => {
       expect(h.todoSync.handleDbChangedBlocks.mock.calls[0]?.[0].map((b) => b.uuid)).toEqual(['t1'])
     })
 
+    it.each([
+      ['under another casing', block('a1', TASK_A), block('A1', TASK_A.toLowerCase())],
+      [
+        'reported for the page only',
+        { originalName: TASK_A } as unknown as BlockEntity,
+        { originalName: TASK_A } as unknown as BlockEntity,
+      ],
+    ])('never stamps an edit whose undo is %s', async (_name, edit, undone) => {
+      const h = createHarness()
+      h.processor.enqueue([edit])
+      h.processor.enqueue([undone], { fromHistory: true })
+      await h.processor.flush()
+      expect(h.store.refreshPages).toHaveBeenCalledTimes(1)
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+      expect(h.store.acceptContentSignature).toHaveBeenCalledTimes(1)
+    })
+
     it('still stamps a page that also had a regular change in the same batch', async () => {
       const h = createHarness()
       h.processor.enqueue([ogBlock('a1', 11)], { fromHistory: true })
@@ -577,14 +594,17 @@ describe('DbChangeProcessor', () => {
     afterEach(() => restore?.())
 
     /** One `DB.onChanged` batch for Task A's Block 1 whose refresh leaves `status`. */
-    async function typeStatus(h: ReturnType<typeof createHarness>, status: string) {
+    const typeStatus = (h: ReturnType<typeof createHarness>, status: string) =>
+      typeStatusOf('a1', h, status)
+    /** The same for another changed block of the page. */
+    async function typeStatusOf(uuid: string, h: ReturnType<typeof createHarness>, status: string) {
       h.store.refreshPages.mockImplementationOnce(async () => {
         h.entities.set(
           TASK_A.toLowerCase(),
           createTaskRecord({ numericId: 1, title: 'Alpha', status })
         )
       })
-      h.processor.enqueue([ogBlock('a1', 11, `status:: ${status}`)])
+      h.processor.enqueue([ogBlock(uuid, 11, `status:: ${status}`)])
       await h.processor.flush()
     }
 
@@ -656,6 +676,29 @@ describe('DbChangeProcessor', () => {
       expect(h.mutations.touchEditedTimeIfNeeded).toHaveBeenCalledWith(TASK_A, {
         previousStatus: null,
       })
+    })
+
+    it('forgets a deferred edit once it is undone, although the block is still being edited', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+      await typeStatus(h, 'In')
+      h.processor.enqueue([ogBlock('A1', 11)], { fromHistory: true })
+      await h.processor.flush()
+      // The undone content is the baseline for later edits (U-7), and nothing is left to wait for.
+      expect(h.store.acceptContentSignature.mock.calls).toEqual([[TASK_A]])
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(h.mutations.touchEditedTimeIfNeeded).not.toHaveBeenCalled()
+    })
+
+    it('records no transition for an undone status when another block is edited in that batch', async () => {
+      const h = setup()
+      fake.state.editingBlockUuid = 'a1'
+      await typeStatus(h, 'In')
+      fake.state.editingBlockUuid = null
+      h.processor.enqueue([ogBlock('a1', 11, 'status:: Todo')], { fromHistory: true })
+      await typeStatusOf('a2', h, 'Todo')
+      expect(h.mutations.touchEditedTimeIfNeeded.mock.calls).toEqual([[TASK_A, { previousStatus: null }]])
     })
 
     it('settles a deferred page on the next batch once editing has ended', async () => {

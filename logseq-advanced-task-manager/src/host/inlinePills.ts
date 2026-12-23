@@ -3,10 +3,12 @@ import { sameUuid } from '../data/uuid'
 import type { PageSearchResult } from '../model/pageIndex'
 import { parseEntityPageName } from '../model/naming'
 import type { EntityRecord, ParsedEntityName, PluginSettings, ProjectRecord } from '../model/types'
-import { resolveStatusDefinition } from '../model/workflows'
-import { buildEntityTooltipRows, renderEntityPillContent } from '../ui/entityPill'
+import { buildEntityTooltipRows, entityPillRenderKey, renderEntityPillContent } from '../ui/entityPill'
 import { closeActiveRenamePopover } from '../ui/renamePopover'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
+import { HIDDEN_COMMENTS_BLOCK_CLASS } from './commentsBlock'
+import { REFERENCE_COMMENT_CLASS } from './referenceComments'
+import { REFERENCE_PROPS_HIDDEN_CLASS } from './referenceProps'
 
 export interface InlinePillsHostApi {
   /** The cached entity of exactly this page name (`store.getEntityByPageName`). */
@@ -155,7 +157,7 @@ export class InlinePillsManager {
 
   private updatePill(entry: MountedPill, target: PillTarget): void {
     const pageLower = target.entity?.lowerName ?? target.parsed.lowerName
-    const nextKey = this.computeRenderKey(pageLower, target)
+    const nextKey = this.computeRenderKey(target)
     entry.uuid = target.entity?.uuid ?? entry.uuid
     if (entry.pageLower === pageLower && entry.renderKey === nextKey) return
     entry.pageLower = pageLower
@@ -206,23 +208,20 @@ export class InlinePillsManager {
   }
 
   /**
-   * Whether `anchorEl` gets no pill: inside plugin UI, a page title or the editor, or (unless
-   * `mounted`, i.e. the anchor already has a pill, which hides it itself) a hidden native ref.
+   * Whether `anchorEl` gets no pill: inside plugin UI, a page title, the editor or a native block the
+   * plugin hides (a page's comments can hold hundreds of links), or (unless `mounted`, i.e. the
+   * anchor already has a pill, which hides it itself) a hidden native ref.
    */
   private shouldSkipAnchor(anchorEl: HTMLElement, mounted = false): boolean {
     const selector =
-      '[data-latm-mount], .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer, .ls-page-title, .editor-wrapper, textarea, [contenteditable="true"]'
+      '[data-latm-mount], .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer, .ls-page-title, .editor-wrapper, textarea, [contenteditable="true"], ' +
+      `.${HIDDEN_COMMENTS_BLOCK_CLASS}, .${REFERENCE_COMMENT_CLASS} > .block-content-wrapper, ` +
+      `.${REFERENCE_PROPS_HIDDEN_CLASS}, .latm-hidden-raw-props-block`
     return Boolean(anchorEl.closest(mounted ? selector : `${selector}, .latm-native-ref-hidden`))
   }
 
-  private computeRenderKey(pageLower: string, { parsed, entity }: PillTarget): string {
-    const settings = this.api.getSettings()
-    const entityType = entity?.entityType ?? parsed.entityType
-    const ticketId = entity?.ticketId ?? parsed.ticketId
-    const title = entity?.title ?? parsed.title
-    const statusDef = resolveStatusDefinition(entityType, entity?.status ?? '', settings)
-    const hasRename = this.api.renameEntity ? '1' : '0'
-    return `${pageLower}|${entityType}|${ticketId}|${title}|${statusDef.name}|${statusDef.category}|${statusDef.group}|${statusDef.icon}|${statusDef.color}|${hasRename}`
+  private computeRenderKey({ parsed, entity }: PillTarget): string {
+    return entityPillRenderKey(entity, parsed, this.api.getSettings(), Boolean(this.api.renameEntity))
   }
 
   private mountPill(anchorEl: HTMLElement, target: PillTarget): void {
@@ -236,7 +235,7 @@ export class InlinePillsManager {
     pillEl.setAttribute('data-latm-mount', 'inline-pill')
     pillEl.setAttribute('data-latm-page', pageLower)
 
-    const renderKey = this.computeRenderKey(pageLower, target)
+    const renderKey = this.computeRenderKey(target)
     this.renderPill(pillEl, pageLower, target)
 
     hiddenContainerEl.insertAdjacentElement('afterend', pillEl)
@@ -264,7 +263,7 @@ export class InlinePillsManager {
         originalName: parsed.originalName || pageLower,
         lowerName: pageLower,
       },
-      settings: this.api.getSettings(),
+      getSettings: () => this.api.getSettings(),
       // A popover may stay open across a rename: act on the entity as cached now (M-22).
       onUpdateStatus: (t, nextStatus) => this.api.updateStatus(this.liveEntity(pillEl, t), nextStatus),
       onRename: this.api.renameEntity

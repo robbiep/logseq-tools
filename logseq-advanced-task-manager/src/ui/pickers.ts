@@ -21,7 +21,14 @@ import { WordUndoHistory, type TextState } from './textUndo'
 import { openOptionEditMenu, type OptionUsage } from './optionEditMenu'
 import { applyOptionChangeToList, validateOptionRename } from '../model/optionEdits'
 import { isTriggerPress } from './pickerToggle'
-import { closePopover, hasOpenChildPopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import {
+  closePopover,
+  hasOpenChildPopover,
+  isPopoverOpen,
+  POPOVER_KEY_ATTR,
+  POPOVER_KEYS,
+  registerActivePopover,
+} from './popoverManager'
 import { showErrorMessageToast } from '../reportFailure'
 import { ListNavigation } from './listNavigation'
 
@@ -43,7 +50,8 @@ export interface BasePopoverOptions {
   /** `popoverManager` key (default `POPOVER_KEYS.picker`); opening replaces the popover there. */
   key?: string
   /**
-   * Key of the popover this one is a child of (`registerActivePopover`'s `parent`). Every base
+   * Key of the popover this one is a child of, if not the one its anchor is in
+   * (`registerActivePopover`'s `parent`). Every base
    * popover leaves `Esc` and outside mousedowns to an open child (`hasOpenChildPopover`).
    */
   parent?: string
@@ -54,7 +62,8 @@ export interface BasePopoverOptions {
 /**
  * Shared picker popover shell: replaces the popover open under its key (`options.key`, default
  * `POPOVER_KEYS.picker`), stops click propagation, closes on outside mousedown / `Esc` once
- * `attachGlobalListeners` runs (both left to an open child popover), and registers under its key.
+ * `attachGlobalListeners` runs (both left to an open child popover: one registered with this one as
+ * its `parent`, or opened from a control inside it), and registers under its key.
  * It is positioned immediately; call `reposition()` after filling it if its size changed.
  */
 export function createBasePopover(
@@ -68,11 +77,12 @@ export function createBasePopover(
   close: () => void
   reposition: () => void
   /**
-   * Starts the outside-mousedown / `Esc` handling. `onKey` sees every other keydown (document,
+   * Starts the outside-mousedown / `Esc` handling. `onEscape` runs before `Esc` closes the popover;
+   * returning `true` keeps it open (`Esc` closed something inside it). `onKey` sees every other keydown (document,
    * capture phase) while no child popover is open: pickers without a search input use it for
    * their list navigation (U-66).
    */
-  attachGlobalListeners: (onEscape?: () => void, onKey?: (e: KeyboardEvent) => void) => void
+  attachGlobalListeners: (onEscape?: () => boolean | void, onKey?: (e: KeyboardEvent) => void) => void
   /** Registers `fn` to run once when the popover closes (any way: outside click, Esc, replaced). */
   onClose: (fn: () => void) => void
 } {
@@ -82,6 +92,7 @@ export function createBasePopover(
   const pop = doc.createElement('div')
   pop.className = `latm-popover ${extraClass} forbid-edit`.trim()
   pop.setAttribute('data-latm-mount', options.mount ?? 'picker-popover')
+  pop.setAttribute(POPOVER_KEY_ATTR, key)
   pop.setAttribute('role', 'dialog')
   pop.setAttribute('aria-label', ariaLabel)
   stopEvents(pop, ['mousedown', 'mouseup', 'click'])
@@ -110,9 +121,13 @@ export function createBasePopover(
     else closeHooks.push(fn)
   }
 
-  const attachGlobalListeners = (onEscape?: () => void, onKey?: (e: KeyboardEvent) => void) => {
+  const hasOpenChild = () => hasOpenChildPopover(key)
+  const attachGlobalListeners = (
+    onEscape?: () => boolean | void,
+    onKey?: (e: KeyboardEvent) => void
+  ) => {
     const onOutside = (e: MouseEvent) => {
-      if (hasOpenChildPopover(key)) return
+      if (hasOpenChild()) return
       const target = e.target as HTMLElement | null
       if (options.keepOpenOnSelector && target?.closest?.(options.keepOpenOnSelector)) return
       if (pop.contains(e.target as Node)) return
@@ -121,12 +136,12 @@ export function createBasePopover(
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (hasOpenChildPopover(key)) return
+        // While composing, Esc belongs to the input method.
+        if (e.isComposing || hasOpenChild()) return
         e.preventDefault()
         e.stopPropagation()
-        onEscape?.()
-        close()
-      } else if (onKey && !hasOpenChildPopover(key)) {
+        if (onEscape?.() !== true) close()
+      } else if (onKey && !hasOpenChild()) {
         onKey(e)
       }
     }

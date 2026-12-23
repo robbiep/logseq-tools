@@ -33,10 +33,13 @@ export interface RenderEntityPillOptions {
   doc: Document
   entity: EntityRecord | null
   fallback: EntityPillFallback
-  settings: PluginSettings
+  /** Read again when the status menu opens, so it lists the statuses of that moment. */
+  getSettings: () => PluginSettings
   onUpdateStatus: (entity: EntityRecord, nextStatus: string) => Promise<void> | void
   onOpenPage: (pageName: string, shiftKey: boolean) => void
   onRename?: (entity: EntityRecord, newTitle: string) => Promise<void> | void
+  /** A rename failed after its popover, which otherwise shows the error, had closed. */
+  onRenameFailedAfterClose?: (err: unknown) => void
   searchPages?: (query: string) => Promise<PageSearchResult[]>
   onBeforeModalOrPopover?: () => void
   onHoverStart?: () => void
@@ -62,17 +65,44 @@ export function buildFallbackEntityRecord(fallback: EntityPillFallback, statusNa
     propsExpanded: false,
     tasksExpanded: false,
     customProperties: {},
+    commentCount: 0,
+    commentsBlockUuid: null,
     ...(fallback.entityType === 'task'
       ? { project: null, scheduled: null, due: null, parentTask: null }
       : { startDate: null, targetDate: null }),
   } as EntityRecord
 }
 
+/** Changes whenever `renderEntityPillContent` would draw the pill differently. */
+export function entityPillRenderKey(
+  entity: EntityRecord | null,
+  fallback: EntityPillFallback,
+  settings: PluginSettings,
+  canRename: boolean
+): string {
+  const { entityType, ticketId, title, lowerName } = entity ?? fallback
+  const status = resolveStatusDefinition(entityType, entity?.status ?? '', settings)
+  return [
+    lowerName,
+    entityType,
+    ticketId,
+    title,
+    status.name,
+    status.category,
+    status.group,
+    status.icon,
+    status.color,
+    isStatusClosed(entityType, status, settings) ? '1' : '0',
+    canRename ? '1' : '0',
+  ].join('|')
+}
+
 export function renderEntityPillContent(
   pillEl: HTMLSpanElement,
   opts: RenderEntityPillOptions
 ): void {
-  const { doc, entity, fallback, settings } = opts
+  const { doc, entity, fallback } = opts
+  const settings = opts.getSettings()
   const entityType = entity?.entityType ?? fallback.entityType
   const ticketId = entity?.ticketId ?? fallback.ticketId
   const title = entity?.title ?? fallback.title
@@ -111,6 +141,7 @@ export function renderEntityPillContent(
     const targetEntity = entity ?? buildFallbackEntityRecord(fallback, statusDef.name)
 
     togglePicker(statusBtn, entityPickerId(targetEntity, 'status'), () => {
+      const settings = opts.getSettings()
       openStatusPopover(doc, toAnchorRect(statusBtn), {
         entityType: targetEntity.entityType,
         statuses: getStatusList(targetEntity.entityType, settings),
@@ -170,6 +201,7 @@ export function renderEntityPillContent(
         currentTitle: title,
         searchPages: opts.searchPages,
         onSave: (nextTitle) => renameFn(targetEntity, nextTitle),
+        onFailedAfterClose: opts.onRenameFailedAfterClose,
       })
     })
 

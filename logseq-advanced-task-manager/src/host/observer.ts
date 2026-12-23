@@ -1,6 +1,7 @@
 import { asHostElement, isHostElement } from '../ui/dom'
 import type { InlinePillsManager } from './inlinePills'
 import type { PageViewsManager } from './pageViews'
+import type { ReferenceCommentsManager } from './referenceComments'
 import { syncReferenceEntityProps } from './referenceProps'
 import type { SearchResultsManager } from './searchResults'
 import type { SidebarShortcutManager } from './sidebar'
@@ -51,35 +52,13 @@ function mutationTouchesSearchUi(mut: MutationRecord): boolean {
   return false
 }
 
-function mutationTouchesRightSidebar(mut: MutationRecord): boolean {
+/** Whether the mutation is inside an element matching `selector`, or adds or removes one. */
+function mutationTouches(mut: MutationRecord, selector: string): boolean {
   // Cross-realm safe: never `instanceof Element` on host nodes (see `ui/dom.ts`).
-  const targetEl = asHostElement(mut.target)
-
-  if (targetEl && targetEl.closest('#right-sidebar')) {
-    return true
-  }
-
-  for (const node of Array.from(mut.addedNodes)) {
-    if (!isHostElement(node)) continue
-    if (
-      node.matches('#right-sidebar, .sidebar-item') ||
-      node.querySelector?.('#right-sidebar, .sidebar-item')
-    ) {
-      return true
-    }
-  }
-
-  for (const node of Array.from(mut.removedNodes)) {
-    if (!isHostElement(node)) continue
-    if (
-      node.matches('#right-sidebar, .sidebar-item') ||
-      node.querySelector?.('#right-sidebar, .sidebar-item')
-    ) {
-      return true
-    }
-  }
-
-  return false
+  if (asHostElement(mut.target)?.closest(selector)) return true
+  return [...mut.addedNodes, ...mut.removedNodes].some(
+    (node) => isHostElement(node) && (node.matches(selector) || Boolean(node.querySelector(selector)))
+  )
 }
 
 export class HostDomObserver {
@@ -89,6 +68,7 @@ export class HostDomObserver {
   private sidebar: SidebarShortcutManager
   private searchResults: SearchResultsManager | null
   private topbar: TopbarShortcutManager | null
+  private referenceComments: ReferenceCommentsManager | null
 
   private observer: MutationObserver | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -100,7 +80,8 @@ export class HostDomObserver {
     pageViews: PageViewsManager,
     sidebar: SidebarShortcutManager,
     searchResults: SearchResultsManager | null = null,
-    topbar: TopbarShortcutManager | null = null
+    topbar: TopbarShortcutManager | null = null,
+    referenceComments: ReferenceCommentsManager | null = null
   ) {
     this.doc = doc
     this.inlinePills = inlinePills
@@ -108,6 +89,7 @@ export class HostDomObserver {
     this.sidebar = sidebar
     this.searchResults = searchResults
     this.topbar = topbar
+    this.referenceComments = referenceComments
   }
 
   public start(): void {
@@ -120,11 +102,17 @@ export class HostDomObserver {
         // Pre-hide / mount the main-view Tasks Hub or Task/Project view before paint (no
         // debounce, no IPC).
         this.pageViews.syncMainRoute()
-        // U-94: drop/show the "Add description..." placeholder before paint (no flicker).
-        this.pageViews.syncDescriptionPlaceholders()
+        // Hide the native "## Comments" block (T-21183.4) and drop/show the "Add description..."
+        // placeholder (U-94) before paint (no flicker).
+        this.pageViews.syncPageBlocks()
         // Hide Task/Project Block 1 in Linked/Unlinked References before paint (U-19).
         syncReferenceEntityProps(this.doc)
-        if (mutations.some(mutationTouchesRightSidebar)) {
+        // Show comments in Linked References as single lines before paint (T-21253). Typing
+        // elsewhere doesn't concern them.
+        if (mutations.some((mut) => mutationTouches(mut, '.references-blocks'))) {
+          this.referenceComments?.sync()
+        }
+        if (mutations.some((mut) => mutationTouches(mut, '#right-sidebar, .sidebar-item'))) {
           this.pageViews.syncRightSidebarPages()
         }
         // U-116: after the sidebar mounts it depends on.
@@ -156,10 +144,12 @@ export class HostDomObserver {
     if (this.destroyed) return
     this.sidebar.ensureInjected()
     this.topbar?.ensureInjected()
-    this.inlinePills.scan()
     syncReferenceEntityProps(this.doc)
-    this.searchResults?.scan()
+    this.referenceComments?.sync()
     void this.pageViews.sync()
+    // After what hides native blocks: links in those get no pill.
+    this.inlinePills.scan()
+    this.searchResults?.scan()
   }
 
   public destroy(): void {

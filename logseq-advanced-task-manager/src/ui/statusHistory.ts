@@ -3,6 +3,7 @@ import type { StatusTransition } from '../model/statusHistory'
 import type { EntityRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
 import type { UiContext } from './context'
+import { createFoldableSection } from './foldableSection'
 import { createStatusIcon } from './icons'
 
 export interface StatusHistoryViewState {
@@ -39,83 +40,20 @@ export function renderStatusHistorySection(
   const doc = ctx.doc
   // Parsed from Block 1's `latm` comment into the entity record (B2.6): never loading.
   const entries: ReadonlyArray<StatusTransition> = entity.statusHistory
+  // Only the header takes focus. It is built anew, also on store updates.
+  const hadFocus = container.contains(doc.activeElement)
   container.textContent = ''
 
-  // Mirror Logseq's own Linked References DOM (`.references > .content.pt-6 >
-  // .flex.flex-col > .content > .foldable-title > a.block-control > .rotating-arrow`
-  // + `h2.font-medium`) so the section inherits host typography, spacing and the
-  // rotating fold arrow. The inner `.content` block matters: Logseq styles
-  // `.foldable-title { margin: 0 auto }`, which centers it inside a bare flex column.
-  const card = doc.createElement('div')
-  card.className = 'latm-status-history-card content pt-6'
-  const column = doc.createElement('div')
-  column.className = 'flex flex-col'
-
-  const header = doc.createElement('div')
-  header.className = 'latm-status-history-header flex-1 flex-row foldable-title cursor'
-  header.setAttribute('role', 'button')
-  header.setAttribute('aria-expanded', String(!state.collapsed))
-  const headerRow = doc.createElement('div')
-  headerRow.className = 'flex flex-row items-center'
-
-  const control = doc.createElement('a')
-  control.className = 'block-control opacity-50 hover:opacity-100 mr-2'
-  control.style.width = '14px'
-  control.style.height = '16px'
-  control.style.marginLeft = '-30px'
-  const controlShow = doc.createElement('span')
-  controlShow.className = 'control-show cursor-pointer'
-  const arrow = doc.createElement('span')
-  arrow.className = `rotating-arrow ${state.collapsed ? 'collapsed' : 'not-collapsed'}`
-  const svgNs = 'http://www.w3.org/2000/svg'
-  const svg = doc.createElementNS(svgNs, 'svg')
-  svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('version', '1.1')
-  svg.setAttribute('viewBox', '0 0 192 512')
-  svg.setAttribute('fill', 'currentColor')
-  svg.setAttribute('display', 'inline-block')
-  svg.setAttribute('class', 'h-4 w-4')
-  svg.setAttribute('style', 'margin-left: 2px;')
-  const path = doc.createElementNS(svgNs, 'path')
-  path.setAttribute(
-    'd',
-    'M0 384.662V127.338c0-17.818 21.543-26.741 34.142-14.142l128.662 128.662c7.81 7.81 7.81 20.474 0 28.284L34.142 398.804C21.543 411.404 0 402.48 0 384.662z'
-  )
-  path.setAttribute('fill-rule', 'evenodd')
-  svg.appendChild(path)
-  arrow.appendChild(svg)
-  controlShow.appendChild(arrow)
-  control.appendChild(controlShow)
-  headerRow.appendChild(control)
-
-  const titleWrap = doc.createElement('div')
-  titleWrap.className = 'flex flex-row flex-1 justify-between items-center'
-  const title = doc.createElement('h2')
-  title.className = 'font-medium'
-  title.textContent = 'Status Change History'
-  const count = doc.createElement('span')
-  count.className = 'latm-progress-pill latm-status-history-count latm-tabular-nums'
-  count.textContent = String(entries.length)
-  title.appendChild(count)
-  titleWrap.appendChild(title)
-  headerRow.appendChild(titleWrap)
-  header.appendChild(headerRow)
-
-  header.addEventListener('mousedown', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
+  const { card, column, header } = createFoldableSection(doc, {
+    title: 'Status Change History',
+    classPrefix: 'latm-status-history',
+    count: entries.length,
+    collapsed: state.collapsed,
+    onToggle: () => {
+      state.collapsed = !state.collapsed
+      renderStatusHistorySection(container, ctx, entity, state)
+    },
   })
-  header.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    state.collapsed = !state.collapsed
-    renderStatusHistorySection(container, ctx, entity, state)
-  })
-  const headerWrap = doc.createElement('div')
-  headerWrap.className = 'content'
-  headerWrap.appendChild(header)
-  column.appendChild(headerWrap)
-  card.appendChild(column)
 
   if (!state.collapsed) {
     const list = doc.createElement('div')
@@ -163,4 +101,5 @@ export function renderStatusHistorySection(
   }
 
   container.appendChild(card)
+  if (hadFocus) header.focus({ preventScroll: true })
 }

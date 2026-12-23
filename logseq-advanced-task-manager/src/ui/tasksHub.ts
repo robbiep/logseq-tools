@@ -87,7 +87,8 @@ import {
   resolveStatusDefinition,
   SETTINGS_STATUS_GROUP_ORDER,
 } from '../model/workflows'
-import type { TaskUpdatedChange } from '../data/store'
+import { isCommentsOnlyChange, type EntityUpdatedChange, type TaskUpdatedChange } from '../data/store'
+import { createCommentsTrigger, openCommentsPopover, updateCommentsTriggers } from './commentsPopover'
 import type { UiContext } from './context'
 import {
   openEntityDatesDialog,
@@ -95,7 +96,7 @@ import {
   openEntityPriorityDialog,
   openEntityStatusDialog,
 } from './entityPropertyDialogs'
-import { asHostElement } from './dom'
+import { asHostElement, isPointerClick } from './dom'
 import {
   clearGroupedListResources,
   type GroupedListOptions,
@@ -125,7 +126,7 @@ import {
 import { bindProjectReorder, createProjectDragHandle, type ProjectReorderRequest } from './projectReorder'
 import { appendRichTitle } from './richTitle'
 import { appendRowPropertySlots, type RowPropertySlot } from './rowProps'
-import { bindRowPropsFit } from './rowPropsFit'
+import { bindRowPropsFit, type RowPropsFitter } from './rowPropsFit'
 import {
   createDatesSlot,
   createEmptyLabelsSlot,
@@ -491,19 +492,39 @@ export function clearTasksHubResources(container: HTMLElement): void {
 }
 
 /**
- * Applies a single-task store change to a Hub that `renderTasksHub` rendered into `container`
+ * Applies a single-entity store change to a Hub that `renderTasksHub` rendered into `container`
  * from the previous store version, without re-rendering it (S6.7): the Tasks list patches the
  * edited row in place (`patchGroupedList`), and the status-tab and saved-view counts are
- * updated in place. Returns `false`, changing nothing in the list, when a full
- * `renderTasksHub` is needed: another pane is shown, or the list cannot be patched (the task
- * moves, enters or leaves the view, ...). The caller must then re-render.
+ * updated in place. The Projects pane only patches a project's comment count. A comment on an entity
+ * of the other pane changes nothing here. Returns `false`, changing nothing in the list, when a full
+ * `renderTasksHub` is needed: the pane doesn't show the change that way, or the list cannot be
+ * patched (the task moves, enters or leaves the view, ...). The caller must then re-render.
  */
 export function patchTasksHub(
   container: HTMLElement,
   state: TasksHubState,
-  change: TaskUpdatedChange
+  change: EntityUpdatedChange
 ): boolean {
-  if (state.activePane !== 'tasks') return false
+  const commentsOnly = isCommentsOnlyChange(change)
+  const changedPane = change.kind === 'task-updated' ? 'tasks' : 'projects'
+  if (commentsOnly && state.activePane !== changedPane) return true
+  if (state.activePane === 'projects') {
+    // Any other change can alter a project row's controls or place; so can `edited::` when sorting by it.
+    if (
+      change.kind !== 'project-updated' ||
+      state.projectFilter.sortBy === 'edited' ||
+      !commentsOnly
+    ) {
+      return false
+    }
+    for (const btn of updateCommentsTriggers(container, change.next)) {
+      const row = btn.closest<HTMLElement>('.latm-proj-list-row')
+      const body = row?.closest<HTMLElement>('.latm-proj-list-body')
+      if (row && body) projectListFitters.get(body)?.remeasure(row)
+    }
+    return true
+  }
+  if (state.activePane !== 'tasks' || change.kind !== 'task-updated') return false
   const patcher = tasksPanePatchers.get(container)
   return patcher ? patcher(change) : false
 }
@@ -3251,7 +3272,13 @@ function renderProjectsPane(
       syncTicketColumnWidth(body)
       const propsFit = bindRowPropsFit(body)
       if (propsFit) {
-        projectTableCleanups.set(body, [() => propsFit.destroy()])
+        projectListFitters.set(body, propsFit)
+        projectTableCleanups.set(body, [
+          () => {
+            propsFit.destroy()
+            projectListFitters.delete(body)
+          },
+        ])
         body.querySelectorAll<HTMLElement>('.latm-proj-list-row').forEach((row) => propsFit.observe(row))
       }
     }
@@ -3645,6 +3672,9 @@ function openProjectsFilterPopover(
   )
 }
 
+/** The live row fit of a Projects List pane body, for rows patched in place. */
+const projectListFitters = new WeakMap<HTMLElement, RowPropsFitter>()
+
 const projectTableCleanups = new WeakMap<HTMLElement, (() => void)[]>()
 
 function runProjectRendererCleanups(container: HTMLElement): void {
@@ -3654,8 +3684,10 @@ function runProjectRendererCleanups(container: HTMLElement): void {
   for (const fn of fns) fn()
 }
 
-/** Opens a Projects row control's dialog on click (table cells, List labels), keeping the click away from Logseq. */
-/** Wires a project row control to the picker of `property`, tagged for `isTriggerPress`. */
+/**
+ * Wires a project row control to the picker of `property`, tagged for `isTriggerPress`, keeping the
+ * click away from Logseq.
+ */
 function bindProjectCellAction(btn: HTMLButtonElement, property: string, open: (e: MouseEvent) => void): void {
   btn.setAttribute('data-latm-picker', property)
   btn.addEventListener('mousedown', (e) => {
@@ -3667,6 +3699,15 @@ function bindProjectCellAction(btn: HTMLButtonElement, property: string, open: (
     e.stopPropagation()
     open(e)
   })
+}
+
+/** A project row's or card's comments button (T-21183.5). */
+function createProjectCommentsTrigger(ctx: UiContext, proj: ProjectRecord): HTMLButtonElement {
+  const btn = createCommentsTrigger(ctx.doc, proj)
+  bindProjectCellAction(btn, 'comments', (e) =>
+    openCommentsPopover(ctx, proj, btn, { fromPointer: isPointerClick(e) })
+  )
+  return btn
 }
 
 function renderProjectsTable(
@@ -3731,6 +3772,7 @@ function renderProjectsTable(
       lead: [selection?.registerItem(proj, row), createProjectDragHandle(doc, proj)],
       ticketId: proj.ticketId,
       titleArea,
+      trailing: [createProjectCommentsTrigger(ctx, proj)],
     })
 
     const status = createTableStatusCell(doc, st)
@@ -3806,7 +3848,7 @@ function renderProjectsList(
     row.className = 'latm-proj-list-row forbid-edit'
     row.setAttribute('data-latm-project-ticket', proj.ticketId)
 
-    // Left cluster: Priority icon + P-N + Status icon + Title + Progress pill
+    // Left cluster: Priority icon + P-N + Status icon + Title + Progress pill + Comments
     const left = doc.createElement('div')
     left.className = 'latm-task-row-left'
 
@@ -3865,7 +3907,7 @@ function renderProjectsList(
 
     if (selection) left.appendChild(selection.registerItem(proj, row))
     left.appendChild(createProjectDragHandle(doc, proj))
-    left.append(prioBtn, ticket, statusBtn, titleArea, progPill)
+    left.append(prioBtn, ticket, statusBtn, titleArea, progPill, createProjectCommentsTrigger(ctx, proj))
 
     // Right cluster: the Tasks List row's property slots (ui/rowProps.ts), minus the project pill,
     // fitted by the pane's `bindRowPropsFit`.
@@ -4066,7 +4108,7 @@ function renderProjectsGrid(
       e.stopPropagation()
       openEntityDatesDialog(ctx, proj, datesBtn, dateSideFromEvent(e))
     })
-    footRight.appendChild(datesBtn)
+    footRight.append(datesBtn, createProjectCommentsTrigger(ctx, proj))
     const addTaskBtn = doc.createElement('button')
     addTaskBtn.type = 'button'
     addTaskBtn.className = 'latm-icon-btn forbid-edit'

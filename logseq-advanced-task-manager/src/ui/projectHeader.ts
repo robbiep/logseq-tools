@@ -7,7 +7,7 @@ import type { UiContext } from './context'
 import { createEntityHeaderShell, renderEntityPills } from './entityHeaderShell'
 import { latestEntity } from './entityPropertyDialogs'
 import { createEntityTasksSection, createShowCompletedToggle, createTasksActionButton } from './entityTasksSection'
-import { renderGroupedList } from './groupedList'
+import type { GroupedListOptions } from './groupedList'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
 import {
   formatSortChipLabel,
@@ -115,7 +115,7 @@ export function renderProjectHeader(
     if (isCurrent()) refresh()
   }
 
-  const renderList = (listWrap: HTMLElement, bulkBarHost: HTMLElement) => {
+  const listOptions = (bulkBarHost: HTMLElement, rerender: () => void): GroupedListOptions => {
     // Read live: the section re-renders its list (search, Display) without a new header render.
     const latestSettings = store.settings
     const latest = latestEntity(ctx, project)
@@ -136,7 +136,7 @@ export function renderProjectHeader(
       undefined,
       store.dateFormat
     )
-    renderGroupedList(listWrap, ctx, {
+    return {
       groupBy: viewState.groupBy,
       tasks: filtered,
       projects: [latest],
@@ -172,11 +172,11 @@ export function renderProjectHeader(
           selectionAnchor: viewState.selectionAnchor!,
           onApplyCustomSort: () => {
             persistProjectSort('custom', 'asc')
-            if (listWrap.isConnected) renderList(listWrap, bulkBarHost)
+            rerender()
           },
         })
       },
-    })
+    }
   }
 
   const tasksSection = createEntityTasksSection(ctx, {
@@ -221,7 +221,7 @@ export function renderProjectHeader(
       viewState.sortBy !== 'custom'
         ? formatSortChipLabel(viewState.sortBy, viewState.sortDir, store.settings.customProperties)
         : null,
-    renderList,
+    listOptions,
   })
   controllers.push(tasksSection)
   card.appendChild(tasksSection.el)

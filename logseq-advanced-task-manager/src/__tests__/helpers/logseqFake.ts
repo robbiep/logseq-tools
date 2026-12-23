@@ -8,7 +8,8 @@
  *
  * Deliberate simplifications (override the spy when a test needs more fidelity):
  * - `DB.datascriptQuery` returns `[]`; Datalog is not evaluated, except the `:block/name`
- *   prefix query of ID allocation (`liveEntityNameRows`), answered from the fake's pages.
+ *   prefix query of ID allocation (`liveEntityNameRows`) and the comment container query of
+ *   hydration (`commentContainerRows`), answered from the fake's pages.
  * - Page `properties` come from the seed / `createPage` argument only; they are NOT re-derived
  *   from Block 1 content after `updateBlock`.
  * - `prependBlockInPage(<page uuid>)` appends, as Logseq OG does (see `patchPageBlock1`).
@@ -81,6 +82,8 @@ export interface FakeLogseqOptions {
   currentPage?: string | null
   /** Block uuid returned by `Editor.checkEditing()`; `null` means not editing. */
   editingBlockUuid?: string | null
+  /** `false`: `:property-pages/enabled? false` in `config.edn`, so properties are not in `:block/refs`. */
+  propertyPagesEnabled?: boolean
 }
 
 /** Identifies a page by name, uuid, numeric id, or `{ uuid }`. */
@@ -145,6 +148,8 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     currentPage: options.currentPage ?? null,
     editingBlockUuid: options.editingBlockUuid ?? null,
   }
+
+  const propertyPagesEnabled = options.propertyPagesEnabled ?? true
 
   const newUuid = () => `fake-uuid-${nextId}`
 
@@ -483,10 +488,10 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       }
     ),
     checkEditing: vi.fn((): string | false => state.editingBlockUuid ?? false),
-    exitEditingMode: vi.fn((_selectBlock?: boolean): void => {
+    exitEditingMode: vi.fn(async (_selectBlock?: boolean): Promise<void> => {
       state.editingBlockUuid = null
     }),
-    editBlock: vi.fn(async (ref: BlockRef): Promise<void> => {
+    editBlock: vi.fn(async (ref: BlockRef, _opts?: { pos: number }): Promise<void> => {
       const block = findBlock(ref)
       if (!block) throw new Error('[fake logseq] editBlock: block not found')
       state.editingBlockUuid = block.uuid
@@ -495,10 +500,41 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
 
   // ---------- DB / App / UI / settings ----------
 
+  /**
+   * Answers hydration's `latm-comments` pulls (`store.ts`) as Logseq does, at any depth, with the
+   * parent's name (pages only) and children as bare ids: by `:block/refs`, the blocks that link to
+   * the marker's page, which those with the property do only while property pages are enabled; by
+   * `:block/properties`, the blocks with the property.
+   */
+  const commentContainerRows = (query: string): unknown[] | undefined => {
+    if (!query.includes('(pull ?c')) return undefined
+    const byRefs =
+      query.includes('[?ref :block/name "latm-comments"]') && query.includes('[?c :block/refs ?ref]')
+    const byProperty =
+      query.includes('[?c :block/properties ?props]') && query.includes('(get ?props :latm-comments)')
+    if (!byRefs && !byProperty) return undefined
+    const matches = ({ content }: FakeBlock) =>
+      (/^latm-comments::/m.test(content) && (byProperty || propertyPagesEnabled)) ||
+      (byRefs && content.toLowerCase().includes('[[latm-comments]]'))
+    return Array.from(blocksByUuid.values())
+      .filter(matches)
+      .map((b) => [
+        {
+          id: b.id,
+          uuid: { $uuid$: b.uuid },
+          content: b.content,
+          ...(b.parent ? {} : { parent: { name: b.page.originalName.toLowerCase() } }),
+          ...(b.children.length > 0 ? { _parent: b.children.map((c) => ({ id: c.id })) } : {}),
+        },
+      ])
+  }
+
   const DB = {
     datascriptQuery: vi.fn(
       async (query: string, ..._inputs: unknown[]): Promise<unknown> =>
-        liveEntityNameRows(query, Array.from(pages.values(), (p) => p.originalName)) ?? []
+        liveEntityNameRows(query, Array.from(pages.values(), (p) => p.originalName)) ??
+        commentContainerRows(query) ??
+        []
     ),
     onChanged: vi.fn((cb: (payload: DbChangedPayload) => void) => {
       dbListeners.add(cb)
@@ -513,6 +549,10 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       state.graph ? { ...state.graph } : null
     ),
     getUserConfigs: vi.fn(async (): Promise<Record<string, unknown>> => ({ ...state.userConfigs })),
+    /** One `config.edn` value; `null` when unset. */
+    getCurrentGraphConfigs: vi.fn(async (...keys: string[]): Promise<unknown> =>
+      keys[0] === 'property-pages/enabled?' && !propertyPagesEnabled ? false : null
+    ),
     pushState: vi.fn((route: string, params?: Record<string, unknown>): void => {
       if (route === 'page' && typeof params?.name === 'string') state.currentPage = params.name
     }),

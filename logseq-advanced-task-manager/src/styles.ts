@@ -44,7 +44,8 @@ export const TASK_LIST_CONTAINER_SELECTOR =
 
 /**
  * What the narrow List view hides: the select checkboxes (kept while a selection is active, so
- * click-to-select mode is never invisible), the progress pill (subtasks / project) and the right cluster.
+ * click-to-select mode is never invisible), the progress pill (subtasks / project) and the right
+ * cluster.
  */
 const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
   `${TASK_LIST_CONTAINER_SELECTOR}:not(.latm-has-selection) .latm-row-select`,
@@ -53,12 +54,24 @@ const TASK_LIST_NARROW_HIDDEN_SELECTORS = [
 ] as const
 
 /**
+ * The `Add comment` button, hidden in the narrow List view until its row is hovered or focused, so it
+ * reserves no room. Only for `(hover: hover)`: a touch screen could never bring it back.
+ */
+const TASK_LIST_NARROW_ADD_COMMENT_SELECTOR = `${TASK_LIST_CONTAINER_SELECTOR} :is(.latm-task-row, .latm-proj-list-row):not(:hover, :has(:focus-visible)) .latm-row-comments-btn.latm-hover-reveal:not([aria-expanded='true'])`
+
+/**
  * The narrow List view rows: one line, the left cluster shrinks so the title ellipsizes. Scoped by
  * `TASK_LIST_CONTAINER_SELECTOR` (0,3,0 and up) to out-rank the compact and fitted row rules.
  */
 export const TASK_LIST_NARROW_RULES = `
 ${TASK_LIST_NARROW_HIDDEN_SELECTORS.join(',\n')} {
   display: none;
+}
+
+@media (hover: hover) {
+  ${TASK_LIST_NARROW_ADD_COMMENT_SELECTOR} {
+    display: none;
+  }
 }
 
 /* No checkbox before the subtasks' drag handles, so none before the add-subtask +. */
@@ -80,16 +93,22 @@ ${TASK_LIST_CONTAINER_SELECTOR} .latm-task-row-left {
  * The narrow rules mirrored onto `.latm-drag-overlay.latm-task-list-narrow`: drag ghosts mount on
  * `doc.body`, outside the container query, so `beginDrag` passes the narrow state as a class.
  */
-const TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS = TASK_LIST_NARROW_HIDDEN_SELECTORS.map((sel) => {
+const toNarrowGhostSelector = (sel: string): string => {
   // The whole List-only scope is swapped, so no `:not(.latm-grouped-list-table)` is left on the
   // overlay; what follows it (`:not(.latm-has-selection)`, descendants) carries over.
   if (!sel.startsWith(TASK_LIST_CONTAINER_SELECTOR)) throw new Error(`Unscoped narrow selector: ${sel}`)
   return `.latm-drag-overlay.latm-task-list-narrow${sel.slice(TASK_LIST_CONTAINER_SELECTOR.length)}`
-})
+}
 
 const TASK_LIST_NARROW_GHOST_RULES = `
-${TASK_LIST_NARROW_GHOST_HIDDEN_SELECTORS.join(',\n')} {
+${TASK_LIST_NARROW_HIDDEN_SELECTORS.map(toNarrowGhostSelector).join(',\n')} {
   display: none;
+}
+
+@media (hover: hover) {
+  ${toNarrowGhostSelector(TASK_LIST_NARROW_ADD_COMMENT_SELECTOR)} {
+    display: none;
+  }
 }
 
 .latm-drag-overlay.latm-task-list-narrow :is(.latm-task-row, .latm-proj-list-row) {
@@ -269,6 +288,12 @@ export const STYLES = `
 /* U-19: Task/Project Block 1 (page properties) shown as a Linked/Unlinked Reference
    (marked by host/referenceProps.ts); the entity pill header stays. */
 .latm-ref-props-hidden {
+  display: none !important;
+}
+
+/* T-21183.4: the native "## Comments" block in the outliner of its own Task/Project page, shown
+   by the Comments section instead (host/commentsBlock.ts). Never in another view of the block. */
+.latm-hidden-comments-block:not(:is(.references, .embed-page, .embed-block, .custom-query) *) {
   display: none !important;
 }
 
@@ -554,9 +579,10 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
    the reference card. Letting every reference container that holds a pill shrink makes the
    pill's \`max-width: 100%\` resolve against the card's real width, so the title truncates
    instead of overflowing the card or pane. \`min-width: 0\` is already the value for
-   non-flex/grid boxes, so wide layouts are unchanged. */
-.references:has(.latm-pill),
-.references :has(.latm-pill) {
+   non-flex/grid boxes, so wide layouts are unchanged. The one-line comments
+   (.latm-ref-comment) are nowrap text too and need the same. */
+.references:has(.latm-pill, .latm-ref-comment),
+.references :has(.latm-pill, .latm-ref-comment) {
   min-width: 0;
 }
 
@@ -828,6 +854,11 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   font-size: 16px;
   overflow: hidden;
   outline: none;
+}
+
+/* A picker opened from a pill in a comment. \`:where\` lets the higher tiers below still win. */
+:where(.latm-comments-popover) ~ .latm-popover {
+  z-index: 10060;
 }
 
 .latm-popover-header {
@@ -1441,10 +1472,6 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   color: var(--ls-secondary-text-color, #64748b);
 }
 
-.latm-proj-card:hover .latm-hover-reveal {
-  opacity: 0.85;
-}
-
 /* ---------- Custom Entity Page Header (Task & Project) ---------- */
 /* U-71: clicking, Shift+Clicking or dragging across the Task/Project page UI never highlights text;
    only text fields allow selection (Shift+mousedown is also guarded in ui/textSelectionGuard.ts). */
@@ -1648,10 +1675,15 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 /* The title while it is edited (createTitleField in ui/entityHeaderShell.ts). The textarea and a
    hidden copy of its text (::after) share one grid cell: the copy wraps like the title, sets the
    height, and the textarea stretches to it. Box and font match .latm-entity-title (1px of the
-   padding is the border), so opening the editor moves nothing. */
-.latm-entity-title-editor {
+   padding is the border), so opening the editor moves nothing. The comment field
+   (.latm-comment-field, below) grows the same way. */
+.latm-entity-title-editor,
+.latm-comment-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+}
+
+.latm-entity-title-editor {
   margin-left: -6px;
   font-size: 26px;
   font-weight: 700;
@@ -1659,7 +1691,9 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 }
 
 .latm-entity-title-editor > .latm-entity-title-input,
-.latm-entity-title-editor::after {
+.latm-entity-title-editor::after,
+.latm-comment-field > .latm-comment-input,
+.latm-comment-field::after {
   grid-area: 1 / 1;
   box-sizing: border-box;
   width: 100%;
@@ -1678,14 +1712,16 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   overflow-wrap: anywhere;
 }
 
-.latm-entity-title-editor::after {
-  /* The space keeps an empty title one line tall. */
+.latm-entity-title-editor::after,
+.latm-comment-field::after {
+  /* The space gives an empty text, or an empty last line, its height. */
   content: attr(data-latm-title-text) ' ';
   visibility: hidden;
   pointer-events: none;
 }
 
-.latm-entity-title-editor > .latm-entity-title-input {
+.latm-entity-title-editor > .latm-entity-title-input,
+.latm-comment-field > .latm-comment-input {
   display: block;
   resize: none;
   overflow: hidden;
@@ -1989,9 +2025,24 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   border-color: currentColor;
 }
 
-/* ---------- Status Change History (above Linked References) ---------- */
-[data-latm-mount="status-history"] {
+/* ---------- Comments & Status Change History (above Linked References) ---------- */
+:is(.latm-comments-header, .latm-status-history-header) {
   user-select: none;
+}
+
+:is(.latm-comments-header, .latm-status-history-header, .latm-comment-link, .latm-comment-block-ref[role="link"], .latm-comment-action, .latm-comments-popover-open):focus-visible {
+  outline: 2px solid var(--ls-active-primary-color, #3b82f6);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Drawn inwards: the comment list and the one-line comments clip what sticks out. */
+:is(.latm-comment-link, .latm-comment-block-ref[role="link"], .latm-comment-action):focus-visible {
+  outline-offset: -1px;
+}
+
+.latm-comments-body {
+  margin-top: 8px;
 }
 
 /* U-81: the fold arrow sits in the left gutter (\`.block-control\` margin-left: -30px, as in
@@ -1999,12 +2050,13 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
    scroll container clips the arrow. Logseq OG gives its sidebar \`.references\` a 28px side
    margin for exactly this reason; mirror it so the arrow and heading line up with the
    native Linked References header below. Main view is unaffected. */
-:is(#right-sidebar, .cp__right-sidebar) [data-latm-mount="status-history"] {
+:is(#right-sidebar, .cp__right-sidebar) :is([data-latm-mount="comments"], [data-latm-mount="status-history"]) {
   margin-left: 28px;
   margin-right: 28px;
   min-width: 0;
 }
 
+.latm-comments-count,
 .latm-status-history-count {
   margin-left: 8px;
   vertical-align: middle;
@@ -2849,7 +2901,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   font-size: 12px;
 }
 
-.latm-btn:hover {
+.latm-btn:hover:where(:not(:disabled, [aria-disabled='true'])) {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
 }
 
@@ -2859,7 +2911,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   color: #ffffff;
 }
 
-.latm-btn-primary:hover {
+.latm-btn-primary:hover:where(:not(:disabled, [aria-disabled='true'])) {
   opacity: 0.92;
   background: var(--ls-link-text-color, #3b82f6);
 }
@@ -2890,7 +2942,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   color: #ffffff;
 }
 
-.latm-btn-danger:hover {
+.latm-btn-danger:hover:where(:not(:disabled, [aria-disabled='true'])) {
   opacity: 0.92;
   background: #dc2626;
 }
@@ -3684,11 +3736,27 @@ body.latm-dragging-active,
   transition: opacity 0.12s ease;
 }
 
-.latm-task-row:hover .latm-hover-reveal,
-.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal {
+/* Faint while its row or card is hovered or has keyboard focus. \`:where\` keeps this as weak as the
+   base rule, so the button's own states below win in every list. */
+:where(.latm-task-row, .latm-proj-list-row, .latm-proj-row, .latm-proj-card):where(:hover, :not(.latm-row-editing):has(:focus-visible)) .latm-hover-reveal {
   opacity: 0.85;
 }
 
+/* A touch screen has no hover to reveal \`Add comment\`. */
+@media (hover: none) {
+  :where(.latm-row-comments-btn).latm-hover-reveal {
+    opacity: 0.85;
+  }
+}
+
+/* The empty labels icon is dimmed by its own 68% color-mix, which must not compound with 0.85. */
+:where(.latm-task-row, .latm-proj-list-row):where(:hover, :not(.latm-row-editing):has(:focus-visible)) .latm-hover-reveal[data-latm-labels-empty],
+.latm-hover-reveal:is(:hover, :focus-visible, [aria-expanded='true']) {
+  opacity: 1;
+}
+
+/* A row's comments button (T-21183.5); without comments it is a .latm-hover-reveal placeholder. */
+.latm-row-comments-btn,
 .latm-row-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -3704,7 +3772,18 @@ body.latm-dragging-active,
   flex-shrink: 0;
 }
 
-.latm-row-icon-btn:is(:hover, :focus-visible) {
+.latm-row-comments-btn {
+  gap: 4px;
+  width: auto;
+  min-width: 22px;
+  padding: 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.latm-row-comments-btn[aria-expanded='true'],
+:is(.latm-row-comments-btn, .latm-row-icon-btn):is(:hover, :focus-visible) {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
   color: var(--ls-primary-text-color, inherit);
 }
@@ -4229,26 +4308,6 @@ ${tableLayoutCss()}
 
 .latm-proj-list-row:hover {
   background: color-mix(in srgb, var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.12)) 55%, transparent);
-}
-
-.latm-proj-list-row:hover .latm-hover-reveal,
-.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal {
-  opacity: 0.85;
-}
-
-:is(.latm-task-row, .latm-proj-list-row):hover .latm-hover-reveal:hover,
-:is(.latm-task-row, .latm-proj-list-row):not(.latm-row-editing) .latm-hover-reveal:focus-visible,
-.latm-hover-reveal:focus-visible {
-  opacity: 1;
-}
-
-/* Keep the empty labels icon at full opacity when revealed so its 68% color-mix matches
-   .latm-meta-pill-muted without compounding with the generic 0.85 hover-reveal opacity. */
-.latm-task-row:hover .latm-hover-reveal:where([data-latm-labels-empty]),
-.latm-task-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal:where([data-latm-labels-empty]),
-.latm-proj-list-row:hover .latm-hover-reveal:where([data-latm-labels-empty]),
-.latm-proj-list-row:not(.latm-row-editing):has(:focus-visible) .latm-hover-reveal:where([data-latm-labels-empty]) {
-  opacity: 1;
 }
 
 .latm-proj-row {
@@ -5577,6 +5636,375 @@ ${tableLayoutCss()}
   background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 12%, transparent);
 }
 
+/* ---------- Comment Bodies (T-21183.2) ---------- */
+/* Line breaks are <br>s, so \`pre-wrap\` only keeps typed indentation. */
+.latm-comment-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.latm-comment-body :is(p, .latm-comment-quote, .latm-comment-code-block) {
+  margin: 0 0 6px;
+}
+
+.latm-comment-body :is(p, .latm-comment-quote, .latm-comment-code-block):last-child {
+  margin-bottom: 0;
+}
+
+.latm-comment-body code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: inherit;
+  font-family: var(--ls-font-family-code, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 0.9em;
+}
+
+.latm-comment-code-block {
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+.latm-comment-code-block code {
+  padding: 0;
+  background: none;
+}
+
+.latm-comment-quote {
+  padding: 0 0 0 10px;
+  border: none;
+  border-left: 3px solid var(--ls-border-color, rgba(148, 163, 184, 0.4));
+  background: none;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-comment-body mark {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: var(--ls-page-mark-bg-color, #fef3ac);
+  color: var(--ls-page-mark-color, #262626);
+}
+
+:is(.latm-comment-link, .latm-comment-block-ref[role="link"]) {
+  color: var(--ls-link-text-color, #3b82f6);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+:is(.latm-comment-link, .latm-comment-block-ref[role="link"]):hover {
+  text-decoration: underline;
+}
+
+.latm-comment-block-ref[role="link"] {
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.4));
+}
+
+.latm-comment-block-ref-missing {
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+/* ---------- Comment Thread & Composer (T-21183.3) ---------- */
+/* In a host with a limited height only the list scrolls; the composer stays at the bottom. */
+.latm-comment-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 13.5px;
+}
+
+.latm-comment-thread [hidden] {
+  display: none !important;
+}
+
+.latm-comment-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.latm-comment-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12.5px;
+}
+
+.latm-comment {
+  padding: 6px 0 8px;
+}
+
+.latm-comment + .latm-comment {
+  border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
+}
+
+.latm-comment-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 26px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12px;
+}
+
+/* Dimmed here, not on the head, so the action and delete controls keep full strength. */
+.latm-comment-time,
+.latm-comment-edited {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.latm-comment-actions,
+.latm-comment-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* Hidden by opacity, so the buttons stay reachable with the keyboard. */
+.latm-comment-actions {
+  opacity: 0;
+}
+
+.latm-comment:hover .latm-comment-actions,
+.latm-comment-actions:focus-within {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .latm-comment-actions {
+    opacity: 1;
+  }
+}
+
+.latm-comment-action {
+  padding: 4px;
+}
+
+.latm-comment-thread .latm-btn:disabled,
+.latm-comment-thread .latm-btn[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Shares the auto-grow rules of .latm-entity-title-editor: the hidden copy of the text sets the
+   height, here up to a limit from which the textarea scrolls (see createCommentField). */
+.latm-comment-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.latm-comment-field > .latm-comment-input,
+.latm-comment-field::after {
+  padding: 6px 9px;
+}
+
+.latm-comment-field::after {
+  content: attr(data-latm-comment-text) ' ';
+  max-height: 240px;
+  overflow: hidden;
+}
+
+.latm-comment-field > .latm-comment-input {
+  overflow-y: auto;
+  border-color: var(--ls-border-color, rgba(148, 163, 184, 0.35));
+  border-radius: 7px;
+}
+
+.latm-comment-field > .latm-comment-input:focus {
+  border-color: var(--ls-link-text-color, #3b82f6);
+}
+
+.latm-comment-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.latm-comment-note {
+  margin-right: auto;
+  /* Amber, moved toward the theme's text color to be readable at this size. */
+  color: color-mix(in srgb, #d97706 70%, var(--ls-primary-text-color, #1e293b));
+  font-size: 12px;
+}
+
+.latm-comment-composer {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.latm-comment-submit {
+  flex: none;
+  padding: 9px;
+}
+
+/* ---------- Comments in Linked References (T-21253) ---------- */
+/* One line per comment: text (cut with an ellipsis), times, actions (host/referenceComments.ts). */
+.latm-ref-comment-block > .block-content-wrapper,
+.latm-ref-comments-box > .breadcrumb,
+.latm-ref-comment[hidden] {
+  display: none !important;
+}
+
+.latm-ref-comments-box {
+  margin: 6px 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 28%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 7%, transparent);
+}
+
+.latm-ref-comments-title {
+  margin-bottom: 4px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.latm-ref-comment {
+  flex: 1 1 0;
+}
+
+.latm-ref-comment .latm-comment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+}
+
+.latm-ref-comment .latm-comment-body {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-ref-comment .latm-comment-body q {
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-ref-comment .latm-comment-head {
+  flex: none;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+/* The field and the confirmation need the room of the times. */
+.latm-ref-comment .latm-comment[data-mode='edit'] > .latm-comment-head,
+.latm-ref-comment .latm-comment[data-mode='confirm-delete'] :is(.latm-comment-time, .latm-comment-edited) {
+  display: none;
+}
+
+.latm-ref-comment .latm-comment-edit {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* In a narrow sidebar the buttons go below the field. */
+.latm-ref-comment .latm-comment-field {
+  flex: 1 1 160px;
+}
+
+.latm-ref-comment .latm-comment-edit-actions {
+  flex: none;
+  max-width: 100%;
+  margin: 0 0 4px auto;
+}
+
+/* ---------- Comments Popover (T-21183.5) ---------- */
+/* ui/commentsPopover.ts sets the side of the row it opens to, and its max-height there. */
+.latm-comments-popover {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 380px;
+  max-width: calc(100vw - 20px);
+  padding: 10px 12px 12px;
+  animation: latm-comments-inflate 0.13s ease-out;
+}
+
+@keyframes latm-comments-inflate {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .latm-comments-popover {
+    animation: none;
+  }
+}
+
+.latm-comments-popover-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.latm-comments-popover-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.latm-comments-popover-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.latm-comments-popover-open:is(:hover, :focus-visible) {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+  color: var(--ls-link-text-color, #3b82f6);
+}
+
+.latm-comments-popover > .latm-comment-thread {
+  flex: 0 1 auto;
+}
+
+/* Only the list shrinks, so a taller field would push Send out of a short popover. That gets at
+   least about half the window (planCommentsPopover); 95px covers its header, padding and gaps. */
+.latm-comments-popover .latm-comment-composer .latm-comment-field::after {
+  max-height: min(140px, 50vh - 95px);
+}
+
 /* ---------- Row Checkboxes, Selection, Bulk Bar, Sort UI & Remove-Sort Modal ---------- */
 .latm-row-select {
   --latm-check-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'><path d='M3.5 8.5l3 3 6-7'/></svg>");
@@ -5649,8 +6077,9 @@ ${tableLayoutCss()}
   text-decoration: none;
 }
 
-.latm-selection-row-click .latm-task-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,
-.latm-selection-row-click .latm-task-row:hover .latm-row-open-btn {
+/* Clicking anywhere in a row selects it, so nothing is revealed (\`Add comment\` on touch included). */
+.latm-selection-row-click .latm-hover-reveal,
+.latm-selection-row-click :is(.latm-task-row, .latm-proj-row, .latm-proj-list-row):hover .latm-row-open-btn {
   opacity: 0;
   pointer-events: none;
 }
@@ -5677,14 +6106,6 @@ ${tableLayoutCss()}
 .latm-selection-row-click .latm-proj-row .latm-row-title-area,
 .latm-selection-row-click .latm-proj-list-row .latm-row-title-area {
   cursor: pointer;
-}
-
-.latm-selection-row-click .latm-proj-row:hover .latm-hover-reveal,
-.latm-selection-row-click .latm-proj-row:hover .latm-row-open-btn,
-.latm-selection-row-click .latm-proj-list-row:is(:hover, :has(:focus-visible)) .latm-hover-reveal,
-.latm-selection-row-click .latm-proj-list-row:hover .latm-row-open-btn {
-  opacity: 0;
-  pointer-events: none;
 }
 
 .latm-bulk-bar-host {

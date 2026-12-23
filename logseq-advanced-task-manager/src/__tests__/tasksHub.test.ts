@@ -4042,7 +4042,13 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(projTableCol).toBeTruthy()
     expect(
       Array.from(projTableCol.children).map((el) => el.className.split(' ')[0])
-    ).toEqual(['latm-row-select', 'latm-drag-handle', 'latm-task-row-ticket-col', 'latm-row-title-area'])
+    ).toEqual([
+      'latm-row-select',
+      'latm-drag-handle',
+      'latm-task-row-ticket-col',
+      'latm-row-title-area',
+      'latm-row-comments-btn',
+    ])
     const projTableRow = projTableCol.closest('.latm-proj-row') as HTMLElement
     expect(projTableRow.querySelector('.latm-pill-status-btn')).toBeNull()
     expect(projTableRow.querySelector('.latm-table-col-status .latm-proj-status-pill')).toBeTruthy()
