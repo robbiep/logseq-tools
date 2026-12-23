@@ -39,7 +39,7 @@ import { clearFailedComments } from './ui/commentThread'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
 import { openCreateTaskModal } from './ui/createTaskDialog'
-import { installTitleModifierCursor } from './ui/inlineTitleCell'
+import { installOpenModifierTracker } from './ui/inlineTitleCell'
 import { destroyLabelTextMeasurers } from './ui/labelFit'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
 import {
@@ -144,8 +144,9 @@ async function main(): Promise<void> {
   const todoSync = new TodoSyncManager(store)
   const mutations = new EntityMutations(store, todoSync)
   const bulkProgress = new BulkProgressDialog(hostDoc)
-  // Pointer cursor over Hub title areas while Shift/Cmd/Ctrl is held (U-74).
-  const removeTitleModifierCursor = installTitleModifierCursor(hostDoc)
+  // Pointer cursor over row titles while Shift/Cmd/Ctrl is held (U-74), and the sidebar icon on
+  // row Open buttons while Shift is (T-21250).
+  const removeOpenModifierTracker = installOpenModifierTracker(hostDoc)
   mutations.setBulkProgressListener(bulkProgress.handle)
 
   const rawPropsOverrides = new Set<string>()
@@ -814,7 +815,7 @@ async function main(): Promise<void> {
     mutations.setRouteRestoringListener(null)
     store.setPageMovedListener(null)
     bulkProgress.destroy()
-    removeTitleModifierCursor()
+    removeOpenModifierTracker()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
     // Last, once nothing can fit pills again (that would re-attach it): the fits' one

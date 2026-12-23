@@ -39,7 +39,8 @@ export interface InlineTitleAreaOptions {
  * - Clicking anywhere in the area (including trailing whitespace beyond the text)
  *   switches to an inline text input to rename the task/project.
  * - Hovering the row reveals an "Open" pill button at the right end of the text area
- *   to navigate to the detail page (Shift+Click opens in the right sidebar).
+ *   to navigate to the detail page (Shift+Click opens in the right sidebar). Its icon is an
+ *   outward arrow, or the sidebar icon while Shift is held.
  * - Cmd+Click (Ctrl+Click off macOS) on the area opens the detail page in the main view and
  *   Shift+Click opens it in the right sidebar, instead of renaming (U-74). Shift wins when both
  *   are held. Works on read-only rows too.
@@ -63,7 +64,15 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
   openBtn.setAttribute('data-latm-row-open', ticketId)
   openBtn.title = `Open ${entityType} (Shift+Click for right sidebar)`
   openBtn.setAttribute('aria-label', `Open ${ticketId} ${currentTitle}`)
-  openBtn.appendChild(createUiIcon(doc, 'openPanel', 12))
+  // Both icons are always in the button; CSS shows the one for the click's target (see
+  // `SHIFT_HELD_CLASS`), so rows rendered while Shift is held are right from the start.
+  // Their inline display (set by `createUiIcon`) would win over that CSS, so it is cleared.
+  const mainIcon = createUiIcon(doc, 'externalLink', 12)
+  mainIcon.classList.add('latm-row-open-icon-main')
+  const sidebarIcon = createUiIcon(doc, 'openPanel', 12)
+  sidebarIcon.classList.add('latm-row-open-icon-sidebar')
+  for (const icon of [mainIcon, sidebarIcon]) icon.style.removeProperty('display')
+  openBtn.append(mainIcon, sidebarIcon)
   const openLbl = doc.createElement('span')
   openLbl.textContent = 'Open'
   openBtn.appendChild(openLbl)
@@ -271,25 +280,29 @@ export function getTitleModifierOpenTarget(
 /** Class on the host `<html>` while Shift, Cmd or Ctrl is held (pointer cursor on title areas). */
 export const OPEN_MODIFIER_HELD_CLASS = 'latm-open-modifier-held'
 
+/** Class on the host `<html>` while Shift is held (sidebar icon on row Open buttons, T-21250). */
+export const SHIFT_HELD_CLASS = 'latm-shift-held'
+
 /**
- * Tracks whether Shift, Cmd or Ctrl is held and toggles `OPEN_MODIFIER_HELD_CLASS` on the
- * document's `<html>`, so CSS shows a pointer over inline title areas that a modifier-click would
- * open (U-74). Key events update it as soon as a modifier is pressed or released; `mousemove`
- * catches modifiers pressed while the window was unfocused; window `blur` clears it (a key
+ * Tracks the held modifiers as classes on the document's `<html>`: `OPEN_MODIFIER_HELD_CLASS` for
+ * Shift, Cmd or Ctrl, so CSS shows a pointer over inline title areas that a modifier-click would
+ * open (U-74), and `SHIFT_HELD_CLASS` for Shift alone or with others, so row Open buttons show the
+ * sidebar icon (T-21250). Key events update them as soon as a modifier is pressed or released;
+ * `mousemove` catches modifiers pressed while the window was unfocused; window `blur` clears them (a key
  * released in another app never sends `keyup`). Listeners run in the capture phase so inputs
- * that stop key propagation can't leave the class stale. Returns the teardown.
+ * that stop key propagation can't leave the classes stale. Returns the teardown.
  */
-export function installTitleModifierCursor(doc: Document): () => void {
+export function installOpenModifierTracker(doc: Document): () => void {
   const root = doc.documentElement
   const win = doc.defaultView
-  let held = false
-  const set = (next: boolean) => {
-    if (next === held) return
-    held = next
-    root?.classList.toggle(OPEN_MODIFIER_HELD_CLASS, next)
+  // `toggle` with a force value doesn't touch the attribute when nothing changes.
+  const set = (anyHeld: boolean, shiftHeld: boolean) => {
+    root?.classList.toggle(OPEN_MODIFIER_HELD_CLASS, anyHeld)
+    root?.classList.toggle(SHIFT_HELD_CLASS, shiftHeld)
   }
-  const onEvent = (e: KeyboardEvent | MouseEvent) => set(e.shiftKey || e.metaKey || e.ctrlKey)
-  const onBlur = () => set(false)
+  const onEvent = (e: KeyboardEvent | MouseEvent) =>
+    set(e.shiftKey || e.metaKey || e.ctrlKey, e.shiftKey)
+  const onBlur = () => set(false, false)
   doc.addEventListener('keydown', onEvent, true)
   doc.addEventListener('keyup', onEvent, true)
   doc.addEventListener('mousemove', onEvent, true)
@@ -299,6 +312,6 @@ export function installTitleModifierCursor(doc: Document): () => void {
     doc.removeEventListener('keyup', onEvent, true)
     doc.removeEventListener('mousemove', onEvent, true)
     win?.removeEventListener('blur', onBlur)
-    root?.classList.remove(OPEN_MODIFIER_HELD_CLASS)
+    set(false, false)
   }
 }
