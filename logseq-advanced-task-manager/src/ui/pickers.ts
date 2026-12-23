@@ -305,10 +305,11 @@ export function openProjectPicker(
     actions?: PropertyDialogActions | null
   }
 ): () => void {
-  const { pop, close, attachGlobalListeners } = createBasePopover(
+  const { pop, close, reposition, attachGlobalListeners } = createBasePopover(
     doc,
     anchor,
-    'Select project'
+    'Select project',
+    'latm-project-picker'
   )
   const currentProj = opts.currentProject
     ? opts.projects.find((p) => p.lowerName === opts.currentProject!.toLowerCase()) ?? null
@@ -459,6 +460,8 @@ export function openProjectPicker(
   })
 
   renderList()
+  // Placed while empty: fit it to the viewport again now that it has its rows.
+  reposition()
   attachGlobalListeners()
   setTimeout(() => searchInput.focus(), 0)
   return close

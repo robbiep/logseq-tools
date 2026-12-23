@@ -13,6 +13,20 @@ import { positionAnchoredElement, toAnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import { KEYBOARD_NAV_ATTR, onRealMouseMove } from './listNavigation'
 
+const DROPDOWN_MIN_WIDTH_PX = 420
+const DROPDOWN_MAX_WIDTH_PX = 560
+/** Space kept between the dropdown and each side of the viewport. */
+const DROPDOWN_VIEWPORT_MARGIN_PX = 12
+
+/**
+ * Width of the floating dropdown (T-21259): its input's width, kept within the min / max above,
+ * but never wider than the viewport minus its margins.
+ */
+export function pageAutocompleteWidth(anchorWidth: number, viewportWidth: number): number {
+  const width = Math.max(DROPDOWN_MIN_WIDTH_PX, Math.min(DROPDOWN_MAX_WIDTH_PX, anchorWidth))
+  return Math.max(0, Math.min(width, viewportWidth - 2 * DROPDOWN_VIEWPORT_MARGIN_PX))
+}
+
 export interface PageAutocompleteOptions {
   doc: Document
   input: HTMLInputElement | HTMLTextAreaElement
@@ -439,12 +453,17 @@ export class PageAutocompleteController {
   private positionDropdown(): void {
     if (!this.dropdownEl) return
     const anchorRect = toAnchorRect(this.anchorEl)
-    const width = Math.max(280, Math.min(420, (anchorRect.right ?? anchorRect.left) - anchorRect.left))
+    const viewportWidth =
+      this.doc.defaultView?.innerWidth || this.doc.documentElement.clientWidth || 1024
+    const width = pageAutocompleteWidth(
+      (anchorRect.right ?? anchorRect.left) - anchorRect.left,
+      viewportWidth
+    )
     this.dropdownEl.style.width = `${width}px`
     this.dropdownEl.style.visibility = 'hidden'
     this.dropdownEl.style.left = '0px'
     this.dropdownEl.style.top = '0px'
-    positionAnchoredElement(this.doc, this.dropdownEl, anchorRect, 12)
+    positionAnchoredElement(this.doc, this.dropdownEl, anchorRect, DROPDOWN_VIEWPORT_MARGIN_PX)
     this.dropdownEl.style.visibility = 'visible'
   }
 
