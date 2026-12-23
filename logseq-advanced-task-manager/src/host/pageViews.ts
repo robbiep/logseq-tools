@@ -21,6 +21,7 @@ import { asHostElement, isEditableElement } from '../ui/dom'
 import { stopEvents } from '../ui/popoverPosition'
 import { reportFailure } from '../reportFailure'
 import { clearCloneIndicators, syncCloneIndicators } from './cloneIndicators'
+import { HubScrollHistory } from './hubScrollHistory'
 import {
   clearDescriptionPlaceholderMarks,
   createDescriptionPlaceholderRow,
@@ -257,9 +258,15 @@ export class PageViewsManager {
   /** Observes `#main-content-container` width while a main detail view is mounted (`>= 860px`). */
   private entityWideObserver: ResizeObserver | null = null
   private entityWideObservedEl: HTMLElement | null = null
+  /** T-21239: the main Hub's scroll position per history entry. */
+  private readonly hubScroll: HubScrollHistory
 
   constructor(ctx: UiContext) {
     this.ctx = ctx
+    this.hubScroll = new HubScrollHistory(ctx.doc, () => {
+      const { activePane, tempView } = this.hubState
+      return JSON.stringify([activePane, tempView?.label ?? null])
+    })
     this.hubState = this.createInitialHubState()
     if (ctx.store.settings.hubViewState) {
       this.applyPersistedHubViewState(ctx.store.settings.hubViewState)
@@ -404,6 +411,7 @@ export class PageViewsManager {
     }
     closeAllPopovers()
     this.unmountMain()
+    this.hubScroll.reset()
     this.entityRouteFallbackLower = null
     this.hasHydratedHubViewState = false
     this.pendingSidebarHubPane = null
@@ -553,6 +561,7 @@ export class PageViewsManager {
     closeActiveHubPopover()
     if (this.mountedMain?.kind === 'hub' && this.mountedMain.mountEl.isConnected) {
       this.hydrateHubViewStateIfNeeded()
+      this.hubScroll.freeze()
       applyHubTempView(this.hubState, req)
       this.mountedMain.renderedVersion = this.ctx.store.version
       renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
@@ -576,6 +585,30 @@ export class PageViewsManager {
     this.pendingTempView = null
   }
 
+  /**
+   * The plugin is about to restore the main route to `pageName` after Logseq redirected away from
+   * it (`EntityMutations.setRouteRestoringListener`): on the Hub, the scroll position is kept.
+   */
+  public onRouteRestoring(pageName: string): void {
+    if (pageName.trim().toLowerCase() === TASKS_HUB_PAGE_LOWER) this.hubScroll.keepPositionOnNextVisit()
+  }
+
+  /**
+   * Handles opening the Hub in the main view when it is already there and at (or near) the top:
+   * scrolls to the top and returns `true`, so the caller doesn't push a duplicate history entry
+   * (Logseq OG pushes one even for the current page). `false` when the caller has to navigate,
+   * including from a scrolled-down Hub: the new entry opens at the top and Back returns to the
+   * position left behind.
+   */
+  public reopenMountedHub(): boolean {
+    if (this.destroyed || !this.syncHubRoute()) return false
+    const pageEl = this.findMainPageContainer()
+    if (!pageEl || !this.isViewMountedIn(this.mountedMain, pageEl, TASKS_HUB_PAGE_LOWER)) return false
+    if (!this.hubScroll.isNearTop()) return false
+    this.hubScroll.scrollToTop()
+    return true
+  }
+
   public setHubPane(pane: HubPane): void {
     // Hydrate first so the persisted state can't later overwrite this choice; if the graph state
     // isn't loaded yet, remember the pane for when hydration does run.
@@ -587,6 +620,7 @@ export class PageViewsManager {
     }
     const changed = this.hubState.activePane !== pane || Boolean(this.hubState.searchExpanded)
     if (!changed) return
+    this.hubScroll.freeze()
     closeActiveHubPopover()
     this.hubState.searchExpanded = false
     this.hubState.activePane = pane
@@ -701,20 +735,34 @@ export class PageViewsManager {
     const isHubRoute = routeName?.toLowerCase() === TASKS_HUB_PAGE_LOWER
     this.setRootClass(TASKS_HUB_ROUTE_CLASS, isHubRoute)
     if (!isHubRoute) {
+      this.hubScroll.leave()
       // Leaving the Hub closes its temporary view (F1.6), unless one is on its way in.
       if (!this.pendingTempView) dismissHubTempView(this.hubState)
       return false
     }
+    // So does Back / Forward from one Hub visit to another, where the Hub stays mounted.
+    const closedTempView =
+      this.hubScroll.visit() && !this.pendingTempView && dismissHubTempView(this.hubState)
 
     const pageEl = this.findMainPageContainer()
     // No page yet, or Logseq still shows the previous route's page: the next mutation retries.
     if (!pageEl || this.isContainerStaleFor(pageEl, TASKS_HUB_PAGE_LOWER)) return true
-    if (!force && this.isViewMountedIn(this.mountedMain, pageEl, TASKS_HUB_PAGE_LOWER)) return true
+    const alreadyMounted = this.isViewMountedIn(this.mountedMain, pageEl, TASKS_HUB_PAGE_LOWER)
+    if (alreadyMounted && closedTempView && this.mountedMain) {
+      closeActiveHubPopover()
+      this.mountedMain.renderedVersion = this.ctx.store.version
+      renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
+    }
+    if (alreadyMounted && !force) {
+      this.hubScroll.mounted(false)
+      return true
+    }
     this.ctx.ensureHydrated?.('hub-mount', { forceIfEmpty: true })
     // mountHub has no await, so the Hub is in the DOM when this returns.
     this.mountHub(pageEl).catch((err: unknown) => {
       console.error('[logseq-advanced-task-manager] Tasks Hub mount failed:', err)
     })
+    this.hubScroll.mounted(!alreadyMounted)
     return true
   }
 
@@ -945,6 +993,7 @@ export class PageViewsManager {
       this.descriptionRecheckTimer = null
     }
     this.ctx.doc.documentElement?.classList.remove(TASKS_HUB_ROUTE_CLASS, ENTITY_ROUTE_PENDING_CLASS)
+    this.hubScroll.destroy()
     this.unmountMain()
     for (const itemEl of Array.from(this.mountedSidebarHubs.keys())) {
       this.unmountSidebarHub(itemEl)

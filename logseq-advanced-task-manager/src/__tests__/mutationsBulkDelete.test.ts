@@ -369,9 +369,13 @@ describe('EntityMutations bulk / delete / cascade', () => {
       const { fake, mutations } = await setup([HUB, taskPage(1), taskPage(2)], {
         currentPage: 'Tasks',
       })
+      const restoring = vi.fn(() => expect(fake.App.replaceState).not.toHaveBeenCalled())
+      mutations.setRouteRestoringListener(restoring)
 
       await mutations.deleteTask(taskName(2))
 
+      // Announced before the route changes, so the Hub can keep its scroll position (T-21239).
+      expect(restoring.mock.calls).toEqual([['Tasks']])
       expect(fake.App.replaceState).toHaveBeenCalledTimes(1)
       expect(fake.App.replaceState).toHaveBeenCalledWith('page', { name: 'Tasks' })
       expect(await currentPageName(fake)).toBe('Tasks')
