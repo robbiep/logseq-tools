@@ -20,20 +20,27 @@ import {
 
 const EDITABLE_SELECTOR = `${TEXT_INPUT_SELECTOR}, [contenteditable="true"], [contenteditable=""]`
 
-/**
- * Logseq's own menus that close on `Escape` and exist in the DOM only while open, plus its block
- * selection, which `Escape` clears (e.g. on the main page beside a sidebar Hub). Search (Cmd+K)
- * is covered by its modal; `.cp__cmdk` alone is not a sign, since search can be docked in the
- * Right Sidebar.
- */
-const LOGSEQ_LAYER_SELECTOR = '#custom-context-menu, .dropdown-wrapper, .ls-block.selected'
+/** Logseq's own menus that close on `Escape` and exist in the DOM only while open. */
+const LOGSEQ_MENU_SELECTOR = '#custom-context-menu, .dropdown-wrapper'
 
-function hasLogseqLayer(doc: Document): boolean {
-  if (doc.querySelector(LOGSEQ_LAYER_SELECTOR)) return true
+/**
+ * Whether a Logseq menu or modal (settings, search, ...) is open. Search (Cmd+K) is covered by its
+ * modal; `.cp__cmdk` alone is not a sign, since search can be docked in the Right Sidebar.
+ */
+export function hasOpenLogseqDialog(doc: Document): boolean {
+  if (doc.querySelector(LOGSEQ_MENU_SELECTOR)) return true
   // Logseq keeps its modal root mounted while closed, with a negative inline z-index.
   return Array.from(doc.querySelectorAll<HTMLElement>('.ui__modal')).some(
     (el) => !(Number(el.style.zIndex) < 0)
   )
+}
+
+/**
+ * Logseq's dialogs, plus its block selection, which `Escape` clears (e.g. on the main page beside
+ * a sidebar Hub).
+ */
+function hasLogseqLayer(doc: Document): boolean {
+  return hasOpenLogseqDialog(doc) || Boolean(doc.querySelector('.ls-block.selected'))
 }
 
 /** Whether something other than the Hub search should get this `Escape`. */
