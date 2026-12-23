@@ -2826,8 +2826,10 @@ export class EntityMutations {
    * `Clone of <title>` (`cloneTitle`), with every Block 1 property (plugin fields and any other
    * user property, except `id`, `alias` and the source's own `clones::`), a copy of all note
    * blocks, and `clones:: [[<source page>]]` pointing at the selected task. The clone gets a
-   * new ticket ID, fresh `created`/`edited`/`status-changed` stamps and history, and no manual
-   * rank (sorts after ranked tasks). Resolves the new records in selection order.
+   * new ticket ID, the configured default status whatever the source's status is (`status` is
+   * left out so `createTask` picks it), fresh `created`/`edited`/`status-changed` stamps and
+   * history, and no manual rank (sorts after ranked tasks). Resolves the new records in selection
+   * order.
    */
   public async bulkCloneTasks(taskPageNames: string[]): Promise<TaskRecord[]> {
     const created: TaskRecord[] = []
@@ -2837,7 +2839,6 @@ export class EntityMutations {
       const { properties, bodyBlocks } = await this.readPageForCopy(task, epoch)
       const { task: copy } = await this.createTask({
         title: cloneTitle(task.title),
-        status: task.status,
         project: task.project,
         priority: task.priority,
         scheduled: task.scheduled,
@@ -2887,7 +2888,6 @@ export class EntityMutations {
       const { properties, bodyBlocks } = await this.readPageForCopy(project, epoch)
       const { project: copy } = await this.createProject({
         title: cloneTitle(project.title),
-        status: project.status,
         priority: project.priority,
         startDate: project.startDate,
         targetDate: project.targetDate,

@@ -4,6 +4,8 @@ import { EntityMutations, type BulkProgressEvent } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import type { DeletedEntityRef } from '../model/graphState'
+import type { StatusDefinition } from '../model/types'
+import { getDefaultStatusName, setDefaultStatus } from '../model/workflows'
 import { createFakeLogseq, installFakeLogseq, type FakeLogseq, type FakePageSeed } from './helpers/logseqFake'
 
 /**
@@ -461,7 +463,7 @@ describe('EntityMutations bulk / delete / cascade', () => {
       const copy = store.getTask(C1)!
       expect(copy).toMatchObject({
         title: 'Clone of Task 1',
-        status: 'Todo',
+        status: 'TODO',
         project: P1,
         priority: 'High',
         labels: ['red', 'blue'],
@@ -496,12 +498,54 @@ describe('EntityMutations bulk / delete / cascade', () => {
       const copies = await mutations.bulkCloneProjects([P2])
       const C = 'Projects/(P-3) Clone of Growth'
       expect(copies.map((c) => c.originalName)).toEqual([C])
-      expect(store.getProject(C)).toMatchObject({ status: 'Backlog', title: 'Clone of Growth', clones: P2 })
+      expect(store.getProject(C)).toMatchObject({ status: 'Planned', title: 'Clone of Growth', clones: P2 })
       const contents = fake.inspect.contents(C)
       expect(contents[0]).toContain('owner:: Ada')
       expect(contents[0]).toContain(`clones:: [[${P2}]]`)
       expect(contents.slice(1)).toEqual(['Plan'])
     })
+
+    it.each(['Backlog', 'In Progress', 'Complete', 'Canceled', 'Not A Status'])(
+      'starts clones of a "%s" task and project with the default status',
+      async (sourceStatus) => {
+        const t1 = taskPage(1)
+        t1.blocks = [`status:: ${sourceStatus}`]
+        const p1 = projectPage(P1, 1)
+        p1.blocks = [`status:: ${sourceStatus}`]
+        const { fake, store, mutations } = await setup([p1, t1])
+
+        const expectClonesWith = async (taskStatus: string, projectStatus: string) => {
+          const [task] = await mutations.bulkCloneTasks([taskName(1)])
+          const [project] = await mutations.bulkCloneProjects([P1])
+          for (const [copy, status] of [[task, taskStatus], [project, projectStatus]] as const) {
+            expect(copy.status).toBe(status)
+            expect(copy.statusHistory).toEqual([{ at: expect.any(String), from: null, to: status }])
+            expect(block1(fake, copy.originalName)).toContain(`status:: ${status}\n`)
+          }
+        }
+
+        await expectClonesWith(
+          getDefaultStatusName('task', store.settings),
+          getDefaultStatusName('project', store.settings)
+        )
+
+        // A default picked in Settings is used from then on.
+        const withDefault = (list: StatusDefinition[], name: string) =>
+          setDefaultStatus(list, list.findIndex((s) => s.name === name))
+        store.updateGraphState(
+          {
+            taskStatuses: withDefault(store.settings.taskStatuses, 'In Review'),
+            projectStatuses: withDefault(store.settings.projectStatuses, 'Active'),
+          },
+          { persist: false }
+        )
+        await expectClonesWith('In Review', 'Active')
+
+        // The sources keep their own status.
+        expect(block1(fake, taskName(1))).toContain(`status:: ${sourceStatus}`)
+        expect(block1(fake, P1)).toContain(`status:: ${sourceStatus}`)
+      }
+    )
 
     it('points a clone of a clone at its direct source, never the original', async () => {
       const t2 = taskPage(2)
