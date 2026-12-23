@@ -7,6 +7,7 @@ import { buildEntityTooltipRows, entityPillRenderKey, renderEntityPillContent } 
 import { closeActiveRenamePopover } from '../ui/renamePopover'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
 import { HIDDEN_COMMENTS_BLOCK_CLASS } from './commentsBlock'
+import { HIDDEN_REFERENCES_CLASS } from './linkedReferences'
 import { REFERENCE_COMMENT_CLASS } from './referenceComments'
 import { REFERENCE_PROPS_HIDDEN_CLASS } from './referenceProps'
 
@@ -216,7 +217,7 @@ export class InlinePillsManager {
     const selector =
       '[data-latm-mount], .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer, .ls-page-title, .editor-wrapper, textarea, [contenteditable="true"], ' +
       `.${HIDDEN_COMMENTS_BLOCK_CLASS}, .${REFERENCE_COMMENT_CLASS} > .block-content-wrapper, ` +
-      `.${REFERENCE_PROPS_HIDDEN_CLASS}, .latm-hidden-raw-props-block`
+      `.${REFERENCE_PROPS_HIDDEN_CLASS}, .${HIDDEN_REFERENCES_CLASS}, .latm-hidden-raw-props-block`
     return Boolean(anchorEl.closest(mounted ? selector : `${selector}, .latm-native-ref-hidden`))
   }
 

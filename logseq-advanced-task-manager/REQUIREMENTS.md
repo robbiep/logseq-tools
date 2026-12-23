@@ -413,6 +413,11 @@ When the user navigates to any Task page in the main viewport:
 - **Body below header:** Standard Logseq outliner blocks (user writes arbitrary notes, checklists, tables, images), then the **Comments** section (Section 4.6), then the **Status Change History** section, then Logseq's native Linked References.
 - **Description placeholder (U-94):** While the page has no body content beyond Block 1 (a single blank, childless body bullet, or no body block at all), `Add description...` text at 35% opacity shows where the first body bullet would be, with that bullet hidden, in the main view and the Right Sidebar, whether raw Block 1 properties are hidden or shown. It is purely visual (never written to Markdown). Clicking or focusing it hides it and edits the first body block normally (when there is no body block, the placeholder row adds one blank bullet on click or Enter/Space, never on keyboard focus alone, so tabbing past it writes nothing), without inserting text or stamping `edited::`. It hides once the block has text or the page has any other body content (several or nested blocks) and returns when all body content is cleared. Never shown on other pages, `[[Tasks Hub]]`, embedded pages or Linked References.
 - **Status Change History section:** A read-only, collapsible section (collapsed by default, styled like Linked References with Logseq's rotating fold arrow) mounted directly above Linked References (falling back to after the page blocks until Logseq renders references). Lists the entity's status transitions newest-first as `from → to` (or `Created as <status>`) with timestamps (Section 4.4). Shown on both Task and Project pages.
+- **Child Tasks in Linked References (T-21261):** The Linked References of a Project or Task page (main view and Right Sidebar) leave out what the Tasks / Subtasks section already lists. Always on, no setting; Unlinked References, embeds, queries, journals and regular pages are never affected.
+  - **Rule:** a Task's Block 1 is excluded when it links to the page through `project::` (on the Project) or `parent-task::` (on the parent Task) and through nothing else in Block 1, also not to an alias in the page's `alias::`. Only links Logseq itself counts matter: `[[Page]]`, `#[[Page]]`, `#tag`, and plain comma-separated names in `tags::` / `alias::`.
+  - **Groups:** a page whose Block 1 is its only reference disappears entirely. With notes or comments that link to the page, its group stays for those and the count is one less.
+  - **Count:** Logseq's number minus the excluded Block 1s, so it is right while the section is folded or partly loaded. With a Linked References filter (`F of N`), `N` drops by all of them and `F` by those that match the filter. Folding, including Logseq's own at 50 or more references, is unchanged and uses Logseq's number.
+  - **Nothing left:** the section is hidden, unless a filter is active.
 - **Clone indicator (U-116):** In a Task's or Project's Linked References (main view and Right Sidebar), the header of a page whose `clones::` points to it reads `<source ticket pill> cloned as <clone's inline pill>` on one line; the clone's Block 1 stays hidden. The source ticket pill and text are read-only and the pill works like any inline pill. No such text appears for other references, or for a clone listed on any page other than its source. It follows renames of either page.
 - **Responsive layouts:** the header picks its layout from the width it has, by CSS alone (crossing a width never re-renders it; the Labels fit re-runs on resize):
   - **Default:** the header card above, with the single-line pills and the table toggle (and, in the main view at 860px or more, the side panel button right of it).
@@ -588,6 +593,7 @@ logseq-advanced-task-manager/
     │   ├── hubViewState.ts              # <!-- latm-hub-view: ... --> serialize/parse helpers
     │   ├── latmBlock1.ts                # Block 1 <!-- latm: ... --> comment: order, history, section toggles
     │   ├── legacy.ts                    # Promotion parsing (markers, priority cookies, SCHEDULED/DEADLINE), linked-TODO parsing
+    │   ├── linkedReferences.ts          # Child Tasks left out of Linked References, count and filter rules
     │   ├── linkValue.ts                 # URL property parse/format and safe-URL check
     │   ├── logseqPageNames.ts           # Logseq's own reserved page names
     │   ├── naming.ts                    # Parse/format Tasks/(T-N) & Projects/(P-N), sanitizeTitle, nextId, wiki-link helpers
@@ -623,6 +629,7 @@ logseq-advanced-task-manager/
     │   ├── descriptionPlaceholder.ts    # "Add description..." on Task/Project pages with an empty body (U-94)
     │   ├── hubScrollHistory.ts          # Main Hub scroll position per history entry (Back / Forward)
     │   ├── inlinePills.ts               # Enhances rendered a.page-ref links into interactive Task/Project pills
+    │   ├── linkedReferences.ts          # Hides child Tasks in Linked References and corrects the count
     │   ├── observer.ts                  # Debounced MutationObserver on the host document body
     │   ├── pageMenuFilter.ts            # Shows only applicable conversion items in Logseq's page menu
     │   ├── pageViews.ts                 # Mounts Tasks Hub, Task Header, Project Header, Comments, Status History, side panel rail; compact sidebar Hub

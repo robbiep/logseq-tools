@@ -48,6 +48,7 @@ describe('TopbarShortcutManager (top navbar Tasks Hub icon)', () => {
       syncPageBlocks: vi.fn(),
       syncRightSidebarPages: vi.fn(),
       syncCloneIndicators: vi.fn(),
+      syncLinkedReferences: vi.fn(),
       sync: vi.fn().mockResolvedValue(undefined),
     } as unknown as PageViewsManager
     const topbar = new TopbarShortcutManager(document, vi.fn())

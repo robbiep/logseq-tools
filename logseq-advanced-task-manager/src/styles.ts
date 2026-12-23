@@ -291,6 +291,13 @@ export const STYLES = `
   display: none !important;
 }
 
+/* T-21261: child Tasks left out of a Task/Project page's Linked References, and Logseq's count
+   while the corrected one is shown (host/linkedReferences.ts). */
+.latm-references-hidden,
+.latm-reference-count-hidden {
+  display: none !important;
+}
+
 /* T-21183.4: the native "## Comments" block in the outliner of its own Task/Project page, shown
    by the Comments section instead (host/commentsBlock.ts). Never in another view of the block. */
 .latm-hidden-comments-block:not(:is(.references, .embed-page, .embed-block, .custom-query) *) {
