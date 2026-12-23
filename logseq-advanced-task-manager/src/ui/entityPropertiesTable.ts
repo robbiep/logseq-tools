@@ -31,10 +31,11 @@
  * - Custom rows open `openCustomPropertyEditor` (`hubFilter: false` for unmapped ones); a
  *   checkbox row shows only the box (no text) and toggles directly. `select` / `multi-select`
  *   show their option chips; `text` / `number` / `date` / `link` cut to one line
- *   with an ellipsis (tooltip: the full value / URL). A safe `link` is a real `<a>` that opens the
+ *   with an ellipsis (tooltip: the full value / URL). URLs in a `text` value are links that open
+ *   externally, recognized like in comments (`parseTextUrls`). A safe `link` is a real `<a>` that opens the
  *   URL; `page-link` values are page links (`createPageLinksList`: `ctx.openPage`, Shift+Click for
  *   the sidebar, `+N` overflow) — those links keep their clicks to themselves, while the label,
- *   an empty value or the `+N` opens the editor. With `plainLinks` both are plain text instead, so
+ *   an empty value or the `+N` opens the editor. With `plainLinks` all of these are plain text instead, so
  *   the whole row opens the editor.
  *
  * The `Labels`, `select`, `multi-select` and `page-link` values are responsive single-line rows
@@ -46,6 +47,7 @@
  * dialogs themselves.
  */
 
+import { parseTextUrls } from '../model/commentMarkdown'
 import { isDateOverdue } from '../model/dates'
 import { formatCustomPropertyDisplay, listEntityCustomPropertyRows, readCustomPropertyValue } from '../model/customProperties'
 import type { EntityCustomPropertyRow } from '../model/customProperties'
@@ -80,6 +82,7 @@ import {
   openEntityStatusDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
+import { createExternalLink } from './externalLink'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createRowLabelPill } from './metaPill'
 import { stopEvents } from './popoverPosition'
@@ -105,7 +108,7 @@ export interface EntityPropertiesTableOptions {
   onToggleShowEmpty?: (showEmpty: boolean) => void
   /** Editors for a record that is not a page yet. */
   editors?: PropertyRowEditors
-  /** Show `link` / `page-link` values as text: clicking one edits it instead of leaving a dialog. */
+  /** Show `link` / `page-link` values and URLs in `text` values as text: clicking one edits it instead of leaving a dialog. */
   plainLinks?: boolean
 }
 
@@ -306,6 +309,26 @@ function createTextValue(doc: Document, text: string, title = text): HTMLSpanEle
   return span
 }
 
+/** A `text` value like `createTextValue`'s, with its URLs as links (`title`: the value as stored). */
+function createLinkedTextValue(doc: Document, text: string): HTMLSpanElement {
+  const span = createTextValue(doc, text)
+  span.textContent = ''
+  for (const { text: content, href } of parseTextUrls(text)) {
+    if (href === null) {
+      span.append(content)
+      continue
+    }
+    // A label can be cut off, and this tooltip covers the value's own; a URL is readable as `href`.
+    const title = getLinkHref(content) === href ? href : `${content}\n${href}`
+    span.append(createExternalLink(doc, { href, className: 'latm-cprop-link latm-props-text-link', content, title }))
+  }
+  // Focusing a link past the `…` scrolls it into view; without this the row would stay scrolled.
+  span.addEventListener('focusout', () => {
+    span.scrollLeft = 0
+  })
+  return span
+}
+
 /** A value cell: a `<button>` for built-ins (no links inside), a `<div>` for custom values. */
 function createValueCell<K extends 'button' | 'div'>(doc: Document, tag: K, content: Node[]): HTMLElementTagNameMap[K] {
   const cell = doc.createElement(tag)
@@ -473,16 +496,14 @@ function createCustomValueContent({ ctx, plainLinks }: RowContext, row: EntityCu
       const link = parseLinkValue(raw)
       const href = link && getLinkHref(link.url)
       if (!link || !href) break
-      // Opened by the host like Logseq's own external links (Electron: in the default browser).
-      const a = doc.createElement('a')
-      a.className = 'latm-cprop-link latm-props-link forbid-edit'
-      a.href = href
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-      a.textContent = linkPillText(link)
-      a.title = link.title ? `${link.title}\n${href}` : href
-      stopEvents(a, ['mousedown', 'click'])
-      return [a]
+      const title = link.title ? `${link.title}\n${href}` : href
+      return [
+        createExternalLink(doc, { href, className: 'latm-cprop-link latm-props-link', content: linkPillText(link), title }),
+      ]
+    }
+    case 'text': {
+      if (plainLinks) break
+      return [createLinkedTextValue(doc, formatCustomPropertyDisplay(def, raw))]
     }
     case 'page-link': {
       if (plainLinks) break
@@ -508,7 +529,7 @@ function createCustomValueContent({ ctx, plainLinks }: RowContext, row: EntityCu
     default:
       break
   }
-  // text / number / date, plain links, and link / page-link / select values that can't be read as such.
+  // number / date, plain text and links, and link / page-link / select values that can't be read as such.
   const display = formatCustomPropertyDisplay(def, raw, { dateFormat: store.dateFormat })
   return [createTextValue(doc, display, def.type === 'date' ? stripWikiLink(raw) : display)]
 }
