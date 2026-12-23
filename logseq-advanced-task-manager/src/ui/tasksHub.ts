@@ -114,6 +114,7 @@ import {
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
 import { bindHubSearchEscape } from './hubSearchEscape'
+import { bindHubSearchShortcut } from './hubSearchShortcut'
 import { HUB_SEARCH_INPUT_ATTR } from './selectionController'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import {
@@ -461,8 +462,8 @@ function bindHubGroupScrollSync(
   )
 }
 
-/** Removes the rendered pane's search `Escape` listener (T-21236), per Hub container. */
-const searchEscapeCleanups = new WeakMap<HTMLElement, () => void>()
+/** Removes the rendered pane's search `Escape` and `Cmd+F` listeners (T-21236, T-21237), per Hub container. */
+const searchKeyCleanups = new WeakMap<HTMLElement, () => void>()
 
 function clearViewsBarCleanup(hubContainer: HTMLElement): void {
   const existing = viewsBarCleanups.get(hubContainer)
@@ -474,8 +475,8 @@ function clearViewsBarCleanup(hubContainer: HTMLElement): void {
 
 export function clearTasksHubResources(container: HTMLElement): void {
   clearViewsBarCleanup(container)
-  searchEscapeCleanups.get(container)?.()
-  searchEscapeCleanups.delete(container)
+  searchKeyCleanups.get(container)?.()
+  searchKeyCleanups.delete(container)
   tasksPanePatchers.delete(container)
   groupScrollSyncs.get(container)?.destroy()
   groupScrollSyncs.delete(container)
@@ -850,7 +851,8 @@ interface TopbarSearchControl {
 
 /**
  * The pane's topbar search. Its clear button, and `Escape` once nothing else needs it
- * (`bindHubSearchEscape`, also while the input is focused), clear and collapse it.
+ * (`bindHubSearchEscape`, also while the input is focused), clear and collapse it. `Cmd+F` /
+ * `Ctrl+F` (`bindHubSearchShortcut`) opens it, or focuses it and selects its text.
  */
 function createTopbarSearchControl(
   doc: Document,
@@ -880,6 +882,17 @@ function createTopbarSearchControl(
     render(false)
   }
 
+  const open = () => {
+    if (inputEl) {
+      inputEl.focus()
+      inputEl.select()
+      return
+    }
+    expanded = true
+    opts.onExpandedChange(true)
+    render(true)
+  }
+
   const render = (focusInput = false) => {
     wrap.textContent = ''
     inputEl = null
@@ -899,9 +912,7 @@ function createTopbarSearchControl(
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        expanded = true
-        opts.onExpandedChange(true)
-        render(true)
+        open()
       })
       wrap.appendChild(btn)
       return
@@ -959,15 +970,17 @@ function createTopbarSearchControl(
 
   render(false)
 
-  searchEscapeCleanups.get(hubContainer)?.()
-  searchEscapeCleanups.set(
-    hubContainer,
-    bindHubSearchEscape(doc, {
-      searchEl: wrap,
-      hasText: () => currentValue.length > 0,
-      clear,
-    })
-  )
+  searchKeyCleanups.get(hubContainer)?.()
+  const unbindEscape = bindHubSearchEscape(doc, {
+    searchEl: wrap,
+    hasText: () => currentValue.length > 0,
+    clear,
+  })
+  const unbindShortcut = bindHubSearchShortcut(doc, hubContainer, open)
+  searchKeyCleanups.set(hubContainer, () => {
+    unbindEscape()
+    unbindShortcut()
+  })
 
   return {
     el: wrap,
