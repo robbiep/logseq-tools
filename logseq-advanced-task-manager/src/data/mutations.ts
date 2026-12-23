@@ -2629,7 +2629,8 @@ export class EntityMutations {
    * Re-points the remaining `[[oldPageName]]` links of a renamed page whose name has brackets:
    * Logseq OG indexes those under a shorter name (`logseqLinkTargets`), so its `renamePage` never
    * finds the blocks. Best effort like `reparseStalePropertyLinks`, and like it never touches the
-   * block being edited (its pill still resolves by ticket ID).
+   * block being edited (its pill still resolves by ticket ID). The block can be an entity's Block 1,
+   * so each read and write holds the page's `withBlock1WriteLock`.
    */
   private async rewriteBracketedLinks(
     oldPageName: string,
@@ -2658,18 +2659,22 @@ export class EntityMutations {
     for (const row of rows as unknown[]) {
       if (!Array.isArray(row)) continue
       const uuid = normalizeUuid(row[0])
-      if (!uuid) continue
+      const pageName: unknown = row[1]
+      if (!uuid || typeof pageName !== 'string') continue
+      const entity = this.store.getEntityByPageName(pageName)
       try {
-        if (await this.isEditingBlock(uuid, epoch)) continue
-        const block = await logseq.Editor.getBlock(uuid)
-        this.assertGraph(epoch)
-        if (typeof block?.content !== 'string') continue
-        const { content, changed } = replaceWikiLinkTarget(block.content, oldPageName, newPageName)
-        if (!changed) continue
-        if (typeof row[1] === 'string') this.suppressOwnWriteEcho(row[1])
-        this.todoSync.suppress(`block:${uuid}`)
-        await logseq.Editor.updateBlock(uuid, content)
-        if (typeof row[1] === 'string') this.suppressEditedTouch(row[1])
+        await this.withBlock1WriteLock(entity ? this.block1PageKey(entity) : pageName, async () => {
+          if (await this.isEditingBlock(uuid, epoch)) return
+          const block = await logseq.Editor.getBlock(uuid)
+          this.assertGraph(epoch)
+          if (typeof block?.content !== 'string') return
+          const { content, changed } = replaceWikiLinkTarget(block.content, oldPageName, newPageName)
+          if (!changed) return
+          this.suppressOwnWriteEcho(pageName)
+          this.todoSync.suppress(`block:${uuid}`)
+          await logseq.Editor.updateBlock(uuid, content)
+          this.suppressEditedTouch(pageName)
+        })
       } catch (err) {
         if (isGraphChangedError(err)) throw err
         console.warn(`[logseq-advanced-task-manager] could not re-point links in ${uuid}:`, err)

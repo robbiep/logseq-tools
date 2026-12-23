@@ -143,6 +143,16 @@ export function logseqLinkTargets(pageName: string): string[] {
   return targets
 }
 
+/** Whether a `[` in `name` is never closed, as in every name Logseq OG cut short inside brackets. */
+export function hasUnclosedBracket(name: string): boolean {
+  let open = 0
+  for (const ch of name) {
+    if (ch === '[') open++
+    else if (ch === ']' && open > 0) open--
+  }
+  return open > 0
+}
+
 /**
  * `content` with every balanced top-level `[[...]]` link (see `findTopLevelWikiLinks`, so nested
  * `[[Page]]` links inside a title stay part of their outer link) replaced by `replace(match)`.

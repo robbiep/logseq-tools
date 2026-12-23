@@ -208,11 +208,12 @@ describe('TaskManagerStore.hydrate()', () => {
 
   it('ignores the empty page Logseq makes for a link it cut short, not a real one', async () => {
     const named = (uuid: string, originalName: string) => ({ uuid, originalName, name: originalName.toLowerCase() })
+    let titled = 'Tasks/(T-1) Fix [v2]'
     let preBlocks: Array<[string, string]> = [['tasks/(t-1) fix [v2]', 'status:: Todo']]
     setupMockLogseq({
       getCurrentGraph: vi.fn(async () => ({ url: 'logseq_local_brackets' })),
       getAllPages: vi.fn(async () => [
-        named('t-1', 'Tasks/(T-1) Fix [v2]'),
+        named('t-1', titled),
         named('t-1-cut', 'Tasks/(T-1) Fix [v2'),
       ]),
       datascriptQuery: vi.fn(async (q: string) => (q.includes('tasks/(t-') ? preBlocks : [])),
@@ -221,6 +222,12 @@ describe('TaskManagerStore.hydrate()', () => {
     await store.hydrate()
     expect(store.getAllTasks().map((t) => t.originalName)).toEqual(['Tasks/(T-1) Fix [v2]'])
     expect(store.getLiveEntity('Tasks/(T-1) Fix [v2')?.originalName).toBe('Tasks/(T-1) Fix [v2]')
+
+    // Logseq keeps that page after the task is renamed: still no second T-1.
+    titled = 'Tasks/(T-1) Fix v3'
+    preBlocks = [['tasks/(t-1) fix v3', 'status:: Todo']]
+    await store.hydrate()
+    expect(store.getAllTasks().map((t) => t.originalName)).toEqual([titled])
 
     // With properties of its own it is a real duplicate and must stay visible.
     preBlocks = [...preBlocks, ['tasks/(t-1) fix [v2', 'status:: Todo']]

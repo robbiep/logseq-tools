@@ -85,6 +85,40 @@ describe('EntityMutations.renameEntity hardening', () => {
     await mutations.renameEntity(BRACKETED, 'Core V2')
     expect(fake.inspect.contents(JOURNAL)).toEqual([`Planning [[${RENAMED}]] today`])
     expect(store.getTask(CHILD)?.project).toBe(RENAMED)
+    await store.refreshPages(['Projects/(P-1) Core [v2'])
+    expect(p1Names(store)).toEqual([RENAMED])
+  })
+
+  it('keeps a Block 1 write that lands while a bracketed link in that block is re-pointed', async () => {
+    const { fake, store, mutations } = await setup()
+    const BRACKETED = 'Projects/(P-1) Core [v2]'
+    await mutations.renameEntity(PROJECT, 'Core [v2]')
+    // A property the plugin doesn't manage, so only the generic re-pointing handles its link.
+    const block1 = fake.inspect.blocks(CHILD)[0] as { uuid: string }
+    await fake.Editor.updateBlock(block1.uuid, `status:: Todo\nrelated:: [[${BRACKETED}]]`)
+    await store.refreshPages([CHILD])
+    const answer = fake.DB.datascriptQuery.getMockImplementation()!
+    fake.DB.datascriptQuery.mockImplementation(async (query: string) =>
+      query.includes(':block/refs') && query.includes('"projects/(p-1) core [v2"')
+        ? [[block1.uuid, CHILD.toLowerCase()]]
+        : answer(query)
+    )
+    const statusWrites: Promise<unknown>[] = []
+    const getBlock = fake.Editor.getBlock.getMockImplementation()!
+    fake.Editor.getBlock.mockImplementation(async (...args) => {
+      const block = await getBlock(...args)
+      if (statusWrites.length === 0 && args[0] === block1.uuid) {
+        statusWrites.push(mutations.updateTaskFields(CHILD, { status: 'Done' }))
+        await delay(20)
+      }
+      return block
+    })
+    await mutations.renameEntity(BRACKETED, 'Core V2')
+    expect(statusWrites).toHaveLength(1)
+    await Promise.all(statusWrites)
+    const content = fake.inspect.contents(CHILD)[0]
+    expect(content).toContain('status:: Done')
+    expect(content).toContain(`related:: [[${RENAMED}]]`)
   })
 
   it.each([

@@ -21,7 +21,7 @@ import {
   withHubViewState,
   withoutHubViewState,
 } from '../model/graphState'
-import { logseqLinkTargets, parseEntityPageName } from '../model/naming'
+import { hasUnclosedBracket, logseqLinkTargets, parseEntityPageName } from '../model/naming'
 import { parseBlock1Meta } from '../model/latmBlock1'
 import { meaningfulContentSignature, type SignatureBlock } from '../model/contentSignature'
 import {
@@ -244,14 +244,20 @@ export function isBareStubRecord(record: EntityRecord): boolean {
 }
 
 /**
- * Lower-case names Logseq OG may cut a link to `entity` short to (`logseqLinkTargets`). A bare stub
- * under one is the empty page Logseq makes for such a link, again and again, so it is never cached: it
- * would show as a second page with the ticket ID.
+ * Whether `record` is only the empty page Logseq OG made for a link it cut short
+ * (`logseqLinkTargets`) to another of the `sameTicket` entities. Never cached: it would show as a
+ * second page with the ticket ID. Logseq keeps that page after the entity is renamed, when only its
+ * unclosed bracket still tells what it is.
  */
-function cutShortLinkNames(entity: EntityRecord): string[] {
-  return logseqLinkTargets(entity.lowerName)
-    .slice(1)
-    .map((name) => name.trim())
+function isCutShortLinkStub(record: EntityRecord, sameTicket: readonly EntityRecord[]): boolean {
+  if (!isBareStubRecord(record)) return false
+  const unclosed = hasUnclosedBracket(record.lowerName)
+  return sameTicket.some(
+    (e) =>
+      e.lowerName !== record.lowerName &&
+      ((unclosed && !isBareStubRecord(e)) ||
+        logseqLinkTargets(e.lowerName).some((name) => name.trim() === record.lowerName))
+  )
 }
 
 export class TaskManagerStore {
@@ -1175,11 +1181,12 @@ export class TaskManagerStore {
         }
       }
 
-      const recordMaps: Map<string, EntityRecord>[] = [nextTasks, nextProjects]
-      for (const records of recordMaps) {
-        for (const name of Array.from(records.values()).flatMap(cutShortLinkNames)) {
-          const stub = records.get(name)
-          if (stub && isBareStubRecord(stub)) records.delete(name)
+      for (const c of detectTicketConflicts([...nextTasks.values(), ...nextProjects.values()])) {
+        const sameTicket = [c.canonical, ...c.duplicates]
+        for (const record of sameTicket) {
+          if (!isCutShortLinkStub(record, sameTicket)) continue
+          nextTasks.delete(record.lowerName)
+          nextProjects.delete(record.lowerName)
         }
       }
 
@@ -1324,7 +1331,9 @@ export class TaskManagerStore {
     // undo/redo echoes).
     let record = this.buildEntityRecord(page, block1Content, comments)
     if (!record) return false
-    if (this.isCutShortLinkStub(record)) return this.applyLocalRemove(name)
+    if (isCutShortLinkStub(record, this.getEntitiesByTicketId(record.ticketId))) {
+      return this.applyLocalRemove(name)
+    }
     if (containers && this.rejectsStaleComments(page.uuid, containers, name)) return false
     // A stale read of a page just written locally: keep the local state; a re-read is
     // scheduled. See `unconfirmedWrites`.
@@ -1352,16 +1361,6 @@ export class TaskManagerStore {
     // repair resolves the entity from the store.
     if (moved && !historyLower.has(name.toLowerCase())) this.pageMovedListener?.(moved)
     return changed
-  }
-
-  /** Whether `record` is only the empty page Logseq made for a link it cut short (`cutShortLinkNames`). */
-  private isCutShortLinkStub(record: EntityRecord): boolean {
-    return (
-      isBareStubRecord(record) &&
-      this.getEntitiesByTicketId(record.ticketId).some((e) =>
-        cutShortLinkNames(e).includes(record.lowerName)
-      )
-    )
   }
 
   /**

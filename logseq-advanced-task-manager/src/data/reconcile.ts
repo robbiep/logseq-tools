@@ -2,6 +2,7 @@ import type { BlockEntity, BlockUUIDTuple } from '@logseq/libs/dist/LSPlugin'
 import {
   extractEntityLinksFromText,
   formatRenameNotification,
+  logseqLinkTargets,
   replaceWikiLinkTarget,
   sanitizeTitleForPageName,
 } from '../model/naming'
@@ -533,6 +534,10 @@ export class TicketReconciler {
         logseq.Editor.getPage(link.originalName),
       ])
       if (stale()) return
+
+      // A stray `]` typed after a link reads as part of its name (`[[Tasks/(T-1) Alpha]]]`), but
+      // Logseq links the canonical page and makes no other: not a rename request.
+      if (!targetPage && logseqLinkTargets(link.lowerName).includes(canonical.lowerName)) continue
 
       // A missing or uuid-less page at a name the entity was just renamed away from is what
       // Logseq leaves there (stale property text, a late echo of the pre-rename block): not a
