@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   blockRefPreview,
   parseCommentMarkdown,
+  parseTextUrls,
   type CommentInline,
   type CommentMarkdownBlock,
 } from '../model/commentMarkdown'
@@ -255,6 +256,69 @@ describe('comment Markdown: www. URLs', () => {
     expect(inline('[www.google.com](https://a.dev/x)')).toEqual([url('https://a.dev/x', 'www.google.com')])
     expect(inline('_www.foo_')).toEqual([{ type: 'italic', children: [text('www.foo')] }])
     expect(inline('www.foo/[[A]]')).toEqual([text('www.foo/'), page('A')])
+  })
+})
+
+describe('parseTextUrls (T-21257)', () => {
+  const plain = (value: string) => ({ text: value, href: null })
+  const link = (href: string, label = href) => ({ text: label, href })
+
+  it('reads bare URLs, labelled links and autolinks with the text around them', () => {
+    expect(
+      parseTextUrls('See http://a.dev/x, www.b.dev/y or mailto:jo@c.dev; [the **doc**](www.d.dev) and <https://e.dev/z>!')
+    ).toEqual([
+      plain('See '),
+      link('http://a.dev/x'),
+      plain(', '),
+      link('https://www.b.dev/y', 'www.b.dev/y'),
+      plain(' or '),
+      link('mailto:jo@c.dev'),
+      plain('; '),
+      link('https://www.d.dev/', 'the **doc**'),
+      plain(' and '),
+      link('https://e.dev/z'),
+      plain('!'),
+    ])
+    expect(parseTextUrls('[a \\[b\\]](https://a.dev/x)')).toEqual([link('https://a.dev/x', 'a [b]')])
+    expect(parseTextUrls('[](https://a.dev/x)')).toEqual([link('https://a.dev/x')])
+  })
+
+  it('leaves out trailing punctuation and keeps balanced brackets', () => {
+    expect(parseTextUrls('(https://a.dev/w_(x)).')).toEqual([plain('('), link('https://a.dev/w_(x)'), plain(').')])
+    expect(parseTextUrls('https://a.dev/[x]]')).toEqual([link('https://a.dev/[x]'), plain(']')])
+    expect(parseTextUrls('www.a.dev/w_(x)?')).toEqual([link('https://www.a.dev/w_(x)', 'www.a.dev/w_(x)'), plain('?')])
+  })
+
+  it.each(['**', '__', '*', '_', '~~', '=='])('finds a URL inside %s markers, which stay visible', (marker) => {
+    expect(parseTextUrls(`${marker}see www.a.dev/x${marker}.`)).toEqual([
+      plain(`${marker}see `),
+      link('https://www.a.dev/x', 'www.a.dev/x'),
+      plain(`${marker}.`),
+    ])
+  })
+
+  it.each([
+    'javascript:alert(1)',
+    '[x](javascript:alert(1))',
+    '[x](data:text/html,hi)',
+    '[x](file:///etc/passwd)',
+    '[x](../notes.md)',
+    '[x](google.com)',
+    '[x](www.foo)',
+    'google.com',
+    '<www.google.com>',
+    '<javascript:alert(1)>',
+    'www.foo',
+    'www.google.com@evil.dev',
+    '[x](www.google.com@evil.dev)',
+    'foo_www.example.com',
+    // Other syntax stays as typed, and URLs in code, page names and tags are not links.
+    '***a** b* __c__ ~~d~~ ==e== **open `code` \\*esc\\* C:\\\\dir',
+    '`https://a.dev`',
+    '[[https://a.dev]] [x]([[www.google.com]]) #https://a.dev',
+    `((${UUID})) [x](((${UUID}))) #tag #[[Two words]] > q`,
+  ])('keeps %s unchanged', (value) => {
+    expect(parseTextUrls(value)).toEqual([plain(value)])
   })
 })
 

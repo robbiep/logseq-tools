@@ -20,6 +20,7 @@ import type { EntityRecord } from '../model/types'
 import { reportFailure, showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
 import { entityPillRenderKey, renderEntityPillContent } from './entityPill'
+import { createExternalLink } from './externalLink'
 
 const STYLE_TAGS: Record<CommentInlineStyle, string> = {
   bold: 'strong',
@@ -121,19 +122,12 @@ function renderInline(ctx: UiContext, inline: CommentInline): Node {
       return renderPageLink(ctx, inline)
     case 'block-ref':
       return renderBlockRef(ctx, inline)
-    case 'url': {
-      // Opened by the host like Logseq's own external links (Electron: in the default browser).
-      const a = doc.createElement('a')
-      a.className = 'latm-comment-link forbid-edit'
-      a.href = inline.href
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-      a.title = inline.href
-      a.append(...renderInlines(ctx, inline.children))
-      a.addEventListener('mousedown', (e) => e.stopPropagation())
-      a.addEventListener('click', (e) => e.stopPropagation())
-      return a
-    }
+    case 'url':
+      return createExternalLink(doc, {
+        href: inline.href,
+        className: 'latm-comment-link',
+        content: renderInlines(ctx, inline.children),
+      })
     default: {
       const el = doc.createElement(STYLE_TAGS[inline.type])
       el.append(...renderInlines(ctx, inline.children))

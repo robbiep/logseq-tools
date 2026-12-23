@@ -16,6 +16,7 @@ import {
 } from '../ui/entityPropertyDialogs'
 import { STYLES } from '../styles'
 import { renderEntityPropertiesTable } from '../ui/entityPropertiesTable'
+import { renderEntityRail } from '../ui/entityRail'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 
@@ -364,6 +365,68 @@ describe('unified Properties table (RED-2)', () => {
 
       row(table, 'cprop:url').querySelector<HTMLButtonElement>('.latm-props-label')!.click()
       expect(popover()!.querySelector('[data-latm-cprop-input="url"]')).toBeTruthy()
+    })
+
+    describe('URLs in text values (T-21257)', () => {
+      const NOTES = 'Spec: www.example.com/a, then [the doc](https://example.com/b).'
+      const links = (root: HTMLElement, key: string) => Array.from(value(root, key).querySelectorAll('a'))
+      const click = (el: Element) => {
+        const e = new MouseEvent('click', { bubbles: true, cancelable: true })
+        el.dispatchEvent(e)
+        return e
+      }
+
+      it('are external links between the plain text, in unmapped and configured properties', () => {
+        const tables = [
+          { root: render({ ...task, customProperties: { notes: NOTES } }), key: 'cprop:notes' },
+          { root: render({ ...project, customProperties: { sponsor: NOTES } }), key: 'cprop:sponsor' },
+        ]
+        for (const { root, key } of tables) {
+          expect(value(root, key).textContent).toBe('Spec: www.example.com/a, then the doc.')
+          expect(links(root, key).map((a) => [a.textContent, a.getAttribute('href'), a.target, a.rel])).toEqual([
+            ['www.example.com/a', 'https://www.example.com/a', '_blank', 'noopener noreferrer'],
+            ['the doc', 'https://example.com/b', '_blank', 'noopener noreferrer'],
+          ])
+          // The tooltip has the whole stored value.
+          expect(value(root, key).querySelector('.latm-props-text')!.getAttribute('title')).toBe(NOTES)
+        }
+      })
+
+      it('are links in the side panel rail too', () => {
+        renderEntityRail(container, ctx, { ...task, customProperties: { notes: NOTES } }, {})
+        expect(links(container, 'cprop:notes')).toHaveLength(2)
+      })
+
+      it('open without the editor; the label and the text around them open it with the stored value', () => {
+        task.customProperties = { notes: NOTES }
+        const table = render(task)
+        const e = click(links(table, 'cprop:notes')[0])
+        expect(e.defaultPrevented).toBe(false)
+        expect(popover()).toBeNull()
+
+        const targets = [value(table, 'cprop:notes').querySelector('.latm-props-text')!, row(table, 'cprop:notes').querySelector('.latm-props-label')!]
+        for (const target of targets) {
+          click(target)
+          expect(popover()!.querySelector<HTMLInputElement>('[data-latm-cprop-input="notes"]')!.value).toBe(NOTES)
+          closeAllPopovers()
+        }
+      })
+
+      it('stay text when unsafe', () => {
+        const unsafe = '[x](javascript:alert(1)) google.com <www.google.com> www.google.com@evil.dev'
+        const table = render({ ...task, customProperties: { notes: unsafe } })
+        expect(links(table, 'cprop:notes')).toEqual([])
+        expect(value(table, 'cprop:notes').textContent).toBe(unsafe)
+      })
+
+      it('stay text with plainLinks, so a click on one edits', () => {
+        task.customProperties = { notes: NOTES }
+        const table = render(task, { plainLinks: true })
+        expect(links(table, 'cprop:notes')).toEqual([])
+        expect(value(table, 'cprop:notes').textContent).toBe(NOTES)
+        click(value(table, 'cprop:notes').querySelector('.latm-props-text')!)
+        expect(popover()!.querySelector('[data-latm-cprop-input="notes"]')).toBeTruthy()
+      })
     })
 
     it('an unsafe link is shown as text', () => {

@@ -18,6 +18,9 @@
  * `data:`, relative paths, `google.com`) leave their Markdown source as text, so the reader sees
  * where it pointed.
  *
+ * `parseTextUrls` finds the URLs of a plain text value (`text` custom properties) by the same rules,
+ * leaving all other syntax as typed.
+ *
  * Bodies can come from other people through a shared graph, so parsing never fails, takes about
  * linear time, and limits how deep nodes nest (`MAX_OPEN_DELIMITERS`, `MAX_QUOTE_DEPTH`).
  */
@@ -81,13 +84,31 @@ export function parseCommentMarkdown(body: string): CommentMarkdownBlock[] {
   return parseBlocks(body.split(/\r\n?|\n/), 0)
 }
 
+/** A part of a plain text value; `href` is a normalized URL that is safe to open, else `null`. */
+export interface TextUrlSegment {
+  text: string
+  href: string | null
+}
+
+/**
+ * Splits a plain text value into its URLs and the text around them. URLs are the ones a comment
+ * would link (so none in code, page names or tags); everything else stays exactly as typed. A
+ * `[label](url)` shows its label as plain text and a `<url>` loses its angle brackets.
+ */
+export function parseTextUrls(value: string): TextUrlSegment[] {
+  return parseInline(value, 'urls').map((inline) => ({
+    text: inlineText([inline]),
+    href: inline.type === 'url' ? inline.href : null,
+  }))
+}
+
 function parseBlocks(lines: readonly string[], quoteDepth: number): CommentMarkdownBlock[] {
   const blocks: CommentMarkdownBlock[] = []
   const fenceEnds = new Map(findCodeFences(lines).map(({ open, close }) => [open, close]))
   let paragraph: string[] = []
   const endParagraph = () => {
     if (paragraph.length > 0) {
-      blocks.push({ type: 'paragraph', children: parseInline(paragraph.join('\n'), true) })
+      blocks.push({ type: 'paragraph', children: parseInline(paragraph.join('\n'), 'full') })
     }
     paragraph = []
   }
@@ -250,24 +271,35 @@ function pairBrackets(text: string, codeSpans: ReadonlyMap<number, CodeSpan>): B
   return pairs
 }
 
-/** Parses one paragraph, or with `links: false` a link's label, which can't hold other links. */
-function parseInline(text: string, links: boolean): CommentInline[] {
+/**
+ * `full`: all inline syntax. `label`: a link's label, which can't hold other links. `urls`: reads
+ * everything like `full`, so the same URLs are found, but yields only `url` and `text` nodes: any
+ * other syntax is kept as its source text.
+ */
+type InlineMode = 'full' | 'label' | 'urls'
+
+function parseInline(text: string, mode: InlineMode): CommentInline[] {
+  const urlsOnly = mode === 'urls'
   const codeSpans = findCodeSpans(text)
-  const pairs = links ? pairBrackets(text, codeSpans) : null
+  const pairs = mode === 'label' ? null : pairBrackets(text, codeSpans)
   const items: Item[] = []
   /** Delimiters in `items` that may still open a range, by index. */
   let openers: number[] = []
   let plain = ''
   let i = 0
 
+  const pushText = (end: number) => {
+    plain += text.slice(i, end)
+    i = end
+  }
   const push = (item: Item, end: number) => {
+    if (urlsOnly && item.type !== 'url' && item.type !== 'delimiter') {
+      pushText(end)
+      return
+    }
     if (plain) items.push({ type: 'text', text: plain })
     plain = ''
     items.push(item)
-    i = end
-  }
-  const pushText = (end: number) => {
-    plain += text.slice(i, end)
     i = end
   }
 
@@ -305,7 +337,7 @@ function parseInline(text: string, links: boolean): CommentInline[] {
     const labelEnd = square.get(i)
     if (labelEnd === undefined || text[labelEnd + 1] !== '(') return false
     // Read only once the target is valid: labels of failed links can nest.
-    const readLabel = () => parseLabel(text.slice(i + 1, labelEnd))
+    const readLabel = () => parseLabel(text.slice(i + 1, labelEnd), urlsOnly)
     const targetAt = labelEnd + 2
 
     const pageEnd = wiki.get(targetAt)
@@ -454,7 +486,12 @@ function parseInline(text: string, links: boolean): CommentInline[] {
         items.pop()
         openers.pop()
       }
-      items.push({ type: rangeStyle(char, used), children })
+      if (urlsOnly) {
+        const marker: CommentInline = { type: 'text', text: char.repeat(used) }
+        items.push(marker, ...children, marker)
+      } else {
+        items.push({ type: rangeStyle(char, used), children })
+      }
     }
 
     if (left > 0 && canOpen && openers.length < MAX_OPEN_DELIMITERS) {
@@ -471,7 +508,7 @@ function parseInline(text: string, links: boolean): CommentInline[] {
     if (char === '\n') {
       push({ type: 'break' }, i + 1)
     } else if (char === '\\' && ESCAPABLE_RE.test(text[i + 1] ?? '')) {
-      plain += text[i + 1]
+      plain += urlsOnly ? text.slice(i, i + 2) : text[i + 1]
       i += 2
     } else if (char === '`') {
       const span = codeSpans.get(i)
@@ -487,8 +524,11 @@ function parseInline(text: string, links: boolean): CommentInline[] {
   return toInlines(items)
 }
 
-function parseLabel(label: string | null): CommentInline[] | null {
-  return label?.trim() ? parseInline(label.trim(), false) : null
+/** A link's label, or with `asText` just its text: escapes resolved, formatting as typed. */
+function parseLabel(label: string, asText: boolean): CommentInline[] | null {
+  const trimmed = label.trim()
+  if (!trimmed) return null
+  return asText ? [{ type: 'text', text: trimmed.replace(ESCAPE_RE, '$1') }] : parseInline(trimmed, 'label')
 }
 
 /** `items` with leftover delimiters as text and neighboring texts joined. */
