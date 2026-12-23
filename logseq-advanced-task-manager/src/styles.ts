@@ -1075,10 +1075,19 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   background: var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
 
-/* U-25: Project / Task page task-linking popover (ui/taskLinkPicker.ts). */
-.latm-task-link-picker {
-  width: 380px;
+/*
+ * T-21259: the pickers that list projects, tasks or pages are wider than other popovers, so long
+ * names stay readable. The 20px is the 10px viewport margin of positionAnchoredElement, twice.
+ */
+.latm-popover:is(.latm-project-picker, .latm-task-link-picker, .latm-cprop-node-popover) {
+  box-sizing: border-box;
+  width: 480px;
   max-width: calc(100vw - 20px);
+}
+
+/* U-25: Project / Task page task-linking popover (ui/taskLinkPicker.ts): its rows also hold a project tag. */
+.latm-popover.latm-task-link-picker {
+  width: 560px;
 }
 
 /* Long lists scroll: rows keep their height instead of shrinking to fit. */
@@ -5523,7 +5532,8 @@ ${tableLayoutCss()}
 .latm-page-ac {
   position: fixed;
   z-index: 2147483647;
-  width: 300px;
+  box-sizing: border-box;
+  /* The floating dropdown's width is set inline (pageAutocompleteWidth in ui/pageAutocomplete.ts). */
   max-width: calc(100vw - 24px);
   border-radius: 8px;
   border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
@@ -6742,8 +6752,6 @@ ${tableLayoutCss()}
 
 /* Page link editor: one picker popover (like the project picker) with inline page results. */
 .latm-cprop-popover.latm-cprop-node-popover {
-  width: 300px;
-  max-width: calc(100vw - 24px);
   padding: 0;
 }
 
