@@ -558,6 +558,8 @@ function createComposer(
     value,
     onInput: () => form.sync(),
     onSubmit: () => void form.submit(),
+    // The text stays. In the Comments popover, the popover's own listener takes the key first.
+    onEscape: () => field.input.blur(),
   })
   const submitBtn = createButton(doc, {
     label: 'Send comment',
@@ -664,7 +666,8 @@ function createCommentField(
     value: string
     onInput: () => void
     onSubmit: () => void
-    onEscape?: () => void
+    /** `Esc` that neither an input method nor open page suggestions took. */
+    onEscape: () => void
   }
 ): CommentField {
   const { doc } = ctx
@@ -705,7 +708,6 @@ function createCommentField(
     } else if (e.key === 'Escape') {
       // Its search may still be running.
       autocomplete?.close()
-      if (!opts.onEscape) return
       e.preventDefault()
       opts.onEscape()
     }
