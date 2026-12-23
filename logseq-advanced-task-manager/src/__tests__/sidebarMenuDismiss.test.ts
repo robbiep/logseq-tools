@@ -13,6 +13,7 @@ import { openCustomPropertyEditor } from '../ui/customPropertyFields'
 import { openDatePicker } from '../ui/datePicker'
 import { renderEntityPills } from '../ui/entityHeaderShell'
 import { openIconPicker } from '../ui/iconPicker'
+import { PageAutocompleteController } from '../ui/pageAutocomplete'
 import { togglePageInfoPopover } from '../ui/pageInfoPopover'
 import { closeAllPopovers, hasAnyActivePopover, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
 import { openLabelsPicker } from '../ui/pickers'
@@ -141,6 +142,7 @@ describe("Logseq's sidebar ... menu", () => {
     expect(popovers()).toHaveLength(0)
     expect(onMenuOpen).toHaveBeenCalledTimes(1)
   })
+
   it('dismisses an option edit menu together with its picker', async () => {
     openLabels()
     q('[data-latm-option-edit="ui"]').click()
@@ -149,6 +151,51 @@ describe("Logseq's sidebar ... menu", () => {
     press(q('#sidebar-dots'))
     expect(popovers()).toHaveLength(0)
     expect(hasAnyActivePopover()).toBe(false)
+  })
+
+  it('dismisses a Hub sub-popover together with its parent', async () => {
+    ctx.store.updateGraphState({
+      savedViews: [
+        {
+          id: 'v-1',
+          name: 'Mine',
+          preset: 'all',
+          viewMode: 'list',
+          showSubtasks: true,
+          showClosedSubtasks: false,
+          filter: createDefaultFilterState(ctx.store.settings),
+        },
+      ],
+    })
+    renderHub()
+    q('[data-latm-open-views]').click()
+    q('[data-latm-view-row-menu="v-1"]').click()
+    await tick()
+    expect(isPopoverOpen(POPOVER_KEYS.hub)).toBe(true)
+    expect(isPopoverOpen(POPOVER_KEYS.hubSub)).toBe(true)
+    press(q('#sidebar-dots'))
+    expect(popovers()).toHaveLength(0)
+    expect(hasAnyActivePopover()).toBe(false)
+  })
+
+  it('dismisses a page autocomplete dropdown', async () => {
+    const input = sidebarContent.appendChild(document.createElement('input'))
+    const autocomplete = new PageAutocompleteController({
+      doc: document,
+      input,
+      searchPages: () => Promise.resolve([{ name: 'Alice' }]),
+    })
+    try {
+      input.value = 'Call [[ali'
+      input.setSelectionRange(input.value.length, input.value.length)
+      await autocomplete.refresh()
+      expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(true)
+      press(q('#sidebar-dots'))
+      expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
+      expect(document.querySelector('.latm-page-ac')).toBeNull()
+    } finally {
+      autocomplete.destroy()
+    }
   })
 
   it('leaves presses inside the popover, on its trigger and elsewhere to the existing handling', async () => {
