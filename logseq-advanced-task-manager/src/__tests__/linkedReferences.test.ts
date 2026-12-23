@@ -49,6 +49,10 @@ describe('findExcludedChildren', () => {
     expect(exclude(parentTask(), block1)).toEqual({ matchesFilter: true })
   })
 
+  it('reads property names with underscores as Logseq does', () => {
+    expect(exclude(parentTask(), `parent_task:: [[${T1}]]`)).not.toBeNull()
+  })
+
   it.each([
     ['a Page property', `customProp:: [[${P1}]]`],
     ['a multi-value Page property', `related:: [[Other]], [[${P1}]]`],
@@ -83,6 +87,26 @@ describe('findExcludedChildren', () => {
   it('does not treat a Project link as a child link on a Task page, or a Task of another page', () => {
     expect(exclude(parentTask(), `project:: [[${P1}]]`, { parentTask: null })).toBeNull()
     expect(exclude(project(), 'project:: [[Projects/(P-2) B]]', { project: 'Projects/(P-2) B' })).toBeNull()
+  })
+
+  it('tells apart two Projects with the same ticket ID', () => {
+    const alpha = project()
+    const beta = createProjectRecord({ numericId: 1, title: 'Beta', uuid: 'uuid-beta', rawBlock1Content: '' })
+    const child = createTaskRecord({
+      numericId: 5,
+      project: beta.originalName,
+      rawBlock1Content: `project:: [[${beta.originalName}]]`,
+    })
+    const store = createMockStore({ projects: [alpha, beta], tasks: [child] })
+    const excludedOn = (viewed: EntityRecord) => [
+      ...findExcludedChildren(
+        viewed,
+        store.getAllTasks(),
+        (name) => store.getLiveEntity(name)?.lowerName ?? null
+      ).keys(),
+    ]
+    expect(excludedOn(alpha)).toEqual([])
+    expect(excludedOn(beta)).toEqual([child.lowerName])
   })
 
   it('follows a rename of the page that Block 1 does not have yet', () => {

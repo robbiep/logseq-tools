@@ -108,9 +108,8 @@ async function open(page: EntityRecord | string, refsHtml: string, { inSidebar =
   if (typeof page !== 'string') {
     await vi.waitFor(() => expect(document.querySelector('[data-latm-mount$="-header"]')).not.toBeNull())
   }
-  // `PageViewsManager.sync` ends with the references.
+  // `PageViewsManager.sync` ends with the references. No scan here: it would hide that call missing.
   await new Promise((resolve) => setTimeout(resolve, 0))
-  observer.runScan()
   return { store, pageViews, pills, observer }
 }
 
@@ -191,14 +190,14 @@ describe('child Tasks in Linked References (T-21261)', () => {
     expect(fold).toHaveBeenCalledTimes(1)
   })
 
-  it("subtracts only matching children from a filter's number, and keeps a filtered section at 0", async () => {
-    const filtered = (names: string) => ({
-      ...project,
-      rawBlock1Content: `filters:: {${names}}`,
-    })
-    const viewed = filtered(`"${child.lowerName}" true`)
-    await open(viewed, references('1 of 5 Linked References', [group(child.originalName, PLACEHOLDER)]), { viewed })
-    expect(shownCount()).toBe('0 of 3 Linked References')
+  it.each([
+    ['1 of 5 Linked References', '0 of 3 Linked References'],
+    // Only children link to the page: without a filter the section would be hidden.
+    ['1 of 2 Linked References', '0 of 0 Linked References'],
+  ])('subtracts only matching children from a filtered count, and keeps the section (%s)', async (native, shown) => {
+    const viewed = { ...project, rawBlock1Content: `filters:: {"${child.lowerName}" true}` }
+    await open(viewed, references(native, [group(child.originalName, PLACEHOLDER)]), { viewed })
+    expect(shownCount()).toBe(shown)
     expect(visibleGroups()).toEqual([])
     expect(isHidden(section())).toBe(false)
   })
@@ -251,6 +250,11 @@ describe('child Tasks in Linked References (T-21261)', () => {
     expect(shownCount()).toBe('2 Linked References')
   })
 
+  it("keeps a child's group whose only block is a note, while the store and the page disagree", async () => {
+    await open(project, references('3 Linked References', [group(child.originalName, lazy(NOTE))]))
+    expect(visibleGroups()).toEqual([child.lowerName])
+  })
+
   it('follows renames of the page and the child while links still have the old names', async () => {
     const groups = [group(child.originalName, lazy(BLOCK1)), group('Notes', lazy(NOTE))]
     const { store } = await open(project, references('3 Linked References', groups))
@@ -261,12 +265,16 @@ describe('child Tasks in Linked References (T-21261)', () => {
   })
 
   it.each([
-    ['Unlinked References', project, 'page-unlinked'],
-    ['a regular page', 'Notes', 'page-linked'],
-  ])('changes nothing in %s', async (_, page, kind) => {
-    await open(page, references('1 Linked Reference', [group(child.originalName, lazy(BLOCK1))], kind))
+    ['Unlinked References', project, 'page-unlinked', ''],
+    ['a regular page', 'Notes', 'page-linked', ''],
+    ['an embedded page', project, 'page-linked', 'embed-page'],
+    ['a query', project, 'page-linked', 'custom-query'],
+  ])('changes nothing in %s', async (_, page, kind, wrapperClass) => {
+    // A placeholder: in an embed Block 1 isn't marked, so its group would be kept anyway.
+    const refs = references('3 Linked References', [group(child.originalName, PLACEHOLDER)], kind)
+    await open(page, `<div class="${wrapperClass}">${refs}</div>`)
     expect(visibleGroups()).toEqual([child.lowerName])
-    expect(shownCount()).toBe('1 Linked Reference')
+    expect(shownCount()).toBe('3 Linked References')
   })
 
   it.each(['resetForGraphChange', 'destroy'] as const)('leaves nothing behind after %s', async (method) => {
