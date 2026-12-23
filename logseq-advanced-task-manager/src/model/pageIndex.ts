@@ -1,5 +1,6 @@
 import { COMMENTS_MARKER_KEY } from './comments'
 import { isLogseqReservedPageName } from './logseqPageNames'
+import { findTopLevelWikiLinks } from './naming'
 import { normalizePropertyObject } from './properties'
 import type { CustomPropertyPageFilter, EntityType, StatusIconId } from './types'
 
@@ -125,41 +126,14 @@ export function parseTitleSegments(title: string): TitleSegment[] {
   if (!title) return []
   const segments: TitleSegment[] = []
   let textStart = 0
-  let i = 0
-
-  while (i < title.length) {
-    if (title[i] === '[' && title[i + 1] === '[') {
-      let depth = 1
-      let j = i + 2
-      while (j < title.length && depth > 0) {
-        if (title[j] === '[' && title[j + 1] === '[') {
-          depth++
-          j += 2
-        } else if (title[j] === ']' && title[j + 1] === ']') {
-          depth--
-          j += 2
-        } else {
-          j++
-        }
-      }
-      if (depth === 0) {
-        const inner = title.slice(i + 2, j - 2).trim()
-        if (inner) {
-          if (i > textStart) {
-            segments.push({ type: 'text', text: title.slice(textStart, i) })
-          }
-          segments.push({
-            type: 'page-link',
-            pageName: inner,
-            raw: title.slice(i, j),
-          })
-          textStart = j
-          i = j
-          continue
-        }
-      }
+  for (const link of findTopLevelWikiLinks(title)) {
+    const pageName = link.inner.trim()
+    if (!pageName) continue
+    if (link.start > textStart) {
+      segments.push({ type: 'text', text: title.slice(textStart, link.start) })
     }
-    i++
+    segments.push({ type: 'page-link', pageName, raw: link.full })
+    textStart = link.end
   }
 
   if (textStart < title.length) {

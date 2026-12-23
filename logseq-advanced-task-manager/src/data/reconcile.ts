@@ -2,6 +2,7 @@ import type { BlockEntity, BlockUUIDTuple } from '@logseq/libs/dist/LSPlugin'
 import {
   extractEntityLinksFromText,
   formatRenameNotification,
+  logseqLinkTargets,
   replaceWikiLinkTarget,
   sanitizeTitleForPageName,
 } from '../model/naming'
@@ -14,6 +15,7 @@ import { reportFailure } from '../reportFailure'
 import { moveBlocksToPageEnd } from './blockMove'
 import { isBlockActivelyEditing } from './editingState'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
+import { linkTargetClause } from './linkQuery'
 import type { EntityMutations } from './mutations'
 import { isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
@@ -533,6 +535,10 @@ export class TicketReconciler {
       ])
       if (stale()) return
 
+      // A stray `]` typed after a link reads as part of its name (`[[Tasks/(T-1) Alpha]]]`), but
+      // Logseq links the canonical page and makes no other: not a rename request.
+      if (!targetPage && logseqLinkTargets(link.lowerName).includes(canonical.lowerName)) continue
+
       // A missing or uuid-less page at a name the entity was just renamed away from is what
       // Logseq leaves there (stale property text, a late echo of the pre-rename block): not a
       // rename request, and acting on it would rename the entity back (DT-5). Unless the user
@@ -822,14 +828,11 @@ export class TicketReconciler {
     const candidateBlocks = new Map<string, string>()
 
     try {
-      // Embed the page name as an EDN string literal (JSON escapes are valid EDN): Logseq OG
-      // runs string `:in` inputs through `cljs.reader/read-string`, so `tasks/(t-1) ...` is
-      // read as a symbol and the query throws "Invalid symbol: tasks/.".
       const rows = (await logseq.DB.datascriptQuery(
         `
         [:find ?uuid ?content
          :where
-         [?p :block/name ${JSON.stringify(targetLower)}]
+         ${linkTargetClause(targetLower)}
          [?b :block/refs ?p]
          [?b :block/uuid ?uuid]
          [?b :block/content ?content]]

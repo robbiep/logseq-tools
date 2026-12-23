@@ -60,8 +60,11 @@ Entity type, ticket ID, and display title are parsed **exclusively** from the Lo
 ### 2.3 Title Sanitization & Renaming
 Because `<Title>` lives in the Logseq page name (which maps to a Markdown filename on disk):
 - **Sanitization helper** (`sanitizeTitleForPageName(raw: string)`):
-  - Replace filesystem- and wiki-link-unsafe characters with a space: `/`, `\`, `:`, `?`, `*`, `"`, `<`, `>`, `|`, `[`, `]`, `#`, newlines/tabs.
-  - **Exception — embedded `[[Page]]` links:** top-level `[[...]]` links in the title are preserved (titles may link to other pages, e.g. `Review [[Q4 Plan]]`); inside a link the same characters are replaced except `/`, so namespaced page links survive.
+  - Remap forbidden filename characters one for one: `"` → `'`; `/`, `\`, `|` and `:` → `-`; `<` → `(`; `>` → `)`.
+  - Replace the other unsafe characters with a space: `?`, `*`, `#`, newlines/tabs.
+  - Keep single `[` and `]` exactly as typed, a last one included (`[v2] Fix`, `Fix [v2]`, `[v2] Ask [[Alice]]`). Only double brackets that are no link are replaced with a space: an unclosed `[[`, and a `]]` that would end the page's own link early (`a ]] b`).
+  - **Links to titles with brackets:** Logseq OG ends a `[[...]]` link at the first `]]` that can close it, so it links `[[Tasks/(T-1) Fix [v2]]]` to a page `Tasks/(T-1) Fix [v2` (and creates it, empty), as it does when a title holds both a single bracket and a `[[Page]]` link. The plugin reads such links whole: properties, pills, TODO sync and renames follow the real page, and the empty page is ignored, also after the real page is renamed. A stray `]` typed after a link never renames its page. Logseq's own Linked References and graph view still use the shorter name, and a leftover `]` stays visible after an inline pill.
+  - **Exception — embedded `[[Page]]` links:** top-level `[[...]]` links in the title are preserved (titles may link to other pages, e.g. `Review [[Q4 Plan]]`); inside a link the same characters are remapped or replaced except `/`, so namespaced page links survive (e.g. `Review [[Engineering/RFC]]: "v1"` → `Review [[Engineering/RFC]]- 'v1'`). Links nested in a link are kept too, and each level opens its own page, as in Logseq: in `Review [[Some page [[link]]]]`, `link` opens `link` and `Some page` opens `Some page [[link]]`.
   - Collapse consecutive whitespace to a single space and trim leading/trailing spaces and trailing dots.
   - Reject empty titles on creation/rename (show inline validation feedback).
   - If sanitization altered characters the user typed, show a non-blocking toast/hint noting the adjusted title.
@@ -618,6 +621,7 @@ logseq-advanced-task-manager/
     │   ├── graphState.ts                # Read/write latm-state & latm-hub-view on [[Tasks]] with queued writes & self-write suppression
     │   ├── hydration.ts                 # GraphHydrationController: startup/graph-change hydration with retry & settle schedules
     │   ├── mutations.ts                 # Create/update/bulk/rename (+ ref repair)/delete, project cascade, timestamps, label colors
+    │   ├── linkQuery.ts                 # Datalog clause for the pages Logseq indexes a link under
     │   ├── pageEmptiness.ts             # Fail-safe "page is empty" check required before deletes
     │   ├── pageIndex.ts                 # PageIndex: cached page search backing [[Page]] autocomplete
     │   ├── promote.ts                   # Promote block (+ recursive child block move) to Task page

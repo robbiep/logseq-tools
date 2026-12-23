@@ -3,6 +3,7 @@ import { parseTitleSegments } from '../model/pageIndex'
 /**
  * Render a Task or Project title inside `container`, turning any balanced
  * `[[Page]]` references into clickable page links while preserving plain text.
+ * In a nested link (`[[Some page [[link]]]]`) `link` opens `link`, and the rest the outer page.
  */
 export function appendRichTitle(
   doc: Document,
@@ -28,7 +29,8 @@ export function appendRichTitle(
     link.className = 'latm-title-page-link forbid-edit'
     link.setAttribute('data-latm-page-link', seg.pageName)
     link.title = `Open [[${seg.pageName}]] (Shift+Click for right sidebar)`
-    link.textContent = seg.pageName
+    // A link nested in the page name is a link of its own, as in Logseq.
+    appendRichTitle(doc, link, seg.pageName, openPage)
     if (openPage) {
       link.addEventListener('mousedown', (e) => {
         e.preventDefault()

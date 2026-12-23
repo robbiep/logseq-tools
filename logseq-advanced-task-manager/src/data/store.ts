@@ -21,7 +21,7 @@ import {
   withHubViewState,
   withoutHubViewState,
 } from '../model/graphState'
-import { parseEntityPageName } from '../model/naming'
+import { hasUnclosedBracket, logseqLinkTargets, parseEntityPageName } from '../model/naming'
 import { parseBlock1Meta } from '../model/latmBlock1'
 import { meaningfulContentSignature, type SignatureBlock } from '../model/contentSignature'
 import {
@@ -241,6 +241,23 @@ function areRecordMapsEqual<T extends EntityRecord>(
  */
 export function isBareStubRecord(record: EntityRecord): boolean {
   return !record.hasPropertiesBlock && !record.rawBlock1Content?.trim()
+}
+
+/**
+ * Whether `record` is only the empty page Logseq OG made for a link it cut short
+ * (`logseqLinkTargets`) to another of the `sameTicket` entities. Never cached: it would show as a
+ * second page with the ticket ID. Logseq keeps that page after the entity is renamed, when only its
+ * unclosed bracket still tells what it is.
+ */
+function isCutShortLinkStub(record: EntityRecord, sameTicket: readonly EntityRecord[]): boolean {
+  if (!isBareStubRecord(record)) return false
+  const unclosed = hasUnclosedBracket(record.lowerName)
+  return sameTicket.some(
+    (e) =>
+      e.lowerName !== record.lowerName &&
+      ((unclosed && !isBareStubRecord(e)) ||
+        logseqLinkTargets(e.lowerName).some((name) => name.trim() === record.lowerName))
+  )
 }
 
 export class TaskManagerStore {
@@ -1164,6 +1181,15 @@ export class TaskManagerStore {
         }
       }
 
+      for (const c of detectTicketConflicts([...nextTasks.values(), ...nextProjects.values()])) {
+        const sameTicket = [c.canonical, ...c.duplicates]
+        for (const record of sameTicket) {
+          if (!isCutShortLinkStub(record, sameTicket)) continue
+          nextTasks.delete(record.lowerName)
+          nextProjects.delete(record.lowerName)
+        }
+      }
+
       // Keep the in-memory state of entities written locally that this (possibly older) read
       // disagrees with, e.g. a task created or edited mid-hydration. See `unconfirmedWrites`.
       for (const lower of Array.from(this.unconfirmedWrites.keys())) {
@@ -1305,6 +1331,9 @@ export class TaskManagerStore {
     // undo/redo echoes).
     let record = this.buildEntityRecord(page, block1Content, comments)
     if (!record) return false
+    if (isCutShortLinkStub(record, this.getEntitiesByTicketId(record.ticketId))) {
+      return this.applyLocalRemove(name)
+    }
     if (containers && this.rejectsStaleComments(page.uuid, containers, name)) return false
     // A stale read of a page just written locally: keep the local state; a re-read is
     // scheduled. See `unconfirmedWrites`.

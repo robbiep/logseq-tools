@@ -795,6 +795,17 @@ describe('TicketReconciler', () => {
       expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
     })
 
+    it('never takes a stray `]` typed after a link as a rename, unlike real brackets', async () => {
+      setup([CANON_PAGE, journalWith(`See [[${CANON}]]] now`)])
+      await reconciler.handleChangedBlocks(changed(), null)
+      expect(mutations.renameEntity).not.toHaveBeenCalled()
+      expect(callbacks.onConflictDetected).not.toHaveBeenCalled()
+
+      await fake.Editor.updateBlock('b1', 'See [[Tasks/(T-1) Task [1]]] now')
+      await reconciler.handleChangedBlocks(changed(), null)
+      expect(mutations.renameEntity).toHaveBeenCalledWith(CANON, 'Task [1]')
+    })
+
     it('ignores a link to a uuid-less page at a name just renamed away from (DT-5)', async () => {
       // Logseq left a uuid-less page at the old name; a block still naming it is no rename request.
       setup([CANON_PAGE, { name: DUP, noUuid: true }, journalWith(`Work on [[${DUP}]]`)])

@@ -36,6 +36,11 @@ describe('comment Markdown: page links', () => {
       text(' ok'),
     ])
     expect(inline('[x]([[Tasks/(T-1) a) b]])')).toEqual([page('Tasks/(T-1) a) b', [text('x')])])
+    expect(inline('See [[Tasks/(T-1) Fix [v2]]].')).toEqual([
+      text('See '),
+      page('Tasks/(T-1) Fix [v2]'),
+      text('.'),
+    ])
   })
 
   it('formats labels but keeps links in them as text', () => {

@@ -393,7 +393,7 @@ describe('EntityMutations.convertEntity', () => {
         { name: 'A/B', blocks: ['client:: [[Acme]]\ncreated:: earlier\nstatus:: draft'] },
       ])
       const { newPageName } = await mutations.convertPageToEntity('a/b', 'task')
-      expect(newPageName).toBe('Tasks/(T-10) A B')
+      expect(newPageName).toBe('Tasks/(T-10) A-B')
       expect(props(newPageName)).toMatchObject({ client: '[[Acme]]', created: 'earlier' })
       expect(props(newPageName).status).not.toBe('draft')
       expect(fake.inspect.contents(newPageName)).toHaveLength(2)

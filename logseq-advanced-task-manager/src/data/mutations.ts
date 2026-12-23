@@ -51,8 +51,10 @@ import {
   formatEntityPageName,
   formatTicketId,
   hasEntityPageName,
+  logseqLinkTargets,
   parseEntityPageName,
   replaceTopLevelWikiLinks,
+  replaceWikiLinkTarget,
   sanitizeTitleForPageName,
   stripWikiLink,
   toWikiLink,
@@ -89,6 +91,7 @@ import { isReservedPageName, TASKS_HUB_PAGE_NAME } from '../hubPage'
 import { pageNameFromRouteHash } from '../routeHash'
 import { moveCommentsToPage } from './blockMove'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
+import { linkTargetClause } from './linkQuery'
 import { hasPageProperties, isPageConfirmedEmpty } from './pageEmptiness'
 import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
 import { isBareStubRecord, type EntityPageMove, type TaskManagerStore } from './store'
@@ -2605,8 +2608,78 @@ export class EntityMutations {
         )
       }
     }
+    await this.rewriteBracketedLinks(oldPageName, newPageName, epoch)
     await this.reparseStalePropertyLinks(oldPageName, newPageName, epoch, writtenUuids)
     return updatedStoreRecords
+  }
+
+  /** Whether Logseq's editor is open on the block; `updateBlock` would replace the unsaved text there. */
+  private async isEditingBlock(uuid: string, epoch: number): Promise<boolean> {
+    let editingUuid = ''
+    try {
+      editingUuid = normalizeUuid(await logseq.Editor.checkEditing())
+    } catch {
+      // Not editing as far as Logseq can tell.
+    }
+    this.assertGraph(epoch)
+    return editingUuid.toLowerCase() === uuid.toLowerCase()
+  }
+
+  /**
+   * Re-points the remaining `[[oldPageName]]` links of a renamed page whose name has brackets:
+   * Logseq OG indexes those under a shorter name (`logseqLinkTargets`), so its `renamePage` never
+   * finds the blocks. Best effort like `reparseStalePropertyLinks`, and like it never touches the
+   * block being edited (its pill still resolves by ticket ID). The block can be an entity's Block 1,
+   * so each read and write holds the page's `withBlock1WriteLock`.
+   */
+  private async rewriteBracketedLinks(
+    oldPageName: string,
+    newPageName: string,
+    epoch: number
+  ): Promise<void> {
+    if (logseqLinkTargets(oldPageName).length === 1) return
+    let rows: unknown
+    try {
+      rows = await logseq.DB.datascriptQuery(`
+        [:find ?uuid ?page-name
+         :where
+         ${linkTargetClause(oldPageName)}
+         [?b :block/refs ?p]
+         [?b :block/uuid ?uuid]
+         [?b :block/page ?pg]
+         [?pg :block/name ?page-name]]
+      `)
+      this.assertGraph(epoch)
+    } catch (err) {
+      if (isGraphChangedError(err)) throw err
+      console.warn('[logseq-advanced-task-manager] bracketed link query failed:', err)
+      return
+    }
+    if (!Array.isArray(rows)) return
+    for (const row of rows as unknown[]) {
+      if (!Array.isArray(row)) continue
+      const uuid = normalizeUuid(row[0])
+      const pageName: unknown = row[1]
+      if (!uuid || typeof pageName !== 'string') continue
+      const entity = this.store.getEntityByPageName(pageName)
+      try {
+        await this.withBlock1WriteLock(entity ? this.block1PageKey(entity) : pageName, async () => {
+          if (await this.isEditingBlock(uuid, epoch)) return
+          const block = await logseq.Editor.getBlock(uuid)
+          this.assertGraph(epoch)
+          if (typeof block?.content !== 'string') return
+          const { content, changed } = replaceWikiLinkTarget(block.content, oldPageName, newPageName)
+          if (!changed) return
+          this.suppressOwnWriteEcho(pageName)
+          this.todoSync.suppress(`block:${uuid}`)
+          await logseq.Editor.updateBlock(uuid, content)
+          this.suppressEditedTouch(pageName)
+        })
+      } catch (err) {
+        if (isGraphChangedError(err)) throw err
+        console.warn(`[logseq-advanced-task-manager] could not re-point links in ${uuid}:`, err)
+      }
+    }
   }
 
   /**
@@ -2638,11 +2711,10 @@ export class EntityMutations {
     if (!oldLower || !newLower || oldLower === newLower) return
     let rows: unknown
     try {
-      // Names are embedded as EDN string literals (see `TicketReconciler.rewriteAllReferences`).
       rows = await logseq.DB.datascriptQuery(`
         [:find ?uuid ?content ?tv-str ?page-name
          :where
-         [?p :block/name ${JSON.stringify(newLower)}]
+         ${linkTargetClause(newLower)}
          [?b :block/refs ?p]
          [?b :block/properties-text-values ?tv]
          [(str ?tv) ?tv-str]
@@ -2668,14 +2740,7 @@ export class EntityMutations {
       try {
         // Re-read per block: earlier re-saves take time, and the user may have started editing
         // this block or changed it meanwhile (the query result is a snapshot).
-        let editingUuid: string | null = null
-        try {
-          editingUuid = normalizeUuid(await logseq.Editor.checkEditing())
-        } catch {
-          editingUuid = null
-        }
-        this.assertGraph(epoch)
-        if (editingUuid && uuid.toLowerCase() === editingUuid.toLowerCase()) continue
+        if (await this.isEditingBlock(uuid, epoch)) continue
         const block = await logseq.Editor.getBlock(uuid)
         this.assertGraph(epoch)
         const content = block?.content

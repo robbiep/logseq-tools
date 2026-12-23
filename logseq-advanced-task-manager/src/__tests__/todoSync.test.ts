@@ -270,3 +270,18 @@ describe('TodoSyncManager.handleDbChangedBlocks', () => {
     expect(update).not.toHaveBeenCalled()
   })
 })
+
+describe('TodoSyncManager.syncLinkedTodosForTask with brackets in the title', () => {
+  it('finds linked TODOs that Logseq indexes under a cut-short name', async () => {
+    const bracketed = createTaskRecord({ numericId: 2, title: 'Fix [v2]', status: 'TODO' })
+    fake.addPage({ name: 'Journal', blocks: [{ content: `TODO [[${bracketed.originalName}]]`, uuid: 'todo' }] })
+    fake.DB.datascriptQuery.mockImplementation(async (query: string) =>
+      query.includes('"tasks/(t-2) fix [v2"') ? [['todo', `TODO [[${bracketed.originalName}]]`]] : []
+    )
+    const sync = new TodoSyncManager(
+      createMockStore({ tasks: [bracketed], settings: { enableLinkedTodoSync: true } })
+    )
+    await sync.syncLinkedTodosForTask(bracketed.originalName, 'completed')
+    expect(fake.inspect.contents('Journal')).toEqual([`DONE [[${bracketed.originalName}]]`])
+  })
+})

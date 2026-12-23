@@ -23,7 +23,7 @@
  */
 import { findCodeFences, parseCommentContent } from './comments'
 import { getLinkHref } from './linkValue'
-import { formatPageDisplayName } from './naming'
+import { formatPageDisplayName, wikiLinkEnd } from './naming'
 
 export type CommentInlineStyle = 'bold' | 'italic' | 'strikethrough' | 'highlight'
 
@@ -213,6 +213,7 @@ function pairBrackets(text: string, codeSpans: ReadonlyMap<number, CodeSpan>): B
   let round: number[] = []
   // Where the last `[[` / `]]` ends, so `[[[` holds one of them, not two.
   let wikiTokenEnd = 0
+  const mayEndInBracket: number[] = []
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
     const codeSpan = codeSpans.get(i)
@@ -236,7 +237,11 @@ function pairBrackets(text: string, codeSpans: ReadonlyMap<number, CodeSpan>): B
           wiki.push(i)
         } else {
           const open = wiki.pop()
-          if (open !== undefined) pairs.wiki.set(open, i + 2)
+          if (open !== undefined) {
+            pairs.wiki.set(open, i + 2)
+            // Not inside another open bracket: a `]` right after it can be part of its page name.
+            if (text[i + 2] === ']' && !(square[0] < open)) mayEndInBracket.push(open)
+          }
         }
       }
       if (char === '[') {
@@ -246,6 +251,12 @@ function pairBrackets(text: string, codeSpans: ReadonlyMap<number, CodeSpan>): B
         if (open !== undefined) pairs.square.set(open, i)
       }
     }
+  }
+  // Brackets in a page name, a last `]` included, are part of the link (`[[Tasks/(T-1) Fix [v2]]]`).
+  for (const open of mayEndInBracket) {
+    const end = pairs.wiki.get(open)!
+    const full = wikiLinkEnd(text, open)
+    if (/^\]+$/.test(text.slice(end, full))) pairs.wiki.set(open, full)
   }
   return pairs
 }
