@@ -15,8 +15,16 @@ import { escapeKeyTargets, hasOpenPluginOverlay, OVERLAY_CONTEXT_SELECTOR } from
 
 const RIGHT_SIDEBAR_SELECTOR = '#right-sidebar'
 
+const PDF_VIEWER_SELECTOR = '.extensions__pdf-container'
+
 /** Areas beside the main Hub that keep Logseq's own `Cmd+F`. */
-const EXTERNAL_REGION_SELECTOR = `${RIGHT_SIDEBAR_SELECTOR}, .extensions__pdf-container`
+const EXTERNAL_REGION_SELECTOR = `${RIGHT_SIDEBAR_SELECTOR}, ${PDF_VIEWER_SELECTOR}`
+
+/**
+ * Exists only while one of those areas is open: closing the sidebar keeps `#right-sidebar` in the
+ * DOM but removes its items.
+ */
+const OPEN_EXTERNAL_SELECTOR = `${RIGHT_SIDEBAR_SELECTOR} .sidebar-item, ${PDF_VIEWER_SELECTOR}`
 
 type Region = 'hub' | 'external' | 'other'
 
@@ -32,7 +40,9 @@ function regionOf(el: HTMLElement, hubContainer: HTMLElement): Region {
 }
 
 function isFindShortcut(doc: Document, e: KeyboardEvent): boolean {
-  if (e.key.toLowerCase() !== 'f' || e.shiftKey || e.altKey || e.metaKey === e.ctrlKey) return false
+  // Non-Latin layouts (e.g. Russian) report their own letter, so go by the physical key there.
+  const isF = e.key.toLowerCase() === 'f' || (e.code === 'KeyF' && e.key > '\x7f')
+  if (!isF || e.shiftKey || e.altKey || e.metaKey === e.ctrlKey) return false
   // On macOS, Ctrl+F is the system's "move the cursor forward" in text fields, not find.
   const isMac = /^Mac/i.test((doc.defaultView ?? window).navigator.platform)
   return !(e.ctrlKey && isMac)
@@ -44,7 +54,9 @@ function ownsShortcut(doc: Document, hubContainer: HTMLElement): boolean {
   const region = focused ? regionOf(focused, hubContainer) : lastRegions.get(hubContainer)
   if (region === 'hub') return true
   if (hubContainer.closest(RIGHT_SIDEBAR_SELECTOR)) return false
-  return region !== 'external' && !(focused && isEditableElement(focused))
+  if (focused) return region !== 'external' && !isEditableElement(focused)
+  // A last click in an area that has closed since no longer counts.
+  return region !== 'external' || !doc.querySelector(OPEN_EXTERNAL_SELECTOR)
 }
 
 /**

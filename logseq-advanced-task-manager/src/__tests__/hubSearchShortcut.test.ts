@@ -148,6 +148,13 @@ describe('Tasks Hub Cmd+F / Ctrl+F (T-21237)', () => {
     expectHubSearch({ key: 'F' })
   })
 
+  it('goes by the physical key only on layouts without Latin letters', async () => {
+    await openPages('Tasks Hub')
+    // Dvorak types "u" with the key that is F on QWERTY.
+    expectLogseqSearch({ key: 'u', code: 'KeyF' })
+    expectHubSearch({ key: 'а', code: 'KeyF' })
+  })
+
   it('leaves Ctrl+F alone on macOS, where it moves the text cursor', async () => {
     vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('MacIntel')
     await openPages('Tasks Hub')
@@ -196,6 +203,29 @@ describe('Tasks Hub Cmd+F / Ctrl+F (T-21237)', () => {
     editor.blur()
     click(mainHub()!)
     expectHubSearch({}, mainHub()!)
+  })
+
+  it('takes the key back once the Right Sidebar used last has closed', async () => {
+    await openPages('Tasks Hub', 'Daily Notes')
+    const item = document.querySelector('#right-sidebar .sidebar-item')!
+    click(item.querySelector('.sidebar-item-header')!)
+    expectLogseqSearch()
+    // Logseq keeps `#right-sidebar` itself mounted while it is closed.
+    item.remove()
+    expectHubSearch()
+  })
+
+  it('leaves Logseq search to the PDF viewer until it is closed', async () => {
+    await openPages('Tasks Hub')
+    const pdf = document.createElement('div')
+    pdf.className = 'extensions__pdf-container'
+    document.body.appendChild(pdf)
+    expectHubSearch()
+    searchInput()!.blur()
+    click(pdf)
+    expectLogseqSearch()
+    pdf.remove()
+    expectHubSearch()
   })
 
   it('opens the search of the Hub in use when both views show one', async () => {
