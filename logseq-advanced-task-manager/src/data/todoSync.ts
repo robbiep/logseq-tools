@@ -11,6 +11,7 @@ import {
   resolveStatusDefinition,
   taskCategoryToMarker,
 } from '../model/workflows'
+import { linkTargetClause } from './linkQuery'
 import type { TaskManagerStore } from './store'
 import { normalizeUuid } from './uuid'
 
@@ -86,14 +87,11 @@ export class TodoSyncManager {
     const targetMarker = taskCategoryToMarker(newCategory)
 
     try {
-      // Embed the page name as an EDN string literal (JSON escapes are valid EDN): Logseq OG
-      // runs string `:in` inputs through `cljs.reader/read-string`, so `tasks/(t-1) ...` is
-      // read as a symbol and the query throws "Invalid symbol: tasks/.".
       const rows = (await logseq.DB.datascriptQuery(
         `
         [:find ?uuid ?content
          :where
-         [?p :block/name ${JSON.stringify(targetLower)}]
+         ${linkTargetClause(targetLower)}
          [?b :block/refs ?p]
          [?b :block/marker ?marker]
          [?b :block/uuid ?uuid]

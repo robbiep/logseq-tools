@@ -61,6 +61,32 @@ describe('EntityMutations.renameEntity hardening', () => {
     return { fake, store, mutations }
   }
 
+  it('follows a rename to and from a title ending in a bracket', async () => {
+    const { fake, store, mutations } = await setup()
+    const BRACKETED = 'Projects/(P-1) Core [v2]'
+    const res = await mutations.renameEntity(PROJECT, 'Core [v2]')
+    expect(res).toEqual({ newPageName: BRACKETED, titleChanged: false, renamed: true })
+    expect(store.getTask(CHILD)?.project).toBe(BRACKETED)
+    expect(fake.inspect.contents(CHILD)[0]).toContain(`project:: [[${BRACKETED}]]`)
+
+    // Logseq makes an empty page for the link it cut short: no second P-1.
+    fake.addPage({ name: 'Projects/(P-1) Core [v2' })
+    await store.refreshPages(['Projects/(P-1) Core [v2'])
+    expect(p1Names(store)).toEqual([BRACKETED])
+
+    // Logseq indexes the journal's link under that page, so only the plugin re-points it.
+    await fake.Editor.updateBlock('journal-ref', `Planning [[${BRACKETED}]] today`)
+    const answer = fake.DB.datascriptQuery.getMockImplementation()!
+    fake.DB.datascriptQuery.mockImplementation(async (query: string) =>
+      query.includes(':block/refs') && query.includes('"projects/(p-1) core [v2"')
+        ? [['journal-ref', JOURNAL.toLowerCase()]]
+        : answer(query)
+    )
+    await mutations.renameEntity(BRACKETED, 'Core V2')
+    expect(fake.inspect.contents(JOURNAL)).toEqual([`Planning [[${RENAMED}]] today`])
+    expect(store.getTask(CHILD)?.project).toBe(RENAMED)
+  })
+
   it.each([
     ['a silent renamePage no-op', (_fake: FakeLogseq) => async () => {}],
     [

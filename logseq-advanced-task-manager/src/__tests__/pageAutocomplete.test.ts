@@ -403,6 +403,22 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
     links[0].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     expect(openPageSpy).toHaveBeenCalledWith('Alice', true)
   })
+
+  it('opens each level of a nested link on its own', () => {
+    const container = document.createElement('div')
+    const openPageSpy = vi.fn()
+    appendRichTitle(document, container, 'Review [[Some page [[link]]]] now', openPageSpy)
+    expect(container.textContent).toBe('Review Some page link now')
+
+    const click = (page: string) =>
+      container
+        .querySelector(`[data-latm-page-link="${page}"]`)!
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    click('link')
+    expect(openPageSpy.mock.calls).toEqual([['link', false]])
+    click('Some page [[link]]')
+    expect(openPageSpy.mock.calls.slice(1)).toEqual([['Some page [[link]]', false]])
+  })
 })
 
 describe('U-36: Task/Project results in the page autocomplete', () => {
