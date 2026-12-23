@@ -488,7 +488,10 @@ function parseInline(text: string, mode: InlineMode): CommentInline[] {
       }
       if (urlsOnly) {
         const marker: CommentInline = { type: 'text', text: char.repeat(used) }
-        items.push(marker, ...children, marker)
+        // Not spread into one `push` call: a huge value would overflow the call stack.
+        items.push(marker)
+        for (const child of children) items.push(child)
+        items.push(marker)
       } else {
         items.push({ type: rangeStyle(char, used), children })
       }

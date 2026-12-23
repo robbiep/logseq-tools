@@ -312,13 +312,20 @@ function createTextValue(doc: Document, text: string, title = text): HTMLSpanEle
 /** A `text` value like `createTextValue`'s, with its URLs as links (`title`: the value as stored). */
 function createLinkedTextValue(doc: Document, text: string): HTMLSpanElement {
   const span = createTextValue(doc, text)
-  span.replaceChildren(
-    ...parseTextUrls(text).map((part) =>
-      part.href === null
-        ? doc.createTextNode(part.text)
-        : createExternalLink(doc, { href: part.href, className: 'latm-cprop-link latm-props-text-link', content: part.text })
-    )
-  )
+  span.textContent = ''
+  for (const { text: content, href } of parseTextUrls(text)) {
+    if (href === null) {
+      span.append(content)
+      continue
+    }
+    // A label can be cut off, and this tooltip covers the value's own; a URL is readable as `href`.
+    const title = getLinkHref(content) === href ? href : `${content}\n${href}`
+    span.append(createExternalLink(doc, { href, className: 'latm-cprop-link latm-props-text-link', content, title }))
+  }
+  // Focusing a link past the `…` scrolls it into view; without this the row would stay scrolled.
+  span.addEventListener('focusout', () => {
+    span.scrollLeft = 0
+  })
   return span
 }
 

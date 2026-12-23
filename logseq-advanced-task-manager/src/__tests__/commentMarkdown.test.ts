@@ -320,6 +320,12 @@ describe('parseTextUrls (T-21257)', () => {
   ])('keeps %s unchanged', (value) => {
     expect(parseTextUrls(value)).toEqual([plain(value)])
   })
+
+  it('reads a huge value with every URL inside one pair of markers', () => {
+    const count = 150_000
+    const parts = parseTextUrls(`*${'https://a.dev '.repeat(count)}x*`)
+    expect(parts.filter((part) => part.href)).toHaveLength(count)
+  })
 })
 
 describe('comment Markdown: formatting', () => {

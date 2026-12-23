@@ -392,6 +392,24 @@ describe('unified Properties table (RED-2)', () => {
         }
       })
 
+      it('show a label with its URL in the tooltip, and a bare URL alone', () => {
+        const table = render({ ...task, customProperties: { notes: NOTES } })
+        expect(links(table, 'cprop:notes').map((a) => a.title)).toEqual([
+          'https://www.example.com/a',
+          'the doc\nhttps://example.com/b',
+        ])
+      })
+
+      it('scroll the value back once focus leaves a cut-off link', () => {
+        const table = render({ ...task, customProperties: { notes: NOTES } })
+        const text = value(table, 'cprop:notes').querySelector('.latm-props-text')!
+        links(table, 'cprop:notes')[1].focus()
+        // jsdom has no layout: what a browser does to show the focused link.
+        text.scrollLeft = 200
+        row(table, 'cprop:notes').querySelector<HTMLElement>('.latm-props-label')!.focus()
+        expect(text.scrollLeft).toBe(0)
+      })
+
       it('are links in the side panel rail too', () => {
         renderEntityRail(container, ctx, { ...task, customProperties: { notes: NOTES } }, {})
         expect(links(container, 'cprop:notes')).toHaveLength(2)
