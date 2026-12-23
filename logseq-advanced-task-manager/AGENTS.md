@@ -193,6 +193,7 @@ Preserve these contracts unless explicitly asked to change them:
 4. **Prevent Logseq outliner interference & popover self-dismissal:**
    - Stop `mousedown`, `mouseup`, and `click` propagation on mounted containers and interactive buttons (avoid `preventDefault()` on `<input>` / `<select>`).
    - Attach popover outside-click `doc.addEventListener('mousedown', onOutside, true)` inside `setTimeout(..., 0)` so the opening click cannot immediately close the popover.
+   - Logseq's Right Sidebar `...` is a Radix trigger that cancels `pointerdown`, so no `mousedown` follows (T-21254). `registerActivePopover` closes every popover on it; pass it `doc` (or `anchor`) when registering a new popover.
 5. **Non-destructive Block 1 handling:**
    - Always check `isPropertiesBlock(firstBlock.content)` before applying `.latm-hide-raw-props` or patching Block 1 in place. On manually created Task/Project pages whose Block 1 is prose, prepend a new properties block above it so user notes move safely to Block 2.
 6. **2-way `TODO` sync loop prevention & status preservation:**

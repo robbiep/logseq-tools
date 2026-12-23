@@ -1049,7 +1049,7 @@ function openHubSubPopover(
     }
   }, 0)
 
-  unregisterPopover = registerActivePopover(POPOVER_KEYS.hubSub, close)
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.hubSub, close, { doc })
   activeHubSubPopover = { anchor: anchorEl, el: pop }
 }
 
@@ -1159,7 +1159,7 @@ function openAnchoredHubPopover(
     }
   }, 0)
 
-  unregisterPopover = registerActivePopover(POPOVER_KEYS.hub, close)
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.hub, close, { doc })
   activeHubPopover = { anchor: anchorEl, anchorSelector: anchorSelector ?? null, root: hubRoot, el: pop }
 }
 

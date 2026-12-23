@@ -202,7 +202,7 @@ export function openRenamePopover(
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 
-  unregisterPopover = registerActivePopover(POPOVER_KEYS.rename, close, { anchor: anchor.el })
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.rename, close, { doc, anchor: anchor.el })
   doc.addEventListener('keydown', onKeyDown, true)
   setTimeout(() => {
     if (!closed) {

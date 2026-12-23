@@ -168,6 +168,7 @@ export function createBasePopover(
   reposition()
   pop.style.visibility = 'visible'
   unregisterPopover = registerActivePopover(key, close, {
+    doc,
     parent: options.parent,
     closeOnOtherOpen: options.closeOnOtherOpen,
     anchor: anchor.el,
