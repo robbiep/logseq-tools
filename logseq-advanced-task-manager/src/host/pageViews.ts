@@ -263,7 +263,10 @@ export class PageViewsManager {
 
   constructor(ctx: UiContext) {
     this.ctx = ctx
-    this.hubScroll = new HubScrollHistory(ctx.doc)
+    this.hubScroll = new HubScrollHistory(ctx.doc, () => {
+      const { activePane, tempView } = this.hubState
+      return JSON.stringify([activePane, tempView?.label ?? null])
+    })
     this.hubState = this.createInitialHubState()
     if (ctx.store.settings.hubViewState) {
       this.applyPersistedHubViewState(ctx.store.settings.hubViewState)
@@ -558,6 +561,7 @@ export class PageViewsManager {
     closeActiveHubPopover()
     if (this.mountedMain?.kind === 'hub' && this.mountedMain.mountEl.isConnected) {
       this.hydrateHubViewStateIfNeeded()
+      this.hubScroll.freeze()
       applyHubTempView(this.hubState, req)
       this.mountedMain.renderedVersion = this.ctx.store.version
       renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
@@ -616,6 +620,7 @@ export class PageViewsManager {
     }
     const changed = this.hubState.activePane !== pane || Boolean(this.hubState.searchExpanded)
     if (!changed) return
+    this.hubScroll.freeze()
     closeActiveHubPopover()
     this.hubState.searchExpanded = false
     this.hubState.activePane = pane
@@ -730,17 +735,24 @@ export class PageViewsManager {
     const isHubRoute = routeName?.toLowerCase() === TASKS_HUB_PAGE_LOWER
     this.setRootClass(TASKS_HUB_ROUTE_CLASS, isHubRoute)
     if (!isHubRoute) {
+      this.hubScroll.leave()
       // Leaving the Hub closes its temporary view (F1.6), unless one is on its way in.
       if (!this.pendingTempView) dismissHubTempView(this.hubState)
-      this.hubScroll.leave()
       return false
     }
-    this.hubScroll.visit()
+    // So does Back / Forward from one Hub visit to another, where the Hub stays mounted.
+    const closedTempView =
+      this.hubScroll.visit() && !this.pendingTempView && dismissHubTempView(this.hubState)
 
     const pageEl = this.findMainPageContainer()
     // No page yet, or Logseq still shows the previous route's page: the next mutation retries.
     if (!pageEl || this.isContainerStaleFor(pageEl, TASKS_HUB_PAGE_LOWER)) return true
     const alreadyMounted = this.isViewMountedIn(this.mountedMain, pageEl, TASKS_HUB_PAGE_LOWER)
+    if (alreadyMounted && closedTempView && this.mountedMain) {
+      closeActiveHubPopover()
+      this.mountedMain.renderedVersion = this.ctx.store.version
+      renderTasksHub(this.mountedMain.mountEl, this.ctx, this.hubState)
+    }
     if (alreadyMounted && !force) {
       this.hubScroll.mounted(false)
       return true

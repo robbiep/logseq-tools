@@ -192,6 +192,86 @@ describe('Tasks Hub scroll position on Back / Forward (T-21239)', () => {
     expect(manager.reopenMountedHub()).toBe(false)
   })
 
+  describe('when the Hub shows another list than the one the position belongs to', () => {
+    const todoView = { pane: 'tasks' as const, property: 'status' as const, value: 'Todo' }
+    const openTempView = () => document.querySelector('[data-latm-temp-view]')
+
+    it('opens at the top after a temporary view was closed by leaving it', async () => {
+      push(NOTES_HASH)
+      manager.openHubTempView(todoView)
+      push(HUB_HASH)
+      expect(openTempView()).not.toBeNull()
+      scrollTo(900)
+      push(NOTES_HASH)
+      await travel(-1)
+      expect(openTempView()).toBeNull()
+      expect(scrollTop).toBe(0)
+    })
+
+    it('opens at the top when another pane was opened meanwhile', async () => {
+      push(HUB_HASH)
+      scrollTo(900)
+      push(NOTES_HASH)
+      manager.setHubPane('projects')
+      push(HUB_HASH)
+      push(NOTES_HASH)
+      await travel(-3)
+      expect(scrollTop).toBe(0)
+    })
+
+    it('Back from a temporary view opened in a scrolled Hub returns to the full list and position', async () => {
+      push(HUB_HASH)
+      scrollTo(900)
+      const entries = history.length
+      manager.openHubTempView(todoView)
+      // The filtered list is shorter, which clamps the scroll position.
+      scrollTo(10)
+      clickTasks()
+      expect(history.length).toBe(entries + 1)
+      expect(openTempView()).not.toBeNull()
+      expect(scrollTop).toBe(0)
+
+      // The Hub stays mounted: Logseq only reports the route change.
+      const arrived = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+      history.back()
+      vi.advanceTimersByTime(1)
+      await arrived
+      manager.syncMainRoute()
+      expect(openTempView()).toBeNull()
+      expect(scrollTop).toBe(900)
+    })
+
+    it('restores a position whose pane was switched without scrolling', async () => {
+      push(HUB_HASH)
+      scrollTo(900)
+      document.querySelector<HTMLElement>('[data-latm-legacy-btn="true"]')!.click()
+      push(NOTES_HASH)
+      await travel(-1)
+      expect(scrollTop).toBe(900)
+    })
+  })
+
+  it('does not save a position when the hold ends after the route moved on', async () => {
+    push(HUB_HASH)
+    scrollTo(900)
+    push(NOTES_HASH)
+    history.back()
+    const arrived = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+    vi.advanceTimersByTime(1)
+    await arrived
+    manager.syncMainRoute()
+    scroller().innerHTML = `<div class="page"><div><div class="page-blocks-inner"></div></div></div>`
+    manager.syncMainRoute()
+    // The URL changes and the next page clamps the scroll before the plugin sees the route.
+    history.pushState(null, '', NOTES_HASH)
+    maxScroll = 40
+    vi.advanceTimersByTime(HUB_SCROLL_HOLD_MS)
+    maxScroll = 5000
+    renderRoute()
+    await travel(-1)
+    expect(scrollTop).toBe(900)
+  })
+
   it('ignores scrolling in the Right Sidebar', async () => {
     push(HUB_HASH)
     scrollTo(900)
