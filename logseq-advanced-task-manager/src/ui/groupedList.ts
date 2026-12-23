@@ -985,7 +985,6 @@ export function renderGroupedList(
     const groupRootLowers: string[] = []
     const groupEntries: RenderedTaskEntry[] = []
     let groupChk: HTMLInputElement | null = null
-    let quickInputRef: HTMLInputElement | null = null
     let groupCountEl: HTMLElement | null = null
     let groupProgressEls: RenderedGroupEntry['progressEls'] = null
     /** What a task added to this group starts with. */
@@ -1165,8 +1164,8 @@ export function renderGroupedList(
       addBtn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        if (quickInputRef && !isCollapsed) quickInputRef.focus()
-        else ctx.openCreateTaskModal(getNewTaskDefaults())
+        // Never focuses the group's quick-add input: that would scroll the list to its bottom.
+        ctx.openCreateTaskModal(getNewTaskDefaults())
       })
       meta.appendChild(addBtn)
 
@@ -1223,7 +1222,7 @@ export function renderGroupedList(
 
       // Not in embedded detail lists, whose section header has its own Add control.
       if (!opts.hideQuickAddRows) {
-        const { row, input } = createQuickAddRow(ctx, {
+        const { row } = createQuickAddRow(ctx, {
           buttonAttr: ['data-latm-quick-add-modal-btn', group.key],
           buttonTitle: rootParentOriginalName
             ? 'Open New Subtask dialog'
@@ -1234,7 +1233,6 @@ export function renderGroupedList(
           getDefaults: getNewTaskDefaults,
           activeControllers,
         })
-        quickInputRef = input
         body.appendChild(row)
       }
 
