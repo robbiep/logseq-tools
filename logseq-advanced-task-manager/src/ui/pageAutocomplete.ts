@@ -272,7 +272,9 @@ export class PageAutocompleteController {
   private renderDropdown(trigger: PageLinkTrigger): void {
     // One dropdown at a time: registering closes another controller's open dropdown.
     if (!this.inlineContainer && !this.unregisterPopover) {
-      this.unregisterPopover = registerActivePopover(POPOVER_KEYS.pageAutocomplete, this.closeBound)
+      this.unregisterPopover = registerActivePopover(POPOVER_KEYS.pageAutocomplete, this.closeBound, {
+        doc: this.doc,
+      })
     }
 
     if (!this.dropdownEl) {

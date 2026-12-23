@@ -10,7 +10,11 @@
  * Registered `close` callbacks are removed from the registry *before* they run, so a callback
  * may safely call back into this module (unregister itself, close another key, or call
  * `closeAllPopovers()` again).
+ *
+ * It also closes every popover on a press of Logseq's Right Sidebar `...` button, which the
+ * popovers' own outside-`mousedown` handlers never see (`isSidebarMenuPress`).
  */
+import { asHostElement } from './dom'
 
 /** Keys used by the plugin's popover modules. */
 export const POPOVER_KEYS = {
@@ -65,6 +69,39 @@ export interface PopoverTrigger {
 /** Triggers of the open popovers that have one (`setPopoverTrigger`). */
 const triggers = new Map<string, PopoverTrigger>()
 
+/** Per open key: removes its `pointerdown` listener (`listenForSidebarMenu`). */
+const sidebarMenuListeners = new Map<string, () => void>()
+
+const RIGHT_SIDEBAR_SELECTOR = '#right-sidebar, .cp__right-sidebar'
+const DOTS_ICON_SELECTOR = '.ls-icon-dots'
+
+/**
+ * Whether `e` is on the `...` button of a Right Sidebar item (its icon or the padding around it).
+ * That button is a Radix dropdown trigger: it opens on `pointerdown` and cancels it, so the browser
+ * fires no `mousedown`. Logseq's main-window `...` opens on `click` and needs none of this.
+ */
+function isSidebarMenuPress(e: Event): boolean {
+  const target = asHostElement(e.target)
+  if (!target?.closest(RIGHT_SIDEBAR_SELECTOR) || target.closest('[data-latm-mount]')) return false
+  const control = target.closest('button, a, [role="button"]') ?? target
+  return control.matches(DOTS_ICON_SELECTOR) || control.querySelector(DOTS_ICON_SELECTOR) !== null
+}
+
+/**
+ * While `key` is open, closes every popover (parents and children) on a sidebar `...` press. The
+ * event is left alone, so Logseq's menu still opens.
+ */
+function listenForSidebarMenu(key: string, doc: Document | undefined): void {
+  sidebarMenuListeners.get(key)?.()
+  sidebarMenuListeners.delete(key)
+  if (!doc) return
+  const onPointerDown = (e: Event) => {
+    if (isSidebarMenuPress(e)) closeAllPopovers()
+  }
+  doc.addEventListener('pointerdown', onPointerDown, true)
+  sidebarMenuListeners.set(key, () => doc.removeEventListener('pointerdown', onPointerDown, true))
+}
+
 /** On a base popover: its registry key. */
 export const POPOVER_KEY_ATTR = 'data-latm-popover-key'
 
@@ -79,6 +116,7 @@ function forget(key: string): void {
   closeOnOtherOpenKeys.delete(key)
   anchors.delete(key)
   triggers.delete(key)
+  listenForSidebarMenu(key, undefined)
 }
 
 /**
@@ -98,11 +136,14 @@ function forget(key: string): void {
  * `anchor`: the element the popover was opened from, so a host hiding part of the page can close
  * it with `closePopoversAnchoredIn`. Pass it for anything opened from a detail header or rail:
  * without it the popover stays open when that surface hides or unmounts.
+ *
+ * `doc`: the document the popover is in (default: `anchor`'s). Pass it or `anchor`: without either,
+ * a press on Logseq's Right Sidebar `...` button does not close the popover.
  */
 export function registerActivePopover(
   key: string,
   close: () => void,
-  opts: { parent?: string; closeOnOtherOpen?: boolean; anchor?: Element } = {}
+  opts: { parent?: string; closeOnOtherOpen?: boolean; anchor?: Element; doc?: Document } = {}
 ): () => void {
   const previous = activePopovers.get(key)
   if (previous && previous !== close) {
@@ -120,6 +161,7 @@ export function registerActivePopover(
   else closeOnOtherOpenKeys.delete(key)
   if (opts.anchor) anchors.set(key, { el: opts.anchor, mount: opts.anchor.closest(ANCHOR_MOUNT_SELECTOR) })
   else anchors.delete(key)
+  listenForSidebarMenu(key, opts.doc ?? opts.anchor?.ownerDocument)
   return () => {
     // Also runs after `closePopover` / `closeAllPopovers` already dropped the entry; a newer
     // registration under the same key keeps both its entry and its flag.

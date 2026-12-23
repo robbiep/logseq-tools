@@ -225,7 +225,7 @@ export function openIconPicker(
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 
-  unregisterPopover = registerActivePopover(POPOVER_KEYS.icon, close)
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.icon, close, { doc })
   doc.addEventListener('keydown', onKeyDown, true)
   attachTimer = setTimeout(() => {
     attachTimer = null

@@ -150,7 +150,7 @@ export function openStatusPopover(
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 
-  unregisterPopover = registerActivePopover(POPOVER_KEYS.status, close, { anchor: anchor.el })
+  unregisterPopover = registerActivePopover(POPOVER_KEYS.status, close, { doc, anchor: anchor.el })
   doc.addEventListener('keydown', onKeyDown, true)
   setTimeout(() => {
     if (!closed) {
