@@ -10,6 +10,7 @@ import { persistGraphStatePatch } from '../ui/sortUi'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
 import { renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
+import { cleanUpComments, createCommentsEnv, createDbChanges } from './helpers/commentHarness'
 import {
   createMockMutations,
   createMockStore,
@@ -373,5 +374,20 @@ describe('direct store/mutation calls (former mock-tolerance guards)', () => {
       )
     )
     expect((applyStatusMigrations.mock.calls[0] as unknown[])[1]).toEqual(new Map([['complete', 'Shipped']]))
+  })
+})
+
+describe('createDbChanges', () => {
+  it('fails the test in cleanUpComments when a stage failed, once everything is cleaned up', async () => {
+    const name = 'Tasks/(T-1) Alpha'
+    const env = await createCommentsEnv({ pages: [{ name, blocks: ['status:: Todo', { uuid: 'note', content: 'Note' }] }] })
+    const changes = createDbChanges(env)
+    vi.spyOn(env.store, 'refreshPages').mockRejectedValue(new Error('boom'))
+    changes.enqueue([env.fake.inspect.block('note')!])
+    await changes.flush()
+    expect(cleanUpComments).toThrow('refresh-pages: Error: boom')
+    expect('logseq' in globalThis).toBe(false)
+    // Reported once, not in the next test too.
+    expect(cleanUpComments).not.toThrow()
   })
 })

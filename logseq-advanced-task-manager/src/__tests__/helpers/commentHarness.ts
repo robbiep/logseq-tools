@@ -53,6 +53,8 @@ export interface CommentsEnv {
 }
 
 const cleanups: Array<() => void> = []
+/** Failed `DbChangeProcessor` stages: `flush()` never rejects, so `cleanUpComments` throws them. */
+const stageErrors: Error[] = []
 
 /**
  * A hydrated store on a new in-memory Logseq. The fake's Datalog has no pre-blocks, so the
@@ -74,7 +76,7 @@ export async function createCommentsEnv(
   return { fake, store, todoSync, mutations }
 }
 
-/** For `afterEach`, after destroying what the test mounted. */
+/** For `afterEach`, after destroying what the test mounted. Throws if a `createDbChanges` stage failed. */
 export function cleanUpComments(): void {
   closeAllPopovers()
   cleanups.splice(0).reverse().forEach((fn) => fn())
@@ -82,9 +84,11 @@ export function cleanUpComments(): void {
   window.localStorage.clear()
   vi.useRealTimers()
   vi.restoreAllMocks()
+  const [stageError] = stageErrors.splice(0)
+  if (stageError) throw stageError
 }
 
-/** Handles changes only when flushed; a failing stage fails the test. */
+/** Handles changes only when flushed; a failing stage fails the test in `cleanUpComments`. */
 export function createDbChanges({ fake, store, todoSync, mutations }: CommentsEnv): DbChangeProcessor {
   const changes = new DbChangeProcessor({
     store,
@@ -97,7 +101,7 @@ export function createDbChanges({ fake, store, todoSync, mutations }: CommentsEn
     resolvePageName: async (id) => (await fake.Editor.getPage(id))?.originalName ?? null,
     getHostDoc: () => document,
     onStageError: (stage, err) => {
-      throw new Error(`${stage}: ${String(err)}`)
+      stageErrors.push(new Error(`${stage}: ${String(err)}`))
     },
     debounceMs: 60_000,
   })
