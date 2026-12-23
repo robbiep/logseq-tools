@@ -3,9 +3,10 @@ import type { UiContext } from '../ui/context'
 import {
   createInlineTitleArea,
   getTitleModifierOpenTarget,
-  installTitleModifierCursor,
+  installOpenModifierTracker,
   OPEN_MODIFIER_HELD_CLASS,
 } from '../ui/inlineTitleCell'
+import { STYLES } from '../styles'
 import { SelectionController } from '../ui/selectionController'
 import { createMockUiContext } from './helpers/factories'
 
@@ -232,14 +233,14 @@ describe('inline title area modifier-click (U-74)', () => {
   })
 })
 
-describe('installTitleModifierCursor (U-74)', () => {
+describe('installOpenModifierTracker (U-74)', () => {
   let teardown: (() => void) | null = null
   const held = () => document.documentElement.classList.contains(OPEN_MODIFIER_HELD_CLASS)
   const key = (type: 'keydown' | 'keyup', k: string, mods: Mods = {}) =>
     document.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, ...mods }))
 
   beforeEach(() => {
-    teardown = installTitleModifierCursor(document)
+    teardown = installOpenModifierTracker(document)
   })
 
   afterEach(() => {
@@ -290,5 +291,103 @@ describe('installTitleModifierCursor (U-74)', () => {
     expect(held()).toBe(false)
     key('keydown', 'Shift', { shiftKey: true })
     expect(held()).toBe(false)
+  })
+})
+
+describe('row Open button icon (T-21250)', () => {
+  let teardown: (() => void) | null = null
+  let styleEl: HTMLStyleElement
+  let rowEl: HTMLElement
+
+  const key = (type: 'keydown' | 'keyup', k: string, mods: Mods = {}) =>
+    document.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, ...mods }))
+  const mousemove = (mods: Mods = {}) =>
+    document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, ...mods }))
+
+  const mountRow = (entityType: 'task' | 'project' = 'task') => {
+    const area = createInlineTitleArea({
+      doc: document,
+      ctx: createMockUiContext(),
+      entityType,
+      ticketId: 'T-5',
+      originalName: 'Tasks/(T-5) Original',
+      title: 'Original',
+      titleClassName: 'latm-row-title',
+      rowEl,
+    })
+    rowEl.replaceChildren(area)
+  }
+  /** Which of the button's icons are displayed. */
+  const shownIcons = () => {
+    const shown = (name: string) => {
+      const icon = rowEl.querySelector(`[data-latm-row-open] .latm-row-open-icon-${name}`)
+      expect(icon).not.toBeNull()
+      return getComputedStyle(icon!).display !== 'none'
+    }
+    return ['main', 'sidebar'].filter(shown)
+  }
+
+  beforeEach(() => {
+    styleEl = document.createElement('style')
+    styleEl.textContent = STYLES
+    document.head.appendChild(styleEl)
+    rowEl = document.createElement('div')
+    document.body.appendChild(rowEl)
+    teardown = installOpenModifierTracker(document)
+    mountRow()
+  })
+
+  afterEach(() => {
+    teardown?.()
+    teardown = null
+    styleEl.remove()
+    document.body.innerHTML = ''
+  })
+
+  it.each(['task', 'project'] as const)('switches to the sidebar icon while Shift is held (%s)', (type) => {
+    mountRow(type)
+    expect(shownIcons()).toEqual(['main'])
+    key('keydown', 'Shift', { shiftKey: true })
+    expect(shownIcons()).toEqual(['sidebar'])
+    key('keyup', 'Shift')
+    expect(shownIcons()).toEqual(['main'])
+  })
+
+  it.each([
+    ['Meta', { metaKey: true }],
+    ['Control', { ctrlKey: true }],
+  ] as const)('keeps the arrow for %s alone and follows Shift when combined', (k, mods) => {
+    key('keydown', k, mods)
+    expect(shownIcons()).toEqual(['main'])
+    key('keydown', 'Shift', { ...mods, shiftKey: true })
+    expect(shownIcons()).toEqual(['sidebar'])
+    key('keyup', 'Shift', mods)
+    expect(shownIcons()).toEqual(['main'])
+  })
+
+  it('restores the arrow on window blur and picks up Shift again from the mouse', () => {
+    key('keydown', 'Shift', { shiftKey: true })
+    window.dispatchEvent(new Event('blur'))
+    expect(shownIcons()).toEqual(['main'])
+    mousemove({ shiftKey: true })
+    expect(shownIcons()).toEqual(['sidebar'])
+    mousemove()
+    expect(shownIcons()).toEqual(['main'])
+  })
+
+  it('a row rendered while Shift is held shows the sidebar icon', () => {
+    key('keydown', 'Shift', { shiftKey: true })
+    mountRow()
+    expect(shownIcons()).toEqual(['sidebar'])
+  })
+
+  it('teardown restores the arrow and stops tracking', () => {
+    key('keydown', 'Shift', { shiftKey: true })
+    teardown?.()
+    teardown = null
+    expect(shownIcons()).toEqual(['main'])
+    key('keydown', 'Shift', { shiftKey: true })
+    mousemove({ shiftKey: true })
+    expect(shownIcons()).toEqual(['main'])
   })
 })

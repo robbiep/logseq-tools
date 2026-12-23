@@ -492,7 +492,7 @@ When the user navigates to any Project page:
   - Selection checkbox and drag handle.
   - Clickable `<status indicator>` (opens inline status picker popover).
   - Ticket chip (`T-42`) in an aligned ticket column.
-  - Task title (click to rename inline; `[[Page]]` links clickable); hovering reveals an **Open** button (`Shift+Click` opens the page in the right sidebar).
+  - Task title (click to rename inline; `[[Page]]` links clickable); hovering reveals an **Open** button (`Shift+Click` opens the page in the right sidebar). Its icon shows where a click opens the page: an outward arrow from a box by default, the sidebar icon while `Shift` is held (`Cmd` / `Ctrl` alone keep the arrow; losing window focus restores it). Every row with this button behaves the same: Tasks and Projects panes, Project page Tasks and Task page Subtasks, List and Table.
   - Comments button (`💬 N`, or `💬` on hover) that opens the Comments popover (Section 4.6), in List and Table.
   - Subtask expand chevron + progress pill (`2/4`) when the task has subtasks.
   - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, the `Scheduled → Due` dates control (red accent when overdue; the calendar icon marks an empty value: `📅 —`, `Dec 16 → 📅 —`, or no icon when both are set). The Table view's `Dates` column shows the same range.

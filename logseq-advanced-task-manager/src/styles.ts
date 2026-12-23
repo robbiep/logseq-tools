@@ -3912,6 +3912,12 @@ body.latm-dragging-active,
   pointer-events: auto;
 }
 
+/* The icon shows where a click opens the page: main view, or the right sidebar with Shift (T-21250). */
+:root:not(.latm-shift-held) .latm-row-open-icon-sidebar,
+.latm-shift-held .latm-row-open-icon-main {
+  display: none;
+}
+
 .latm-row-open-btn:hover {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
   color: var(--ls-primary-text-color, inherit);
