@@ -12,7 +12,7 @@ import { PageViewsManager } from '../host/pageViews'
 import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
 import type { UiContext } from '../ui/context'
 import { isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
-import { cleanUpComments, comment, commentsBox, createCommentsEnv } from './helpers/commentHarness'
+import { cleanUpComments, comment, commentsBox, createCommentsEnv, press } from './helpers/commentHarness'
 import { createMockUiContext } from './helpers/factories'
 import type { FakeLogseq } from './helpers/logseqFake'
 
@@ -159,6 +159,21 @@ describe('placement', () => {
     expect(composer()).toBe(input)
     expect(input.value).toBe('Half a thought')
     expect(document.activeElement).toBe(input)
+  })
+
+  it('takes focus off the comment box on Esc, in the main view and the Right Sidebar', async () => {
+    const blocks = PROPS + block('note') + container()
+    render(blocks, { sidebar: blocks })
+    await manager.sync()
+    for (const root of [main(), sidebar()]) {
+      const input = composer(root)!
+      input.value = 'Half a thought'
+      input.focus()
+      press(input, 'Escape')
+      expect(document.activeElement).not.toBe(input)
+      expect(composer(root)).toBe(input)
+      expect(input.value).toBe('Half a thought')
+    }
   })
 })
 

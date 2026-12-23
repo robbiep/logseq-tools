@@ -248,11 +248,48 @@ describe('composer', () => {
     await vi.waitFor(() => expect(composer()).toMatchObject({ value: '', readOnly: false }))
   })
 
-  it('drops a page search still running on Esc', async () => {
+  it('loses focus on Esc, keeping its text and the key from Logseq', async () => {
+    await mount([])
+    const seen = vi.fn()
+    document.body.addEventListener('keydown', seen)
+    for (const text of ['', 'half a thought']) {
+      type(composer(), text)
+      composer().focus()
+      expect(press(composer(), 'Escape').defaultPrevented).toBe(true)
+      expect(document.activeElement).not.toBe(composer())
+      expect(composer().value).toBe(text)
+    }
+    document.body.removeEventListener('keydown', seen)
+    expect(seen).not.toHaveBeenCalled()
+  })
+
+  it('leaves Esc to an input method', async () => {
+    await mount([])
+    composer().focus()
+    expect(press(composer(), 'Escape', { isComposing: true }).defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(composer())
+  })
+
+  it('closes the page suggestions first on Esc, then loses focus', async () => {
+    await mount([], { searchPages: vi.fn(async () => [{ name: 'Jane Doe', isJournal: false }]) })
+    composer().focus()
+    type(composer(), 'ask [[ja')
+    await vi.waitFor(() => expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(true))
+    press(composer(), 'Escape')
+    expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
+    expect(document.activeElement).toBe(composer())
+    press(composer(), 'Escape')
+    expect(document.activeElement).not.toBe(composer())
+    expect(composer().value).toBe('ask [[ja')
+  })
+
+  it('drops a page search still running on Esc, and loses focus', async () => {
     let found!: (pages: PageSearchResult[]) => void
     await mount([], { searchPages: () => new Promise((resolve) => (found = resolve)) })
+    composer().focus()
     type(composer(), '[[ja')
     press(composer(), 'Escape')
+    expect(document.activeElement).not.toBe(composer())
     found([{ name: 'Jane Doe', isJournal: false }])
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(isPopoverOpen(POPOVER_KEYS.pageAutocomplete)).toBe(false)
