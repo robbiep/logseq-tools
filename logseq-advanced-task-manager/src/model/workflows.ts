@@ -342,6 +342,13 @@ export const DEFAULT_TASK_STATUSES: StatusDefinition[] = [
     color: '#8b5cf6',
   },
   {
+    name: 'Complete',
+    category: 'completed',
+    group: 'closed',
+    icon: 'check-circle',
+    color: '#22c55e',
+  },
+  {
     name: 'Canceled',
     category: 'canceled',
     group: 'closed',
@@ -354,13 +361,6 @@ export const DEFAULT_TASK_STATUSES: StatusDefinition[] = [
     group: 'closed',
     icon: 'ban',
     color: '#64748b',
-  },
-  {
-    name: 'Complete',
-    category: 'completed',
-    group: 'closed',
-    icon: 'check-circle',
-    color: '#22c55e',
   },
 ]
 

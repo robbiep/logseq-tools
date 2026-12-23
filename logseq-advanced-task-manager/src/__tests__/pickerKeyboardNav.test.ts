@@ -283,7 +283,7 @@ describe('task link picker', () => {
     const onCreateNewTask = vi.fn()
     openTaskLinkPicker(document, ANCHOR, {
       tasks,
-      project,
+      target: project,
       projectsByLower: new Map([[project.lowerName, project]]),
       settings: DEFAULT_SETTINGS,
       onSelect,

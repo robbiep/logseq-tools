@@ -437,7 +437,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     const statusByTicket = new Map(subtasks.map((t) => [t.ticketId, t.status]))
     const shown = rowTickets(container).flatMap((id) => statusByTicket.get(id ?? '') ?? [])
-    expect(shown).toEqual(['Backlog', 'In Review', 'In Progress', 'TODO', 'Canceled', 'Complete'])
+    expect(shown).toEqual(['Backlog', 'In Review', 'In Progress', 'TODO', 'Complete', 'Canceled'])
   })
 
   it('enforces fixed groups, prevents duplicate status names, supports drag-and-drop between groups, and uses visual icon picker', () => {

@@ -8,7 +8,6 @@ import type {
   ProjectRecord,
   StatusDefinition,
   StatusGroupDefinition,
-  TaskCreationDefaults,
   TaskRecord,
 } from '../model/types'
 import {
@@ -27,7 +26,6 @@ import {
   createModalDateField,
   createModalLabelsField,
   createModalPriorityField,
-  createModalProjectField,
   createModalStatusField,
   type ModalCustomPropertyFields,
 } from './modalPickerFields'
@@ -43,7 +41,8 @@ export function closeActiveModal(): void {
   }
 }
 
-function createModalShell(
+/** A dialog's backdrop, box, title row and closing behavior (Esc, backdrop, ×, popovers first). */
+export function createModalShell(
   doc: Document,
   title: string,
   opts: { stack?: boolean } = {}
@@ -91,11 +90,8 @@ function createModalShell(
   const isTopModal = () => modalStack[modalStack.length - 1] === close
   const onDocMouseDownCapture = (e: MouseEvent) => {
     if (!isTopModal()) return
-    if (e.target === backdrop && hasAnyActivePopover()) {
-      suppressNextBackdropClick = true
-    } else {
-      suppressNextBackdropClick = false
-    }
+    // A press inside the dialog released over the backdrop (selecting text) is no backdrop click.
+    suppressNextBackdropClick = e.target !== backdrop || hasAnyActivePopover()
   }
   const onEsc = (e: KeyboardEvent) => {
     if (!isTopModal()) return
@@ -169,7 +165,7 @@ function makeField(doc: Document, labelText: string, control: HTMLElement): HTML
 }
 
 /**
- * The create modal's custom property section (U-44): one labelled field per applicable
+ * The New Project modal's custom property section (U-44): one labelled field per applicable
  * definition in a two-column grid (`[data-latm-custom-properties]`); nothing when none applies.
  */
 function makeCustomPropertiesSection(doc: Document, cprops: ModalCustomPropertyFields): HTMLDivElement | null {
@@ -247,134 +243,6 @@ function makeProjectSelect(
   return sel
 }
 
-export function openCreateTaskModal(
-  ctx: UiContext,
-  defaults: TaskCreationDefaults & {
-    onCreated?: (task: TaskRecord) => void
-  } = {}
-): void {
-  const { doc, store, mutations } = ctx
-  const { body, close, onClose } = createModalShell(doc, 'New Task')
-
-  const titleInput = doc.createElement('input')
-  titleInput.type = 'text'
-  titleInput.className = 'latm-input forbid-edit'
-  titleInput.placeholder = 'Task title... (type [[ to link a page)'
-
-  const titleAc = ctx.searchPages
-    ? new PageAutocompleteController({
-        doc,
-        input: titleInput,
-        searchPages: ctx.searchPages,
-      })
-    : null
-  if (titleAc) onClose(() => titleAc.destroy())
-
-  const errorEl = doc.createElement('div')
-  errorEl.className = 'latm-form-error'
-
-  const statusField = createModalStatusField(
-    ctx,
-    'task',
-    defaults.status ?? getDefaultStatusName('task', store.settings)
-  )
-  const priorityField = createModalPriorityField(ctx, defaults.priority ?? null)
-  const projectField = createModalProjectField(ctx, defaults.project ?? null)
-  const scheduledField = createModalDateField(ctx, 'scheduled', defaults.scheduled ?? null)
-  const dueField = createModalDateField(ctx, 'due', defaults.due ?? null)
-  const labelsField = createModalLabelsField(ctx, defaults.labels ?? [])
-  const cprops = createModalCustomPropertyFields(ctx, 'task', defaults.extraProperties)
-  const cpropsSection = makeCustomPropertiesSection(doc, cprops)
-
-  const grid1 = doc.createElement('div')
-  grid1.className = 'latm-form-grid-2'
-  grid1.append(
-    makeField(doc, 'Status', statusField.el),
-    makeField(doc, 'Priority', priorityField.el)
-  )
-
-  const grid2 = doc.createElement('div')
-  grid2.className = 'latm-form-grid-2'
-  grid2.append(
-    makeField(doc, 'Scheduled Date', scheduledField.el),
-    makeField(doc, 'Due Date', dueField.el)
-  )
-
-  body.append(
-    makeField(doc, 'Title', titleInput),
-    errorEl,
-    grid1,
-    makeField(doc, 'Project', projectField.el),
-    grid2,
-    makeField(doc, 'Labels', labelsField.el)
-  )
-  if (cpropsSection) body.appendChild(cpropsSection)
-
-  const footer = doc.createElement('div')
-  footer.className = 'latm-modal-footer'
-  const cancelBtn = doc.createElement('button')
-  cancelBtn.type = 'button'
-  cancelBtn.className = 'latm-btn forbid-edit'
-  cancelBtn.textContent = 'Cancel'
-  cancelBtn.addEventListener('click', close)
-
-  const submitBtn = doc.createElement('button')
-  submitBtn.type = 'button'
-  submitBtn.className = 'latm-btn latm-btn-primary forbid-edit'
-  submitBtn.textContent = 'Create Task'
-
-  const submit = async () => {
-    const { sanitized } = sanitizeTitleForPageName(titleInput.value)
-    if (!sanitized) {
-      errorEl.textContent = 'Please enter a valid task title.'
-      titleInput.focus()
-      return
-    }
-    if (!cprops.validate()) {
-      errorEl.textContent = INVALID_CUSTOM_PROPERTIES_MESSAGE
-      return
-    }
-    submitBtn.disabled = true
-    errorEl.textContent = ''
-    try {
-      const res = await mutations.createTask({
-        title: titleInput.value,
-        status: statusField.get(),
-        priority: priorityField.get(),
-        project: projectField.get(),
-        parentTask: defaults.parentTask ?? null,
-        scheduled: scheduledField.get(),
-        due: dueField.get(),
-        labels: labelsField.get(),
-        extraProperties: cprops.get(),
-      })
-      close()
-      if (res.titleChanged) {
-        ctx.showToast(`Created ${res.task.ticketId} (title adjusted to "${res.task.title}")`, 'info')
-      } else {
-        ctx.showToast(`Created ${res.task.ticketId}: ${res.task.title}`, 'success')
-      }
-      defaults.onCreated?.(res.task)
-    } catch (err) {
-      errorEl.textContent = (err as Error).message
-      submitBtn.disabled = false
-    }
-  }
-
-  submitBtn.addEventListener('click', () => void submit())
-  titleInput.addEventListener('keydown', (e) => {
-    if (titleAc?.handleKeyDown(e)) return
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      void submit()
-    }
-  })
-
-  footer.append(cancelBtn, submitBtn)
-  body.appendChild(footer)
-  setTimeout(() => titleInput.focus(), 0)
-}
-
 export function openCreateProjectModal(
   ctx: UiContext,
   optsOrCallback?:
@@ -412,7 +280,7 @@ export function openCreateProjectModal(
     'project',
     defaults.status ?? getDefaultStatusName('project', store.settings)
   )
-  const priorityField = createModalPriorityField(ctx, null)
+  const priorityField = createModalPriorityField(ctx)
   const startField = createModalDateField(ctx, 'start-date')
   const targetField = createModalDateField(ctx, 'target-date')
   const labelsField = createModalLabelsField(ctx)

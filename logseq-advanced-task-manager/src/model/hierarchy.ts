@@ -1,3 +1,4 @@
+import { parseEntityPageName } from './naming'
 import type { PluginSettings, TaskRecord } from './types'
 import { resolveStatusDefinition } from './workflows'
 
@@ -140,6 +141,40 @@ export function getDescendantTasks(
   }
 
   return descendants
+}
+
+export type SubtaskLinkBlock = 'self' | 'ancestor' | 'subtask'
+
+/**
+ * Why a task can't be moved directly under `parent` (`null` = it can): it is `parent` itself, one
+ * of its ancestors (a cycle), or already its direct subtask. Ancestors are matched by ticket ID, so
+ * a stale name left by a rename can't hide a cycle. Direct subtasks are matched by page name, like
+ * the Subtasks list: one with a stale name is missing there, and moving it again repairs its link.
+ */
+export function createSubtaskLinkCheck(
+  parent: TaskRecord,
+  tasks: Iterable<TaskRecord>
+): (task: TaskRecord) => SubtaskLinkBlock | null {
+  const parentIdOf = (task: TaskRecord): string | null => {
+    const ref = parseEntityPageName(task.parentTask)
+    return ref?.entityType === 'task' ? ref.ticketId : null
+  }
+  const byTicketId = new Map<string, TaskRecord>()
+  for (const task of tasks) byTicketId.set(task.ticketId, task)
+
+  const ancestorIds = new Set<string>()
+  let cur = parentIdOf(parent)
+  while (cur && !ancestorIds.has(cur)) {
+    ancestorIds.add(cur)
+    const ancestor = byTicketId.get(cur)
+    cur = ancestor ? parentIdOf(ancestor) : null
+  }
+
+  return (task) => {
+    if (task.ticketId === parent.ticketId) return 'self'
+    if (ancestorIds.has(task.ticketId)) return 'ancestor'
+    return task.parentTask?.toLowerCase() === parent.lowerName ? 'subtask' : null
+  }
 }
 
 export function wouldCreateCycle(

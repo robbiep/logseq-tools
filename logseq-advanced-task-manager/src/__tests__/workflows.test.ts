@@ -36,15 +36,15 @@ describe('workflows', () => {
       'Closed',
     ])
 
-    // Tasks: Backlog -> Backlog; TODO, In Progress, In Review -> Active; Canceled, Duplicate, Complete -> Closed
+    // Tasks: Backlog -> Backlog; TODO, In Progress, In Review -> Active; Complete, Canceled, Duplicate -> Closed
     expect(DEFAULT_SETTINGS.taskStatuses.map((s) => s.name)).toEqual([
       'Backlog',
       'TODO',
       'In Progress',
       'In Review',
+      'Complete',
       'Canceled',
       'Duplicate',
-      'Complete',
     ])
     expect(resolveStatusGroup('task', 'TODO', DEFAULT_SETTINGS).id).toBe('active')
     expect(resolveStatusGroup('task', 'In Progress', DEFAULT_SETTINGS).id).toBe('active')

@@ -25,7 +25,7 @@ import {
   serializeCustomPropertyValue,
 } from './customProperties'
 import { compareOrderKeys, generateNKeysBetween } from './fractionalIndex'
-import { type FilteredTaskTree, withAnchorGroupingFields } from './hierarchy'
+import { createSubtaskLinkCheck, type FilteredTaskTree, withAnchorGroupingFields } from './hierarchy'
 import {
   ALL_STATUS_GROUP_TAB,
   type DueFilter,
@@ -195,10 +195,30 @@ export function getLinkableTasks(
   settings: PluginSettings,
   projectsByLower?: ReadonlyMap<string, ProjectRecord>
 ): TaskRecord[] {
+  return orderLinkCandidates(
+    Array.from(tasks).filter((task) => !isTaskInProject(task, projectTicketId, projectsByLower)),
+    settings
+  )
+}
+
+/**
+ * Tasks that can be moved under `parent` from its page: every task but `parent` itself, its
+ * ancestors and its direct subtasks (`createSubtaskLinkCheck`), ordered like `getLinkableTasks`.
+ */
+export function getLinkableSubtasks(
+  tasks: readonly TaskRecord[],
+  parent: TaskRecord,
+  settings: PluginSettings
+): TaskRecord[] {
+  const blockOf = createSubtaskLinkCheck(parent, tasks)
+  return orderLinkCandidates(tasks.filter((task) => blockOf(task) === null), settings)
+}
+
+/** Open tasks first, then newest ticket first. */
+function orderLinkCandidates(tasks: readonly TaskRecord[], settings: PluginSettings): TaskRecord[] {
   const open: TaskRecord[] = []
   const closed: TaskRecord[] = []
   for (const task of tasks) {
-    if (isTaskInProject(task, projectTicketId, projectsByLower)) continue
     const def = resolveStatusDefinition('task', task.status, settings)
     ;(isStatusClosed('task', def, settings) ? closed : open).push(task)
   }

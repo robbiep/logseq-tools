@@ -8,7 +8,8 @@ import {
 import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { closeActiveDatePicker } from '../ui/datePicker'
-import { closeActiveModal, openCreateTaskModal } from '../ui/modals'
+import { openCreateTaskModal } from '../ui/createTaskDialog'
+import { closeActiveModal } from '../ui/modals'
 import { closeActivePicker } from '../ui/pickers'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
 import { closeActiveHubPopover, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
@@ -536,6 +537,79 @@ describe('Tasks Hub & Create Modal filter defaults integration (T-21212)', () =>
       parentTask: parent.originalName,
       project: null,
       status: undefined,
+    })
+  })
+
+  describe('group header `+` (T-21167)', () => {
+    const [project1] = makeProjects()
+    const status = 'In Progress'
+    const cases = [
+      { groupBy: 'project', key: project1.lowerName, expected: { project: project1.originalName } },
+      { groupBy: 'project', key: '__unassigned__', expected: { project: null } },
+      { groupBy: 'status', key: `status:${status}`, expected: { status } },
+      { groupBy: 'statusGroup', key: 'statusGroup:active', expected: { status: 'TODO' } },
+      { groupBy: 'priority', key: 'priority:High', expected: { priority: 'High' } },
+      { groupBy: 'priority', key: 'priority:None', expected: { priority: null } },
+      { groupBy: 'none', key: 'all', expected: {} },
+    ] as const
+    const variants = cases.flatMap((c) =>
+      (['list', 'table'] as const)
+        // An ungrouped table has no group header.
+        .filter((viewMode) => !(c.groupBy === 'none' && viewMode === 'table'))
+        .flatMap((viewMode) => [false, true].map((collapsed) => ({ ...c, viewMode, collapsed })))
+    )
+
+    function setup(filter: Partial<TasksHubState['filter']>, patch: Partial<TasksHubState> = {}) {
+      const settings = makeSettings()
+      const tasks = [
+        createTaskRecord({
+          numericId: 1,
+          title: 'In project',
+          status,
+          project: project1.originalName,
+          priority: 'High',
+          labels: ['backend'],
+        }),
+        createTaskRecord({ numericId: 2, title: 'Standalone', status, project: null, labels: ['backend'] }),
+      ]
+      const openModal = vi.fn()
+      const ctx = createMockUiContext({
+        store: createMockStore({ settings, projects: makeProjects(), tasks }),
+        openCreateTaskModal: openModal,
+      })
+      const container = document.createElement('div')
+      document.body.appendChild(container)
+      renderTasksHub(container, ctx, { ...buildHubState(settings, filter), ...patch })
+      const clickPlus = (key: string) => {
+        const group = container.querySelector(`[data-latm-group-key="${key}"]`)!
+        const plus = group.querySelector<HTMLButtonElement>('.latm-group-header button[title^="Add task to"]')!
+        plus.click()
+        return group
+      }
+      return { openModal, clickPlus }
+    }
+
+    it.each(variants)(
+      'opens the dialog with group and filter defaults ($key, $viewMode, collapsed: $collapsed)',
+      ({ groupBy, key, expected, viewMode, collapsed }) => {
+        const { openModal, clickPlus } = setup(
+          { groupBy, labels: ['backend'] },
+          { taskViewMode: viewMode, collapsedGroups: new Set(collapsed ? [key] : []) }
+        )
+        const group = clickPlus(key)
+        const quickInput = group.querySelector('.latm-quick-add-input')
+        expect(quickInput === null).toBe(collapsed)
+
+        expect(openModal).toHaveBeenCalledTimes(1)
+        expect(openModal).toHaveBeenCalledWith(expect.objectContaining({ labels: ['backend'], ...expected }))
+        expect(document.activeElement?.matches('.latm-quick-add-input')).toBe(false)
+      }
+    )
+
+    it('keeps a filtered status that belongs to the status group', () => {
+      const { openModal, clickPlus } = setup({ groupBy: 'statusGroup', statuses: [status] })
+      clickPlus('statusGroup:active')
+      expect(openModal).toHaveBeenCalledWith(expect.objectContaining({ status }))
     })
   })
 })

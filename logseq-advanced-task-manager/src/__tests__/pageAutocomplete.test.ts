@@ -9,7 +9,8 @@ import {
   type PageSearchResult,
 } from '../model/pageIndex'
 import type { UiContext } from '../ui/context'
-import { closeActiveModal, openCreateProjectModal, openCreateTaskModal } from '../ui/modals'
+import { openCreateTaskModal } from '../ui/createTaskDialog'
+import { closeActiveModal, openCreateProjectModal } from '../ui/modals'
 import {
   annotateEntitySearchResults,
   closeActivePageAutocomplete,
@@ -308,7 +309,7 @@ describe('Create Task & Create Project modals [[ page autocomplete', () => {
   it('opens page picker on [[ in New Task modal, inserts [[Page]] on Enter without submitting, and submits on second Enter', async () => {
     openCreateTaskModal(ctx)
 
-    const titleInput = document.querySelector('.latm-modal input.latm-input') as HTMLInputElement
+    const titleInput = document.querySelector('[data-latm-create-task-title]') as HTMLInputElement
     expect(titleInput).not.toBeNull()
 
     titleInput.value = 'Review [[a'

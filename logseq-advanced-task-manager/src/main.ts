@@ -17,6 +17,7 @@ import { TASKS_HUB_PAGE_LOWER, TASKS_HUB_PAGE_NAME } from './hubPage'
 import { redirectNamespacePagesToTasksHub } from './host/projectsRedirect'
 import { SearchResultsManager } from './host/searchResults'
 import { SidebarShortcutManager } from './host/sidebar'
+import { TopbarShortcutManager } from './host/topbar'
 import {
   isPossiblyStaleEntityName,
   redirectStaleRoute,
@@ -37,6 +38,7 @@ import { BulkProgressDialog } from './ui/bulkProgress'
 import { clearFailedComments } from './ui/commentThread'
 import type { UiContext } from './ui/context'
 import { convertFromPageMenu } from './ui/conversion'
+import { openCreateTaskModal } from './ui/createTaskDialog'
 import { installTitleModifierCursor } from './ui/inlineTitleCell'
 import { destroyLabelTextMeasurers } from './ui/labelFit'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
@@ -44,7 +46,6 @@ import {
   closeActiveModal,
   openConfirmDeleteModal,
   openCreateProjectModal,
-  openCreateTaskModal,
   openPromoteModalForLegacyItem,
   openPromoteTaskModal,
   openTicketConflictModal,
@@ -182,6 +183,8 @@ async function main(): Promise<void> {
       })
       reportFailure({ showToast }, opening, 'Could not open page')
     } else {
+      // Already at the top of the Hub: no duplicate history entry (one Back press per repeated click).
+      if (pageName.trim().toLowerCase() === TASKS_HUB_PAGE_LOWER && pageViews.reopenMountedHub()) return
       logseq.App.pushState('page', { name: pageName })
     }
   }
@@ -222,11 +225,7 @@ async function main(): Promise<void> {
 
   const openTasksHubPage = async (shiftKey = false) => {
     await mutations.ensureTasksHubPage()
-    if (shiftKey) {
-      openPage(TASKS_HUB_PAGE_NAME, true)
-    } else {
-      logseq.App.pushState('page', { name: TASKS_HUB_PAGE_NAME })
-    }
+    openPage(TASKS_HUB_PAGE_NAME, shiftKey)
   }
 
   const openTasksHubFromUi = (shiftKey = false) =>
@@ -390,6 +389,7 @@ async function main(): Promise<void> {
 
   pageViews = new PageViewsManager(ctx)
   mutations.setEntityDeletedListener((deleted) => pageViews.pruneDeletedEntityFromHubs(deleted))
+  mutations.setRouteRestoringListener((pageName) => pageViews.onRouteRestoring(pageName))
   store.setPageMovedListener((move) =>
     reportFailure(ctx, mutations.repairReferencesAfterPageMove(move), 'Repairing renamed links')
   )
@@ -457,6 +457,9 @@ async function main(): Promise<void> {
     openTasksHubFromUi(shiftKey)
   })
 
+  const topbar = new TopbarShortcutManager(hostDoc, (shiftKey) => {
+    openTasksHubFromUi(shiftKey)
+  })
   const referenceComments = new ReferenceCommentsManager(ctx)
 
   const observer = new HostDomObserver(
@@ -465,6 +468,7 @@ async function main(): Promise<void> {
     pageViews,
     sidebar,
     searchResults,
+    topbar,
     referenceComments
   )
 
@@ -797,6 +801,7 @@ async function main(): Promise<void> {
     searchResults.destroy()
     pageViews.destroy()
     sidebar.destroy()
+    topbar.destroy()
     // Every popover registers with `ui/popoverManager` while open. `pageViews.destroy()` already
     // closed them all; this also catches any opened since, before the modal and drawer go.
     closeAllPopovers()
@@ -804,6 +809,7 @@ async function main(): Promise<void> {
     closeActiveSettingsDrawer()
     mutations.setBulkProgressListener(null)
     mutations.setEntityDeletedListener(null)
+    mutations.setRouteRestoringListener(null)
     store.setPageMovedListener(null)
     bulkProgress.destroy()
     removeTitleModifierCursor()

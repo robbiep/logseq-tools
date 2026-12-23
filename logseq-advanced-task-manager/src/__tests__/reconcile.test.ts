@@ -266,9 +266,12 @@ describe('reconcile model', () => {
 
       const store = new TaskManagerStore()
       const mutations = new EntityMutations(store, new TodoSyncManager(store))
+      const restoring = vi.fn(() => expect(replaceState).not.toHaveBeenCalled())
+      mutations.setRouteRestoringListener(restoring)
       await mutations.renamePagePreservingRoute('Tasks/(T-1) Task 1', 'Tasks/(T-1) Task 2')
 
       expect(renamePage).toHaveBeenCalledWith('Tasks/(T-1) Task 1', 'Tasks/(T-1) Task 2')
+      expect(restoring.mock.calls).toEqual([['Nov 26th, 2026']])
       expect(replaceState).toHaveBeenCalledWith('page', { name: 'Nov 26th, 2026' })
     })
 

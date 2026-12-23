@@ -158,7 +158,8 @@ describe('header controls (RED-5)', () => {
     renderTaskHeader(container, ctx, { ...parent, tasksExpanded: !collapsed }, taskState())
     const add = q('[data-latm-add-subtask-btn]')!
     expect(add.textContent).toBe('Add Subtask')
-    expect(q('.latm-tasks-controls')!.lastElementChild).toBe(add)
+    expect(q('.latm-tasks-controls')!.lastElementChild!.contains(add)).toBe(true)
+    expect(q('.latm-tasks-controls button[aria-label="Add existing task"]')).not.toBeNull()
     add.click()
     expect(ctx.openCreateTaskModal).toHaveBeenCalledExactlyOnceWith({
       parentTask: parent.originalName,

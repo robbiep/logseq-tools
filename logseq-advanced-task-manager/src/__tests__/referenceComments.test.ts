@@ -357,7 +357,7 @@ describe('the DOM observer', () => {
       syncCloneIndicators: vi.fn(),
     } as unknown as PageViewsManager
     const sidebar = { ensureInjected: vi.fn() } as unknown as SidebarShortcutManager
-    const observer = new HostDomObserver(document, pills, views, sidebar, null, manager)
+    const observer = new HostDomObserver(document, pills, views, sidebar, null, null, manager)
     observer.start()
     sync.mockClear()
 
