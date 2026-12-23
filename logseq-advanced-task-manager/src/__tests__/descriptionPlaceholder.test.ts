@@ -92,6 +92,27 @@ describe('resolveDescriptionPlaceholder (U-94)', () => {
     expect(isDomBlockBlank(block)).toBe(false)
   })
 
+  it('ignores plugin textareas inside .block-content (e.g. an empty Notion Table cell editor)', () => {
+    const notionTable = `<div class="ls-block" blockid="note">
+      <div class="block-content" blockid="note">
+        <div class="table-wrapper" data-nt-hidden="true"><table><tr><th>Category</th></tr></table></div>
+        <div class="nt-host forbid-edit">
+          <table><tbody><tr><td><textarea class="nt-cell-editor forbid-edit"></textarea></td></tr></tbody></table>
+        </div>
+      </div>
+    </div>`
+    const r = root(PROPS + notionTable)
+    expect(resolveDescriptionPlaceholder(r, true).kind).toBe('none')
+
+    // Even a table or raw HTML textarea/select with no text content is not a blank block.
+    const emptyTable = `<div class="ls-block" blockid="note"><div class="block-content"><table><tr><td></td></tr></table></div></div>`
+    expect(resolveDescriptionPlaceholder(root(PROPS + emptyTable), true).kind).toBe('none')
+    const rawTextarea = `<div class="ls-block" blockid="note"><div class="block-content"><textarea></textarea></div></div>`
+    expect(resolveDescriptionPlaceholder(root(PROPS + rawTextarea), true).kind).toBe('none')
+    const nestedEditorWrapper = `<div class="ls-block" blockid="note"><div class="block-content"><div class="editor-wrapper"><textarea></textarea></div></div></div>`
+    expect(resolveDescriptionPlaceholder(root(PROPS + nestedEditorWrapper), true).kind).toBe('none')
+  })
+
   it('never treats a block without rendered content as blank', () => {
     expect(isDomBlockBlank(root(`<div class="ls-block"></div>`).firstElementChild as HTMLElement)).toBe(false)
   })

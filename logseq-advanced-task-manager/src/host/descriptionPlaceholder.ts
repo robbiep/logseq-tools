@@ -31,7 +31,7 @@ export const FOREIGN_BLOCK_SCOPE = '[data-latm-mount], .embed-page, .embed-block
 
 /** Non-text content that makes a block non-blank even with no text. */
 const NON_TEXT_CONTENT =
-  'img, video, audio, iframe, embed, object, canvas, input, hr, .embed-page, .embed-block, .macro, .block-ref, .page-ref, .tag'
+  'img, video, audio, iframe, embed, object, canvas, input, textarea, select, table, hr, .embed-page, .embed-block, .macro, .block-ref, .page-ref, .tag'
 
 export type DescriptionPlaceholderState =
   | { kind: 'none' }
@@ -63,10 +63,15 @@ export function isTopLevelIn(el: Element, blocksRoot: Element): boolean {
   return !parentBlock || !blocksRoot.contains(parentBlock)
 }
 
-/** The block's own editor textarea while it is being edited (not a child block's). */
+/**
+ * The block's own Logseq editor textarea while it is being edited (not a child block's, and not a
+ * `<textarea>` mounted inside `.block-content` by another plugin such as Notion Tables or raw HTML).
+ */
 function ownEditorTextarea(blockEl: HTMLElement): HTMLTextAreaElement | null {
-  for (const ta of Array.from(blockEl.querySelectorAll<HTMLTextAreaElement>('textarea'))) {
-    if (ta.closest('.ls-block') === blockEl) return ta
+  for (const ta of Array.from(
+    blockEl.querySelectorAll<HTMLTextAreaElement>('.editor-wrapper textarea')
+  )) {
+    if (ta.closest('.ls-block') === blockEl && !ta.closest('.block-content')) return ta
   }
   return null
 }
