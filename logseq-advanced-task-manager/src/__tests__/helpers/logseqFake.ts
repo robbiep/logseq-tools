@@ -82,6 +82,8 @@ export interface FakeLogseqOptions {
   currentPage?: string | null
   /** Block uuid returned by `Editor.checkEditing()`; `null` means not editing. */
   editingBlockUuid?: string | null
+  /** `false`: `:property-pages/enabled? false` in `config.edn`, so properties are not in `:block/refs`. */
+  propertyPagesEnabled?: boolean
 }
 
 /** Identifies a page by name, uuid, numeric id, or `{ uuid }`. */
@@ -146,6 +148,8 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     currentPage: options.currentPage ?? null,
     editingBlockUuid: options.editingBlockUuid ?? null,
   }
+
+  const propertyPagesEnabled = options.propertyPagesEnabled ?? true
 
   const newUuid = () => `fake-uuid-${nextId}`
 
@@ -484,10 +488,10 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       }
     ),
     checkEditing: vi.fn((): string | false => state.editingBlockUuid ?? false),
-    exitEditingMode: vi.fn((_selectBlock?: boolean): void => {
+    exitEditingMode: vi.fn(async (_selectBlock?: boolean): Promise<void> => {
       state.editingBlockUuid = null
     }),
-    editBlock: vi.fn(async (ref: BlockRef): Promise<void> => {
+    editBlock: vi.fn(async (ref: BlockRef, _opts?: { pos: number }): Promise<void> => {
       const block = findBlock(ref)
       if (!block) throw new Error('[fake logseq] editBlock: block not found')
       state.editingBlockUuid = block.uuid
@@ -497,17 +501,27 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
   // ---------- DB / App / UI / settings ----------
 
   /**
-   * Answers hydration's `latm-comments` pull (`store.ts`) as Logseq does: every block mentioning
-   * the marker's page, at any depth, with its parent's name (pages only) and children as bare ids.
+   * Answers hydration's `latm-comments` pulls (`store.ts`) as Logseq does, at any depth, with the
+   * parent's name (pages only) and children as bare ids: by `:block/refs`, the blocks that link to
+   * the marker's page, which those with the property do only while property pages are enabled; by
+   * `:block/properties`, the blocks with the property.
    */
   const commentContainerRows = (query: string): unknown[] | undefined => {
-    if (!query.includes('(pull ?c') || !query.includes('latm-comments')) return undefined
+    if (!query.includes('(pull ?c')) return undefined
+    const byRefs =
+      query.includes('[?ref :block/name "latm-comments"]') && query.includes('[?c :block/refs ?ref]')
+    const byProperty =
+      query.includes('[?c :block/properties ?props]') && query.includes('(get ?props :latm-comments)')
+    if (!byRefs && !byProperty) return undefined
+    const matches = ({ content }: FakeBlock) =>
+      (/^latm-comments::/m.test(content) && (byProperty || propertyPagesEnabled)) ||
+      (byRefs && content.toLowerCase().includes('[[latm-comments]]'))
     return Array.from(blocksByUuid.values())
-      .filter((b) => b.content.includes('latm-comments'))
+      .filter(matches)
       .map((b) => [
         {
           id: b.id,
-          uuid: b.uuid,
+          uuid: { $uuid$: b.uuid },
           content: b.content,
           ...(b.parent ? {} : { parent: { name: b.page.originalName.toLowerCase() } }),
           ...(b.children.length > 0 ? { _parent: b.children.map((c) => ({ id: c.id })) } : {}),
@@ -536,7 +550,9 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     ),
     getUserConfigs: vi.fn(async (): Promise<Record<string, unknown>> => ({ ...state.userConfigs })),
     /** One `config.edn` value; `null` when unset. */
-    getCurrentGraphConfigs: vi.fn(async (..._keys: string[]): Promise<unknown> => null),
+    getCurrentGraphConfigs: vi.fn(async (...keys: string[]): Promise<unknown> =>
+      keys[0] === 'property-pages/enabled?' && !propertyPagesEnabled ? false : null
+    ),
     pushState: vi.fn((route: string, params?: Record<string, unknown>): void => {
       if (route === 'page' && typeof params?.name === 'string') state.currentPage = params.name
     }),

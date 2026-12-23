@@ -132,7 +132,7 @@ describe('createFakeLogseq', () => {
       settings: { enableLinkedTodoSync: true },
     })
     expect(fake.Editor.checkEditing()).toBe('blk-1')
-    fake.Editor.exitEditingMode()
+    await fake.Editor.exitEditingMode()
     expect(fake.Editor.checkEditing()).toBe(false)
 
     expect(await fake.Editor.getCurrentPage()).toBeNull()

@@ -6,19 +6,26 @@
 import type { BlockEntity } from '@logseq/libs/dist/LSPlugin'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { moveBlocksToPageEnd, moveCommentsToPage } from '../data/blockMove'
-import { DbChangeProcessor } from '../data/dbChangeProcessor'
+import type { DbChangeProcessor } from '../data/dbChangeProcessor'
 import { isGraphChangedError } from '../data/graphChanged'
-import { EntityMutations } from '../data/mutations'
+import type { EntityMutations } from '../data/mutations'
 import { promoteBlockToTask } from '../data/promote'
 import { TicketReconciler } from '../data/reconcile'
-import { TaskManagerStore } from '../data/store'
-import { TodoSyncManager } from '../data/todoSync'
-import { COMMENTS_CONTAINER_CONTENT, planCommentMerge } from '../model/comments'
+import type { TaskManagerStore } from '../data/store'
+import { planCommentMerge } from '../model/comments'
 import { openCommentsPopover } from '../ui/commentsPopover'
 import { createCommentsSection } from '../ui/commentsSection'
-import { closeAllPopovers } from '../ui/popoverManager'
+import {
+  cleanUpComments,
+  comment as commentSeed,
+  commentsBox,
+  createCommentsEnv,
+  createDbChanges,
+  holdNextRead,
+  type CommentsEnv,
+} from './helpers/commentHarness'
 import { createMockUiContext } from './helpers/factories'
-import { createFakeLogseq, installFakeLogseq, type FakeBlockSeed, type FakeLogseq } from './helpers/logseqFake'
+import type { FakeBlockSeed, FakeLogseq } from './helpers/logseqFake'
 
 const TASK = 'Tasks/(T-1) Alpha'
 const DUP = 'Tasks/(T-1) Alpha two'
@@ -27,46 +34,33 @@ const BLOCK1 = 'status:: Todo\nedited:: Jan 1st, 2026 09:00'
 
 const at = (day: number) => `Jan ${day}${['st', 'nd', 'rd'][day - 1] ?? 'th'}, 2026 09:00:00`
 const comment = (uuid: string, day: number, extra: Partial<Exclude<FakeBlockSeed, string>> = {}) => ({
-  uuid,
-  content: `${uuid} text\ncreated:: ${at(day)}\nedited:: ${at(day)}`,
+  ...commentSeed(uuid, `${uuid} text`, at(day), at(day)),
   ...extra,
 })
-const box = (uuid: string, ...children: FakeBlockSeed[]) => ({
-  uuid,
-  content: COMMENTS_CONTAINER_CONTENT,
-  children,
-})
+const box = (uuid: string, ...children: FakeBlockSeed[]) => commentsBox(uuid, children)
 const note = (uuid: string) => ({ uuid, content: `Note ${uuid}` })
 
+let env: CommentsEnv
 let fake: FakeLogseq
 let store: TaskManagerStore
 let mutations: EntityMutations
-let todoSync: TodoSyncManager
-let restore: () => void
 const cleanups: Array<() => void> = []
 
 /** Task pages with these blocks below Block 1, plus a journal page with a block to promote. */
 async function setup(pages: Record<string, FakeBlockSeed[]>) {
-  fake = createFakeLogseq({
-    pages: [
-      ...Object.entries(pages).map(([name, blocks]) => ({
-        name,
-        uuid: `page-${name}`,
-        blocks: [{ uuid: `props-${name}`, content: BLOCK1 }, ...blocks],
-      })),
-      {
-        name: 'Journal',
-        blocks: [{ uuid: 'src', content: 'Ship it', children: [note('m1'), note('m2')] }],
-      },
-    ],
-  })
-  restore = installFakeLogseq(fake)
-  store = new TaskManagerStore()
-  todoSync = new TodoSyncManager(store)
-  mutations = new EntityMutations(store, todoSync)
-  await store.hydrate()
-  await store.refreshPages(Object.keys(pages))
-  vi.clearAllMocks()
+  const seeds = [
+    ...Object.entries(pages).map(([name, blocks]) => ({
+      name,
+      uuid: `page-${name}`,
+      blocks: [{ uuid: `props-${name}`, content: BLOCK1 }, ...blocks],
+    })),
+    {
+      name: 'Journal',
+      blocks: [{ uuid: 'src', content: 'Ship it', children: [note('m1'), note('m2')] }],
+    },
+  ]
+  env = await createCommentsEnv({ pages: seeds }, Object.keys(pages))
+  ;({ fake, store, mutations } = env)
 }
 
 /** Top-level block uuids below Block 1. */
@@ -78,12 +72,7 @@ const containers = (page: string) =>
 
 afterEach(() => {
   cleanups.splice(0).forEach((fn) => fn())
-  closeAllPopovers()
-  store?.cancelUnconfirmedRechecks()
-  restore?.()
-  document.body.innerHTML = ''
-  vi.useRealTimers()
-  vi.restoreAllMocks()
+  cleanUpComments()
 })
 
 describe('block moves onto a page with comments', () => {
@@ -303,24 +292,9 @@ describe('changes made outside the plugin', () => {
   /** Task A with an expanded Comments section and an open popover on it. */
   async function open(blocks: FakeBlockSeed[] = [box('box', comment('c1', 1), comment('c2', 2))]) {
     await setup({ [TASK]: blocks, [OTHER]: [note('n2')] })
-    changes = new DbChangeProcessor({
-      store,
-      mutations,
-      todoSync,
-      reconciler: { handleChangedBlocks: vi.fn(async () => {}) },
-      pageIndex: { invalidate: vi.fn() },
-      hydration: { ensureHydrated: vi.fn() },
-      observer: { scheduleScan: vi.fn() },
-      resolvePageName: async (id) => (await fake.Editor.getPage(id))?.originalName ?? null,
-      getHostDoc: () => document,
-      onStageError: (stage, err) => {
-        throw new Error(`${stage}: ${String(err)}`)
-      },
-      debounceMs: 60_000,
-    })
-    cleanups.push(() => changes.destroy())
+    changes = createDbChanges(env)
     store.lastHydratedGraphUrl = 'graph'
-    const ctx = createMockUiContext({ store, todoSync, mutations })
+    const ctx = createMockUiContext({ store, todoSync: env.todoSync, mutations })
     const host = document.body.appendChild(document.createElement('div'))
     host.id = 'section'
     const anchor = document.body.appendChild(document.createElement('button'))
@@ -453,8 +427,7 @@ describe('changes made outside the plugin', () => {
   it('shows the undone state when the undo lands while the comments are still loading', async () => {
     await setup({ [TASK]: [box('box', comment('c1', 1), comment('c2', 2))] })
     const stale = await fake.Editor.getPageBlocksTree(`page-${TASK}`)
-    let answer!: (tree: BlockEntity[]) => void
-    fake.Editor.getPageBlocksTree.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const answer = holdNextRead(fake)
     const loading = store.loadComments(TASK)
     await fake.Editor.removeBlock('c2')
     await store.refreshPages([TASK])

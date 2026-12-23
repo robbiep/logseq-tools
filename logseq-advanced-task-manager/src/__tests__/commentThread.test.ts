@@ -3,56 +3,50 @@
  * Logseq: rendering, add/edit/delete, keyboard, and drafts surviving store updates.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EntityMutations } from '../data/mutations'
-import { TaskManagerStore } from '../data/store'
-import { TodoSyncManager } from '../data/todoSync'
-import { COMMENTS_CONTAINER_CONTENT } from '../model/comments'
+import type { EntityMutations } from '../data/mutations'
+import type { TaskManagerStore } from '../data/store'
 import type { PageSearchResult } from '../model/pageIndex'
 import { clearFailedComments, createCommentThread, type CommentThread } from '../ui/commentThread'
 import type { UiContext } from '../ui/context'
-import { closeAllPopovers, isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
+import { isPopoverOpen, POPOVER_KEYS } from '../ui/popoverManager'
+import {
+  cleanUpComments,
+  comment,
+  COMMENT_STAMP as OLD,
+  commentContent as content,
+  commentsBox,
+  createCommentsEnv,
+  findButton,
+  press,
+  type,
+} from './helpers/commentHarness'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
-import { createFakeLogseq, installFakeLogseq, type FakeBlockSeed, type FakeLogseq } from './helpers/logseqFake'
+import type { FakeBlockSeed, FakeLogseq } from './helpers/logseqFake'
 
 const TASK = 'Tasks/(T-1) Alpha'
 const BETA = 'Tasks/(T-2) Beta'
 const NOW = new Date(2026, 11, 4, 16, 45, 9)
-const OLD = 'Jan 1st, 2026 09:00:00'
 const LATER = 'Jan 1st, 2026 09:00:30'
-
-const content = (body: string, edited = OLD) => `${body}\ncreated:: ${OLD}\nedited:: ${edited}`
-const comment = (uuid: string, body: string, edited?: string): FakeBlockSeed => ({
-  uuid,
-  content: content(body, edited),
-})
 
 let fake: FakeLogseq
 let store: TaskManagerStore
 let mutations: EntityMutations
 let ctx: UiContext
 let thread: CommentThread
-let restore: () => void
 
 async function setup(comments: FakeBlockSeed[], overrides: Partial<UiContext> = {}) {
-  fake = createFakeLogseq({
+  const env = await createCommentsEnv({
     pages: [
       {
         name: TASK,
         uuid: 'task-page',
-        blocks: [
-          'status:: Todo',
-          ...(comments.length ? [{ uuid: 'box', content: COMMENTS_CONTAINER_CONTENT, children: comments }] : []),
-        ],
+        blocks: ['status:: Todo', ...(comments.length ? [commentsBox('box', comments)] : [])],
       },
       { name: BETA, uuid: 'beta-page', blocks: ['status:: Todo', ''] },
     ],
   })
-  restore = installFakeLogseq(fake)
-  store = new TaskManagerStore()
-  const todoSync = new TodoSyncManager(store)
-  mutations = new EntityMutations(store, todoSync)
-  await store.hydrate()
-  ctx = createMockUiContext({ store, todoSync, mutations, ...overrides })
+  ;({ fake, store, mutations } = env)
+  ctx = createMockUiContext({ store, todoSync: env.todoSync, mutations, ...overrides })
 }
 
 /** Mounts the thread and waits until its comments (or the empty state) show. */
@@ -77,22 +71,7 @@ const rows = () => [...thread.el.querySelectorAll<HTMLElement>('[role="listitem"
 const bodies = () => rows().map((row) => row.querySelector('.latm-comment-body')!.textContent)
 const composer = () => thread.el.querySelector<HTMLTextAreaElement>('[aria-label="Add a comment"]')!
 const editor = (row = rows()[0]) => row.querySelector<HTMLTextAreaElement>('textarea')
-/** A visible button by its label. */
-const button = (label: string, root: HTMLElement = thread.el) =>
-  [...root.querySelectorAll('button')].find(
-    (b) => (b.getAttribute('aria-label') ?? b.textContent) === label && !b.closest('[hidden]')
-  )
-const type = (input: HTMLTextAreaElement, value: string) => {
-  input.focus()
-  input.value = value
-  input.setSelectionRange(value.length, value.length)
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-}
-const press = (el: Element, key: string, init: KeyboardEventInit = {}) => {
-  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init })
-  el.dispatchEvent(event)
-  return event
-}
+const button = (label: string, root: HTMLElement = thread.el) => findButton(label, root)
 const edit = (row: HTMLElement) => {
   button('Edit comment', row)!.click()
   return editor(row)!
@@ -107,12 +86,7 @@ beforeEach(() => {
 afterEach(() => {
   thread?.destroy()
   clearFailedComments()
-  closeAllPopovers()
-  store.cancelUnconfirmedRechecks()
-  restore()
-  document.body.replaceChildren()
-  vi.useRealTimers()
-  vi.restoreAllMocks()
+  cleanUpComments()
 })
 
 describe('showing comments', () => {
@@ -140,24 +114,21 @@ describe('showing comments', () => {
     await vi.waitFor(() => expect(statusText()).toBe('No comments yet'))
   })
 
-  it('offers a retry when loading fails', async () => {
+  it.each([
+    ['loading fails', () => fake.Editor.getPageBlocksTree.mockRejectedValueOnce(new Error('boom'))],
+    [
+      'Logseq has no blocks for a page with comments yet',
+      () => fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as never),
+    ],
+  ])('offers a retry when %s', async (_when, breakRead) => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     await setup([comment('c1', 'one')])
-    fake.Editor.getPageBlocksTree.mockRejectedValueOnce(new Error('boom'))
+    breakRead()
     thread = createCommentThread(ctx, store.getTask(TASK)!)
     await vi.waitFor(() => expect(statusText()).toContain('Could not load comments'))
     button('Retry')!.click()
     await vi.waitFor(() => expect(bodies()).toEqual(['one']))
     expect(statusText()).toBe('')
-  })
-
-  it('offers a retry when Logseq has no blocks for a page with comments yet', async () => {
-    await setup([comment('c1', 'one')])
-    fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null as never)
-    thread = createCommentThread(ctx, store.getTask(TASK)!)
-    await vi.waitFor(() => expect(statusText()).toContain('Could not load comments'))
-    button('Retry')!.click()
-    await vi.waitFor(() => expect(bodies()).toEqual(['one']))
   })
 })
 
@@ -237,6 +208,9 @@ describe('composer', () => {
     expect(fake.Editor.insertBlock).not.toHaveBeenCalled()
     press(composer(), 'Enter')
     await vi.waitFor(() => expect(bodies()).toEqual(['ask Jane Doe']))
+    // A page link on the page itself, so Logseq lists the comment in the linked page's references.
+    const [added] = store.getCachedComments(store.getTask(TASK)!)!
+    expect(await taskContent(added.uuid)).toContain('ask [[Jane Doe]]')
   })
 
   it('does not suggest pages found only after submitting', async () => {
@@ -487,25 +461,19 @@ describe('store updates in the background', () => {
   it('keep the text of an edit whose comment was deleted, until it is cancelled', async () => {
     await mount([comment('c1', 'one'), comment('c2', 'two'), comment('c3', 'three')])
     type(edit(rows()[1]), 'my draft')
+    // About to be disabled, which would drop the focus.
+    button('Save')!.focus()
     await changeOutside(async () => {
       await fake.Editor.removeBlock('c1')
       await fake.Editor.removeBlock('c2')
     })
     expect(rows()).toHaveLength(2)
     expect(editor()!.value).toBe('my draft')
+    expect(document.activeElement).toBe(editor())
     expect(button('Save')!.disabled).toBe(true)
     expect(rows()[0].textContent).toContain('This comment was deleted')
     button('Cancel')!.click()
     expect(bodies()).toEqual(['three'])
-  })
-
-  it('move focus from Save to the text when the comment is deleted', async () => {
-    await mount([comment('c1', 'one')])
-    const input = edit(rows()[0])
-    type(input, 'my draft')
-    button('Save')!.focus()
-    await changeOutside(() => fake.Editor.removeBlock('c1'))
-    expect(document.activeElement).toBe(input)
   })
 
   it('show the times as of now', async () => {
@@ -576,7 +544,7 @@ describe('store updates in the background', () => {
       uuid: 'task-page-2',
       blocks: [
         'status:: Todo',
-        { uuid: 'box-2', content: COMMENTS_CONTAINER_CONTENT, children: [comment('c1-2', 'one')] },
+        commentsBox('box-2', [comment('c1-2', 'one')]),
       ],
     })
     await store.refreshPages([TASK])
