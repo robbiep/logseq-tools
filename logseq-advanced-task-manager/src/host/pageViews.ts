@@ -23,6 +23,7 @@ import { createCommentsSection, type CommentsSection } from '../ui/commentsSecti
 import { stopEvents } from '../ui/popoverPosition'
 import { reportFailure } from '../reportFailure'
 import { clearCloneIndicators, syncCloneIndicators } from './cloneIndicators'
+import { clearLinkedReferences, syncLinkedReferences } from './linkedReferences'
 import { HubScrollHistory } from './hubScrollHistory'
 import {
   findCommentsBlocks,
@@ -443,6 +444,7 @@ export class PageViewsManager {
     }
     clearDescriptionPlaceholderMarks(this.ctx.doc)
     clearCloneIndicators(this.ctx.doc)
+    clearLinkedReferences(this.ctx.doc)
     clearHostClassesIn(this.ctx.doc)
     this.taskSubtaskState.clear()
     this.projectViewState.clear()
@@ -942,6 +944,7 @@ export class PageViewsManager {
         // Settle the entity-route pre-hide against what is mounted now.
         this.syncEntityRoute()
         this.syncCloneIndicators()
+        this.syncLinkedReferences()
       }
       if (this.resyncRequested && !this.destroyed) {
         this.resyncRequested = false
@@ -956,11 +959,23 @@ export class PageViewsManager {
    */
   public syncCloneIndicators(): void {
     if (this.destroyed) return
-    syncCloneIndicators(this.ctx, (el) => {
-      const views = [this.mountedMain, ...this.mountedSidebarEntities.values()]
-      const view = views.find((v) => v && v.kind !== 'hub' && v.containerEl.contains(el))
-      return view?.pageLower ?? null
-    })
+    syncCloneIndicators(this.ctx, this.getEntityPageLowerAt)
+  }
+
+  /**
+   * T-21261: leaves child Tasks out of the Linked References of every mounted Task/Project view and
+   * corrects the count. Like `syncCloneIndicators`, needs the views mounted.
+   */
+  public syncLinkedReferences(): void {
+    if (this.destroyed) return
+    syncLinkedReferences(this.ctx, this.getEntityPageLowerAt)
+  }
+
+  /** The Task/Project page (lower-case) whose mounted view contains `el`, or `null`. */
+  private readonly getEntityPageLowerAt = (el: Element): string | null => {
+    const views = [this.mountedMain, ...this.mountedSidebarEntities.values()]
+    const view = views.find((v) => v && v.kind !== 'hub' && v.containerEl.contains(el))
+    return view?.pageLower ?? null
   }
 
   /** Re-runs the renders `deferRenderWhileTitleEditing` skipped (one shared instance dedupes). */
@@ -1032,6 +1047,7 @@ export class PageViewsManager {
       .forEach((el) => el.remove())
     clearDescriptionPlaceholderMarks(this.ctx.doc)
     clearCloneIndicators(this.ctx.doc)
+    clearLinkedReferences(this.ctx.doc)
     clearHostClassesIn(this.ctx.doc)
   }
 

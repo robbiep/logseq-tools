@@ -3,7 +3,8 @@ import { isLatmBlock1Line, parseBlock1Meta, serializeBlock1MetaComment, type Blo
 import { camelToKebabKey, replaceTopLevelWikiLinks, stripWikiLink, toWikiLink } from './naming'
 import type { EntityRecord, Priority } from './types'
 
-const PROP_LINE_RE = /^([A-Za-z0-9_-]+)::\s*(.*)$/
+/** One `key:: value` line (trimmed). */
+export const PROP_LINE_RE = /^([A-Za-z0-9_-]+)::\s*(.*)$/
 
 export function isPropertyLine(line: string): boolean {
   const trimmed = line.trim()

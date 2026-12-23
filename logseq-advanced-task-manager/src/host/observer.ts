@@ -19,8 +19,9 @@ export function isPluginOnlyMutation(mut: MutationRecord): boolean {
   }
 
   if (mut.type === 'characterData') {
-    // Only react to in-place text node updates inside Logseq search/autocomplete UI
-    return !(targetEl && targetEl.closest('.cp__cmdk, #ui__ac'))
+    // Only react to in-place text node updates inside Logseq search/autocomplete UI, and to the
+    // Linked References count, which is all that changes while that section is folded (T-21261).
+    return !targetEl?.closest('.cp__cmdk, #ui__ac, .page-linked .foldable-title h2')
   }
 
   const isPluginNode = (node: Node): boolean =>
@@ -117,6 +118,8 @@ export class HostDomObserver {
         }
         // U-116: after the sidebar mounts it depends on.
         this.pageViews.syncCloneIndicators()
+        // T-21261: also after the Block 1 marks above.
+        this.pageViews.syncLinkedReferences()
         if (this.searchResults && mutations.some(mutationTouchesSearchUi)) {
           this.searchResults.scan()
         }
@@ -146,6 +149,7 @@ export class HostDomObserver {
     this.topbar?.ensureInjected()
     syncReferenceEntityProps(this.doc)
     this.referenceComments?.sync()
+    this.pageViews.syncLinkedReferences()
     void this.pageViews.sync()
     // After what hides native blocks: links in those get no pill.
     this.inlinePills.scan()

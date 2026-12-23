@@ -495,6 +495,8 @@ async function main(): Promise<void> {
     const change = store.lastChange
     referenceComments.sync()
     pageViews.refreshMounted()
+    // Before `inlinePills.scan()`: links in what this shows again get their pills there.
+    pageViews.syncLinkedReferences()
     // Nothing else shows comments or their count.
     if (change.kind !== 'full' && isCommentsOnlyChange(change)) return
     pageIndex.invalidate()
