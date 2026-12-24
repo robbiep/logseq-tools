@@ -42,6 +42,7 @@ import { openCreateTaskModal } from './ui/createTaskDialog'
 import { installOpenModifierTracker } from './ui/inlineTitleCell'
 import { destroyLabelTextMeasurers } from './ui/labelFit'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
+import { installLogseqSearchShortcut } from './ui/logseqSearchShortcut'
 import {
   closeActiveModal,
   openConfirmDeleteModal,
@@ -551,6 +552,11 @@ async function main(): Promise<void> {
   const logFailure = (action: string) => (err: unknown) => {
     console.error(`[logseq-advanced-task-manager] ${action} failed:`, err)
   }
+  const removeSearchShortcut = installLogseqSearchShortcut(hostDoc, {
+    openSearch: async () => logseq.App.invokeExternalCommand('logseq.go/search'),
+    dismissBulkProgress: () => bulkProgress.dismiss(),
+    onError: logFailure('Opening Logseq search'),
+  })
   const reportCommandFailure = (command: string) => (err: unknown) => {
     logFailure(command)(err)
     showToast(`${command} failed. See the developer console for details.`, 'error')
@@ -816,6 +822,7 @@ async function main(): Promise<void> {
     store.setPageMovedListener(null)
     bulkProgress.destroy()
     removeOpenModifierTracker()
+    removeSearchShortcut()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
     // Last, once nothing can fit pills again (that would re-attach it): the fits' one

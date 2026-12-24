@@ -384,6 +384,7 @@ Applies anywhere a rendered `a.page-ref` links to a Task (`Tasks/(T-N) ...`) or 
   - **Pencil (rename) button:** Opens an anchored rename popover (with `[[` page autocomplete) that renames the entity (Section 2.3).
   - **Hover tooltip (short delay):** Compact summary — Tasks: Status, Project, Priority, Due (red when overdue); Projects: Status, Priority, Target (red when overdue).
 - **Logseq search integration:** Task/Project results in Logseq search (`Cmd+K`) and `[[` autocomplete render as status icon + ticket ID + title instead of the raw `Tasks/(T-N) …` name, preserving Logseq's match highlighting.
+  - **`Cmd+K` (`Ctrl+K` on Windows/Linux) always opens Logseq search (T-21274):** also while a plugin picker, popover, menu, dialog or drawer is open (all are closed first, dropping unsaved input as `Esc` would; a running bulk update continues, only its progress dialog is hidden), while rows are selected (the selection stays), and from any plugin text field or comment. Drafts in the page's Comments section are kept; an inline title edit is saved, as on any loss of focus. Presses with `Shift` or `Alt`, during IME composition, and `Ctrl+K` on macOS are left alone. All other keys stay isolated from Logseq as before.
 
 ---
 
@@ -685,6 +686,7 @@ logseq-advanced-task-manager/
     │   ├── labelColorPalette.ts         # Label / option color editor
     │   ├── labelFit.ts                  # Shared rule for which pills fit a width (+N)
     │   ├── listNavigation.ts            # Keyboard navigation for list pickers
+    │   ├── logseqSearchShortcut.ts      # Cmd+K / Ctrl+K in plugin UI closes it and opens Logseq search
     │   ├── metaPill.ts                  # Header property pill
     │   ├── modalPickerFields.ts         # Property fields of the New Project modal
     │   ├── modals.ts                    # Dialog shell; Create Project, Promote, Delete, Ticket Conflict, Remove Sorting, Delete Status dialogs
