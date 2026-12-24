@@ -1274,6 +1274,9 @@ export interface EntityListFilterOptions {
  * the place of the Tasks Hub's status-group tabs (`filterTasksForHierarchicalTab`), but as an
  * explicit filter: ancestors failing it are left out here and drawn as read-only context rows.
  *
+ * A status filter takes precedence over the status groups: every page starts with Backlog + Active, so
+ * picking only `Complete` would otherwise show nothing.
+ *
  * `showClosedSubtasks` adds the Closed subtasks a status-group filter without Closed leaves out:
  * on a Task page as normal matches, on a Project page nested under a task that matches. They must
  * pass every other filter. Without such a filter Closed tasks show anyway and it changes nothing.
@@ -1292,7 +1295,7 @@ export function filterTasksForEntityList(
     opts.today,
     opts.dateFormat
   )
-  const wantedGroups = new Set(filters.statusGroups.map((g) => g.toLowerCase()))
+  const wantedGroups = new Set(filters.statuses.length > 0 ? [] : filters.statusGroups.map((g) => g.toLowerCase()))
   const groupOf = (t: TaskRecord) => resolveStatusGroup('task', t.status, settings)
   const isMatch = (t: TaskRecord) => {
     const group = groupOf(t)

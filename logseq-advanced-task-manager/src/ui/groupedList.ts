@@ -195,6 +195,11 @@ export interface ReorderTasksRequest {
    * the next key. Pointer drops leave the parent's expanded / collapsed state as it was.
    */
   expandTargetParent?: boolean
+  /**
+   * The list is flat (nested subtasks off), so its rows say nothing about parents: the drop changes
+   * the order and the group's value only.
+   */
+  keepParents?: boolean
 }
 
 export interface GroupedListOptions {
@@ -294,10 +299,15 @@ export async function applyTaskDropMutations(
     rootParentTaskName?: string | null
   }
 ): Promise<void> {
-  const effectiveNames = filterEffectiveMovedTasks(req.draggedTaskNames, ctx.store.tasksByLower)
+  // A subtask always has its parent's project, so only a move to another project may unparent it.
+  const keepParents = Boolean(req.keepParents) && groupBy !== 'project'
+  if (keepParents && !req.isCrossGroup) return
+  const effectiveNames = keepParents
+    ? req.draggedTaskNames
+    : filterEffectiveMovedTasks(req.draggedTaskNames, ctx.store.tasksByLower)
   if (effectiveNames.length === 0) return
   // One batched store notification for the whole multi-task drop (not one re-render per task).
-  await ctx.store.batch(() => applyTaskDropMutationsUnbatched(ctx, req, groupBy, effectiveNames, opts))
+  await ctx.store.batch(() => applyTaskDropMutationsUnbatched(ctx, req, groupBy, effectiveNames, { ...opts, keepParents }))
 }
 
 async function applyTaskDropMutationsUnbatched(
@@ -305,9 +315,10 @@ async function applyTaskDropMutationsUnbatched(
   req: ReorderTasksRequest,
   groupBy: HubGroupBy,
   effectiveNames: readonly string[],
-  opts?: {
+  opts: {
     expandedSubtasks?: Set<string>
     rootParentTaskName?: string | null
+    keepParents: boolean
   }
 ): Promise<void> {
   /** What a task dropped among `req.targetGroup`'s root rows takes over from that group. */
@@ -336,12 +347,21 @@ async function applyTaskDropMutationsUnbatched(
     return {}
   }
 
+  if (opts.keepParents) {
+    for (const name of effectiveNames) {
+      const task = ctx.store.getTask(name)
+      const patch = task ? groupPatch(task) : {}
+      if (task && Object.keys(patch).length > 0) await ctx.mutations.updateTaskFields(task.originalName, patch)
+    }
+    return
+  }
+
   if (req.targetParentName) {
     const targetParent = ctx.store.getTask(req.targetParentName)
     if (!targetParent) return
     // A Task page's root rows are its task's children: a drop there also joins the group.
-    const isRootParent = (opts?.rootParentTaskName ?? '').toLowerCase() === targetParent.lowerName
-    if (req.expandTargetParent && opts?.expandedSubtasks && !isRootParent) {
+    const isRootParent = (opts.rootParentTaskName ?? '').toLowerCase() === targetParent.lowerName
+    if (req.expandTargetParent && opts.expandedSubtasks && !isRootParent) {
       opts.expandedSubtasks.add(targetParent.lowerName)
     }
 
@@ -1523,6 +1543,65 @@ interface QuickAddRowOptions {
   activeControllers: PageAutocompleteController[]
 }
 
+/** What a quick-add input holds while its task is being created, and the input that replaced it. */
+const submittingQuickAdds = new WeakSet<HTMLInputElement>()
+const quickAddReplacements = new WeakMap<HTMLInputElement, HTMLInputElement>()
+
+/** The input now shown for `input`'s row, after any re-renders. */
+function latestQuickAddInput(input: HTMLInputElement): HTMLInputElement {
+  let cur = input
+  for (let next = quickAddReplacements.get(cur); next; next = quickAddReplacements.get(cur)) cur = next
+  return cur
+}
+
+/** The row's identity across renders: its `+` button's hook attribute (group key or parent ticket). */
+function quickAddRowKey(input: HTMLInputElement): string | null {
+  const button = input.closest('.latm-quick-add-row')?.querySelector('.latm-quick-add-icon')
+  for (const name of ['data-latm-quick-add-modal-btn', 'data-latm-add-subtask-modal-btn']) {
+    const value = button?.getAttribute(name)
+    if (value != null) return `${name} ${value}`
+  }
+  return null
+}
+
+const quickAddInputs = (root: ParentNode) =>
+  Array.from(root.querySelectorAll<HTMLInputElement>('.latm-quick-add-input'))
+
+/**
+ * Reads the quick-add text and cursor in `root` before its lists are thrown away. Call the returned
+ * function with the new, attached root to put them back in the same groups' / parents' rows.
+ */
+export function captureQuickAddInputs(root: HTMLElement): (nextRoot: HTMLElement) => void {
+  const active = root.ownerDocument.activeElement
+  const drafts = new Map<
+    string,
+    { input: HTMLInputElement; value: string; selection: [number | null, number | null] | null }
+  >()
+  for (const input of quickAddInputs(root)) {
+    const key = quickAddRowKey(input)
+    const submitting = submittingQuickAdds.has(input)
+    // A submitted title is no draft: it would be added twice.
+    const value = submitting ? '' : input.value
+    const focused = input === active
+    if (key && (value || focused || submitting)) {
+      drafts.set(key, { input, value, selection: focused ? [input.selectionStart, input.selectionEnd] : null })
+    }
+  }
+  return (nextRoot) => {
+    if (drafts.size === 0) return
+    for (const input of quickAddInputs(nextRoot)) {
+      const draft = drafts.get(quickAddRowKey(input) ?? '')
+      if (!draft) continue
+      quickAddReplacements.set(draft.input, input)
+      input.value = draft.value
+      if (!draft.selection) continue
+      input.focus({ preventScroll: true })
+      const [start, end] = draft.selection
+      input.setSelectionRange(start ?? input.value.length, end ?? input.value.length)
+    }
+  }
+}
+
 /** The inline "add a task" row of a group and of an expanded task's subtasks. */
 function createQuickAddRow(ctx: UiContext, opts: QuickAddRowOptions): { row: HTMLElement; input: HTMLInputElement } {
   const { doc } = ctx
@@ -1573,15 +1652,27 @@ function createQuickAddRow(ctx: UiContext, opts: QuickAddRowOptions): { row: HTM
       ctx.showToast('Please enter a valid task title.', 'warning')
       return
     }
+    const hadFocus = doc.activeElement === input
+    let failed = false
     try {
+      submittingQuickAdds.add(input)
       input.disabled = true
       const res = await ctx.mutations.createTask({ title, ...opts.getDefaults() })
       input.value = ''
       if (res.titleChanged) ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
     } catch (err) {
+      failed = true
       showFailureToast(ctx, err, 'Could not create task')
     } finally {
+      submittingQuickAdds.delete(input)
       input.disabled = false
+      // The list may have been rendered again meanwhile: the row's next title goes in its new input.
+      const latest = latestQuickAddInput(input)
+      if (failed && !latest.value) latest.value = title
+      // Disabling it dropped the focus. Leave it alone if the user has moved on.
+      if (hadFocus && latest.isConnected && (!doc.activeElement || doc.activeElement === doc.body)) {
+        latest.focus({ preventScroll: true })
+      }
     }
   }
   input.addEventListener('keydown', (e) => void onKeydown(e))

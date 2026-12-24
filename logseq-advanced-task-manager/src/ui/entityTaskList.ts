@@ -1,4 +1,10 @@
 import { readEntityListView, saveEntityListView } from '../data/entityListViews'
+import {
+  getActiveCustomPropertyFilters,
+  getCustomPropertyFilterChoices,
+  hasOptions,
+  setCustomPropertyFilterTokens,
+} from '../model/customProperties'
 import { deriveEntityListCreationDefaults, type EntityListView } from '../model/entityListView'
 import { filterTasksForEntityList } from '../model/query'
 import type { EntityRecord, EntityType, FilterState, ProjectRecord, TaskRecord } from '../model/types'
@@ -52,6 +58,33 @@ export interface LiveEntityListView {
 /** The view each header container shows, kept across its re-renders. */
 const liveViews = new WeakMap<HTMLElement, LiveEntityListView>()
 
+/**
+ * `filter` without the statuses, labels and options the graph no longer has. A rename or delete
+ * rewrites the views saved on this computer only, so one synced from another computer leaves values
+ * here that match nothing and have no pill in the Filter popover to remove them with.
+ */
+function dropUnknownFilterValues(ctx: UiContext, filter: FilterState): FilterState {
+  const { store } = ctx
+  // Before both are read, statuses and options are the built-in defaults and most labels are unknown.
+  if (!store.hasSettledGraphState || !store.hasHydratedGraph) return filter
+  const { taskStatuses, customProperties } = store.settings
+  const next: FilterState = {
+    ...filter,
+    statuses: filter.statuses.filter((name) => taskStatuses.some((s) => s.name === name)),
+    labels: filter.labels.filter((label) => store.allLabels.has(label)),
+  }
+  for (const { def, tokens } of getActiveCustomPropertyFilters(filter.customFilters, customProperties, 'task')) {
+    // Other types offer only some of the values in use, so a missing one may still exist.
+    if (!hasOptions(def.type)) continue
+    const known = new Set(
+      getCustomPropertyFilterChoices(def, store.getAllTasks()).map((choice) => choice.token.toLowerCase())
+    )
+    const kept = tokens.filter((token) => known.has(token.toLowerCase()))
+    next.customFilters = setCustomPropertyFilterTokens(next.customFilters, def.key, kept)
+  }
+  return next
+}
+
 /** The list view of `entity`'s page in the header rendered into `owner`; read when it is a new page. */
 export function getLiveEntityListView(ctx: UiContext, owner: HTMLElement, entity: EntityRecord): LiveEntityListView {
   const { ticketId, entityType } = entity
@@ -60,12 +93,14 @@ export function getLiveEntityListView(ctx: UiContext, owner: HTMLElement, entity
   const key = `${ticketId} ${graphUrl ?? ''}`
   const known = liveViews.get(owner)
   if (known?.key === key) return known
+  const view = readEntityListView(ctx.doc, graphUrl ?? '', ticketId, entityType)
+  view.filter = dropUnknownFilterValues(ctx, view.filter)
   const live: LiveEntityListView = {
     key,
     graphUrl,
     ticketId,
     entityType,
-    view: readEntityListView(ctx.doc, graphUrl ?? '', ticketId, entityType),
+    view,
     tableScrollLeft: 0,
   }
   liveViews.set(owner, live)

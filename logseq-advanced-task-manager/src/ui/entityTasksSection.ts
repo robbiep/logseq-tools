@@ -14,6 +14,7 @@ import {
 import { observeElementResize } from './fitDom'
 import { bindGroupScrollSync } from './groupScrollSync'
 import {
+  captureQuickAddInputs,
   clearGroupedListResources,
   patchGroupedList,
   renderGroupedList,
@@ -158,6 +159,8 @@ export interface EntityTasksSectionSnapshot {
     selectionEnd: number | null
     selectionDirection: 'forward' | 'backward' | 'none' | null
   } | null
+  /** Puts unsaved quick-add titles, and the cursor in one, back into the new list. */
+  restoreQuickAdds: (section: HTMLElement) => void
 }
 
 function tasksSectionEntityKey(entity: Pick<EntityRecord, 'entityType' | 'ticketId'>): string {
@@ -165,7 +168,7 @@ function tasksSectionEntityKey(entity: Pick<EntityRecord, 'entityType' | 'ticket
 }
 
 /**
- * Captures the Tasks/Subtasks scroll position and active search input focus/selection from
+ * Captures the Tasks/Subtasks scroll position, search input cursor and quick-add titles from
  * `container` before a header re-render tears down its DOM. Returns `null` when `container` does
  * not currently hold a section for `entity`.
  */
@@ -193,13 +196,20 @@ export function captureEntityTasksSectionState(
         }
       : null
 
-  return { entityKey, scrollTop, pageScroll: captureScrollPosition(section), rowLayout, searchFocus }
+  return {
+    entityKey,
+    scrollTop,
+    pageScroll: captureScrollPosition(section),
+    rowLayout,
+    searchFocus,
+    restoreQuickAdds: captureQuickAddInputs(section),
+  }
 }
 
 /**
  * Restores a snapshot from `captureEntityTasksSectionState` after the rebuilt header has been
  * attached to `container`, keeping the list's and the page's scroll position, scroll edge shadows,
- * and search input cursor intact across store-triggered re-renders.
+ * search input cursor and unsaved quick-add titles intact across store-triggered re-renders.
  */
 export function restoreEntityTasksSectionState(
   container: HTMLElement,
@@ -222,6 +232,7 @@ export function restoreEntityTasksSectionState(
   liveSections.get(container)?.syncListSize()
   // After the row heights: an unfurled list's rows make up most of the page's height.
   if (snapshot.pageScroll) restoreScrollPosition(snapshot.pageScroll)
+  snapshot.restoreQuickAdds(section)
 
   if (snapshot.searchFocus) {
     const input = section.querySelector<HTMLInputElement>('[data-latm-tasks-search-input]')

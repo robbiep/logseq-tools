@@ -299,6 +299,66 @@ describe('quick-add rows', () => {
   })
 })
 
+describe.each(KINDS)('a quick-add title on a %s page', (kind) => {
+  const input = () => q<HTMLInputElement>('.latm-group-body > .latm-quick-add-row .latm-quick-add-input')!
+  const enter = () =>
+    input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  /** `createTask`, settled by the test, with the store change that renders the header again. */
+  const deferCreate = () => {
+    let settleCreate!: (ok: boolean) => void
+    vi.mocked(ctx.mutations.createTask).mockImplementation(
+      ({ title }) =>
+        new Promise((resolve, reject) => {
+          settleCreate = (ok) =>
+            ok ? resolve({ task: row(kind, 9, { title }), titleChanged: false }) : reject(new Error('no'))
+        })
+    )
+    return (ok: boolean) => settleCreate(ok)
+  }
+
+  it('survives a store update with its cursor', () => {
+    mount(kind, [row(kind, 1)])
+    const before = input()
+    before.focus()
+    before.value = 'Half typed'
+    before.setSelectionRange(4, 6)
+    ctx.store.upsertLocalEntity({ ...ctx.store.getAllTasks().at(-1)!, title: 'Renamed' })
+    render()
+    expect(input()).not.toBe(before)
+    expect(input().value).toBe('Half typed')
+    expect(document.activeElement).toBe(input())
+    expect([input().selectionStart, input().selectionEnd]).toEqual([4, 6])
+  })
+
+  it('is ready for the next one after Enter, without repeating the first', async () => {
+    mount(kind, [row(kind, 1)])
+    const finish = deferCreate()
+    input().focus()
+    input().value = 'First'
+    enter()
+    // The new task's store update comes before `createTask` is done; jsdom keeps a disabled
+    // input focused, unlike browsers.
+    ;(document.activeElement as HTMLElement).blur()
+    render()
+    expect(input().value).toBe('')
+    finish(true)
+    await settle()
+    expect(input().value).toBe('')
+    expect(document.activeElement).toBe(input())
+  })
+
+  it('comes back when creating the task fails', async () => {
+    mount(kind, [row(kind, 1)])
+    const finish = deferCreate()
+    input().value = 'First'
+    enter()
+    render()
+    finish(false)
+    await settle()
+    expect(input().value).toBe('First')
+  })
+})
+
 describe('dragging', () => {
   const pointer = (type: string, y: number) => {
     const Ctor = (globalThis as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? MouseEvent
@@ -337,6 +397,37 @@ describe('dragging', () => {
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(moved.originalName, { status: target.status })
   })
 
+  /** Turns `Show nested subtasks` off. */
+  const flatten = () => {
+    const chk = all('label', open('display'))
+      .find((l) => l.textContent!.includes('Show nested subtasks'))!
+      .querySelector('input')!
+    chk.checked = false
+    chk.dispatchEvent(new Event('change'))
+    closeAllPopovers()
+  }
+
+  it.each(KINDS)('in a flat list on a %s page keeps every parent', async (kind) => {
+    const top = row(kind, 1)
+    const child = row(kind, 2, { parentTask: top.originalName })
+    mount(kind, [top, child, row(kind, 3, { status: 'In Progress' })])
+    groupBy('status')
+    flatten()
+    layOut()
+    // Reordered within its group, next to its own parent.
+    const mates = tickets().filter((t) => t !== 'T-3')
+    const [first, last] = mates
+    await drag(last!, tickets().indexOf(first) * ROW_PX + 2)
+    expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
+    expect(ctx.mutations.updateTaskOrders).toHaveBeenCalled()
+
+    // Into another group: only the group's value changes.
+    await drag('T-2', tickets().indexOf('T-3') * ROW_PX + 2)
+    expect(vi.mocked(ctx.mutations.updateTaskFields).mock.calls).toEqual([
+      [child.originalName, { status: 'In Progress' }],
+    ])
+  })
+
   it('in a sorted list asks first, then removes the saved sort', async () => {
     mount('task', [row('task', 1, { title: 'A' }), row('task', 2, { title: 'B' }), row('task', 3, { title: 'C' })])
     pick('display', '[data-latm-sort-opt="name"]')
@@ -351,6 +442,47 @@ describe('dragging', () => {
 })
 
 describe('renamed and deleted filter values', () => {
+  it('synced from another computer are dropped when the page opens', () => {
+    const team = {
+      key: 'team',
+      label: 'Team',
+      type: 'select' as const,
+      appliesTo: 'task' as const,
+      options: [{ value: 'Core' }],
+    }
+    const view = createDefaultEntityListView('project')
+    saveEntityListView(document, GRAPH, 'P-1', 'project', {
+      ...view,
+      filter: {
+        ...view.filter,
+        statuses: ['TODO', 'Renamed'],
+        labels: ['bug', 'gone'],
+        customFilters: { team: ['Core', 'Old'] },
+      },
+    })
+    const store = createMockStore({
+      tasks: [row('project', 1, { labels: ['bug'] })],
+      projects: [project],
+      settings: { customProperties: [team] },
+    })
+    store.lastHydratedGraphUrl = GRAPH
+    ctx = createMockUiContext({ store })
+    const count = () => {
+      container.remove()
+      container = document.createElement('div')
+      document.body.appendChild(container)
+      renderProjectHeader(container, ctx, project, projectViewState())
+      return badge()
+    }
+    // Until the graph's settings and tasks are read, nothing is known to be gone.
+    store.hasHydratedGraph = false
+    expect(count()).toBe('8')
+    vi.spyOn(store, 'hasSettledGraphState', 'get').mockReturnValue(true)
+    expect(count()).toBe('8')
+    store.hasHydratedGraph = true
+    expect(count()).toBe('5')
+  })
+
   it('are rewritten in the open page and in saved views', async () => {
     const store = createMockStore({ tasks: [parent], projects: [project], version: 1 })
     store.lastHydratedGraphUrl = GRAPH

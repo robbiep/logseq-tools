@@ -81,8 +81,9 @@ export function deriveEntityListCreationDefaults(
   opts: { today?: Date; dateFormat?: string } = {}
 ): TaskCreationDefaults {
   const defaultStatus = resolveStatusDefinition('task', getDefaultStatusName('task', settings), settings)
-  const allowsDefault =
-    filter.statuses.length === 0 &&
+  // Chosen statuses take precedence over the groups, as in `filterTasksForEntityList`.
+  const ignoreGroups =
+    filter.statuses.length > 0 ||
     filter.statusGroups.some((g) => g.toLowerCase() === defaultStatus.group.toLowerCase())
-  return deriveTaskDefaultsFromFilter(allowsDefault ? { ...filter, statusGroups: [] } : filter, settings, opts)
+  return deriveTaskDefaultsFromFilter(ignoreGroups ? { ...filter, statusGroups: [] } : filter, settings, opts)
 }

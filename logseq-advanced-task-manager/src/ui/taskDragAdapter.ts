@@ -56,6 +56,11 @@ export interface TaskDrop {
    * the next key. Pointer drops leave the parent's expanded / collapsed state as it was.
    */
   expandTargetParent?: boolean
+  /**
+   * The list is flat (nested subtasks off), so its rows say nothing about parents: the drop changes
+   * the order and the group's value only.
+   */
+  keepParents?: boolean
   /** Pointer drops only. */
   indicator?: DropIndicator
 }
@@ -114,7 +119,7 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
   const recordOf = (lower: string): TaskRecord | null =>
     sourceGroup ? deps.getTaskRecord(lower, sourceGroup) : null
   const draggedHasParentOtherThan = (parentLower: string | null): boolean =>
-    draggingLowers.some((n) => (recordOf(n)?.parentTask?.toLowerCase() ?? null) !== parentLower)
+    showSubtasks && draggingLowers.some((n) => (recordOf(n)?.parentTask?.toLowerCase() ?? null) !== parentLower)
 
   const findTargetGroupEntry = (clientY: number): TaskDragGroup | null => {
     const groups = deps.groups()
@@ -132,6 +137,10 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
     }
     return best
   }
+
+  /** Rows `lowers` can't be dropped on: in a flat list a task may go next to its own subtasks. */
+  const forbiddenTargets = (lowers: Iterable<string>): Set<string> =>
+    showSubtasks ? collectForbiddenDropTargets(lowers, deps.allTasks()) : new Set(lowers)
 
   /** The row, add-subtask row or group under the pointer, or `undefined` (rect scan). */
   const hitTest = (
@@ -483,7 +492,7 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
     const rendered = deps.entries()
     const curIdx = rendered.findIndex((r) => r.lowerName === entry.lowerName)
     if (curIdx === -1) return null
-    const forbidden = () => collectForbiddenDropTargets([entry.lowerName], deps.allTasks())
+    const forbidden = () => forbiddenTargets([entry.lowerName])
 
     if (dir === 'right' && showSubtasks) {
       let prevSibling: TaskDragEntry | null = null
@@ -594,7 +603,7 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
       sourceGroup = deps.entry(key)?.group.group ?? null
       draggingLowers = [...moved]
       draggingLowerSet = new Set(moved)
-      forbiddenTargetLowers = collectForbiddenDropTargets(draggingLowerSet, deps.allTasks())
+      forbiddenTargetLowers = forbiddenTargets(draggingLowerSet)
       rowHitMap = new WeakMap()
       addRowHitMap = new WeakMap()
       groupHitMap = new WeakMap()
@@ -638,6 +647,7 @@ export function createTaskDragAdapter(deps: TaskDragDeps): DragAdapter<TaskDrop>
         isCrossGroup: drop.isCrossGroup,
         isParentChange: drop.isParentChange,
         expandTargetParent: drop.expandTargetParent,
+        keepParents: showSubtasks ? undefined : true,
       })
     },
     describe(key) {

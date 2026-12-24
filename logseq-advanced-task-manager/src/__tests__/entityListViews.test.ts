@@ -144,6 +144,10 @@ describe('filterTasksForEntityList', () => {
     expect(run({ statusGroups: [] }).ids).toEqual([1, 2, 3, 4, 5])
   })
 
+  it('lets a chosen status win over the default groups', () => {
+    expect(run({ statuses: ['Complete'] }).ids).toEqual([2, 4, 5])
+  })
+
   it('on a Project page, Show Closed adds closed subtasks below matching tasks only', () => {
     expect(run({}, { showClosedSubtasks: true })).toEqual({ ids: [1, 2, 3], primary: [1] })
     expect(run({}, { showClosedSubtasks: true, showSubtasks: false }).ids).toEqual([1])
@@ -168,6 +172,7 @@ describe('deriveEntityListCreationDefaults', () => {
   it('takes a status from a filter the default status fails, and other filtered values', () => {
     expect(derive({ statusGroups: ['closed'] }).status).toBe('Complete')
     expect(derive({ statuses: ['In Progress'] }).status).toBe('In Progress')
+    expect(derive({ statuses: ['Complete', 'In Progress'] }).status).toBe('Complete')
     expect(derive({ priorities: ['High'], labels: ['bug'] })).toMatchObject({ priority: 'High', labels: ['bug'] })
   })
 })
