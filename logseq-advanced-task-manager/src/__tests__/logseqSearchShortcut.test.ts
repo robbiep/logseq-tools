@@ -198,6 +198,30 @@ describe('open plugin UI', () => {
     }
   })
 
+  it('keeps a bulk progress dialog that is not shown yet from opening over the search', () => {
+    vi.useFakeTimers()
+    const dialog = new BulkProgressDialog(document, { showDelayMs: 10 })
+    try {
+      dismissBulkProgress.mockImplementation(() => dialog.dismiss())
+      addPluginField()
+      // With no batch running, the press must not hide the next one.
+      expectSearchOpens()
+      dialog.handle({ id: 1, total: 5, completed: 1, done: false })
+      expectSearchOpens({}, addPluginField())
+      vi.advanceTimersByTime(10)
+      expect(dialogs()).toHaveLength(0)
+
+      dialog.handle({ id: 1, total: 5, completed: 5, done: true })
+      expectSearchOpens({}, addPluginField())
+      dialog.handle({ id: 2, total: 5, completed: 1, done: false })
+      vi.advanceTimersByTime(10)
+      expect(dialogs()).toHaveLength(1)
+    } finally {
+      dialog.destroy()
+      vi.useRealTimers()
+    }
+  })
+
   it('drops a page search that is still running', async () => {
     const input = addPluginField()
     let finish!: () => void

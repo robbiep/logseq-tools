@@ -62,9 +62,9 @@ export class BulkProgressDialog {
     }
   }
 
-  /** Hides the open dialog for the rest of its batch; the operations go on. */
+  /** Hides the dialog, shown or still to come, for the rest of its batch; the operations go on. */
   public dismiss(): void {
-    if (!this.backdrop) return
+    if (this.batch.size === 0) return
     this.dismissed = true
     this.close()
   }
