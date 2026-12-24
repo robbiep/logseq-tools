@@ -45,6 +45,7 @@ import {
 import { clearGroupedListResources } from './groupedList'
 import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderTextFit } from './headerLabelsFit'
 import { createPriorityIcon, createStatusIcon } from './icons'
+import { onDiscardInput } from './inputDiscard'
 import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
@@ -292,6 +293,11 @@ function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeade
       endEdit()
       releaseAutocomplete()
     }
+    const cancel = () => {
+      if (finished) return
+      discard()
+      showTitle()
+    }
     const commit = async (source: 'enter' | 'blur') => {
       if (finished) return
       if (hasUnclosedWikiLink(input.value)) {
@@ -351,10 +357,10 @@ function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeade
         void commit('enter')
       } else if (e.key === 'Escape') {
         e.preventDefault()
-        discard()
-        showTitle()
+        cancel()
       }
     })
+    onDiscardInput(input, cancel)
     input.addEventListener('blur', () => {
       // Already committed or cancelled: a blur from the input being swapped out is ignored.
       if (finished) return

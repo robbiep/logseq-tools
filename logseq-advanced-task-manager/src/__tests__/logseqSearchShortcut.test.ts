@@ -13,6 +13,7 @@ import { openLabelsPicker } from '../ui/pickers'
 import { closeAllPopovers, hasAnyActivePopover, registerActivePopover } from '../ui/popoverManager'
 import { toAnchorRect } from '../ui/popoverPosition'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
+import { renderTaskHeader } from '../ui/taskHeader'
 import { cleanUpComments, comment, commentsBox, createCommentsEnv } from './helpers/commentHarness'
 import {
   createMockStore,
@@ -247,6 +248,7 @@ describe('open plugin UI', () => {
 
 describe('in the Tasks Hub', () => {
   let manager: PageViewsManager
+  let ctx: UiContext
 
   beforeEach(async () => {
     const page = { originalName: 'Tasks Hub', name: 'tasks hub' }
@@ -256,7 +258,8 @@ describe('in the Tasks Hub', () => {
       projects: [createProjectRecord({ numericId: 1, title: 'Beta', status: 'Active' })],
       version: 1,
     })
-    manager = new PageViewsManager(createMockUiContext({ store, todoSync: createMockTodoSync({}, store) }))
+    ctx = createMockUiContext({ store, todoSync: createMockTodoSync({}, store) })
+    manager = new PageViewsManager(ctx)
     document.body.innerHTML = `<div id="main-content-container"><div class="page relative"><div class="relative">
       <div class="ls-page-title"><span class="title">Tasks Hub</span></div>
       <div class="page-blocks-inner"></div></div></div></div>`
@@ -271,6 +274,66 @@ describe('in the Tasks Hub', () => {
     document.querySelector<HTMLInputElement>('[data-latm-row-select]')!.click()
     expect(document.querySelector('.latm-has-selection')).not.toBeNull()
     expectSearchOpens({}, document.body)
+  })
+
+  it('drops an inline title edit without renaming', () => {
+    const rename = vi.spyOn(ctx.mutations, 'renameEntity')
+    document.querySelector<HTMLElement>('[data-latm-row-title-area]')!.click()
+    const input = document.querySelector<HTMLInputElement>('[data-latm-row-title-input]')!
+    input.value = 'Renamed'
+    expectSearchOpens({}, input)
+    expect(rename).not.toHaveBeenCalled()
+    expect(input.isConnected).toBe(false)
+    expect(document.querySelector('[data-latm-row-title-area]')?.textContent).toContain('Alpha')
+  })
+
+  it('empties the quick-add field without creating a task', () => {
+    const create = vi.spyOn(ctx.mutations, 'createTask')
+    const input = document.querySelector<HTMLInputElement>('.latm-quick-add-input')!
+    input.focus()
+    input.value = 'New one'
+    expectSearchOpens({}, input)
+    expect(input.value).toBe('')
+    expect(create).not.toHaveBeenCalled()
+  })
+})
+
+describe('fields that save on blur', () => {
+  it.each(['Renamed', 'Unfinished [[link', ''])('drops the page title edit %j', (value) => {
+    const store = createMockStore()
+    const ctx = createMockUiContext({ store })
+    const rename = vi.spyOn(ctx.mutations, 'renameEntity')
+    const toast = vi.spyOn(ctx, 'showToast')
+    const container = document.body.appendChild(document.createElement('div'))
+    container.setAttribute('data-latm-mount', 'header')
+    renderTaskHeader(container, ctx, createTaskRecord({ title: 'Original' }), { expandedSubtasks: new Set() })
+    container.querySelector<HTMLElement>('.latm-entity-title')!.click()
+    const input = container.querySelector('textarea')!
+    input.value = value
+    expectSearchOpens({}, input)
+    expect(rename).not.toHaveBeenCalled()
+    expect(toast).not.toHaveBeenCalled()
+    expect(container.querySelector('.latm-entity-title')?.textContent).toContain('Original')
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('drops a typed label color, also when closing the picker blurs the field', () => {
+    const onLabelColorChange = vi.fn()
+    openLabelsPicker(document, toAnchorRect(document.body.appendChild(document.createElement('button'))), {
+      selectedLabels: [],
+      availableLabels: ['Bug'],
+      labelColors: {},
+      onChange: vi.fn(),
+      onLabelColorChange,
+    })
+    document.querySelector<HTMLElement>('[data-latm-option-edit]')!.click()
+    const hex = document.querySelector<HTMLInputElement>('.latm-label-color-hex')!
+    hex.focus()
+    hex.value = '#81FDCE'
+    expectSearchOpens({}, hex)
+    // Browsers may blur a focused field when it is removed; jsdom doesn't.
+    hex.dispatchEvent(new FocusEvent('blur'))
+    expect(onLabelColorChange).not.toHaveBeenCalled()
   })
 })
 
@@ -300,29 +363,46 @@ describe('comments', () => {
   const button = (root: Element, label: string) =>
     root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
 
-  it('keeps the drafts of the page section', async () => {
+  it('drops a half-written comment and an open edit on the page', async () => {
     const { host } = await setup()
     const composer = host.querySelector<HTMLTextAreaElement>('.latm-comment-composer textarea')!
     composer.value = 'Draft'
     composer.focus()
     expectSearchOpens()
-    expect(composer.isConnected).toBe(true)
-    expect(composer.value).toBe('Draft')
+    expect(composer.value).toBe('')
+    expect(document.activeElement).toBe(document.body)
 
     button(host, 'Edit comment').click()
     const edit = host.querySelector<HTMLTextAreaElement>('[role="listitem"] textarea')!
     edit.value = 'Changed'
     edit.focus()
     expectSearchOpens()
-    expect(edit.isConnected).toBe(true)
-    expect(edit.value).toBe('Changed')
+    expect(edit.isConnected).toBe(false)
+    expect(host.querySelector('[role="listitem"]')!.textContent).toContain('Hi')
+    expect(document.activeElement).toBe(document.body)
   })
 
-  it('works from a delete confirmation, without deleting', async () => {
+  it('keeps the text of a comment that is being sent, in case that fails', async () => {
+    const { ctx, host } = await setup()
+    let fail!: (err: Error) => void
+    vi.spyOn(ctx.mutations, 'addComment').mockReturnValue(new Promise((_resolve, reject) => (fail = reject)))
+    const composer = host.querySelector<HTMLTextAreaElement>('.latm-comment-composer textarea')!
+    composer.value = 'Sent'
+    composer.focus()
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(composer.readOnly).toBe(true)
+    expectSearchOpens()
+    fail(new Error('offline'))
+    await vi.waitFor(() => expect(composer.readOnly).toBe(false))
+    expect(composer.value).toBe('Sent')
+  })
+
+  it('cancels a delete confirmation', async () => {
     const { host } = await setup()
     button(host, 'Delete comment').click()
-    expect(document.activeElement?.closest('.latm-comment-confirm')).toBeTruthy()
+    const confirm = document.activeElement!.closest<HTMLElement>('.latm-comment-confirm')!
     expectSearchOpens()
+    expect(confirm.hidden).toBe(true)
     expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(1)
   })
 

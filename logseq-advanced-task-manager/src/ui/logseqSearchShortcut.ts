@@ -1,6 +1,7 @@
 import { asHostElement, PLUGIN_UI_SELECTOR } from './dom'
 import { hasOpenLogseqDialog } from './hubSearchEscape'
 import { isLetterKey, isMacPlatform } from './hubSearchShortcut'
+import { discardFocusedInput } from './inputDiscard'
 import { closeActiveModal } from './modals'
 import { dismissPageAutocomplete } from './pageAutocomplete'
 import { closeAllPopovers } from './popoverManager'
@@ -11,8 +12,8 @@ import { closeActiveSettingsDrawer } from './settingsDrawer'
  * `Cmd+K` (`Ctrl+K` off macOS) opens Logseq's search from anywhere in the plugin's UI (T-21274).
  *
  * Popovers, dialogs and text fields keep their keys from Logseq, so its own shortcut never sees the
- * press there. This listener runs first (window, capture phase), closes whatever is open and calls
- * Logseq's search command itself. Presses that don't involve the plugin's UI are left to Logseq.
+ * press there. This listener runs first (window, capture phase), drops unsaved input, closes whatever
+ * is open and calls Logseq's search command itself. Presses that don't involve the plugin's UI are left to Logseq.
  */
 
 /** Logseq's own dialogs and search (also docked in the Right Sidebar) handle their keys. */
@@ -44,6 +45,8 @@ export function installLogseqSearchShortcut(
   }
 ): () => void {
   const closeSteps = [
+    // First: closing or blurring a field could save it.
+    () => discardFocusedInput(doc),
     dismissPageAutocomplete,
     closeAllPopovers,
     closeActiveModal,
@@ -66,7 +69,7 @@ export function installLogseqSearchShortcut(
       }
     }
     // The rest of the key press must not reach a field that stays on the page: its `keyup` would
-    // reopen the page suggestions. Drafts stay; a title edit saves, as on any blur.
+    // reopen the page suggestions.
     const active = asHostElement(doc.activeElement)
     if (active?.closest(PLUGIN_UI_SELECTOR)) active.blur()
     opts.openSearch().catch(opts.onError)
