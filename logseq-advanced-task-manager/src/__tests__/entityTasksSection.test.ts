@@ -1128,6 +1128,25 @@ describe('Show all / Show less (T-21242)', () => {
     expect(label()).toBe('Show less')
   })
 
+  it.each(['project', 'task'] as const)('%s: only Show less brings the section header into view', (kind) => {
+    const scrolledTo: Element[] = []
+    // jsdom has no `scrollIntoView`.
+    const proto = Element.prototype as { scrollIntoView?: () => void }
+    proto.scrollIntoView = function (this: Element) {
+      scrolledTo.push(this)
+    }
+    try {
+      setup(kind)
+      button()!.click()
+      expect(label()).toBe('Show less')
+      expect(scrolledTo).toEqual([])
+      button()!.click()
+      expect(scrolledTo).toEqual([sectionHeader()])
+    } finally {
+      delete proto.scrollIntoView
+    }
+  })
+
   it('keeps the page scroll position when an unfurled list or its header re-renders', () => {
     const page = document.createElement('div')
     page.style.overflowY = 'auto'
