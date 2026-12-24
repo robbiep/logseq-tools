@@ -2,7 +2,6 @@ import { DEFAULT_VIEW_SORT, projectViewSortKey, sanitizeViewSortsMap } from '../
 import { getProjectProgress } from '../model/hierarchy'
 import { createDefaultFilterState, filterTasks } from '../model/query'
 import type { HubGroupBy, ProjectRecord, SortDirection, TaskSortBy } from '../model/types'
-import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { createEntityHeaderShell, renderEntityPills } from './entityHeaderShell'
 import { latestEntity } from './entityPropertyDialogs'
@@ -17,7 +16,7 @@ import {
   TASK_SORT_OPTIONS,
   withCustomPropertySortOptions,
 } from './sortUi'
-import { createAddTaskSplitButton, createTaskInline } from './taskLinkPicker'
+import { createAddTaskSplitButton } from './taskLinkPicker'
 
 export interface ProjectViewState {
   search: string
@@ -46,7 +45,7 @@ export function renderProjectHeader(
   project: ProjectRecord,
   viewState: ProjectViewState
 ): void {
-  const { doc, store, mutations } = ctx
+  const { doc, store } = ctx
   const settings = store.settings
   const prog = getProjectProgress(project.lowerName, store.getAllTasks(), settings)
 
@@ -64,7 +63,7 @@ export function renderProjectHeader(
   )
 
   // Tasks section (`entityTasksSection.ts`). Its Add Task split button shows collapsed and
-  // expanded; the chevron links an existing task instead of opening the modal.
+  // expanded; the chevron links existing tasks instead of opening the modal.
   const addTaskBtn = createTasksActionButton(doc, {
     icon: 'plus',
     title: 'Add Task',
@@ -74,17 +73,7 @@ export function renderProjectHeader(
   const addTaskSplit = createAddTaskSplitButton(ctx, {
     owner: container,
     primary: addTaskBtn,
-    getTarget: () => latestEntity(ctx, project),
-    onSelect: (task) => {
-      // The task or the project may have been renamed while the popover was open.
-      const { originalName } = latestEntity(ctx, task)
-      reportFailure(
-        ctx,
-        mutations.updateTaskFields(originalName, { project: latestEntity(ctx, project).originalName })
-      )
-    },
-    onCreateNewTask: (title) =>
-      void createTaskInline(ctx, title, { project: latestEntity(ctx, project).originalName }),
+    target: project,
   })
 
   if (!viewState.selectedTasks) viewState.selectedTasks = new Set<string>()

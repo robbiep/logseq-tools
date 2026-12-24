@@ -203,18 +203,22 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
       expect(body().style.maxHeight).toBe('130px')
       expect(list().style.maxHeight).toBe('130px')
 
-      // 6 / 3: Selected takes the row the list no longer needs.
+      // 6 / 3: Selected stays at 4 rows (T-21262).
       clickLabel('F')
-      expect(body().style.maxHeight).toBe(`${5 * 32.5}px`)
+      expect(body().style.maxHeight).toBe('130px')
       expect(list().style.maxHeight).toBe(`${3 * 32.5}px`)
 
-      // Typing narrows the list to 1 row (`Create` is not offered for an exact match).
+      // Typing narrows both: no selected label matches, 1 listed one does (`Create` is not
+      // offered for an exact match).
       const input = document.querySelector<HTMLInputElement>('.latm-popover-search')!
       input.value = 'G'
       input.dispatchEvent(new Event('input'))
       expect(listNames()).toEqual(['G'])
-      expect(body().style.maxHeight).toBe(`${6 * 32.5}px`)
+      expect(section()).toBeNull()
       expect(list().style.maxHeight).toBe('32.5px')
+      input.value = 'A'
+      input.dispatchEvent(new Event('input'))
+      expect(body().style.maxHeight).toBe('32.5px')
     } finally {
       rect.mockRestore()
     }
@@ -305,10 +309,19 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
     expect(menus()).toHaveLength(0)
   })
 
-  it('filters only the unselected list and creates labels into the Selected section', () => {
+  it('filters both sections and creates labels into the Selected section', () => {
     const onChange = open(['UI'], ['Bug', 'Ops'])
     type('o')
     expect(listNames()).toEqual(['Ops', 'Create "o"'])
+    expect(section()).toBeNull()
+    type('u')
+    expect(listNames()).toEqual(['Bug', 'Create "u"'])
+    expect(checked()).toEqual(['UI'])
+    // An applied label isn't offered for creation again.
+    type('ui')
+    expect(checked()).toEqual(['UI'])
+    expect(document.querySelector('[data-latm-label-create]')).toBeNull()
+    type('')
     expect(checked()).toEqual(['UI'])
 
     type('Perf')
@@ -355,14 +368,12 @@ describe('allocateOptionPickerRows (U-17 row budget)', () => {
     [0, 0, 0, 0],
     [0, 3, 0, 3],
     [0, 12, 0, 8],
-    [8, 0, 8, 0],
-    [12, 0, 8, 0],
     [4, 5, 4, 4],
-    [5, 4, 4, 4],
-    [6, 3, 5, 3],
-    [7, 2, 6, 2],
-    [8, 1, 7, 1],
     [2, 10, 2, 6],
+    // Never more than 4 Selected rows, however much room is left (T-21262).
+    [5, 0, 4, 0],
+    [8, 1, 4, 1],
+    [6, 3, 4, 3],
     [20, 20, 4, 4],
   ])('%i selected, %i unselected → %i + %i rows', (s, u, expS, expU) => {
     expect(allocateOptionPickerRows(s, u)).toEqual({ selected: expS, unselected: expU })

@@ -1090,8 +1090,9 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   width: 560px;
 }
 
-/* Long lists scroll: rows keep their height instead of shrinking to fit. */
-.latm-task-link-picker .latm-popover-item {
+/* Long lists scroll: rows keep their height instead of shrinking to fit. (Not the Selected rows'
+   items: they shrink in width to leave room for the remove button.) */
+.latm-task-link-picker .latm-popover-list > .latm-popover-item {
   flex-shrink: 0;
 }
 
@@ -1105,19 +1106,16 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   color: var(--ls-secondary-text-color, #64748b);
 }
 
-.latm-task-link-empty {
+/* The option picker's message for a list without rows, and its pinned create row. */
+.latm-option-empty {
   padding: 8px 10px;
   font-size: 13px;
   color: var(--ls-secondary-text-color, #64748b);
 }
 
-.latm-task-link-create {
+.latm-option-pinned-create {
   padding: 4px;
   border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
-}
-
-.latm-task-link-create[hidden] {
-  display: none;
 }
 
 .latm-context-menu {
@@ -1147,7 +1145,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   user-select: none;
 }
 
-/* ---------- Option picker Selected section (U-17; labels + custom select / multi-select, U-18-1) ---------- */
+/* ---------- Option picker Selected section (U-17; every openOptionPicker, T-21262) ---------- */
 .latm-labels-selected {
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
 }
@@ -6748,28 +6746,6 @@ ${tableLayoutCss()}
 
 .latm-cprop-key-fixed {
   font-size: 12px;
-}
-
-/* Page link editor: one picker popover (like the project picker) with inline page results. */
-.latm-cprop-popover.latm-cprop-node-popover {
-  padding: 0;
-}
-
-.latm-cprop-node-chips {
-  padding: 8px 8px 0;
-}
-
-/* U-59: Page link chips are always one full-width row each; the name truncates, buttons stay right. */
-.latm-cprop-node-chips > .latm-cprop-option-chip {
-  flex: 1 1 100%;
-  width: 100%;
-  /* U-63: page names render borderless in the page picker; other option chips keep their border. */
-  border: none;
-}
-
-.latm-cprop-node-chips > .latm-cprop-option-chip > .latm-cprop-option-text {
-  flex: 1 1 auto;
-  cursor: default;
 }
 
 .latm-cprop-node-popover .latm-rename-error {

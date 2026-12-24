@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
-import { getLinkableSubtasks, getLinkableTasks, matchLinkableTasks } from '../model/query'
+import { getTaskLinkChoices, matchLinkableTasks } from '../model/query'
+import { planTaskLinks } from '../model/taskLinks'
 import type { TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
@@ -33,22 +34,37 @@ const viewState = (): ProjectViewState => ({
 })
 
 const picker = () => document.querySelector<HTMLElement>('[data-latm-mount="task-link-picker"]')
-const rows = () => Array.from(picker()!.querySelectorAll<HTMLElement>('[data-latm-link-task]'))
+/** The unselected list's task rows. */
+const rows = () => Array.from(picker()!.querySelectorAll<HTMLElement>('.latm-popover-list [data-latm-link-task]'))
 const rowIds = () => rows().map((r) => r.dataset.latmLinkTask)
+const row = (id: string) => rows().find((r) => r.dataset.latmLinkTask === id)!
+const selectedRows = () =>
+  Array.from(picker()!.querySelectorAll<HTMLElement>('[data-latm-labels-selected] [data-latm-link-task]'))
+const selectedIds = () => selectedRows().map((r) => r.dataset.latmLinkTask)
+const removeBtn = (id: string) => picker()!.querySelector<HTMLElement>(`[data-latm-label-remove="${id}"]`)!
+const clearBtn = () => picker()!.querySelector<HTMLElement>('[data-latm-labels-clear]')!
 const createRow = () => picker()!.querySelector<HTMLElement>('[data-latm-create-task]')!
-const createRowHidden = () => createRow().parentElement!.hidden
 const searchInput = () => picker()!.querySelector<HTMLInputElement>('.latm-popover-search')!
 const chevron = () => document.querySelector<HTMLElement>('[data-latm-link-task-btn]')!
 const type = (text: string) => {
   searchInput().value = text
   searchInput().dispatchEvent(new Event('input', { bubbles: true }))
 }
+const press = (key: string, init: KeyboardEventInit = {}) =>
+  searchInput().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }))
+const undo = () => press('z', { metaKey: true })
+const redo = () => press('Z', { metaKey: true, shiftKey: true })
+/** Makes the mocked link writes land in the store, like the real ones. */
+const landLinkWrites = (ctx: UiContext) =>
+  vi.mocked(ctx.mutations.updateTaskLinks).mockImplementation(async (updates) => {
+    ctx.store.upsertLocalEntities(updates.map(({ task, links }) => ({ ...ctx.store.getTask(task.originalName)!, ...links })))
+  })
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 
 describe('linkable task helpers (U-25)', () => {
   const ids = (tasks: TaskRecord[]) => tasks.map((t) => t.ticketId)
 
-  it('excludes the project\'s own tasks, also under a stale name; open tasks lead, newest first', () => {
+  it('lists every task for a project, its own ones as linked, also under a stale name; open tasks lead, newest first', () => {
     const tasks = [
       createTaskRecord({ numericId: 1, status: 'Done' }),
       createTaskRecord({ numericId: 2 }),
@@ -57,10 +73,12 @@ describe('linkable task helpers (U-25)', () => {
       createTaskRecord({ numericId: 5, project: beta.originalName }),
     ]
     const byLower = new Map([alpha, beta].map((p) => [p.lowerName, p]))
-    expect(ids(getLinkableTasks(tasks, 'P-1', DEFAULT_SETTINGS, byLower))).toEqual(['T-5', 'T-2', 'T-1'])
+    const { options, linked } = getTaskLinkChoices(tasks, alpha, DEFAULT_SETTINGS, byLower)
+    expect(ids(options)).toEqual(['T-5', 'T-4', 'T-3', 'T-2', 'T-1'])
+    expect(ids(linked)).toEqual(['T-4', 'T-3'])
   })
 
-  it('for a parent task: excludes itself, its ancestors (also under stale names) and direct subtasks', () => {
+  it('for a parent task: excludes itself and its ancestors (also under stale names); direct subtasks are linked', () => {
     const parent = createTaskRecord({ numericId: 3, title: 'Parent', parentTask: 'Tasks/(T-2) Old name' })
     const tasks = [
       createTaskRecord({ numericId: 1, title: 'Grandparent' }),
@@ -73,13 +91,15 @@ describe('linkable task helpers (U-25)', () => {
       // Missing from the Subtasks list, so it is offered again: picking it repairs its link.
       createTaskRecord({ numericId: 8, title: 'Stale child', parentTask: 'Tasks/(T-3) Old name' }),
     ]
-    expect(ids(getLinkableSubtasks(tasks, parent, DEFAULT_SETTINGS))).toEqual(['T-8', 'T-6', 'T-5', 'T-7'])
+    const { options, linked } = getTaskLinkChoices(tasks, parent, DEFAULT_SETTINGS)
+    expect(ids(options)).toEqual(['T-8', 'T-6', 'T-5', 'T-4', 'T-7'])
+    expect(ids(linked)).toEqual(['T-4'])
   })
 
   it('for a parent task in a hand-edited parent loop: terminates and excludes the loop', () => {
     const a = createTaskRecord({ numericId: 1, title: 'A', parentTask: 'Tasks/(T-2) B' })
     const b = createTaskRecord({ numericId: 2, title: 'B', parentTask: 'Tasks/(T-1) A' })
-    expect(getLinkableSubtasks([a, b], a, DEFAULT_SETTINGS)).toEqual([])
+    expect(getTaskLinkChoices([a, b], a, DEFAULT_SETTINGS)).toEqual({ options: [], linked: [] })
   })
 
   it('matches ticket ID or title case-insensitively, exact ticket ID first', () => {
@@ -90,7 +110,52 @@ describe('linkable task helpers (U-25)', () => {
     expect(ids(matchLinkableTasks(tasks, ''))).toEqual(['T-12', 'T-1'])
     expect(ids(matchLinkableTasks(tasks, 't-1'))).toEqual(['T-1', 'T-12'])
     expect(ids(matchLinkableTasks(tasks, ' DOCS '))).toEqual(['T-12'])
+    // In brackets, as in page names and picker rows.
+    expect(ids(matchLinkableTasks(tasks, '(T-1)'))).toEqual(['T-1'])
+    expect(ids(matchLinkableTasks(tasks, '(t-1) fix'))).toEqual(['T-1'])
+    expect(ids(matchLinkableTasks(tasks, '[T-12] Write'))).toEqual(['T-12'])
     expect(matchLinkableTasks(tasks, 'nope')).toEqual([])
+  })
+})
+
+describe('planTaskLinks (T-21262)', () => {
+  const parent = createTaskRecord({ numericId: 1, title: 'Parent', project: alpha.originalName })
+  const moved = createTaskRecord({
+    numericId: 2,
+    title: 'Moved',
+    project: beta.originalName,
+    parentTask: 'Tasks/(T-9) Old parent',
+  })
+  const sub = createTaskRecord({ numericId: 3, title: 'Sub', parentTask: moved.originalName })
+  const tasks = [parent, moved, sub]
+
+  it('project: sets only project::, and reverts each task to its own previous one', () => {
+    expect(planTaskLinks(tasks, alpha, [moved, sub], [parent])).toEqual({
+      apply: [
+        { task: parent, links: { project: null } },
+        { task: moved, links: { project: alpha.originalName } },
+        { task: sub, links: { project: alpha.originalName } },
+      ],
+      revert: [
+        { task: parent, links: { project: alpha.originalName } },
+        { task: moved, links: { project: beta.originalName } },
+        { task: sub, links: { project: null } },
+      ],
+    })
+  })
+
+  it("task: takes the parent's project with the whole subtree; removing only unlinks the parent", () => {
+    expect(planTaskLinks(tasks, parent, [moved], [])).toEqual({
+      apply: [
+        { task: moved, links: { parentTask: parent.originalName, project: alpha.originalName } },
+        { task: sub, links: { project: alpha.originalName } },
+      ],
+      revert: [
+        { task: moved, links: { parentTask: 'Tasks/(T-9) Old parent', project: beta.originalName } },
+        { task: sub, links: { project: null } },
+      ],
+    })
+    expect(planTaskLinks(tasks, parent, [], [moved]).apply).toEqual([{ task: moved, links: { parentTask: null } }])
   })
 })
 
@@ -107,6 +172,7 @@ describe('Project page Add Task split button (U-25)', () => {
   function mount(tasks: TaskRecord[], overrides: Partial<UiContext> = {}): UiContext {
     const store = createMockStore({ tasks, projects: [alpha, beta] })
     const ctx = createMockUiContext({ store, ...overrides })
+    landLinkWrites(ctx)
     renderProjectHeader(container, ctx, alpha, viewState())
     return ctx
   }
@@ -126,10 +192,13 @@ describe('Project page Add Task split button (U-25)', () => {
     expect(picker()).toBeNull()
   })
 
-  it('the chevron lists other tasks with status icons and their current project', async () => {
+  it('the chevron lists own tasks as Selected, then the others with their current project', async () => {
     const ctx = mount(sample())
     chevron().click()
     expect(ctx.openCreateTaskModal).not.toHaveBeenCalled()
+    expect(selectedIds()).toEqual(['T-1'])
+    expect(selectedRows()[0].querySelector('svg')).not.toBeNull()
+    expect(selectedRows()[0].querySelector('.latm-task-link-project')).toBeNull()
     expect(rowIds()).toEqual(['T-3', 'T-2'])
     expect(rows().map((r) => r.querySelector('.latm-popover-item-label')!.textContent)).toEqual([
       '[T-3] Beta task',
@@ -142,6 +211,14 @@ describe('Project page Add Task split button (U-25)', () => {
     expect(picker()!.querySelector('[data-latm-prop-action]')).toBeNull()
     await tick()
     expect(document.activeElement).toBe(searchInput())
+  })
+
+  it('is titled above the search field', () => {
+    mount(sample())
+    chevron().click()
+    expect(picker()!.getAttribute('aria-label')).toBe('Link to existing task')
+    const title = Array.from(picker()!.children).find((el) => el.textContent === 'Link to existing task')!
+    expect(title.compareDocumentPosition(searchInput()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('closes on Escape, outside mousedown and a second chevron click', async () => {
@@ -162,75 +239,198 @@ describe('Project page Add Task split button (U-25)', () => {
     expect(picker()).toBeNull()
   })
 
-  it('filters rows and offers the create row only without an exact match', () => {
+  it('filters both sections and always offers the create row', () => {
     mount(sample())
     chevron().click()
     expect(createRow().textContent).toBe('New Task...')
     type('BETA')
     expect(rowIds()).toEqual(['T-3'])
+    expect(selectedIds()).toEqual([])
     expect(createRow().textContent).toBe('Create "BETA"')
-    expect(createRowHidden()).toBe(false)
     type('free TASK')
     expect(rowIds()).toEqual(['T-2'])
-    expect(createRowHidden()).toBe(true)
-    type('t-1')
-    expect(rowIds()).toEqual([])
-    expect(picker()!.textContent).toContain('Already in this project')
-    expect(createRowHidden()).toBe(true)
+    expect(createRow().textContent).toBe('Create "free TASK"')
+    for (const query of ['t-1', '(T-1)', 'own task']) {
+      type(query)
+      expect(selectedIds()).toEqual(['T-1'])
+      expect(rowIds()).toEqual([])
+      expect(picker()!.textContent).toContain('No other matching tasks')
+      expect(createRow().textContent).toBe(`Create "${query}"`)
+    }
     type('zzz')
     expect(picker()!.textContent).toContain('No matching tasks')
-    expect(createRowHidden()).toBe(false)
+    type('')
+    expect(selectedIds()).toEqual(['T-1'])
+    expect(rowIds()).toEqual(['T-3', 'T-2'])
   })
 
-  it('links the live record of a task renamed while the popover was open', () => {
+  it('Enter never creates a duplicate of an already linked task unless the create row is picked', async () => {
+    const ctx = mount(sample())
+    chevron().click()
+    type('(T-1)')
+    press('Enter')
+    expect(ctx.mutations.createTask).not.toHaveBeenCalled()
+    expect(searchInput().value).toBe('(T-1)')
+    press('ArrowDown')
+    press('Enter')
+    await tick()
+    expect(ctx.mutations.createTask).toHaveBeenCalledExactlyOnceWith({ title: '(T-1)', project: alpha.originalName })
+  })
+
+  it('links and unlinks several tasks in one session; undo and redo restore each previous project', async () => {
+    const ctx = mount(sample())
+    const projectOf = (id: string) => ctx.store.getAllTasks().find((t) => t.ticketId === id)!.project
+    chevron().click()
+    row('T-3').click()
+    row('T-2').click()
+    removeBtn('T-1').click()
+    expect(picker()).not.toBeNull()
+    expect(selectedIds()).toEqual(['T-3', 'T-2'])
+    await tick()
+    expect(['T-1', 'T-2', 'T-3'].map(projectOf)).toEqual([null, alpha.originalName, alpha.originalName])
+
+    undo()
+    undo()
+    undo()
+    expect(selectedIds()).toEqual(['T-1'])
+    await tick()
+    expect(['T-1', 'T-2', 'T-3'].map(projectOf)).toEqual([alpha.originalName, null, beta.originalName])
+
+    redo()
+    await tick()
+    expect(projectOf('T-3')).toBe(alpha.originalName)
+    expect(selectedIds()).toEqual(['T-3', 'T-1'])
+
+    // Undone while the write before it is still running: still back to Beta, not to Alpha.
+    removeBtn('T-3').click()
+    undo()
+    undo()
+    await tick()
+    expect(projectOf('T-3')).toBe(beta.originalName)
+  })
+
+  it('Clear unlinks every task, also those the search hides; one undo restores all', async () => {
+    const tasks = Array.from({ length: 6 }, (_, i) =>
+      createTaskRecord({ numericId: i + 1, title: `Task ${i + 1}`, project: alpha.originalName })
+    )
+    const ctx = mount(tasks)
+    const linked = () => ctx.store.getAllTasks().filter((t) => t.project).length
+    chevron().click()
+    type('Task 1')
+    expect(selectedIds()).toEqual(['T-1'])
+    expect(picker()!.querySelector('.latm-labels-selected-count')!.textContent).toBe('Tasks · 1 of 6 selected')
+    clearBtn().click()
+    await tick()
+    expect(linked()).toBe(0)
+    undo()
+    await tick()
+    expect(linked()).toBe(6)
+    type('')
+    expect(selectedIds()).toHaveLength(6)
+    redo() // The typing is newer, so there is nothing left to redo.
+    await tick()
+    expect(linked()).toBe(6)
+  })
+
+  it("a task's subtasks join and leave the project with it", async () => {
+    const ctx = mount([
+      ...sample(),
+      createTaskRecord({ numericId: 4, title: 'Sub', project: beta.originalName, parentTask: 'Tasks/(T-3) Beta task' }),
+    ])
+    chevron().click()
+    row('T-3').click()
+    expect(selectedIds()).toEqual(['T-4', 'T-3', 'T-1'])
+    await tick()
+    removeBtn('T-3').click()
+    expect(selectedIds()).toEqual(['T-1'])
+    undo()
+    undo()
+    await tick()
+    expect(ctx.store.getAllTasks().filter((t) => t.project === beta.originalName)).toHaveLength(2)
+    expect(selectedIds()).toEqual(['T-1'])
+  })
+
+  it('links the live record of a task renamed while the popover was open', async () => {
     const ctx = mount(sample())
     chevron().click()
     ctx.store.renameLocalEntity('Tasks/(T-2) Free task', 'Tasks/(T-2) Renamed')
-    rows()[1].click()
-    expect(picker()).toBeNull()
-    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith('Tasks/(T-2) Renamed', {
-      project: alpha.originalName,
-    })
+    expect(row('T-2').textContent).toBe('[T-2] Renamed')
+    row('T-2').click()
+    await tick()
+    expect(ctx.mutations.updateTaskLinks).toHaveBeenCalledExactlyOnceWith([
+      { task: expect.objectContaining({ originalName: 'Tasks/(T-2) Renamed' }), links: { project: alpha.originalName } },
+    ])
   })
 
-  it('shows an error toast when linking or creating fails', async () => {
+  it('follows changes made elsewhere and closes when the project is gone', () => {
+    const ctx = mount(sample())
+    chevron().click()
+    ctx.store.upsertLocalEntity({ ...ctx.store.getTask('Tasks/(T-2) Free task')!, project: alpha.originalName })
+    expect(selectedIds()).toEqual(['T-2', 'T-1'])
+    ctx.store.removeLocalEntity(alpha.originalName)
+    expect(picker()).toBeNull()
+  })
+
+  it('shows an error toast when linking or creating fails, and goes back to the stored links', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const ctx = mount(sample())
-    vi.mocked(ctx.mutations.updateTaskFields).mockRejectedValue(new Error('disk full'))
+    vi.mocked(ctx.mutations.updateTaskLinks).mockRejectedValue(new Error('disk full'))
     vi.mocked(ctx.mutations.createTask).mockRejectedValue(new Error('no page'))
     chevron().click()
-    rows()[0].click()
+    row('T-2').click()
+    expect(selectedIds()).toEqual(['T-2', 'T-1'])
     await tick()
     expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('disk full'), 'error')
-    chevron().click()
+    expect(selectedIds()).toEqual(['T-1'])
     type('New one')
     createRow().click()
     await tick()
     expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('no page'), 'error')
+    expect(searchInput().value).toBe('New one')
     vi.restoreAllMocks()
   })
 
-  it('creates a task in the project from the typed title; an empty one only prompts', async () => {
+  it('creates a task in the project and selects it; undo unlinks it. An empty title only prompts', async () => {
     const ctx = mount(sample())
+    vi.mocked(ctx.mutations.createTask).mockImplementation(async (input) => {
+      const task = createTaskRecord({ numericId: 9, title: input.title, project: input.project })
+      ctx.store.upsertLocalEntity(task)
+      return { task, titleChanged: false }
+    })
     chevron().click()
     createRow().click()
     expect(picker()).not.toBeNull()
     expect(ctx.mutations.createTask).not.toHaveBeenCalled()
     type('  Brand new ')
     createRow().click()
-    expect(picker()).toBeNull()
+    await tick()
     expect(ctx.mutations.createTask).toHaveBeenCalledExactlyOnceWith({
       title: 'Brand new',
       project: alpha.originalName,
     })
-    await tick()
     expect(ctx.showToast).toHaveBeenCalledWith(expect.stringContaining('Brand new'), 'success')
+    expect(searchInput().value).toBe('')
+    expect(selectedIds()).toEqual(['T-9', 'T-1'])
+    expect(ctx.mutations.updateTaskLinks).not.toHaveBeenCalled()
+
+    undo()
+    await tick()
+    expect(ctx.store.getTask('Tasks/(T-9) Brand new')!.project).toBeNull()
+    expect(rowIds()).toContain('T-9')
+    redo()
+    await tick()
+    expect(ctx.store.getTask('Tasks/(T-9) Brand new')!.project).toBe(alpha.originalName)
   })
 
   it('renders long lists in chunks while scrolling', () => {
     const total = TASK_LINK_PICKER_CHUNK + 5
-    mount(Array.from({ length: total }, (_, i) => createTaskRecord({ numericId: i + 1, title: `Task ${i + 1}` })))
+    const tasks = (project: string | null, from: number) =>
+      Array.from({ length: total }, (_, i) => createTaskRecord({ numericId: from + i, title: `Task ${from + i}`, project }))
+    mount([...tasks(null, 1), ...tasks(alpha.originalName, 1000)])
     chevron().click()
+    expect(selectedRows()).toHaveLength(TASK_LINK_PICKER_CHUNK)
+    picker()!.querySelector('.latm-labels-selected-body')!.dispatchEvent(new Event('scroll'))
+    expect(selectedRows()).toHaveLength(total)
     expect(rows()).toHaveLength(TASK_LINK_PICKER_CHUNK)
     picker()!.querySelector('.latm-popover-list')!.dispatchEvent(new Event('scroll'))
     expect(rows()).toHaveLength(total)
@@ -258,7 +458,7 @@ describe('linking through the real mutations (U-25)', () => {
       const store = new TaskManagerStore()
       await store.hydrate()
       // The fake's Datalog returns no pre-blocks: load the project's Block 1 `latm` from its tree.
-      await store.refreshPages([alpha.originalName])
+      await store.refreshPages([alpha.originalName, 'Tasks/(T-1) Ship'])
       expect(store.getProject(alpha.originalName)!.tasksExpanded).toBe(true)
       const todoSync = new TodoSyncManager(store)
       const mutations = new EntityMutations(store, todoSync)
@@ -283,6 +483,13 @@ describe('linking through the real mutations (U-25)', () => {
       expect(notes).toBe('notes')
       expect(container.querySelector('[data-latm-grouped-list="true"]')!.textContent).toContain('Ship')
       expect(container.textContent).toMatch(/0\s*\/\s*1/)
+
+      // The page rendered again, but the session is still open: undo puts Beta back.
+      expect(selectedIds()).toEqual(['T-1'])
+      undo()
+      await tick(20)
+      expect(fake.inspect.contents('Tasks/(T-1) Ship')[0]).toContain(`project:: [[${beta.originalName}]]`)
+      expect(selectedIds()).toEqual([])
       expect(ctx.showToast).not.toHaveBeenCalled()
     } finally {
       restore()
@@ -320,6 +527,7 @@ describe('Task page Add Subtask split button', () => {
   function mount(target = parent): UiContext {
     const store = createMockStore({ tasks: [grand, parent, child, other, same], projects: [alpha, beta] })
     const ctx = createMockUiContext({ store })
+    landLinkWrites(ctx)
     renderTaskHeader(container, ctx, target, { expandedSubtasks: new Set() })
     return ctx
   }
@@ -328,6 +536,7 @@ describe('Task page Add Subtask split button', () => {
     const ctx = mount()
     chevron().click()
     expect(ctx.openCreateTaskModal).not.toHaveBeenCalled()
+    expect(selectedIds()).toEqual(['T-3'])
     expect(rowIds()).toEqual(['T-5', 'T-4'])
     expect(rows()[0].textContent).not.toContain('Alpha')
     expect(rows()[1].textContent).toContain('P-2 Beta')
@@ -338,40 +547,63 @@ describe('Task page Add Subtask split button', () => {
   it.each([
     ['t-2', 'This is the current task'],
     ['Grand', 'A parent of this task cannot be its subtask'],
-    ['child', 'Already a subtask of this task'],
-  ])('explains why "%s" is not listed and hides the create row', (query, message) => {
+  ])('explains why "%s" is not listed, and still offers to create it', (query, message) => {
     mount()
     chevron().click()
     type(query)
     expect(rowIds()).toEqual([])
+    expect(selectedIds()).toEqual([])
     expect(picker()!.textContent).toContain(message)
-    expect(createRowHidden()).toBe(true)
+    expect(createRow().textContent).toBe(`Create "${query}"`)
   })
 
-  it('moves the task under this one, setting its project only when it differs', () => {
+  it('shows a matching subtask in Selected and still offers the create row', () => {
+    mount()
+    chevron().click()
+    for (const query of ['child', 'T-3', '(T-3)']) {
+      type(query)
+      expect(selectedIds()).toEqual(['T-3'])
+      expect(createRow().textContent).toBe(`Create "${query}"`)
+    }
+  })
+
+  it('moves tasks under this one, setting their project only when it differs; undo restores both links', async () => {
     const ctx = mount()
     chevron().click()
-    rows()[1].click()
-    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith(other.originalName, {
-      parentTask: parent.originalName,
-      project: alpha.originalName,
-    })
-    vi.mocked(ctx.mutations.updateTaskFields).mockClear()
-    chevron().click()
-    rows()[0].click()
-    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith(same.originalName, {
-      parentTask: parent.originalName,
-    })
+    row('T-4').click()
+    row('T-5').click()
+    await tick()
+    expect(vi.mocked(ctx.mutations.updateTaskLinks).mock.calls.map(([u]) => u.map((x) => x.links))).toEqual([
+      [{ parentTask: parent.originalName, project: alpha.originalName }],
+      [{ parentTask: parent.originalName }],
+    ])
+    undo()
+    undo()
+    await tick()
+    expect(ctx.store.getTask(other.originalName)).toMatchObject({ parentTask: null, project: beta.originalName })
+    expect(ctx.store.getTask(same.originalName)).toMatchObject({ parentTask: null, project: alpha.originalName })
   })
 
-  it('leaves the project alone when it differs only in letter case', () => {
+  it('× and Clear only unlink the parent; undo links it again', async () => {
+    const ctx = mount()
+    chevron().click()
+    for (const remove of [() => removeBtn('T-3'), clearBtn]) {
+      remove().click()
+      await tick()
+      expect(ctx.store.getTask(child.originalName)).toMatchObject({ parentTask: null, project: alpha.originalName })
+      undo()
+      await tick()
+      expect(ctx.store.getTask(child.originalName)!.parentTask).toBe(parent.originalName)
+    }
+  })
+
+  it('leaves the project alone when it differs only in letter case', async () => {
     const ctx = mount()
     ctx.store.upsertLocalEntity({ ...same, project: alpha.originalName.toUpperCase() })
     chevron().click()
-    rows()[0].click()
-    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith(same.originalName, {
-      parentTask: parent.originalName,
-    })
+    row('T-5').click()
+    await tick()
+    expect(vi.mocked(ctx.mutations.updateTaskLinks).mock.calls[0][0][0].links).toEqual({ parentTask: parent.originalName })
   })
 
   it('another header\'s chevron opens its own picker in one click; a re-rendered one still closes it', () => {
@@ -393,30 +625,37 @@ describe('Task page Add Subtask split button', () => {
     expect(picker()).toBeNull()
   })
 
-  it('uses the live names of tasks renamed while the popover was open', () => {
+  it('uses the live names of tasks renamed while the popover was open', async () => {
     const ctx = mount()
     chevron().click()
     ctx.store.renameLocalEntity(parent.originalName, 'Tasks/(T-2) New parent')
     ctx.store.renameLocalEntity(other.originalName, 'Tasks/(T-4) New other')
-    rows()[1].click()
-    expect(ctx.mutations.updateTaskFields).toHaveBeenCalledExactlyOnceWith('Tasks/(T-4) New other', {
-      parentTask: 'Tasks/(T-2) New parent',
-      project: alpha.originalName,
-    })
+    row('T-4').click()
+    await tick()
+    expect(ctx.mutations.updateTaskLinks).toHaveBeenCalledExactlyOnceWith([
+      {
+        task: expect.objectContaining({ originalName: 'Tasks/(T-4) New other' }),
+        links: { parentTask: 'Tasks/(T-2) New parent', project: alpha.originalName },
+      },
+    ])
   })
 
-  it('refuses a task that became an ancestor, or was deleted, while the popover was open', () => {
+  it('drops tasks that became an ancestor or were deleted, and re-checks on selection', () => {
     const ctx = mount()
     chevron().click()
     ctx.store.upsertLocalEntity({ ...grand, parentTask: other.originalName })
-    rows()[1].click()
-    expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('T-4 is now a parent of T-2'), 'warning')
-
-    chevron().click()
+    expect(rowIds()).toEqual(['T-5'])
     ctx.store.removeLocalEntity(same.originalName)
-    rows()[0].click()
-    expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('no longer exists'), 'warning')
-    expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
+    expect(rowIds()).toEqual([])
+    closeActivePicker()
+
+    // Not notified (yet): refused on selection.
+    ctx.store.upsertLocalEntity(grand)
+    chevron().click()
+    ctx.store.upsertLocalEntity({ ...grand, parentTask: other.originalName }, false)
+    row('T-4').click()
+    expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('T-4 is now a parent of T-2'), 'warning')
+    expect(ctx.mutations.updateTaskLinks).not.toHaveBeenCalled()
   })
 
   it('the create row adds a subtask in the same project', () => {

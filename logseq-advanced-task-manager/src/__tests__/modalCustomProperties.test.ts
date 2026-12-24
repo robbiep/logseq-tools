@@ -166,7 +166,7 @@ describe('New Project modal: custom properties (U-44)', () => {
 
       trigger('reviewers').click()
       for (const name of ['Bob', 'Cy', 'Dee']) pickPage('reviewers', name)
-      q<HTMLButtonElement>('[data-latm-cprop-page="Cy"] button')!.click()
+      q<HTMLButtonElement>('[data-latm-label-remove="Cy"]')!.click()
       esc()
       expect(nodePopover()).toBeNull()
       expect(trigger('reviewers').textContent).not.toContain('Cy')

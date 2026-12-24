@@ -1,9 +1,8 @@
 /**
  * Removable chips and the "type, then Enter to add" input that goes with them, shared by the
- * Custom Properties Settings tab (select options, Page link filter values) and the multiple Page link
- * header editor (its pages). Styled by `.latm-cprop-option-chip` / `.latm-cprop-option-input`.
+ * Custom Properties Settings tab (select options, Page link filter values). Styled by `.latm-cprop-option-chip` / `.latm-cprop-option-input`.
  * A chip never wraps: its text (`.latm-cprop-option-text`) truncates with an ellipsis while the
- * leading, trailing and × elements keep their size (U-59).
+ * leading and × elements keep their size (U-59).
  */
 
 export interface RemovableChipOptions {
@@ -13,8 +12,6 @@ export interface RemovableChipOptions {
   onRemove: () => void
   /** Element shown before the text (e.g. an option's color dot). */
   leading?: HTMLElement
-  /** Element shown between the text and the × (e.g. F1.6 filter/open buttons). */
-  trailing?: HTMLElement | null
   /** `[name, value]` attribute set on the chip (test/host hook). */
   attr?: readonly [string, string]
 }
@@ -40,7 +37,6 @@ export function createRemovableChip(doc: Document, opts: RemovableChipOptions): 
   })
   if (opts.leading) chip.appendChild(opts.leading)
   chip.appendChild(txt)
-  if (opts.trailing) chip.appendChild(opts.trailing)
   chip.appendChild(rm)
   return chip
 }

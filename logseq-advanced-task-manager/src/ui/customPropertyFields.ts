@@ -7,13 +7,12 @@
  *
  * - `text` / `number`: a small input popover (Enter saves, empty clears, Esc cancels);
  * - `link`: a URL + optional title popover (same Save / Clear);
- * - `page-link` (shown as "Page"): a picker popover without Save/Clear; typing a page name (no `[[` needed) opens the
- *   shared page autocomplete (`PageAutocompleteController` in `'whole-value'` mode: similar pages
- *   and a "Create page:" entry); choosing a page saves it immediately, Enter on an empty input
- *   closes it; the value is stored as `key:: [[Page]]`. Single and `multiple` Page links share one
- *   interface (U-59): the held page(s) are removable chips above a blank, focused input that
- *   suggests recent pages; a single Page link replaces its page (and closes), a `multiple` one
- *   adds it (`key:: [[A]], [[B]]`) and stays open; × removes one; each change is written at once;
+ * - `page-link` (shown as "Page"): the same option picker in single / multi mode (T-21262), so with
+ *   its search, Selected section and session undo, but the list below Selected is the shared page
+ *   autocomplete (`PageAutocompleteController` in `'whole-value'` mode, no `[[` needed: recent
+ *   pages while the search is empty, else similar pages and a "Create page:" entry). A single Page
+ *   link replaces its page (and closes), a `multiple` one adds it (`key:: [[A]], [[B]]`) and
+ *   stays open; Enter on an empty input closes it; each change is written at once;
  * - `select` / `multi-select`: the shared option picker (`openOptionPicker`, U-18-1) in single /
  *   multi mode: search, Selected section with `Clear` and remove `×`, then the other options;
  *   `select` replaces its value (and closes), `multi-select` writes each toggle; typing a new
@@ -23,7 +22,7 @@
  *
  * On the detail page each dialog also gets the F1.6 filter / open-page buttons for its value(s)
  * (`createHeaderPropertyActions(...).custom`): text/number in the title row, select / multi-select
- * values on their Selected rows, Page link chips on each held value; dates get the date
+ * and Page link values on their Selected rows; dates get the date
  * picker's journal-page arrow.
  *
  * Unmapped properties (U-43): every other non-reserved Block 1 property of the page (no definition
@@ -65,15 +64,19 @@ import { entityPickerId, latestEntity } from './entityPropertyDialogs'
 import { createUiIcon, type UiIconName } from './icons'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createPropsFitRow } from './propsRowFit'
-import { createRemovableChip } from './chips'
-import { createBasePopover, openOptionPicker, type LiveOptionValuesSource } from './pickers'
+import {
+  createBasePopover,
+  openOptionPicker,
+  type LiveOptionValuesSource,
+  type OptionPickerCustomList,
+  type OptionPickerListHost,
+} from './pickers'
 import { customOptionEditHandlers } from './optionEditActions'
 import { applyOptionChangeToDefs } from '../model/optionEdits'
 import { persistGraphStatePatch } from './sortUi'
 import {
   createHeaderPropertyActions,
   createPropertyActionBar,
-  createPropertyActionButtons,
   type PropertyDialogActions,
 } from './propertyActions'
 import { togglePicker } from './pickerToggle'
@@ -156,7 +159,7 @@ export interface CustomPropertyValueTarget {
   /** Applies one change (`null` clears). */
   save(value: CustomPropertyValue): void
   /**
-   * Select / multi-select: the outside source the open option picker follows (undo/redo). Without
+   * Select / multi-select / Page link: the outside source the open option picker follows (undo/redo). Without
    * one the target holds the value itself (create modals), so a graph-wide option rename/delete
    * (U-29) made in the picker is saved into it too.
    */
@@ -179,7 +182,9 @@ function entityValueTarget(ctx: UiContext, entity: EntityRecord, def: CustomProp
         const { originalName } = latestEntity(ctx, entity)
         // Looked up by name again so a deleted page reads as null, not as the captured record.
         const current = entity.entityType === 'task' ? store.getTask(originalName) : store.getProject(originalName)
-        return current ? readCustomPropertyOptionValues(def, current.customProperties[def.key]) : null
+        const raw = current?.customProperties[def.key]
+        if (!current) return null
+        return def.type === 'page-link' ? readNodePages(def, raw ?? '') : readCustomPropertyOptionValues(def, raw)
       },
       subscribe: (listener) => store.subscribe(listener),
     },
@@ -267,38 +272,29 @@ export function openCustomPropertyTargetEditor(
 }
 
 /**
- * The shared picker shell (`createBasePopover`) with a title header; clicks in the page
- * autocomplete dropdown it may open don't close it. Re-positioned once the caller filled it.
- * `head(close)` may return an F1.6 action header (`createPropertyActionBar`) to show instead of
- * the plain title; it falls back to the title when it returns null.
+ * The shared picker shell (`createBasePopover`) of the text / number / link editors, re-positioned
+ * once the caller filled it. `head(close)` may return an F1.6 action header
+ * (`createPropertyActionBar`); when it returns null the plain title is shown instead.
  */
 function createCustomPopover(
   doc: Document,
   anchor: AnchorRect,
   title: string,
-  onClose?: () => void,
-  head?: (close: () => void) => HTMLElement | null
-): { pop: HTMLDivElement; close: () => void; reposition: () => void } {
-  const base = createBasePopover(doc, anchor, title, 'latm-cprop-popover', {
-    mount: 'custom-property-popover',
-    header: head ? undefined : title,
-    keepOpenOnSelector: '.latm-page-ac',
-  })
-  if (head) {
-    const el = head(base.close)
-    if (el) {
-      base.pop.prepend(el)
-    } else {
-      const plain = doc.createElement('div')
-      plain.className = 'latm-popover-header'
-      plain.textContent = title
-      base.pop.prepend(plain)
-    }
+  head: (close: () => void) => HTMLElement | null
+): { pop: HTMLDivElement; close: () => void } {
+  const base = createBasePopover(doc, anchor, title, 'latm-cprop-popover', { mount: 'custom-property-popover' })
+  const el = head(base.close)
+  if (el) {
+    base.pop.prepend(el)
+  } else {
+    const plain = doc.createElement('div')
+    plain.className = 'latm-popover-header'
+    plain.textContent = title
+    base.pop.prepend(plain)
   }
-  if (onClose) base.onClose(onClose)
   base.attachGlobalListeners()
   queueMicrotask(base.reposition)
-  return { pop: base.pop, close: base.close, reposition: base.reposition }
+  return { pop: base.pop, close: base.close }
 }
 
 /** The inline error line under an editor's input (hidden until `show`); the create modals pass their class. */
@@ -322,18 +318,15 @@ export function createInputError(
 }
 
 /**
- * Wires an editor input: typing hides the error, `Enter` submits (after the page autocomplete,
- * if any, had its turn), and the input is focused with its text selected once the popover is
- * shown (unless `focus` is false). `afterFocus` runs right after that focus.
+ * Wires an editor input: typing hides the error, `Enter` submits, and the input is focused with
+ * its text selected once the popover is shown (unless `focus` is false).
  */
 function wireEditorInput(
   input: HTMLInputElement,
   opts: {
     hideError: () => void
     submit: () => void
-    ac?: () => PageAutocompleteController | null
     focus?: boolean
-    afterFocus?: () => void
   }
 ): void {
   stopEvents(input, ['mousedown', 'mouseup', 'click'])
@@ -341,7 +334,6 @@ function wireEditorInput(
   input.addEventListener('keydown', (e) => {
     if (isHistoryShortcut(e)) return
     e.stopPropagation()
-    if (opts.ac?.()?.handleKeyDown(e)) return
     if (e.key === 'Enter') {
       e.preventDefault()
       opts.submit()
@@ -355,7 +347,6 @@ function wireEditorInput(
     } catch {
       // Ignore cross-realm focus errors
     }
-    opts.afterFocus?.()
   }, 0)
 }
 
@@ -419,7 +410,7 @@ function openValuePopover(
 ): void {
   const { doc } = ctx
   const currentRaw = target.read()?.trim() || null
-  const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) =>
+  const { pop, close } = createCustomPopover(doc, anchor, def.label, (closePop) =>
     createPropertyActionBar(doc, def.label, currentRaw ? actionsFor(currentRaw) : null, closePop)
   )
 
@@ -463,7 +454,7 @@ function openLinkPopover(
 ): void {
   const { doc } = ctx
   const current = parseLinkValue(target.read())
-  const { pop, close } = createCustomPopover(doc, anchor, def.label, undefined, (closePop) =>
+  const { pop, close } = createCustomPopover(doc, anchor, def.label, (closePop) =>
     createPropertyActionBar(doc, def.label, current ? actionsFor(linkDisplayText(current)) : null, closePop)
   )
 
@@ -502,13 +493,11 @@ function openLinkPopover(
 }
 
 /**
- * `page-link` picker (U-59): one interface for a single and a `multiple` Page link. The held
- * page(s) are removable chips (filter / open buttons, `×`) above a search field that always opens
- * blank and focused, so the recently updated pages are suggested at once (held pages excluded),
- * with the page results inline (no Save/Clear). Choosing a page (click or Enter) saves it at once:
- * a `multiple` Page link adds it and stays open; a single one replaces its page and closes. `×`
- * removes a page (a single Page link is then cleared) and keeps the picker open. Enter on the
- * empty input just closes.
+ * `page-link` picker (U-59, T-21262): the shared `openOptionPicker`, with the held page(s) in its
+ * Selected section (filter / open buttons, `×`, `Clear`, session undo) in the order they were
+ * added, and the page search (`createPageList`) as its list. One interface for both kinds: choosing
+ * a page (click or Enter) saves it at once; a `multiple` Page link adds it and stays open, a single
+ * one replaces its page and closes. `×` and `Clear` keep the picker open.
  */
 function openNodePopover(
   ctx: UiContext,
@@ -518,192 +507,160 @@ function openNodePopover(
   actionsFor: ValueActions
 ): void {
   const { doc } = ctx
-  const raw = target.read() ?? ''
   const multi = def.multiple === true
-  let ac: PageAutocompleteController | null = null
+  openOptionPicker(doc, anchor, {
+    mode: multi ? 'multi' : 'single',
+    name: def.label,
+    placeholder: multi ? 'Search or add pages...' : 'Search pages...',
+    selected: readNodePages(def, target.read() ?? ''),
+    options: [],
+    onChange: (next) => target.save(next.length === 0 ? null : multi ? next : next[0]),
+    live: target.liveOptionValues,
+    valueActions: actionsFor,
+    // A Task/Project page shows as `T-1 Title`, like a Task's Project property.
+    labelOf: formatPageDisplayName,
+    renderItem: (page) => createPageItem(doc, page),
+    search: (pages, query) => {
+      const q = query.toLowerCase()
+      return pages.filter((p) => p.toLowerCase().includes(q) || formatPageDisplayName(p).toLowerCase().includes(q))
+    },
+    order: 'picked',
+    optionAttr: 'data-latm-cprop-page',
+    customList: (host) => createPageList(ctx, def, host),
+    fitViewport: true,
+    popoverClass: 'latm-cprop-popover latm-cprop-node-popover',
+    mount: 'custom-property-popover',
+  })
+}
+
+/** A held page's row in the Page link picker: its display name as plain text. */
+function createPageItem(doc: Document, page: string): HTMLButtonElement {
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-popover-item forbid-edit'
+  const label = doc.createElement('span')
+  label.className = 'latm-popover-item-label'
+  label.textContent = formatPageDisplayName(page)
+  btn.appendChild(label)
+  return btn
+}
+
+/**
+ * The Page link picker's list: page results for the search input (held pages excluded; the recently
+ * updated pages while it is empty) and the checks before a page is linked, whose refusal shows
+ * below the input. Enter without a highlighted result links the typed page name(s), or closes the
+ * picker when nothing is typed.
+ */
+function createPageList(ctx: UiContext, def: CustomPropertyDef, host: OptionPickerListHost): OptionPickerCustomList {
+  const { doc, searchPages } = ctx
+  const { input } = host
+  const multi = def.multiple === true
+  input.setAttribute('data-latm-cprop-input', def.key)
+  const error = createInputError(doc)
+  host.searchWrap.appendChild(error.el)
+  input.addEventListener('input', error.hide)
+
+  const ac = searchPages
+    ? new PageAutocompleteController({
+        doc,
+        input,
+        // Before typing: the 5 most recently updated pages the filter allows (Logseq's page
+        // `updatedAt`, not the plugin's `edited::`).
+        searchPages: async (q) => {
+          const found = await searchPages(q, {
+            pageFilter: def.pageFilter,
+            ...(q ? {} : { limit: RECENT_NODE_SUGGESTIONS + host.selected().length }),
+          })
+          const held = new Set(host.selected().map((p) => p.toLowerCase()))
+          const fresh = found.filter((r) => r.isNew || !held.has(r.name.toLowerCase()))
+          return q ? fresh : fresh.slice(0, RECENT_NODE_SUGGESTIONS)
+        },
+        mode: 'whole-value',
+        suggestWhenEmpty: true,
+        inlineContainer: host.container,
+        onApplied: () => submit(),
+      })
+    : null
+
   /** Set once the popover is dismissed: a page check still in flight must not save then. */
   let closed = false
-  const { pop, close, reposition } = createCustomPopover(doc, anchor, def.label, () => {
-    closed = true
-    ac?.destroy()
-  })
-  pop.classList.add('latm-cprop-node-popover')
-  /** The held page(s): at most one for a single Page link. */
-  let pages: string[] = readNodePages(def, raw)
-  /** Writes `pages` (null when empty): the list for a `multiple` Page link, else its one page. */
-  const savePages = () => target.save(pages.length === 0 ? null : multi ? [...pages] : pages[0])
-
-  const input = doc.createElement('input')
-  input.type = 'text'
-  // One picker (like the project picker): search field, then its page results.
-  input.className = 'latm-popover-search forbid-edit'
-  input.setAttribute('data-latm-cprop-input', def.key)
-  // Always blank (the held pages are chips); a typed bare page name is saved as `[[Page]]`.
-  input.value = ''
-  input.placeholder = multi ? 'Add page' : pages.length > 0 ? 'Replace page' : 'Page name'
-  const error = createInputError(doc)
-
-  // [chips] / search field + error / inline page results, all in this popover.
-  const chips = doc.createElement('div')
-  chips.className = 'latm-cprop-options latm-cprop-node-chips'
-  chips.setAttribute('data-latm-cprop-pages', def.key)
-  const renderChips = () => {
-    chips.textContent = ''
-    chips.hidden = pages.length === 0
-    for (const page of pages) {
-      chips.appendChild(
-        createRemovableChip(doc, {
-          // A Task/Project page shows as `T-1 Title`, like a Task's Project property.
-          text: formatPageDisplayName(page),
-          removeLabel: `Remove ${formatPageDisplayName(page)}`,
-          attr: ['data-latm-cprop-page', page],
-          // F1.6: each held page gets its filter / open buttons.
-          trailing: createPropertyActionButtons(doc, actionsFor(page), close),
-          onRemove: () => {
-            pages = pages.filter((p) => p !== page)
-            savePages()
-            renderChips()
-            if (!multi) input.placeholder = 'Page name'
-            input.focus()
-            // The removed page is a suggestion again.
-            void ac?.refresh().then(reposition)
-          },
-        })
-      )
-    }
-  }
-  renderChips()
-  pop.appendChild(chips)
-  const searchWrap = doc.createElement('div')
-  searchWrap.className = 'latm-popover-search-wrap'
-  searchWrap.append(input, error.el)
-  const results = doc.createElement('div')
-  results.className = 'latm-cprop-node-results'
-  pop.append(searchWrap, results)
-
-  if (ctx.searchPages) {
-    const searchPages = ctx.searchPages
-    ac = new PageAutocompleteController({
-      doc,
-      input,
-      // Before typing: the 5 most recently updated pages the filter allows (Logseq's page
-      // `updatedAt`, not the plugin's `edited::`).
-      // Pages the Page link already holds are not suggested again.
-      searchPages: async (q) => {
-        const found = await searchPages(q, {
-          pageFilter: def.pageFilter,
-          ...(q ? {} : { limit: RECENT_NODE_SUGGESTIONS + pages.length }),
-        })
-        const held = new Set(pages.map((p) => p.toLowerCase()))
-        const fresh = found.filter((r) => r.isNew || !held.has(r.name.toLowerCase()))
-        return q ? fresh : fresh.slice(0, RECENT_NODE_SUGGESTIONS)
-      },
-      mode: 'whole-value',
-      suggestWhenEmpty: true,
-      inlineContainer: results,
-      onApplied: () => submit(),
-    })
-  }
-
-  /**
-   * Saves checked, normalized page name(s): replaces a single value (and closes), or appends each
-   * case-insensitively new page to a multiple Page link and repositions the popover.
-   */
-  const accept = (incoming: readonly string[]) => {
-    if (incoming.length === 0) return
-    if (!multi) {
-      close()
-      pages = [incoming[0]]
-      savePages()
-      return
-    }
-    const held = new Set(pages.map((p) => p.toLowerCase()))
-    const added: string[] = []
-    for (const page of incoming) {
-      const lower = page.toLowerCase()
-      if (held.has(lower)) continue
-      held.add(lower)
-      added.push(page)
-    }
-    if (added.length > 0) {
-      pages = [...pages, ...added]
-      savePages()
-      renderChips()
-      reposition()
-    }
-    input.value = ''
-    input.focus()
-    void ac?.refresh().then(reposition)
-  }
-
   let checking = false
   const submit = () => {
+    // A chosen result was put into the input from code.
+    host.syncQuery()
     const typed = input.value.trim()
-    // Enter on the empty input closes (a page is removed with its chip's ×).
+    // Enter on the empty input closes (a page is removed with its row's ×).
     if (!typed) {
-      close()
+      host.close()
       return
     }
     // The pages the save will actually link: `splitPageLinkValue` drops leading `#`, splits
     // comma lists (`[[A]], [[B]]`), and deduplicates case-insensitively; single Page links keep
     // only the first.
     const candidates = splitPageLinkValue(typed)
-    const pagesToCheck = multi ? candidates : candidates.slice(0, 1)
-    if (
-      pagesToCheck.length === 0 ||
-      serializeCustomPropertyValue(def, multi ? pagesToCheck : pagesToCheck[0]) === null
-    ) {
+    const pages = multi ? candidates : candidates.slice(0, 1)
+    if (pages.length === 0 || serializeCustomPropertyValue(def, multi ? pages : pages[0]) === null) {
       error.show('Enter a value.')
       input.focus()
       return
     }
-    if (def.pageFilter || pagesToCheck.some((p) => parseEntityPageName(p))) {
-      // A filtered Page link may only link a page that matches the filter; a missing page is
-      // created with the matching tag/property first. Any Page link is refused a missing
-      // Task/Project name whose ticket ID already exists (DT-5).
-      if (checking) return
-      checking = true
-      const check = async (): Promise<string | null> => {
-        for (const page of pagesToCheck) {
-          const mismatch = await ctx.mutations.prepareNodePage(page, def.pageFilter)
-          if (mismatch) return mismatch
-        }
-        return null
-      }
-      reportFailure(
-        ctx,
-        check().then(
-          (mismatch) => {
-            checking = false
-            // Dismissed meanwhile (Esc, outside click): never save behind the user's back.
-            if (closed) return
-            if (mismatch) {
-              error.show(mismatch)
-              input.focus()
-              return
-            }
-            accept(pagesToCheck)
-          },
-          (err: unknown) => {
-            checking = false
-            close()
-            throw err
-          }
-        )
-      )
+    if (!def.pageFilter && !pages.some((p) => parseEntityPageName(p))) {
+      host.addValues(pages)
       return
     }
-    accept(pagesToCheck)
+    // A filtered Page link may only link a page that matches the filter; a missing page is
+    // created with the matching tag/property first. Any Page link is refused a missing
+    // Task/Project name whose ticket ID already exists (DT-5).
+    if (checking) return
+    checking = true
+    const check = async (): Promise<string | null> => {
+      for (const page of pages) {
+        const mismatch = await ctx.mutations.prepareNodePage(page, def.pageFilter)
+        if (mismatch) return mismatch
+      }
+      return null
+    }
+    reportFailure(
+      ctx,
+      check().then(
+        (mismatch) => {
+          checking = false
+          // Dismissed meanwhile (Esc, outside click): never save behind the user's back.
+          if (closed) return
+          if (mismatch) {
+            error.show(mismatch)
+            input.focus()
+            return
+          }
+          host.addValues(pages)
+        },
+        (err: unknown) => {
+          checking = false
+          host.close()
+          throw err
+        }
+      )
+    )
   }
-  wireEditorInput(input, {
-    hideError: error.hide,
-    submit,
-    ac: () => ac,
-    // Open with the recent pages listed, then fit the grown popover to the viewport.
-    afterFocus: () => {
-      if (!input.value.trim()) void ac?.refresh().then(reposition)
+
+  return {
+    refresh: () => {
+      error.hide()
+      void ac?.refresh().then(host.reposition)
     },
-  })
+    handleKeyDown: (e) => {
+      if (ac?.handleKeyDown(e)) return true
+      if (e.key !== 'Enter') return false
+      e.preventDefault()
+      e.stopPropagation()
+      submit()
+      return true
+    },
+    destroy: () => {
+      closed = true
+      ac?.destroy()
+    },
+  }
 }
 
 /**
@@ -812,7 +769,7 @@ function removeOption(ctx: UiContext, key: string, value: string): CustomPropert
   return { ...removed }
 }
 
-/** The page(s) a Page link value holds, as chips of the `page-link` picker: at most one unless `multiple`. */
+/** The page(s) a Page link value holds: at most one unless `multiple`. */
 export function readNodePages(def: CustomPropertyDef, raw: string): string[] {
   const value = readCustomPropertyValue(def, raw)
   if (Array.isArray(value)) return value.map(String)

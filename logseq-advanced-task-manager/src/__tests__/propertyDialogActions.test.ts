@@ -285,26 +285,26 @@ describe('custom property dialogs: filter + open buttons (F1.6 × F1.2)', () => 
     )
   })
 
-  it('Page link: the page chip opens the page (U-59: no current-value row)', () => {
+  it('Page link: the Selected row opens the page (U-59: no current-value row)', () => {
     const { ctx, open } = mount({ client: '[[Acme]]' })
     open('client')
     expect(document.querySelector('[data-latm-prop-current]')).toBeNull()
-    const chip = document.querySelector<HTMLElement>('[data-latm-cprop-page="Acme"]')!
-    action('open', chip)!.click()
+    const row = document.querySelector<HTMLElement>('[data-latm-labels-selected-row="Acme"]')!
+    action('open', row)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Acme', false)
   })
 
-  it('Page link to a Task: the chip and filter tab show `T-1 Title` (U-59)', () => {
+  it('Page link to a Task: the Selected row and filter tab show `T-1 Title` (U-59)', () => {
     const { ctx, openHubTempView, open } = mount({ client: '[[Tasks/(T-9) Fix login]]' })
     open('client')
-    const chip = document.querySelector<HTMLElement>('[data-latm-cprop-page="Tasks/(T-9) Fix login"]')!
-    expect(chip.querySelector('.latm-cprop-option-text')!.textContent).toBe('T-9 Fix login')
-    action('filter', chip)!.click()
+    const row = document.querySelector<HTMLElement>('[data-latm-labels-selected-row="Tasks/(T-9) Fix login"]')!
+    expect(row.querySelector('.latm-popover-item-label')!.textContent).toBe('T-9 Fix login')
+    action('filter', row)!.click()
     expect(openHubTempView).toHaveBeenCalledWith(
       expect.objectContaining({ value: 'Tasks/(T-9) Fix login', display: 'T-9 Fix login' })
     )
     open('client')
-    action('open', document.querySelector('[data-latm-cprop-page]')!)!.click()
+    action('open', document.querySelector('[data-latm-labels-selected-row]')!)!.click()
     expect(ctx.openPage).toHaveBeenLastCalledWith('Tasks/(T-9) Fix login', false)
   })
 
