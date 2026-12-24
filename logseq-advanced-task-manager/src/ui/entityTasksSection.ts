@@ -1,8 +1,10 @@
 import type { TaskUpdatedChange } from '../data/store'
+import { readTasksUnfurled, saveTasksUnfurled } from '../data/tasksUnfurl'
 import type { EntityRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
+import { observeElementResize } from './fitDom'
 import {
   clearGroupedListResources,
   patchGroupedList,
@@ -13,7 +15,16 @@ import { createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
 import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
-import { applyRowHeights, captureRowLayout, type RowLayoutSnapshot } from './rowLayout'
+import {
+  applyRowHeights,
+  captureElementAnchor,
+  captureRowLayout,
+  captureScrollPosition,
+  restoreElementAnchor,
+  restoreScrollPosition,
+  type RowLayoutSnapshot,
+  type ScrollPosition,
+} from './rowLayout'
 import { bindScrollShadows } from './scrollShadows'
 import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuard'
 
@@ -37,6 +48,13 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
  * through `EntityMutations.updateEntityTasksExpanded`. Its optimistic store update re-renders every
  * mounted view of the entity (main view and Right Sidebar), so this module never re-renders itself.
  * A toggle that had keyboard focus when used gets it back once its header (same `owner`) re-renders.
+ *
+ * Compact / unfurled (T-21242) is a separate state: a list too long for the scroll box has a
+ * `Show all N` button below it, which shows it at full height in the page
+ * (`data-latm-tasks-unfurled` on the section), and then `Show less`. It is applied in place, without
+ * a re-render, and kept while the section is collapsed. It is saved per page in `localStorage`
+ * (`data/tasksUnfurl.ts`), never in the graph. Like the Comments section's state, it is per view
+ * while the same page is open twice: both start as last saved.
  *
  * The Display popover outlives header re-renders (a sort change persists graph state, whose store
  * notify re-renders the header): each render records its list renderer and Display sections for its
@@ -104,6 +122,8 @@ export interface EntityTasksSection {
 export interface EntityTasksSectionSnapshot {
   entityKey: string
   scrollTop: number | null
+  /** The page's own scroll position (the main view or the Right Sidebar). */
+  pageScroll: ScrollPosition | null
   rowLayout: RowLayoutSnapshot | null
   searchFocus: {
     selectionStart: number | null
@@ -145,13 +165,13 @@ export function captureEntityTasksSectionState(
         }
       : null
 
-  return { entityKey, scrollTop, rowLayout, searchFocus }
+  return { entityKey, scrollTop, pageScroll: captureScrollPosition(section), rowLayout, searchFocus }
 }
 
 /**
  * Restores a snapshot from `captureEntityTasksSectionState` after the rebuilt header has been
- * attached to `container`, keeping scroll position, scroll edge shadows, and search input cursor
- * intact across store-triggered re-renders.
+ * attached to `container`, keeping the list's and the page's scroll position, scroll edge shadows,
+ * and search input cursor intact across store-triggered re-renders.
  */
 export function restoreEntityTasksSectionState(
   container: HTMLElement,
@@ -168,9 +188,12 @@ export function restoreEntityTasksSectionState(
         applyRowHeights(scrollEl, snapshot.rowLayout)
       }
       scrollEl.scrollTop = snapshot.scrollTop
-      liveSections.get(container)?.updateScrollShadows()
     }
   }
+  // The list has a layout only now that the header is attached.
+  liveSections.get(container)?.syncListSize()
+  // After the row heights: an unfurled list's rows make up most of the page's height.
+  if (snapshot.pageScroll) restoreScrollPosition(snapshot.pageScroll)
 
   if (snapshot.searchFocus) {
     const input = section.querySelector<HTMLInputElement>('[data-latm-tasks-search-input]')
@@ -196,8 +219,8 @@ interface LiveSection {
   syncDisplayIndicator: () => void
   /** `patchGroupedList` for the section's list; `false` while it is collapsed. */
   patchList: (change: TaskUpdatedChange) => boolean
-  /** Re-syncs scroll edge shadows after programmatic scroll restoration. */
-  updateScrollShadows: () => void
+  /** Re-syncs what depends on the list's size and scroll position: edge shadows, unfurl button. */
+  syncListSize: () => void
 }
 
 /**
@@ -206,6 +229,12 @@ interface LiveSection {
  * the user toggled from when the same entity is also open in the other one.
  */
 const pendingToggleFocus = new WeakMap<Document, HTMLElement>()
+
+/**
+ * The unfurl state each header container shows, kept across its re-renders. `key` is the page it
+ * was read for; a header showing another page reads that one's saved state.
+ */
+const unfurlStates = new WeakMap<HTMLElement, { key: string; unfurled: boolean }>()
 
 /** The latest rendered section of each header container. */
 const liveSections = new WeakMap<HTMLElement, LiveSection>()
@@ -434,6 +463,85 @@ function createInlineSearchController(
   return { button }
 }
 
+/**
+ * The compact / unfurled state of an expanded section (T-21242) and the `Show all N` / `Show less`
+ * button below its list. `scroller` is the list's scroll box, already in `section`; `header` is kept
+ * in view by `Show less`. `sync` updates the button to the list's current size and rows, and
+ * `onChange` runs once a click changed the height.
+ */
+function createUnfurlController(
+  ctx: UiContext,
+  opts: EntityTasksSectionOptions,
+  els: { section: HTMLElement; header: HTMLElement; scroller: HTMLElement },
+  onChange: () => void
+): { isUnfurled: () => boolean; sync: () => void } {
+  const { doc } = ctx
+  const { section, header, scroller } = els
+  const { ticketId } = opts.entity
+  // Read once per render: a click must not save this page's state under a graph switched to since.
+  const graphUrl = ctx.store.lastHydratedGraphUrl
+  const key = `${ticketId} ${graphUrl ?? ''}`
+  const known = unfurlStates.get(opts.owner)
+  const state =
+    known?.key === key
+      ? known
+      : { key, unfurled: graphUrl ? readTasksUnfurled(doc, graphUrl, ticketId) : false }
+  unfurlStates.set(opts.owner, state)
+
+  const footer = doc.createElement('div')
+  footer.className = 'latm-tasks-unfurl-footer'
+  const button = doc.createElement('button')
+  button.type = 'button'
+  button.className = 'latm-link-btn latm-tasks-unfurl-btn forbid-edit'
+  button.setAttribute('data-latm-tasks-unfurl', '')
+  footer.appendChild(button)
+
+  /** Whether the list is longer than the compact box. `false` without layout (detached). */
+  const isLong = () =>
+    state.unfurled
+      ? scroller.offsetHeight > TASKS_SECTION_MAX_HEIGHT_PX
+      : scroller.scrollHeight > scroller.clientHeight + 1
+
+  /** The list's tasks, once each; rows shown only as a match's parent don't count. */
+  const countTasks = () => {
+    const rows = scroller.querySelectorAll('.latm-task-row[data-latm-task-ticket]:not([data-latm-context-row])')
+    return new Set(Array.from(rows, (row) => row.getAttribute('data-latm-task-ticket'))).size
+  }
+
+  const sync = () => {
+    if (!isLong()) {
+      footer.remove()
+      return
+    }
+    const label = state.unfurled ? 'Show less' : `Show all ${countTasks()}`
+    if (button.textContent !== label) button.textContent = label
+    if (!footer.isConnected) scroller.after(footer)
+  }
+
+  const applyState = () => section.toggleAttribute('data-latm-tasks-unfurled', state.unfurled)
+
+  stopMouse(button)
+  button.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    // Show all: the list grows down from where it is. Show less: the button and what follows it
+    // stay put, unless that leaves the section's header above the visible area.
+    const pinned = state.unfurled ? button : scroller
+    const anchor = captureElementAnchor(pinned)
+    state.unfurled = !state.unfurled
+    if (graphUrl) saveTasksUnfurled(doc, graphUrl, ticketId, state.unfurled)
+    applyState()
+    onChange()
+    const cancelAnchor = anchor ? restoreElementAnchor(pinned, anchor) : null
+    if (state.unfurled) return
+    cancelAnchor?.()
+    header.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  })
+
+  applyState()
+  return { isUnfurled: () => state.unfurled, sync }
+}
+
 export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectionOptions): EntityTasksSection {
   const { doc } = ctx
   const collapsed = !opts.entity.tasksExpanded
@@ -484,7 +592,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   header.appendChild(controls)
 
   let patchList: LiveSection['patchList'] = () => false
-  let updateScrollShadows = () => {}
+  let syncListSize = () => {}
   let destroy = () => {}
 
   if (!collapsed) {
@@ -499,21 +607,31 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     const listWrap = doc.createElement('div')
     shell.appendChild(listWrap)
     const shadows = bindScrollShadows(shell, { content: listWrap })
-    updateScrollShadows = () => shadows.update()
+    section.append(bulkBarHost, shell)
+    const unfurl = createUnfurlController(ctx, opts, { section, header, scroller: shell }, () => syncListSize())
+    syncListSize = () => {
+      shadows.update()
+      unfurl.sync()
+    }
+    // The list's own re-renders, and its first layout: it is built detached.
+    const listObserver = observeElementResize(listWrap, unfurl.sync)
     refreshList = () => {
       renderGroupedList(listWrap, ctx, listOptions())
-      shadows.update()
+      syncListSize()
     }
-    const listOptions = () =>
-      opts.listOptions(bulkBarHost, () => {
+    const listOptions = (): GroupedListOptions => ({
+      ...opts.listOptions(bulkBarHost, () => {
         if (listWrap.isConnected) refreshList()
-      })
+      }),
+      // Unfurled, the page is the list's scroll container.
+      keepScrollPosition: unfurl.isUnfurled,
+    })
     patchList = (change) => patchGroupedList(listWrap, listOptions(), change)
 
-    section.append(bulkBarHost, shell)
     refreshList()
     destroy = () => {
       shadows.destroy()
+      listObserver?.disconnect()
       clearGroupedListResources(listWrap)
     }
   }
@@ -536,7 +654,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     refreshList,
     syncDisplayIndicator,
     patchList,
-    updateScrollShadows,
+    syncListSize,
   }
   liveSections.set(opts.owner, live)
   adoptDisplayPopover(opts.owner, displayBtn)

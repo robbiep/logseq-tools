@@ -89,9 +89,11 @@ import {
   applyRowHeights,
   captureElementAnchor,
   captureRowLayout,
+  captureScrollPosition,
   copyRowIntrinsicSize,
   restoreElementAnchor,
   restoreScrollAnchor,
+  restoreScrollPosition,
   type ElementAnchor,
   type RowLayoutSnapshot,
 } from './rowLayout'
@@ -240,6 +242,12 @@ export interface GroupedListOptions {
   bulkBarHost?: HTMLElement
   dismissSelectionOnOutsideClick?: boolean
   selectRowsOnClickWhenSelecting?: boolean
+  /**
+   * Read on every re-render. `true`: leave the scroll container where it is instead of keeping the
+   * top visible row in place. For a list that flows in a page with other content above it, where
+   * following a row that a filter or sort moved would scroll the page away from the user.
+   */
+  keepScrollPosition?: () => boolean
   onSelectionChange?: () => void
   onReorderTasks?: (req: ReorderTasksRequest) => void
 }
@@ -423,6 +431,7 @@ export function renderGroupedList(
   // top. A List <-> Table switch keeps the scroll position as is, like the Projects pane.
   const rowLayout: RowLayoutSnapshot =
     previousViewMode === viewMode ? captureRowLayout(container) : { heights: new Map(), anchor: null }
+  const scrollPosition = opts.keepScrollPosition?.() ? captureScrollPosition(container) : null
   const groupToggleAnchor = pendingGroupToggleAnchors.get(container)
   pendingGroupToggleAnchors.delete(container)
   container.textContent = ''
@@ -1248,16 +1257,21 @@ export function renderGroupedList(
   selection.endRender()
 
   applyRowHeights(container, rowLayout)
-  // A group toggle pins the clicked header (U-76); every other re-render keeps the top visible row.
+  // A group toggle pins the clicked header (U-76); every other re-render keeps the top visible row,
+  // or the scroll position (`keepScrollPosition`).
   const toggledHeader = groupToggleAnchor
     ? Array.from(container.children).find(
         (el) => el.getAttribute('data-latm-group-key') === groupToggleAnchor.groupKey
       )?.querySelector<HTMLElement>(':scope > .latm-group-header')
     : null
-  const cancelScrollAnchor =
-    toggledHeader && groupToggleAnchor
-      ? restoreElementAnchor(toggledHeader, groupToggleAnchor.anchor)
-      : restoreScrollAnchor(container, rowLayout)
+  let cancelScrollAnchor = () => {}
+  if (toggledHeader && groupToggleAnchor) {
+    cancelScrollAnchor = restoreElementAnchor(toggledHeader, groupToggleAnchor.anchor)
+  } else if (scrollPosition) {
+    restoreScrollPosition(scrollPosition)
+  } else {
+    cancelScrollAnchor = restoreScrollAnchor(container, rowLayout)
+  }
 
   // Drag-to-reorder (pointer and keyboard) through the shared engine (F1.7); bound after the
   // rows exist so a keyboard grab survives this re-render (refocus + announcement).
