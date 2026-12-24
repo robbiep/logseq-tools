@@ -18,6 +18,7 @@ import { showFailureToast } from '../reportFailure'
 import { refreshCommentBodyPills, renderCommentBody } from './commentBody'
 import type { UiContext } from './context'
 import { createUiIcon, type UiIconName } from './icons'
+import { onDiscardInput } from './inputDiscard'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closePopoversAnchoredIn } from './popoverManager'
 import { stopEvents, stopTypingEvents } from './popoverPosition'
@@ -538,6 +539,7 @@ export function createCommentRow(
       closeEdit()
     },
   }
+  onDiscardInput(el, cancel)
   setMode('view')
   drawTimes()
   return row
@@ -577,6 +579,10 @@ function createComposer(
   const el = doc.createElement('div')
   el.className = 'latm-comment-composer'
   el.append(field.el, submitBtn)
+  onDiscardInput(el, () => {
+    // A comment being sent keeps its text, for another try if that fails.
+    if (!form.isBusy()) field.setValue('')
+  })
   form.sync()
   return { el, field }
 }

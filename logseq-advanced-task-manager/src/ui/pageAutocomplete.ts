@@ -109,6 +109,15 @@ export function closeActivePageAutocomplete(): void {
   closePopover(POPOVER_KEYS.pageAutocomplete)
 }
 
+/** Bumped by `dismissPageAutocomplete`: searches started before it show nothing. */
+let dismissals = 0
+
+/** Closes the open dropdown and drops running searches, which would otherwise open one later. */
+export function dismissPageAutocomplete(): void {
+  dismissals++
+  closeActivePageAutocomplete()
+}
+
 export class PageAutocompleteController {
   private doc: Document
   private input: HTMLInputElement | HTMLTextAreaElement
@@ -233,6 +242,7 @@ export class PageAutocompleteController {
 
     this.activeTrigger = trigger
     const seq = ++this.requestSeq
+    const startedAt = dismissals
 
     let matches: PageSearchResult[] = []
     try {
@@ -241,7 +251,7 @@ export class PageAutocompleteController {
       matches = []
     }
 
-    if (this.destroyed || seq !== this.requestSeq) return
+    if (this.destroyed || seq !== this.requestSeq || startedAt !== dismissals) return
 
     const latestCursor = this.input.selectionStart ?? this.input.value.length
     const latestTrigger = this.detectTrigger(latestCursor)

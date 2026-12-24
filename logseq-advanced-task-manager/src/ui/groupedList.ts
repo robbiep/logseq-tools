@@ -63,6 +63,7 @@ import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContext
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
+import { onDiscardInput } from './inputDiscard'
 import { appendRowPropertySlots, type RowPropertySlot } from './rowProps'
 import { bindRowPropsFit } from './rowPropsFit'
 import {
@@ -1592,6 +1593,9 @@ function createQuickAddRow(ctx: UiContext, opts: QuickAddRowOptions): { row: HTM
     }
   }
   input.addEventListener('keydown', (e) => void onKeydown(e))
+  onDiscardInput(input, () => {
+    input.value = ''
+  })
   row.append(plusBtn, input)
   return { row, input }
 }

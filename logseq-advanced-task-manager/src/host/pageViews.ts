@@ -18,7 +18,7 @@ import {
 } from '../model/views'
 import { getDefaultStatusGroupTab, normalizeStatusGroupTab } from '../model/workflows'
 import type { UiContext } from '../ui/context'
-import { asHostElement, isEditableElement } from '../ui/dom'
+import { asHostElement, isEditableElement, PLUGIN_UI_SELECTOR } from '../ui/dom'
 import { createCommentsSection, type CommentsSection } from '../ui/commentsSection'
 import { stopEvents } from '../ui/popoverPosition'
 import { reportFailure } from '../reportFailure'
@@ -205,9 +205,6 @@ function clearHostClassesIn(root: ParentNode): void {
     .querySelectorAll(ALL_HOST_CLASSES.map((c) => `.${c}`).join(', '))
     .forEach((el) => el.classList.remove(...ALL_HOST_CLASSES))
 }
-
-const PLUGIN_UI_SELECTOR =
-  '[data-latm-mount], .latm-hub, .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer-backdrop'
 
 const EXTERNAL_EDITABLE_CONTEXT_SELECTOR =
   '#right-sidebar, #left-sidebar, .cp__cmdk, #ui__ac, .cp__settings-main, .ui__modal, .cp__header'

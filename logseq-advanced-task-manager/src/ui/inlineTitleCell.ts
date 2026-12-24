@@ -9,6 +9,7 @@ import type { EntityType } from '../model/types'
 import type { UiContext } from './context'
 import { asHostElement } from './dom'
 import { createUiIcon } from './icons'
+import { onDiscardInput } from './inputDiscard'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { stopEvents } from './popoverPosition'
 import { appendRichTitle } from './richTitle'
@@ -204,6 +205,7 @@ export function createInlineTitleArea(opts: InlineTitleAreaOptions): HTMLDivElem
         cancel()
       }
     })
+    onDiscardInput(input, cancel)
     input.addEventListener('blur', () => {
       // Already committed or cancelled: a blur from the input being swapped out is ignored.
       if (finished) return

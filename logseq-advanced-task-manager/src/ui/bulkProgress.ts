@@ -62,6 +62,13 @@ export class BulkProgressDialog {
     }
   }
 
+  /** Hides the dialog, shown or still to come, for the rest of its batch; the operations go on. */
+  public dismiss(): void {
+    if (this.batch.size === 0) return
+    this.dismissed = true
+    this.close()
+  }
+
   public destroy(): void {
     this.batch.clear()
     this.close()
@@ -122,8 +129,7 @@ export class BulkProgressDialog {
     dismissBtn.setAttribute('data-latm-bulk-progress-dismiss', 'true')
     dismissBtn.textContent = 'Dismiss'
     dismissBtn.addEventListener('click', () => {
-      this.dismissed = true
-      this.close()
+      this.dismiss()
     })
     footer.appendChild(dismissBtn)
 
