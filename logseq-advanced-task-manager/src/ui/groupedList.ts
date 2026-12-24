@@ -195,6 +195,11 @@ export interface ReorderTasksRequest {
    * the next key. Pointer drops leave the parent's expanded / collapsed state as it was.
    */
   expandTargetParent?: boolean
+  /**
+   * The list is flat (nested subtasks off), so its rows say nothing about parents: the drop changes
+   * the order and the group's value only.
+   */
+  keepParents?: boolean
 }
 
 export interface GroupedListOptions {
@@ -223,13 +228,6 @@ export interface GroupedListOptions {
    * via group quick-add, group `+`, and subtask quick-add; group-specific properties override.
    */
   filterDefaults?: TaskCreationDefaults
-  /**
-   * Omit the quick-add footer rows: each group's `+ Add task to <Group>...` row and the
-   * `Add subtask to <TICKET_ID>...` row under expanded subtasks (RED-5: embedded Project/Task detail lists, whose
-   * header carries the Add control). Group header `+` buttons stay and open the New Task dialog.
-   * Default `false` (Tasks Hub).
-   */
-  hideQuickAddRows?: boolean
   emptyMessage?: string
   collapsedGroups: Set<string>
   expandedSubtasks: Set<string>
@@ -301,10 +299,15 @@ export async function applyTaskDropMutations(
     rootParentTaskName?: string | null
   }
 ): Promise<void> {
-  const effectiveNames = filterEffectiveMovedTasks(req.draggedTaskNames, ctx.store.tasksByLower)
+  // A subtask always has its parent's project, so only a move to another project may unparent it.
+  const keepParents = Boolean(req.keepParents) && groupBy !== 'project'
+  if (keepParents && !req.isCrossGroup) return
+  const effectiveNames = keepParents
+    ? req.draggedTaskNames
+    : filterEffectiveMovedTasks(req.draggedTaskNames, ctx.store.tasksByLower)
   if (effectiveNames.length === 0) return
   // One batched store notification for the whole multi-task drop (not one re-render per task).
-  await ctx.store.batch(() => applyTaskDropMutationsUnbatched(ctx, req, groupBy, effectiveNames, opts))
+  await ctx.store.batch(() => applyTaskDropMutationsUnbatched(ctx, req, groupBy, effectiveNames, { ...opts, keepParents }))
 }
 
 async function applyTaskDropMutationsUnbatched(
@@ -312,19 +315,53 @@ async function applyTaskDropMutationsUnbatched(
   req: ReorderTasksRequest,
   groupBy: HubGroupBy,
   effectiveNames: readonly string[],
-  opts?: {
+  opts: {
     expandedSubtasks?: Set<string>
     rootParentTaskName?: string | null
+    keepParents: boolean
   }
 ): Promise<void> {
+  /** What a task dropped among `req.targetGroup`'s root rows takes over from that group. */
+  const groupPatch = (task: TaskRecord): { project?: string | null; status?: string; priority?: Priority | null } => {
+    if (groupBy === 'project') {
+      const targetProject =
+        req.targetGroup.kind === 'project' && req.targetGroup.project
+          ? req.targetGroup.project.originalName
+          : null
+      if ((task.project ?? '').toLowerCase() !== (targetProject ?? '').toLowerCase()) {
+        return { project: targetProject }
+      }
+    } else if (groupBy === 'statusGroup' && req.targetGroup.statusGroupDef) {
+      const targetGroupId = req.targetGroup.statusGroupDef.id
+      if (resolveStatusGroup('task', task.status, ctx.store.settings).id !== targetGroupId) {
+        return { status: getPrimaryStatusForGroup('task', targetGroupId, ctx.store.settings) }
+      }
+    } else if (groupBy === 'status' && req.targetGroup.statusDef) {
+      if (task.status.toLowerCase() !== req.targetGroup.statusDef.name.toLowerCase()) {
+        return { status: req.targetGroup.statusDef.name }
+      }
+    } else if (groupBy === 'priority') {
+      const targetPrio = req.targetGroup.priority ?? null
+      if (task.priority !== targetPrio) return { priority: targetPrio }
+    }
+    return {}
+  }
+
+  if (opts.keepParents) {
+    for (const name of effectiveNames) {
+      const task = ctx.store.getTask(name)
+      const patch = task ? groupPatch(task) : {}
+      if (task && Object.keys(patch).length > 0) await ctx.mutations.updateTaskFields(task.originalName, patch)
+    }
+    return
+  }
+
   if (req.targetParentName) {
     const targetParent = ctx.store.getTask(req.targetParentName)
     if (!targetParent) return
-    if (
-      req.expandTargetParent &&
-      opts?.expandedSubtasks &&
-      (opts.rootParentTaskName ?? '').toLowerCase() !== targetParent.lowerName
-    ) {
+    // A Task page's root rows are its task's children: a drop there also joins the group.
+    const isRootParent = (opts.rootParentTaskName ?? '').toLowerCase() === targetParent.lowerName
+    if (req.expandTargetParent && opts.expandedSubtasks && !isRootParent) {
       opts.expandedSubtasks.add(targetParent.lowerName)
     }
 
@@ -334,10 +371,11 @@ async function applyTaskDropMutationsUnbatched(
       if (wouldCreateCycle(task.lowerName, targetParent.originalName, ctx.store.tasksByLower)) {
         continue
       }
-      const patch: { parentTask?: string | null; project?: string | null } = {}
-      if ((task.parentTask ?? '').toLowerCase() !== targetParent.lowerName) {
-        patch.parentTask = targetParent.originalName
+      const isNewParent = (task.parentTask ?? '').toLowerCase() !== targetParent.lowerName
+      const patch: Parameters<UiContext['mutations']['updateTaskFields']>[1] = {
+        ...(isRootParent && (req.isCrossGroup || isNewParent) ? groupPatch(task) : {}),
       }
+      if (isNewParent) patch.parentTask = targetParent.originalName
       if ((task.project ?? '').toLowerCase() !== (targetParent.project ?? '').toLowerCase()) {
         patch.project = targetParent.project
       }
@@ -351,47 +389,11 @@ async function applyTaskDropMutationsUnbatched(
   for (const name of effectiveNames) {
     const task = ctx.store.getTask(name)
     if (!task) continue
-    const patch: {
-      parentTask?: string | null
-      project?: string | null
-      status?: string
-      priority?: Priority | null
-    } = {}
-
-    if (task.parentTask !== null) {
-      patch.parentTask = null
+    const hasParent = task.parentTask !== null
+    const patch = {
+      ...(hasParent ? { parentTask: null } : {}),
+      ...(req.isCrossGroup || hasParent ? groupPatch(task) : {}),
     }
-
-    if (req.isCrossGroup || task.parentTask !== null) {
-      if (groupBy === 'project') {
-        const targetProject =
-          req.targetGroup.kind === 'project' && req.targetGroup.project
-            ? req.targetGroup.project.originalName
-            : null
-        if ((task.project ?? '').toLowerCase() !== (targetProject ?? '').toLowerCase()) {
-          patch.project = targetProject
-        }
-      } else if (groupBy === 'statusGroup' && req.targetGroup.statusGroupDef) {
-        const curGroup = resolveStatusGroup('task', task.status, ctx.store.settings)
-        if (curGroup.id !== req.targetGroup.statusGroupDef.id) {
-          patch.status = getPrimaryStatusForGroup(
-            'task',
-            req.targetGroup.statusGroupDef.id,
-            ctx.store.settings
-          )
-        }
-      } else if (groupBy === 'status' && req.targetGroup.statusDef) {
-        if (task.status.toLowerCase() !== req.targetGroup.statusDef.name.toLowerCase()) {
-          patch.status = req.targetGroup.statusDef.name
-        }
-      } else if (groupBy === 'priority') {
-        const targetPrio = req.targetGroup.priority ?? null
-        if (task.priority !== targetPrio) {
-          patch.priority = targetPrio
-        }
-      }
-    }
-
     if (Object.keys(patch).length > 0) {
       await ctx.mutations.updateTaskFields(task.originalName, patch)
     }
@@ -893,7 +895,6 @@ export function renderGroupedList(
     lockedProjectName: opts.lockedProjectName ?? null,
     defaultStatusForQuickAdd: opts.defaultStatusForQuickAdd,
     filterDefaults: opts.filterDefaults,
-    hideQuickAddRows: Boolean(opts.hideQuickAddRows),
     expandedSubtasks: opts.expandedSubtasks,
     canDrag: canDragRows,
     activeControllers,
@@ -1231,21 +1232,18 @@ export function renderGroupedList(
         )
       }
 
-      // Not in embedded detail lists, whose section header has its own Add control.
-      if (!opts.hideQuickAddRows) {
-        const { row } = createQuickAddRow(ctx, {
-          buttonAttr: ['data-latm-quick-add-modal-btn', group.key],
-          buttonTitle: rootParentOriginalName
-            ? 'Open New Subtask dialog'
-            : `Open New Task dialog for ${group.label}`,
-          placeholder:
-            opts.quickAddPlaceholder ??
-            (rootParentOriginalName ? 'Add subtask...' : `Add task to ${group.label}...`),
-          getDefaults: getNewTaskDefaults,
-          activeControllers,
-        })
-        body.appendChild(row)
-      }
+      const { row } = createQuickAddRow(ctx, {
+        buttonAttr: ['data-latm-quick-add-modal-btn', group.key],
+        buttonTitle: rootParentOriginalName
+          ? 'Open New Subtask dialog'
+          : `Open New Task dialog for ${group.label}`,
+        placeholder:
+          opts.quickAddPlaceholder ??
+          (rootParentOriginalName ? 'Add subtask...' : `Add task to ${group.label}...`),
+        getDefaults: getNewTaskDefaults,
+        activeControllers,
+      })
+      body.appendChild(row)
 
       groupEl.appendChild(body)
     }
@@ -1545,6 +1543,65 @@ interface QuickAddRowOptions {
   activeControllers: PageAutocompleteController[]
 }
 
+/** What a quick-add input holds while its task is being created, and the input that replaced it. */
+const submittingQuickAdds = new WeakSet<HTMLInputElement>()
+const quickAddReplacements = new WeakMap<HTMLInputElement, HTMLInputElement>()
+
+/** The input now shown for `input`'s row, after any re-renders. */
+function latestQuickAddInput(input: HTMLInputElement): HTMLInputElement {
+  let cur = input
+  for (let next = quickAddReplacements.get(cur); next; next = quickAddReplacements.get(cur)) cur = next
+  return cur
+}
+
+/** The row's identity across renders: its `+` button's hook attribute (group key or parent ticket). */
+function quickAddRowKey(input: HTMLInputElement): string | null {
+  const button = input.closest('.latm-quick-add-row')?.querySelector('.latm-quick-add-icon')
+  for (const name of ['data-latm-quick-add-modal-btn', 'data-latm-add-subtask-modal-btn']) {
+    const value = button?.getAttribute(name)
+    if (value != null) return `${name} ${value}`
+  }
+  return null
+}
+
+const quickAddInputs = (root: ParentNode) =>
+  Array.from(root.querySelectorAll<HTMLInputElement>('.latm-quick-add-input'))
+
+/**
+ * Reads the quick-add text and cursor in `root` before its lists are thrown away. Call the returned
+ * function with the new, attached root to put them back in the same groups' / parents' rows.
+ */
+export function captureQuickAddInputs(root: HTMLElement): (nextRoot: HTMLElement) => void {
+  const active = root.ownerDocument.activeElement
+  const drafts = new Map<
+    string,
+    { input: HTMLInputElement; value: string; selection: [number | null, number | null] | null }
+  >()
+  for (const input of quickAddInputs(root)) {
+    const key = quickAddRowKey(input)
+    const submitting = submittingQuickAdds.has(input)
+    // A submitted title is no draft: it would be added twice.
+    const value = submitting ? '' : input.value
+    const focused = input === active
+    if (key && (value || focused || submitting)) {
+      drafts.set(key, { input, value, selection: focused ? [input.selectionStart, input.selectionEnd] : null })
+    }
+  }
+  return (nextRoot) => {
+    if (drafts.size === 0) return
+    for (const input of quickAddInputs(nextRoot)) {
+      const draft = drafts.get(quickAddRowKey(input) ?? '')
+      if (!draft) continue
+      quickAddReplacements.set(draft.input, input)
+      input.value = draft.value
+      if (!draft.selection) continue
+      input.focus({ preventScroll: true })
+      const [start, end] = draft.selection
+      input.setSelectionRange(start ?? input.value.length, end ?? input.value.length)
+    }
+  }
+}
+
 /** The inline "add a task" row of a group and of an expanded task's subtasks. */
 function createQuickAddRow(ctx: UiContext, opts: QuickAddRowOptions): { row: HTMLElement; input: HTMLInputElement } {
   const { doc } = ctx
@@ -1595,15 +1652,27 @@ function createQuickAddRow(ctx: UiContext, opts: QuickAddRowOptions): { row: HTM
       ctx.showToast('Please enter a valid task title.', 'warning')
       return
     }
+    const hadFocus = doc.activeElement === input
+    let failed = false
     try {
+      submittingQuickAdds.add(input)
       input.disabled = true
       const res = await ctx.mutations.createTask({ title, ...opts.getDefaults() })
       input.value = ''
       if (res.titleChanged) ctx.showToast(`Title adjusted to "${res.task.title}"`, 'info')
     } catch (err) {
+      failed = true
       showFailureToast(ctx, err, 'Could not create task')
     } finally {
+      submittingQuickAdds.delete(input)
       input.disabled = false
+      // The list may have been rendered again meanwhile: the row's next title goes in its new input.
+      const latest = latestQuickAddInput(input)
+      if (failed && !latest.value) latest.value = title
+      // Disabling it dropped the focus. Leave it alone if the user has moved on.
+      if (hadFocus && latest.isConnected && (!doc.activeElement || doc.activeElement === doc.body)) {
+        latest.focus({ preventScroll: true })
+      }
     }
   }
   input.addEventListener('keydown', (e) => void onKeydown(e))
@@ -1738,7 +1807,6 @@ function listConfigKey(o: GroupedListOptions): string {
     o.rootParentTaskName ?? null,
     o.quickAddPlaceholder ?? null,
     o.defaultStatusForQuickAdd ?? null,
-    Boolean(o.hideQuickAddRows),
     o.emptyMessage ?? null,
     Boolean(o.dismissSelectionOnOutsideClick),
     Boolean(o.selectRowsOnClickWhenSelecting),
@@ -1771,8 +1839,6 @@ interface TaskRowRenderOptions {
   lockedProjectName: string | null
   defaultStatusForQuickAdd?: string
   filterDefaults?: TaskCreationDefaults
-  /** `GroupedListOptions.hideQuickAddRows`: no `Add subtask to <TICKET_ID>...` row under expanded subtasks. */
-  hideQuickAddRows: boolean
   expandedSubtasks: Set<string>
   canDrag: boolean
   activeControllers: PageAutocompleteController[]
@@ -2195,7 +2261,7 @@ function renderTaskRowAndSubtasks(
       })
     }
 
-    if (isContext || opts.hideQuickAddRows) return
+    if (isContext) return
 
     const { row: addSubRow, input: addSubInput } = createQuickAddRow(ctx, {
       rowClass: 'latm-subtask-quick-add-row',

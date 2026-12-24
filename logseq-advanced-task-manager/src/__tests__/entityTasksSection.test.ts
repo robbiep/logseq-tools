@@ -171,14 +171,18 @@ describe('header controls (RED-5)', () => {
     expect(q('[data-latm-tasks-display-btn]') === null).toBe(collapsed)
   })
 
-  it('shows Search, Display, then Add on the Project row while expanded', () => {
-    renderProjectHeader(container, ctxWith([]), project, projectState())
-    const controls = Array.from(q('.latm-tasks-controls')!.children)
-    expect(controls.map((el) => el.matches('[data-latm-tasks-search-btn]'))).toEqual([true, false, false])
-    expect(controls[1].matches('[data-latm-tasks-display-btn]')).toBe(true)
-    expect(controls[1].textContent).toBe('Display')
-    expect(controls[2].className).toBe('latm-split-btn')
-    expect(controls[2].textContent).toBe('Add Task')
+  it.each(['project', 'task'] as const)('shows Search, Filter, Display, then Add on the %s row while expanded', (kind) => {
+    const parent = createTaskRecord({ numericId: 10, tasksExpanded: true })
+    if (kind === 'project') renderProjectHeader(container, ctxWith([]), project, projectState())
+    else renderTaskHeader(container, ctxWith([parent]), parent, taskState())
+    const noun = kind === 'project' ? 'tasks' : 'subtasks'
+    const buttons = Array.from(q('.latm-tasks-controls')!.querySelectorAll('button'))
+    expect(buttons.slice(0, 3).map((b) => b.getAttribute('aria-label'))).toEqual([
+      `Search ${noun}`,
+      expect.stringContaining(`Filter ${noun}`),
+      expect.stringContaining('Display options'),
+    ])
+    expect(buttons[3].textContent).toBe(kind === 'project' ? 'Add Task' : 'Add Subtask')
   })
 
   it.each([false, true])(
@@ -294,9 +298,8 @@ describe('Display popover (RED-5)', () => {
   const groupKeys = () =>
     Array.from(container.querySelectorAll('.latm-group')).map((g) => g.getAttribute('data-latm-group-key'))
 
-  it('offers Group, Sort and Show Completed on Project pages and applies them live', () => {
-    const state = projectState()
-    renderProjectHeader(container, ctxWith(tasks), project, state)
+  it('offers Layout, Group, Sort and the subtask toggles on Project pages and applies them live', () => {
+    renderProjectHeader(container, ctxWith(tasks), project, projectState())
     expect(rowTickets().sort()).toEqual(['T-1', 'T-3'])
 
     displayBtn().click()
@@ -304,23 +307,21 @@ describe('Display popover (RED-5)', () => {
     expect(hasAnyActivePopover()).toBe(true)
     expect(displayBtn().getAttribute('aria-expanded')).toBe('true')
     expect(
-      Array.from(pop.querySelectorAll('[data-latm-tasks-group-opt]')).map((b) => b.textContent)
+      Array.from(pop.querySelectorAll('[data-latm-group-opt]')).map((b) => b.textContent)
     ).toEqual(['Status', 'Status Group', 'Priority', 'None'])
     expect(pop.querySelector('[data-latm-sort-opt="name"]')).not.toBeNull()
-    const showCompleted = pop.querySelector<HTMLInputElement>('[data-latm-tasks-show-completed]')!
-    expect(showCompleted.checked).toBe(false)
+    expect(pop.querySelector<HTMLInputElement>('[data-latm-show-closed-subtasks]')!.checked).toBe(false)
 
-    pop.querySelector<HTMLElement>('[data-latm-tasks-group-opt="priority"]')!.click()
-    expect(state.groupBy).toBe('priority')
+    pop.querySelector<HTMLElement>('[data-latm-group-opt="priority"]')!.click()
     expect(groupKeys().every((k) => k?.startsWith('priority:'))).toBe(true)
     // Still open, the new choice marked.
-    expect(displayPopover()!.querySelector('.latm-pop-grid-btn-active')!.textContent).toBe('Priority')
+    expect(displayPopover()!.querySelector('[data-latm-group-opt].latm-pop-grid-btn-active')!.textContent).toBe(
+      'Priority'
+    )
 
-    const chk = displayPopover()!.querySelector<HTMLInputElement>('[data-latm-tasks-show-completed]')!
-    chk.checked = true
-    chk.dispatchEvent(new Event('change'))
-    expect(state.showCompleted).toBe(true)
-    expect(rowTickets().sort()).toEqual(['T-1', 'T-2', 'T-3'])
+    displayPopover()!.querySelector<HTMLElement>('[data-latm-task-layout-opt="table"]')!.click()
+    expect(container.querySelectorAll('.latm-table-row')).toHaveLength(2)
+    expect(displayPopover()).not.toBeNull()
 
     // A second click on Display closes it.
     displayBtn().click()
@@ -356,8 +357,7 @@ describe('Display popover (RED-5)', () => {
     expect(displayPopover()).toBe(pop)
     expect(displayBtn().getAttribute('aria-expanded')).toBe('true')
     // Its controls drive the re-rendered list.
-    displayPopover()!.querySelector<HTMLElement>('[data-latm-tasks-group-opt="none"]')!.click()
-    expect(state.groupBy).toBe('none')
+    displayPopover()!.querySelector<HTMLElement>('[data-latm-group-opt="none"]')!.click()
     expect(container.querySelector('[data-latm-group-key="all"]')).not.toBeNull()
     displayBtn().click()
     expect(displayPopover()).toBeNull()
@@ -449,7 +449,7 @@ describe('Display popover (RED-5)', () => {
     expect(isPopoverOpen(POPOVER_KEYS.picker)).toBe(true)
   })
 
-  it('renders the list once per sort click, whether or not the store re-renders the header (RED-CLEAN-4)', () => {
+  it('renders the list once per sort click, without re-rendering the header (RED-CLEAN-4)', () => {
     const ctx = ctxWith(tasks)
     const state = projectState()
     // Only the list renderer reads `collapsedGroups`, a fixed number of times per render.
@@ -461,24 +461,16 @@ describe('Display popover (RED-5)', () => {
         return collapsedGroups
       },
     })
-    const render = () => renderProjectHeader(container, ctx, ctx.store.getProject(project.lowerName)!, state)
-    render()
+    renderProjectHeader(container, ctx, project, state)
     const perRender = listRenders.mock.calls.length
+    const header = sectionHeader()
     displayBtn().click()
-    const clickSort = (sel: string) => {
+    for (const sort of ['priority', 'name', 'name']) {
       listRenders.mockClear()
-      displayPopover()!.querySelector<HTMLElement>(sel)!.click()
+      displayPopover()!.querySelector<HTMLElement>(`[data-latm-sort-opt="${sort}"]`)!.click()
       expect(listRenders).toHaveBeenCalledTimes(perRender)
     }
-
-    // No subscriber: the handler refreshes the list itself.
-    clickSort('[data-latm-sort-opt="priority"]')
-    // Like the app: the graph-state notify re-renders the header, which is the only list render.
-    ctx.store.subscribe(render)
-    clickSort('[data-latm-sort-opt="name"]')
-    expect(state.sortBy).toBe('name')
-    clickSort('[data-latm-sort-opt="name"]')
-    expect(state.sortBy).toBe('custom')
+    expect(sectionHeader()).toBe(header)
     expect(displayPopover()).not.toBeNull()
   })
 
@@ -487,20 +479,11 @@ describe('Display popover (RED-5)', () => {
     renderProjectHeader(container, ctx, project, projectState())
     ctx.store.upsertLocalEntity(createTaskRecord({ numericId: 9, ...inProject, status: 'TODO' }))
     displayBtn().click()
-    displayPopover()!.querySelector<HTMLElement>('[data-latm-tasks-group-opt="priority"]')!.click()
+    displayPopover()!.querySelector<HTMLElement>('[data-latm-group-opt="priority"]')!.click()
     expect(rowTickets()).toContain('T-9')
   })
 
-  it('shows no sort dot on Task pages (Display has no sort there)', () => {
-    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
-    const child = createTaskRecord({ numericId: 11, parentTask: parent.originalName })
-    renderTaskHeader(container, ctxWith([parent, child]), parent, taskState())
-    expect(displayBtn().querySelector<HTMLElement>('[data-latm-tasks-display-sort-indicator]')!.style.display).toBe(
-      'none'
-    )
-  })
-
-  it('offers only Show Completed on Task pages, keeping the hierarchy and manual order', () => {
+  it('hides closed subtasks on Task pages until Show Closed, keeping the hierarchy and manual order', () => {
     const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
     const doneParent = createTaskRecord({
       numericId: 11,
@@ -524,24 +507,18 @@ describe('Display popover (RED-5)', () => {
       parent,
       state
     )
-    // Shown by default (as before RED-5), in manual order, nested.
-    expect(rowTickets()).toEqual(['T-15', 'T-11', 'T-12', 'T-13', 'T-14'])
-
-    displayBtn().click()
-    const pop = displayPopover()!
-    expect(pop.querySelector('[data-latm-tasks-group-opt]')).toBeNull()
-    expect(pop.querySelector('[data-latm-sort-opt]')).toBeNull()
-    const chk = pop.querySelector<HTMLInputElement>('[data-latm-tasks-show-completed]')!
-    expect(chk.checked).toBe(true)
-    chk.checked = false
-    chk.dispatchEvent(new Event('change'))
-
-    expect(state.showCompleted).toBe(false)
-    // The completed leaf goes; the completed parent stays as a read-only context row for its
-    // open child.
+    // The completed leaf is left out; the completed parent stays as a read-only context row for
+    // its open child.
     expect(rowTickets()).toEqual(['T-15', 'T-11', 'T-12', 'T-14'])
     expect(q('[data-latm-task-ticket="T-11"]')!.getAttribute('data-latm-context-row')).toBe('true')
     expect(q('[data-latm-task-ticket="T-12"]')!.hasAttribute('data-latm-context-row')).toBe(false)
+
+    displayBtn().click()
+    const chk = displayPopover()!.querySelector<HTMLInputElement>('[data-latm-show-closed-subtasks]')!
+    chk.checked = true
+    chk.dispatchEvent(new Event('change'))
+    expect(rowTickets()).toEqual(['T-15', 'T-11', 'T-12', 'T-13', 'T-14'])
+    expect(q('[data-latm-context-row]')).toBeNull()
   })
 })
 
@@ -564,7 +541,7 @@ describe('Search filter row (RED-5)', () => {
     expect(row.previousElementSibling).toBe(sectionHeader())
     expect(document.activeElement).toBe(q('[data-latm-tasks-search-input]'))
     expect(searchBtn().getAttribute('aria-pressed')).toBe('true')
-    expect(q<HTMLInputElement>('[data-latm-tasks-search-input]')!.placeholder).toBe('Filter tasks...')
+    expect(q<HTMLInputElement>('[data-latm-tasks-search-input]')!.placeholder).toBe('Search tasks...')
 
     typeSearch('beta')
     expect(state.search).toBe('beta')
@@ -596,7 +573,7 @@ describe('Search filter row (RED-5)', () => {
     const state = taskState()
     renderTaskHeader(container, ctxWith([parent, ...subs]), parent, state)
     searchBtn().click()
-    expect(q<HTMLInputElement>('[data-latm-tasks-search-input]')!.placeholder).toBe('Filter subtasks...')
+    expect(q<HTMLInputElement>('[data-latm-tasks-search-input]')!.placeholder).toBe('Search subtasks...')
     typeSearch('beta')
     expect(rowTickets().sort()).toEqual(['T-2', 'T-3'])
 
@@ -608,33 +585,16 @@ describe('Search filter row (RED-5)', () => {
 })
 
 describe('quick-add rows (RED-5)', () => {
-  it('omits footer rows in embedded Project lists but keeps the group header `+`', () => {
+  it('adds from the group header `+` of a Project list', () => {
     const ctx = ctxWith([createTaskRecord({ numericId: 1, ...inProject, status: 'TODO' })])
     renderProjectHeader(container, ctx, project, projectState())
-    expect(container.querySelector('.latm-group')).not.toBeNull()
-    expect(container.querySelector('.latm-quick-add-row')).toBeNull()
-    const plus = q<HTMLButtonElement>('.latm-group-header .latm-icon-btn[title="Add task to TODO"]')!
-    plus.click()
+    q<HTMLButtonElement>('.latm-group-header .latm-icon-btn[title="Add task to TODO"]')!.click()
     expect(ctx.openCreateTaskModal).toHaveBeenCalledWith(
       expect.objectContaining({ project: project.originalName, status: 'TODO' })
     )
   })
 
-  it('omits the footer and expanded `Add subtask to <TICKET_ID>...` rows in embedded Task lists', () => {
-    const parent = createTaskRecord({ tasksExpanded: true, numericId: 10 })
-    const sub = createTaskRecord({ numericId: 11, parentTask: parent.originalName })
-    const subSub = createTaskRecord({ numericId: 12, parentTask: sub.originalName })
-    renderTaskHeader(
-      container,
-      ctxWith([parent, sub, subSub]),
-      parent,
-      taskState({ expandedSubtasks: new Set([sub.lowerName]) })
-    )
-    expect(rowTickets()).toEqual(['T-11', 'T-12'])
-    expect(container.querySelector('.latm-quick-add-row')).toBeNull()
-  })
-
-  it('keeps them by default (Tasks Hub)', () => {
+  it('shows one per group (Tasks Hub)', () => {
     const task = createTaskRecord({ numericId: 1 })
     const ctx = ctxWith([task])
     renderGroupedList(container, ctx, {
@@ -1145,6 +1105,38 @@ describe('Show all / Show less (T-21242)', () => {
     } finally {
       delete proto.scrollIntoView
     }
+  })
+
+  it.each(['project', 'task'] as const)('%s: also shows Show less in the header row from 25 tasks', (kind) => {
+    const topButton = () => q<HTMLButtonElement>('[data-latm-tasks-unfurl-top]', sectionHeader())
+    setup(kind, { count: 24 })
+    button()!.click()
+    expect(label()).toBe('Show less')
+    expect(topButton()).toBeNull()
+    button()!.click()
+
+    container.textContent = ''
+    const { render, ticketId } = setup(kind, { count: 25 })
+    // Compact, there is nothing to show less of.
+    expect(topButton()).toBeNull()
+    button()!.click()
+    expect(topButton()!.textContent).toBe('Show less')
+    render()
+    expect(topButton()).not.toBeNull()
+
+    // It follows the filtered tasks.
+    q('[data-latm-tasks-search-btn]')!.click()
+    typeSearch('Row 1')
+    expect(topButton()).toBeNull()
+    typeSearch('')
+    expect(topButton()).not.toBeNull()
+
+    topButton()!.focus()
+    topButton()!.click()
+    expect(topButton()).toBeNull()
+    expect(label()).toBe('Show all 25')
+    expect(document.activeElement).toBe(button())
+    expect(readTasksUnfurled(document, GRAPH, ticketId)).toBe(false)
   })
 
   it('keeps the page scroll position when an unfurled list or its header re-renders', () => {

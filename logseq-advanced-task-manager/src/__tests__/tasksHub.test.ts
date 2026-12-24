@@ -2096,40 +2096,27 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(getDisplayBtn().classList.contains('latm-hub-icon-action-active')).toBe(false)
   })
 
-  it('sorts Project header tasks from the Display popover and persists the sort per project (RED-5)', () => {
+  it('sorts Project header tasks from the Display popover without touching the graph state (RED-5, T-21283)', () => {
     // Saved expanded (RED-12 `tasksExpanded`), so the Display button shows.
     const proj = { ...ctx.store.getAllProjects()[0], tasksExpanded: true }
     const projContainer = document.createElement('div')
     document.body.appendChild(projContainer)
+    const viewSorts = JSON.stringify(ctx.store.settings.viewSorts)
 
-    const projViewState = {
-      search: '',
-      groupBy: 'status' as const,
-      sortBy: 'custom' as const,
-      sortDir: 'asc' as const,
-      showCompleted: false,
-      collapsedGroups: new Set<string>(),
-      expandedSubtasks: new Set<string>(),
-    }
-
-    renderProjectHeader(projContainer, ctx, proj, projViewState)
-    expect(projContainer.querySelector('[data-latm-proj-sort-btn]')).toBeNull()
+    renderProjectHeader(projContainer, ctx, proj, { expandedSubtasks: new Set<string>() })
     const displayBtn = projContainer.querySelector('[data-latm-tasks-display-btn]') as HTMLButtonElement
     displayBtn.click()
     expect(document.body.querySelector('[data-latm-sort-opt="custom"]')).toBeNull()
     expect(document.body.querySelectorAll('.latm-sort-item-active')).toHaveLength(0)
 
       ; (document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
-    expect(projViewState.sortBy).toBe('name')
-    expect(ctx.store.settings.viewSorts[`project:${proj.ticketId}`]).toEqual({ sortBy: 'name', sortDir: 'asc' })
     expect(document.body.querySelector('.latm-sort-item-active')?.getAttribute('data-latm-sort-opt')).toBe('name')
 
       // Clicking the active option again removes the sort; the popover stays open.
       ; (document.body.querySelector('[data-latm-sort-opt="name"]') as HTMLButtonElement).click()
-    expect(projViewState.sortBy).toBe('custom')
-    expect(ctx.store.settings.viewSorts[`project:${proj.ticketId}`]).toBeUndefined()
     expect(document.body.querySelectorAll('.latm-sort-item-active')).toHaveLength(0)
     expect(document.body.querySelector('[data-latm-mount="tasks-display-popover"]')).not.toBeNull()
+    expect(JSON.stringify(ctx.store.settings.viewSorts)).toBe(viewSorts)
 
     projContainer.remove()
   })
@@ -3541,7 +3528,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     })
   })
 
-  it('renders Task Page subtasks using shared GroupedList with subtask dropdowns, no quick-add rows, and drag-and-drop', () => {
+  it('renders Task Page subtasks using shared GroupedList with subtask dropdowns, quick-add rows, and drag-and-drop', () => {
     const parentTask = makeTask(10, 'Task 2', {
       tasksExpanded: true,
       status: 'In Progress',
@@ -3612,10 +3599,10 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(initialRows[0].querySelector('.latm-task-row-left')).toBeTruthy()
     expect(initialRows[0].querySelector('.latm-task-row-right')).toBeTruthy()
 
-    // RED-5: no quick-add footer rows in the embedded list (the header's `+ Add Subtask` adds).
-    expect(grouped.querySelector('.latm-quick-add-row')).toBeNull()
+    // One quick-add row at the end of the list.
+    expect(grouped.querySelectorAll('.latm-quick-add-row')).toHaveLength(1)
 
-    // Subtask T-80 has subtask dropdown chevron; clicking expands T-82 (no inline "Add subtask to T-80..." row)
+    // Subtask T-80 has subtask dropdown chevron; clicking expands T-82 and its "Add subtask to T-80..." row
     const t80Toggle = grouped.querySelector('[data-latm-subtask-toggle="T-80"]') as HTMLButtonElement
     expect(t80Toggle).toBeTruthy()
     expect(t80Toggle.getAttribute('aria-expanded')).toBe('false')
@@ -3627,7 +3614,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       'T-82',
       'T-81',
     ])
-    expect(grouped.querySelector('[data-latm-add-subtask-for="T-80"]')).toBeNull()
+    expect(grouped.querySelector('[data-latm-add-subtask-for="T-80"]')).not.toBeNull()
 
     // `+ Add Subtask` opens the New Task dialog for a direct subtask of Task 2, in its project.
     ;(taskContainer.querySelector('[data-latm-add-subtask-btn]') as HTMLButtonElement).click()

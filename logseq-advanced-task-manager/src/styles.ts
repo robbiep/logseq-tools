@@ -12,7 +12,7 @@ const NATIVE_MAIN_PAGE_SECTIONS =
 /** Below 560px the Tasks/Subtasks header row takes its narrow form (Right Sidebar, narrow main panes). */
 const TASKS_SECTION_NARROW_QUERY = '@container latm-entity (width < 560px)'
 
-/** The narrow Tasks/Subtasks header row: icon-only Display and Add buttons (the split chevron stays). */
+/** The narrow Tasks/Subtasks header row: icon-only Filter, Display and Add buttons (the split chevron stays). */
 const TASKS_SECTION_NARROW_RULES = `
 .latm-tasks-btn-label {
   display: none;
@@ -2159,7 +2159,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   margin: 0;
   padding: 2px 0;
@@ -2232,6 +2232,13 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
 }
 
+/* After the hover rule above: an active filter or sort keeps the Tasks Hub's accent. */
+.latm-tasks-ctl.latm-hub-icon-action-active {
+  border-color: var(--ls-link-text-color, #3b82f6);
+  color: var(--ls-link-text-color, #3b82f6);
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 8%, transparent);
+}
+
 .latm-tasks-controls .latm-btn {
   height: 26px;
   box-sizing: border-box;
@@ -2248,6 +2255,35 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 .latm-tasks-unfurl-btn {
   padding: 4px 10px;
   font-size: 12px;
+}
+
+/* "Show less" in the header row of a long list. The controls grow like the toggle, so it is centered
+   while there is room; then the toggle's progress track shrinks. */
+.latm-tasks-unfurl-top {
+  flex-shrink: 0;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+
+.latm-tasks-unfurl-top ~ .latm-tasks-controls {
+  flex: 1 0 0;
+  min-width: max-content;
+  justify-content: flex-end;
+}
+
+/* Too narrow for the count next to it even without the track: hide it rather than cut its digits. */
+@container latm-entity (width < 380px) {
+  .latm-tasks-section-header:has(> .latm-tasks-unfurl-top) .latm-tasks-progress {
+    display: none;
+  }
+
+  .latm-tasks-section-header > .latm-tasks-unfurl-top {
+    padding-inline: 2px;
+  }
+
+  .latm-tasks-unfurl-top ~ .latm-tasks-controls {
+    gap: 2px;
+  }
 }
 
 /* Its height includes the footer's negative margin. */
@@ -2371,7 +2407,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   padding-right: 16px;
 }
 
-.latm-hub-body > .latm-group:last-child .latm-group-body > .latm-quick-add-row:last-child {
+:is(.latm-hub-body, .latm-tasks-scroll > .latm-grouped-list) > .latm-group:last-child .latm-group-body > .latm-quick-add-row:last-child {
   border-bottom: none;
 }
 
@@ -6367,8 +6403,8 @@ ${tableLayoutCss()}
 }
 
 /* ---------- Compact Tasks Hub (Right Sidebar) ----------
-   Rules on :is(.latm-hub-compact, .latm-entity-compact) are shared with the sidebar Task/Project
-   detail view, whose task lists have no Table view and no quick-add rows. */
+   Rules on :is(.latm-hub-compact, .latm-entity-compact) are shared with the task lists of the
+   sidebar Task/Project detail view. */
 #right-sidebar .sidebar-item.latm-hub-page [id^="sidebar-panel-content-"] {
   padding: 4px !important;
 }
@@ -6376,6 +6412,10 @@ ${tableLayoutCss()}
 .latm-hub-compact {
   --latm-table-pad-inline: 10px;
   margin: 0 0 8px 0;
+}
+
+.latm-entity-compact {
+  --latm-table-pad-inline: 10px;
 }
 
 .latm-hub-compact .latm-hub-shell {
@@ -6430,12 +6470,12 @@ ${tableLayoutCss()}
   gap: 4px;
 }
 
-.latm-hub-compact .latm-group-header {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-group-header {
   padding: 5px 10px;
   font-size: 11.5px;
 }
 
-.latm-hub-compact .latm-quick-add-row {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-quick-add-row {
   padding: 4px 10px;
 }
 
@@ -6447,14 +6487,13 @@ ${tableLayoutCss()}
 
 /* Compact Table view (Tasks and Projects alike, U-53): narrower inline padding on the header
    and rows (and the region's minimum width), smaller rows and titles. */
-.latm-hub-compact .latm-table-row {
+:is(.latm-hub-compact, .latm-entity-compact) .latm-table-row {
   padding-block: 5px;
   font-size: 13px;
 }
 
 /* Compact row height shared by every header and row (U-55; see --latm-row-height). */
-:is(.latm-hub-compact, .latm-entity-compact) :is(.latm-group-header, .latm-task-row),
-.latm-hub-compact :is(.latm-table-header, .latm-proj-list-row, .latm-table-row, .latm-quick-add-row, .latm-hub-filters-strip) {
+:is(.latm-hub-compact, .latm-entity-compact) :is(.latm-group-header, .latm-table-header, .latm-task-row, .latm-proj-list-row, .latm-table-row, .latm-quick-add-row, .latm-hub-filters-strip) {
   --latm-row-height: 35px;
 }
 
@@ -6467,7 +6506,7 @@ ${tableLayoutCss()}
 }
 
 /* 14px checkbox + the 5px gap above (Table view keeps its 7px gap). */
-.latm-hub-compact ${TASK_LIST_CONTAINER_SELECTOR} .latm-subtask-quick-add-row {
+:is(.latm-hub-compact, .latm-entity-compact) ${TASK_LIST_CONTAINER_SELECTOR} .latm-subtask-quick-add-row {
   --latm-row-select-space: 19px;
 }
 

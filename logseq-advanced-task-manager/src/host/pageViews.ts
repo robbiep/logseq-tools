@@ -63,6 +63,8 @@ import {
   type HubTempViewRequest,
   type TasksHubState,
 } from '../ui/tasksHub'
+import { rewriteEntityListViewFilters } from '../data/entityListViews'
+import { rewriteLiveEntityListFilter } from '../ui/entityTaskList'
 import { patchEntityTasksSection } from '../ui/entityTasksSection'
 import { clearGroupedListResources } from '../ui/groupedList'
 import { closeAllPopovers, closePopoversAnchoredIn } from '../ui/popoverManager'
@@ -128,21 +130,9 @@ interface MountedSidebarEntity extends MountedView {
   ui: EntityViewUiState
 }
 
-function createTaskViewState(): TaskViewState {
+/** Session-only state of a Task or Project detail view (its list's filters: `data/entityListViews.ts`). */
+function createEntityViewState(): TaskViewState & ProjectViewState {
   return {
-    expandedSubtasks: new Set(),
-    selectedTasks: new Set(),
-    selectionAnchor: { current: null },
-  }
-}
-
-function createProjectViewState(showCompleted: boolean): ProjectViewState {
-  return {
-    search: '',
-    groupBy: 'status',
-    sortBy: 'custom',
-    sortDir: 'asc',
-    showCompleted,
     collapsedGroups: new Set(),
     expandedSubtasks: new Set(),
     selectedTasks: new Set(),
@@ -505,6 +495,25 @@ export class PageViewsManager {
         projectChanges.deletedLower
       ).updated
     }
+    this.rewriteEntityListFilters((filter) => {
+      const { updated, changed } = rewriteStatusFilterList(
+        filter.statuses,
+        taskChanges.renamedMap,
+        taskChanges.deletedLower
+      )
+      return changed ? { ...filter, statuses: updated } : filter
+    })
+  }
+
+  /**
+   * Applies `rewrite` to the task filters of every Project / Task page's list in the open graph:
+   * the saved ones, and the copies mounted pages hold. Does not re-render.
+   */
+  private rewriteEntityListFilters(rewrite: (filter: FilterState) => FilterState): void {
+    const graphUrl = this.ctx.store.lastHydratedGraphUrl
+    if (graphUrl) rewriteEntityListViewFilters(this.ctx.doc, graphUrl, rewrite)
+    if (this.mountedMain) rewriteLiveEntityListFilter(this.mountedMain.mountEl, rewrite)
+    for (const { mountEl } of this.mountedSidebarEntities.values()) rewriteLiveEntityListFilter(mountEl, rewrite)
   }
 
   /**
@@ -525,6 +534,7 @@ export class PageViewsManager {
       state.filter = renameCustomPropertyKeysInFilter(state.filter, taskRenames)
       state.projectFilter = renameCustomPropertyKeysInFilter(state.projectFilter, projectRenames)
     }
+    this.rewriteEntityListFilters((filter) => renameCustomPropertyKeysInFilter(filter, taskRenames))
   }
 
   /** Applies `task` / `project` to every mounted Hub's live filters (e.g. U-29 option edits). */
@@ -536,6 +546,7 @@ export class PageViewsManager {
       state.filter = task(state.filter)
       state.projectFilter = project(state.projectFilter)
     }
+    this.rewriteEntityListFilters(task)
   }
 
   /**
@@ -2024,9 +2035,8 @@ export class PageViewsManager {
     let project: ProjectViewState | undefined
     let history: StatusHistoryViewState | undefined
     return {
-      task: () => (task ??= createTaskViewState()),
-      project: () =>
-        (project ??= createProjectViewState(this.ctx.store.settings.showCompletedByDefault)),
+      task: () => (task ??= createEntityViewState()),
+      project: () => (project ??= createEntityViewState()),
       history: () => (history ??= createStatusHistoryViewState()),
     }
   }
@@ -2321,7 +2331,7 @@ export class PageViewsManager {
   private getTaskUiState(lowerName: string): TaskViewState {
     let state = this.taskSubtaskState.get(lowerName)
     if (!state) {
-      state = createTaskViewState()
+      state = createEntityViewState()
       state.onToggleSidePanel = this.toggleSidePanel
       this.taskSubtaskState.set(lowerName, state)
     }
@@ -2331,7 +2341,7 @@ export class PageViewsManager {
   private getProjectUiState(lowerName: string): ProjectViewState {
     let state = this.projectViewState.get(lowerName)
     if (!state) {
-      state = createProjectViewState(this.ctx.store.settings.showCompletedByDefault)
+      state = createEntityViewState()
       state.onToggleSidePanel = this.toggleSidePanel
       this.projectViewState.set(lowerName, state)
     }

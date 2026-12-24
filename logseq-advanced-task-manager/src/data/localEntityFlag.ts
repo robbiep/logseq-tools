@@ -1,7 +1,7 @@
 /**
  * A yes/no view state per Task/Project page, kept in the host's `localStorage`: on this computer
  * only, writing no Markdown and adding nothing to `Cmd+Z`. Used by `commentsCollapse.ts` and
- * `tasksUnfurl.ts`.
+ * `tasksUnfurl.ts`; `entityListViews.ts` keeps larger state the same way.
  *
  * Only pages where the flag is set are stored, per graph and ticket ID (which a rename keeps), the
  * most recently used last and at most `MAX_FLAGGED`.
@@ -14,7 +14,7 @@ export interface LocalEntityFlag {
 }
 
 /** `null` when the host blocks storage: the state then only lasts while the page is mounted. */
-function getStorage(doc: Document): Storage | null {
+export function getHostStorage(doc: Document): Storage | null {
   try {
     return doc.defaultView?.localStorage ?? null
   } catch {
@@ -22,7 +22,8 @@ function getStorage(doc: Document): Storage | null {
   }
 }
 
-const entityKey = (graphUrl: string, ticketId: string) => `${ticketId} ${graphUrl}`
+/** The storage key of one page: a ticket ID has no space, so it ends at the first one. */
+export const localEntityKey = (graphUrl: string, ticketId: string) => `${ticketId} ${graphUrl}`
 
 /** `label` names the state in the warning logged when it could not be saved. */
 export function createLocalEntityFlag(storageKey: string, label: string): LocalEntityFlag {
@@ -47,19 +48,19 @@ export function createLocalEntityFlag(storageKey: string, label: string): LocalE
 
   return {
     read: (doc, graphUrl, ticketId) => {
-      const storage = getStorage(doc)
+      const storage = getHostStorage(doc)
       if (!storage) return false
       const keys = readKeys(storage)
-      const key = entityKey(graphUrl, ticketId)
+      const key = localEntityKey(graphUrl, ticketId)
       if (!keys.includes(key)) return false
       // Opening the page counts as a use.
       if (keys.at(-1) !== key) writeKeys(storage, [...keys.filter((k) => k !== key), key])
       return true
     },
     save: (doc, graphUrl, ticketId, value) => {
-      const storage = getStorage(doc)
+      const storage = getHostStorage(doc)
       if (!storage) return
-      const key = entityKey(graphUrl, ticketId)
+      const key = localEntityKey(graphUrl, ticketId)
       const others = readKeys(storage).filter((k) => k !== key)
       writeKeys(storage, value ? [...others, key] : others)
     },

@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseBlock1Meta } from '../model/latmBlock1'
 import { EntityMutations } from '../data/mutations'
+import { saveEntityListView } from '../data/entityListViews'
+import { createDefaultEntityListView } from '../model/entityListView'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import {
@@ -796,17 +798,10 @@ describe('Created and Edited timestamps', () => {
 
       const store = new TaskManagerStore()
       store.updateSettings({ ...DEFAULT_SETTINGS })
-      store.updateGraphState(
-        {
-          viewSorts: {
-            [`project:${project.ticketId}`]: {
-              sortBy: 'edited',
-              sortDir: 'desc',
-            },
-          },
-        },
-        { persist: false }
-      )
+      store.lastHydratedGraphUrl = 'graph'
+      const view = createDefaultEntityListView('project')
+      view.filter = { ...view.filter, sortBy: 'edited', sortDir: 'desc' }
+      saveEntityListView(document, 'graph', project.ticketId, 'project', view)
       store.upsertLocalEntity(project, false)
       store.upsertLocalEntity(task, false)
 
@@ -833,10 +828,6 @@ describe('Created and Edited timestamps', () => {
       const projContainer = document.createElement('div')
       const projUiState: ProjectViewState = {
         search: '',
-        groupBy: 'none',
-        sortBy: 'edited',
-        sortDir: 'desc',
-        showCompleted: true,
         collapsedGroups: new Set(),
         expandedSubtasks: new Set(),
       }
