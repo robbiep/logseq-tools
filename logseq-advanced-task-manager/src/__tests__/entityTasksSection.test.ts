@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
+import { readTasksUnfurled, saveTasksUnfurled } from '../data/tasksUnfurl'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { STYLES } from '../styles'
 import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
@@ -933,5 +934,228 @@ describe('list teardown (RED-CLEAN-5)', () => {
     clearEntityHeaderControllers(container)
     move()
     expect(dates.hasAttribute('data-latm-hover-side')).toBe(false)
+  })
+})
+
+describe('Show all / Show less (T-21242)', () => {
+  const GRAPH = 'graph-a'
+  const ROW_PX = 40
+  const button = (root: ParentNode = container) => q<HTMLButtonElement>('[data-latm-tasks-unfurl]', root)
+  const label = (root: ParentNode = container) => button(root)?.textContent ?? null
+  const toggle = () => q('[data-latm-tasks-toggle]')!
+  const isExpanded = () => q('[data-latm-tasks-scroll]') !== null
+
+  /** A page of `kind` with `count` rows, wired like the app: a section toggle re-renders its header. */
+  function setup(kind: 'project' | 'task', { count = 12, tasksExpanded = true } = {}) {
+    const parent = createTaskRecord({ numericId: 10, tasksExpanded })
+    const proj = createProjectRecord({ numericId: 1, title: 'Alpha', tasksExpanded })
+    const rows = Array.from({ length: count }, (_, i) =>
+      createTaskRecord({
+        numericId: 101 + i,
+        title: `Row ${i + 1}`,
+        ...(kind === 'project' ? inProject : { parentTask: parent.originalName }),
+      })
+    )
+    const ctx = ctxWith([parent, ...rows], [proj])
+    ctx.store.lastHydratedGraphUrl = GRAPH
+    const renders = new WeakMap<HTMLElement, () => void>()
+    const render = (el: HTMLElement = container) => {
+      if (!renders.has(el)) {
+        const pState = projectState()
+        const tState = taskState()
+        renders.set(el, () => {
+          if (kind === 'project') renderProjectHeader(el, ctx, ctx.store.getProject(proj.lowerName)!, pState)
+          else renderTaskHeader(el, ctx, ctx.store.getTask(parent.lowerName)!, tState)
+        })
+      }
+      renders.get(el)!()
+      // The browser reports the new list's first layout.
+      FakeResizeObserver.fireAll()
+    }
+    const write = wireTasksToggle(ctx, render)
+    render()
+    return { ctx, render, write, ticketId: kind === 'project' ? proj.ticketId : parent.ticketId }
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear()
+    FakeResizeObserver.install()
+    // jsdom has no layout: rows are `ROW_PX` high and the scroll box is capped until unfurled.
+    const heightOf = (el: Element) =>
+      el.isConnected && el.matches('[data-latm-tasks-scroll]') ? el.querySelectorAll('.latm-task-row').length * ROW_PX : 0
+    const boxOf = (el: Element) =>
+      el.closest('[data-latm-tasks-unfurled]') ? heightOf(el) : Math.min(heightOf(el), TASKS_SECTION_MAX_HEIGHT_PX)
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return heightOf(this)
+    })
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+      return boxOf(this)
+    })
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return boxOf(this)
+    })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    window.localStorage.clear()
+  })
+
+  it.each(['project', 'task'] as const)('%s: toggles a long list in place, without writing to the page', (kind) => {
+    const { write, ticketId } = setup(kind)
+    const row = q('.latm-task-row')
+    expect(label()).toBe('Show all 12')
+
+    button()!.focus()
+    button()!.click()
+    expect(label()).toBe('Show less')
+    expect(document.activeElement).toBe(button())
+    expect(readTasksUnfurled(document, GRAPH, ticketId)).toBe(true)
+
+    button()!.click()
+    expect(label()).toBe('Show all 12')
+    expect(readTasksUnfurled(document, GRAPH, ticketId)).toBe(false)
+    expect(q('.latm-task-row')).toBe(row)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it.each(['project', 'task'] as const)('%s: has no button when every task fits or while collapsed', (kind) => {
+    setup(kind, { count: 5 })
+    expect(rowTickets()).toHaveLength(5)
+    expect(button()).toBeNull()
+    container.textContent = ''
+    setup(kind, { tasksExpanded: false })
+    expect(button()).toBeNull()
+  })
+
+  it('counts and follows the filtered tasks', () => {
+    setup('project')
+    q('[data-latm-tasks-search-btn]')!.click()
+    typeSearch('Row')
+    expect(label()).toBe('Show all 12')
+    typeSearch('Row 1')
+    // Rows 1, 10, 11 and 12 fit the box.
+    expect(rowTickets()).toHaveLength(4)
+    expect(button()).toBeNull()
+    typeSearch('')
+    button()!.click()
+    typeSearch('Row 1')
+    expect(button()).toBeNull()
+    typeSearch('')
+    expect(label()).toBe('Show less')
+  })
+
+  it('counts neither a collapsed group nor context rows', () => {
+    const { ctx, render } = setup('project')
+    const done = ctx.store.getAllTasks().find((t) => t.ticketId === 'T-101')!
+    ctx.store.upsertLocalEntity({ ...done, status: 'Complete' })
+    for (let n = 201; n <= 203; n++) {
+      ctx.store.upsertLocalEntity(createTaskRecord({ numericId: n, ...inProject, parentTask: done.originalName }))
+    }
+    render()
+    expect(q('[data-latm-task-ticket="T-101"]')!.hasAttribute('data-latm-context-row')).toBe(true)
+    // 11 open tasks + 3 subtasks of the completed one.
+    expect(label()).toBe('Show all 14')
+
+    q('.latm-group-toggle')!.click()
+    FakeResizeObserver.fireAll()
+    expect(button()).toBeNull()
+  })
+
+  it.each(['project', 'task'] as const)('%s: keeps the state while the section is collapsed', (kind) => {
+    setup(kind)
+    for (const expected of ['Show less', 'Show all 12']) {
+      button()!.click()
+      expect(label()).toBe(expected)
+      toggle().click()
+      expect(isExpanded()).toBe(false)
+      expect(button()).toBeNull()
+      toggle().click()
+      expect(label()).toBe(expected)
+    }
+  })
+
+  it('is remembered per page and graph, and survives re-renders and remounts', () => {
+    const { ctx, render, ticketId } = setup('project')
+    button()!.click()
+    render()
+    expect(label()).toBe('Show less')
+
+    const remount = () => {
+      clearEntityHeaderControllers(container)
+      container.remove()
+      container = document.createElement('div')
+      document.body.appendChild(container)
+      render(container)
+    }
+    remount()
+    expect(label()).toBe('Show less')
+    ctx.store.lastHydratedGraphUrl = 'graph-b'
+    remount()
+    expect(label()).toBe('Show all 12')
+    expect(readTasksUnfurled(document, GRAPH, ticketId)).toBe(true)
+  })
+
+  it('reads the saved state of another page rendered into the same container', () => {
+    const { ctx } = setup('project')
+    button()!.click()
+    const isUnfurled = () => q('[data-latm-tasks-section]')!.hasAttribute('data-latm-tasks-unfurled')
+    renderTaskHeader(container, ctx, createTaskRecord({ numericId: 11, tasksExpanded: true }), taskState())
+    expect(isUnfurled()).toBe(false)
+    saveTasksUnfurled(document, GRAPH, 'T-12', true)
+    renderTaskHeader(container, ctx, createTaskRecord({ numericId: 12, tasksExpanded: true }), taskState())
+    expect(isUnfurled()).toBe(true)
+  })
+
+  it('is per view while the page is open twice, also across store updates', () => {
+    const { render } = setup('task')
+    const sidebar = document.createElement('div')
+    document.body.appendChild(sidebar)
+    render(sidebar)
+    button(sidebar)!.click()
+    render()
+    render(sidebar)
+    expect([label(), label(sidebar)]).toEqual(['Show all 12', 'Show less'])
+  })
+
+  it('still works when the state cannot be saved', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('quota')
+    })
+    const { render } = setup('project')
+    button()!.click()
+    render()
+    expect(label()).toBe('Show less')
+  })
+
+  it('keeps the page scroll position when an unfurled list or its header re-renders', () => {
+    const page = document.createElement('div')
+    page.style.overflowY = 'auto'
+    document.body.appendChild(page)
+    page.appendChild(container)
+    Object.defineProperty(page, 'clientHeight', { value: 400 })
+    Object.defineProperty(page, 'scrollHeight', { value: 5000 })
+    let scrollTop = 0
+    Object.defineProperty(page, 'scrollTop', {
+      get: () => scrollTop,
+      set: (v: number) => {
+        scrollTop = v
+      },
+    })
+    const { render } = setup('project')
+    q('[data-latm-tasks-search-btn]')!.click()
+    button()!.click()
+    // The browser clamps the position when the page is measured while its rows are gone.
+    const { set } = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent')!
+    vi.spyOn(Node.prototype, 'textContent', 'set').mockImplementation(function (this: Node, value) {
+      if (value === '' && this.contains(q('.latm-task-row'))) scrollTop = 0
+      set!.call(this, value)
+    })
+
+    page.scrollTop = 700
+    render()
+    expect(page.scrollTop).toBe(700)
+    typeSearch('Row 1')
+    expect(page.scrollTop).toBe(700)
   })
 })

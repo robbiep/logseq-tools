@@ -227,6 +227,26 @@ function pinAtOffset(el: HTMLElement, scroller: HTMLElement, offset: number): ()
   return () => observer.disconnect()
 }
 
+/** How far an element's nearest scroll container was scrolled, for `restoreScrollPosition`. */
+export interface ScrollPosition {
+  scroller: HTMLElement
+  top: number
+}
+
+/** Records the scroll position of `el`'s nearest scroll container. `null` for a detached element. */
+export function captureScrollPosition(el: HTMLElement): ScrollPosition | null {
+  const scroller = el.isConnected ? findScroller(el) : null
+  return scroller && { scroller, top: scroller.scrollTop }
+}
+
+/**
+ * Scrolls back to a captured position, which a rebuild loses when the page is measured while its
+ * content is gone. Call once the rebuilt content is in the document.
+ */
+export function restoreScrollPosition({ scroller, top }: ScrollPosition): void {
+  if (scroller.isConnected && scroller.scrollTop !== top) scroller.scrollTop = top
+}
+
 /** Where an element sat in its scroll container, for `restoreElementAnchor`. */
 export interface ElementAnchor {
   scroller: HTMLElement

@@ -2151,6 +2151,8 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   color: var(--ls-secondary-text-color, #64748b);
   cursor: default;
   user-select: none;
+  /* "Show less" scrolls the header into view. */
+  scroll-margin-top: 8px;
 }
 
 .latm-tasks-toggle {
@@ -2236,6 +2238,23 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   white-space: nowrap;
 }
 
+/* "Show all N" / "Show less" (T-21242), partly in the header card's bottom padding. */
+.latm-tasks-unfurl-footer {
+  display: flex;
+  justify-content: center;
+  margin: 4px 0 -8px;
+}
+
+.latm-tasks-unfurl-btn {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+/* Its height includes the footer's negative margin. */
+.latm-tasks-section {
+  display: flow-root;
+}
+
 .latm-tasks-section .latm-tasks-search-row {
   display: flex;
   min-width: 0;
@@ -2258,6 +2277,13 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   border-radius: 8px;
   border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
   background: var(--ls-primary-background-color, transparent);
+}
+
+/* Unfurled (T-21242): full height. Clipped rather than hidden, so it is no scroll container and the
+   page is what scrolls (also for the drag auto-scroll). */
+.latm-tasks-section[data-latm-tasks-unfurled] .latm-tasks-scroll {
+  max-height: none;
+  overflow: clip;
 }
 
 .latm-progress-pill {
