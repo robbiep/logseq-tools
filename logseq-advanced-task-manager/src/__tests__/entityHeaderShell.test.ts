@@ -43,10 +43,6 @@ describe('entity header shell', () => {
   const renderProject = () =>
     renderProjectHeader(container, ctx, project, {
       search: '',
-      groupBy: 'status',
-      sortBy: 'custom',
-      sortDir: 'asc',
-      showCompleted: false,
       collapsedGroups: new Set(),
       expandedSubtasks: new Set(),
     })

@@ -11,10 +11,6 @@ export function taskViewState(overrides: Partial<TaskViewState> = {}): TaskViewS
 export function projectViewState(overrides: Partial<ProjectViewState> = {}): ProjectViewState {
   return {
     search: '',
-    groupBy: 'status',
-    sortBy: 'custom',
-    sortDir: 'asc',
-    showCompleted: false,
     collapsedGroups: new Set(),
     expandedSubtasks: new Set(),
     ...overrides,

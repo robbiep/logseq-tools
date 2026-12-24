@@ -24,10 +24,6 @@ const beta = createProjectRecord({ numericId: 2, title: 'Beta' })
 
 const viewState = (): ProjectViewState => ({
   search: '',
-  groupBy: 'status',
-  sortBy: 'custom',
-  sortDir: 'asc',
-  showCompleted: false,
   collapsedGroups: new Set(),
   expandedSubtasks: new Set(),
 })
