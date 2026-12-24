@@ -87,6 +87,9 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
 /** Height cap of the expanded Tasks/Subtasks list (mirrored in `styles.ts`). */
 export const TASKS_SECTION_MAX_HEIGHT_PX = 300
 
+/** From this many tasks an unfurled list has `Show less` in the header row too. */
+const TOP_SHOW_LESS_MIN_TASKS = 25
+
 type SectionPopoverKind = 'filter' | 'display'
 
 /** Set on the Filter / Display button while its popover is open (mousedowns on it are not "outside"). */
@@ -491,8 +494,9 @@ function createInlineSearchController(
 
 /**
  * The compact / unfurled state of an expanded section (T-21242) and the `Show all N` / `Show less`
- * button below its list. `scroller` is the list's scroll box, already in `section`; `header` is kept
- * in view by `Show less`. `sync` updates the button to the list's current size and rows, and
+ * button below its list. An unfurled list of `TOP_SHOW_LESS_MIN_TASKS` or more also has `Show less`
+ * in the middle of the header row, as the one below is far away. `scroller` is the list's scroll box, already in `section`; `header` is kept
+ * in view by `Show less`. `sync` updates the buttons to the list's current size and rows, and
  * `onChange` runs once a click changed the height.
  */
 function createUnfurlController(
@@ -521,6 +525,11 @@ function createUnfurlController(
   button.className = 'latm-link-btn latm-tasks-unfurl-btn forbid-edit'
   button.setAttribute('data-latm-tasks-unfurl', '')
   footer.appendChild(button)
+  const topButton = doc.createElement('button')
+  topButton.type = 'button'
+  topButton.className = 'latm-link-btn latm-tasks-unfurl-btn latm-tasks-unfurl-top forbid-edit'
+  topButton.setAttribute('data-latm-tasks-unfurl-top', '')
+  topButton.textContent = 'Show less'
 
   /** Whether the list is longer than the compact box. `false` without layout (detached). */
   const isLong = () =>
@@ -537,22 +546,26 @@ function createUnfurlController(
   const sync = () => {
     if (!isLong()) {
       footer.remove()
+      topButton.remove()
       return
     }
-    const label = state.unfurled ? 'Show less' : `Show all ${countTasks()}`
+    const count = countTasks()
+    if (!state.unfurled || count < TOP_SHOW_LESS_MIN_TASKS) topButton.remove()
+    // After the toggle, before the controls.
+    else if (!topButton.isConnected) header.firstElementChild!.after(topButton)
+    const label = state.unfurled ? 'Show less' : `Show all ${count}`
     if (button.textContent !== label) button.textContent = label
     if (!footer.isConnected) scroller.after(footer)
   }
 
   const applyState = () => section.toggleAttribute('data-latm-tasks-unfurled', state.unfurled)
 
-  stopMouse(button)
-  button.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    // Show all: the list grows down from where it is. Show less: the button and what follows it
-    // stay put, unless that leaves the section's header above the visible area.
-    const pinned = state.unfurled ? button : scroller
+  /**
+   * Keeps `pinned` where it is on screen. Show all: the list grows down from where it is. Show less:
+   * the clicked button and what follows it stay put, unless that leaves the section's header above
+   * the visible area.
+   */
+  const toggle = (pinned: HTMLElement) => {
     const anchor = captureElementAnchor(pinned)
     state.unfurled = !state.unfurled
     if (graphUrl) saveTasksUnfurled(doc, graphUrl, ticketId, state.unfurled)
@@ -562,6 +575,21 @@ function createUnfurlController(
     if (state.unfurled) return
     cancelAnchor?.()
     header.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }
+  const onClick = (btn: HTMLElement, run: () => void) => {
+    stopMouse(btn)
+    btn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      run()
+    })
+  }
+  onClick(button, () => toggle(state.unfurled ? button : scroller))
+  onClick(topButton, () => {
+    const hadFocus = doc.activeElement === topButton
+    toggle(header)
+    // The clicked button is gone: keep keyboard focus on the one that undoes it.
+    if (hadFocus) button.focus({ preventScroll: true })
   })
 
   applyState()

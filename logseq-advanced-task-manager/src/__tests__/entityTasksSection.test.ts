@@ -1107,6 +1107,38 @@ describe('Show all / Show less (T-21242)', () => {
     }
   })
 
+  it.each(['project', 'task'] as const)('%s: also shows Show less in the header row from 25 tasks', (kind) => {
+    const topButton = () => q<HTMLButtonElement>('[data-latm-tasks-unfurl-top]', sectionHeader())
+    setup(kind, { count: 24 })
+    button()!.click()
+    expect(label()).toBe('Show less')
+    expect(topButton()).toBeNull()
+    button()!.click()
+
+    container.textContent = ''
+    const { render, ticketId } = setup(kind, { count: 25 })
+    // Compact, there is nothing to show less of.
+    expect(topButton()).toBeNull()
+    button()!.click()
+    expect(topButton()!.textContent).toBe('Show less')
+    render()
+    expect(topButton()).not.toBeNull()
+
+    // It follows the filtered tasks.
+    q('[data-latm-tasks-search-btn]')!.click()
+    typeSearch('Row 1')
+    expect(topButton()).toBeNull()
+    typeSearch('')
+    expect(topButton()).not.toBeNull()
+
+    topButton()!.focus()
+    topButton()!.click()
+    expect(topButton()).toBeNull()
+    expect(label()).toBe('Show all 25')
+    expect(document.activeElement).toBe(button())
+    expect(readTasksUnfurled(document, GRAPH, ticketId)).toBe(false)
+  })
+
   it('keeps the page scroll position when an unfurled list or its header re-renders', () => {
     const page = document.createElement('div')
     page.style.overflowY = 'auto'

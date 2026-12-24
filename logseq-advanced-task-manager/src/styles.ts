@@ -2159,7 +2159,7 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   margin: 0;
   padding: 2px 0;
@@ -2255,6 +2255,35 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
 .latm-tasks-unfurl-btn {
   padding: 4px 10px;
   font-size: 12px;
+}
+
+/* "Show less" in the header row of a long list. The controls grow like the toggle, so it is centered
+   while there is room; then the toggle's progress track shrinks. */
+.latm-tasks-unfurl-top {
+  flex-shrink: 0;
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+
+.latm-tasks-unfurl-top ~ .latm-tasks-controls {
+  flex: 1 0 0;
+  min-width: max-content;
+  justify-content: flex-end;
+}
+
+/* Too narrow for the count next to it even without the track: hide it rather than cut its digits. */
+@container latm-entity (width < 380px) {
+  .latm-tasks-section-header:has(> .latm-tasks-unfurl-top) .latm-tasks-progress {
+    display: none;
+  }
+
+  .latm-tasks-section-header > .latm-tasks-unfurl-top {
+    padding-inline: 2px;
+  }
+
+  .latm-tasks-unfurl-top ~ .latm-tasks-controls {
+    gap: 2px;
+  }
 }
 
 /* Its height includes the footer's negative margin. */
