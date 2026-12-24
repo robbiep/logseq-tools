@@ -1090,6 +1090,16 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   width: 560px;
 }
 
+/* The title and the search field read as one block: no divider, one small gap. */
+.latm-task-link-picker > .latm-popover-header {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.latm-task-link-picker > .latm-popover-header + .latm-popover-search-wrap {
+  padding-top: 6px;
+}
+
 /* Long lists scroll: rows keep their height instead of shrinking to fit. (Not the Selected rows'
    items: they shrink in width to leave room for the remove button.) */
 .latm-task-link-picker .latm-popover-list > .latm-popover-item {
