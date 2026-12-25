@@ -332,6 +332,23 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
     expect(listNames()).toEqual(['Bug', 'Ops'])
   })
 
+  it('Enter on the exact name of a selected label adds no longer match', () => {
+    const onChange = vi.fn()
+    openLabelsPicker(document, ANCHOR, {
+      selectedLabels: ['UI'],
+      availableLabels: ['Build', 'UI'],
+      labelColors: {},
+      onChange,
+    })
+    const input = document.querySelector<HTMLInputElement>('.latm-popover-search')!
+    input.value = 'ui'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(onChange).not.toHaveBeenCalled()
+    expect(checked()).toEqual(['UI'])
+    expect(input.value).toBe('')
+  })
+
   it('Enter selects an existing label matching the query ignoring case', () => {
     const onChange = open([], ['Bug'])
     type('bug')

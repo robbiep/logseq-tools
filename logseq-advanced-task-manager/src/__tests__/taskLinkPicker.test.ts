@@ -213,12 +213,10 @@ describe('Project page Add Task split button (U-25)', () => {
     expect(document.activeElement).toBe(searchInput())
   })
 
-  it('is titled above the search field', () => {
+  it('is labelled by its title', () => {
     mount(sample())
     chevron().click()
     expect(picker()!.getAttribute('aria-label')).toBe('Link to existing task')
-    const title = Array.from(picker()!.children).find((el) => el.textContent === 'Link to existing task')!
-    expect(title.compareDocumentPosition(searchInput()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('closes on Escape, outside mousedown and a second chevron click', async () => {
@@ -249,13 +247,11 @@ describe('Project page Add Task split button (U-25)', () => {
     expect(createRow().textContent).toBe('Create "BETA"')
     type('free TASK')
     expect(rowIds()).toEqual(['T-2'])
-    expect(createRow().textContent).toBe('Create "free TASK"')
     for (const query of ['t-1', '(T-1)', 'own task']) {
       type(query)
       expect(selectedIds()).toEqual(['T-1'])
       expect(rowIds()).toEqual([])
       expect(picker()!.textContent).toContain('No other matching tasks')
-      expect(createRow().textContent).toBe(`Create "${query}"`)
     }
     type('zzz')
     expect(picker()!.textContent).toContain('No matching tasks')
@@ -267,14 +263,63 @@ describe('Project page Add Task split button (U-25)', () => {
   it('Enter never creates a duplicate of an already linked task unless the create row is picked', async () => {
     const ctx = mount(sample())
     chevron().click()
-    type('(T-1)')
-    press('Enter')
+    for (const query of ['T-1', '[T-1]', '[T-1] own task', 'own task', '(T-1)']) {
+      type(query)
+      press('Enter')
+      expect(searchInput().value).toBe(query)
+    }
     expect(ctx.mutations.createTask).not.toHaveBeenCalled()
-    expect(searchInput().value).toBe('(T-1)')
     press('ArrowDown')
     press('Enter')
     await tick()
     expect(ctx.mutations.createTask).toHaveBeenCalledExactlyOnceWith({ title: '(T-1)', project: alpha.originalName })
+  })
+
+  it('Enter on an exact name of a linked task does not link a longer match', async () => {
+    const ctx = mount([...sample(), createTaskRecord({ numericId: 10, title: 'Ten' })])
+    chevron().click()
+    type('T-1')
+    expect(rowIds()).toEqual(['T-10'])
+    press('Enter')
+    expect(selectedIds()).toEqual(['T-1'])
+    type('T-10')
+    press('Enter')
+    await tick()
+    expect(ctx.store.getAllTasks().find((t) => t.ticketId === 'T-10')!.project).toBe(alpha.originalName)
+  })
+
+  it('refuses a task deleted meanwhile, and shows the full list again once Enter cleared the search', () => {
+    const ctx = mount(sample())
+    chevron().click()
+    type('T-2')
+    // Not notified (yet), so its row is still there.
+    vi.spyOn(ctx.store, 'getTask').mockReturnValue(null)
+    press('Enter')
+    expect(ctx.showToast).toHaveBeenLastCalledWith(expect.stringContaining('no longer exists'), 'warning')
+    expect(ctx.mutations.updateTaskLinks).not.toHaveBeenCalled()
+    expect(searchInput().value).toBe('')
+    expect(selectedIds()).toEqual(['T-1'])
+    expect(rowIds()).toEqual(['T-3', 'T-2'])
+  })
+
+  it('writes one change after another, and drops queued ones when the graph is switched', async () => {
+    const ctx = mount(sample())
+    const write = vi.mocked(ctx.mutations.updateTaskLinks)
+    const finish: Array<() => void> = []
+    write.mockImplementation(() => new Promise<void>((resolve) => finish.push(resolve)))
+    chevron().click()
+    row('T-2').click()
+    row('T-3').click()
+    removeBtn('T-1').click()
+    await tick()
+    expect(write).toHaveBeenCalledTimes(1)
+    finish[0]()
+    await tick()
+    expect(write).toHaveBeenCalledTimes(2)
+    vi.spyOn(ctx.store, 'graphEpoch', 'get').mockReturnValue(ctx.store.graphEpoch + 1)
+    finish[1]()
+    await tick()
+    expect(write).toHaveBeenCalledTimes(2)
   })
 
   it('links and unlinks several tasks in one session; undo and redo restore each previous project', async () => {
@@ -497,6 +542,31 @@ describe('linking through the real mutations (U-25)', () => {
   })
 })
 
+describe('updateTaskLinks', () => {
+  it('leaves the project of subtasks it was not given alone', async () => {
+    const [main, sub] = ['Tasks/(T-1) Main', 'Tasks/(T-2) Sub']
+    const subBlock = `status:: Todo\nproject:: [[${beta.originalName}]]\nparent-task:: [[${main}]]`
+    const fake = createFakeLogseq({
+      pages: [
+        { name: main, uuid: 't1', blocks: [`status:: Todo\nproject:: [[${alpha.originalName}]]`] },
+        { name: sub, uuid: 't2', blocks: [subBlock] },
+      ],
+    })
+    const restore = installFakeLogseq(fake)
+    try {
+      const store = new TaskManagerStore()
+      await store.hydrate()
+      await store.refreshPages([main, sub])
+      const mutations = new EntityMutations(store, new TodoSyncManager(store))
+      await mutations.updateTaskLinks([{ task: store.getTask(main)!, links: { project: null } }])
+      expect(fake.inspect.contents(main)[0]).not.toContain('project::')
+      expect(fake.inspect.contents(sub)[0]).toBe(subBlock)
+    } finally {
+      restore()
+    }
+  })
+})
+
 describe('Task page Add Subtask split button', () => {
   let container: HTMLElement
   const grand = createTaskRecord({ numericId: 1, title: 'Grand', uuid: 'u1', project: alpha.originalName })
@@ -547,24 +617,13 @@ describe('Task page Add Subtask split button', () => {
   it.each([
     ['t-2', 'This is the current task'],
     ['Grand', 'A parent of this task cannot be its subtask'],
-  ])('explains why "%s" is not listed, and still offers to create it', (query, message) => {
+  ])('explains why "%s" is not listed', (query, message) => {
     mount()
     chevron().click()
     type(query)
     expect(rowIds()).toEqual([])
     expect(selectedIds()).toEqual([])
     expect(picker()!.textContent).toContain(message)
-    expect(createRow().textContent).toBe(`Create "${query}"`)
-  })
-
-  it('shows a matching subtask in Selected and still offers the create row', () => {
-    mount()
-    chevron().click()
-    for (const query of ['child', 'T-3', '(T-3)']) {
-      type(query)
-      expect(selectedIds()).toEqual(['T-3'])
-      expect(createRow().textContent).toBe(`Create "${query}"`)
-    }
   })
 
   it('moves tasks under this one, setting their project only when it differs; undo restores both links', async () => {
@@ -638,6 +697,14 @@ describe('Task page Add Subtask split button', () => {
         links: { parentTask: 'Tasks/(T-2) New parent', project: alpha.originalName },
       },
     ])
+  })
+
+  it('retags rows when the project of the task itself changes', () => {
+    const ctx = mount()
+    chevron().click()
+    ctx.store.upsertLocalEntity({ ...parent, project: beta.originalName })
+    expect(row('T-5').textContent).toContain('P-1 Alpha')
+    expect(row('T-4').textContent).not.toContain('Beta')
   })
 
   it('drops tasks that became an ancestor or were deleted, and re-checks on selection', () => {

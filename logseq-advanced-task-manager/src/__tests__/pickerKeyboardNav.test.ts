@@ -479,6 +479,18 @@ describe('Page link picker', () => {
     expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).not.toBeNull()
   })
 
+  it('multiple: Enter on the exact name of a held page adds no longer match', async () => {
+    const { input, save } = await open(true)
+    typeInto(input, 'Acme')
+    key(input, 'Enter')
+    typeInto(input, 'acme')
+    await vi.waitFor(() => expect(document.querySelector('.latm-page-ac-item')?.textContent).toContain('acme One'))
+    expect(selected()).toEqual([])
+    key(input, 'Enter')
+    expect(save).toHaveBeenCalledExactlyOnceWith(['Acme'])
+    expect(selectedNames()).toEqual(['Acme'])
+  })
+
   it('multiple: ×, Clear and additions are undone and redone in the session, in value order', async () => {
     const { input, save } = await open(true)
     const add = (name: string) => {

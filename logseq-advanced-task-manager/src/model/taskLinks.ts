@@ -18,7 +18,8 @@ export interface TaskLinkPlan {
   revert: TaskLinkUpdate[]
 }
 
-const sameRef = (a: string | null, b: string | null) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
+/** Whether two `project::` / `parent-task::` references name the same page (or are both unset). */
+export const sameRef = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
 
 /**
  * Plans linking `added` to and unlinking `removed` from the Project or Task `target`

@@ -1,8 +1,8 @@
 import type { CreateTaskInput } from '../data/mutations'
 import { createSubtaskLinkCheck, getDescendantTasks } from '../model/hierarchy'
-import { parseEntityPageName, sanitizeTitleForPageName } from '../model/naming'
+import { formatPageDisplayName, sanitizeTitleForPageName } from '../model/naming'
 import { getTaskLinkChoices, isExactTaskQuery, isTaskInProject, matchLinkableTasks } from '../model/query'
-import { planTaskLinks, type TaskLinkPlan } from '../model/taskLinks'
+import { planTaskLinks, sameRef, type TaskLinkPlan } from '../model/taskLinks'
 import type { ProjectRecord, TaskRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
 import { reportFailure, showFailureToast } from '../reportFailure'
@@ -43,15 +43,6 @@ async function createTaskInline(
   }
 }
 
-/** `P-2 Alpha` for a `project::` reference, also when that project isn't in the store. */
-function projectRefLabel(
-  ref: string,
-  projectsByLower: ReadonlyMap<string, ProjectRecord>
-): string {
-  const project = projectsByLower.get(ref.toLowerCase()) ?? parseEntityPageName(ref)
-  return project ? `${project.ticketId} ${project.title}` : ref
-}
-
 /**
  * Task-linking popover of a Project page (U-25) or Task page: `openOptionPicker` (T-21262) over the
  * tasks that `initialTarget` can hold, by ticket ID. Selected are the Project's tasks / the Task's
@@ -84,8 +75,13 @@ export function openTaskLinkPicker(
     return next
   }
   let choices = readChoices()
+  /** The Task's own project, which decides the rows' project tags. */
+  const targetProject = () => {
+    const target = getTarget()
+    return target.entityType === 'task' ? target.project : null
+  }
   /** What the rows were last built from (`live.readOptions`). */
-  let shown = { options: choices.options, settings: store.settings }
+  let shown = { options: choices.options, settings: store.settings, project: targetProject() }
   const idsOf = (tasks: readonly TaskRecord[]) => tasks.map((t) => t.ticketId)
   /** The current records of `ids`; tasks deleted meanwhile are left out. */
   const tasksOf = (ids: readonly string[]): TaskRecord[] =>
@@ -149,9 +145,9 @@ export function openTaskLinkPicker(
     const staysInProject =
       target.entityType === 'project'
         ? isTaskInProject(task, target.ticketId, store.projectsByLower)
-        : task.project?.toLowerCase() === target.project?.toLowerCase()
+        : sameRef(task.project, target.project)
     if (!selected && task.project && !staysInProject) {
-      const current = projectRefLabel(task.project, store.projectsByLower)
+      const current = formatPageDisplayName(store.projectsByLower.get(task.project.toLowerCase())?.originalName ?? task.project)
       const tag = doc.createElement('span')
       tag.className = 'latm-task-link-project'
       tag.textContent = current
@@ -198,10 +194,11 @@ export function openTaskLinkPicker(
       readOptions: () => {
         const { options } = choices
         const before = shown
-        shown = { options, settings: store.settings }
+        shown = { options, settings: store.settings, project: targetProject() }
         // Records are replaced on every change, so the same ones render the same rows.
         const unchanged =
           before.settings === shown.settings &&
+          before.project === shown.project &&
           before.options.length === options.length &&
           options.every((t, i) => t === before.options[i])
         return unchanged ? null : idsOf(options)
@@ -214,6 +211,7 @@ export function openTaskLinkPicker(
     },
     renderItem,
     search: (ids, query) => idsOf(matchLinkableTasks(ids.map((id) => records.get(id)!), query)),
+    isExact: (id, query) => isExactTaskQuery(records.get(id)!, query),
     emptyMessage,
     pinnedCreate: {
       attr: 'data-latm-create-task',

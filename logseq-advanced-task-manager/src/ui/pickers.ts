@@ -131,6 +131,8 @@ export function createBasePopover(
       const target = e.target as HTMLElement | null
       if (options.keepOpenOnSelector && target?.closest?.(options.keepOpenOnSelector)) return
       if (pop.contains(e.target as Node)) return
+      // The progress dialog of a bulk write (often this popover's own) lies over it.
+      if (target?.closest?.('[data-latm-mount="bulk-progress"]')) return
       if (isTriggerPress(key, e)) return
       close()
     }
@@ -693,6 +695,8 @@ export interface OptionPickerOptions {
    * sections. Default: the label contains the query, ignoring case.
    */
   search?: (values: string[], query: string) => string[]
+  /** Whether a non-empty trimmed `query` names exactly `value`. Default: it is the label, ignoring case. */
+  isExact?: (value: string, query: string) => boolean
   /** Text shown in the list when it has no rows (`selectedMatch`: Selected still shows some). */
   emptyMessage?: (query: string, selectedMatch: boolean) => string
   /** A create row pinned below the list, always shown (instead of `allowCreate`). */
@@ -918,8 +922,11 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     pop.appendChild(pinnedWrap)
   }
 
+  /** The query was cleared from code and the sections still show its matches. */
+  let queryCleared = false
   /** Empties the search for good: undo never brings this text back (U-34). */
   const clearQuery = () => {
+    queryCleared ||= input.value !== ''
     input.value = ''
     queryHistory.reset('')
   }
@@ -944,6 +951,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       clearQuery()
       row.click()
       if (!pop.isConnected) return
+      // The row was refused (`canSelect`): nothing rendered the full list yet.
+      if (queryCleared) render()
       nav.clear()
       input.focus()
     },
@@ -953,12 +962,18 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   /**
    * After the query changed: highlights the option equal to it ignoring case (so `Enter` still
    * picks an exact match over a longer one listed first), else the first row (the pinned create row
-   * only where it allows that); none when empty.
+   * only where it allows that); none when empty, or when the query names a selected value, so
+   * `Enter` doesn't add a longer match instead.
    */
   const highlightForQuery = () => {
     const query = input.value.trim()
     const q = query.toLowerCase()
     if (!q) {
+      nav.clear()
+      return
+    }
+    const isExact = opts.isExact ?? ((value: string) => labelOf(value).toLowerCase() === q)
+    if (Array.from(selected).some((value) => isExact(value, query))) {
       nav.clear()
       return
     }
@@ -1321,7 +1336,9 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
    * Rebuilds both sections, splits the row budget, and restores scroll offsets (back to the top
    * when the query changed) and shadows.
    */
-  const renderSections = (queryChanged = false) => {
+  const renderSections = (typed = false) => {
+    const queryChanged = typed || queryCleared
+    queryCleared = false
     const selectedTop = queryChanged ? 0 : selectedBody.scrollTop
     const listTop = queryChanged ? 0 : list.scrollTop
     const selectedMatches = renderSelected(queryChanged)

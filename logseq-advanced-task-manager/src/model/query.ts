@@ -232,10 +232,16 @@ function orderLinkCandidates(tasks: readonly TaskRecord[], settings: PluginSetti
   return [...open.sort(newestFirst), ...closed.sort(newestFirst)]
 }
 
+/** The lowercased ways to write `task`'s ticket ID: plain, as in page names, as in picker rows. */
+function ticketIdForms(task: TaskRecord): string[] {
+  const ticketId = task.ticketId.toLowerCase()
+  return [ticketId, `(${ticketId})`, `[${ticketId}]`]
+}
+
 /**
  * `tasks` whose ticket ID or title contains `query` (case-insensitive), in the given order
- * except that an exact ticket ID match leads (`T-1` before `T-19`). The query may also have the
- * ticket ID in brackets, as in page names and picker rows: `(T-1)`, `(T-1) Fix`, `[T-1] Fix`.
+ * except that an exact ticket ID match leads (`T-1` before `T-19`). The ticket ID may be in
+ * brackets and followed by the title: `(T-1)`, `(T-1) Fix`, `[T-1] Fix`.
  */
 export function matchLinkableTasks(tasks: readonly TaskRecord[], query: string): TaskRecord[] {
   const q = query.trim().toLowerCase()
@@ -243,27 +249,19 @@ export function matchLinkableTasks(tasks: readonly TaskRecord[], query: string):
   const exact: TaskRecord[] = []
   const partial: TaskRecord[] = []
   for (const task of tasks) {
-    const ticketId = task.ticketId.toLowerCase()
+    const forms = ticketIdForms(task)
     const title = task.title.toLowerCase()
-    if (q === ticketId || q === `(${ticketId})`) exact.push(task)
-    else if (
-      ticketId.includes(q) ||
-      title.includes(q) ||
-      `(${ticketId}) ${title}`.includes(q) ||
-      `[${ticketId}] ${title}`.includes(q)
-    ) {
-      partial.push(task)
-    }
+    if (forms.includes(q)) exact.push(task)
+    else if (forms.some((form) => `${form} ${title}`.includes(q))) partial.push(task)
   }
   return [...exact, ...partial]
 }
 
-/** Whether `query` is exactly `task`'s ticket ID (also as `(T-1)`), title or both (`(T-1) Fix`). */
+/** Whether `query` is exactly `task`'s ticket ID (also as `(T-1)` / `[T-1]`), title, or both. */
 export function isExactTaskQuery(task: TaskRecord, query: string): boolean {
   const q = query.trim().toLowerCase()
-  const ticketId = task.ticketId.toLowerCase()
   const title = task.title.toLowerCase()
-  return q !== '' && [ticketId, `(${ticketId})`, title, `(${ticketId}) ${title}`, `[${ticketId}] ${title}`].includes(q)
+  return q !== '' && (q === title || ticketIdForms(task).some((form) => q === form || q === `${form} ${title}`))
 }
 
 /** Lowercased set of `filter.projects` keys (project ticket IDs and `'__unassigned__'`). */

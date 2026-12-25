@@ -577,6 +577,8 @@ function createPageList(ctx: UiContext, def: CustomPropertyDef, host: OptionPick
         },
         mode: 'whole-value',
         suggestWhenEmpty: true,
+        // The name of a held page: Enter must not add a longer match instead.
+        highlightFirst: (q) => !host.selected().some((p) => p.toLowerCase() === q.toLowerCase()),
         inlineContainer: host.container,
         onApplied: () => submit(),
       })

@@ -47,6 +47,8 @@ export interface PageAutocompleteOptions {
    * every picker, a typed query highlights its first result and the arrows wrap).
    */
   suggestWhenEmpty?: boolean
+  /** Whether a typed query highlights its first result (default: always). */
+  highlightFirst?: (query: string) => boolean
   /**
    * Render the results inside this element (e.g. below the search field of a picker popover,
    * like the project picker) instead of as a floating dropdown: same items, keyboard handling
@@ -117,6 +119,7 @@ export class PageAutocompleteController {
   private onApplied?: (nextValue: string) => void
   private mode: 'wikilink' | 'whole-value'
   private suggestWhenEmpty: boolean
+  private highlightFirst: (query: string) => boolean
   private inlineContainer: HTMLElement | null
 
   private dropdownEl: HTMLDivElement | null = null
@@ -141,6 +144,7 @@ export class PageAutocompleteController {
     this.searchPages = opts.searchPages
     this.onApplied = opts.onApplied
     this.mode = opts.mode ?? 'wikilink'
+    this.highlightFirst = opts.highlightFirst ?? (() => true)
     this.suggestWhenEmpty = this.mode === 'whole-value' && opts.suggestWhenEmpty === true
     this.inlineContainer = opts.inlineContainer ?? null
 
@@ -251,7 +255,7 @@ export class PageAutocompleteController {
     }
     this.activeTrigger = latestTrigger
     this.results = matches
-    this.selectedIndex = latestTrigger.query ? 0 : -1
+    this.selectedIndex = latestTrigger.query && this.highlightFirst(latestTrigger.query) ? 0 : -1
 
     if (matches.length === 0) {
       this.close()
