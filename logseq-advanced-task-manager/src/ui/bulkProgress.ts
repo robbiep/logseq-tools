@@ -15,6 +15,8 @@ export const BULK_PROGRESS_SHOW_DELAY_MS = 250
  * - Closes itself once every operation in the batch has finished (including when one is cut
  *   short by a graph switch). "Dismiss" hides it for the rest of the batch, in case an
  *   operation hangs.
+ * - Takes focus while shown, then gives it back (e.g. to the search field of an open picker, which
+ *   presses in this dialog don't close).
  * - Its backdrop swallows clicks so the user doesn't navigate away mid-update, but it cannot
  *   stop Logseq keyboard shortcuts or graph switches; the write guards in `EntityMutations`
  *   are what keep data safe.
@@ -29,6 +31,7 @@ export class BulkProgressDialog {
   private barEl: HTMLDivElement | null = null
   private fillEl: HTMLDivElement | null = null
   private countEl: HTMLDivElement | null = null
+  private focusBefore: Element | null = null
 
   constructor(doc: Document, opts: { showDelayMs?: number } = {}) {
     this.doc = doc
@@ -142,6 +145,7 @@ export class BulkProgressDialog {
     this.fillEl = fill
     this.countEl = count
     this.render()
+    this.focusBefore = doc.activeElement
     dismissBtn.focus()
   }
 
@@ -160,8 +164,12 @@ export class BulkProgressDialog {
       clearTimeout(this.showTimer)
       this.showTimer = null
     }
+    const hadFocus = this.backdrop?.contains(this.doc.activeElement) === true
     this.backdrop?.remove()
     this.backdrop = null
+    const focusBefore = this.focusBefore as HTMLElement | null
+    this.focusBefore = null
+    if (hadFocus && focusBefore?.isConnected) focusBefore.focus()
     this.barEl = null
     this.fillEl = null
     this.countEl = null

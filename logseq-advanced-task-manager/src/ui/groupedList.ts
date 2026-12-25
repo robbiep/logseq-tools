@@ -13,6 +13,7 @@ import {
   wouldCreateCycle,
 } from '../model/hierarchy'
 import { countMatchingGroupTasks, groupFilteredTaskTree } from '../model/query'
+import { sameRef } from '../model/taskLinks'
 import type {
   HubGroupBy,
   Priority,
@@ -328,7 +329,7 @@ async function applyTaskDropMutationsUnbatched(
         req.targetGroup.kind === 'project' && req.targetGroup.project
           ? req.targetGroup.project.originalName
           : null
-      if ((task.project ?? '').toLowerCase() !== (targetProject ?? '').toLowerCase()) {
+      if (!sameRef(task.project, targetProject)) {
         return { project: targetProject }
       }
     } else if (groupBy === 'statusGroup' && req.targetGroup.statusGroupDef) {
@@ -376,7 +377,7 @@ async function applyTaskDropMutationsUnbatched(
         ...(isRootParent && (req.isCrossGroup || isNewParent) ? groupPatch(task) : {}),
       }
       if (isNewParent) patch.parentTask = targetParent.originalName
-      if ((task.project ?? '').toLowerCase() !== (targetParent.project ?? '').toLowerCase()) {
+      if (!sameRef(task.project, targetParent.project)) {
         patch.project = targetParent.project
       }
       if (Object.keys(patch).length > 0) {
@@ -1424,7 +1425,7 @@ export function renderGroupedList(
   groupedListPatchers.set(container, (nextOpts, change) => {
     if (drag?.isActive() || !container.isConnected) return false
     // A new parent always moves the row (and changes both parents' subtask rows).
-    if ((change.prev.parentTask ?? '').toLowerCase() !== (change.next.parentTask ?? '').toLowerCase()) {
+    if (!sameRef(change.prev.parentTask, change.next.parentTask)) {
       return false
     }
     if (

@@ -370,6 +370,7 @@ export function createMockMutations(
         titleChanged: false,
       }),
       updateTaskFields: noop,
+      updateTaskLinks: noop,
       updateTaskOrders: noop,
       updateProjectOrders: noop,
       updateProjectFields: noop,

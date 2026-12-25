@@ -14,7 +14,7 @@ import {
 } from '../ui/pickers'
 import { closeActiveStatusPopover, hasActiveStatusPopover, openStatusPopover } from '../ui/statusPopover'
 import { openTaskLinkPicker, TASK_LINK_PICKER_CHUNK } from '../ui/taskLinkPicker'
-import { createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
+import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 import {
   ANCHOR,
   input as optionInput,
@@ -279,23 +279,15 @@ describe('project picker', () => {
 describe('task link picker', () => {
   const project = createProjectRecord({ numericId: 9, title: 'Home' })
   const open = (tasks: TaskRecord[]) => {
-    const onSelect = vi.fn()
-    const onCreateNewTask = vi.fn()
-    openTaskLinkPicker(document, ANCHOR, {
-      tasks,
-      target: project,
-      projectsByLower: new Map([[project.lowerName, project]]),
-      settings: DEFAULT_SETTINGS,
-      onSelect,
-      onCreateNewTask,
-    })
+    const ctx = createMockUiContext({ store: createMockStore({ tasks, projects: [project] }) })
+    openTaskLinkPicker(ctx, ANCHOR, project)
     const input = document.querySelector<HTMLInputElement>('[data-latm-mount="task-link-picker"] .latm-popover-search')!
-    return { onSelect, onCreateNewTask, input }
+    return { ctx, input }
   }
 
-  it('filters with the first match highlighted; ArrowUp from none reaches the create row', () => {
+  it('filters with the first match highlighted; ArrowUp from none reaches the create row', async () => {
     const tasks = [createTaskRecord({ numericId: 1, title: 'Wash car' }), createTaskRecord({ numericId: 2, title: 'Wash dog' })]
-    const { input, onSelect, onCreateNewTask } = open(tasks)
+    const { ctx, input } = open(tasks)
     expect(active()).toEqual([])
     key(input, 'ArrowUp')
     expect(active()[0]!.dataset.latmCreateTask).toBe('true')
@@ -303,8 +295,16 @@ describe('task link picker', () => {
     expect(active()).toHaveLength(1)
     const first = active()[0]!.dataset.latmLinkTask
     key(input, 'Enter')
-    expect(onSelect).toHaveBeenCalledWith(tasks.find((t) => t.ticketId === first))
-    expect(onCreateNewTask).not.toHaveBeenCalled()
+    // Like the other multi-select pickers: linked, query and highlight cleared, still open.
+    expect(input.value).toBe('')
+    expect(active()).toEqual([])
+    expect(hasActivePicker()).toBe(true)
+    await vi.waitFor(() =>
+      expect(ctx.mutations.updateTaskLinks).toHaveBeenCalledExactlyOnceWith([
+        { task: tasks.find((t) => t.ticketId === first), links: { project: project.originalName } },
+      ])
+    )
+    expect(ctx.mutations.createTask).not.toHaveBeenCalled()
   })
 
   it('ArrowDown past the last rendered row loads the next chunk instead of wrapping', () => {
@@ -477,5 +477,64 @@ describe('Page link picker', () => {
     await vi.waitFor(() => expect(document.querySelectorAll('.latm-page-ac-item')).toHaveLength(2))
     expect(selected()).toEqual([])
     expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).not.toBeNull()
+  })
+
+  it('multiple: Enter on the exact name of a held page adds no longer match', async () => {
+    const { input, save } = await open(true)
+    typeInto(input, 'Acme')
+    key(input, 'Enter')
+    typeInto(input, 'acme')
+    await vi.waitFor(() => expect(document.querySelector('.latm-page-ac-item')?.textContent).toContain('acme One'))
+    expect(selected()).toEqual([])
+    key(input, 'Enter')
+    expect(save).toHaveBeenCalledExactlyOnceWith(['Acme'])
+    expect(selectedNames()).toEqual(['Acme'])
+  })
+
+  it('multiple: ×, Clear and additions are undone and redone in the session, in value order', async () => {
+    const { input, save } = await open(true)
+    const add = (name: string) => {
+      typeInto(input, name)
+      key(input, 'Enter')
+    }
+    // Entered before the results are in: links the typed name.
+    for (const name of ['Zed', 'Acme', 'Beta']) add(name)
+    expect(selectedNames()).toEqual(['Zed', 'Acme', 'Beta'])
+    const click = (selector: string) => document.querySelector<HTMLElement>(selector)!.click()
+
+    click('[data-latm-label-remove="Acme"]')
+    expect(save).toHaveBeenLastCalledWith(['Zed', 'Beta'])
+    click('[data-latm-labels-clear]')
+    expect(save).toHaveBeenLastCalledWith(null)
+    expect(selectedNames()).toEqual([])
+
+    key(input, 'z', { metaKey: true })
+    expect(save).toHaveBeenLastCalledWith(['Zed', 'Beta'])
+    key(input, 'z', { ctrlKey: true })
+    expect(save).toHaveBeenLastCalledWith(['Zed', 'Acme', 'Beta'])
+    expect(selectedNames()).toEqual(['Zed', 'Acme', 'Beta'])
+    key(input, 'z', { metaKey: true })
+    expect(save).toHaveBeenLastCalledWith(['Zed', 'Acme'])
+    key(input, 'z', { metaKey: true, shiftKey: true })
+    key(input, 'y', { metaKey: true })
+    key(input, 'z', { metaKey: true, shiftKey: true })
+    expect(save).toHaveBeenLastCalledWith(null)
+  })
+
+  it('multiple: typing filters the held pages by name or ticket too; clearing shows all again', async () => {
+    const { input } = await open(true)
+    for (const name of ['Tasks/(T-9) Fix login', 'Acme', 'Beta']) {
+      typeInto(input, name)
+      key(input, 'Enter')
+      await vi.waitFor(() => expect(input.value).toBe(''))
+    }
+    typeInto(input, 't-9 fix')
+    expect(selectedNames()).toEqual(['T-9 Fix login'])
+    typeInto(input, 'acm')
+    expect(selectedNames()).toEqual(['Acme'])
+    typeInto(input, 'zzz')
+    expect(selectedNames()).toEqual([])
+    typeInto(input, '')
+    expect(selectedNames()).toEqual(['T-9 Fix login', 'Acme', 'Beta'])
   })
 })

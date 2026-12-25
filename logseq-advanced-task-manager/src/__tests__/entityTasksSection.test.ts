@@ -270,7 +270,7 @@ describe('header controls (RED-5)', () => {
       picker().querySelector<HTMLElement>('[data-latm-link-task="T-1"]')!.click()
       await vi.waitFor(() => expectCollapsed('0 / 2'))
 
-      chevron().click()
+      // The picker stays open for the next change.
       const input = picker().querySelector<HTMLInputElement>('.latm-popover-search')!
       input.value = 'Brand new'
       input.dispatchEvent(new Event('input', { bubbles: true }))

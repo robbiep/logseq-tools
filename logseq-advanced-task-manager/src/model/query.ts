@@ -184,34 +184,40 @@ export function countProjectTasks(
   return count
 }
 
-/**
- * Tasks that can be linked to a project from its page (U-25): every task not already in it,
- * matched by ticket ID so a stale `project::` name still counts as assigned. Open tasks come
- * first, then newest ticket first.
- */
-export function getLinkableTasks(
-  tasks: Iterable<TaskRecord>,
-  projectTicketId: string,
-  settings: PluginSettings,
-  projectsByLower?: ReadonlyMap<string, ProjectRecord>
-): TaskRecord[] {
-  return orderLinkCandidates(
-    Array.from(tasks).filter((task) => !isTaskInProject(task, projectTicketId, projectsByLower)),
-    settings
-  )
+/** What the task-linking picker of a Project or Task page lists (T-21262). */
+export interface TaskLinkChoices {
+  /** Every task that is or can be linked to the page. */
+  options: TaskRecord[]
+  /** Those linked now: the Project's tasks, or the Task's direct subtasks. */
+  linked: TaskRecord[]
 }
 
 /**
- * Tasks that can be moved under `parent` from its page: every task but `parent` itself, its
- * ancestors and its direct subtasks (`createSubtaskLinkCheck`), ordered like `getLinkableTasks`.
+ * The tasks the page of `target` can link, open ones first, then newest ticket first.
+ *
+ * - Project: every task; linked by ticket ID, so a stale `project::` name still counts.
+ * - Task: every task but itself and its ancestors; linked are its direct subtasks
+ *   (`createSubtaskLinkCheck`).
  */
-export function getLinkableSubtasks(
+export function getTaskLinkChoices(
   tasks: readonly TaskRecord[],
-  parent: TaskRecord,
-  settings: PluginSettings
-): TaskRecord[] {
-  const blockOf = createSubtaskLinkCheck(parent, tasks)
-  return orderLinkCandidates(tasks.filter((task) => blockOf(task) === null), settings)
+  target: ProjectRecord | TaskRecord,
+  settings: PluginSettings,
+  projectsByLower?: ReadonlyMap<string, ProjectRecord>
+): TaskLinkChoices {
+  if (target.entityType === 'project') {
+    const options = orderLinkCandidates(tasks, settings)
+    return { options, linked: options.filter((t) => isTaskInProject(t, target.ticketId, projectsByLower)) }
+  }
+  const blockOf = createSubtaskLinkCheck(target, tasks)
+  const options = orderLinkCandidates(
+    tasks.filter((t) => {
+      const block = blockOf(t)
+      return block === null || block === 'subtask'
+    }),
+    settings
+  )
+  return { options, linked: options.filter((t) => blockOf(t) === 'subtask') }
 }
 
 /** Open tasks first, then newest ticket first. */
@@ -226,20 +232,36 @@ function orderLinkCandidates(tasks: readonly TaskRecord[], settings: PluginSetti
   return [...open.sort(newestFirst), ...closed.sort(newestFirst)]
 }
 
+/** The lowercased ways to write `task`'s ticket ID: plain, as in page names, as in picker rows. */
+function ticketIdForms(task: TaskRecord): string[] {
+  const ticketId = task.ticketId.toLowerCase()
+  return [ticketId, `(${ticketId})`, `[${ticketId}]`]
+}
+
 /**
  * `tasks` whose ticket ID or title contains `query` (case-insensitive), in the given order
- * except that an exact ticket ID match leads (`T-1` before `T-19`).
+ * except that an exact ticket ID match leads (`T-1` before `T-19`). The ticket ID may be in
+ * brackets and followed by the title: `(T-1)`, `(T-1) Fix`, `[T-1] Fix`.
  */
 export function matchLinkableTasks(tasks: readonly TaskRecord[], query: string): TaskRecord[] {
   const q = query.trim().toLowerCase()
+  if (!q) return [...tasks]
   const exact: TaskRecord[] = []
   const partial: TaskRecord[] = []
   for (const task of tasks) {
-    const ticketId = task.ticketId.toLowerCase()
-    if (q && ticketId === q) exact.push(task)
-    else if (ticketId.includes(q) || task.title.toLowerCase().includes(q)) partial.push(task)
+    const forms = ticketIdForms(task)
+    const title = task.title.toLowerCase()
+    if (forms.includes(q)) exact.push(task)
+    else if (forms.some((form) => `${form} ${title}`.includes(q))) partial.push(task)
   }
   return [...exact, ...partial]
+}
+
+/** Whether `query` is exactly `task`'s ticket ID (also as `(T-1)` / `[T-1]`), title, or both. */
+export function isExactTaskQuery(task: TaskRecord, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  const title = task.title.toLowerCase()
+  return q !== '' && (q === title || ticketIdForms(task).some((form) => q === form || q === `${form} ${title}`))
 }
 
 /** Lowercased set of `filter.projects` keys (project ticket IDs and `'__unassigned__'`). */

@@ -691,10 +691,10 @@ describe('custom properties UI', () => {
         (el) => el.textContent
       )
 
-    it('shows the page as a removable chip over a blank, focused search with recent pages', async () => {
+    it('shows the page as a removable Selected row and a blank, focused search with recent pages', async () => {
       const { pop, input, searchPages } = await openSingle()
       expect(chips(pop)).toEqual(['Acme'])
-      expect(pop.querySelector('[data-latm-cprop-page="Acme"] .latm-cprop-option-remove')).toBeTruthy()
+      expect(pop.querySelector('[data-latm-label-remove="Acme"]')).toBeTruthy()
       expect(input.value).toBe('')
       expect(document.activeElement).toBe(input)
       expect(searchPages).toHaveBeenCalledWith('', { pageFilter: undefined, limit: 6 })
@@ -704,7 +704,7 @@ describe('custom properties UI', () => {
 
     it('× clears the page and keeps the picker open with the page suggested again', async () => {
       const { pop, input, held } = await openSingle()
-      ;(pop.querySelector('[data-latm-cprop-page="Acme"] .latm-cprop-option-remove') as HTMLButtonElement).click()
+      ;(pop.querySelector('[data-latm-label-remove="Acme"]') as HTMLButtonElement).click()
       expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(held, 'client', null)
       expect(chips(pop)).toEqual([])
       expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeTruthy()
@@ -727,7 +727,7 @@ describe('custom properties UI', () => {
   })
 
   describe('multiple-page Page link editor', () => {
-    it('adds pages as chips, writes each change and stays open', async () => {
+    it('adds pages to Selected, writes each change and stays open', async () => {
       const defs = DEFS.map((d) => (d.key === 'client' ? { ...d, multiple: true as const } : d))
       ctx.store.updateGraphState({ customProperties: defs }, { persist: false })
       const multiProject = { ...project, customProperties: { ...project.customProperties, client: '[[Acme]]' } }
@@ -751,7 +751,7 @@ describe('custom properties UI', () => {
       expect(input.value).toBe('')
       expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeTruthy()
 
-      ;(pop.querySelector('[data-latm-cprop-page="Acme"] .latm-cprop-option-remove') as HTMLButtonElement).click()
+      ;(pop.querySelector('[data-latm-label-remove="Acme"]') as HTMLButtonElement).click()
       expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(multiProject, 'client', ['Globex'])
       expect(chips()).toEqual(['Globex'])
     })

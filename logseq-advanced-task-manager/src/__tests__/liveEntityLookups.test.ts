@@ -121,13 +121,17 @@ describe('live entity lookups (RED-CLEAN-4)', () => {
     }
   })
 
-  it('the Project page adds and links tasks to the renamed project', () => {
-    const update = vi.spyOn(ctx.mutations, 'updateTaskFields').mockResolvedValue(undefined)
+  it('the Project page adds and links tasks to the renamed project', async () => {
+    const update = vi.spyOn(ctx.mutations, 'updateTaskLinks').mockResolvedValue(undefined)
     renderProject()
     q('[data-latm-link-task-btn]').click()
     renameBoth()
     q('[data-latm-mount="task-link-picker"] .latm-popover-item').click()
-    expect(update).toHaveBeenCalledExactlyOnceWith(NEW_TASK, { project: NEW_PROJECT })
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledExactlyOnceWith([
+        { task: expect.objectContaining({ originalName: NEW_TASK }), links: { project: NEW_PROJECT } },
+      ])
+    )
 
     q('.latm-split-btn > button').click()
     expect(ctx.openCreateTaskModal).toHaveBeenCalledExactlyOnceWith({ project: NEW_PROJECT })
