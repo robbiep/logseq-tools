@@ -199,7 +199,7 @@ function customFiltersField(filters: CustomPropertyFilters | undefined): { custo
   return filters ? { customFilters: filters } : {}
 }
 
-function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterState {
+export function sanitizeFilterState(raw: unknown, defaultGroupBy: HubGroupBy): FilterState {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   const statusGroups = sanitizeStringList(src.statusGroups).filter((g): g is StatusGroupId =>
     VALID_STATUS_GROUPS.has(g as StatusGroupId)

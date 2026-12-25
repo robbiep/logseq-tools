@@ -353,10 +353,6 @@ describe('custom properties UI', () => {
     }
     const PROJECT_OPTS = {
       search: '',
-      groupBy: 'status' as const,
-      sortBy: 'custom' as const,
-      sortDir: 'asc' as const,
-      showCompleted: false,
       collapsedGroups: new Set<string>(),
       expandedSubtasks: new Set<string>(),
       propsShowEmpty: true,
@@ -484,10 +480,6 @@ describe('custom properties UI', () => {
       ctx = createMockUiContext({ store: ctx.store, searchPages })
       renderProjectHeader(container, ctx, project, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
         propsShowEmpty: true,
@@ -522,10 +514,6 @@ describe('custom properties UI', () => {
       ctx = createMockUiContext({ store: ctx.store, searchPages })
       renderProjectHeader(container, ctx, { ...project, customProperties: {} }, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
         propsShowEmpty: true,
@@ -570,10 +558,6 @@ describe('custom properties UI', () => {
       prepare.mockResolvedValueOnce('Page [[SomePage]] does not match tag #Person')
       renderProjectHeader(container, ctx, project, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
         propsShowEmpty: true,
@@ -605,10 +589,6 @@ describe('custom properties UI', () => {
       prepare.mockResolvedValueOnce('T-4 already exists as [[Tasks/(T-4) Real]]. Pick it instead of creating a duplicate page.')
       renderProjectHeader(container, ctx, project, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
         propsShowEmpty: true,
@@ -640,10 +620,6 @@ describe('custom properties UI', () => {
     const openClientEditor = () => {
       renderProjectHeader(container, ctx, project, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
         propsShowEmpty: true,
@@ -696,10 +672,6 @@ describe('custom properties UI', () => {
       ctx.store.upsertLocalEntity(held, false)
       renderProjectHeader(container, ctx, held, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
         propsShowEmpty: true,
@@ -762,10 +734,6 @@ describe('custom properties UI', () => {
       ctx.store.upsertLocalEntity(multiProject, false)
       renderProjectHeader(container, ctx, multiProject, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
         propsShowEmpty: true,
@@ -796,10 +764,6 @@ describe('custom properties UI', () => {
       ctx.store.upsertLocalEntity(multiProject, false)
       renderProjectHeader(container, ctx, multiProject, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set<string>(),
         expandedSubtasks: new Set<string>(),
         propsShowEmpty: true,

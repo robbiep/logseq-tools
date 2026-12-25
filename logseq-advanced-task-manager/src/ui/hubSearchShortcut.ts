@@ -39,13 +39,20 @@ function regionOf(el: HTMLElement, hubContainer: HTMLElement): Region {
   return el.closest(EXTERNAL_REGION_SELECTOR) ? 'external' : 'other'
 }
 
-function isFindShortcut(doc: Document, e: KeyboardEvent): boolean {
+/** Whether `e` is the key of `letter` (lowercase `a`-`z`), whatever its modifiers. */
+export function isLetterKey(e: KeyboardEvent, letter: string): boolean {
   // Non-Latin layouts (e.g. Russian) report their own letter, so go by the physical key there.
-  const isF = e.key.toLowerCase() === 'f' || (e.code === 'KeyF' && e.key > '\x7f')
-  if (!isF || e.shiftKey || e.altKey || e.metaKey === e.ctrlKey) return false
+  return e.key.toLowerCase() === letter || (e.code === `Key${letter.toUpperCase()}` && e.key > '\x7f')
+}
+
+export function isMacPlatform(doc: Document): boolean {
+  return /^Mac/i.test((doc.defaultView ?? window).navigator.platform)
+}
+
+function isFindShortcut(doc: Document, e: KeyboardEvent): boolean {
+  if (!isLetterKey(e, 'f') || e.shiftKey || e.altKey || e.metaKey === e.ctrlKey) return false
   // On macOS, Ctrl+F is the system's "move the cursor forward" in text fields, not find.
-  const isMac = /^Mac/i.test((doc.defaultView ?? window).navigator.platform)
-  return !(e.ctrlKey && isMac)
+  return !(e.ctrlKey && isMacPlatform(doc))
 }
 
 function ownsShortcut(doc: Document, hubContainer: HTMLElement): boolean {

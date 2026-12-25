@@ -5,6 +5,7 @@ import {
   STATUS_COLOR_PALETTE,
 } from '../model/workflows'
 import type { UiContext } from './context'
+import { onDiscardInput } from './inputDiscard'
 import { stopEvents } from './popoverPosition'
 
 /** Sets (`color`) or resets (`null`) one label's color override. */
@@ -80,7 +81,13 @@ export function createColorPalette(
   hexInput.autocomplete = 'off'
   hexInput.value = custom.value.toUpperCase()
   stopEvents(hexInput, ['keydown', 'keyup', 'input'])
+  let discarded = false
+  onDiscardInput(hexInput, () => {
+    discarded = true
+  })
   const applyHex = () => {
+    // Closing the palette can still blur the field.
+    if (discarded) return
     const hex = normalizeHexColor(hexInput.value)
     hexInput.classList.toggle('latm-input-error', hex === null)
     if (hex && hex !== current) opts.onPick(hex)

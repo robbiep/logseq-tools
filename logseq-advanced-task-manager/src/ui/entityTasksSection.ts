@@ -1,9 +1,20 @@
 import type { TaskUpdatedChange } from '../data/store'
-import type { EntityRecord } from '../model/types'
+import { readTasksUnfurled, saveTasksUnfurled } from '../data/tasksUnfurl'
+import type { EntityRecord, HubGroupBy } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
 import {
+  buildEntityListOptions,
+  getLiveEntityListView,
+  saveLiveEntityListView,
+  type EntityTaskListScope,
+  type EntityTaskListUiState,
+} from './entityTaskList'
+import { observeElementResize } from './fitDom'
+import { bindGroupScrollSync } from './groupScrollSync'
+import {
+  captureQuickAddInputs,
   clearGroupedListResources,
   patchGroupedList,
   renderGroupedList,
@@ -12,9 +23,24 @@ import {
 import { createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
-import { keepPopoverScroll, positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
-import { applyRowHeights, captureRowLayout, type RowLayoutSnapshot } from './rowLayout'
+import { positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
+import {
+  applyRowHeights,
+  captureElementAnchor,
+  captureRowLayout,
+  captureScrollPosition,
+  restoreElementAnchor,
+  restoreScrollPosition,
+  type RowLayoutSnapshot,
+  type ScrollPosition,
+} from './rowLayout'
 import { bindScrollShadows } from './scrollShadows'
+import {
+  renderTaskDisplayPopover,
+  renderTaskFilterPopover,
+  syncTaskDisplayButton,
+  syncTaskFilterButton,
+} from './taskViewControls'
 import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuard'
 
 /**
@@ -24,10 +50,16 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
  * One header row that never wraps (`.latm-tasks-section-header`):
  * - left, the toggle button: chevron + `Tasks` / `Subtasks`, then a progress bar with
  *   `completed / total` (`progress: null` hides both);
- * - right, while expanded, a Search icon button (toggles the inline filter row below the header)
- *   and a `Display` button (anchored popover, its sections supplied by the header), then the
- *   header's Add control, which shows collapsed too.
- * When room runs out CSS shrinks the progress track, then hides the Display / Add labels.
+ * - right, while expanded, a Search icon button (toggles the inline filter row below the header),
+ *   and the `Filter` and `Display` buttons (anchored popovers), then the header's Add control, which
+ *   shows collapsed too.
+ * When room runs out CSS shrinks the progress track, then hides the Filter / Display / Add labels.
+ *
+ * The list is a small Tasks Hub (T-21283): the same List / Table rendering, Filter and Display
+ * popovers (`taskViewControls.ts`), without status-group tabs, saved views or the row of filter chips
+ * (the Filter button's count and popover show what is filtered). Its options
+ * are the page's own, saved in `localStorage` (`entityTaskList.ts`); changing them never writes to
+ * the graph, so it renders the list again itself instead of waiting for a store update.
  *
  * Expanded, the list renders into a height-capped scroll box (`.latm-tasks-scroll`,
  * `TASKS_SECTION_MAX_HEIGHT_PX`) with `bindScrollShadows` edge shadows. `destroy()` (registered in
@@ -38,20 +70,54 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
  * mounted view of the entity (main view and Right Sidebar), so this module never re-renders itself.
  * A toggle that had keyboard focus when used gets it back once its header (same `owner`) re-renders.
  *
- * The Display popover outlives header re-renders (a sort change persists graph state, whose store
- * notify re-renders the header): each render records its list renderer and Display sections for its
- * `owner` (the header container), and an open popover re-anchors to the new Display button and
- * re-renders from the latest ones. It closes when the section collapses, on `Esc`, an outside
- * mousedown, a second click on Display, when any other popover opens, on `closeAllPopovers()` and on
- * `closeTasksDisplayPopoverIn(owner)` (header unmount), which never closes another header's popover
- * (main view vs. Right Sidebar).
+ * Compact / unfurled (T-21242) is a separate state: a list too long for the scroll box has a
+ * `Show all N` button below it, which shows it at full height in the page
+ * (`data-latm-tasks-unfurled` on the section), and then `Show less`. It is applied in place, without
+ * a re-render, and kept while the section is collapsed. It is saved per page in `localStorage`
+ * (`data/tasksUnfurl.ts`), never in the graph. Like the Comments section's state, it is per view
+ * while the same page is open twice: both start as last saved.
+ *
+ * An open Filter / Display popover outlives header re-renders (any store change renders the header
+ * again): each render records its section for its `owner` (the header container), and the popover
+ * re-anchors to the new button and renders again from the latest one. It closes when the section
+ * collapses, on `Esc`, an outside mousedown, a second click on its button, when any other popover
+ * opens, on `closeAllPopovers()` and on `closeTasksSectionPopoverIn(owner)` (header unmount), which
+ * never closes another header's popover (main view vs. Right Sidebar).
  */
 
 /** Height cap of the expanded Tasks/Subtasks list (mirrored in `styles.ts`). */
 export const TASKS_SECTION_MAX_HEIGHT_PX = 300
 
-/** Set on the Display button while its popover is open (mousedowns on it are not "outside"). */
-const DISPLAY_OPEN_ATTR = 'data-latm-tasks-display-open'
+/** From this many tasks an unfurled list has `Show less` in the header row too. */
+const TOP_SHOW_LESS_MIN_TASKS = 25
+
+type SectionPopoverKind = 'filter' | 'display'
+
+/** Set on the Filter / Display button while its popover is open (mousedowns on it are not "outside"). */
+const POPOVER_OPEN_ATTR = 'data-latm-tasks-popover-open'
+
+const SECTION_POPOVERS = {
+  filter: {
+    key: POPOVER_KEYS.tasksFilter,
+    label: 'Filter tasks',
+    className: 'latm-hub-filter-popover latm-tasks-filter-popover',
+    mount: 'tasks-filter-popover',
+  },
+  display: {
+    key: POPOVER_KEYS.tasksDisplay,
+    label: 'Display options',
+    className: 'latm-hub-display-popover latm-tasks-display-popover',
+    mount: 'tasks-display-popover',
+  },
+} as const
+
+/** The Display popover's `Group by` choices: the Tasks Hub's, less `Project`. */
+const GROUP_CHOICES: ReadonlyArray<readonly [HubGroupBy, string]> = [
+  ['status', 'Status'],
+  ['statusGroup', 'Status Group'],
+  ['priority', 'Priority'],
+  ['none', 'None'],
+]
 
 export interface TasksSectionProgress {
   completed: number
@@ -60,7 +126,7 @@ export interface TasksSectionProgress {
 }
 
 export interface EntityTasksSectionOptions {
-  /** The header container: owns the Display popover across re-renders of the header. */
+  /** The header container: owns the open popover and the list's view across re-renders of the header. */
   owner: HTMLElement
   kind: 'project' | 'task'
   /** The Project / Task the section belongs to: its `tasksExpanded` decides the state. */
@@ -69,29 +135,10 @@ export interface EntityTasksSectionOptions {
   progress: TasksSectionProgress | null
   /** The Add control, shown collapsed and expanded (rightmost). */
   addControl: HTMLElement
-  search: string
-  searchOpen: boolean
-  searchPlaceholder: string
-  /** Store the query (the section re-renders the list). */
-  onSearchChange: (value: string) => void
-  /** Store whether the filter row is open (closing also clears the query). */
-  onSearchOpenChange: (open: boolean) => void
-  /**
-   * Fills the Display popover's body; call `refresh()` after a change (list + popover), unless the
-   * change already re-rendered the header (which refreshes both).
-   */
-  renderDisplayBody: (body: HTMLElement, refresh: () => void) => void
-  /**
-   * The active non-default sort's label, or `null`. While set, the Display button shows the
-   * Tasks Hub's blue dot and active style (`.latm-icon-action-dot`, `.latm-hub-icon-action-active`)
-   * and names the sort in its title. Re-read on every Display `refresh()`. Omit when there is no sort.
-   */
-  displaySortLabel?: () => string | null
-  /**
-   * The options to render the (filtered) list with now, read again for every render and in-place
-   * patch. `bulkBarHost` is mounted above the scroller; `rerender` renders the list again.
-   */
-  listOptions: (bulkBarHost: HTMLElement, rerender: () => void) => GroupedListOptions
+  /** The host's session-only list state (search, expanded rows, selection), edited in place. */
+  ui: EntityTaskListUiState
+  /** The page's tasks before filtering, read again for every list render and in-place patch. */
+  scope: () => EntityTaskListScope
 }
 
 export interface EntityTasksSection {
@@ -104,12 +151,16 @@ export interface EntityTasksSection {
 export interface EntityTasksSectionSnapshot {
   entityKey: string
   scrollTop: number | null
+  /** The page's own scroll position (the main view or the Right Sidebar). */
+  pageScroll: ScrollPosition | null
   rowLayout: RowLayoutSnapshot | null
   searchFocus: {
     selectionStart: number | null
     selectionEnd: number | null
     selectionDirection: 'forward' | 'backward' | 'none' | null
   } | null
+  /** Puts unsaved quick-add titles, and the cursor in one, back into the new list. */
+  restoreQuickAdds: (section: HTMLElement) => void
 }
 
 function tasksSectionEntityKey(entity: Pick<EntityRecord, 'entityType' | 'ticketId'>): string {
@@ -117,7 +168,7 @@ function tasksSectionEntityKey(entity: Pick<EntityRecord, 'entityType' | 'ticket
 }
 
 /**
- * Captures the Tasks/Subtasks scroll position and active search input focus/selection from
+ * Captures the Tasks/Subtasks scroll position, search input cursor and quick-add titles from
  * `container` before a header re-render tears down its DOM. Returns `null` when `container` does
  * not currently hold a section for `entity`.
  */
@@ -145,13 +196,20 @@ export function captureEntityTasksSectionState(
         }
       : null
 
-  return { entityKey, scrollTop, rowLayout, searchFocus }
+  return {
+    entityKey,
+    scrollTop,
+    pageScroll: captureScrollPosition(section),
+    rowLayout,
+    searchFocus,
+    restoreQuickAdds: captureQuickAddInputs(section),
+  }
 }
 
 /**
  * Restores a snapshot from `captureEntityTasksSectionState` after the rebuilt header has been
- * attached to `container`, keeping scroll position, scroll edge shadows, and search input cursor
- * intact across store-triggered re-renders.
+ * attached to `container`, keeping the list's and the page's scroll position, scroll edge shadows,
+ * search input cursor and unsaved quick-add titles intact across store-triggered re-renders.
  */
 export function restoreEntityTasksSectionState(
   container: HTMLElement,
@@ -168,9 +226,13 @@ export function restoreEntityTasksSectionState(
         applyRowHeights(scrollEl, snapshot.rowLayout)
       }
       scrollEl.scrollTop = snapshot.scrollTop
-      liveSections.get(container)?.updateScrollShadows()
     }
   }
+  // The list has a layout only now that the header is attached.
+  liveSections.get(container)?.syncListSize()
+  // After the row heights: an unfurled list's rows make up most of the page's height.
+  if (snapshot.pageScroll) restoreScrollPosition(snapshot.pageScroll)
+  snapshot.restoreQuickAdds(section)
 
   if (snapshot.searchFocus) {
     const input = section.querySelector<HTMLInputElement>('[data-latm-tasks-search-input]')
@@ -189,15 +251,16 @@ export function restoreEntityTasksSectionState(
 }
 
 interface LiveSection {
-  displayBtn: HTMLElement | null
-  renderDisplayBody: (body: HTMLElement, refresh: () => void) => void
+  /** The Filter / Display buttons; `null` while the section is collapsed. */
+  buttons: Record<SectionPopoverKind, HTMLElement> | null
+  /** (Re)fills an open popover of the section. */
+  renderPopover: (kind: SectionPopoverKind, pop: HTMLElement, close: () => void, rerender: () => void) => void
+  /** Renders the list and button indicators again; nothing while collapsed. */
   refreshList: () => void
-  /** Re-applies the Display button's sort indicator (`displaySortLabel`). */
-  syncDisplayIndicator: () => void
   /** `patchGroupedList` for the section's list; `false` while it is collapsed. */
   patchList: (change: TaskUpdatedChange) => boolean
-  /** Re-syncs scroll edge shadows after programmatic scroll restoration. */
-  updateScrollShadows: () => void
+  /** Re-syncs what depends on the list's size and scroll position: edge shadows, unfurl button. */
+  syncListSize: () => void
 }
 
 /**
@@ -207,16 +270,23 @@ interface LiveSection {
  */
 const pendingToggleFocus = new WeakMap<Document, HTMLElement>()
 
+/**
+ * The unfurl state each header container shows, kept across its re-renders. `key` is the page it
+ * was read for; a header showing another page reads that one's saved state.
+ */
+const unfurlStates = new WeakMap<HTMLElement, { key: string; unfurled: boolean }>()
+
 /** The latest rendered section of each header container. */
 const liveSections = new WeakMap<HTMLElement, LiveSection>()
 
 /**
- * The open Display popover. `reposition` places it against the CURRENT `anchor`'s rect (the base
- * popover's own `reposition` keeps the rect captured at open, stale once a re-render moves the
- * Display button).
+ * The open Filter or Display popover (opening one closes the other). `reposition` places it against
+ * the CURRENT `anchor`'s rect (the base popover's own `reposition` keeps the rect captured at open,
+ * stale once a re-render moves the button).
  */
-let activeDisplay: {
+let activePopover: {
   owner: HTMLElement
+  kind: SectionPopoverKind
   anchor: HTMLElement
   close: () => void
   render: () => void
@@ -232,10 +302,10 @@ export function patchEntityTasksSection(owner: HTMLElement, change: TaskUpdatedC
   return liveSections.get(owner)?.patchList(change) ?? false
 }
 
-/** Closes the Display popover opened from the header rendered in `owner` (header unmount). */
-export function closeTasksDisplayPopoverIn(owner: HTMLElement): void {
-  if (activeDisplay && (activeDisplay.owner === owner || owner.contains(activeDisplay.owner))) {
-    activeDisplay.close()
+/** Closes the Filter / Display popover opened from the header rendered in `owner` (header unmount). */
+export function closeTasksSectionPopoverIn(owner: HTMLElement): void {
+  if (activePopover && (activePopover.owner === owner || owner.contains(activePopover.owner))) {
+    activePopover.close()
   }
 }
 
@@ -333,7 +403,7 @@ function buildToggleButton(ctx: UiContext, opts: EntityTasksSectionOptions, coll
 
 /**
  * The Search button and the inline filter row it toggles right below `header` (mounted at once when
- * `opts.searchOpen`). `header` must already be in the section.
+ * `ui` says so). `header` must already be in the section.
  */
 function createInlineSearchController(
   doc: Document,
@@ -341,8 +411,9 @@ function createInlineSearchController(
   header: HTMLElement,
   refreshList: () => void
 ): { button: HTMLButtonElement } {
-  const label = `Filter ${opts.kind === 'project' ? 'tasks' : 'subtasks'}`
-  let query = opts.search
+  const { ui } = opts
+  const noun = opts.kind === 'project' ? 'tasks' : 'subtasks'
+  const label = `Search ${noun}`
   let openRow: HTMLElement | null = null
 
   const button = doc.createElement('button')
@@ -369,20 +440,19 @@ function createInlineSearchController(
     input.type = 'text'
     input.className = 'latm-search-input forbid-edit'
     input.setAttribute('data-latm-tasks-search-input', '')
-    input.placeholder = opts.searchPlaceholder
+    input.placeholder = `Search ${noun}...`
     input.setAttribute('aria-label', label)
-    input.value = query
+    input.value = ui.search ?? ''
     stopEvents(input, ['mousedown', 'mouseup', 'click', 'keydown', 'keyup'])
     const clearBtn = doc.createElement('button')
     clearBtn.type = 'button'
     clearBtn.className = 'latm-link-btn latm-tasks-search-clear forbid-edit'
     clearBtn.setAttribute('data-latm-tasks-search-clear', '')
     clearBtn.textContent = 'Clear'
-    clearBtn.hidden = !query
+    clearBtn.hidden = !ui.search
     stopMouse(clearBtn)
     const setQuery = (value: string) => {
-      query = value
-      opts.onSearchChange(value)
+      ui.search = value
       clearBtn.hidden = !value
       refreshList()
     }
@@ -408,10 +478,9 @@ function createInlineSearchController(
 
   // Closing resets the query: the list shows every task again.
   const close = () => {
-    const hadQuery = Boolean(query)
-    query = ''
-    opts.onSearchOpenChange(false)
-    if (hadQuery) opts.onSearchChange('')
+    const hadQuery = Boolean(ui.search)
+    ui.search = ''
+    ui.searchOpen = false
     openRow?.remove()
     openRow = null
     syncButton()
@@ -424,14 +493,118 @@ function createInlineSearchController(
     e.stopPropagation()
     if (openRow) close()
     else {
-      opts.onSearchOpenChange(true)
+      ui.searchOpen = true
       mountRow().focus()
     }
   })
 
-  if (opts.searchOpen) mountRow()
+  if (ui.searchOpen || ui.search) mountRow()
   else syncButton()
   return { button }
+}
+
+/**
+ * The compact / unfurled state of an expanded section (T-21242) and the `Show all N` / `Show less`
+ * button below its list. An unfurled list of `TOP_SHOW_LESS_MIN_TASKS` or more also has `Show less`
+ * in the middle of the header row, as the one below is far away. `scroller` is the list's scroll box, already in `section`; `header` is kept
+ * in view by `Show less`. `sync` updates the buttons to the list's current size and rows, and
+ * `onChange` runs once a click changed the height.
+ */
+function createUnfurlController(
+  ctx: UiContext,
+  opts: EntityTasksSectionOptions,
+  els: { section: HTMLElement; header: HTMLElement; scroller: HTMLElement },
+  onChange: () => void
+): { isUnfurled: () => boolean; sync: () => void } {
+  const { doc } = ctx
+  const { section, header, scroller } = els
+  const { ticketId } = opts.entity
+  // Read once per render: a click must not save this page's state under a graph switched to since.
+  const graphUrl = ctx.store.lastHydratedGraphUrl
+  const key = `${ticketId} ${graphUrl ?? ''}`
+  const known = unfurlStates.get(opts.owner)
+  const state =
+    known?.key === key
+      ? known
+      : { key, unfurled: graphUrl ? readTasksUnfurled(doc, graphUrl, ticketId) : false }
+  unfurlStates.set(opts.owner, state)
+
+  const footer = doc.createElement('div')
+  footer.className = 'latm-tasks-unfurl-footer'
+  const button = doc.createElement('button')
+  button.type = 'button'
+  button.className = 'latm-link-btn latm-tasks-unfurl-btn forbid-edit'
+  button.setAttribute('data-latm-tasks-unfurl', '')
+  footer.appendChild(button)
+  const topButton = doc.createElement('button')
+  topButton.type = 'button'
+  topButton.className = 'latm-link-btn latm-tasks-unfurl-btn latm-tasks-unfurl-top forbid-edit'
+  topButton.setAttribute('data-latm-tasks-unfurl-top', '')
+  topButton.textContent = 'Show less'
+
+  /** Whether the list is longer than the compact box. `false` without layout (detached). */
+  const isLong = () =>
+    state.unfurled
+      ? scroller.offsetHeight > TASKS_SECTION_MAX_HEIGHT_PX
+      : scroller.scrollHeight > scroller.clientHeight + 1
+
+  /** The list's tasks, once each; rows shown only as a match's parent don't count. */
+  const countTasks = () => {
+    const rows = scroller.querySelectorAll('.latm-task-row[data-latm-task-ticket]:not([data-latm-context-row])')
+    return new Set(Array.from(rows, (row) => row.getAttribute('data-latm-task-ticket'))).size
+  }
+
+  const sync = () => {
+    if (!isLong()) {
+      footer.remove()
+      topButton.remove()
+      return
+    }
+    const count = countTasks()
+    if (!state.unfurled || count < TOP_SHOW_LESS_MIN_TASKS) topButton.remove()
+    // After the toggle, before the controls.
+    else if (!topButton.isConnected) header.firstElementChild!.after(topButton)
+    const label = state.unfurled ? 'Show less' : `Show all ${count}`
+    if (button.textContent !== label) button.textContent = label
+    if (!footer.isConnected) scroller.after(footer)
+  }
+
+  const applyState = () => section.toggleAttribute('data-latm-tasks-unfurled', state.unfurled)
+
+  /**
+   * Keeps `pinned` where it is on screen. Show all: the list grows down from where it is. Show less:
+   * the clicked button and what follows it stay put, unless that leaves the section's header above
+   * the visible area.
+   */
+  const toggle = (pinned: HTMLElement) => {
+    const anchor = captureElementAnchor(pinned)
+    state.unfurled = !state.unfurled
+    if (graphUrl) saveTasksUnfurled(doc, graphUrl, ticketId, state.unfurled)
+    applyState()
+    onChange()
+    const cancelAnchor = anchor ? restoreElementAnchor(pinned, anchor) : null
+    if (state.unfurled) return
+    cancelAnchor?.()
+    header.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }
+  const onClick = (btn: HTMLElement, run: () => void) => {
+    stopMouse(btn)
+    btn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      run()
+    })
+  }
+  onClick(button, () => toggle(state.unfurled ? button : scroller))
+  onClick(topButton, () => {
+    const hadFocus = doc.activeElement === topButton
+    toggle(header)
+    // The clicked button is gone: keep keyboard focus on the one that undoes it.
+    if (hadFocus) button.focus({ preventScroll: true })
+  })
+
+  applyState()
+  return { isUnfurled: () => state.unfurled, sync }
 }
 
 export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectionOptions): EntityTasksSection {
@@ -449,45 +622,38 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   header.appendChild(buildToggleButton(ctx, opts, collapsed))
   section.appendChild(header)
 
+  const live = getLiveEntityListView(ctx, opts.owner, opts.entity)
   let refreshList = () => {}
-  // Right: Search + Display (expanded only), then Add.
+  /**
+   * A filter or display option changed: save it for the page and show it, in the header's latest
+   * render (this one may have been replaced since, e.g. while the remove-sort dialog was open).
+   */
+  const onViewChanged = () => {
+    saveLiveEntityListView(doc, live)
+    liveSections.get(opts.owner)?.refreshList()
+  }
+
+  // Right: Search, Filter and Display (expanded only), then Add.
   const controls = doc.createElement('div')
   controls.className = 'latm-tasks-controls'
-  let displayBtn: HTMLButtonElement | null = null
+  let patchList: LiveSection['patchList'] = () => false
+  let syncListSize = () => {}
+  let destroy = () => {}
+  let buttons: LiveSection['buttons'] = null
+
   if (!collapsed) {
     const search = createInlineSearchController(doc, opts, header, () => refreshList())
-
-    displayBtn = doc.createElement('button')
-    displayBtn.type = 'button'
-    displayBtn.className = 'latm-tasks-ctl forbid-edit'
-    displayBtn.setAttribute('data-latm-tasks-display-btn', '')
-    displayBtn.setAttribute('aria-haspopup', 'dialog')
-    displayBtn.setAttribute('aria-expanded', 'false')
-    displayBtn.appendChild(createUiIcon(doc, 'sliders', 13))
-    const displayLbl = doc.createElement('span')
-    displayLbl.className = 'latm-tasks-btn-label'
-    displayLbl.textContent = 'Display'
-    displayBtn.appendChild(displayLbl)
+    const badge = doc.createElement('span')
+    badge.className = 'latm-icon-action-badge latm-tabular-nums'
+    badge.setAttribute('data-latm-tasks-filter-count', '')
+    const filterBtn = createPopoverButton(ctx, opts.owner, 'filter', badge)
     const sortDot = doc.createElement('span')
     sortDot.className = 'latm-icon-action-dot'
     sortDot.setAttribute('data-latm-tasks-display-sort-indicator', '')
-    displayBtn.appendChild(sortDot)
-    stopMouse(displayBtn)
-    displayBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      toggleDisplayPopover(ctx, opts.owner)
-    })
-    controls.append(search.button, displayBtn)
-  }
-  controls.appendChild(opts.addControl)
-  header.appendChild(controls)
+    const displayBtn = createPopoverButton(ctx, opts.owner, 'display', sortDot)
+    buttons = { filter: filterBtn, display: displayBtn }
+    controls.append(search.button, filterBtn, displayBtn)
 
-  let patchList: LiveSection['patchList'] = () => false
-  let updateScrollShadows = () => {}
-  let destroy = () => {}
-
-  if (!collapsed) {
     // Mounted outside `.latm-tasks-scroll` so selecting rows in a short (1-2 task) list never
     // clips the bulk bar or covers the rows inside the scroll box.
     const bulkBarHost = doc.createElement('div')
@@ -499,55 +665,108 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     const listWrap = doc.createElement('div')
     shell.appendChild(listWrap)
     const shadows = bindScrollShadows(shell, { content: listWrap })
-    updateScrollShadows = () => shadows.update()
-    refreshList = () => {
-      renderGroupedList(listWrap, ctx, listOptions())
+    section.append(bulkBarHost, shell)
+    const unfurl = createUnfurlController(ctx, opts, { section, header, scroller: shell }, () => syncListSize())
+    syncListSize = () => {
       shadows.update()
+      unfurl.sync()
     }
-    const listOptions = () =>
-      opts.listOptions(bulkBarHost, () => {
-        if (listWrap.isConnected) refreshList()
-      })
+    // The list's own re-renders, and its first layout: it is built detached.
+    const listObserver = observeElementResize(listWrap, unfurl.sync)
+    // Also when ungrouped, unlike the Hub: the header renders again on every store change, which
+    // would otherwise scroll a Table back to its first column.
+    const tableScroll = bindGroupScrollSync(listWrap, {
+      initialScrollLeft: live.tableScrollLeft,
+      isEnabled: () => live.view.taskViewMode === 'table',
+      onScroll: (left) => {
+        live.tableScrollLeft = left
+      },
+    })
+    const listOptions = (): GroupedListOptions => ({
+      ...buildEntityListOptions(ctx, live, opts.ui, opts.scope(), { bulkBarHost, onViewChanged }),
+      // Unfurled, the page is the list's scroll container.
+      keepScrollPosition: unfurl.isUnfurled,
+    })
+    const syncControls = () => {
+      const defs = ctx.store.settings.customProperties
+      const noun = opts.kind === 'project' ? 'tasks' : 'subtasks'
+      syncTaskFilterButton(filterBtn, badge, `Filter ${noun}`, live.view, defs)
+      syncTaskDisplayButton(displayBtn, sortDot, live.view, defs)
+    }
+    refreshList = () => {
+      syncControls()
+      renderGroupedList(listWrap, ctx, listOptions())
+      syncListSize()
+    }
     patchList = (change) => patchGroupedList(listWrap, listOptions(), change)
 
-    section.append(bulkBarHost, shell)
     refreshList()
     destroy = () => {
       shadows.destroy()
+      listObserver?.disconnect()
+      tableScroll.destroy()
       clearGroupedListResources(listWrap)
     }
   }
+  controls.appendChild(opts.addControl)
+  header.appendChild(controls)
 
-  const syncDisplayIndicator = () => {
-    if (!displayBtn) return
-    const sortLabel = opts.displaySortLabel?.() ?? null
-    displayBtn.classList.toggle('latm-hub-icon-action-active', sortLabel !== null)
-    const dot = displayBtn.querySelector<HTMLElement>('[data-latm-tasks-display-sort-indicator]')
-    if (dot) dot.style.display = sortLabel !== null ? 'inline-block' : 'none'
-    const base = opts.kind === 'project' ? 'Group, sort & completed' : 'Show completed'
-    displayBtn.title = sortLabel !== null ? `${base} (Sort: ${sortLabel})` : base
-    displayBtn.setAttribute('aria-label', sortLabel !== null ? `Display options (Sort: ${sortLabel})` : 'Display options')
-  }
-  syncDisplayIndicator()
-
-  const live: LiveSection = {
-    displayBtn,
-    renderDisplayBody: opts.renderDisplayBody,
+  const current: LiveSection = {
+    buttons,
+    renderPopover: (kind, pop, close, rerender) => {
+      if (kind === 'filter') {
+        renderTaskFilterPopover(pop, ctx, live.view, { hideProjects: true, onChanged: onViewChanged, rerender, close })
+      } else {
+        renderTaskDisplayPopover(pop, ctx, live.view, {
+          groupChoices: GROUP_CHOICES,
+          onChanged: onViewChanged,
+          onChoice: rerender,
+          rerender,
+        })
+      }
+    },
     refreshList,
-    syncDisplayIndicator,
     patchList,
-    updateScrollShadows,
+    syncListSize,
   }
-  liveSections.set(opts.owner, live)
-  adoptDisplayPopover(opts.owner, displayBtn)
+  liveSections.set(opts.owner, current)
+  adoptPopover(opts.owner)
 
   return {
     el: section,
     destroy: () => {
       destroy()
-      if (liveSections.get(opts.owner) === live) liveSections.delete(opts.owner)
+      if (liveSections.get(opts.owner) === current) liveSections.delete(opts.owner)
     },
   }
+}
+
+/** The section's Filter / Display button, with `indicator` (count badge, sort dot) in its corner. */
+function createPopoverButton(
+  ctx: UiContext,
+  owner: HTMLElement,
+  kind: SectionPopoverKind,
+  indicator: HTMLElement
+): HTMLButtonElement {
+  const { doc } = ctx
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-tasks-ctl forbid-edit'
+  btn.setAttribute(`data-latm-tasks-${kind}-btn`, '')
+  btn.setAttribute('aria-haspopup', 'dialog')
+  btn.setAttribute('aria-expanded', 'false')
+  btn.appendChild(createUiIcon(doc, kind === 'filter' ? 'filter' : 'sliders', 13))
+  const label = doc.createElement('span')
+  label.className = 'latm-tasks-btn-label'
+  label.textContent = kind === 'filter' ? 'Filter' : 'Display'
+  btn.append(label, indicator)
+  stopMouse(btn)
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    toggleSectionPopover(ctx, owner, kind)
+  })
+  return btn
 }
 
 /** Resolves once the open inline title edit inside `owner` ends (at once if none is open). */
@@ -590,76 +809,66 @@ function toggleTasksExpanded(ctx: UiContext, owner: HTMLElement, entity: EntityR
   return runToggle()
 }
 
-/** A re-rendered header keeps an open Display popover: re-anchor it, or close it once collapsed. */
-function adoptDisplayPopover(owner: HTMLElement, displayBtn: HTMLElement | null): void {
-  if (!activeDisplay || activeDisplay.owner !== owner) return
-  if (!displayBtn) {
-    activeDisplay.close()
+/** A re-rendered header keeps its open popover: re-anchor it, or close it once collapsed. */
+function adoptPopover(owner: HTMLElement): void {
+  const state = activePopover
+  if (!state || state.owner !== owner) return
+  const btn = liveSections.get(owner)?.buttons?.[state.kind]
+  if (!btn) {
+    state.close()
     return
   }
-  if (activeDisplay.anchor !== displayBtn) {
-    activeDisplay.anchor.removeAttribute(DISPLAY_OPEN_ATTR)
-    activeDisplay.anchor = displayBtn
+  if (state.anchor !== btn) {
+    state.anchor.removeAttribute(POPOVER_OPEN_ATTR)
+    state.anchor = btn
   }
-  displayBtn.setAttribute(DISPLAY_OPEN_ATTR, 'true')
-  displayBtn.setAttribute('aria-expanded', 'true')
-  activeDisplay.render()
+  btn.setAttribute(POPOVER_OPEN_ATTR, 'true')
+  btn.setAttribute('aria-expanded', 'true')
+  state.render()
   // The re-render may have moved the button (Properties table toggled, title or labels edited).
   // A re-rendered header is built detached and attached when its render finishes: measuring the
-  // button before then reads an all-zero rect and flung the popover to the viewport's corner
-  // (e.g. after a sort change's store notify). Measure once it is in the document.
-  const state = activeDisplay
-  if (displayBtn.isConnected) state.reposition()
+  // button before then reads an all-zero rect and flung the popover to the viewport's corner.
+  // Measure once it is in the document.
+  if (btn.isConnected) state.reposition()
   else
     queueMicrotask(() => {
-      if (activeDisplay === state && state.anchor === displayBtn) state.reposition()
+      if (activePopover === state && state.anchor === btn) state.reposition()
     })
 }
 
-function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
-  if (activeDisplay?.owner === owner) {
-    activeDisplay.close()
+function toggleSectionPopover(ctx: UiContext, owner: HTMLElement, kind: SectionPopoverKind): void {
+  if (activePopover?.owner === owner && activePopover.kind === kind) {
+    activePopover.close()
     return
   }
-  const anchorBtn = liveSections.get(owner)?.displayBtn
+  const anchorBtn = liveSections.get(owner)?.buttons?.[kind]
   if (!anchorBtn) return
+  const def = SECTION_POPOVERS[kind]
   const { pop, close, attachGlobalListeners, onClose } = createBasePopover(
     ctx.doc,
     toAnchorRect(anchorBtn),
-    'Display options',
-    'latm-hub-display-popover latm-tasks-display-popover',
+    def.label,
+    def.className,
     {
-      key: POPOVER_KEYS.tasksDisplay,
-      mount: 'tasks-display-popover',
-      keepOpenOnSelector: `[${DISPLAY_OPEN_ATTR}]`,
+      key: def.key,
+      mount: def.mount,
+      keepOpenOnSelector: `[${POPOVER_OPEN_ATTR}]`,
       closeOnOtherOpen: true,
     }
   )
   const render = () => {
-    const live = liveSections.get(owner)
-    if (!live?.displayBtn) {
+    const section = liveSections.get(owner)
+    if (!section?.buttons) {
       close()
       return
     }
-    const restoreScroll = keepPopoverScroll(pop)
-    pop.textContent = ''
-    const hdr = ctx.doc.createElement('div')
-    hdr.className = 'latm-popover-header'
-    hdr.textContent = 'Display Options'
-    pop.appendChild(hdr)
-    const body = ctx.doc.createElement('div')
-    body.className = 'latm-hub-pop-body'
-    live.renderDisplayBody(body, () => {
-      const current = liveSections.get(owner)
-      current?.refreshList()
-      current?.syncDisplayIndicator()
-      if (activeDisplay?.close === close) render()
+    section.renderPopover(kind, pop, close, () => {
+      if (activePopover === state) render()
     })
-    pop.appendChild(body)
-    restoreScroll()
   }
   const state = {
     owner,
+    kind,
     anchor: anchorBtn,
     close,
     render,
@@ -671,38 +880,15 @@ function toggleDisplayPopover(ctx: UiContext, owner: HTMLElement): void {
       positionAnchoredElement(ctx.doc, pop, toAnchorRect(state.anchor))
     },
   }
-  activeDisplay = state
-  anchorBtn.setAttribute(DISPLAY_OPEN_ATTR, 'true')
+  activePopover = state
+  anchorBtn.setAttribute(POPOVER_OPEN_ATTR, 'true')
   anchorBtn.setAttribute('aria-expanded', 'true')
   onClose(() => {
-    if (activeDisplay === state) activeDisplay = null
-    state.anchor.removeAttribute(DISPLAY_OPEN_ATTR)
+    if (activePopover === state) activePopover = null
+    state.anchor.removeAttribute(POPOVER_OPEN_ATTR)
     state.anchor.setAttribute('aria-expanded', 'false')
   })
   render()
   state.reposition()
   attachGlobalListeners()
-}
-
-/**
- * The Display popover's `Show Completed` row (Project and Task pages): a checkbox toggle that
- * calls `onChange` with the new value.
- */
-export function createShowCompletedToggle(
-  doc: Document,
-  checked: boolean,
-  onChange: (next: boolean) => void
-): HTMLElement {
-  const row = doc.createElement('label')
-  row.className = 'latm-pop-toggle-row'
-  const txt = doc.createElement('span')
-  txt.textContent = 'Show Completed'
-  const chk = doc.createElement('input')
-  chk.type = 'checkbox'
-  chk.className = 'forbid-edit'
-  chk.setAttribute('data-latm-tasks-show-completed', '')
-  chk.checked = checked
-  chk.addEventListener('change', () => onChange(chk.checked))
-  row.append(txt, chk)
-  return row
 }

@@ -1281,6 +1281,78 @@ export function filterTasksForHierarchicalTab(
   return { tasks: passing.filter((t) => visible.has(t.lowerName)), primaryLowerNames }
 }
 
+export interface EntityListFilterOptions {
+  projectsByLower?: ReadonlyMap<string, ProjectRecord>
+  today?: Date
+  dateFormat?: string
+  showSubtasks: boolean
+  showClosedSubtasks: boolean
+  /** The list is one task's subtasks, so every task in it is a subtask. */
+  isSubtaskList: boolean
+}
+
+/**
+ * Filters the Tasks / Subtasks list of a Project / Task page (T-21283). `filters.statusGroups` takes
+ * the place of the Tasks Hub's status-group tabs (`filterTasksForHierarchicalTab`), but as an
+ * explicit filter: ancestors failing it are left out here and drawn as read-only context rows.
+ *
+ * A status filter takes precedence over the status groups: every page starts with Backlog + Active, so
+ * picking only `Complete` would otherwise show nothing.
+ *
+ * `showClosedSubtasks` adds the Closed subtasks a status-group filter without Closed leaves out:
+ * on a Task page as normal matches, on a Project page nested under a task that matches. They must
+ * pass every other filter. Without such a filter Closed tasks show anyway and it changes nothing.
+ */
+export function filterTasksForEntityList(
+  tasks: Iterable<TaskRecord>,
+  filters: FilterState,
+  settings: PluginSettings,
+  opts: EntityListFilterOptions
+): HierarchicalTabFilterResult {
+  const passing = filterTasks(
+    tasks,
+    { ...filters, statusGroups: [], showCompleted: true },
+    settings,
+    opts.projectsByLower,
+    opts.today,
+    opts.dateFormat
+  )
+  const wantedGroups = new Set(filters.statuses.length > 0 ? [] : filters.statusGroups.map((g) => g.toLowerCase()))
+  const groupOf = (t: TaskRecord) => resolveStatusGroup('task', t.status, settings)
+  const isMatch = (t: TaskRecord) => {
+    const group = groupOf(t)
+    return (
+      wantedGroups.size === 0 ||
+      wantedGroups.has(group.id.toLowerCase()) ||
+      (opts.isSubtaskList && opts.showClosedSubtasks && group.isClosed === true)
+    )
+  }
+  const primary = passing.filter(isMatch)
+  const primaryLowerNames = new Set(primary.map((t) => t.lowerName))
+  if (primary.length === passing.length || !opts.showSubtasks || !opts.showClosedSubtasks) {
+    return { tasks: primary, primaryLowerNames }
+  }
+
+  const closedChildren = new Map<string, TaskRecord[]>()
+  for (const t of passing) {
+    const parent = t.parentTask?.toLowerCase()
+    if (!parent || primaryLowerNames.has(t.lowerName) || !groupOf(t).isClosed) continue
+    const list = closedChildren.get(parent) ?? []
+    list.push(t)
+    closedChildren.set(parent, list)
+  }
+  const visible = new Set(primaryLowerNames)
+  const stack = [...primaryLowerNames]
+  while (stack.length > 0) {
+    for (const child of closedChildren.get(stack.pop()!) ?? []) {
+      if (visible.has(child.lowerName)) continue
+      visible.add(child.lowerName)
+      stack.push(child.lowerName)
+    }
+  }
+  return { tasks: passing.filter((t) => visible.has(t.lowerName)), primaryLowerNames }
+}
+
 export function filterProjectsByStatusGroupTab(
   projects: Iterable<ProjectRecord>,
   tabId: StatusGroupTab,

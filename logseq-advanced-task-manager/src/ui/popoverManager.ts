@@ -30,6 +30,8 @@ export const POPOVER_KEYS = {
   hubSub: 'hubSub',
   /** The Task/Project header's Tasks/Subtasks `Display` popover (RED-5, `ui/entityTasksSection.ts`). */
   tasksDisplay: 'tasksDisplay',
+  /** Its `Filter` popover (T-21283). */
+  tasksFilter: 'tasksFilter',
   /** The Task/Project header's `(i)` Page Info popover (RED-1, `ui/pageInfoPopover.ts`). */
   pageInfo: 'pageInfo',
   /** The Comments popover of task rows and project rows/cards (T-21183.5, `ui/commentsPopover.ts`). */

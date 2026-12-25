@@ -196,10 +196,6 @@ describe('link property UI', () => {
     if (type === 'project') {
       renderProjectHeader(container, ctx, project, {
         search: '',
-        groupBy: 'status',
-        sortBy: 'custom',
-        sortDir: 'asc',
-        showCompleted: false,
         collapsedGroups: new Set(),
         expandedSubtasks: new Set(),
         propsShowEmpty: true,

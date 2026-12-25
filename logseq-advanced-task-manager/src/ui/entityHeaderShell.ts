@@ -39,12 +39,13 @@ import {
 } from './entityPropertyDialogs'
 import {
   captureEntityTasksSectionState,
-  closeTasksDisplayPopoverIn,
+  closeTasksSectionPopoverIn,
   restoreEntityTasksSectionState,
 } from './entityTasksSection'
 import { clearGroupedListResources } from './groupedList'
 import { createHeaderLabelsPill, markHeaderDatesFit, markHeaderTextFit } from './headerLabelsFit'
 import { createPriorityIcon, createStatusIcon } from './icons'
+import { onDiscardInput } from './inputDiscard'
 import { createMetaPill } from './metaPill'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closePageInfoPopoverIn, createPageInfoButton } from './pageInfoPopover'
@@ -67,11 +68,11 @@ const headerControllers = new WeakMap<HTMLElement, EntityHeaderController[]>()
 /**
  * Releases everything the header rendered into `container` holds (controllers, the Properties
  * table's fit observer) and closes the popovers opened from it. Hosts must call it before
- * unmounting the container; a re-render keeps an open Display popover instead, which the new
+ * unmounting the container; a re-render keeps an open Filter / Display popover instead, which the new
  * render re-anchors.
  */
 export function clearEntityHeaderControllers(container: HTMLElement): void {
-  closeTasksDisplayPopoverIn(container)
+  closeTasksSectionPopoverIn(container)
   releaseEntityHeader(container)
 }
 
@@ -292,6 +293,11 @@ function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeade
       endEdit()
       releaseAutocomplete()
     }
+    const cancel = () => {
+      if (finished) return
+      discard()
+      showTitle()
+    }
     const commit = async (source: 'enter' | 'blur') => {
       if (finished) return
       if (hasUnclosedWikiLink(input.value)) {
@@ -351,10 +357,10 @@ function createTitleRow(ctx: UiContext, entity: Entity, controllers: EntityHeade
         void commit('enter')
       } else if (e.key === 'Escape') {
         e.preventDefault()
-        discard()
-        showTitle()
+        cancel()
       }
     })
+    onDiscardInput(input, cancel)
     input.addEventListener('blur', () => {
       // Already committed or cancelled: a blur from the input being swapped out is ignored.
       if (finished) return

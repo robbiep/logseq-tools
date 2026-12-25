@@ -47,10 +47,6 @@ describe('live entity lookups (RED-CLEAN-4)', () => {
   const renderProject = () =>
     renderProjectHeader(container, ctx, project, {
       search: '',
-      groupBy: 'status',
-      sortBy: 'custom',
-      sortDir: 'asc',
-      showCompleted: false,
       collapsedGroups: new Set(),
       expandedSubtasks: new Set(),
     })

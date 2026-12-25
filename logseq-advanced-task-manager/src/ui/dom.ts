@@ -32,6 +32,10 @@ export function asHostElement(
   return isHostElement(parent) ? parent : null
 }
 
+/** Anything the plugin renders: its page views, popovers, dialogs and drawers. */
+export const PLUGIN_UI_SELECTOR =
+  '[data-latm-mount], .latm-hub, .latm-popover, .latm-page-ac, .latm-modal-backdrop, .latm-drawer-backdrop'
+
 /** True for a text-editing element (`input`, `textarea`, `select`, editable content): its keys are its own. */
 export function isEditableElement(el: Element): boolean {
   return el.matches('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
