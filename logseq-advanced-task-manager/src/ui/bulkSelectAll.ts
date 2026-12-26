@@ -31,7 +31,11 @@ export function createBulkSelectAllButton(
   btn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
+    // Only a keyboard press leaves focus on the button (`mousedown` is prevented above). Selecting
+    // rebuilds the bar, so move focus to its first action instead of dropping it to the page.
+    const barHost = doc.activeElement === btn ? btn.closest('[data-latm-bulk-bar]')?.parentElement : null
     selection.selectAll()
+    barHost?.querySelector<HTMLElement>('[data-latm-bulk-action]')?.focus({ preventScroll: true })
   })
   return btn
 }

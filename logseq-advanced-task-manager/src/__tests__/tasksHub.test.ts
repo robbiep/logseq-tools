@@ -3242,6 +3242,30 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       }
     )
 
+    it.each(['tasks', 'projects'] as const)(
+      '%s: moves focus to the first action after a keyboard press, not after a mouse click',
+      (pane) => {
+        state.activePane = pane
+        renderTasksHub(container, ctx, state)
+        const firstRow = () =>
+          container.querySelector<HTMLInputElement>('[data-latm-row-select], [data-latm-project-select]')!
+
+        firstRow().click()
+        selectAllBtn().focus()
+        // A keyboard press fires `click` on the focused button without a `mousedown`.
+        selectAllBtn().click()
+        expect(selectAllBtn().disabled).toBe(true)
+        expect(document.activeElement).toBe(bulkBar()!.querySelector('[data-latm-bulk-action]'))
+
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        expect(bulkBar()).toBeNull()
+        firstRow().click()
+        press(selectAllBtn())
+        expect(selectAllBtn().disabled).toBe(true)
+        expect(bulkBar()!.contains(document.activeElement)).toBe(false)
+      }
+    )
+
     it.each(['list', 'table', 'grid'] as const)(
       'Projects %s: selects the shown projects of every group, not filtered-out or collapsed ones',
       (viewMode) => {
