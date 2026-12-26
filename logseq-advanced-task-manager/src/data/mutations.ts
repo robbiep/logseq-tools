@@ -1,4 +1,5 @@
 import type { BlockEntity, IBatchBlock, PageEntity } from '@logseq/libs/dist/LSPlugin'
+import { extractTitleLabel } from '../model/autolabel'
 import {
   COMMENTS_CONTAINER_CONTENT,
   editedCommentContent,
@@ -150,6 +151,8 @@ export interface CreateTaskInput {
   due?: string | null
   parentTask?: string | null
   labels?: string[]
+  /** Keep the title as given, whatever the `autolabelNewTasks` setting (clones, T-21290). */
+  skipAutolabel?: boolean
   /**
    * Extra Block 1 property lines written as-is (raw values, keyed as read from Markdown), e.g.
    * every other property of the page being cloned (F1.8). The plugin's own keys and
@@ -994,12 +997,19 @@ export class EntityMutations {
     epoch: number
   ): Promise<{ task: TaskRecord; titleChanged: boolean }> {
     this.assertGraph(epoch)
-    const alloc = await this.allocateUniquePageName('task', input.title)
+    const autolabel =
+      this.store.settings.autolabelNewTasks && !input.skipAutolabel
+        ? extractTitleLabel(input.title, this.store.allLabels)
+        : null
+    const alloc = await this.allocateUniquePageName('task', autolabel?.title ?? input.title)
     this.assertGraph(epoch)
     const status = input.status?.trim() || getDefaultStatusName('task', this.store.settings)
     const scheduled = this.normalizeDateInput(input.scheduled)
     const due = this.normalizeDateInput(input.due)
     const labels = (input.labels ?? []).map((l) => l.trim()).filter(Boolean)
+    if (autolabel && !labels.some((l) => l.toLowerCase() === autolabel.label.toLowerCase())) {
+      labels.push(autolabel.label)
+    }
     const nowTs = this.formatNowTimestamp()
 
     this.suppressOwnWriteEcho(alloc.pageName)
@@ -2924,6 +2934,7 @@ export class EntityMutations {
       const { properties, bodyBlocks } = await this.readPageForCopy(task, epoch)
       const { task: copy } = await this.createTask({
         title: cloneTitle(task.title),
+        skipAutolabel: true,
         project: task.project,
         priority: task.priority,
         scheduled: task.scheduled,
