@@ -26,6 +26,8 @@ export const POPOVER_KEYS = {
   picker: 'picker',
   /** The option picker's edit menu (U-29), a child of an open `picker`. */
   optionEdit: 'optionEdit',
+  /** The option picker's `Clear` confirmation (T-21280), a child of an open `picker`. */
+  pickerClearConfirm: 'pickerClearConfirm',
   hub: 'hub',
   hubSub: 'hubSub',
   /** The Task/Project header's Tasks/Subtasks `Display` popover (RED-5, `ui/entityTasksSection.ts`). */

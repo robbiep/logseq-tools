@@ -11,7 +11,7 @@ import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
 import {
   ANCHOR,
-  clearBtn,
+  clearAll,
   clickValue,
   input,
   listNames,
@@ -111,7 +111,7 @@ describe('option picker session undo/redo (U-34)', () => {
     removeBtn('UI').click() // ['API']
     type('Perf')
     pressEnter() // create: ['API', 'Perf']
-    clearBtn().click() // []
+    clearAll() // []
     expect(onChange.mock.calls.map((c) => c[0])).toEqual([['UI', 'API'], ['API'], ['API', 'Perf'], []])
 
     undo()
@@ -154,7 +154,7 @@ describe('option picker session undo/redo (U-34)', () => {
     expect(onChange).toHaveBeenLastCalledWith(['UI'])
     expect(selectedNames()).toEqual(['UI'])
     expect(hasActivePicker()).toBe(true)
-    clearBtn().click()
+    clearAll()
     expect(onChange).toHaveBeenLastCalledWith([])
     undo()
     expect(onChange).toHaveBeenLastCalledWith(['UI'])
