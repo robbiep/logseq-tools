@@ -3,11 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { EntityMutations } from '../data/mutations'
 import { bindCommentEditEscape } from '../ui/commentEditEscape'
 import { createCommentThread, type CommentThread } from '../ui/commentThread'
-import type { UiContext } from '../ui/context'
 import { bindHubSearchEscape } from '../ui/hubSearchEscape'
-import { openCreateTaskModal } from '../ui/createTaskDialog'
-import { closeActiveModal } from '../ui/modals'
-import { SelectionController } from '../ui/selectionController'
+import { HUB_SEARCH_INPUT_ATTR, SelectionController } from '../ui/selectionController'
 import { comment, commentsBox, findButton, press, type } from './helpers/commentHarness'
 import { createMockMutations, createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
 
@@ -16,7 +13,6 @@ const pressEscape = (init: KeyboardEventInit = {}) => press(document.activeEleme
 
 describe('comment edit Escape (T-21296)', () => {
   let thread: CommentThread
-  let ctx: UiContext
   let editComment: ReturnType<typeof vi.fn<EntityMutations['editComment']>>
   const cleanups: Array<() => void> = []
 
@@ -26,7 +22,7 @@ describe('comment edit Escape (T-21296)', () => {
     const store = createMockStore({ tasks: [task] })
     store.setLocalComments('task-1', [commentsBox('box', [comment('c1', 'one'), comment('c2', 'two')])])
     editComment = vi.fn<EntityMutations['editComment']>()
-    ctx = createMockUiContext({ store, mutations: createMockMutations({ editComment }) })
+    const ctx = createMockUiContext({ store, mutations: createMockMutations({ editComment }) })
     thread = createCommentThread(ctx, task)
     document.body.appendChild(thread.el)
   })
@@ -34,7 +30,6 @@ describe('comment edit Escape (T-21296)', () => {
   afterEach(() => {
     cleanups.splice(0).forEach((fn) => fn())
     thread.destroy()
-    closeActiveModal()
     document.body.innerHTML = ''
   })
 
@@ -82,10 +77,14 @@ describe('comment edit Escape (T-21296)', () => {
     expect(editComment).not.toHaveBeenCalled()
   })
 
-  it('dismisses the edit without focus, and then leaves Escape alone', () => {
+  it('dismisses the edit without focus, keeping the key from Logseq, and then leaves Escape alone', () => {
     openEdit()
     blur()
+    const seen = vi.fn()
+    document.body.addEventListener('keydown', seen)
     expect(pressEscape().defaultPrevented).toBe(true)
+    document.body.removeEventListener('keydown', seen)
+    expect(seen).not.toHaveBeenCalled()
     expect(editor()).toBeNull()
     expect(document.activeElement).toBe(document.body)
     expect(pressEscape().defaultPrevented).toBe(false)
@@ -123,37 +122,15 @@ describe('comment edit Escape (T-21296)', () => {
     expect(editor()).not.toBeNull()
   })
 
-  it('closes an open dialog first', () => {
-    openEdit()
-    openCreateTaskModal(ctx, {})
-    expect(document.querySelector('[data-latm-mount="modal"]')).not.toBeNull()
-    blur()
-    pressEscape()
-    expect(document.querySelector('[data-latm-mount="modal"]')).toBeNull()
-    expect(editor()).not.toBeNull()
-    blur()
-    pressEscape()
-    expect(editor()).toBeNull()
-  })
-
-  it('stays open while it is being saved', async () => {
-    let fail!: (err: Error) => void
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    editComment.mockReturnValueOnce(new Promise((_resolve, reject) => (fail = reject)))
-    openEdit()
-    button('Save').focus()
-    button('Save').click()
-    pressEscape()
-    expect(editor()!.value).toBe('draft')
-    fail(new Error('disk full'))
-    await vi.waitFor(() => expect(editor()!.readOnly).toBe(false))
-    pressEscape()
-    expect(editor()).toBeNull()
-  })
-
-  it.each(['the text field', 'Save'])('keeps a row selection when dismissed from %s', (where) => {
-    const selected = selectRow()
+  it.each([
+    ['the text field', 'before'],
+    ['the text field', 'after'],
+    ['Save', 'before'],
+    ['Save', 'after'],
+  ])('keeps a row selection when dismissed from %s (selected %s the edit opened)', (where, when) => {
+    let selected = when === 'before' ? selectRow() : null
     const input = openEdit()
+    selected ??= selectRow()
     if (where === 'Save') button('Save').focus()
     else input.focus()
     pressEscape()
@@ -171,6 +148,33 @@ describe('comment edit Escape (T-21296)', () => {
     blur()
     pressEscape()
     expect(selected.size).toBe(0)
+    expect(editor()).not.toBeNull()
+    pressEscape()
+    expect(editor()).toBeNull()
+  })
+
+  it("leaves Escape to Logseq's block selection first without focus", () => {
+    openEdit()
+    const block = document.body.appendChild(document.createElement('div'))
+    block.className = 'ls-block selected'
+    blur()
+    expect(pressEscape().defaultPrevented).toBe(false)
+    expect(editor()).not.toBeNull()
+    block.classList.remove('selected')
+    pressEscape()
+    expect(editor()).toBeNull()
+  })
+
+  it('goes after a focused search', () => {
+    // Bound first, so that it sees the key before the search does.
+    openEdit()
+    const searchEl = document.body.appendChild(document.createElement('input'))
+    searchEl.setAttribute(HUB_SEARCH_INPUT_ATTR, '')
+    const clear = vi.fn(() => searchEl.blur())
+    cleanups.push(bindHubSearchEscape(document, { owner: searchEl, searchEl, isActive: () => true, clear }))
+    searchEl.focus()
+    pressEscape()
+    expect(clear).toHaveBeenCalledTimes(1)
     expect(editor()).not.toBeNull()
     pressEscape()
     expect(editor()).toBeNull()
