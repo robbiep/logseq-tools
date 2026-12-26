@@ -409,7 +409,7 @@ describe('addComment', () => {
 
   it('writes the properties block of a page without any blocks first', async () => {
     await setup()
-    fake.addPage({ name: 'Tasks/(T-7) Bare', blocks: [] })
+    fake.addPage({ name: 'Tasks/(T-7) Bare', blocks: [], file: true })
     await store.hydrate()
     await mutations.addComment('Tasks/(T-7) Bare', 'hi')
     expect(fake.inspect.contents('Tasks/(T-7) Bare')).toEqual([`edited:: ${NOW_MINUTE}`, COMMENTS_CONTAINER_CONTENT])

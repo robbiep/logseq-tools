@@ -650,7 +650,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
       // sync() refreshes the page from Logseq; no record exists, so the native page is shown.
       currentPage = { originalName: name, name: name.toLowerCase() }
       await manager.sync()
-      expect(ctx.store.refreshPages).toHaveBeenCalledWith([name])
+      expect(ctx.store.refreshPages).toHaveBeenCalledWith([name], { opened: true })
       expect(document.querySelector('[data-latm-mount="task-header"]')).toBeNull()
       expect(isPending()).toBe(false)
       // Later mutations on the same route keep showing it.

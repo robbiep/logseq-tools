@@ -3,6 +3,7 @@ import {
   extractEntityLinksFromText,
   formatRenameNotification,
   logseqLinkTargets,
+  parseEntityPageName,
   replaceWikiLinkTarget,
   sanitizeTitleForPageName,
 } from '../model/naming'
@@ -343,48 +344,41 @@ export class TicketReconciler {
     }
   }
 
+  /**
+   * Gives the duplicate the next unused ticket ID (`EntityMutations.reassignTicketId`: verified
+   * rename, link repair, leftover cleanup). Rejects when the rename did not land or the ticket is
+   * already being resolved, so the dialog stays open with the error.
+   */
   public async resolveByReassigningNewId(
     duplicatePageName: string,
     entityType: EntityType,
-    rawTitle: string
+    rawTitle: string,
+    triggeringBlockUuid?: string
   ): Promise<{ newPageName: string; ticketId: string }> {
-    // Allocating the new ID and renaming the page onto it share the creation lock with
-    // `createTask`/`createProject`, so a concurrent create can't claim the same ID.
+    const oldTicketId = parseEntityPageName(duplicatePageName)?.ticketId ?? ''
+    if (this.reconcilingTickets.has(oldTicketId)) {
+      throw new Error(`${oldTicketId} is still being updated. Try again in a moment.`)
+    }
     const epoch = this.store.graphEpoch
     const assertGraph = () => {
       if (this.store.graphEpoch !== epoch) throw new GraphChangedError()
     }
-    const alloc = await this.mutations.withCreationLock(async () => {
-      assertGraph()
-      const alloc = await this.mutations.allocateUniquePageName(
+    this.reconcilingTickets.add(oldTicketId)
+    try {
+      const { pageName, ticketId, sanitizedTitle } = await this.mutations.reassignTicketId(
+        duplicatePageName,
         entityType,
-        rawTitle || 'Untitled',
+        rawTitle,
+        // Logseq's rename moves its index entry along, so a link it left as is can be indexed
+        // under either name.
+        (from, to) => this.rewriteAllReferences(from, to, triggeringBlockUuid, assertGraph, [from, to]),
         epoch
       )
-      const dupPage = await logseq.Editor.getPage(duplicatePageName)
-      assertGraph()
-      const actualDupName = dupPage?.originalName || dupPage?.name || duplicatePageName
-
-      await this.mutations.renamePagePreservingRoute(actualDupName, alloc.pageName, epoch)
-      await this.mutations.repairReferencesAfterRename(entityType, actualDupName, alloc.pageName, epoch)
-      assertGraph()
-      this.store.removeLocalEntity(actualDupName, false)
-      // The old name now belongs to no page of this entity: it must never resolve to whichever
-      // other page still holds the old ticket ID (M-16).
-      this.store.markTicketReassigned(actualDupName)
-      await this.store.refreshPages([alloc.pageName])
-      // The rename landed; only advance the counter if it still belongs to this graph.
-      if (this.store.graphEpoch === epoch) {
-        this.mutations.advanceNextEntityIdCounter(entityType, alloc.numericId)
-      }
-      return alloc
-    })
-
-    this.callbacks.showToast(
-      `Reassigned duplicate to ${alloc.ticketId} "${alloc.sanitizedTitle}"`,
-      'success'
-    )
-    return { newPageName: alloc.pageName, ticketId: alloc.ticketId }
+      this.callbacks.showToast(`Reassigned duplicate to ${ticketId} "${sanitizedTitle}"`, 'success')
+      return { newPageName: pageName, ticketId }
+    } finally {
+      this.reconcilingTickets.delete(oldTicketId)
+    }
   }
 
   public async resolveByKeepingCanonical(
@@ -405,10 +399,22 @@ export class TicketReconciler {
       const actualDupName = dupPage?.originalName || dupPage?.name || duplicatePageName
 
       await this.rewriteAllReferences(actualDupName, canonical.originalName, triggeringBlockUuid, assertGraph)
+      assertGraph()
+      // Cached links (subtasks, project tasks, Page properties) follow at once, and Logseq's stale
+      // property text can't bring the duplicate back.
+      const repaired = await this.mutations.repairReferencesAfterRename(
+        canonical.entityType,
+        actualDupName,
+        canonical.originalName,
+        epoch
+      )
+      assertGraph()
+      if (repaired) this.store.notify()
 
       // Only delete the duplicate when it is confirmed empty; an unreadable or stale tree keeps it.
-      if (dupPage && (await isPageConfirmedEmpty(dupPage.uuid, dupPage.name || actualDupName))) {
-        await this.mutations.deletePageKeepingRoute(actualDupName, epoch)
+      if (!dupPage || (await isPageConfirmedEmpty(dupPage.uuid, dupPage.name || actualDupName))) {
+        if (dupPage) await this.mutations.deletePageKeepingRoute(actualDupName, epoch)
+        assertGraph()
         this.store.removeLocalEntity(actualDupName)
         this.callbacks.showToast(
           `Restored links to ${canonical.ticketId} "${canonical.title}"`,
@@ -809,6 +815,11 @@ export class TicketReconciler {
       }
     }
 
+    // Those last links could have kept (or brought back) an empty page at either old name.
+    for (const oldName of [canonical.originalName, stubPageName]) {
+      await this.mutations.deleteLeftoverPage(oldName, res.newPageName, epoch)
+    }
+
     if (res.renamed) {
       this.callbacks.showToast(
         formatRenameNotification(canonical.ticketId, canonical.title, sanitized),
@@ -818,36 +829,42 @@ export class TicketReconciler {
     }
   }
 
+  /**
+   * Re-points every `[[fromPageName]]` link to `toPageName` in the blocks Logseq indexes under
+   * `indexedAs` (plus `extraBlockUuid`), and returns the blocks written.
+   */
   private async rewriteAllReferences(
     fromPageName: string,
     toPageName: string,
     extraBlockUuid?: string,
-    assertGraph: () => void = () => {}
+    assertGraph: () => void = () => {},
+    indexedAs: readonly string[] = [fromPageName]
   ): Promise<string[]> {
-    const targetLower = fromPageName.trim().toLowerCase()
     const candidateBlocks = new Map<string, string>()
 
-    try {
-      const rows = (await logseq.DB.datascriptQuery(
+    for (const target of indexedAs) {
+      try {
+        const rows = (await logseq.DB.datascriptQuery(
+          `
+          [:find ?uuid ?content
+           :where
+           ${linkTargetClause(target)}
+           [?b :block/refs ?p]
+           [?b :block/uuid ?uuid]
+           [?b :block/content ?content]]
         `
-        [:find ?uuid ?content
-         :where
-         ${linkTargetClause(targetLower)}
-         [?b :block/refs ?p]
-         [?b :block/uuid ?uuid]
-         [?b :block/content ?content]]
-      `
-      )) as Array<[unknown, string]> | null
+        )) as Array<[unknown, string]> | null
 
-      for (const row of rows ?? []) {
-        const uuid = normalizeUuid(row[0])
-        const content = row[1]
-        if (uuid && typeof content === 'string') {
-          candidateBlocks.set(uuid, content)
+        for (const row of rows ?? []) {
+          const uuid = normalizeUuid(row[0])
+          const content = row[1]
+          if (uuid && typeof content === 'string') {
+            candidateBlocks.set(uuid, content)
+          }
         }
+      } catch (err) {
+        console.warn('[logseq-advanced-task-manager] reference query fallback:', err)
       }
-    } catch (err) {
-      console.warn('[logseq-advanced-task-manager] reference query fallback:', err)
     }
 
     if (extraBlockUuid && !candidateBlocks.has(extraBlockUuid)) {

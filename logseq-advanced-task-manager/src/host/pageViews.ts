@@ -933,7 +933,7 @@ export class PageViewsManager {
       // Found only through the mounted view's page uuid: refresh first, so a different page now
       // reusing the ticket ID at this route is read rather than shown as the mounted one.
       if (!entity || entity.lowerName !== lowerName) {
-        await this.ctx.store.refreshPages([rawName])
+        await this.ctx.store.refreshPages([rawName], { opened: true })
         if (this.destroyed) return
         entity = this.resolveMountedEntity(this.mountedMain, lowerName)
       }

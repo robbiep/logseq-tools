@@ -158,7 +158,7 @@ status-changed:: Nov 26th, 2026 09:14
 - **Edited links & duplicate ticket IDs (`TicketReconciler`):** When a changed block links to a ticket ID that already belongs to another page (e.g. the user edits `[[Tasks/(T-42) Call dad]]` into `[[Tasks/(T-42) Call mom]]`), handling is deferred until the user leaves the block editor, then:
   - If the new name is an empty stub page, the edit is treated as a rename of the existing entity (auto-rename).
   - If the existing page no longer exists (renamed outside the plugin), the store follows the external rename.
-  - Otherwise (the block still links both names, the new page already has content, or the new title is empty) a **Ticket Conflict** dialog offers: rename the existing entity to the new title (merging notes), create the new title as a separate entity with a new ID, keep the existing entity and fix the links, or decide later.
+  - Otherwise (the block still links both names, the new page already has content, or the new title is empty) a **Ticket Conflict** dialog offers: rename the existing entity to the new title (merging notes), create the new title as a separate entity with a new ID, keep the existing entity and fix the links, or decide later. Each resolution re-points every link to the abandoned name and leaves no empty page there; if Logseq did not carry out a rename, the dialog stays open with an error and nothing else changes.
 
 ---
 
@@ -762,7 +762,7 @@ logseq-advanced-task-manager/
 
 1. **Renaming a Project or Parent Task:** After `renamePage`, deterministically rewrite `[[...]]` links inside `project::` / `parent-task::` properties on affected Task pages, whether or not Logseq OG already updated them.
 2. **Duplicate Rename / Concurrent Edits:** If a user edits a Task title to something identical after sanitization, skip `renamePage` as a no-op.
-3. **Manually Created Empty Entity Pages:** A page named `Tasks/(T-50) Draft` with zero blocks or a non-property Block 1 must render gracefully with the default status (`TODO` with default settings), and setting any field must cleanly create/update Block 1 properties without losing user text.
+3. **Manually Created Empty Entity Pages:** A page named `Tasks/(T-50) Draft` with zero blocks (when opened) or a non-property Block 1 must render gracefully with the default status (`TODO` with default settings), and setting any field must cleanly create/update Block 1 properties without losing user text. Until it has a file, a block or a property, such a page is only a name in Logseq's database, which is also what a renamed or deleted entity can leave behind: the Tasks Hub does not list it, and it never counts as a duplicate ticket ID.
 4. **Unknown / Deleted Custom Statuses:** If a user removes a status from settings while existing tasks still have `status:: OldStatus`, display `OldStatus` with a neutral fallback badge and allow switching it to any valid configured status without crashing.
 5. **2-Way Sync Loop Prevention:** Changing status on `Tasks/(T-42) Call dad` updates `TODO [[Tasks/(T-42) Call dad]]` → triggers `DB.onChanged` → must be ignored by the suppression guard so it doesn't bounce back.
 6. **Subtask Cycles:** Reject or prevent setting `parent-task::` to self or any descendant; handle corrupted hand-edited cycles safely without infinite recursion when building the tree.
