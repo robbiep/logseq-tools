@@ -926,12 +926,16 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
       onConfirm: clear,
       onClose: () => {
         closeClearConfirm = null
-        if (pop.isConnected) input.focus()
+        if (!pop.isConnected) return
+        input.focus()
+        // Dismissed by a press on the page: the browser then drops the focus, unless it was on a field.
+        setTimeout(() => {
+          if (pop.isConnected && doc.activeElement === doc.body) input.focus()
+        }, 0)
       },
     })
   })
   clearBtn.textContent = 'Clear'
-  clearBtn.setAttribute('aria-haspopup', 'dialog')
   clearBtn.title = single ? `Clear ${opts.name}` : `Remove all ${opts.name.toLowerCase()}`
   selectedHeader.append(selectedCount, clearBtn)
   const selectedBody = doc.createElement('div')
@@ -1190,6 +1194,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   /** Opens the edit menu (U-29) for `value` at `trigger`, replacing one already open. */
   const openEditMenu = (value: string, trigger: HTMLElement) => {
     editMenu?.close()
+    // Its rename / delete would change what the confirmation counted.
+    closeClearConfirm?.()
     const lower = value.toLowerCase()
     const edit = opts.edit && canEdit(value) ? opts.edit : null
     const menu = { lower, close: () => {} }
@@ -1365,6 +1371,9 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     if (!selectedSection.isConnected) list.before(selectedSection)
     const count = values.length < selected.size ? `${values.length} of ${selected.size}` : String(selected.size)
     selectedCount.textContent = single ? opts.name : `${opts.name} · ${count} selected`
+    // Only `Clear` of several values asks (T-21280).
+    if (selected.size > 1) clearBtn.setAttribute('aria-haspopup', 'dialog')
+    else clearBtn.removeAttribute('aria-haspopup')
     selectedRows.show(values, reset)
     return values.length
   }
@@ -1403,6 +1412,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   const renderSections = (typed = false) => {
     const queryChanged = typed || queryCleared
     queryCleared = false
+    // The keyboard can still reach the picker behind it: how many values the search hides changed.
+    if (queryChanged) closeClearConfirm?.()
     const selectedTop = queryChanged ? 0 : selectedBody.scrollTop
     const listTop = queryChanged ? 0 : list.scrollTop
     const selectedMatches = renderSelected(queryChanged)

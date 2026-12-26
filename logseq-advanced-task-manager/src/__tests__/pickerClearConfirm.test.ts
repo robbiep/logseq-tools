@@ -210,6 +210,47 @@ describe('picker Clear confirmation (T-21280)', () => {
     expect(backdrop.isConnected).toBe(false)
   })
 
+  // Reached with Shift+Tab, so without a mousedown in the picker.
+  it('typing or opening an edit menu from the keyboard dismisses it', () => {
+    const onChange = open({ selected: ['UI', 'API'], onColorChange: vi.fn() })
+    clearBtn().click()
+    type('ap')
+    expect(clearConfirmation()).toBeNull()
+
+    clearBtn().click()
+    document.querySelector<HTMLButtonElement>('[data-latm-option-edit="API"]')!.click()
+    expect(clearConfirmation()).toBeNull()
+    expect(document.querySelector('[data-latm-option-edit-menu="API"]')).not.toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('takes the focus back after a press on the page, but not from a field', async () => {
+    open({ selected: ['UI', 'API'] })
+    const field = document.createElement('input')
+    document.body.appendChild(field)
+    // What browsers do after `mousedown`; jsdom doesn't.
+    const pressOn = (target: HTMLElement) => {
+      mouseClick(target)
+      ;(document.activeElement as HTMLElement).blur()
+      if (target === field) field.focus()
+    }
+    for (const [target, focused] of [[document.body, input()], [field, field]] as const) {
+      clearBtn().click()
+      await tick()
+      pressOn(target)
+      await tick()
+      expect(clearConfirmation()).toBeNull()
+      expect(document.activeElement).toBe(focused)
+    }
+  })
+
+  it('Clear announces a dialog only while it would open one', () => {
+    open({ selected: ['UI', 'API'] })
+    expect(clearBtn().getAttribute('aria-haspopup')).toBe('dialog')
+    removeBtn('UI').click()
+    expect(clearBtn().hasAttribute('aria-haspopup')).toBe(false)
+  })
+
   it('closes with the picker, without clearing', () => {
     const onChange = open({ selected: ['UI', 'API'] })
     clearBtn().click()
