@@ -159,6 +159,27 @@ export async function isPageConfirmedEmpty(
 }
 
 /**
+ * T-21294: why the page at a cached entity's name reads as empty under a new uuid. `link-stub`: the
+ * entity's page was deleted and Logseq made an empty one, without a file, for a remaining link.
+ * `emptied-file`: its file is still there with nothing in it. `null`: unknown, e.g. the page is
+ * still being indexed (`isPageConfirmedEmpty` could not confirm it).
+ */
+export async function readEmptyPageCause(
+  pageUuid: string,
+  pageLowerName: string
+): Promise<'link-stub' | 'emptied-file' | null> {
+  if (!(await isPageConfirmedEmpty(pageUuid, pageLowerName))) return null
+  try {
+    const files = await logseq.DB.datascriptQuery(pageFileQuery(pageLowerName))
+    if (!Array.isArray(files)) return null
+    return files.length === 0 ? 'link-stub' : 'emptied-file'
+  } catch (err) {
+    console.warn(`${LOG_PREFIX} page file query failed for "${pageLowerName}":`, err)
+    return null
+  }
+}
+
+/**
  * T-21294: the page now at `pageName` when it is the page formerly known by `uuid`, under the new
  * uuid Logseq OG gave it while re-parsing a file from disk; else `null`.
  *

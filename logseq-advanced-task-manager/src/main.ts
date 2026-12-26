@@ -677,6 +677,7 @@ async function main(): Promise<void> {
     isVisible: () => !hostDoc.hidden,
     hasOpenViews: () => pageViews.hasMountedViews(),
   })
+  store.setReindexedPageReader((pageName) => dbChangeProcessor.refreshExternalPages([pageName]))
   const onWindowActive = () => externalSync.request()
   hostDoc.defaultView?.addEventListener('focus', onWindowActive)
   hostDoc.addEventListener('visibilitychange', onWindowActive)
@@ -838,6 +839,7 @@ async function main(): Promise<void> {
     mutations.setEntityDeletedListener(null)
     mutations.setRouteRestoringListener(null)
     store.setPageMovedListener(null)
+    store.setReindexedPageReader(null)
     bulkProgress.destroy()
     removeOpenModifierTracker()
     removeSearchShortcut()

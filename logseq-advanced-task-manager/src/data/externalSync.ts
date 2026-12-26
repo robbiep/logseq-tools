@@ -1,7 +1,8 @@
+import { parseEntityPageName } from '../model/naming'
 import type { EntityRecord, EntityType } from '../model/types'
 import type { DbChangeProcessor } from './dbChangeProcessor'
 import { LIVE_ENTITY_NAME_PREFIX } from './mutations'
-import type { TaskManagerStore } from './store'
+import { isBareStubRecord, type TaskManagerStore } from './store'
 import { sameUuid } from './uuid'
 
 /** A Task/Project page in Logseq's DB: its lower-case `:block/name` and current uuid. */
@@ -190,7 +191,11 @@ export class ExternalSyncController {
     }
   }
 
-  /** Names of the pages to read again: changed or added ones, and ones missing for the second time. */
+  /**
+   * Names of the pages to read again: changed or added ones, and missing ones once the next check
+   * misses them too, or at once when another page has their ticket ID: the file was renamed, and both
+   * records together would show as a duplicate ID.
+   */
   private findOutdatedPages(pages: ReadonlyArray<LiveEntityPage>): string[] {
     const { store } = this.opts
     const outdated: string[] = []
@@ -206,11 +211,22 @@ export class ExternalSyncController {
       differing.set(name, uuid)
       if (this.handled.get(name) !== uuid) outdated.push(name)
     }
+    let liveTicketIds: Set<string> | null = null
+    const isRenamed = (ticketId: string): boolean => {
+      liveTicketIds ??= new Set(
+        pages.flatMap(({ name }) => {
+          const known = store.getEntityByPageName(name)
+          // An empty page made for a link with this ticket ID is no renamed file.
+          return known && isBareStubRecord(known) ? [] : (parseEntityPageName(name)?.ticketId ?? [])
+        })
+      )
+      return liveTicketIds.has(ticketId)
+    }
     const missing = new Set<string>()
-    const checkMissing = ({ lowerName, originalName, uuid }: EntityRecord) => {
+    const checkMissing = ({ lowerName, originalName, uuid, ticketId }: EntityRecord) => {
       if (names.has(lowerName) || (uuid && uuids.has(uuid.toLowerCase()))) return
       if (this.handled.get(lowerName) === '') differing.set(lowerName, '')
-      else if (!this.missing.has(lowerName)) missing.add(lowerName)
+      else if (!this.missing.has(lowerName) && !isRenamed(ticketId)) missing.add(lowerName)
       else {
         differing.set(lowerName, '')
         outdated.push(originalName)

@@ -65,6 +65,14 @@ export interface DbChangeProcessorDeps {
   debounceMs?: number
 }
 
+/** What the store knew about a page before the user's edit, to tell whether they changed its status. */
+interface StatusBaseline {
+  /** `undefined`: unknown, so no status change is recorded. */
+  status: string | undefined
+  /** The page's uuid at that time. A new one means its file changed outside Logseq (T-21294). */
+  uuid: string | undefined
+}
+
 /**
  * An entity page whose `edited::` / `status-changed::` stamp (and status history entry) waits
  * because one of its changed blocks was being edited when its batch ran.
@@ -72,7 +80,7 @@ export interface DbChangeProcessorDeps {
 interface DeferredEditedPage {
   pageName: string
   /** Status before the first deferred keystroke; never overwritten by partial statuses. */
-  initialStatus: string | undefined
+  initial: StatusBaseline
   /** Changed blocks of the page seen while deferred; editing any of them keeps it deferred. */
   blockUuids: Set<string>
   /** Those whose latest change was not an undo/redo. None left: nothing to stamp any more. */
@@ -390,7 +398,7 @@ export class DbChangeProcessor {
       const entity = store.getEntityByPageName(name)
       if (!entity || sameUuid(entity.uuid, uuidsBefore.get(name))) continue
       const deferred = this.deferredEditedPages.get(name.toLowerCase())
-      if (deferred) deferred.initialStatus = entity.status
+      if (deferred) deferred.initial = { status: entity.status, uuid: entity.uuid }
       // Not while an edit of the user's waits to be judged: the page was read with it.
       else if (!hydrate && !this.debounceTimer) store.acceptContentSignature(name)
     }
@@ -581,12 +589,10 @@ export class DbChangeProcessor {
     }
 
     // Snapshot statuses before `refreshPages` so hand-edited `status::` changes are detected.
-    const statusBefore = new Map<string, string | undefined>()
-    const uuidBefore = new Map<string, string | undefined>()
+    const statusBefore = new Map<string, StatusBaseline>()
     for (const pageName of editedPageBatch) {
       const entity = store.getEntityByPageName(pageName)
-      statusBefore.set(pageName, entity?.status)
-      uuidBefore.set(pageName, entity?.uuid)
+      statusBefore.set(pageName, { status: entity?.status, uuid: entity?.uuid })
     }
 
     if (pageBatch.length > 0) {
@@ -599,12 +605,6 @@ export class DbChangeProcessor {
           ? store.refreshPages(pageBatch, { fromHistory: historyPages })
           : store.refreshPages(pageBatch)
       if (!(await runStage('refresh-pages', refresh))) return
-      // T-21294: re-indexed since it was last read, so the page also changed outside Logseq. The
-      // status known from before is outdated, and no proof that the user changed it now.
-      for (const [pageName, uuid] of uuidBefore) {
-        const now = store.getEntityByPageName(pageName)?.uuid
-        if (uuid && now && !sameUuid(uuid, now)) statusBefore.set(pageName, undefined)
-      }
       // U-7: content changed by something other than a user edit (the plugin's own writes,
       // undo/redo) becomes the new baseline, so only later user edits are judged against it.
       for (const pageName of pageBatch) {
@@ -662,7 +662,7 @@ export class DbChangeProcessor {
    */
   private async processEditedPages(
     editedPageBatch: string[],
-    statusBefore: Map<string, string | undefined>,
+    statusBefore: Map<string, StatusBaseline>,
     pageBlocks: Map<string, Set<string>>,
     batchEditedUuids: ReadonlySet<string>,
     runStage: StageRunner
@@ -681,11 +681,14 @@ export class DbChangeProcessor {
           if (batchEditedUuids.has(uuid)) editedUuids.add(uuid)
         }
         // The baseline is the status from before editing started, never a partial one.
-        const initialStatus = deferred ? deferred.initialStatus : statusBefore.get(pageName)
+        const initial = this.currentBaseline(
+          pageName,
+          deferred?.initial ?? statusBefore.get(pageName)
+        )
         if (await isAnyBlockActivelyEditing(Array.from(blockUuids), this.deps.getHostDoc())) {
           this.deferredEditedPages.set(lower, {
             pageName,
-            initialStatus,
+            initial,
             blockUuids,
             editedUuids,
           })
@@ -693,7 +696,7 @@ export class DbChangeProcessor {
           return
         }
         this.deferredEditedPages.delete(lower)
-        await this.touchSettledPage(pageName, initialStatus)
+        await this.touchSettledPage(pageName, initial)
       })
       if (!ok) return false
     }
@@ -723,7 +726,7 @@ export class DbChangeProcessor {
         return false
       }
       const ok = await runStage('touch-edited', () =>
-        this.touchSettledPage(entry.pageName, entry.initialStatus)
+        this.touchSettledPage(entry.pageName, this.currentBaseline(entry.pageName, entry.initial))
       )
       if (!ok) return false
     }
@@ -731,8 +734,21 @@ export class DbChangeProcessor {
     return true
   }
 
-  /** Stamp `pageName`, passing `baselineStatus` as `previousStatus` only if the status changed. */
-  private touchSettledPage(pageName: string, baselineStatus: string | undefined): Promise<unknown> {
+  /**
+   * `baseline`, with its status unknown if the page was re-indexed since (T-21294): its file changed
+   * outside Logseq too, so another status now is no proof that the user changed it.
+   */
+  private currentBaseline(pageName: string, baseline: StatusBaseline | undefined): StatusBaseline {
+    const uuid = this.deps.store.getEntityByPageName(pageName)?.uuid
+    if (baseline && (!uuid || !baseline.uuid || sameUuid(uuid, baseline.uuid))) return baseline
+    return { status: undefined, uuid }
+  }
+
+  /** Stamp `pageName`, passing the baseline as `previousStatus` only if the status changed. */
+  private touchSettledPage(
+    pageName: string,
+    { status: baselineStatus }: StatusBaseline
+  ): Promise<unknown> {
     const nextStatus = this.deps.store.getEntityByPageName(pageName)?.status
     return this.deps.mutations.touchEditedTimeIfNeeded(pageName, {
       previousStatus:

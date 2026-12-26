@@ -5,7 +5,8 @@ import { ExternalSyncController, type ExternalSyncOptions } from '../data/extern
 import type { EntityMutations } from '../data/mutations'
 import { TicketReconciler } from '../data/reconcile'
 import { PageViewsManager } from '../host/pageViews'
-import type { FakeBlockSeed } from './helpers/logseqFake'
+import { createCommentThread } from '../ui/commentThread'
+import { answerEmptinessQueries, type FakeBlockSeed } from './helpers/logseqFake'
 import {
   cleanUpComments,
   comment,
@@ -154,6 +155,68 @@ describe('external sync: reading changed pages', () => {
     expect(env.store.getEntitiesByTicketId('T-1').map((e) => e.title)).toEqual(['Alpha two'])
   })
 
+  it('never shows a file renamed outside Logseq as a duplicate ticket ID', async () => {
+    const env = await setup()
+    const seen: number[] = []
+    env.store.subscribe(() => seen.push(env.store.getDuplicateTicketConflicts().length))
+    env.fake.removePageFile(TASK)
+    env.fake.addPage({ name: 'Tasks/(T-1) Alpha two', blocks: [block1('Todo'), 'Notes'] })
+    await env.sync.check()
+    expect(seen).toEqual([0])
+    expect(env.store.getEntitiesByTicketId('T-1').map((e) => e.title)).toEqual(['Alpha two'])
+  })
+
+  it('still waits for a second check when only an empty link page has the ticket ID', async () => {
+    const env = await setup()
+    env.fake.addPage({ name: 'Tasks/(T-1) Typo', blocks: [] })
+    await env.sync.check()
+    env.fake.removePageFile(TASK)
+    await env.sync.check()
+    expect(env.store.getTask(TASK)).not.toBeNull()
+  })
+
+  it.each([
+    ['page by page', 0],
+    ['with one hydration', 101],
+  ])('drops a deleted page that left an empty page for a link, read %s', async (_how, added) => {
+    const env = await setup()
+    answerEmptinessQueries(env.fake)
+    env.fake.removePageFile(TASK)
+    env.fake.addPage({ name: TASK, blocks: [] })
+    for (let i = 0; i < added; i++) {
+      env.fake.addPage({ name: `Tasks/(T-${100 + i}) Bulk`, blocks: ['x'] })
+    }
+    await env.sync.check()
+    expect(env.store.getTask(TASK)).toBeNull()
+    await env.sync.check()
+    expect(env.store.getTask(TASK)).toBeNull()
+
+    await env.mutations.updateTaskFields(TASK, { status: 'Done' }) // ignored: not a Task any more
+    await expect(env.mutations.renameEntity(TASK, 'Gamma')).rejects.toThrow()
+    await expect(env.mutations.addComment(TASK, 'Hi')).rejects.toThrow()
+    expect(writeCalls(env)).toBe(0)
+    expect(env.fake.inspect.contents(TASK)).toEqual([])
+  })
+
+  it('keeps a page whose file was emptied outside Logseq', async () => {
+    const env = await setup()
+    answerEmptinessQueries(env.fake)
+    env.fake.removePageFile(TASK)
+    env.fake.addPage({ name: TASK, blocks: [], file: true })
+    await env.sync.check()
+    expect(env.store.getTask(TASK)).toMatchObject({ rawBlock1Content: null, priority: null })
+  })
+
+  it('keeps what it knows while it cannot tell why a page is empty, then reads it again', async () => {
+    const env = await setup()
+    env.store.localWriteConfirmMs = 20
+    const uuid = env.fake.reparsePage(TASK, [block1('Done'), 'Notes'])
+    env.fake.Editor.getPageBlocksTree.mockResolvedValueOnce(null) // still being indexed
+    await env.sync.check()
+    expect(env.store.getTask(TASK)?.status).toBe('Todo')
+    await vi.waitFor(() => expect(env.store.getTask(TASK)).toMatchObject({ status: 'Done', uuid }))
+  })
+
   it('reads the whole graph once instead of very many single pages', async () => {
     const env = await setup()
     for (let i = 100; i < 201; i++) {
@@ -272,7 +335,84 @@ describe('external sync: no edited:: / status-changed:: for changes made elsewhe
   })
 })
 
+describe('external status changes while the user is typing', () => {
+  /** The user types in the notes of the Task: its stamp waits until they leave the block. */
+  async function typing() {
+    const env = await setup()
+    const notes = env.fake.inspect.blocks(TASK)[1]
+    env.fake.state.editingBlockUuid = notes.uuid
+    await env.fake.Editor.updateBlock(notes.uuid, 'Typed here')
+    env.changes.enqueue([env.fake.inspect.blocks(TASK)[1]])
+    await env.changes.flush()
+    expect(env.fake.inspect.contents(TASK)[0]).not.toContain('edited::')
+    env.fake.reparsePage(TASK, [block1('Done'), { uuid: notes.uuid, content: 'Typed here' }])
+    return { env, notes }
+  }
+  const expectOnlyEdited = (env: Env) => {
+    const [first] = env.fake.inspect.contents(TASK)
+    expect(first).toContain('status:: Done')
+    expect(first).toContain('edited::')
+    expect(first).not.toContain('status-changed::')
+    expect(first).not.toContain('latm')
+  }
+
+  it('does not stamp them when the user leaves the block', async () => {
+    const { env } = await typing()
+    env.fake.state.editingBlockUuid = null
+    env.changes.scheduleFlushDeferred(0)
+    await vi.waitFor(() => expect(env.fake.inspect.contents(TASK)[0]).toContain('edited::'))
+    expectOnlyEdited(env)
+  })
+
+  it('does not stamp them when the user typed more', async () => {
+    const { env, notes } = await typing()
+    await env.fake.Editor.updateBlock(notes.uuid, 'Typed here too')
+    env.changes.enqueue([env.fake.inspect.blocks(TASK)[1]])
+    await env.changes.flush()
+    env.fake.state.editingBlockUuid = null
+    env.changes.enqueue([env.fake.inspect.blocks(TASK)[1]])
+    await env.changes.flush()
+    expectOnlyEdited(env)
+  })
+})
+
+describe('reading comments of a page Logseq re-indexed', () => {
+  const commented = () => [block1('Todo'), commentsBox('box', [comment('c1', 'Hi there')])]
+
+  it('shows them, and leaves a changed status for the user unstamped', async () => {
+    const env = await setup(commented())
+    env.store.setReindexedPageReader((name) => env.changes.refreshExternalPages([name]))
+    env.fake.reparsePage(TASK, [block1('Done'), commentsBox('box', [comment('c1', 'Hi there')])])
+    const ctx = createMockUiContext({ store: env.store, mutations: env.mutations })
+    const thread = createCommentThread(ctx, env.store.getTask(TASK)!)
+    controllers.push(thread)
+    document.body.append(thread.el)
+    await vi.waitFor(() => expect(thread.el.textContent).toContain('Hi there'))
+    expect(thread.el.textContent).not.toContain('Could not load')
+    expect(env.store.getTask(TASK)?.status).toBe('Done')
+
+    env.changes.enqueue([env.fake.inspect.blocks(TASK)[1]])
+    await env.changes.flush()
+    expect(writeCalls(env)).toBe(0)
+  })
+
+  it('reads nothing from a deleted page', async () => {
+    const env = await setup(commented())
+    env.fake.removePageFile(TASK)
+    expect(await env.store.loadComments(TASK)).toEqual([])
+  })
+})
+
 describe('writing to a page Logseq re-indexed', () => {
+  it('names the real reason when an order or toggle cannot be saved', async () => {
+    const env = await setup()
+    env.fake.reparsePage(TASK, ['Only prose now'])
+    await expect(
+      env.mutations.updateEntityPropsExpanded(env.store.getTask(TASK)!, true)
+    ).rejects.toThrow(/Could not save/)
+    expect(env.fake.inspect.contents(TASK)).toEqual(['Only prose now'])
+  })
+
   it.each<[string, Parameters<EntityMutations['updateTaskFields']>[1], string]>([
     ['status', { status: 'In Progress' }, 'status:: In Progress'],
     ['priority', { priority: 'High' }, 'priority:: High'],

@@ -773,7 +773,7 @@ logseq-advanced-task-manager/
 9. **Edited Ticket Links:** Editing the title inside an existing `[[Tasks/(T-N) …]]` link must not silently create a second `T-N`; it is reconciled as described in Section 3.4.
 10. **Duplicate Graph-State Comments:** If sync conflicts leave more than one `latm-state` comment on `[[Tasks]]`, merge them and rewrite a single comment.
 11. **Graph Switching:** Switching graphs resets the store, graph state, status history, Hub view state, and raw-property overrides, then re-hydrates the new graph.
-12. **Pages Changed Outside Logseq:** A Task/Project page whose uuid Logseq replaced (its file, or a file linking to it, was re-parsed) stays fully editable: writes find it again by name. A deleted page is never written to or created again, also when Logseq left an empty page at its name for a remaining link. A page whose file is briefly missing (editors that replace files) is not dropped.
+12. **Pages Changed Outside Logseq:** A Task/Project page whose uuid Logseq replaced (its file, or a file linking to it, was re-parsed) stays fully editable: writes find it again by name. A deleted page is never written to or created again, also when Logseq left an empty page at its name for a remaining link; it leaves the Tasks Hub instead of showing as an empty Task or Project. A page whose file is briefly missing (editors that replace files) is not dropped.
 
 ---
 

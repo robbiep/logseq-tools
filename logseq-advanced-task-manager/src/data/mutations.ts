@@ -1297,7 +1297,9 @@ export class EntityMutations {
         : await this.patchPageBlock1Locked(lockedPageUuid, entity, {}, epoch, opts)
     if (content !== null) return content
     // An empty tree is also what a deleted page returns: report that, not a generic failure.
-    const page = await logseq.Editor.getPage(entity.uuid ?? entity.originalName)
+    // By its current uuid: the write may just have found the page re-indexed (T-21294).
+    const { uuid, originalName } = this.liveRecord(entity) ?? entity
+    const page = await logseq.Editor.getPage(uuid ?? originalName)
     this.assertGraph(epoch)
     if (!page) throw new Error(`Page "${entity.originalName}" no longer exists.`)
     throw new Error(`Could not save the ${what} of "${entity.originalName}".`)

@@ -386,11 +386,11 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       pages.set(newName.toLowerCase(), page)
       if (state.currentPage?.toLowerCase() === oldName.toLowerCase()) state.currentPage = newName
     }),
-    getPageBlocksTree: vi.fn(async (ref: PageRef): Promise<BlockEntity[]> => {
+    getPageBlocksTree: vi.fn(async (ref: PageRef): Promise<BlockEntity[] | null> => {
       // Logseq OG's `get-page` runs `parse-uuid` on the argument first.
       if (ref == null) throw new Error('Expected string, got: nil')
       const page = findPage(ref)
-      return page ? page.children.map((b) => blockSnapshot(b, true)) : []
+      return page ? page.children.map((b) => blockSnapshot(b, true)) : null
     }),
     getBlock: vi.fn(
       async (
@@ -733,7 +733,9 @@ function liveEntityPageRows(query: string, pages: PageEntity[]): string[][] | un
  */
 export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): void {
   fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
-    const live = liveEntityNameRows(query, fake.inspect.pageNames())
+    const live =
+      liveEntityNameRows(query, fake.inspect.pageNames()) ??
+      liveEntityPageRows(query, await fake.Editor.getAllPages())
     if (live) return live
     if (query.includes(':block/refs') || query.includes(':block/properties-text-values')) return []
     const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]

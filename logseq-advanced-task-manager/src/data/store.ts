@@ -33,6 +33,8 @@ import {
 import {
   chooseCanonicalEntity,
   detectTicketConflicts,
+  isPageBlocksEmpty,
+  type BlockLike,
   type TicketConflict,
 } from '../model/reconcile'
 import type {
@@ -55,6 +57,7 @@ import {
   type ReadGraphStateStatus,
 } from './graphState'
 import { isGraphChangedError } from './graphChanged'
+import { findReindexedPage, readEmptyPageCause } from './pageEmptiness'
 import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
 
 type StoreListener = () => void
@@ -291,6 +294,7 @@ export class TaskManagerStore {
    */
   private convertedPages = new Map<string, { pageName: string; uuid?: string }>()
   private pageMovedListener: ((move: EntityPageMove) => void) | null = null
+  private reindexedPageReader: ((pageName: string) => Promise<boolean>) | null = null
   private labelsCache = new Set<string>()
   /**
    * Stale-read guard (B2.4). Every in-memory entity write that does not come from a Logseq
@@ -953,6 +957,29 @@ export class TaskManagerStore {
     this.pageMovedListener = listener
   }
 
+  /**
+   * How `loadComments` reads a page again that it found re-indexed (T-21294), resolving whether that
+   * worked: `DbChangeProcessor.refreshExternalPages`, which knows the content did not come from the
+   * user. Without one the page is just refreshed.
+   */
+  public setReindexedPageReader(reader: ((pageName: string) => Promise<boolean>) | null): void {
+    this.reindexedPageReader = reader
+  }
+
+  /**
+   * Whether `read`, about to replace the cached record of its page, is that page read as empty under
+   * a new uuid: possibly a different page, made for a link after this one was deleted.
+   */
+  private isSuddenlyEmpty(read: EntityRecord): boolean {
+    const prev = this.getEntityByPageName(read.lowerName)
+    return (
+      Boolean(prev?.uuid) &&
+      !sameUuid(prev?.uuid, read.uuid) &&
+      isBareStubRecord(read) &&
+      !isBareStubRecord(prev as EntityRecord)
+    )
+  }
+
   public getTask(pageName: string | null | undefined): TaskRecord | null {
     if (!pageName) return null
     return this.tasksByLower.get(pageName.trim().toLowerCase()) ?? null
@@ -1255,6 +1282,16 @@ export class TaskManagerStore {
         }
       }
 
+      // A deleted page's empty successor, as in `refreshOnePage`.
+      for (const record of [...nextTasks.values(), ...nextProjects.values()]) {
+        if (!record.uuid || !this.isSuddenlyEmpty(record)) continue
+        const cause = await readEmptyPageCause(record.uuid, record.lowerName)
+        if (epoch !== this.epoch) return staleResult()
+        if (cause !== 'link-stub') continue
+        nextTasks.delete(record.lowerName)
+        nextProjects.delete(record.lowerName)
+      }
+
       // Keep the in-memory state of entities written locally that this (possibly older) read
       // disagrees with, e.g. a task created or edited mid-hydration. See `unconfirmedWrites`.
       for (const lower of Array.from(this.unconfirmedWrites.keys())) {
@@ -1410,6 +1447,16 @@ export class TaskManagerStore {
     // A stale read of a page just written locally: keep the local state; a re-read is
     // scheduled. See `unconfirmedWrites`.
     if (this.rejectsReadForUnconfirmedWrite(lowerName, record)) return false
+    if (this.isSuddenlyEmpty(record) && (!Array.isArray(blocks) || isPageBlocksEmpty(blocks as BlockLike[]))) {
+      const cause = await readEmptyPageCause(page.uuid, lowerName)
+      if (epoch !== this.epoch) return false
+      // The entity's page is gone: following its uuid here would let writes create it again.
+      if (cause === 'link-stub') return this.applyLocalRemove(name)
+      if (cause === null) {
+        this.scheduleUnconfirmedRecheck(lowerName, name, Date.now() + this.localWriteConfirmMs)
+        return false
+      }
+    }
     let changed = false
     const moved = await this.evictRenamedEntity(record)
     if (epoch !== this.epoch) return false
@@ -2021,9 +2068,9 @@ export class TaskManagerStore {
    * have left the cache or changed again, so `commentsRevision` must not be asked for only then.
    */
   public async loadCommentsRead(pageName: string): Promise<CommentsRead> {
-    const uuid = this.getLiveEntity(pageName)?.uuid
-    if (!uuid) return NOTHING_READ
-    const key = uuid.toLowerCase()
+    const entity = this.getLiveEntity(pageName)
+    if (!entity?.uuid) return NOTHING_READ
+    const key = entity.uuid.toLowerCase()
     const cached = this.commentCache.get(key)
     if (cached) {
       this.cacheComments(key, cached)
@@ -2031,19 +2078,26 @@ export class TaskManagerStore {
     }
     const pending = this.commentLoads.get(key)
     if (pending) return pending
-    const load = this.readPageComments(uuid, key).finally(() => {
+    const load = this.readPageComments(entity.uuid, entity.originalName).finally(() => {
       if (this.commentLoads.get(key) === load) this.commentLoads.delete(key)
     })
     this.commentLoads.set(key, load)
     return load
   }
 
-  private async readPageComments(uuid: string, key: string): Promise<CommentsRead> {
+  private async readPageComments(uuid: string, pageName: string): Promise<CommentsRead> {
     const epoch = this.epoch
     for (;;) {
+      const key = uuid.toLowerCase()
       const readAt = this.beginCommentsRead()
       const blocks = await logseq.Editor.getPageBlocksTree(uuid)
-      if (epoch !== this.epoch || !Array.isArray(blocks)) return NOTHING_READ
+      if (epoch !== this.epoch) return NOTHING_READ
+      if (!Array.isArray(blocks)) {
+        const current = await this.followReindexedPage(uuid, pageName)
+        if (!current || epoch !== this.epoch) return NOTHING_READ
+        uuid = current
+        continue
+      }
       this.applyReadComments(uuid, findCommentsContainers(blocks), readAt)
       // What was just read, or what was written or refreshed (e.g. after an undo) meanwhile.
       const loaded = this.commentCache.get(key)
@@ -2051,6 +2105,25 @@ export class TaskManagerStore {
       // Forgotten meanwhile (a hydration, a conversion): read again if it still is an entity.
       if (!this.getEntityByCurrentUuid(uuid)) return NOTHING_READ
     }
+  }
+
+  /**
+   * The uuid that replaced `uuid` when Logseq re-indexed `pageName` (T-21294), once the store has the
+   * page as it is now; `null` when it was not re-indexed, is gone or can't be read.
+   */
+  private async followReindexedPage(uuid: string, pageName: string): Promise<string | null> {
+    const epoch = this.epoch
+    const page = await findReindexedPage(uuid, pageName)
+    if (!page || epoch !== this.epoch) return null
+    if (this.reindexedPageReader) {
+      if (!(await this.reindexedPageReader(pageName))) return null
+    } else {
+      await this.refreshPages([pageName])
+    }
+    if (epoch !== this.epoch) return null
+    // Held back while a local write is unconfirmed: that page is read again later.
+    this.adoptPageUuid(pageName, page.uuid)
+    return page.uuid
   }
 
   /** Call right before reading a page tree for its comments; pass the result to what applies them. */
