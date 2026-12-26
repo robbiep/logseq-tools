@@ -3201,6 +3201,80 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     })
   })
 
+  describe('bulk bar Select all (T-21291)', () => {
+    const bulkBar = () => container.querySelector('[data-latm-bulk-bar="true"]')
+    const selectAllBtn = () => container.querySelector<HTMLButtonElement>('[data-latm-bulk-select-all]')!
+    const press = (el: HTMLElement) => {
+      el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      el.click()
+    }
+    const checkedIds = (attr: string) =>
+      Array.from(container.querySelectorAll<HTMLInputElement>(`[${attr}]`))
+        .filter((chk) => chk.checked)
+        .map((chk) => chk.getAttribute(attr))
+        .sort()
+    const idsOf = (names: string[]) => names.map((name) => /\((\w-\d+)\)/.exec(name)![1]).sort()
+
+    it.each(['list', 'table'] as const)(
+      'Tasks %s: selects the shown tasks of every group, not filtered-out or collapsed ones',
+      (viewMode) => {
+        // The Active tab leaves out T-2 (Backlog) and T-3 (Complete).
+        const parent = makeTask(5, 'Collapsed parent', { priority: 'Low' })
+        ctx.store.upsertLocalEntity(parent)
+        ctx.store.upsertLocalEntity(makeTask(6, 'Hidden subtask', { parentTask: parent.originalName }))
+        ctx.store.upsertLocalEntity(makeTask(7, 'In a collapsed group', { priority: 'Urgent' }))
+        state.taskViewMode = viewMode
+        state.filter.groupBy = 'priority'
+        renderTasksHub(container, ctx, state)
+        const urgent = container.querySelector('[data-latm-row-select="T-7"]')!.closest('.latm-group')!
+        state.collapsedGroups.add(urgent.getAttribute('data-latm-group-key')!)
+        renderTasksHub(container, ctx, state)
+
+        ;(container.querySelector('[data-latm-row-select="T-1"]') as HTMLInputElement).click()
+        expect(selectAllBtn().disabled).toBe(false)
+        press(selectAllBtn())
+
+        expect(bulkBar()?.textContent).toContain('3 selected')
+        expect(checkedIds('data-latm-row-select')).toEqual(['T-1', 'T-4', 'T-5'])
+        expect(selectAllBtn().disabled).toBe(true)
+
+        ;(bulkBar()!.querySelector('[data-latm-bulk-action="clone"]') as HTMLButtonElement).click()
+        const [names] = vi.mocked(ctx.mutations.bulkCloneTasks).mock.calls[0]
+        expect(idsOf(names)).toEqual(['T-1', 'T-4', 'T-5'])
+      }
+    )
+
+    it.each(['list', 'table', 'grid'] as const)(
+      'Projects %s: selects the shown projects of every group, not filtered-out or collapsed ones',
+      (viewMode) => {
+        // The Active tab leaves out P-2 (Complete) and P-4 (Backlog).
+        ctx.store.upsertLocalEntity(makeProject(5, 'Low priority', { priority: 'Low' }))
+        ctx.store.upsertLocalEntity(makeProject(6, 'In a collapsed group', { priority: 'Urgent' }))
+        state.activePane = 'projects'
+        state.projectViewMode = viewMode
+        state.projectFilter = { ...createDefaultProjectFilterState(), groupBy: 'priority' }
+        renderTasksHub(container, ctx, state)
+        const urgent = container
+          .querySelector('[data-latm-project-select="P-6"]')!
+          .closest('[data-latm-project-group-key]')!
+        state.collapsedGroups.add(`project-group:${urgent.getAttribute('data-latm-project-group-key')}`)
+        renderTasksHub(container, ctx, state)
+
+        ;(container.querySelector('[data-latm-project-select="P-1"]') as HTMLInputElement).click()
+        expect(selectAllBtn().disabled).toBe(false)
+        press(selectAllBtn())
+
+        expect(bulkBar()?.textContent).toContain('3 selected')
+        expect(checkedIds('data-latm-project-select')).toEqual(['P-1', 'P-3', 'P-5'])
+        expect(selectAllBtn().disabled).toBe(true)
+
+        ;(bulkBar()!.querySelector('[data-latm-bulk-action="clone"]') as HTMLButtonElement).click()
+        const [names] = vi.mocked(ctx.mutations.bulkCloneProjects).mock.calls[0]
+        expect(idsOf(names)).toEqual(['P-1', 'P-3', 'P-5'])
+      }
+    )
+  })
+
   it('selects project rows on click while selecting, supports group select-all, outside-click dismissal, and bulk delete', async () => {
     state.activePane = 'projects'
     state.projectPreset = 'all'

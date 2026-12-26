@@ -341,6 +341,31 @@ describe('SelectionController', () => {
     expect(anchor.current).toBe('d')
   })
 
+  it('selectAll selects every registered item, syncs the checkboxes and keeps the range anchor', () => {
+    create()
+    expect(ctrl.isAllSelected()).toBe(false)
+    rows[2].chk.click()
+    ctrl.selectAll()
+    expect(ctrl.getSelectedKeys()).toEqual(keys)
+    expect(ctrl.isAllSelected()).toBe(true)
+    expect(rows.every((r) => r.chk.checked)).toBe(true)
+    expect(groupChk.checked).toBe(true)
+    expect(anchor.current).toBe('c')
+
+    escape()
+    expect(selected.size).toBe(0)
+  })
+
+  it('selectAll does nothing without items', () => {
+    rows = []
+    create()
+    onChange.mockClear()
+    ctrl.selectAll()
+    expect(selected.size).toBe(0)
+    expect(ctrl.isAllSelected()).toBe(false)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('group checkbox selects all with an indeterminate state in between, then clears', () => {
     create()
     rows[0].chk.click()

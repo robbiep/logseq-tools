@@ -6264,6 +6264,12 @@ ${tableLayoutCss()}
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
 }
 
+.latm-bulk-btn:disabled {
+  opacity: 0.5;
+  background: transparent;
+  cursor: default;
+}
+
 .latm-bulk-btn-danger {
   color: #ef4444;
 }

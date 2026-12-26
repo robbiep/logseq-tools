@@ -510,7 +510,7 @@ When the user navigates to any Project page:
   - Comments button (`💬 N`, or `💬` on hover) that opens the Comments popover (Section 4.6), in List and Table.
   - Subtask expand chevron + progress pill (`2/4`) when the task has subtasks.
   - Inline-editable metadata pills: labels, project (hidden when grouped by Project or inside a Project page), priority, the `Scheduled → Due` dates control (red accent when overdue; the calendar icon marks an empty value: `📅 —`, `Dec 16 → 📅 —`, or no icon when both are set). The Table view's `Dates` column shows the same range.
-- **Multi-select & bulk edit:** row checkboxes with `Shift+Click` range and drag selection show a floating bulk-edit bar (`Status`, `Priority`, `Project`, `Dates` (dual-date picker, opens on `Due`), `Labels`, `Clone`, `Delete`) that exits on outside click or `Esc`.
+- **Multi-select & bulk edit:** row checkboxes with `Shift+Click` range and drag selection show a floating bulk-edit bar (`Status`, `Priority`, `Project`, `Dates` (dual-date picker, opens on `Due`), `Labels`, `Clone`, `Delete`) that exits on outside click or `Esc`. **Select all** (T-21291, next to the count; Projects and the Tasks / Subtasks cards too) selects every item the bar's own list shows, across groups, including rows that need scrolling to reach. It leaves out items excluded by the tab, search or filters, items in collapsed groups or under collapsed parent tasks, and dimmed context rows, and is disabled once everything shown is selected.
 - **Clone (Tasks and Projects; bulk bar and context menu):** creates `Clone of <title>` with a new ticket ID, fresh `created::` / `edited::` / `status-changed::` stamps, and `clones:: [[<source>]]`. Its `status::` and initial status-history entry are always the configured default status for its type (Section 4.1), whatever the source's status (active, backlog, closed or unknown). The other properties and the notes are copied; comments, manual order, `id::`, `alias::` and the source's own `clones::` are not.
 - **Drag-and-drop:**
   - Reordering within a group writes a fractional-index key only on the moved task(s) (one Block 1 write per moved task, in its hidden `latm` comment; its properties and `[[Tasks]]` are unchanged). Reordering while a sort is active asks `"Would you like to remove sorting?"`; confirming switches the view to manual order without moving anything (drag again to reorder).
@@ -529,7 +529,7 @@ When the user navigates to any Project page:
 - **`+ Filter` popover:** Priority, Status Group, Status, Target Date (overdue/today/upcoming/none), and Labels.
 - **`Display` popover:** layout; collapsible grouping by `Status`, `Status Group`, `Priority`, or `None` *(default)* that works in every layout; sort by `ID`, `Status`, `Priority`, `Target Date`, `Start Date`, `Created Time`, `Edited Time`, `Status Changed Time`, or `Name` (`Asc`/`Desc`).
 - Inline status / priority / `Start → Target` dates / labels pickers, progress rollups, a comments button in every layout (Section 4.6), and, on Card Grid cards only, a `+` (new task in that project).
-- Row/card checkboxes with `Shift+Click`/drag multi-select and per-group select-all; floating bulk-edit bar (`Status`, `Priority`, `Dates` (dual-date picker, opens on `Target`), `Labels`, `Clone`, `Delete`, where delete detaches linked tasks to Unassigned) in every layout, exiting on outside click or `Esc`.
+- Row/card checkboxes with `Shift+Click`/drag multi-select and per-group select-all; floating bulk-edit bar (**Select all** as in the Grouped List above, `Status`, `Priority`, `Dates` (dual-date picker, opens on `Target`), `Labels`, `Clone`, `Delete`, where delete detaches linked tasks to Unassigned) in every layout, exiting on outside click or `Esc`.
 
 ---
 
@@ -663,6 +663,7 @@ logseq-advanced-task-manager/
     │   └── topbar.ts                    # Injects the Tasks Hub icon button into Logseq's top navbar
     ├── ui/                              # Vanilla TypeScript DOM components
     │   ├── bulkProgress.ts              # Bulk operation progress dialog
+    │   ├── bulkSelectAll.ts             # Select all button of the task and project bulk bars
     │   ├── chips.ts                     # Removable chips & type-then-Enter input
     │   ├── commentBody.ts               # Safe DOM rendering of a comment body, live Task/Project pills
     │   ├── commentThread.ts             # Shared comment list + composer: add, inline edit, delete

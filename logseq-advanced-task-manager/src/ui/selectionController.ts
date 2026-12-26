@@ -13,6 +13,7 @@ import { hasAnyActivePopover } from './popoverManager'
  *   applies the same select/deselect to the range from the start item (the synthetic `click`
  *   that follows is swallowed).
  * - Group checkboxes select every item of their group, or clear the group when all are selected.
+ * - `selectAll()` (the bulk bars' **Select all**) selects every rendered item, across groups.
  * - With `rowClickSelect`, clicking anywhere on an item while a selection exists adds it to the
  *   selection (capture phase) instead of triggering the clicked control.
  * - `Escape` clears the selection. The event is consumed only when no popover, modal or drawer is
@@ -299,6 +300,24 @@ export class SelectionController {
       for (const key of keys) selected.add(key)
       anchor.current = keys[0]
     }
+    this.sync()
+  }
+
+  /** Whether every registered item is selected (`false` when there are none). */
+  isAllSelected(): boolean {
+    return this.items.length > 0 && this.items.every((it) => this.opts.selected.has(it.key))
+  }
+
+  /**
+   * Selects every registered item, across groups; then syncs. Only rendered, selectable items are
+   * registered, so filtered-out items, those in collapsed groups or under collapsed parents, and
+   * dimmed context rows are left out. An existing range anchor is kept.
+   */
+  selectAll(): void {
+    if (this.items.length === 0) return
+    const { selected, anchor } = this.opts
+    for (const it of this.items) selected.add(it.key)
+    anchor.current ??= this.items[0].key
     this.sync()
   }
 
