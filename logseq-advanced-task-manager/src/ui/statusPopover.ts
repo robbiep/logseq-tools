@@ -2,7 +2,8 @@ import type { EntityType, StatusDefinition, StatusGroupDefinition } from '../mod
 import { groupStatusesByStatusGroup, SETTINGS_STATUS_GROUP_ORDER } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
 import { createPropertyActionBar, type PropertyDialogActions } from './propertyActions'
-import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { anchorPopover } from './popoverFollow'
+import { stopEvents, type AnchorRect } from './popoverPosition'
 import { isTriggerPress } from './pickerToggle'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import { ListNavigation } from './listNavigation'
@@ -87,11 +88,13 @@ export function openStatusPopover(
 
   let closed = false
   let unregisterPopover = (): void => {}
+  let stopFollowing = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onKeyDown, true)
+    stopFollowing()
     pop.remove()
     unregisterPopover()
     opts.onClose?.()
@@ -186,7 +189,7 @@ export function openStatusPopover(
   pop.style.top = '0px'
   doc.body.appendChild(pop)
   limitVisibleStatuses(doc, list, itemEls)
-  positionAnchoredElement(doc, pop, anchor)
+  stopFollowing = anchorPopover(doc, pop, anchor, { key: POPOVER_KEYS.status }).destroy
   pop.style.visibility = 'visible'
 
   unregisterPopover = registerActivePopover(POPOVER_KEYS.status, close, { doc, anchor: anchor.el })

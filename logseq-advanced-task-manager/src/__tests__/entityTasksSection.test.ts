@@ -402,6 +402,11 @@ describe('Display popover (RED-5)', () => {
       await Promise.resolve()
       expect(displayPopover()).toBe(pop)
       expect(parseFloat(pop.style.top) - firstTop).toBe(300)
+
+      // The window is resized: it follows the new button (T-21302).
+      btnTop = 250
+      window.dispatchEvent(new Event('resize'))
+      expect(parseFloat(pop.style.top) - firstTop).toBe(150)
     } finally {
       rect.mockRestore()
     }

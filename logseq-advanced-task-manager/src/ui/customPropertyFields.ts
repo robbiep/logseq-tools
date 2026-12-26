@@ -527,7 +527,6 @@ function openNodePopover(
     order: 'picked',
     optionAttr: 'data-latm-cprop-page',
     customList: (host) => createPageList(ctx, def, host),
-    fitViewport: true,
     popoverClass: 'latm-cprop-popover latm-cprop-node-popover',
     mount: 'custom-property-popover',
   })

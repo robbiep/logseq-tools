@@ -8,6 +8,7 @@ import {
   positionAnchoredElement,
   stopEvents,
   toAnchorRect,
+  visibleAnchorRect,
 } from './popoverPosition'
 
 export interface SavedViewsBarItem {
@@ -135,7 +136,8 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
           }
           mode = 'rename'
           renderMenu(pop, close)
-          positionAnchoredElement(doc, pop, anchorRect)
+          // Where the tab is now: the window may have been resized since the menu opened.
+          positionAnchoredElement(doc, pop, visibleAnchorRect(anchorRect.el) ?? anchorRect)
           const inp = pop.querySelector<HTMLInputElement>(
             `[data-latm-ctx-rename-input="${view.id}"]`
           )

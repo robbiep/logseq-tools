@@ -18,6 +18,13 @@ export function toAnchorRect(el: HTMLElement): AnchorRect {
   }
 }
 
+/** `toAnchorRect` of an element that has a box now; `null` when it is missing, detached or hidden. */
+export function visibleAnchorRect(el: HTMLElement | null | undefined): AnchorRect | null {
+  if (!el?.isConnected) return null
+  const rect = el.getBoundingClientRect()
+  return rect.width === 0 && rect.height === 0 ? null : toAnchorRect(el)
+}
+
 export function stopEvents(el: HTMLElement, events: readonly string[]): void {
   const stop = (e: Event) => {
     e.stopPropagation()
@@ -51,16 +58,51 @@ export function stopTypingEvents(el: HTMLElement): void {
   }
 }
 
+/** Space kept between a popover and the window's right and bottom edges. */
+const VIEWPORT_MARGIN_PX = 10
+/** The same at the left and top edges, which win when the popover doesn't fit. */
+const VIEWPORT_START_MARGIN_PX = 8
+
+function viewportSize(doc: Document): { vw: number; vh: number } {
+  const win = doc.defaultView || window
+  return {
+    vw: win.innerWidth || doc.documentElement.clientWidth || 1024,
+    vh: win.innerHeight || doc.documentElement.clientHeight || 768,
+  }
+}
+
+/** `el`'s own size: near the right edge, a box without a set width is squeezed into the room left there. */
+function naturalSize(el: HTMLElement): { width: number; height: number } {
+  el.style.left = '0px'
+  el.style.top = '0px'
+  const { width, height } = el.getBoundingClientRect()
+  return { width, height }
+}
+
+export function isInViewport(doc: Document, el: HTMLElement): boolean {
+  const rect = el.getBoundingClientRect()
+  const { vw, vh } = viewportSize(doc)
+  return rect.left >= 0 && rect.top >= 0 && rect.right <= vw - VIEWPORT_MARGIN_PX && rect.bottom <= vh - VIEWPORT_MARGIN_PX
+}
+
+/** Moves `el` only as far as needed to be inside the window. */
+export function keepInViewport(doc: Document, el: HTMLElement, margin = VIEWPORT_MARGIN_PX): void {
+  const { left, top } = el.getBoundingClientRect()
+  const { width, height } = naturalSize(el)
+  const { vw, vh } = viewportSize(doc)
+  el.style.left = `${Math.max(VIEWPORT_START_MARGIN_PX, Math.min(left, vw - width - margin))}px`
+  el.style.top = `${Math.max(VIEWPORT_START_MARGIN_PX, Math.min(top, vh - height - margin))}px`
+}
+
+/** Places `el` under `anchor`, or above it when there is no room, always inside the window. */
 export function positionAnchoredElement(
   doc: Document,
   el: HTMLElement,
   anchor: AnchorRect,
-  margin = 10
+  margin = VIEWPORT_MARGIN_PX
 ): void {
-  const win = doc.defaultView || window
-  const rect = el.getBoundingClientRect()
-  const vw = win.innerWidth || doc.documentElement.clientWidth || 1024
-  const vh = win.innerHeight || doc.documentElement.clientHeight || 768
+  const rect = naturalSize(el)
+  const { vw, vh } = viewportSize(doc)
 
   let left = anchor.left
   let top = anchor.bottom !== undefined ? anchor.bottom + 4 : anchor.top + 4
@@ -72,7 +114,8 @@ export function positionAnchoredElement(
   if (top + rect.height > vh - margin) {
     const aboveTop = anchor.top - rect.height - 4
     if (aboveTop >= 8) {
-      top = aboveTop
+      // A shrunk window can leave the anchor itself below its bottom edge.
+      top = Math.min(aboveTop, vh - rect.height - margin)
     } else {
       top = Math.max(8, vh - rect.height - margin)
     }

@@ -6,7 +6,8 @@ import {
 import type { PageSearchResult } from '../model/pageIndex'
 import type { EntityType } from '../model/types'
 import { PageAutocompleteController } from './pageAutocomplete'
-import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { anchorPopover } from './popoverFollow'
+import { stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface RenamePopoverOptions {
@@ -89,12 +90,14 @@ export function openRenamePopover(
     : null
 
   let unregisterPopover = (): void => {}
+  let stopFollowing = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
     pageAc?.destroy()
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onKeyDown, true)
+    stopFollowing()
     pop.remove()
     unregisterPopover()
     opts.onClose?.()
@@ -199,7 +202,7 @@ export function openRenamePopover(
   pop.style.left = '0px'
   pop.style.top = '0px'
   doc.body.appendChild(pop)
-  positionAnchoredElement(doc, pop, anchor)
+  stopFollowing = anchorPopover(doc, pop, anchor, { key: POPOVER_KEYS.rename }).destroy
   pop.style.visibility = 'visible'
 
   unregisterPopover = registerActivePopover(POPOVER_KEYS.rename, close, { doc, anchor: anchor.el })
