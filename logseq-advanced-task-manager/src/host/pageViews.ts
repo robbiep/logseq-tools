@@ -224,6 +224,8 @@ export class PageViewsManager {
   private mountedSidebarHubs = new Map<HTMLElement, MountedSidebarHub>()
   /** Task/Project detail views in Right Sidebar items, keyed by `.sidebar-item` element. */
   private mountedSidebarEntities = new Map<HTMLElement, MountedSidebarEntity>()
+  /** Uncached entity page each sidebar item was read for once (lower-case; `openSidebarPage`). */
+  private openedSidebarPages = new Map<HTMLElement, string>()
   private readonly mainEntityUi: EntityViewUiState = {
     task: (lowerName) => this.getTaskUiState(lowerName),
     project: (lowerName) => this.getProjectUiState(lowerName),
@@ -269,6 +271,7 @@ export class PageViewsManager {
 
   constructor(ctx: UiContext) {
     this.ctx = ctx
+    ctx.store.setOpenPagesSource(() => this.openEntityPages())
     this.hubScroll = new HubScrollHistory(ctx.doc, () => {
       const { activePane, tempView } = this.hubState
       return JSON.stringify([activePane, tempView?.label ?? null])
@@ -1032,6 +1035,8 @@ export class PageViewsManager {
   public destroy(): void {
     // In-flight `sync()`/`mountHub()` awaits check this and never remount after teardown (T-03).
     this.destroyed = true
+    this.ctx.store.setOpenPagesSource(null)
+    this.openedSidebarPages.clear()
     // Popovers opened from these views (header pills, rail Properties rows, Hub controls) render
     // on <body>, outside the mounts removed below (`main.ts` also calls it for other modules).
     closeAllPopovers()
@@ -1916,6 +1921,9 @@ export class PageViewsManager {
         this.unmountSidebarEntity(itemEl)
       }
     }
+    for (const itemEl of this.openedSidebarPages.keys()) {
+      if (!itemEl.isConnected) this.openedSidebarPages.delete(itemEl)
+    }
 
     const sidebar = this.ctx.doc.querySelector('#right-sidebar')
     if (!sidebar) return
@@ -1969,10 +1977,44 @@ export class PageViewsManager {
       } else {
         if (isEntity && !this.ctx.store.hasHydratedGraph) {
           this.ctx.ensureHydrated?.('entity-page-mount')
+        } else if (isEntity) {
+          this.openSidebarPage(itemEl, rawName)
         }
         if (this.mountedSidebarEntities.has(itemEl)) this.unmountSidebarEntity(itemEl)
       }
     })
+  }
+
+  /** Lower-case names of the Task/Project pages on screen (`TaskManagerStore.setOpenPagesSource`). */
+  private openEntityPages(): Set<string> {
+    const names = new Set<string>()
+    for (const view of [this.mountedMain, ...this.mountedSidebarEntities.values()]) {
+      if (view && view.kind !== 'hub') names.add(view.pageLower)
+    }
+    // Also a folded item, which has no mounted view.
+    for (const [itemEl, lower] of this.openedSidebarPages) {
+      if (itemEl.isConnected) names.add(lower)
+    }
+    return names
+  }
+
+  /**
+   * Reads the uncached entity page a sidebar item shows, as opening it in the main view does, so a
+   * page without content gets its header too. Once per item and page: a name that stays uncached
+   * (stale, deleted) is not read again on every sync.
+   */
+  private openSidebarPage(itemEl: HTMLElement, rawName: string): void {
+    const lower = rawName.toLowerCase()
+    if (this.openedSidebarPages.get(itemEl) === lower) return
+    this.openedSidebarPages.set(itemEl, lower)
+    this.ctx.store
+      .refreshPages([rawName], { opened: true })
+      .then(() => {
+        if (this.ctx.store.getEntityByPageName(lower)) this.syncRightSidebarPages()
+      })
+      .catch((err) => {
+        console.error(`[logseq-advanced-task-manager] could not read sidebar page "${rawName}":`, err)
+      })
   }
 
   /** The collapsible content region of a Right Sidebar item (below its header), if rendered. */

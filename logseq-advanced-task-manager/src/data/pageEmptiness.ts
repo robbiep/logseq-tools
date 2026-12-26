@@ -193,13 +193,15 @@ export async function findOrphanEntityPages(lowerNames: readonly string[]): Prom
     try {
       // Known names first: a page that gets its first block meanwhile still counts as real.
       const known = await names('')
-      const [withFile, withBlocks] = await Promise.all([
-        names('[?p :block/file ?f]'),
-        names('[?b :block/page ?p]'),
-      ])
-      if (!known || !withFile || !withBlocks) continue
-      for (const name of candidates) {
-        if (known.has(name) && !withFile.has(name) && !withBlocks.has(name)) orphans.add(name)
+      const withFile = known && (await names('[?p :block/file ?f]'))
+      if (!withFile) continue
+      const fileless = candidates.filter((name) => known.has(name) && !withFile.has(name))
+      if (fileless.length === 0) continue
+      // Goes through every block of these pages, so only when a page without a file is left.
+      const withBlocks = await names('[?b :block/page ?p]')
+      if (!withBlocks) continue
+      for (const name of fileless) {
+        if (!withBlocks.has(name)) orphans.add(name)
       }
     } catch (err) {
       console.warn(`${LOG_PREFIX} orphan page query failed; keeping every page:`, err)

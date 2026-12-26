@@ -143,6 +143,52 @@ describe('orphan pages (T-21303)', () => {
       expect(names(store)).toEqual([CANON, DRAFT])
     })
 
+    it('keeps an opened page without content cached until the user leaves it', async () => {
+      const DRAFT = 'Tasks/(T-50) Draft'
+      const { store } = await setup([canonPage(), { name: DRAFT }])
+      const onScreen = new Set([DRAFT.toLowerCase()])
+      store.setOpenPagesSource(() => onScreen)
+      await store.hydrate()
+      expect(names(store)).toEqual([CANON])
+
+      await store.refreshPages([DRAFT], { opened: true })
+      await store.hydrate()
+      expect(names(store)).toEqual([CANON, DRAFT])
+      await store.refreshPages([DRAFT])
+      expect(names(store)).toEqual([CANON, DRAFT])
+
+      onScreen.clear()
+      await store.hydrate()
+      expect(names(store)).toEqual([CANON])
+    })
+
+    it('drops an opened page without content once a real page has its ticket ID', async () => {
+      const DRAFT = 'Tasks/(T-50) Draft'
+      const { fake, store } = await setup([canonPage(), { name: DRAFT }])
+      store.setOpenPagesSource(() => new Set([DRAFT.toLowerCase()]))
+      await store.refreshPages([DRAFT], { opened: true })
+      fake.addPage(entityPage('Tasks/(T-50) Real', { status: 'Todo' }))
+
+      await store.hydrate()
+
+      expect(names(store)).toEqual([CANON, 'Tasks/(T-50) Real'])
+    })
+
+    it('goes through blocks only when a page without a file is left', async () => {
+      const { fake } = await setup([canonPage(), { name: DUP, file: true }])
+      const blockScans = () =>
+        fake.DB.datascriptQuery.mock.calls.filter(
+          ([q]) => q.includes('?page-name') && q.includes('[?b :block/page ?p]') && !q.includes('pre-block')
+        ).length
+      fake.DB.datascriptQuery.mockClear()
+
+      await reload()
+      expect(blockScans()).toBe(0)
+      fake.addPage({ name: 'Tasks/(T-9) Deleted' })
+      expect(names(await reload())).toEqual([CANON, DUP])
+      expect(blockScans()).toBe(1)
+    })
+
     it('keeps every page when Datalog fails or does not know the page', async () => {
       vi.spyOn(console, 'warn').mockImplementation(() => {})
       const { fake } = await setup([canonPage(), { name: DUP }])
@@ -229,6 +275,18 @@ describe('orphan pages (T-21303)', () => {
     })
   })
 
+  it('Keep canonical deletes nothing while a link to the duplicate could not be written', async () => {
+    const { fake, store, reconciler } = await setup([
+      canonPage(),
+      { name: DUP, blocks: [''], file: true },
+      ...linkingPages(),
+    ])
+    fake.Editor.updateBlock.mockRejectedValue(new Error('busy'))
+
+    await expect(reconciler.resolveByKeepingCanonical(store.getTask(CANON)!, DUP)).rejects.toThrow('busy')
+    expect(fake.inspect.page(DUP)).not.toBeNull()
+  })
+
   describe('resolveByReassigningNewId', () => {
     it('reports a rename that did not land and changes nothing', async () => {
       const { fake, store, reconciler, showToast } = await setup([canonPage(), dupPage(), ...linkingPages()])
@@ -288,6 +346,44 @@ describe('orphan pages (T-21303)', () => {
       expect(fake.inspect.contents(newPageName)[0]).toMatch(/^status:: /)
       expect(fake.inspect.contents(JOURNAL)).toEqual([`[[${CANON}]] and [[${newPageName}]]`])
       expect(store.getTask(newPageName)?.hasPropertiesBlock).toBe(true)
+    })
+
+    it.each([
+      ['with', true],
+      ['without', false],
+    ])('finishes when one link cannot be written, %s an empty page left behind', async (_label, ghost) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const { fake, store, reconciler, showToast } = await setup([
+        canonPage(),
+        dupPage(),
+        { name: JOURNAL, blocks: [{ content: `See [[${DUP}]]`, uuid: 'broken' }, { content: `And [[${DUP}]]`, uuid: 'fine' }] },
+      ])
+      if (ghost) leaveGhostOnRename(fake)
+      const update = fake.Editor.updateBlock.getMockImplementation()!
+      fake.Editor.updateBlock.mockImplementation(async (ref, ...rest) => {
+        if (ref === 'broken') throw new Error('busy')
+        return update(ref, ...rest)
+      })
+
+      const { newPageName } = await reconciler.resolveByReassigningNewId(DUP, 'task', 'Beta')
+
+      expect(fake.inspect.contents(newPageName)).toContain('Beta note')
+      expect(fake.inspect.contents(JOURNAL)).toEqual([`See [[${DUP}]]`, `And [[${newPageName}]]`])
+      expect(names(store)).toEqual([CANON, newPageName])
+      expect(names(await reload())).toEqual([CANON, newPageName])
+      expect(showToast).toHaveBeenCalledTimes(1)
+      expect(showToast).toHaveBeenCalledWith(expect.stringContaining('not everything'), 'warning')
+    })
+
+    it('finishes with a warning when Block 1 cannot be written', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const { fake, reconciler, showToast } = await setup([canonPage(), { name: DUP }])
+      fake.Editor.prependBlockInPage.mockRejectedValue(new Error('busy'))
+
+      await expect(reconciler.resolveByReassigningNewId(DUP, 'task', 'Beta')).resolves.toMatchObject({
+        ticketId: 'T-2',
+      })
+      expect(showToast).toHaveBeenCalledWith(expect.stringContaining('not everything'), 'warning')
     })
 
     it('stops when the graph changes after the rename', async () => {

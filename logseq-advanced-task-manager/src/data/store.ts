@@ -283,6 +283,7 @@ export class TaskManagerStore {
    */
   private convertedPages = new Map<string, { pageName: string; uuid?: string }>()
   private pageMovedListener: ((move: EntityPageMove) => void) | null = null
+  private openPageNames: (() => ReadonlySet<string>) | null = null
   private labelsCache = new Set<string>()
   /**
    * Stale-read guard (B2.4). Every in-memory entity write that does not come from a Logseq
@@ -891,6 +892,28 @@ export class TaskManagerStore {
     this.pageMovedListener = listener
   }
 
+  /**
+   * Tells the store which entity pages are on screen (lower-case names), so a contentless page
+   * cached because the user opened it (`refreshPages`' `opened`) stays cached until they leave it.
+   */
+  public setOpenPagesSource(source: (() => ReadonlySet<string>) | null): void {
+    this.openPageNames = source
+  }
+
+  /**
+   * Whether `record` is the contentless page cached as opened that is still on screen. A page whose
+   * entity was deleted or moved is not: it is no longer cached, or was cached with content.
+   */
+  private isOpenDraft(record: EntityRecord): boolean {
+    const cached = this.getEntityByPageName(record.lowerName)
+    return Boolean(
+      cached &&
+        isBareStubRecord(cached) &&
+        sameUuid(cached.uuid, record.uuid) &&
+        this.openPageNames?.().has(record.lowerName)
+    )
+  }
+
   public getTask(pageName: string | null | undefined): TaskRecord | null {
     if (!pageName) return null
     return this.tasksByLower.get(pageName.trim().toLowerCase()) ?? null
@@ -1171,6 +1194,7 @@ export class TaskManagerStore {
 
       const nextTasks = new Map<string, TaskRecord>()
       const nextProjects = new Map<string, ProjectRecord>()
+      const openDrafts: EntityRecord[] = []
 
       for (const page of pages) {
         const originalName = page.originalName || page.name
@@ -1185,13 +1209,21 @@ export class TaskManagerStore {
         const record = this.buildEntityRecord(page, block1Content, comments ?? NO_COMMENTS)
         if (!record) continue
         // `isBareStubRecord`: page properties count as content even while Block 1 can't be read.
-        if (orphanNames.has(record.lowerName) && isBareStubRecord(record)) continue
+        if (orphanNames.has(record.lowerName) && isBareStubRecord(record)) {
+          if (this.isOpenDraft(record)) openDrafts.push(record)
+          continue
+        }
 
         if (record.entityType === 'task') {
           nextTasks.set(record.lowerName, record)
         } else {
           nextProjects.set(record.lowerName, record)
         }
+      }
+
+      for (const draft of openDrafts) {
+        const map: Map<string, EntityRecord> = draft.entityType === 'task' ? nextTasks : nextProjects
+        if (![...map.values()].some((e) => e.ticketId === draft.ticketId)) map.set(draft.lowerName, draft)
       }
 
       for (const c of detectTicketConflicts([...nextTasks.values(), ...nextProjects.values()])) {
@@ -1274,7 +1306,8 @@ export class TaskManagerStore {
    * Re-reads `pageNames` into the cache. `fromHistory` names pages changed by an undo/redo,
    * whose renames are never reported to the page-moved listener (it writes). `opened`: the user is
    * opening these pages, so one without any content yet is cached too (its header shows and can
-   * fill it in), unless its ticket ID belongs to another entity.
+   * fill it in) while it is on screen (`setOpenPagesSource`), unless its ticket ID belongs to
+   * another entity.
    */
   public async refreshPages(
     pageNames: string[],
@@ -1352,12 +1385,12 @@ export class TaskManagerStore {
     }
     // Only a leftover name in Logseq's DB (see `findOrphanEntityPages`): treated like a missing page.
     const { entityType, ticketId } = record
-    const isNewDraft =
-      opened &&
+    const isDraft =
+      (opened || this.isOpenDraft(record)) &&
       !this.getEntitiesByTicketId(ticketId).some(
         (e) => e.entityType === entityType && e.lowerName !== lowerName
       )
-    if (!blocks?.length && isBareStubRecord(record) && !isNewDraft) {
+    if (!blocks?.length && isBareStubRecord(record) && !isDraft) {
       const orphan = await isOrphanPage(lowerName)
       if (epoch !== this.epoch) return false
       if (orphan) {

@@ -911,6 +911,30 @@ describe('PageViewsManager (Page property hiding on Task & Project pages)', () =
     delete (globalThis as unknown as { logseq?: unknown }).logseq
   })
 
+  it('reads an uncached sidebar page once as opened and mounts its header', async () => {
+    const draft = createTaskRecord({ numericId: 50, title: 'Draft', uuid: 'draft-uuid' })
+    const item = document.querySelector('#right-sidebar [data-test-item="task"]') as HTMLElement
+    item.querySelector('.page-ref')!.setAttribute('data-ref', draft.originalName)
+    item.querySelector('.page-ref')!.textContent = draft.originalName
+    ctx.store.hasHydratedGraph = true
+    const refresh = vi.mocked(ctx.store.refreshPages)
+    const header = () => item.querySelector('[data-latm-mount="task-header"]')
+
+    manager.syncRightSidebarPages()
+    manager.syncRightSidebarPages()
+    await Promise.resolve()
+    expect(refresh.mock.calls).toEqual([[[draft.originalName], { opened: true }]])
+    expect(header()).toBeNull()
+
+    // Another item of the same page: this time the read finds it.
+    const other = item.cloneNode(true) as HTMLElement
+    item.replaceWith(other)
+    refresh.mockImplementation(async () => ctx.store.upsertLocalEntity(draft))
+    manager.syncRightSidebarPages()
+    await vi.waitFor(() => expect(other.querySelector('[data-latm-mount="task-header"]')).not.toBeNull())
+    expect(refresh).toHaveBeenCalledTimes(2)
+  })
+
   it('includes CSS selectors for nested page properties and class fallback', () => {
     expect(STYLES).toContain('.latm-hide-page-props')
     expect(STYLES).toContain('.pre-block')

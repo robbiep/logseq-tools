@@ -1910,6 +1910,10 @@ export class EntityMutations {
    * `rewriteBlockLinks` re-points the `[[from]]` links in blocks that Logseq's rename and the
    * property repair missed. A page that was only a link target so far gets its Block 1, or it would
    * stay an orphan that is never listed (`findOrphanEntityPages`).
+   *
+   * Once the rename landed only a graph switch throws: a retry would find the old name gone, or give
+   * an ID to the empty page left there. A follow-up step that fails is logged, the rest still runs,
+   * and `incomplete` is set.
    */
   public async reassignTicketId(
     duplicatePageName: string,
@@ -1917,7 +1921,7 @@ export class EntityMutations {
     rawTitle: string,
     rewriteBlockLinks: (from: string, to: string) => Promise<unknown>,
     epoch = this.store.graphEpoch
-  ): Promise<{ pageName: string; ticketId: string; sanitizedTitle: string }> {
+  ): Promise<{ pageName: string; ticketId: string; sanitizedTitle: string; incomplete: boolean }> {
     const parsed = parseEntityPageName(duplicatePageName)
     if (!parsed) throw new Error(`"${duplicatePageName}" is not a Task or Project page.`)
     return this.withRenameLock(parsed.ticketId, async () => {
@@ -1944,14 +1948,23 @@ export class EntityMutations {
       this.store.removeLocalEntity(source.originalName, false)
       this.store.markTicketReassigned(source.originalName)
 
+      let incomplete = false
+      const attempt = async (step: () => Promise<unknown>): Promise<void> => {
+        try {
+          await step()
+        } catch (err) {
+          if (isGraphChangedError(err)) throw err
+          console.error(`[logseq-advanced-task-manager] could not finish moving to "${alloc.pageName}":`, err)
+          incomplete = true
+        }
+        this.assertGraphAfterWrite(epoch)
+      }
       const from = source.originalName
-      const repaired = await this.repairReferencesAfterRename(entityType, from, alloc.pageName, epoch)
-      this.assertGraphAfterWrite(epoch)
-      await rewriteBlockLinks(from, alloc.pageName)
-      this.assertGraphAfterWrite(epoch)
+      await attempt(() => this.repairReferencesAfterRename(entityType, from, alloc.pageName, epoch))
+      await attempt(() => rewriteBlockLinks(from, alloc.pageName))
       await this.deleteLeftoverPage(from, alloc.pageName, epoch)
-
-      if (source.uuid && (await isOrphanPage(alloc.pageName))) {
+      await attempt(async () => {
+        if (!source.uuid || !(await isOrphanPage(alloc.pageName))) return
         this.assertGraphAfterWrite(epoch)
         this.suppressOwnWriteEcho(alloc.pageName)
         await this.writeConvertedPageBlock1(
@@ -1959,12 +1972,11 @@ export class EntityMutations {
           entityType,
           epoch
         )
-      }
-      await this.store.refreshPages([alloc.pageName])
-      this.assertGraphAfterWrite(epoch)
-      // `repairReferencesAfterRename` updates other entities without notifying.
-      if (repaired) this.store.notify()
-      return alloc
+      })
+      await attempt(() => this.store.refreshPages([alloc.pageName]))
+      // The old record and the repaired links changed without notifying.
+      this.store.notify()
+      return { ...alloc, incomplete }
     })
   }
 

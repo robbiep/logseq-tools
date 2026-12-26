@@ -365,16 +365,29 @@ export class TicketReconciler {
     }
     this.reconcilingTickets.add(oldTicketId)
     try {
-      const { pageName, ticketId, sanitizedTitle } = await this.mutations.reassignTicketId(
+      let failedLinks = 0
+      const { pageName, ticketId, sanitizedTitle, incomplete } = await this.mutations.reassignTicketId(
         duplicatePageName,
         entityType,
         rawTitle,
         // Logseq's rename moves its index entry along, so a link it left as is can be indexed
         // under either name.
-        (from, to) => this.rewriteAllReferences(from, to, triggeringBlockUuid, assertGraph, [from, to]),
+        (from, to) =>
+          this.rewriteAllReferences(from, to, triggeringBlockUuid, assertGraph, {
+            indexedAs: [from, to],
+            onBlockFailed: () => failedLinks++,
+          }),
         epoch
       )
-      this.callbacks.showToast(`Reassigned duplicate to ${ticketId} "${sanitizedTitle}"`, 'success')
+      const done = `Reassigned duplicate to ${ticketId} "${sanitizedTitle}"`
+      if (incomplete || failedLinks > 0) {
+        this.callbacks.showToast(
+          `${done}, but not everything could be updated. Check the links to "${duplicatePageName}".`,
+          'warning'
+        )
+      } else {
+        this.callbacks.showToast(done, 'success')
+      }
       return { newPageName: pageName, ticketId }
     } finally {
       this.reconcilingTickets.delete(oldTicketId)
@@ -831,18 +844,20 @@ export class TicketReconciler {
 
   /**
    * Re-points every `[[fromPageName]]` link to `toPageName` in the blocks Logseq indexes under
-   * `indexedAs` (plus `extraBlockUuid`), and returns the blocks written.
+   * `indexedAs` (default: `fromPageName`; plus `extraBlockUuid`), and returns the blocks written.
+   * A failed write throws, so callers that delete `fromPageName`'s page next keep it; with
+   * `onBlockFailed` it is logged and reported there instead, and the other blocks still follow.
    */
   private async rewriteAllReferences(
     fromPageName: string,
     toPageName: string,
     extraBlockUuid?: string,
     assertGraph: () => void = () => {},
-    indexedAs: readonly string[] = [fromPageName]
+    opts: { indexedAs?: readonly string[]; onBlockFailed?: () => void } = {}
   ): Promise<string[]> {
     const candidateBlocks = new Map<string, string>()
 
-    for (const target of indexedAs) {
+    for (const target of opts.indexedAs ?? [fromPageName]) {
       try {
         const rows = (await logseq.DB.datascriptQuery(
           `
@@ -880,7 +895,14 @@ export class TicketReconciler {
       if (!replaced.changed) continue
       assertGraph()
       this.suppressBlock(uuid, 3000)
-      await logseq.Editor.updateBlock(uuid, replaced.content)
+      try {
+        await logseq.Editor.updateBlock(uuid, replaced.content)
+      } catch (err) {
+        if (!opts.onBlockFailed) throw err
+        console.warn(`[logseq-advanced-task-manager] could not re-point the link in ${uuid}:`, err)
+        opts.onBlockFailed()
+        continue
+      }
       touchedUuids.push(uuid)
     }
 
