@@ -9,8 +9,9 @@ import {
 } from './selectionController'
 
 /**
- * The only `Escape` handling of the topbar search (T-21236): clears it whether or not its input is
- * focused, as the lowest-priority layer (one layer per key press).
+ * The only `Escape` handling of the Hub's topbar search (T-21236) and of the search row in the
+ * Tasks / Subtasks card of detail pages (T-21284): clears it whether or not its input is focused, as
+ * the lowest-priority layer (one layer per key press).
  *
  * The listener runs in the window's capture phase, before the document/element listeners of
  * popovers, modals, drawers, inline edits and drags, so it sees the layers that were open when the
@@ -43,7 +44,7 @@ function hasLogseqLayer(doc: Document): boolean {
   return hasOpenLogseqDialog(doc) || Boolean(doc.querySelector('.ls-block.selected'))
 }
 
-/** Whether something other than the Hub search should get this `Escape`. */
+/** Whether something other than a search should get this `Escape`. */
 function isEscapeClaimed(doc: Document, e: KeyboardEvent): boolean {
   return (
     e.defaultPrevented ||
@@ -56,13 +57,15 @@ function isEscapeClaimed(doc: Document, e: KeyboardEvent): boolean {
 }
 
 /**
- * Calls `clear` on an unclaimed `Escape` while the search under `searchEl` has text or focus. A
- * focused search of another Hub (main or sidebar) gets the key instead. Returns the disposer, which the Hub
- * runs on every re-render and unmount.
+ * Calls `clear` on an unclaimed `Escape` while the search under `searchEl` is active or focused. A
+ * focused search elsewhere (another Hub or card, main view or sidebar) gets the key instead; with
+ * several active and none focused, the first one bound takes it and the others see it as claimed.
+ * The search's input must have `HUB_SEARCH_INPUT_ATTR`. Returns the disposer, which the owner runs
+ * on every re-render and unmount.
  */
 export function bindHubSearchEscape(
   doc: Document,
-  opts: { searchEl: HTMLElement; hasText: () => boolean; clear: () => void }
+  opts: { searchEl: HTMLElement; isActive: () => boolean; clear: () => void }
 ): () => void {
   const onKeyDown = (e: Event) => {
     const key = e as KeyboardEvent
@@ -70,7 +73,7 @@ export function bindHubSearchEscape(
     if (key.key !== 'Escape' || key.repeat) return
     if (!opts.searchEl.isConnected) return
     const focusedSearch = asHostElement(doc.activeElement)?.closest(`[${HUB_SEARCH_INPUT_ATTR}]`)
-    if (focusedSearch ? !opts.searchEl.contains(focusedSearch) : !opts.hasText()) return
+    if (focusedSearch ? !opts.searchEl.contains(focusedSearch) : !opts.isActive()) return
     if (isEscapeClaimed(doc, key)) return
     key.preventDefault()
     key.stopPropagation()

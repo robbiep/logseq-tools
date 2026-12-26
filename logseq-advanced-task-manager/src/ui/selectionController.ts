@@ -16,7 +16,7 @@ import { hasAnyActivePopover } from './popoverManager'
  * - With `rowClickSelect`, clicking anywhere on an item while a selection exists adds it to the
  *   selection (capture phase) instead of triggering the clicked control.
  * - `Escape` clears the selection. The event is consumed only when no popover, modal or drawer is
- *   open (`hasOpenPluginOverlay`), focus is not in a text field (the Hub search aside), and
+ *   open (`hasOpenPluginOverlay`), focus is not in a text field (Hub and card searches aside), and
  *   `shouldYieldEscape` says nothing else needs it, so those still get their own Escape. A comment's
  *   delete confirmation goes first: the selection stays until the next `Escape`.
  * - With `dismissOnOutsideClick`, a pointer down outside the items, group checkboxes, the bulk bar
@@ -33,8 +33,9 @@ export const OVERLAY_CONTEXT_SELECTOR =
 export const SELECTION_CONTEXT_SELECTOR = `[data-latm-bulk-bar="true"], ${OVERLAY_CONTEXT_SELECTOR}`
 
 /**
- * Marks a Hub topbar search input. It leaves `Escape` to the window listeners
- * (`hubSearchEscape.ts`, T-21236), so unlike other text fields it does not own the key.
+ * Marks the search input of a Hub topbar or a detail page's Tasks / Subtasks card. It leaves
+ * `Escape` to the window listeners (`hubSearchEscape.ts`, T-21236, T-21284), so unlike other text
+ * fields it does not own the key.
  */
 export const HUB_SEARCH_INPUT_ATTR = 'data-latm-hub-search'
 

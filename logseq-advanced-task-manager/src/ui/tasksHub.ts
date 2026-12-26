@@ -868,7 +868,7 @@ function createTopbarSearchControl(
   searchKeyCleanups.get(hubContainer)?.()
   const unbindEscape = bindHubSearchEscape(doc, {
     searchEl: wrap,
-    hasText: () => currentValue.length > 0,
+    isActive: () => currentValue.length > 0,
     clear,
   })
   const unbindShortcut = bindHubSearchShortcut(doc, hubContainer, open)
