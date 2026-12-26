@@ -982,6 +982,15 @@ export class PageViewsManager {
     syncLinkedReferences(this.ctx, this.getEntityPageLowerAt)
   }
 
+  /** Whether a Tasks Hub or Task/Project view is mounted, in the main view or the Right Sidebar. */
+  public hasMountedViews(): boolean {
+    return (
+      this.mountedMain !== null ||
+      this.mountedSidebarHubs.size > 0 ||
+      this.mountedSidebarEntities.size > 0
+    )
+  }
+
   /** The Task/Project page (lower-case) whose mounted view contains `el`, or `null`. */
   private readonly getEntityPageLowerAt = (el: Element): string | null => {
     const views = [this.mountedMain, ...this.mountedSidebarEntities.values()]
@@ -1163,6 +1172,7 @@ export class PageViewsManager {
     this.mountedMain = mounted
     this.applyPageClasses(pageEl, entity)
     this.renderEntityView(mounted, entity, this.mainEntityUi, true)
+    this.ctx.onEntityPageOpened?.(entity.originalName)
   }
 
   /**
@@ -1197,7 +1207,11 @@ export class PageViewsManager {
     mounted: MountedView | null | undefined,
     lower: string
   ): TaskRecord | ProjectRecord | null {
-    const isSamePage = (e: EntityRecord) => sameUuid(mounted?.pageUuid, e.uuid)
+    // Through the store, since the page may have been re-indexed under a new uuid (T-21294).
+    const isSamePage = (e: EntityRecord) =>
+      Boolean(mounted?.pageUuid) &&
+      (sameUuid(mounted?.pageUuid, e.uuid) ||
+        sameUuid(this.ctx.store.getEntityByUuid(mounted?.pageUuid)?.uuid, e.uuid))
     let entity = this.ctx.store.getEntityByPageName(lower)
     if (!entity && mounted?.pageUuid) {
       const wanted = parseEntityPageName(lower)
@@ -2059,6 +2073,7 @@ export class PageViewsManager {
     // The entity header shows the title; the item's own header (outside the region) stays.
     contentRegion.classList.add('latm-hidden-native-title')
     this.renderEntityView(entry, entity, entry.ui, true)
+    this.ctx.onEntityPageOpened?.(entity.originalName)
   }
 
   private unmountSidebarEntity(itemEl: HTMLElement): void {

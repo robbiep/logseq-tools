@@ -56,7 +56,7 @@ describe('createFakeLogseq', () => {
     })
     expect(await fake.Editor.getPage(page!.uuid)).toMatchObject({ originalName: 'Tasks/(T-1) Alpha' })
 
-    const tree = await fake.Editor.getPageBlocksTree('Tasks/(T-1) Alpha')
+    const tree = (await fake.Editor.getPageBlocksTree('Tasks/(T-1) Alpha'))!
     expect(tree.map((b) => b.content)).toEqual(['status:: Todo', 'Parent'])
     expect(tree[0]['preBlock?']).toBe(true)
     expect((tree[1].children as Array<{ content: string }>).map((c) => c.content)).toEqual([

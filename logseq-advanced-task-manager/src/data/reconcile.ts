@@ -18,7 +18,7 @@ import { isBlockActivelyEditing } from './editingState'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import { linkTargetClause } from './linkQuery'
 import type { EntityMutations } from './mutations'
-import { isPageConfirmedEmpty } from './pageEmptiness'
+import { findReindexedPage, isPageConfirmedEmpty } from './pageEmptiness'
 import type { TaskManagerStore } from './store'
 import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
 
@@ -585,9 +585,17 @@ export class TicketReconciler {
       // Canonical still exists only as the same page: a uuid-less leftover Logseq keeps at its
       // old name after a native rename (or the renamed page itself answering to the link) means
       // it moved, i.e. an external rename, never a conflict or a stub to delete (M-07).
+      // Re-indexed under a new uuid (T-21294), it did not move.
+      const canonicalReindexed =
+        canonical.uuid && canonicalPage?.uuid && !sameUuid(canonicalPage.uuid, canonical.uuid)
+          ? await findReindexedPage(canonical.uuid, canonical.originalName)
+          : null
+      if (stale()) return
       const canonicalStillExists =
         Boolean(canonicalPage?.uuid) &&
-        (!canonical.uuid || sameUuid(canonicalPage?.uuid, canonical.uuid)) &&
+        (!canonical.uuid ||
+          sameUuid(canonicalPage?.uuid, canonical.uuid) ||
+          canonicalReindexed !== null) &&
         !sameUuid(targetPage?.uuid, canonical.uuid)
 
       const decision = classifyEditedLinkCollision({

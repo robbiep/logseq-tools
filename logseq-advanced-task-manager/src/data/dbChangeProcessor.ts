@@ -8,6 +8,7 @@ import type { PageIndex } from './pageIndex'
 import type { TicketReconciler } from './reconcile'
 import type { TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
+import { sameUuid } from './uuid'
 
 /** Stage names passed to `onStageError`, in pipeline order. */
 export type DbChangeStage =
@@ -34,6 +35,8 @@ export interface DbChangeProcessorDeps {
     | 'refreshPages'
     | 'dropUnconfirmedWrites'
     | 'acceptContentSignature'
+    | 'forgetContentBaselines'
+    | 'hydrate'
     | 'batch'
   >
   mutations: Pick<
@@ -62,6 +65,14 @@ export interface DbChangeProcessorDeps {
   debounceMs?: number
 }
 
+/** What the store knew about a page before the user's edit, to tell whether they changed its status. */
+interface StatusBaseline {
+  /** `undefined`: unknown, so no status change is recorded. */
+  status: string | undefined
+  /** The page's uuid at that time. A new one means its file changed outside Logseq (T-21294). */
+  uuid: string | undefined
+}
+
 /**
  * An entity page whose `edited::` / `status-changed::` stamp (and status history entry) waits
  * because one of its changed blocks was being edited when its batch ran.
@@ -69,7 +80,7 @@ export interface DbChangeProcessorDeps {
 interface DeferredEditedPage {
   pageName: string
   /** Status before the first deferred keystroke; never overwritten by partial statuses. */
-  initialStatus: string | undefined
+  initial: StatusBaseline
   /** Changed blocks of the page seen while deferred; editing any of them keeps it deferred. */
   blockUuids: Set<string>
   /** Those whose latest change was not an undo/redo. None left: nothing to stamp any more. */
@@ -331,6 +342,70 @@ export class DbChangeProcessor {
   }
 
   /**
+   * Reads `pageNames` again because their files changed outside Logseq (T-21294,
+   * `ExternalSyncController`; such changes never reach `enqueue`), with `hydrate` as one read of the
+   * whole graph. Resolves whether that worked.
+   *
+   * Never stamps `edited::` / `status-changed::`: a page Logseq re-indexed (new uuid) has its
+   * content accepted as is (U-7), and a stamp still deferred for it records no status change made
+   * elsewhere. Runs in the same chain as the batches, after the user's own edits received so far, so
+   * those are still compared with the state before them.
+   */
+  public refreshExternalPages(
+    pageNames: string[],
+    opts: { hydrate?: boolean } = {}
+  ): Promise<boolean> {
+    if (this.destroyed) return Promise.resolve(false)
+    if (this.debounceTimer) void this.flush()
+    const gen = this.generation
+    const run = this.queue.then(() =>
+      this.deps.store.batch(() => this.readExternalPages(pageNames, gen, opts.hydrate === true))
+    )
+    this.queue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run.catch((err: unknown) => {
+      // In the background and tried again: no toast.
+      if (!isGraphChangedError(err)) {
+        console.warn('[logseq-advanced-task-manager] reading externally changed pages failed:', err)
+      }
+      return false
+    })
+  }
+
+  private async readExternalPages(
+    pageNames: string[],
+    gen: number,
+    hydrate: boolean
+  ): Promise<boolean> {
+    const { store } = this.deps
+    const epoch = store.graphEpoch
+    const isStale = () => this.destroyed || this.generation !== gen || store.graphEpoch !== epoch
+    if (isStale()) return false
+    const uuidsBefore = new Map(
+      pageNames.map((name) => [name, store.getEntityByPageName(name)?.uuid])
+    )
+    if (hydrate) {
+      if (!(await store.hydrate()).ok || isStale()) return false
+      // Only properties were read, not the content the baselines are about.
+      store.forgetContentBaselines(pageNames)
+    } else {
+      await store.refreshPages(pageNames)
+      if (isStale()) return false
+    }
+    for (const name of pageNames) {
+      const entity = store.getEntityByPageName(name)
+      if (!entity || sameUuid(entity.uuid, uuidsBefore.get(name))) continue
+      const deferred = this.deferredEditedPages.get(name.toLowerCase())
+      if (deferred) deferred.initial = { status: entity.status, uuid: entity.uuid }
+      // Not while an edit of the user's waits to be judged: the page was read with it.
+      else if (!hydrate && !this.debounceTimer) store.acceptContentSignature(name)
+    }
+    return true
+  }
+
+  /**
    * Re-check the deferred edited pages after `delayMs` (called on editor `focusout` and route
    * changes) and stamp those no longer being edited. Pages still being edited keep being
    * re-checked (fast, then slow) in case Logseq leaves edit mode without a `focusout`.
@@ -514,9 +589,10 @@ export class DbChangeProcessor {
     }
 
     // Snapshot statuses before `refreshPages` so hand-edited `status::` changes are detected.
-    const statusBefore = new Map<string, string | undefined>()
+    const statusBefore = new Map<string, StatusBaseline>()
     for (const pageName of editedPageBatch) {
-      statusBefore.set(pageName, store.getEntityByPageName(pageName)?.status)
+      const entity = store.getEntityByPageName(pageName)
+      statusBefore.set(pageName, { status: entity?.status, uuid: entity?.uuid })
     }
 
     if (pageBatch.length > 0) {
@@ -586,7 +662,7 @@ export class DbChangeProcessor {
    */
   private async processEditedPages(
     editedPageBatch: string[],
-    statusBefore: Map<string, string | undefined>,
+    statusBefore: Map<string, StatusBaseline>,
     pageBlocks: Map<string, Set<string>>,
     batchEditedUuids: ReadonlySet<string>,
     runStage: StageRunner
@@ -605,11 +681,14 @@ export class DbChangeProcessor {
           if (batchEditedUuids.has(uuid)) editedUuids.add(uuid)
         }
         // The baseline is the status from before editing started, never a partial one.
-        const initialStatus = deferred ? deferred.initialStatus : statusBefore.get(pageName)
+        const initial = this.currentBaseline(
+          pageName,
+          deferred?.initial ?? statusBefore.get(pageName)
+        )
         if (await isAnyBlockActivelyEditing(Array.from(blockUuids), this.deps.getHostDoc())) {
           this.deferredEditedPages.set(lower, {
             pageName,
-            initialStatus,
+            initial,
             blockUuids,
             editedUuids,
           })
@@ -617,7 +696,7 @@ export class DbChangeProcessor {
           return
         }
         this.deferredEditedPages.delete(lower)
-        await this.touchSettledPage(pageName, initialStatus)
+        await this.touchSettledPage(pageName, initial)
       })
       if (!ok) return false
     }
@@ -647,7 +726,7 @@ export class DbChangeProcessor {
         return false
       }
       const ok = await runStage('touch-edited', () =>
-        this.touchSettledPage(entry.pageName, entry.initialStatus)
+        this.touchSettledPage(entry.pageName, this.currentBaseline(entry.pageName, entry.initial))
       )
       if (!ok) return false
     }
@@ -655,8 +734,21 @@ export class DbChangeProcessor {
     return true
   }
 
-  /** Stamp `pageName`, passing `baselineStatus` as `previousStatus` only if the status changed. */
-  private touchSettledPage(pageName: string, baselineStatus: string | undefined): Promise<unknown> {
+  /**
+   * `baseline`, with its status unknown if the page was re-indexed since (T-21294): its file changed
+   * outside Logseq too, so another status now is no proof that the user changed it.
+   */
+  private currentBaseline(pageName: string, baseline: StatusBaseline | undefined): StatusBaseline {
+    const uuid = this.deps.store.getEntityByPageName(pageName)?.uuid
+    if (baseline && (!uuid || !baseline.uuid || sameUuid(uuid, baseline.uuid))) return baseline
+    return { status: undefined, uuid }
+  }
+
+  /** Stamp `pageName`, passing the baseline as `previousStatus` only if the status changed. */
+  private touchSettledPage(
+    pageName: string,
+    { status: baselineStatus }: StatusBaseline
+  ): Promise<unknown> {
     const nextStatus = this.deps.store.getEntityByPageName(pageName)?.status
     return this.deps.mutations.touchEditedTimeIfNeeded(pageName, {
       previousStatus:
