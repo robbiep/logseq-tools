@@ -116,7 +116,7 @@ const SURFACE_ID_ATTRS = ['data-latm-task-ticket', 'data-latm-project-ticket'] a
  */
 export function findCurrentTrigger(key: string): HTMLElement | null {
   const opened = getPopoverTrigger(key)
-  if (!opened?.control) return null
+  if (!opened || (!opened.control && !opened.anchorPart)) return null
   const { surface, surfaceKind, mount, control, anchorPart } = opened
   let surfaces = [surface]
   if (!surface.isConnected) {
@@ -128,8 +128,10 @@ export function findCurrentTrigger(key: string): HTMLElement | null {
   const found: HTMLElement[] = []
   for (const el of surfaces) {
     // Several controls of one surface are parts of the same trigger: the first one shown counts.
-    const match = [el, ...el.querySelectorAll(CONTROL_SELECTOR)]
-      .filter((c) => controlKey(c) === control)
+    const controls = control
+      ? [el, ...el.querySelectorAll(CONTROL_SELECTOR)].filter((c) => controlKey(c) === control)
+      : [el]
+    const match = controls
       .map((c) => (anchorPart ? c.querySelector(anchorPart) ?? c.closest(anchorPart) : c) as HTMLElement | null)
       .find((c) => visibleAnchorRect(c) !== null)
     if (match) found.push(match)
@@ -145,6 +147,9 @@ export function findCurrentTrigger(key: string): HTMLElement | null {
 export function togglePicker(anchor: HTMLElement, id: string, open: () => void): void {
   if (anchor.matches(MENU_ANCHOR_SELECTOR)) {
     open()
+    // Only for `findCurrentTrigger`: no `control` and an id of its own, so no click dismisses it.
+    const surface = describeSurface(anchor)
+    setPopoverTrigger(anchor, { id: `menu:${id}`, control: null, anchorPart: MENU_ANCHOR_SELECTOR, ...surface })
     return
   }
   const clicked = describeTrigger(anchor, id)

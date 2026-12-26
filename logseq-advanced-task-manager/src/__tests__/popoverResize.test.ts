@@ -218,6 +218,29 @@ describe('a popover that changes size after it was placed', () => {
     expect(FakeResizeObserver.live()).toHaveLength(0)
   })
 
+  it('stays where it is when the page scrolled its trigger away, moved only as far as needed', () => {
+    const trigger = addTrigger(780, 400)
+    openPriority(toAnchorRect(trigger))
+    place(trigger, [780, -300])
+    popSize = () => ({ width: 290, height: 150 })
+    FakeResizeObserver.fireAll()
+    expect(at()).toEqual([1000 - 290 - 10, under(780, 400)[1]])
+  })
+
+  it('grows from where a resize left it once its trigger is gone', () => {
+    const trigger = addTrigger(700, 300)
+    openPriority(toAnchorRect(trigger))
+    trigger.remove()
+    resize(600, 800)
+    resize(1000, 800)
+    const [left, top] = at()
+    expect(left).toBeLessThan(700)
+    popSize = () => ({ width: 200, height: 600 })
+    FakeResizeObserver.fireAll()
+    expect(at()).toEqual([left, 800 - 600 - 10])
+    expect(top).toBeGreaterThan(at()[1])
+  })
+
   it('without its trigger it moves only as far as needed', () => {
     openPriority({ left: 700, top: 500, right: 700, bottom: 500 })
     popSize = () => ({ width: 200, height: 320 })
@@ -355,6 +378,21 @@ describe('triggers rendered again while their popover is open', () => {
     place(handle, [100, 100])
     resize(700, 800)
     expect(at()).toEqual(under(100, 100))
+  })
+
+  it('a picker opened from the actions menu: the new handle', () => {
+    renderRows()
+    const handle = '[data-latm-task-ticket="T-1"] .latm-drag-handle'
+    place(handle, [500, 100])
+    openEntityContextMenu(ctx, task, container.querySelector<HTMLElement>(handle)!)
+    document.querySelector<HTMLElement>('[data-latm-menu-item="edit-properties"]')!.click()
+    document.querySelector<HTMLElement>('[data-latm-menu-item="labels"]')!.click()
+    expect(popover().querySelector('input')).not.toBeNull()
+    container.replaceChildren()
+    renderRows()
+    place(handle, [300, 200])
+    resize(800, 800)
+    expect(at()).toEqual(under(300, 200))
   })
 
   it.each(['filter', 'display'])('the Hub %s popover: the new button', (kind) => {

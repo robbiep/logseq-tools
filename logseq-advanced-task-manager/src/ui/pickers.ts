@@ -78,7 +78,8 @@ export function createBasePopover(
 ): {
   pop: HTMLDivElement
   close: () => void
-  reposition: () => void
+  /** `at`: where the trigger is now, for a caller that re-rendered it. */
+  reposition: (at?: AnchorRect) => void
   /**
    * Starts the outside-mousedown / `Esc` handling. `onEscape` runs before `Esc` closes the popover;
    * returning `true` keeps it open (`Esc` closed something inside it). `onKey` sees every other keydown (document,
@@ -173,8 +174,8 @@ export function createBasePopover(
     findTrigger: options.findTrigger,
     selfPlaced: options.selfPlaced,
   })
-  const reposition = () => {
-    if (!closed) placement.reposition()
+  const reposition = (at?: AnchorRect) => {
+    if (!closed) placement.reposition(at)
   }
   pop.style.visibility = 'visible'
   unregisterPopover = registerActivePopover(key, close, {

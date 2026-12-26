@@ -51,16 +51,19 @@ export interface AnchorPopoverOptions {
 }
 
 export interface AnchoredPopover {
-  /** Places the popover again, e.g. after its size changed, where its trigger last was. */
-  reposition: () => void
+  /** Places the popover again, e.g. once filled: at `at` if given, else where its trigger last was. */
+  reposition: (at?: AnchorRect) => void
   /** Stops following. Call it when the popover closes. */
   destroy: () => void
 }
 
 /**
- * Places `pop` (already in the document) at `anchor` and has it follow its trigger on window resizes,
- * and when it grows out of the window (filled after it was placed, or edited). While the trigger can't be found, has no box (hidden), or never existed (`anchor` without
- * `el`: a menu opened at the pointer), the popover stays put, moved only as far as the window needs.
+ * Places `pop` (already in the document) at `anchor` and has it follow its trigger on window resizes.
+ * While the trigger can't be found, has no box (hidden), or never existed (`anchor` without `el`: a
+ * menu opened at the pointer), the popover stays put, moved only as far as the window needs.
+ *
+ * When it grows out of the window (filled after it was placed, or edited) it is placed again where
+ * its trigger last was, not where it is now: the page may have scrolled under the open popover.
  */
 export function anchorPopover(
   doc: Document,
@@ -69,20 +72,26 @@ export function anchorPopover(
   opts: AnchorPopoverOptions = {}
 ): AnchoredPopover {
   let current = anchor
-  const reposition = () => positionAnchoredElement(doc, pop, current)
+  /** A resize found no trigger, so `current` is out of date: only keep the popover in the window. */
+  let lost = false
+  const reposition = (at?: AnchorRect) => {
+    if (at) {
+      current = at
+      lost = false
+    }
+    if (lost) keepInViewport(doc, pop)
+    else positionAnchoredElement(doc, pop, current)
+  }
 
   const follow = () => {
     const next =
-      anchor.el &&
-      (visibleAnchorRect(anchor.el) ??
-        visibleAnchorRect(opts.findTrigger?.()) ??
-        visibleAnchorRect(opts.key === undefined ? null : findCurrentTrigger(opts.key)))
-    if (next) {
-      current = next
-      reposition()
-    } else {
-      keepInViewport(doc, pop)
-    }
+      (anchor.el &&
+        (visibleAnchorRect(anchor.el) ??
+          visibleAnchorRect(opts.findTrigger?.()) ??
+          visibleAnchorRect(opts.key === undefined ? null : findCurrentTrigger(opts.key)))) ??
+      undefined
+    lost = !next
+    reposition(next)
   }
 
   reposition()
@@ -90,7 +99,9 @@ export function anchorPopover(
   const stopFollowing = onWindowResize(doc, follow)
   // Reported before the new size is painted, so the popover never shows outside the window.
   const sizeObserver = observeElementResize(pop, () => {
-    if (!isInViewport(doc, pop)) follow()
+    if (isInViewport(doc, pop)) return
+    if (anchor.el) reposition()
+    else keepInViewport(doc, pop)
   })
   return {
     reposition,

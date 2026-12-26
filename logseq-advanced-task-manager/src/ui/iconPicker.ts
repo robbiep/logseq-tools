@@ -225,7 +225,7 @@ export function openIconPicker(
   pop.style.left = '0px'
   pop.style.top = '0px'
   doc.body.appendChild(pop)
-  stopFollowing = anchorPopover(doc, pop, anchor, { key: POPOVER_KEYS.icon }).destroy
+  stopFollowing = anchorPopover(doc, pop, anchor).destroy
   pop.style.visibility = 'visible'
 
   unregisterPopover = registerActivePopover(POPOVER_KEYS.icon, close, { doc })
