@@ -54,6 +54,53 @@ describe('entity header shell', () => {
     return e
   }
 
+  describe('breadcrumb copy button (T-21301)', () => {
+    const copyButtons = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy page reference"]'))
+
+    it.each(['task', 'project'] as const)('copies the %s page reference without navigating', (kind) => {
+      if (kind === 'task') renderTask()
+      else renderProject()
+      const record = kind === 'task' ? task : project
+      const onContainerClick = vi.fn()
+      container.addEventListener('click', onContainerClick)
+      expect(copyButtons()).toHaveLength(1)
+      expect(copyButtons()[0]!.previousElementSibling?.textContent).toBe(record.ticketId)
+
+      copyButtons()[0]!.click()
+      // No toast overrides: the same default toasts as the menu's "Copy page reference".
+      expect(vi.mocked(ctx.copyToClipboard).mock.calls).toEqual([[`[[${record.originalName}]]`]])
+      expect(ctx.openPage).not.toHaveBeenCalled()
+      expect(onContainerClick).not.toHaveBeenCalled()
+      expect(titleInput()).toBeNull()
+    })
+
+    it("copies the task's own reference when it has a project and a parent task", () => {
+      const parent = createTaskRecord({ numericId: 7, title: 'Parent', status: 'Todo', project: project.originalName })
+      const child = createTaskRecord({
+        numericId: 8,
+        title: 'Child',
+        status: 'Todo',
+        project: project.originalName,
+        parentTask: parent.originalName,
+      })
+      ctx.store = createMockStore({ tasks: [parent, child], projects: [project] })
+      renderTask(child)
+      expect(container.querySelector('[data-latm-breadcrumb-ancestors="2"]')).not.toBeNull()
+      expect(copyButtons()).toHaveLength(1)
+      copyButtons()[0]!.click()
+      expect(ctx.copyToClipboard).toHaveBeenCalledWith('[[Tasks/(T-8) Child]]')
+    })
+
+    it('copies the current name after a rename the header has not re-rendered for', () => {
+      renderProject()
+      const renamed = createProjectRecord({ numericId: 2, title: 'Relaunch', status: 'Active' })
+      vi.spyOn(ctx.store, 'getEntityByUuid').mockReturnValue(renamed)
+      copyButtons()[0]!.click()
+      expect(ctx.copyToClipboard).toHaveBeenCalledWith('[[Projects/(P-2) Relaunch]]')
+    })
+  })
+
   describe.each(['task', 'project'] as const)('%s title', (kind) => {
     beforeEach(() => (kind === 'task' ? renderTask() : renderProject()))
 

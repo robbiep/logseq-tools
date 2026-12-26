@@ -375,6 +375,17 @@ describe('the DOM observer', () => {
 })
 
 describe('editing', () => {
+  it('is dismissed by Escape without focus', async () => {
+    await setup(TASK_REFS)
+    await shown('c1')
+    type(openEdit('c1'), 'changed')
+    ;(document.activeElement as HTMLElement).blur()
+    press(document.body, 'Escape')
+    expect(line('c1')!.querySelector('textarea')).toBeNull()
+    expect(text('c1')).toBe('See Jane')
+    expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
+  })
+
   it('saves the new text and stamps edited::', async () => {
     await setup(TASK_REFS)
     await shown('c1')

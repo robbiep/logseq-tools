@@ -7,6 +7,11 @@ import { isTriggerPress } from './pickerToggle'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import { ListNavigation } from './listNavigation'
 
+/** Statuses the picker shows at most, plus their group headings, before its list scrolls (T-21300). */
+export const STATUS_PICKER_VISIBLE_STATUSES = 9
+/** Height of those statuses and headings, set on the list; `styles.ts` also caps the list by the window height. */
+const ROWS_HEIGHT_VAR = '--latm-status-rows-height'
+
 export interface StatusPopoverOptions {
   entityType: EntityType
   statuses: StatusDefinition[]
@@ -24,6 +29,20 @@ export function hasActiveStatusPopover(): boolean {
 
 export function closeActiveStatusPopover(): void {
   closePopover(POPOVER_KEYS.status)
+}
+
+/**
+ * Limits `list` to its first `STATUS_PICKER_VISIBLE_STATUSES` statuses and the headings above
+ * them. Measured, since headings are shorter than statuses and themes change both; `list` must be
+ * in the document, scrolled to the top.
+ */
+function limitVisibleStatuses(doc: Document, list: HTMLElement, items: HTMLElement[]): void {
+  if (items.length <= STATUS_PICKER_VISIBLE_STATUSES) return
+  const lastVisible = items[STATUS_PICKER_VISIBLE_STATUSES - 1]
+  const height = lastVisible.getBoundingClientRect().bottom - list.getBoundingClientRect().top
+  if (!(height > 0)) return
+  const style = (doc.defaultView ?? window).getComputedStyle(list)
+  list.style.setProperty(ROWS_HEIGHT_VAR, `${height + (parseFloat(style.paddingBottom) || 0)}px`)
 }
 
 export function openStatusPopover(
@@ -166,6 +185,7 @@ export function openStatusPopover(
   pop.style.left = '0px'
   pop.style.top = '0px'
   doc.body.appendChild(pop)
+  limitVisibleStatuses(doc, list, itemEls)
   positionAnchoredElement(doc, pop, anchor)
   pop.style.visibility = 'visible'
 

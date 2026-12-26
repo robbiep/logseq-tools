@@ -309,8 +309,7 @@ export function openEntityContextMenu(
         id: 'copy-reference',
         label: 'Copy page reference',
         icon: createUiIcon(doc, 'link', 14),
-        // Reports its own success or failure as a toast.
-        run: (e) => void ctx.copyToClipboard(toWikiLink(e.originalName)),
+        run: (e) => copyPageReference(ctx, e),
       },
     ]
     showView([[back], items], 1)
@@ -416,6 +415,32 @@ export function openEntityContextMenu(
     if (!opts.fromPointer) anchor.focus({ preventScroll: true })
   })
   showActions()
+}
+
+/** Copies `[[<page name>]]`; `copyToClipboard` reports success or failure as a toast. */
+function copyPageReference(ctx: UiContext, entity: EntityRecord): void {
+  void ctx.copyToClipboard(toWikiLink(entity.originalName))
+}
+
+/**
+ * The copy icon right of the current ticket pill in the Task / Project header breadcrumb: "Copy page
+ * reference" in one click (T-21301), for the page's name as cached when clicked.
+ */
+export function createCopyReferenceButton(ctx: UiContext, entity: EntityRecord): HTMLButtonElement {
+  const { doc } = ctx
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-icon-btn forbid-edit'
+  btn.title = 'Copy page reference'
+  btn.setAttribute('aria-label', 'Copy page reference')
+  btn.setAttribute('data-latm-copy-reference', '')
+  btn.appendChild(createUiIcon(doc, 'copy', 13))
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    copyPageReference(ctx, latestEntity(ctx, entity))
+  })
+  return btn
 }
 
 /** The `...` button of a Task / Project page header's identity row. */

@@ -20,6 +20,7 @@ import {
   renderGroupedList,
   type GroupedListOptions,
 } from './groupedList'
+import { bindHubSearchEscape } from './hubSearchEscape'
 import { createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
@@ -35,6 +36,7 @@ import {
   type ScrollPosition,
 } from './rowLayout'
 import { bindScrollShadows } from './scrollShadows'
+import { HUB_SEARCH_INPUT_ATTR } from './selectionController'
 import {
   renderTaskDisplayPopover,
   renderTaskFilterPopover,
@@ -143,7 +145,7 @@ export interface EntityTasksSectionOptions {
 
 export interface EntityTasksSection {
   el: HTMLElement
-  /** Unbinds the scroll shadows (re-render / unmount). */
+  /** Unbinds the list's observers and the search's `Escape` listener (re-render / unmount). */
   destroy: () => void
 }
 
@@ -403,14 +405,15 @@ function buildToggleButton(ctx: UiContext, opts: EntityTasksSectionOptions, coll
 
 /**
  * The Search button and the inline filter row it toggles right below `header` (mounted at once when
- * `ui` says so). `header` must already be in the section.
+ * `ui` says so). `header` must already be in `section`. `Escape` closes an open row wherever focus is,
+ * once nothing else needs the key (`bindHubSearchEscape`), until `destroy`.
  */
 function createInlineSearchController(
   doc: Document,
   opts: EntityTasksSectionOptions,
-  header: HTMLElement,
+  { section, header }: { section: HTMLElement; header: HTMLElement },
   refreshList: () => void
-): { button: HTMLButtonElement } {
+): { button: HTMLButtonElement; destroy: () => void } {
   const { ui } = opts
   const noun = opts.kind === 'project' ? 'tasks' : 'subtasks'
   const label = `Search ${noun}`
@@ -440,6 +443,7 @@ function createInlineSearchController(
     input.type = 'text'
     input.className = 'latm-search-input forbid-edit'
     input.setAttribute('data-latm-tasks-search-input', '')
+    input.setAttribute(HUB_SEARCH_INPUT_ATTR, 'true')
     input.placeholder = `Search ${noun}...`
     input.setAttribute('aria-label', label)
     input.value = ui.search ?? ''
@@ -457,11 +461,6 @@ function createInlineSearchController(
       refreshList()
     }
     input.addEventListener('input', () => setQuery(input.value))
-    input.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      close()
-    })
     clearBtn.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -477,7 +476,7 @@ function createInlineSearchController(
   }
 
   // Closing resets the query: the list shows every task again.
-  const close = () => {
+  const close = (focusButton: boolean) => {
     const hadQuery = Boolean(ui.search)
     ui.search = ''
     ui.searchOpen = false
@@ -485,13 +484,13 @@ function createInlineSearchController(
     openRow = null
     syncButton()
     if (hadQuery) refreshList()
-    button.focus()
+    if (focusButton) button.focus()
   }
 
   button.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    if (openRow) close()
+    if (openRow) close(true)
     else {
       ui.searchOpen = true
       mountRow().focus()
@@ -500,7 +499,15 @@ function createInlineSearchController(
 
   if (ui.searchOpen || ui.search) mountRow()
   else syncButton()
-  return { button }
+
+  const destroy = bindHubSearchEscape(doc, {
+    owner: opts.owner,
+    searchEl: section,
+    isActive: () => openRow !== null,
+    // Focus outside the row stays put: moving it could scroll the page away from where the user is.
+    clear: () => close(openRow?.contains(doc.activeElement) ?? false),
+  })
+  return { button, destroy }
 }
 
 /**
@@ -642,7 +649,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
   let buttons: LiveSection['buttons'] = null
 
   if (!collapsed) {
-    const search = createInlineSearchController(doc, opts, header, () => refreshList())
+    const search = createInlineSearchController(doc, opts, { section, header }, () => refreshList())
     const badge = doc.createElement('span')
     badge.className = 'latm-icon-action-badge latm-tabular-nums'
     badge.setAttribute('data-latm-tasks-filter-count', '')
@@ -702,6 +709,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
 
     refreshList()
     destroy = () => {
+      search.destroy()
       shadows.destroy()
       listObserver?.disconnect()
       tableScroll.destroy()
