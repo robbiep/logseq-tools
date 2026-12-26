@@ -505,6 +505,7 @@ describe('Page link picker', () => {
     click('[data-latm-label-remove="Acme"]')
     expect(save).toHaveBeenLastCalledWith(['Zed', 'Beta'])
     click('[data-latm-labels-clear]')
+    click('[data-latm-picker-clear-confirm]')
     expect(save).toHaveBeenLastCalledWith(null)
     expect(selectedNames()).toEqual([])
 
