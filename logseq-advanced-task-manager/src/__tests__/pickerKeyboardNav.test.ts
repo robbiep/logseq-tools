@@ -266,6 +266,45 @@ describe('status picker', () => {
     key(document.body, 'ArrowDown')
     expect(active()[0]!.dataset.statusName).toBe('TODO')
   })
+
+  it.each([
+    { statuses: 9, height: '' },
+    // 3 headings (20px) + 9 statuses (30px) + 4px bottom padding; the 10th status scrolls.
+    { statuses: 10, height: '334px' },
+  ])('limits the list to 9 statuses plus their headings ($statuses statuses)', ({ statuses, height }) => {
+    const defaults = DEFAULT_SETTINGS.taskStatuses
+    const extra = Array.from({ length: statuses - defaults.length }, (_, i) => ({
+      ...defaults[0],
+      name: `Extra ${i}`,
+      isDefault: false,
+    }))
+    // jsdom has no layout: stack the headings and statuses from the top of the list.
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      const rows = Array.from(document.querySelectorAll('[role="group"] > *'))
+      const bottom = rows
+        .slice(0, rows.indexOf(this) + 1)
+        .reduce((sum, row) => sum + (row.getAttribute('role') === 'option' ? 30 : 20), 0)
+      return { top: 0, bottom, width: 0, height: 0 } as DOMRect
+    })
+    const style = document.createElement('style')
+    style.textContent = '.latm-popover-list { padding: 4px; }'
+    document.body.appendChild(style)
+    try {
+      openStatusPopover(document, ANCHOR, {
+        entityType: 'task',
+        statuses: [...defaults, ...extra],
+        currentStatus: 'TODO',
+        onSelect: vi.fn(),
+      })
+      const list = document.querySelector<HTMLElement>('[role="listbox"] .latm-popover-list')!
+      expect(document.querySelectorAll('[role="group"] > *')).toHaveLength(statuses + 3)
+      expect(list.style.getPropertyValue('--latm-status-rows-height')).toBe(height)
+    } finally {
+      rect.mockRestore()
+    }
+  })
 })
 
 describe('project picker', () => {

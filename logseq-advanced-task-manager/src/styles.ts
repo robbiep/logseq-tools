@@ -1155,9 +1155,9 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   user-select: none;
 }
 
-/* Status picker groups (T-21293); taller than other lists so the default statuses and their headings fit. */
+/* Status picker groups (T-21293). With more than 9 statuses, ui/statusPopover.ts sets the height that shows 9 (T-21300). */
 .latm-status-popover .latm-popover-list {
-  max-height: min(380px, 60vh);
+  max-height: min(var(--latm-status-rows-height, 60vh), 60vh);
 }
 
 .latm-status-popover-group {
