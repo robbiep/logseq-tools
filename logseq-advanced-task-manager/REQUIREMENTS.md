@@ -375,7 +375,7 @@ Applies anywhere a rendered `a.page-ref` links to a Task (`Tasks/(T-N) ...`) or 
 - **Interactions:**
   - **Click `<status indicator>`:**
     - `event.preventDefault()` + `event.stopPropagation()` (does NOT open the page or enter block edit mode).
-    - Opens an anchored **Status Picker Popover** listing all configured statuses for that entity type (Tasks or Projects), with the current status marked (bold + check) and full keyboard navigation (`ArrowUp`/`ArrowDown`, `Enter`, `Escape`). Like every list picker (U-66) it opens with no row highlighted; the arrows move the highlight (wrapping) and `Enter` picks the highlighted status.
+    - Opens an anchored **Status Picker Popover** listing all configured statuses for that entity type (Tasks or Projects) under `Backlog`, `Active` and `Closed` status group headings (groups without statuses show no heading; headings can't be highlighted or picked), with the current status marked (bold + check) and full keyboard navigation (`ArrowUp`/`ArrowDown`, `Enter`, `Escape`). Like every list picker (U-66) it opens with no row highlighted; the arrows move the highlight (wrapping) and `Enter` picks the highlighted status.
     - Selecting a status writes `status::` to the target page, triggers linked `TODO` sync if applicable, updates the in-memory store, and immediately refreshes **all** rendered pills for that Task/Project across main view and right sidebar.
   - **Click `[T-42] Call dad` (or pill body):**
     - Navigates to the Task/Project page (`logseq.App.pushState('page', { name })`).

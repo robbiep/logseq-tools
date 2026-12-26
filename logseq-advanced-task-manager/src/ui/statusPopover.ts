@@ -1,5 +1,5 @@
 import type { EntityType, StatusDefinition, StatusGroupDefinition } from '../model/types'
-import { orderStatusesByGroup } from '../model/workflows'
+import { groupStatusesByStatusGroup, SETTINGS_STATUS_GROUP_ORDER } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
 import { createPropertyActionBar, type PropertyDialogActions } from './propertyActions'
 import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
@@ -78,47 +78,66 @@ export function openStatusPopover(
     opts.onClose?.()
   }
 
-  const sequentialStatuses = orderStatusesByGroup(opts.statuses)
-  for (const st of sequentialStatuses) {
-    const isCurrent = st.name.toLowerCase() === opts.currentStatus.toLowerCase()
+  // One labelled group per status group with statuses (T-21293). Headings aren't in `itemEls`, so
+  // keyboard and hover navigation skip them; `aria-label` on the group announces its name.
+  const sections = groupStatusesByStatusGroup(
+    opts.entityType,
+    opts.statuses,
+    SETTINGS_STATUS_GROUP_ORDER
+  )
+  for (const { group, statuses } of sections) {
+    const groupEl = doc.createElement('div')
+    groupEl.className = 'latm-status-popover-group'
+    groupEl.setAttribute('role', 'group')
+    groupEl.setAttribute('aria-label', group.name)
 
-    const btn = doc.createElement('button')
-    btn.type = 'button'
-    btn.className = 'latm-popover-item forbid-edit'
-    btn.setAttribute('role', 'option')
-    btn.setAttribute('aria-selected', isCurrent ? 'true' : 'false')
-    btn.dataset.statusName = st.name
-    if (isCurrent) btn.classList.add('latm-popover-item-selected')
+    const heading = doc.createElement('div')
+    heading.className = 'latm-popover-section-label'
+    heading.setAttribute('aria-hidden', 'true')
+    heading.textContent = group.name
+    groupEl.appendChild(heading)
 
-    const icon = createStatusIcon(doc, st.icon, st.color, 14)
-    const label = doc.createElement('span')
-    label.className = 'latm-popover-item-label'
-    label.textContent = st.name
+    for (const st of statuses) {
+      const isCurrent = st.name.toLowerCase() === opts.currentStatus.toLowerCase()
 
-    btn.append(icon, label)
+      const btn = doc.createElement('button')
+      btn.type = 'button'
+      btn.className = 'latm-popover-item forbid-edit'
+      btn.setAttribute('role', 'option')
+      btn.setAttribute('aria-selected', isCurrent ? 'true' : 'false')
+      btn.dataset.statusName = st.name
+      if (isCurrent) btn.classList.add('latm-popover-item-selected')
 
-    if (isCurrent) {
-      const checkWrap = doc.createElement('span')
-      checkWrap.className = 'latm-popover-item-check'
-      checkWrap.appendChild(createUiIcon(doc, 'check', 13))
-      btn.appendChild(checkWrap)
+      const icon = createStatusIcon(doc, st.icon, st.color, 14)
+      const label = doc.createElement('span')
+      label.className = 'latm-popover-item-label'
+      label.textContent = st.name
+
+      btn.append(icon, label)
+
+      if (isCurrent) {
+        const checkWrap = doc.createElement('span')
+        checkWrap.className = 'latm-popover-item-check'
+        checkWrap.appendChild(createUiIcon(doc, 'check', 13))
+        btn.appendChild(checkWrap)
+      }
+
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+      })
+
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        close()
+        opts.onSelect(st.name)
+      })
+
+      itemEls.push(btn)
+      groupEl.appendChild(btn)
     }
-
-
-    btn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-    })
-
-    btn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      close()
-      opts.onSelect(st.name)
-    })
-
-    itemEls.push(btn)
-    list.appendChild(btn)
+    list.appendChild(groupEl)
   }
 
   const onOutside = (e: MouseEvent) => {
