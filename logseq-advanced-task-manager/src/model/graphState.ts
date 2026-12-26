@@ -460,7 +460,9 @@ function mergeRecordForWrite<V>(
 
 /**
  * 3-way merge of an id-keyed view list (`savedViews`, `projectSavedViews`), in disk
- * order with local additions appended:
+ * order with local additions appended, or, if the list was reordered locally, in local order
+ * with external additions appended (T-21299). Only views in both base and local count as
+ * reordered, so a view both added and moved before its first write is still appended:
  * - a view deleted locally (in base, not in local) is dropped;
  * - a view in base keeps local's version if local changed it, otherwise disk's;
  * - a view added only on disk is kept unless its (case-insensitive) name collides
@@ -505,7 +507,13 @@ function mergeViewListForWrite<V>(
     out.push(localView)
     placed.add(idOf(localView))
   }
-  return out
+
+  const baseOrder = base.map(idOf).filter((id) => localById.has(id))
+  const localOrder = local.map(idOf).filter((id) => baseById.has(id))
+  if (sameJson(baseOrder, localOrder)) return out
+  const localIndex = new Map(local.map((v, i) => [idOf(v), i]))
+  const rank = (v: V): number => localIndex.get(idOf(v)) ?? local.length
+  return out.sort((a, b) => rank(a) - rank(b))
 }
 
 /**

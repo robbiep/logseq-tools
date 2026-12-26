@@ -1,6 +1,8 @@
 import {
   computeSavedViewsOverflowLayout,
   formatSavedViewTabLabel,
+  moveSavedView,
+  type SavedViewDrop,
 } from '../model/views'
 import { createUiIcon } from './icons'
 import {
@@ -9,6 +11,7 @@ import {
   stopEvents,
   toAnchorRect,
 } from './popoverPosition'
+import { bindSavedViewsReorder } from './savedViewsReorder'
 
 export interface SavedViewsBarItem {
   id: string
@@ -49,8 +52,11 @@ export interface CreateSavedViewsBarOptions<TView extends SavedViewsBarItem> {
   onRenameView: (view: TView, trimmedName: string) => void
   onDuplicateView: (view: TView) => TView | null | undefined
   onDeleteView: (view: TView) => void
+  /** A view was dragged, on the tabs or in the picker, next to another one. */
+  onReorderView: (movedId: string, drop: SavedViewDrop) => void
   openPopover: OpenHubPopoverFn
   openSubPopover: OpenHubSubPopoverFn
+  closePopover: () => void
   closeSubPopover: () => void
 }
 
@@ -395,8 +401,16 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
       listContainer.className = 'latm-hub-pop-checks'
       listContainer.style.maxHeight = '260px'
 
+      // Rows sit in their own element so a drag can auto-scroll `listContainer` around them.
+      const rowsEl = doc.createElement('div')
+      rowsEl.className = 'latm-view-rows'
+      listContainer.appendChild(rowsEl)
+      let unbindReorder: (() => void) | null = null
+
       const renderViewRows = () => {
-        listContainer.textContent = ''
+        unbindReorder?.()
+        unbindReorder = null
+        rowsEl.textContent = ''
         const q = searchQuery.trim().toLowerCase()
         const filtered = q
           ? currentViews.filter((v) => v.name.toLowerCase().includes(q))
@@ -406,7 +420,7 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
           const empty = doc.createElement('div')
           empty.className = 'latm-settings-hint'
           empty.textContent = 'No saved views yet. Click "+ New view" to create one.'
-          listContainer.appendChild(empty)
+          rowsEl.appendChild(empty)
           return
         }
 
@@ -414,7 +428,7 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
           const empty = doc.createElement('div')
           empty.className = 'latm-settings-hint'
           empty.textContent = `No views matching "${searchQuery.trim()}".`
-          listContainer.appendChild(empty)
+          rowsEl.appendChild(empty)
           return
         }
 
@@ -594,8 +608,26 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
             row.append(selectBtn, rowActions)
           }
 
-          listContainer.appendChild(row)
+          rowsEl.appendChild(row)
         }
+
+        // Not while searching (hidden views make the new place ambiguous) or renaming (the
+        // re-render after a drop would discard the typed name).
+        if (q || renamingViewId !== null) return
+        unbindReorder = bindSavedViewsReorder({
+          container: rowsEl,
+          itemAttr: 'data-latm-view-row',
+          axis: 'y',
+          viewIds: () => currentViews.map((v) => v.id),
+          ignoreSelector: '[data-latm-view-row-menu]',
+          inPopover: true,
+          onDragStart: opts.closeSubPopover,
+          onReorder: (movedId, drop) => {
+            currentViews = [...moveSavedView(currentViews, movedId, drop)]
+            opts.onReorderView(movedId, drop)
+            renderViewRows()
+          },
+        })
       }
 
       renderViewRows()
@@ -820,7 +852,8 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
       moreBtn.title = `Show ${computed.hiddenCount} more saved view${computed.hiddenCount === 1 ? '' : 's'}`
     }
 
-    shell.textContent = ''
+    for (const btn of tabMap.values()) btn.remove()
+    moreBtn.remove()
     for (const btn of visibleBtns) {
       shell.appendChild(btn)
     }
@@ -855,10 +888,20 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
     ro.observe(shell)
   }
 
+  const unbindTabReorder = bindSavedViewsReorder({
+    container: shell,
+    itemAttr: 'data-latm-saved-view',
+    axis: 'x',
+    viewIds: () => views.map((v) => v.id),
+    onDragStart: opts.closePopover,
+    onReorder: opts.onReorderView,
+  })
+
   let destroyed = false
   const destroy = () => {
     if (destroyed) return
     destroyed = true
+    unbindTabReorder()
     win?.removeEventListener('resize', onWinResize)
     if (ro) {
       ro.disconnect()

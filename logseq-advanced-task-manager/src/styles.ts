@@ -3260,6 +3260,12 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   overflow-y: auto;
 }
 
+.latm-view-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .latm-hub-pop-check-row {
   display: flex;
   align-items: center;
@@ -3590,6 +3596,12 @@ ${TASK_LIST_CONTAINER_SELECTOR} {
   margin: 0;
   pointer-events: none;
   z-index: 9998;
+}
+
+/* A list inside a popover: above popovers and their sub-popovers. */
+.latm-drag-overlay.latm-drag-above-popovers,
+.latm-drop-indicator.latm-drag-above-popovers {
+  z-index: 10065;
 }
 
 /* Generic drag classes (F1.7, \`ui/dragReorder.ts\`), shared by task rows and project items. */
