@@ -748,6 +748,30 @@ describe('RED-CLEAN-2 selection parity, bulk bar clipping, and scroll/search pre
     expect(q('[data-latm-bulk-bar="true"]')).toBeNull()
   })
 
+  it('Select all skips context rows and collapsed subtasks, and only affects its own list (T-21291)', () => {
+    const done = createTaskRecord({ numericId: 1, ...inProject, status: 'Complete' })
+    const open = createTaskRecord({ numericId: 2, ...inProject, parentTask: done.originalName })
+    const parent = createTaskRecord({ numericId: 3, ...inProject })
+    const hidden = createTaskRecord({ numericId: 4, ...inProject, parentTask: parent.originalName })
+    const ctx = ctxWith([done, open, parent, hidden])
+    const state = projectState()
+    renderProjectHeader(container, ctx, project, state)
+    const other = document.createElement('div')
+    document.body.appendChild(other)
+    const otherState = projectState()
+    renderProjectHeader(other, ctx, project, otherState)
+    expect(q('[data-latm-task-ticket="T-1"]')!.hasAttribute('data-latm-context-row')).toBe(true)
+    expect(rowTickets()).not.toContain('T-4')
+
+    q<HTMLInputElement>('[data-latm-row-select="T-3"]')!.click()
+    q<HTMLButtonElement>('[data-latm-bulk-select-all]')!.click()
+
+    expect([...state.selectedTasks!].sort()).toEqual([open.lowerName, parent.lowerName].sort())
+    expect(q('[data-latm-bulk-bar="true"]')?.textContent).toContain('2 selected')
+    expect(otherState.selectedTasks?.size ?? 0).toBe(0)
+    expect(q('[data-latm-bulk-bar="true"]', other)).toBeNull()
+  })
+
   it.each(['project', 'task'] as const)(
     '%s: mounts the bulk bar above .latm-tasks-scroll so a 1-row list never clips or obscures the row',
     (kind) => {
