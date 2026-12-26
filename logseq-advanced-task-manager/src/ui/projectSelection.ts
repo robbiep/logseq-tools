@@ -1,5 +1,6 @@
 import type { ProjectRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
+import { createBulkSelectAllButton } from './bulkSelectAll'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import { dateRangeFieldsFor } from './dateRange'
@@ -105,6 +106,7 @@ export function createProjectSelectionController(opts: {
     countEl.className = 'latm-bulk-count latm-tabular-nums'
     countEl.textContent = `${selectedNames.length} selected`
     bar.appendChild(countEl)
+    bar.appendChild(createBulkSelectAllButton(doc, selection, 'projects'))
 
     const addSep = () => {
       const sep = doc.createElement('span')

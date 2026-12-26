@@ -208,10 +208,11 @@ const ENTITY_WIDE_RULES = `
   max-width: 100%;
 }
 
+/* Wide Mode (T-21304): Logseq's own Wide Mode width, as on pages without the side panel. */
 .ls-wide-mode .latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .cp__sidebar-main-content,
 .is-wide-mode .latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .cp__sidebar-main-content,
 .latm-entity-main-container.latm-entity-wide.latm-entity-side-panel .cp__sidebar-main-content.wide {
-  max-width: 100%;
+  max-width: min(1280px, 100%);
 }
 
 .latm-entity-wide .latm-entity-page .latm-header-props-toggle-cell .latm-side-panel-toggle {
@@ -466,6 +467,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   cursor: default;
 }
 
+/* Same width with and without Wide Mode, whose own cap is also 1280px (T-21304). */
 .latm-hub-main-container .cp__sidebar-main-content {
   width: 100%;
   max-width: min(1280px, 100%);
@@ -473,12 +475,6 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 
 .latm-hub-main-container .latm-hub-page,
 .latm-hub-main-container .latm-hub-page .page-inner {
-  max-width: 100%;
-}
-
-.ls-wide-mode .latm-hub-main-container .cp__sidebar-main-content,
-.is-wide-mode .latm-hub-main-container .cp__sidebar-main-content,
-.latm-hub-main-container .cp__sidebar-main-content.wide {
   max-width: 100%;
 }
 
@@ -6276,6 +6272,12 @@ ${tableLayoutCss()}
 
 .latm-bulk-btn:hover {
   background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+}
+
+.latm-bulk-btn:disabled {
+  opacity: 0.5;
+  background: transparent;
+  cursor: default;
 }
 
 .latm-bulk-btn-danger {

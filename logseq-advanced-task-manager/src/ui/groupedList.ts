@@ -34,6 +34,7 @@ import {
 import { reportFailure, showFailureToast } from '../reportFailure'
 import type { CreateTaskInput } from '../data/mutations'
 import { isCommentsOnlyChange, type TaskUpdatedChange } from '../data/store'
+import { createBulkSelectAllButton } from './bulkSelectAll'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import {
@@ -574,6 +575,7 @@ export function renderGroupedList(
     countEl.className = 'latm-bulk-count latm-tabular-nums'
     countEl.textContent = `${selectedNames.length} selected`
     bar.appendChild(countEl)
+    bar.appendChild(createBulkSelectAllButton(doc, selection, 'tasks'))
 
     const addSep = () => {
       const sep = doc.createElement('span')

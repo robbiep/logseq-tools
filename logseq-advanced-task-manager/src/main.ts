@@ -2,6 +2,7 @@ import '@logseq/libs'
 import type { SettingSchemaDesc, SimpleCommandKeybinding } from '@logseq/libs/dist/LSPlugin'
 import { DbChangeProcessor, isHistoryTx } from './data/dbChangeProcessor'
 import { EntityMutations } from './data/mutations'
+import { ExternalSyncController } from './data/externalSync'
 import { GraphHydrationController } from './data/hydration'
 import { namesFromRows, PAGES_WITH_BLOCKS_QUERY, PageIndex } from './data/pageIndex'
 import { type LiveTicketConflict, TicketReconciler } from './data/reconcile'
@@ -387,6 +388,7 @@ async function main(): Promise<void> {
     ensureHydrated: (reason, opts) => {
       hydration.ensureHydrated(reason, opts)
     },
+    onEntityPageOpened: (pageName) => externalSync.pageOpened(pageName),
   }
 
   pageViews = new PageViewsManager(ctx)
@@ -668,6 +670,18 @@ async function main(): Promise<void> {
     },
   })
 
+  // Changes made to files outside Logseq, which `DB.onChanged` never reports (T-21294).
+  const externalSync = new ExternalSyncController({
+    store,
+    processor: dbChangeProcessor,
+    isVisible: () => !hostDoc.hidden,
+    hasOpenViews: () => pageViews.hasMountedViews(),
+  })
+  store.setReindexedPageReader((pageName) => dbChangeProcessor.refreshExternalPages([pageName]))
+  const onWindowActive = () => externalSync.request()
+  hostDoc.defaultView?.addEventListener('focus', onWindowActive)
+  hostDoc.addEventListener('visibilitychange', onWindowActive)
+
   const onEditorFocusOut = (e: Event) => {
     const target = e.target as HTMLElement | null
     if (!target || target.tagName !== 'TEXTAREA') return
@@ -689,6 +703,7 @@ async function main(): Promise<void> {
     reconciler.resetForGraphChange()
     mutations.resetForGraphChange()
     pageMenuFilter.reset()
+    externalSync.resetForGraphChange()
     clearFailedComments()
   }
 
@@ -713,6 +728,7 @@ async function main(): Promise<void> {
   const handleRouteChanged = async (seq: number) => {
     reconciler.scheduleFlushDeferred(hostDoc, 120)
     dbChangeProcessor.scheduleFlushDeferred(120)
+    externalSync.request()
     pageViews.syncMainRoute()
     // The replacement route re-enters this handler for [[Tasks Hub]].
     if (await redirectNamespacePage()) return
@@ -792,6 +808,9 @@ async function main(): Promise<void> {
     }
     store.cancelUnconfirmedRechecks()
     resetGraphScopedState()
+    externalSync.destroy()
+    hostDoc.defaultView?.removeEventListener('focus', onWindowActive)
+    hostDoc.removeEventListener('visibilitychange', onWindowActive)
     dbChangeProcessor.destroy()
     hostDoc.removeEventListener('focusout', onEditorFocusOut, true)
     hydration.destroy()
@@ -820,6 +839,7 @@ async function main(): Promise<void> {
     mutations.setEntityDeletedListener(null)
     mutations.setRouteRestoringListener(null)
     store.setPageMovedListener(null)
+    store.setReindexedPageReader(null)
     bulkProgress.destroy()
     removeOpenModifierTracker()
     removeSearchShortcut()
@@ -831,6 +851,7 @@ async function main(): Promise<void> {
   })
 
   observer.start()
+  externalSync.start()
   void hydration.trigger('startup')
   // onRouteChanged doesn't fire for the page already open when the plugin loads.
   void redirectNamespacePage()

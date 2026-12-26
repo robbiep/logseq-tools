@@ -316,7 +316,7 @@ describe('EntityMutations.renameEntity hardening', () => {
 
   describe('target collision', () => {
     it('deletes an empty stub at the target name, then renames', async () => {
-      const { fake, store, mutations } = await setup({ pages: [{ name: RENAMED }] })
+      const { fake, store, mutations } = await setup({ pages: [{ name: RENAMED, blocks: [''] }] })
       expect(store.getEntitiesByTicketId('P-1')).toHaveLength(2)
 
       const res = await mutations.renameEntity(PROJECT, 'Core V2')

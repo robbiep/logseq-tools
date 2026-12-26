@@ -8,8 +8,9 @@
  *
  * Deliberate simplifications (override the spy when a test needs more fidelity):
  * - `DB.datascriptQuery` returns `[]`; Datalog is not evaluated, except the `:block/name`
- *   prefix query of ID allocation (`liveEntityNameRows`) and the comment container query of
- *   hydration (`commentContainerRows`), answered from the fake's pages.
+ *   prefix query of ID allocation (`liveEntityNameRows`), the name + uuid query of external sync
+ *   (`liveEntityPageRows`), and the comment container query (`commentContainerRows`) and orphan
+ *   page queries (`orphanPageRows`) of hydration, answered from the fake's pages.
  * - Page `properties` come from the seed / `createPage` argument only; they are NOT re-derived
  *   from Block 1 content after `updateBlock`.
  * - `prependBlockInPage(<page uuid>)` appends, as Logseq OG does (see `patchPageBlock1`).
@@ -385,11 +386,11 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       pages.set(newName.toLowerCase(), page)
       if (state.currentPage?.toLowerCase() === oldName.toLowerCase()) state.currentPage = newName
     }),
-    getPageBlocksTree: vi.fn(async (ref: PageRef): Promise<BlockEntity[]> => {
+    getPageBlocksTree: vi.fn(async (ref: PageRef): Promise<BlockEntity[] | null> => {
       // Logseq OG's `get-page` runs `parse-uuid` on the argument first.
       if (ref == null) throw new Error('Expected string, got: nil')
       const page = findPage(ref)
-      return page ? page.children.map((b) => blockSnapshot(b, true)) : []
+      return page ? page.children.map((b) => blockSnapshot(b, true)) : null
     }),
     getBlock: vi.fn(
       async (
@@ -533,7 +534,9 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     datascriptQuery: vi.fn(
       async (query: string, ..._inputs: unknown[]): Promise<unknown> =>
         liveEntityNameRows(query, Array.from(pages.values(), (p) => p.originalName)) ??
+        liveEntityPageRows(query, Array.from(pages.values(), pageSnapshot)) ??
         commentContainerRows(query) ??
+        orphanPageRows(query, fake) ??
         []
     ),
     onChanged: vi.fn((cb: (payload: DbChangedPayload) => void) => {
@@ -623,6 +626,31 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
     /** Seeds an extra page after construction. */
     addPage: (seed: FakePageSeed): PageEntity => pageSnapshot(createPageRecord(seed)),
 
+    /**
+     * Another app saved the page's file: as Logseq OG does when it re-parses one, gives the page a
+     * new uuid (returned) and new blocks, without any `DB.onChanged`. Without `blocks` only the
+     * uuid changes, which is what happens to a page that a re-parsed file links to.
+     */
+    reparsePage: (name: string, blocks?: FakeBlockSeed[]): string => {
+      const page = findPage(name)
+      if (!page) throw new Error(`[fake logseq] reparsePage: page "${name}" not found`)
+      page.uuid = newUuid()
+      nextId++
+      if (blocks) {
+        forgetTree(page.children)
+        page.children = buildTree(page, null, blocks)
+      }
+      return page.uuid
+    },
+
+    /** The page's file was deleted outside Logseq. */
+    removePageFile: (name: string): void => {
+      const page = findPage(name)
+      if (!page) return
+      forgetTree(page.children)
+      pages.delete(page.originalName.toLowerCase())
+    },
+
     /** Delivers a `DB.onChanged` event to every registered listener. */
     emitDbChanged: (payload: Partial<DbChangedPayload> = {}): void => {
       const full: DbChangedPayload = { blocks: [], txData: [], ...payload }
@@ -681,6 +709,39 @@ function liveEntityNameRows(query: string, pageNames: string[]): string[][] | un
 }
 
 /**
+ * Answers external sync's query for the name and uuid of every page with a name prefix
+ * (`[:find ?page-name ?uuid-str …]`). `undefined` for any other query.
+ */
+function liveEntityPageRows(query: string, pages: PageEntity[]): string[][] | undefined {
+  const literal =
+    /\[:find \?page-name \?uuid-str\s[^]*\(clojure\.string\/starts-with\? \?page-name ("(?:[^"\\]|\\.)*")/.exec(
+      query
+    )?.[1]
+  if (!literal) return undefined
+  const prefix = JSON.parse(literal) as string
+  return pages
+    .filter((p) => p.uuid && p.name.startsWith(prefix))
+    .map((p) => [p.name, p.uuid])
+}
+
+/**
+ * Answers `findOrphanEntityPages`' queries: the lower-cased names of pages with the prefix, of
+ * those with a file, or of those with at least one block. `undefined` for any other query.
+ */
+function orphanPageRows(query: string, fake: FakeLogseq): string[][] | undefined {
+  if (!/\[:find \?page-name\s/.test(query) || query.includes(':block/pre-block?')) return undefined
+  const literal = /\(clojure\.string\/starts-with\? \?page-name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
+  if (!literal) return undefined
+  const prefix = JSON.parse(literal) as string
+  return fake.inspect
+    .pageNames()
+    .filter((name) => name.toLowerCase().startsWith(prefix))
+    .filter((name) => !query.includes(':block/file') || fake.inspect.file(name) !== null)
+    .filter((name) => !query.includes(':block/page') || fake.inspect.blockIds(name).length > 0)
+    .map((name) => [name.toLowerCase()])
+}
+
+/**
  * Answers the `isPageConfirmedEmpty` Datalog queries (uuid, page entity, `:block/file`, block
  * entities, block content) from the fake graph (the fake does not evaluate Datalog). `contents`
  * overrides what the content query reports (and, when given, the block-entity query reports one
@@ -690,8 +751,12 @@ function liveEntityNameRows(query: string, pageNames: string[]): string[][] | un
  */
 export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): void {
   fake.DB.datascriptQuery.mockImplementation(async (query: string) => {
-    const live = liveEntityNameRows(query, fake.inspect.pageNames())
+    const live =
+      liveEntityNameRows(query, fake.inspect.pageNames()) ??
+      liveEntityPageRows(query, await fake.Editor.getAllPages())
     if (live) return live
+    const orphanRows = orphanPageRows(query, fake)
+    if (orphanRows) return orphanRows
     if (query.includes(':block/refs') || query.includes(':block/properties-text-values')) return []
     const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
     if (!literal) return []

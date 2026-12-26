@@ -110,8 +110,8 @@ export function createDbChanges({ fake, store, todoSync, mutations }: CommentsEn
 }
 
 /** Holds back the next page tree read; the result answers it. */
-export function holdNextRead(fake: FakeLogseq): (tree: BlockEntity[]) => void {
-  let answer!: (tree: BlockEntity[]) => void
+export function holdNextRead(fake: FakeLogseq): (tree: BlockEntity[] | null) => void {
+  let answer!: (tree: BlockEntity[] | null) => void
   fake.Editor.getPageBlocksTree.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
   return (tree) => answer(tree)
 }

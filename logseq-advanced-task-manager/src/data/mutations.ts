@@ -93,7 +93,12 @@ import { pageNameFromRouteHash } from '../routeHash'
 import { moveCommentsToPage } from './blockMove'
 import { GraphChangedError, isGraphChangedError } from './graphChanged'
 import { linkTargetClause } from './linkQuery'
-import { hasPageProperties, isPageConfirmedEmpty } from './pageEmptiness'
+import {
+  findReindexedPage,
+  hasPageProperties,
+  isOrphanPage,
+  isPageConfirmedEmpty,
+} from './pageEmptiness'
 import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
 import { isBareStubRecord, type EntityPageMove, type TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
@@ -229,7 +234,7 @@ function getHostWindow(): Window | null {
 }
 
 /** Lower-case `:block/name` prefix of every page of `entityType`, as matched by Datalog. */
-const LIVE_ENTITY_NAME_PREFIX: Record<EntityType, string> = {
+export const LIVE_ENTITY_NAME_PREFIX: Record<EntityType, string> = {
   task: 'tasks/(t-',
   project: 'projects/(p-',
 }
@@ -1297,7 +1302,9 @@ export class EntityMutations {
         : await this.patchPageBlock1Locked(lockedPageUuid, entity, {}, epoch, opts)
     if (content !== null) return content
     // An empty tree is also what a deleted page returns: report that, not a generic failure.
-    const page = await logseq.Editor.getPage(entity.uuid ?? entity.originalName)
+    // By its current uuid: the write may just have found the page re-indexed (T-21294).
+    const { uuid, originalName } = this.liveRecord(entity) ?? entity
+    const page = await logseq.Editor.getPage(uuid ?? originalName)
     this.assertGraph(epoch)
     if (!page) throw new Error(`Page "${entity.originalName}" no longer exists.`)
     throw new Error(`Could not save the ${what} of "${entity.originalName}".`)
@@ -1399,7 +1406,7 @@ export class EntityMutations {
   private readonly block1ToggleConfirmed = new Map<string, boolean>()
 
   private block1PageKey(entity: Pick<EntityRecord, 'uuid' | 'lowerName'>): string {
-    return (entity.uuid ?? entity.lowerName).toLowerCase()
+    return this.store.pageLockKey(entity.uuid ?? entity.lowerName)
   }
 
   /**
@@ -1409,7 +1416,7 @@ export class EntityMutations {
    * acquire `renameLocks` before `block1Writes` (never await a rename while holding this lock).
    */
   private withBlock1WriteLock<T>(pageKey: string, fn: () => Promise<T>): Promise<T> {
-    return this.runSerialized(this.block1Writes, pageKey.toLowerCase(), fn)
+    return this.runSerialized(this.block1Writes, this.store.pageLockKey(pageKey), fn)
   }
 
   /**
@@ -1427,6 +1434,22 @@ export class EntityMutations {
       if (this.block1TogglePending.has(`${f}:${pageKey}`)) fields[f] = live[f]
     }
     return fields
+  }
+
+  /**
+   * `statusChangeMeta` for `existing`, recording the status the store holds when Block 1 is written
+   * as the previous one: the write may first find the page changed outside Logseq (T-21294).
+   */
+  private entityStatusChangeMeta(
+    existing: EntityRecord,
+    to: string | undefined,
+    at: string | null
+  ): Block1MetaUpdate | undefined {
+    if (!statusChangeMeta(existing.status, to, at)) return undefined
+    return (current) => {
+      const from = (this.liveRecord(existing) ?? existing).status
+      return statusChangeMeta(from, to, at)?.(current) ?? current
+    }
   }
 
   private async writeEntityBlock1Toggle(
@@ -1587,7 +1610,7 @@ export class EntityMutations {
     if (patch.parentTask) propUpdates['parent-task'] = toWikiLink(patch.parentTask)
     // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
     const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
-      meta: statusChangeMeta(existing.status, patch.status, nextStatusChangedAt),
+      meta: this.entityStatusChangeMeta(existing, patch.status, nextStatusChangedAt),
     })
     // The block write landed in this graph; never mirror it into a newer graph's store.
     this.assertGraphAfterWrite(epoch)
@@ -1768,7 +1791,7 @@ export class EntityMutations {
     this.suppressEditedTouch(existing.originalName)
     // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
     const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
-      meta: statusChangeMeta(existing.status, patch.status, nextStatusChangedAt),
+      meta: this.entityStatusChangeMeta(existing, patch.status, nextStatusChangedAt),
     })
     this.assertGraphAfterWrite(epoch)
 
@@ -1829,9 +1852,10 @@ export class EntityMutations {
       // A queued rename finds the entity by page uuid (a rename keeps it), which also works
       // while another page holds the same ticket ID.
       const byUuid = this.store.getEntityByUuid(initial.uuid)
-      const existing =
-        (byUuid?.entityType === initial.entityType ? byUuid : null) ?? find()
-      if (!existing) throw new Error(`Entity "${oldPageName}" not found.`)
+      const found = (byUuid?.entityType === initial.entityType ? byUuid : null) ?? find()
+      if (!found) throw new Error(`Entity "${oldPageName}" not found.`)
+      // `verifyRenameLanded` recognizes the page by its uuid.
+      const existing = await this.withCurrentPage(found, epoch)
       const newPageName = formatEntityPageName(existing.entityType, existing.numericId, sanitized)
       if (newPageName === existing.originalName) {
         return { newPageName, titleChanged: changed, renamed: false }
@@ -1864,6 +1888,7 @@ export class EntityMutations {
       newPageName,
       epoch
     )
+    if (!caseOnly) await this.deleteLeftoverPage(existing.originalName, newPageName, epoch)
 
     const nowTs = this.formatNowTimestamp()
     this.suppressOwnWriteEcho(newPageName)
@@ -1898,6 +1923,85 @@ export class EntityMutations {
     } else if (repairedRefs) {
       this.store.notify()
     }
+  }
+
+  /**
+   * Moves the page `duplicatePageName`, which shares its ticket ID with another entity, to the next
+   * unused ID (the conflict dialog's "Create with a new ID"). Holds the old ticket's rename lock, so
+   * the reconciler and other renames keep off it, and the creation lock while claiming the new ID
+   * (same order as `convertEntity`). Throws without changing anything unless the rename landed.
+   *
+   * `rewriteBlockLinks` re-points the `[[from]]` links in blocks that Logseq's rename and the
+   * property repair missed. A page that was only a link target so far gets its Block 1, or it would
+   * stay an orphan that is never listed (`findOrphanEntityPages`).
+   *
+   * Once the rename landed only a graph switch throws: a retry would find the old name gone, or give
+   * an ID to the empty page left there. A follow-up step that fails is logged, the rest still runs,
+   * and `incomplete` is set.
+   */
+  public async reassignTicketId(
+    duplicatePageName: string,
+    entityType: EntityType,
+    rawTitle: string,
+    rewriteBlockLinks: (from: string, to: string) => Promise<unknown>,
+    epoch = this.store.graphEpoch
+  ): Promise<{ pageName: string; ticketId: string; sanitizedTitle: string; incomplete: boolean }> {
+    const parsed = parseEntityPageName(duplicatePageName)
+    if (!parsed) throw new Error(`"${duplicatePageName}" is not a Task or Project page.`)
+    return this.withRenameLock(parsed.ticketId, async () => {
+      this.assertGraph(epoch)
+      const { source, alloc } = await this.withCreationLock(async () => {
+        this.assertGraph(epoch)
+        const page = await logseq.Editor.getPage(duplicatePageName)
+        this.assertGraph(epoch)
+        if (!page) {
+          await this.store.refreshPages([duplicatePageName])
+          throw new Error(`"${duplicatePageName}" no longer exists; nothing was changed.`)
+        }
+        const originalName = page.originalName || page.name || duplicatePageName
+        const source = { uuid: page.uuid, originalName, lowerName: originalName.toLowerCase() }
+        const alloc = await this.allocateUniquePageName(entityType, rawTitle || 'Untitled', epoch)
+        this.suppressOwnWriteEcho(alloc.pageName)
+        await this.renamePageVerified(source, alloc.pageName, false, epoch)
+        this.advanceNextEntityIdCounter(entityType, alloc.numericId)
+        return { source, alloc }
+      })
+
+      // The old name now belongs to no page of this entity: it must never resolve to whichever
+      // other page still holds the old ticket ID (M-16).
+      this.store.removeLocalEntity(source.originalName, false)
+      this.store.markTicketReassigned(source.originalName)
+
+      let incomplete = false
+      const attempt = async (step: () => Promise<unknown>): Promise<void> => {
+        try {
+          await step()
+        } catch (err) {
+          if (isGraphChangedError(err)) throw err
+          console.error(`[logseq-advanced-task-manager] could not finish moving to "${alloc.pageName}":`, err)
+          incomplete = true
+        }
+        this.assertGraphAfterWrite(epoch)
+      }
+      const from = source.originalName
+      await attempt(() => this.repairReferencesAfterRename(entityType, from, alloc.pageName, epoch))
+      await attempt(() => rewriteBlockLinks(from, alloc.pageName))
+      await this.deleteLeftoverPage(from, alloc.pageName, epoch)
+      await attempt(async () => {
+        if (!source.uuid || !(await isOrphanPage(alloc.pageName))) return
+        this.assertGraphAfterWrite(epoch)
+        this.suppressOwnWriteEcho(alloc.pageName)
+        await this.writeConvertedPageBlock1(
+          { ...source, originalName: alloc.pageName, lowerName: alloc.pageName.toLowerCase() },
+          entityType,
+          epoch
+        )
+      })
+      await attempt(() => this.store.refreshPages([alloc.pageName]))
+      // The old record and the repaired links changed without notifying.
+      this.store.notify()
+      return { ...alloc, incomplete }
+    })
   }
 
   /** Renames `existing`'s page and confirms it landed (`verifyRenameLanded`); changes nothing else. */
@@ -1936,8 +2040,9 @@ export class EntityMutations {
     return this.withRenameLock(initial.ticketId, async () => {
       this.assertGraph(epoch)
       // Renamed, or converted by an earlier queued call, since the caller looked it up.
-      const existing = this.liveRecord(initial)
-      if (!existing) throw new Error(`${initial.ticketId} no longer exists.`)
+      const live = this.liveRecord(initial)
+      if (!live) throw new Error(`${initial.ticketId} no longer exists.`)
+      const existing = await this.withCurrentPage(live, epoch)
       return target === 'page'
         ? this.convertEntityToPage(existing, epoch)
         : this.convertEntityType(existing, target, epoch)
@@ -2289,24 +2394,94 @@ export class EntityMutations {
     const live = this.store.getConvertedPage(pageName) ?? this.store.getLiveEntity(pageName)
     if (!live || (page.uuid && sameUuid(page.uuid, live.uuid))) return false
     const name = page.originalName || page.name || pageName
+    const deleted = await this.deletePageIfEmpty(page, name, epoch, {
+      mayDelete: () => !this.isRenaming(parsed.ticketId) && !isHeldAsEntity(),
+    })
+    if (deleted) this.store.removeLocalEntity(name)
+    return deleted
+  }
+
+  /**
+   * Deletes the empty page Logseq OG can keep or re-create at `oldName` while an entity is renamed
+   * to `newName` (T-21303): it stays in Logseq's cached DB, so it would come back after `Cmd+R`.
+   * Run it once the links are repaired. Only a page that is not the renamed one, is confirmed empty
+   * (`isPageConfirmedEmpty`) and that no block links to goes: a link still there may be one the user
+   * just typed, which the reconciler reads as a rename back (DT-2, M-06).
+   *
+   * Best effort, as the rename itself has landed: a failure is logged, and the page is not listed
+   * anyway (`findOrphanEntityPages`). Only a graph switch throws.
+   */
+  public async deleteLeftoverPage(oldName: string, newName: string, epoch: number): Promise<void> {
+    const oldLower = oldName.trim().toLowerCase()
+    if (oldLower === newName.trim().toLowerCase()) return
+    try {
+      const [page, renamed] = await Promise.all([
+        logseq.Editor.getPage(oldName),
+        logseq.Editor.getPage(newName),
+      ])
+      this.assertGraph(epoch)
+      if (!page || !renamed || sameUuid(page.uuid, renamed.uuid)) return
+      const name = page.originalName || page.name || oldName
+      if (name.trim().toLowerCase() !== oldLower) return
+      if (await this.isPageLinked(name)) return
+      this.assertGraph(epoch)
+      const deleted = await this.deletePageIfEmpty(page, name, epoch, { movedTo: newName })
+      if (deleted) this.store.removeLocalEntity(name, false)
+    } catch (err) {
+      if (isGraphChangedError(err)) throw err
+      console.warn(`[logseq-advanced-task-manager] could not delete the leftover page "${oldName}":`, err)
+    }
+  }
+
+  /** Whether any block's text links `pageName`; `true` when Logseq's answer can't be read. */
+  private async isPageLinked(pageName: string): Promise<boolean> {
+    const rows = (await logseq.DB.datascriptQuery(`
+      [:find ?content
+       :where
+       ${linkTargetClause(pageName)}
+       [?b :block/refs ?p]
+       [?b :block/content ?content]]
+    `)) as unknown
+    if (!Array.isArray(rows)) return true
+    const lower = pageName.trim().toLowerCase()
+    return rows.some((row: unknown) => {
+      const content: unknown = Array.isArray(row) ? row[0] : row
+      return typeof content !== 'string' || blockContentLinks(content, lower)
+    })
+  }
+
+  /**
+   * Deletes `page` (named `name`) only when it is confirmed empty, keeping the route. As
+   * `deletePage` addresses the page by name, everything the checks' awaits may have changed is
+   * re-checked right before it: the graph, that `name` is still this page, and `mayDelete`.
+   * `movedTo`: where a user still on the deleted page goes instead of home.
+   */
+  private async deletePageIfEmpty(
+    page: PageEntity,
+    name: string,
+    epoch: number,
+    opts: { mayDelete?: () => boolean; movedTo?: string } = {}
+  ): Promise<boolean> {
+    const mayDelete = opts.mayDelete ?? (() => true)
     if (!(await isPageConfirmedEmpty(page.uuid, page.name || name))) return false
     const deleted = await this.withRoutePreserved(async () => {
-      // `deletePage` addresses the page by name: re-check everything the awaits above may have
-      // changed (graph switch, a rename back onto this name, a new page created at it).
       this.assertGraph(epoch)
-      if (this.isRenaming(parsed.ticketId) || isHeldAsEntity()) return false
+      if (!mayDelete()) return false
       const again = await logseq.Editor.getPage(name)
       this.assertGraph(epoch)
       if (!again || (page.uuid ? !sameUuid(again.uuid, page.uuid) : Boolean(again.uuid))) return false
-      if (this.isRenaming(parsed.ticketId) || isHeldAsEntity()) return false
+      if (!mayDelete()) return false
+      const route = this.routeGuard.route
+      const shown = route?.pageName || pageNameFromRouteHash(route?.hash ?? '')
+      if (opts.movedTo && shown?.trim().toLowerCase() === name.toLowerCase()) {
+        this.routeGuard.route = { pageName: opts.movedTo, blockUuid: '', hash: '' }
+      }
       await logseq.Editor.deletePage(name)
       this.routeGuard.deleted.add(name.toLowerCase())
       return true
     })
-    if (!deleted) return false
-    this.assertGraphAfterWrite(epoch)
-    this.store.removeLocalEntity(name)
-    return true
+    if (deleted) this.assertGraphAfterWrite(epoch)
+    return deleted
   }
 
   /**
@@ -3590,7 +3765,7 @@ export class EntityMutations {
       : this.store.getLiveEntity(pageName)
     if (!initial) throw new Error(`Entity "${pageName}" not found.`)
     const pageUuid = await this.resolveEntityPageUuid(initial, epoch)
-    return this.runSerialized(this.commentLocks, pageUuid.toLowerCase(), async () => {
+    return this.runSerialized(this.commentLocks, this.store.pageLockKey(pageUuid), async () => {
       if (this.isRenaming(initial.ticketId)) await this.whenRenameSettled(initial.ticketId)
       this.assertGraph(epoch)
       const entity = this.liveRecord(initial)
@@ -3737,18 +3912,52 @@ export class EntityMutations {
   }
 
   /**
-   * Resolves an existing entity's page uuid: the uuid cached at hydration, else a lookup by
-   * name. Throws when the page is gone; callers must never fall back to the page name, since
-   * Logseq's name-addressed append/prepend APIs would silently create a new page.
+   * The uuid an existing entity's page has now: the cached one, or the one Logseq gave the page
+   * when it re-indexed it (`findCurrentPageUuid`), or without a cached one a lookup by name. Throws
+   * when the page is gone; callers must never fall back to the page name, since Logseq's
+   * name-addressed append/prepend APIs would silently create a new page.
    */
   private async resolveEntityPageUuid(entity: PageIdentity, epoch: number): Promise<string> {
-    if (entity.uuid) return entity.uuid
-    const page = await logseq.Editor.getPage(entity.originalName)
-    this.assertGraph(epoch)
-    if (!page?.uuid) {
-      throw new Error(`Page "${entity.originalName}" no longer exists.`)
+    let uuid: string | null | undefined
+    if (entity.uuid) {
+      uuid = await this.findCurrentPageUuid(entity, entity.uuid, epoch)
+    } else {
+      uuid = (await logseq.Editor.getPage(entity.originalName))?.uuid
+      this.assertGraph(epoch)
     }
+    if (!uuid) throw new Error(`Page "${entity.originalName}" no longer exists.`)
+    return uuid
+  }
+
+  /**
+   * T-21294: `uuid` while Logseq still knows the page by it, else the page's new uuid when Logseq
+   * re-indexed it (`findReindexedPage`; the store then follows, so the record and open views stay
+   * usable), else `null`: the page was deleted, and must never be written to or created again.
+   */
+  private async findCurrentPageUuid(
+    entity: Pick<PageIdentity, 'originalName'>,
+    uuid: string,
+    epoch: number
+  ): Promise<string | null> {
+    const known = await logseq.Editor.getPage(uuid)
+    this.assertGraph(epoch)
+    if (known) return uuid
+    const page = await findReindexedPage(uuid, entity.originalName)
+    this.assertGraph(epoch)
+    if (!page) return null
+    // Re-indexed means changed on disk: read the rest too. Held back while a local write is
+    // unconfirmed (e.g. this one's optimistic value), so the uuid is then taken over by itself.
+    await this.store.refreshPages([entity.originalName])
+    this.assertGraph(epoch)
+    this.store.adoptPageUuid(entity.originalName, page.uuid)
     return page.uuid
+  }
+
+  /** `entity` with the uuid its page has now (`resolveEntityPageUuid`), as cached now. */
+  private async withCurrentPage(entity: EntityRecord, epoch: number): Promise<EntityRecord> {
+    const uuid = await this.resolveEntityPageUuid(entity, epoch)
+    if (sameUuid(uuid, entity.uuid)) return entity
+    return this.liveRecord(entity) ?? { ...entity, uuid }
   }
 
   /**
@@ -3814,6 +4023,13 @@ export class EntityMutations {
 
     const first = blocks?.[0]
     const firstContent = first?.content ?? ''
+    if (!first) {
+      // Also what an outdated uuid reads as, after Logseq re-indexed the page (T-21294).
+      const current = await this.findCurrentPageUuid(entity, pageUuid, epoch)
+      if (current && !sameUuid(current, pageUuid)) {
+        return this.patchPageBlock1Locked(current, entity, updates, epoch, opts)
+      }
+    }
     if (opts.onlyExistingPropertiesBlock && !isPropertiesBlock(firstContent)) return null
 
     if (!first || !firstContent.trim()) {
