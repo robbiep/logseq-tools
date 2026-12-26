@@ -19,6 +19,7 @@ import { bindScrollShadows } from './scrollShadows'
 import { isEditableElement } from './dom'
 import { WordUndoHistory, type TextState } from './textUndo'
 import { openOptionEditMenu, type OptionUsage } from './optionEditMenu'
+import { openPickerClearConfirm } from './pickerClearConfirm'
 import { applyOptionChangeToList, validateOptionRename } from '../model/optionEdits'
 import { isTriggerPress } from './pickerToggle'
 import {
@@ -660,6 +661,8 @@ export interface OptionPickerOptions {
   applyChange?: (next: string[], change: OptionPickerChange) => Promise<unknown>
   /** Asked before `value` is selected from the list; false refuses it (the callee says why). */
   canSelect?: (value: string) => boolean
+  /** The `Clear` confirmation's text for `count` (2 or more) values (default: `Remove all N selected values?`). */
+  clearMessage?: (count: number) => string
   /** Values selected / removed together with `value` (e.g. a task's subtasks). */
   companions?: (value: string) => readonly string[]
   /** Offers `Create "<value>"` (and `Enter` on an unknown query adds it as a new value). Default false. */
@@ -759,6 +762,13 @@ export interface OptionPickerOptions {
  * menu (`hasOpenChildPopover`). A rename / delete updates the picker's lists at once (`applyEdit`) and
  * hands the graph-wide work to `edit.rename` / `edit.remove`.
  *
+ * `Clear` of two or more values asks first (T-21280, `openPickerClearConfirm`), also a child
+ * popover; with one value, and on `×`, nothing is asked. Only
+ * confirming changes the selection, as one undo step. Any press outside the confirmation, the
+ * picker's own controls included, only dismisses it. So does any other change of the selection (an
+ * outside `live` change, a custom list's or `pinnedCreate`'s late result), so a confirmation never
+ * clears values it did not count.
+ *
  * Values match ignoring case: an opening or live value equal to a known option ignoring case is
  * shown (and written back) as that option. In single mode, picking an unselected value writes
  * `[value]` and closes the picker; the Selected row's `×` and `Clear` write `[]` and keep it open.
@@ -857,6 +867,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   const canEdit = (value: string) => Boolean(opts.edit) && (opts.edit?.canEdit?.(value) ?? true)
   /** The open edit menu (U-29): its `close` and the lowercased value it edits. */
   let editMenu: { close: () => void; lower: string } | null = null
+  /** Dismisses the open `Clear` confirmation (T-21280), if any. */
+  let closeClearConfirm: (() => void) | null = null
 
   /** A non-focusing `<button>` (see the popover `mousedown` below) running `onClick`. */
   const button = (className: string, attr: [string, string], onClick: () => void) => {
@@ -892,11 +904,36 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   const selectedCount = doc.createElement('span')
   selectedCount.className = 'latm-labels-selected-count'
   const clearBtn = button('latm-labels-clear-btn', ['data-latm-labels-clear', ''], () => {
-    if (selected.size > 0) {
+    editMenu?.close()
+    const values = Array.from(selected)
+    const clear = () => {
       selected.clear()
       commit()
+      render()
     }
-    render()
+    // One value: the same as its `×`, which doesn't ask either.
+    if (values.length <= 1) {
+      if (values.length === 1) clear()
+      // Pressed from the keyboard, the button had the focus and is gone now.
+      input.focus()
+      return
+    }
+    const shown = arrange(values.slice(), input.value.trim(), 'selected').length
+    closeClearConfirm = openPickerClearConfirm(doc, clearBtn, {
+      name: opts.name,
+      message: opts.clearMessage?.(values.length) ?? `Remove all ${values.length} selected values?`,
+      hidden: values.length - shown,
+      onConfirm: clear,
+      onClose: () => {
+        closeClearConfirm = null
+        if (!pop.isConnected) return
+        input.focus()
+        // Dismissed by a press on the page: the browser then drops the focus, unless it was on a field.
+        setTimeout(() => {
+          if (pop.isConnected && doc.activeElement === doc.body) input.focus()
+        }, 0)
+      },
+    })
   })
   clearBtn.textContent = 'Clear'
   clearBtn.title = single ? `Clear ${opts.name}` : `Remove all ${opts.name.toLowerCase()}`
@@ -993,6 +1030,35 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     if ((e.target as Element | null)?.closest?.('button')) e.preventDefault()
   })
 
+  // A press in the picker while `Clear` is being confirmed only dismisses the confirmation: the
+  // click that follows must not toggle a value (or reopen it, on `Clear` itself).
+  let swallowClick = false
+  pop.addEventListener(
+    'mousedown',
+    (e) => {
+      swallowClick = closeClearConfirm !== null
+      if (!closeClearConfirm) return
+      closeClearConfirm()
+      e.stopPropagation()
+      // Keep the focus just given back to the search input.
+      if (e.target !== input) e.preventDefault()
+    },
+    true
+  )
+  pop.addEventListener(
+    'click',
+    (e) => {
+      if (!swallowClick) return
+      swallowClick = false
+      e.preventDefault()
+      e.stopPropagation()
+    },
+    true
+  )
+  // A press released outside the picker has no click: don't swallow a later keyboard one.
+  pop.addEventListener('keydown', () => (swallowClick = false), true)
+  onClose(() => closeClearConfirm?.())
+
   /** Store value last seen by the picker, and committed lists not yet seen in the store. */
   let lastSeenKey = valueSetKey(opts.live?.read() ?? opts.selected)
   let pendingKeys: string[] = []
@@ -1043,6 +1109,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
 
   /** Adds an undoable step: no redo of either history applies, and later typing is a new text step. */
   const pushStep = (step: HistoryStep) => {
+    // Not made by the `Clear` confirmation (it closes first): what it asks about is outdated.
+    closeClearConfirm?.()
     undoStack.push(step)
     redoStack.length = 0
     queryHistory.endStep()
@@ -1126,6 +1194,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   /** Opens the edit menu (U-29) for `value` at `trigger`, replacing one already open. */
   const openEditMenu = (value: string, trigger: HTMLElement) => {
     editMenu?.close()
+    // Its rename / delete would change what the confirmation counted.
+    closeClearConfirm?.()
     const lower = value.toLowerCase()
     const edit = opts.edit && canEdit(value) ? opts.edit : null
     const menu = { lower, close: () => {} }
@@ -1301,6 +1371,9 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     if (!selectedSection.isConnected) list.before(selectedSection)
     const count = values.length < selected.size ? `${values.length} of ${selected.size}` : String(selected.size)
     selectedCount.textContent = single ? opts.name : `${opts.name} · ${count} selected`
+    // Only `Clear` of several values asks (T-21280).
+    if (selected.size > 1) clearBtn.setAttribute('aria-haspopup', 'dialog')
+    else clearBtn.removeAttribute('aria-haspopup')
     selectedRows.show(values, reset)
     return values.length
   }
@@ -1339,6 +1412,8 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   const renderSections = (typed = false) => {
     const queryChanged = typed || queryCleared
     queryCleared = false
+    // The keyboard can still reach the picker behind it: how many values the search hides changed.
+    if (queryChanged) closeClearConfirm?.()
     const selectedTop = queryChanged ? 0 : selectedBody.scrollTop
     const listTop = queryChanged ? 0 : list.scrollTop
     const selectedMatches = renderSelected(queryChanged)
@@ -1528,12 +1603,14 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
         target === doc.body ||
         target === doc.documentElement ||
         pop.contains(target) ||
-        target.closest?.('[data-latm-option-edit-menu]') != null
+        target.closest?.('[data-latm-option-edit-menu], [data-latm-picker-clear-confirmation]') != null
       // Aimed at a field (e.g. the edit menu's rename input) or something else on the page.
       if (!ours || isEditableElement(target)) return
     }
     ke.preventDefault()
     ke.stopImmediatePropagation()
+    // The confirmation is about the selection as it is now: no steps behind it.
+    if (closeClearConfirm) return
     // One timeline: undo the newest step of either history, redo the oldest undone one.
     const pickerSeq = (action === 'undo' ? undoStack : redoStack).at(-1)?.seq ?? null
     const querySeq = action === 'undo' ? queryHistory.undoSeq : queryHistory.redoSeq
@@ -1575,6 +1652,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     const same = valueSetKey(Array.from(selected)) === key
     if (opts.applyChange) {
       if (same) return false
+      closeClearConfirm?.()
       resetHistory(fromValues(current))
     } else {
       const own = pendingKeys.indexOf(key)
@@ -1583,6 +1661,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
         if (pendingKeys.length > 0) return false
       } else {
         pendingKeys = []
+        closeClearConfirm?.()
         // An outside change: the session's undo history no longer describes the value.
         resetHistory(fromValues(current))
       }

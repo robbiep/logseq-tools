@@ -19,6 +19,16 @@ export const clickValue = (name: string) =>
 export const removeBtn = (value: string) =>
   document.querySelector<HTMLButtonElement>(`[data-latm-label-remove="${value}"]`)!
 export const clearBtn = () => document.querySelector<HTMLButtonElement>('[data-latm-labels-clear]')!
+/** The open `Clear` confirmation (T-21280) and its buttons. */
+export const clearConfirmation = () =>
+  document.querySelector<HTMLElement>('[data-latm-picker-clear-confirmation]')
+export const confirmClearBtn = () =>
+  document.querySelector<HTMLButtonElement>('[data-latm-picker-clear-confirm]')!
+/** Clicks `Clear` and confirms it. */
+export const clearAll = () => {
+  clearBtn().click()
+  confirmClearBtn().click()
+}
 /** Sets the search input to `value` in one edit. */
 export const type = (value: string) => {
   input().value = value
