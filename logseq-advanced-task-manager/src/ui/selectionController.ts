@@ -18,7 +18,7 @@ import { hasAnyActivePopover } from './popoverManager'
  * - `Escape` clears the selection. The event is consumed only when no popover, modal or drawer is
  *   open (`hasOpenPluginOverlay`), focus is not in a text field (Hub and card searches aside), and
  *   `shouldYieldEscape` says nothing else needs it, so those still get their own Escape. A comment's
- *   delete confirmation goes first: the selection stays until the next `Escape`.
+ *   edit form or delete confirmation with focus goes first: the selection stays until the next `Escape`.
  * - With `dismissOnOutsideClick`, a pointer down outside the items, group checkboxes, the bulk bar
  *   and overlay dialogs clears the selection.
  *
@@ -47,6 +47,22 @@ export const TEXT_INPUT_SELECTOR = `input:not([type="checkbox"]):not([${HUB_SEAR
  * open and cancels on `Escape`.
  */
 export const COMMENT_CONFIRM_SELECTOR = '.latm-comment-confirm'
+
+/** A comment's open edit form (`ui/commentThread.ts`): cancels on `Escape`. */
+export const COMMENT_EDIT_SELECTOR = '.latm-comment-edit'
+
+/**
+ * The comment edit form an `Escape` is for: the focused one, else the last one shown. One in a
+ * collapsed section (ours or Logseq's) only counts while focused.
+ */
+export function findOpenCommentEdit(doc: Document): HTMLElement | null {
+  const focused = asHostElement(doc.activeElement)?.closest<HTMLElement>(COMMENT_EDIT_SELECTOR)
+  if (focused) return focused
+  const shown = Array.from(doc.querySelectorAll<HTMLElement>(COMMENT_EDIT_SELECTOR)).filter(
+    (el) => !el.closest('[hidden], .hidden')
+  )
+  return shown.at(-1) ?? null
+}
 
 /** Whether a plugin popover, modal, drawer or autocomplete is open and owns `Escape`. */
 export function hasOpenPluginOverlay(doc: Document): boolean {
@@ -437,7 +453,7 @@ export class SelectionController {
       if (this.opts.selected.size === 0) return
       if (e.key !== 'Escape' && e.key !== 'Esc' && e.code !== 'Escape') return
       const activeEl = asHostElement(doc.activeElement)
-      if (activeEl?.closest(COMMENT_CONFIRM_SELECTOR)) return
+      if (activeEl?.closest(`${COMMENT_CONFIRM_SELECTOR}, ${COMMENT_EDIT_SELECTOR}`)) return
       const hasOpenOverlay = hasOpenPluginOverlay(doc)
       const inTextInput = Boolean(activeEl?.matches(TEXT_INPUT_SELECTOR))
       if (!hasOpenOverlay && !inTextInput && !this.opts.shouldYieldEscape?.()) {
