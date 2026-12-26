@@ -12,6 +12,7 @@ import { createMockStore, createMockUiContext, createTaskRecord } from './helper
 import {
   ANCHOR,
   clearAll,
+  clearBtn,
   clickValue,
   input,
   listNames,
@@ -154,7 +155,7 @@ describe('option picker session undo/redo (U-34)', () => {
     expect(onChange).toHaveBeenLastCalledWith(['UI'])
     expect(selectedNames()).toEqual(['UI'])
     expect(hasActivePicker()).toBe(true)
-    clearAll()
+    clearBtn().click()
     expect(onChange).toHaveBeenLastCalledWith([])
     undo()
     expect(onChange).toHaveBeenLastCalledWith(['UI'])

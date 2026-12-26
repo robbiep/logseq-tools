@@ -661,8 +661,8 @@ export interface OptionPickerOptions {
   applyChange?: (next: string[], change: OptionPickerChange) => Promise<unknown>
   /** Asked before `value` is selected from the list; false refuses it (the callee says why). */
   canSelect?: (value: string) => boolean
-  /** The `Clear` confirmation's text for the selected `values` (default: `Remove all N selected values?`). */
-  clearMessage?: (values: readonly string[]) => string
+  /** The `Clear` confirmation's text for `count` (2 or more) values (default: `Remove all N selected values?`). */
+  clearMessage?: (count: number) => string
   /** Values selected / removed together with `value` (e.g. a task's subtasks). */
   companions?: (value: string) => readonly string[]
   /** Offers `Create "<value>"` (and `Enter` on an unknown query adds it as a new value). Default false. */
@@ -762,7 +762,8 @@ export interface OptionPickerOptions {
  * menu (`hasOpenChildPopover`). A rename / delete updates the picker's lists at once (`applyEdit`) and
  * hands the graph-wide work to `edit.rename` / `edit.remove`.
  *
- * `Clear` asks first (T-21280, `openPickerClearConfirm`), also a child popover; `×` does not. Only
+ * `Clear` of two or more values asks first (T-21280, `openPickerClearConfirm`), also a child
+ * popover; with one value, and on `×`, nothing is asked. Only
  * confirming changes the selection, as one undo step. Any press outside the confirmation, the
  * picker's own controls included, only dismisses it. So does any other change of the selection (an
  * outside `live` change, a custom list's or `pinnedCreate`'s late result), so a confirmation never
@@ -905,18 +906,24 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   const clearBtn = button('latm-labels-clear-btn', ['data-latm-labels-clear', ''], () => {
     editMenu?.close()
     const values = Array.from(selected)
+    const clear = () => {
+      selected.clear()
+      commit()
+      render()
+    }
+    // One value: the same as its `×`, which doesn't ask either.
+    if (values.length <= 1) {
+      if (values.length === 1) clear()
+      // Pressed from the keyboard, the button had the focus and is gone now.
+      input.focus()
+      return
+    }
     const shown = arrange(values.slice(), input.value.trim(), 'selected').length
     closeClearConfirm = openPickerClearConfirm(doc, clearBtn, {
       name: opts.name,
-      message:
-        opts.clearMessage?.(values) ??
-        (values.length === 1 ? `Remove "${labelOf(values[0])}"?` : `Remove all ${values.length} selected values?`),
+      message: opts.clearMessage?.(values.length) ?? `Remove all ${values.length} selected values?`,
       hidden: values.length - shown,
-      onConfirm: () => {
-        selected.clear()
-        commit()
-        render()
-      },
+      onConfirm: clear,
       onClose: () => {
         closeClearConfirm = null
         if (pop.isConnected) input.focus()

@@ -75,13 +75,19 @@ describe('picker Clear confirmation (T-21280)', () => {
     expect(selectedNames()).toEqual(['API', 'UI'])
   })
 
-  it('names the only value by its label, and counts values the search hides', () => {
-    open({ mode: 'single', selected: ['UI'], labelOf: (v) => `Label ${v}` })
+  it.each(['single', 'multi'] as const)('%s mode: Clear with one value removes it without asking', (mode) => {
+    const onChange = open({ mode, selected: ['UI'] })
+    clearBtn().focus()
     clearBtn().click()
-    expect(clearConfirmation()!.textContent).toContain('"Label UI"')
-    expect(clearConfirmation()!.textContent).not.toContain('hidden')
-    closeActivePicker()
+    expect(clearConfirmation()).toBeNull()
+    expect(onChange.mock.calls).toEqual([[[]]])
+    expect(hasActivePicker()).toBe(true)
+    expect(document.activeElement).toBe(input())
+    press(input(), 'z', { metaKey: true })
+    expect(onChange).toHaveBeenLastCalledWith(['UI'])
+  })
 
+  it('counts values the search hides, also when it shows only one', () => {
     const onChange = open({ selected: ['UI', 'API', 'Docs'] })
     type('api')
     clearAll()
@@ -96,7 +102,7 @@ describe('picker Clear confirmation (T-21280)', () => {
     let host!: OptionPickerListHost
     const picked = vi.fn()
     const onChange = open({
-      selected: ['UI'],
+      selected: ['UI', 'API'],
       customList: (h) => {
         host = h
         const row = document.createElement('button')
@@ -115,11 +121,11 @@ describe('picker Clear confirmation (T-21280)', () => {
     clearBtn().click()
     host.addValues(['Docs'])
     expect(clearConfirmation()).toBeNull()
-    expect(onChange.mock.calls).toEqual([[['UI', 'Docs']]])
+    expect(onChange.mock.calls).toEqual([[['UI', 'API', 'Docs']]])
   })
 
-  it.each(['single', 'multi'] as const)('%s mode: confirming clears once and refocuses the picker', async (mode) => {
-    const onChange = open({ mode, selected: ['UI'] })
+  it('confirming clears once and refocuses the picker', async () => {
+    const onChange = open({ selected: ['UI', 'API'] })
     clearBtn().click()
     await tick()
     confirmClearBtn().click()
@@ -140,7 +146,7 @@ describe('picker Clear confirmation (T-21280)', () => {
   })
 
   it('swallows the undo shortcut while open: neither the picker nor Logseq acts on it', async () => {
-    const onChange = open({ selected: ['UI', 'API'] })
+    const onChange = open({ selected: ['UI', 'API', 'Docs'] })
     removeBtn('API').click()
     clearBtn().click()
     await tick()
@@ -185,7 +191,7 @@ describe('picker Clear confirmation (T-21280)', () => {
 
   it('in a modal, Esc and backdrop clicks close the confirmation, then the picker, then the modal', async () => {
     const { backdrop } = createModalShell(document, 'Edit')
-    open({ selected: ['UI'] })
+    open({ selected: ['UI', 'API'] })
     clearBtn().click()
     await tick()
     press(confirmClearBtn(), 'Escape')
@@ -205,7 +211,7 @@ describe('picker Clear confirmation (T-21280)', () => {
   })
 
   it('closes with the picker, without clearing', () => {
-    const onChange = open({ selected: ['UI'] })
+    const onChange = open({ selected: ['UI', 'API'] })
     clearBtn().click()
     const confirm = confirmClearBtn()
     closeActivePicker()
@@ -216,7 +222,7 @@ describe('picker Clear confirmation (T-21280)', () => {
   })
 
   it('an outside change dismisses it and keeps the picker open on the new values', () => {
-    const { setLabels, onChange } = openLive(['Bug'])
+    const { setLabels, onChange } = openLive(['Bug', 'Ops'])
     clearBtn().click()
     const confirm = confirmClearBtn()
     setLabels(['Ops', 'UI'])
@@ -228,7 +234,7 @@ describe('picker Clear confirmation (T-21280)', () => {
   })
 
   it('closes with the picker when the entity is deleted', () => {
-    const { store, task, onChange } = openLive(['Bug'])
+    const { store, task, onChange } = openLive(['Bug', 'Ops'])
     clearBtn().click()
     vi.spyOn(store, 'getTask').mockReturnValue(null)
     store.notify()

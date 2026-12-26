@@ -1,6 +1,6 @@
 /**
- * Confirmation the option picker's `Clear` button opens before it removes every selected value
- * (T-21280).
+ * Confirmation the option picker's `Clear` button opens before it removes two or more
+ * selected values (T-21280).
  *
  * A child popover of the picker like the option edit menu (`POPOVER_KEYS.pickerClearConfirm`,
  * parent `picker`), not a modal: a modal shell closes every open popover, the picker included.

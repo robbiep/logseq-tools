@@ -382,7 +382,8 @@ describe('Project page Add Task split button (U-25)', () => {
   })
 
   it('a creation or unlink landing while Clear is being confirmed dismisses the confirmation', async () => {
-    const ctx = mount(sample())
+    const own = createTaskRecord({ numericId: 5, title: 'Also own', project: alpha.originalName })
+    const ctx = mount([...sample(), own])
     const created = createTaskRecord({ numericId: 9, title: 'New', project: alpha.originalName })
     let finish = () => {}
     vi.mocked(ctx.mutations.createTask).mockReturnValue(
@@ -400,12 +401,12 @@ describe('Project page Add Task split button (U-25)', () => {
     finish()
     await tick()
     expect(clearConfirmation()).toBeNull()
-    expect(selectedIds()).toEqual(['T-9', 'T-1'])
+    expect(selectedIds()).toEqual(['T-9', 'T-5', 'T-1'])
 
     clearBtn().click()
     ctx.store.upsertLocalEntity({ ...created, project: null })
     expect(clearConfirmation()).toBeNull()
-    expect(selectedIds()).toEqual(['T-1'])
+    expect(selectedIds()).toEqual(['T-5', 'T-1'])
     expect(ctx.mutations.updateTaskLinks).not.toHaveBeenCalled()
   })
 
@@ -678,12 +679,8 @@ describe('Task page Add Subtask split button', () => {
   it('× and Clear only unlink the parent; undo links it again', async () => {
     const ctx = mount()
     chevron().click()
-    const clear = () => {
-      clearBtn().click()
-      confirmClearBtn().click()
-    }
-    for (const remove of [() => removeBtn('T-3').click(), clear]) {
-      remove()
+    for (const remove of [() => removeBtn('T-3'), clearBtn]) {
+      remove().click()
       await tick()
       expect(ctx.store.getTask(child.originalName)).toMatchObject({ parentTask: null, project: alpha.originalName })
       undo()

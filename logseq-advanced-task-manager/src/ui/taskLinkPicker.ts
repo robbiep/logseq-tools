@@ -46,7 +46,7 @@ async function createTaskInline(
 /**
  * Task-linking popover of a Project page (U-25) or Task page: `openOptionPicker` (T-21262) over the
  * tasks that `initialTarget` can hold, by ticket ID. Selected are the Project's tasks / the Task's
- * direct subtasks; picking a task links it, `×` and (once confirmed) `Clear` unlink, and the picker stays open.
+ * direct subtasks; picking a task links it, `×` and `Clear` unlink, and the picker stays open.
  *
  * - Every write goes through `mutations.updateTaskLinks`, one step after another. A step's plan
  *   (`planTaskLinks`) is made when its turn comes, so it sees the links earlier steps wrote, and is
@@ -180,11 +180,8 @@ export function openTaskLinkPicker(
     options: idsOf(choices.options),
     applyChange,
     canSelect,
-    clearMessage: (ids) => {
-      const noun = isTask ? 'subtask' : 'task'
-      const what = ids.length === 1 ? `this ${noun}` : `all ${ids.length} ${noun}s`
-      return `Unlink ${what} from this ${isTask ? 'task' : 'project'}? The ${ids.length === 1 ? 'task is' : 'tasks are'} not deleted.`
-    },
+    clearMessage: (count) =>
+      `Unlink all ${count} ${isTask ? 'subtasks from this task' : 'tasks from this project'}? The tasks are not deleted.`,
     companions: (id) => {
       if (isTask) return []
       return tasksOf([id]).flatMap((task) => idsOf(getDescendantTasks(task.lowerName, store.getAllTasks())))
