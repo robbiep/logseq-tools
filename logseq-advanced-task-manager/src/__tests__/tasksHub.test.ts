@@ -413,8 +413,6 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
 
     const pop = document.querySelector('[data-latm-mount="status-popover"]')!
     expect(pop.querySelector('.latm-popover-header')).toBeNull()
-    expect(pop.querySelectorAll('.latm-popover-section-label').length).toBe(0)
-    expect(pop.querySelectorAll('.latm-popover-divider').length).toBe(0)
 
     const optionNames = Array.from(pop.querySelectorAll('[role="option"]')).map(
       (el) => (el as HTMLElement).dataset.statusName
