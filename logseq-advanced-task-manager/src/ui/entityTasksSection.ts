@@ -862,6 +862,7 @@ function toggleSectionPopover(ctx: UiContext, owner: HTMLElement, kind: SectionP
       mount: def.mount,
       keepOpenOnSelector: `[${POPOVER_OPEN_ATTR}]`,
       closeOnOtherOpen: true,
+      findTrigger: () => state.anchor,
     }
   )
   const render = () => {

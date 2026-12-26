@@ -171,6 +171,8 @@ function show(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement, fromPoi
       key: POPOVER_KEYS.comments,
       mount: 'comments-popover',
       keepOpenOnSelector: '.latm-page-ac',
+      // It re-plans its side and height itself (`onResize`).
+      selfPlaced: true,
     }
   )
   // Keys on the header's buttons (the thread stops its own) must not reach Logseq's shortcuts.

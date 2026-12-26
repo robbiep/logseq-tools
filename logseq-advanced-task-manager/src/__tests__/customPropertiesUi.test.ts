@@ -18,6 +18,7 @@ import {
   createTaskRecord,
 } from './helpers/factories'
 import { CH, GAP, setWidth, shownBadge, shownItems, SLACK } from './helpers/propsFit'
+import { FakeResizeObserver } from './helpers/resizeObserver'
 
 const DEFS: CustomPropertyDef[] = [
   {
@@ -773,6 +774,7 @@ describe('custom properties UI', () => {
       const prevInnerHeight = window.innerHeight
       Object.defineProperty(window, 'innerHeight', { configurable: true, value: 400 })
       let popHeight = 80
+      FakeResizeObserver.install()
       const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
         if (this.matches('[data-latm-mount="custom-property-popover"]')) return new DOMRect(40, 250, 220, popHeight)
         if (this.closest('[data-latm-cprop-row="client"]')) return new DOMRect(40, 250, 120, 24)
@@ -793,6 +795,7 @@ describe('custom properties UI', () => {
         expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(multiProject, 'client', ['Page A', 'Page B'])
         expect(serializeCustomPropertyValue(multiDef, ['Page A', 'Page B'])).toBe('[[Page A]], [[Page B]]')
         expect(chips()).toEqual(['Page A', 'Page B'])
+        FakeResizeObserver.fireAll()
         expect(parseFloat(pop.style.top)).toBeLessThan(topBefore)
 
         // Duplicate (case-insensitive) plus `#Tag` adds only normalized `Tag`.
@@ -817,6 +820,7 @@ describe('custom properties UI', () => {
       } finally {
         rectSpy.mockRestore()
         Object.defineProperty(window, 'innerHeight', { configurable: true, value: prevInnerHeight })
+        vi.unstubAllGlobals()
       }
     })
   })

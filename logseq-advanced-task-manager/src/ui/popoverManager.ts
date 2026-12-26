@@ -66,6 +66,8 @@ export interface PopoverTrigger {
   id: string
   /** Its tagged control (`<attr>=<value>`), if it has one. */
   control: string | null
+  /** Selector of the anchor when it is an element in or around that control (`ANCHOR_PARTS`). */
+  anchorPart: string | null
   surface: Element
   surfaceKind: string
   mount: Element | null

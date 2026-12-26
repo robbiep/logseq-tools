@@ -10,6 +10,7 @@
  * whole row, they were opened from.
  */
 import { asHostElement } from './dom'
+import { visibleAnchorRect } from './popoverPosition'
 import {
   closePopover,
   getPopoverTrigger,
@@ -48,6 +49,9 @@ const CONTROL_ATTRS = [
 ] as const
 const CONTROL_SELECTOR = CONTROL_ATTRS.map((attr) => `[${attr}]`).join(', ')
 
+/** Anchors that are not the tagged control itself: a table row's value cell, a task row's project pill. */
+const ANCHOR_PARTS = ['.latm-props-value', '.latm-row-proj-pill'] as const
+
 /** The actions menu opens pickers anchored to its own button / drag handle, which opens the menu, not a picker. */
 const MENU_ANCHOR_SELECTOR = '.latm-drag-handle, [aria-haspopup="menu"]'
 
@@ -69,7 +73,8 @@ function describeSurface(anchor: HTMLElement): Pick<PopoverTrigger, 'surface' | 
 function describeTrigger(anchor: HTMLElement, id: string): PopoverTrigger {
   // The project pill of a task row is anchored as a whole, around its tagged button.
   const control = anchor.closest(CONTROL_SELECTOR) ?? anchor.querySelector(CONTROL_SELECTOR)
-  return { id, control: controlKey(control), ...describeSurface(anchor) }
+  const anchorPart = ANCHOR_PARTS.find((selector) => anchor.matches(selector)) ?? null
+  return { id, control: controlKey(control), anchorPart, ...describeSurface(anchor) }
 }
 
 type Surface = ReturnType<typeof describeSurface>
@@ -99,6 +104,37 @@ export function isTriggerPress(key: string, e: MouseEvent): boolean {
   const link = target.closest('a')
   if (link && control.contains(link)) return false
   return isSameSurface(opened, describeSurface(control))
+}
+
+/** What tells a surface from others of its kind in the same mount. */
+const SURFACE_ID_ATTRS = ['data-latm-task-ticket', 'data-latm-project-ticket'] as const
+
+/**
+ * The visible element now standing where the picker open under `key` was opened from: its trigger
+ * after a re-render, or the form of it a narrower or wider row shows instead. `null` when there is
+ * none, or when several could be it.
+ */
+export function findCurrentTrigger(key: string): HTMLElement | null {
+  const opened = getPopoverTrigger(key)
+  if (!opened?.control) return null
+  const { surface, surfaceKind, mount, control, anchorPart } = opened
+  let surfaces = [surface]
+  if (!surface.isConnected) {
+    if (!surfaceKind || !mount?.isConnected) return null
+    surfaces = Array.from(mount.querySelectorAll(surfaceKind)).filter((el) =>
+      SURFACE_ID_ATTRS.every((attr) => el.getAttribute(attr) === surface.getAttribute(attr))
+    )
+  }
+  const found: HTMLElement[] = []
+  for (const el of surfaces) {
+    // Several controls of one surface are parts of the same trigger: the first one shown counts.
+    const match = [el, ...el.querySelectorAll(CONTROL_SELECTOR)]
+      .filter((c) => controlKey(c) === control)
+      .map((c) => (anchorPart ? c.querySelector(anchorPart) ?? c.closest(anchorPart) : c) as HTMLElement | null)
+      .find((c) => visibleAnchorRect(c) !== null)
+    if (match) found.push(match)
+  }
+  return found.length === 1 ? found[0] : null
 }
 
 /**

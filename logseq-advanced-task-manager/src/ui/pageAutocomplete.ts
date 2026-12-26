@@ -9,7 +9,8 @@ import {
 import type { EntityRecord, PluginSettings } from '../model/types'
 import { isStatusClosed, resolveStatusDefinition } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
-import { positionAnchoredElement, toAnchorRect } from './popoverPosition'
+import { onWindowResize } from './popoverFollow'
+import { keepInViewport, positionAnchoredElement, toAnchorRect, visibleAnchorRect } from './popoverPosition'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 import { KEYBOARD_NAV_ATTR, onRealMouseMove } from './listNavigation'
 
@@ -145,6 +146,7 @@ export class PageAutocompleteController {
   /** Stable identity registered with the popover registry while the dropdown is shown. */
   private readonly closeBound = (): void => this.close()
   private unregisterPopover: (() => void) | null = null
+  private stopFollowing: (() => void) | null = null
 
   constructor(opts: PageAutocompleteOptions) {
     this.doc = opts.doc
@@ -289,6 +291,7 @@ export class PageAutocompleteController {
       this.unregisterPopover = registerActivePopover(POPOVER_KEYS.pageAutocomplete, this.closeBound, {
         doc: this.doc,
       })
+      this.stopFollowing = onWindowResize(this.doc, () => this.followInput())
     }
 
     if (!this.dropdownEl) {
@@ -483,6 +486,12 @@ export class PageAutocompleteController {
     this.dropdownEl.style.visibility = 'visible'
   }
 
+  /** The window was resized: back to the input, or just into the window while the input is hidden. */
+  private followInput(): void {
+    if (visibleAnchorRect(this.anchorEl)) this.positionDropdown()
+    else if (this.dropdownEl) keepInViewport(this.doc, this.dropdownEl, DROPDOWN_VIEWPORT_MARGIN_PX)
+  }
+
   private updateSelectedDom(scrollIntoView = true): void {
     if (!this.dropdownEl) return
     const items = this.dropdownEl.querySelectorAll('.latm-page-ac-item')
@@ -536,6 +545,8 @@ export class PageAutocompleteController {
       this.dropdownEl.remove()
       this.dropdownEl = null
     }
+    this.stopFollowing?.()
+    this.stopFollowing = null
     this.unregisterPopover?.()
     this.unregisterPopover = null
   }

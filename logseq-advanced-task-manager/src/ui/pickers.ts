@@ -14,7 +14,8 @@ import {
   createPropertyActionButtons,
   type PropertyDialogActions,
 } from './propertyActions'
-import { positionAnchoredElement, stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
+import { stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
+import { anchorPopover, type AnchorPopoverOptions } from './popoverFollow'
 import { bindScrollShadows } from './scrollShadows'
 import { isEditableElement } from './dom'
 import { WordUndoHistory, type TextState } from './textUndo'
@@ -41,7 +42,7 @@ export function closeActivePicker(): void {
   closePopover(POPOVER_KEYS.picker)
 }
 
-export interface BasePopoverOptions {
+export interface BasePopoverOptions extends Pick<AnchorPopoverOptions, 'findTrigger' | 'selfPlaced'> {
   /** `data-latm-mount` value (default `picker-popover`). */
   mount?: string
   /** Optional `.latm-popover-header` title shown at the top. */
@@ -65,7 +66,8 @@ export interface BasePopoverOptions {
  * `POPOVER_KEYS.picker`), stops click propagation, closes on outside mousedown / `Esc` once
  * `attachGlobalListeners` runs (both left to an open child popover: one registered with this one as
  * its `parent`, or opened from a control inside it), and registers under its key.
- * It is positioned immediately; call `reposition()` after filling it if its size changed.
+ * It is positioned immediately; call `reposition()` after filling it if its size changed. It follows
+ * its trigger when the window is resized or it grows out of the window (`anchorPopover`).
  */
 export function createBasePopover(
   doc: Document,
@@ -113,6 +115,7 @@ export function createBasePopover(
     if (closed) return
     closed = true
     cleanupListeners?.()
+    placement.destroy()
     pop.remove()
     unregisterPopover()
     for (const fn of closeHooks.splice(0)) fn()
@@ -165,10 +168,14 @@ export function createBasePopover(
   pop.style.left = '0px'
   pop.style.top = '0px'
   doc.body.appendChild(pop)
+  const placement = anchorPopover(doc, pop, anchor, {
+    key,
+    findTrigger: options.findTrigger,
+    selfPlaced: options.selfPlaced,
+  })
   const reposition = () => {
-    if (!closed) positionAnchoredElement(doc, pop, anchor)
+    if (!closed) placement.reposition()
   }
-  reposition()
   pop.style.visibility = 'visible'
   unregisterPopover = registerActivePopover(key, close, {
     doc,
@@ -207,7 +214,7 @@ export function openPriorityPicker(
   onSelect: (priority: Priority | null) => void,
   actions?: PropertyDialogActions | null
 ): () => void {
-  const { pop, close, attachGlobalListeners } = createBasePopover(
+  const { pop, close, reposition, attachGlobalListeners } = createBasePopover(
     doc,
     anchor,
     'Select priority'
@@ -266,6 +273,7 @@ export function openPriorityPicker(
     list.appendChild(btn)
   }
 
+  reposition()
   attachGlobalListeners(undefined, (e) => nav.handleKeyDown(e))
   return close
 }
@@ -527,8 +535,6 @@ export const OPTION_PICKER_MAX_SELECTED_ROWS = 4
 const OPTION_PICKER_FALLBACK_ROW_PX = 32.5
 /** `chunkSize`: the next rows are added once a section is scrolled this close to its end. */
 const OPTION_PICKER_LOAD_MORE_PX = 120
-/** The viewport margin `positionAnchoredElement` keeps by default. */
-const VIEWPORT_MARGIN_PX = 10
 
 /**
  * Splits the option picker's `OPTION_PICKER_VISIBLE_ROWS` row budget between its sections: the
@@ -708,8 +714,6 @@ export interface OptionPickerOptions {
   chunkSize?: number
   /** Builds the list below Selected itself (e.g. asynchronous results) instead of from `options`. */
   customList?: (host: OptionPickerListHost) => OptionPickerCustomList
-  /** Moves the popover when a change makes it grow past the viewport (default: it never moves). */
-  fitViewport?: boolean
   /** `BasePopoverOptions.keepOpenOnSelector`. */
   keepOpenOnSelector?: string
   /** Chip color of a value (default: derived from its name). */
@@ -750,7 +754,7 @@ export interface OptionPickerOptions {
  * the same `createChipPickerItem` chip (U-29: a colored `latm-label-chip`, no dot), so a toggle
  * moves one identical row. Both sections share `allocateOptionPickerRows`' row budget (Selected
  * never shows more than 4 rows), keep `scrollTop` across re-renders except when the search changes
- * and show edge shadows (`bindScrollShadows`); the popover is positioned once unless `fitViewport`.
+ * and show edge shadows (`bindScrollShadows`); edits move the popover only when it would leave the window.
  * (The `latm-labels-*` hooks predate U-18 and are shared by every option picker.)
  *
  * Edit menu (U-29): values with a Color section (`onColorChange` + `canEditColor`) or Rename /
@@ -1430,10 +1434,6 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     selectedShadows.update()
     listShadows?.update()
     nav.refresh('keep')
-    if (opts.fitViewport) {
-      const viewportHeight = (doc.defaultView ?? window).innerHeight
-      if (pop.getBoundingClientRect().bottom > viewportHeight - VIEWPORT_MARGIN_PX) reposition()
-    }
   }
 
   let customList: OptionPickerCustomList | null = null
@@ -1688,7 +1688,7 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
   }
 
   render()
-  // Positioned once, now that it has its content; toggles never move it (see `fitViewport`).
+  // Now that it has its content. Toggles move it only when it would leave the window.
   reposition()
   attachGlobalListeners()
   setTimeout(() => input.focus(), 0)

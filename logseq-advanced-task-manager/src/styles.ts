@@ -859,7 +859,9 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
   color: var(--ls-primary-text-color, #1e293b);
   font-size: 16px;
-  overflow: hidden;
+  /* Scrolls as a whole only in a window too short for it (margins of ui/popoverPosition.ts). */
+  max-height: calc(100vh - 20px);
+  overflow: hidden auto;
   outline: none;
 }
 
@@ -6046,6 +6048,7 @@ ${tableLayoutCss()}
   width: 380px;
   max-width: calc(100vw - 20px);
   padding: 10px 12px 12px;
+  overflow: hidden;
   animation: latm-comments-inflate 0.13s ease-out;
 }
 
