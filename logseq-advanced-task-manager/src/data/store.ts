@@ -221,6 +221,7 @@ export function isCommentsOnlyChange({ prev, next }: EntityUpdatedChange): boole
   )
 }
 
+/** Whether both maps hold the same records, a re-indexed page's new uuid aside (nothing shows it). */
 function areRecordMapsEqual<T extends EntityRecord>(
   a: Map<string, T>,
   b: Map<string, T>
@@ -229,7 +230,7 @@ function areRecordMapsEqual<T extends EntityRecord>(
   for (const [key, valA] of a.entries()) {
     const valB = b.get(key)
     if (!valB) return false
-    if (JSON.stringify(valA) !== JSON.stringify(valB)) return false
+    if (JSON.stringify({ ...valA, uuid: valB.uuid }) !== JSON.stringify(valB)) return false
   }
   return true
 }
@@ -267,6 +268,14 @@ export class TaskManagerStore {
   private entitiesByTicketIdAll = new Map<string, EntityRecord[]>()
   /** Lower-cased page uuid → `lowerName` of the cached entity (see `getEntityByUuid`). */
   private lowerNameByUuid = new Map<string, string>()
+  /**
+   * T-21294: page uuids (lower-cased) Logseq replaced, old → new. Logseq OG gives a page a new uuid
+   * whenever it re-parses, from disk, that page's file or any file linking to it, so records,
+   * mounted views and open pickers routinely hold an outdated one. `reindexRoots` maps every
+   * later uuid of a page to its first known one (`pageLockKey`). Cleared on graph change.
+   */
+  private reindexedUuids = new Map<string, string>()
+  private reindexRoots = new Map<string, string>()
   /**
    * Lower-cased names of pages whose entity was moved to a different ticket ID (duplicate-ID
    * reassignment, `markTicketReassigned`). `getLiveEntity` never guesses another holder of the
@@ -823,11 +832,65 @@ export class TaskManagerStore {
     return exact
   }
 
-  /** The cached entity of the page with this uuid, whatever it is named now. */
+  /**
+   * The cached entity of the page with this uuid, whatever it is named now. A uuid the page had
+   * before Logseq re-indexed it (`reindexedUuids`) finds it too, so the record's own `uuid` can differ.
+   */
   public getEntityByUuid(uuid: string | null | undefined): EntityRecord | null {
-    if (!uuid) return null
+    let key = uuid?.toLowerCase()
+    for (const seen = new Set<string>(); key && !seen.has(key); key = this.reindexedUuids.get(key)) {
+      const record = this.getEntityByCurrentUuid(key)
+      if (record) return record
+      seen.add(key)
+    }
+    return null
+  }
+
+  /** `getEntityByUuid` for the uuid Logseq uses now only: what a page read with that uuid is about. */
+  private getEntityByCurrentUuid(uuid: string): EntityRecord | null {
     const record = this.getEntityByPageName(this.lowerNameByUuid.get(uuid.toLowerCase()))
     return record && sameUuid(record.uuid, uuid) ? record : null
+  }
+
+  /**
+   * A key for queuing work on one page that stays the same when Logseq re-indexes it: the page's
+   * first known uuid. Anything that never replaced a uuid (a page name) is returned as is.
+   */
+  public pageLockKey(uuid: string): string {
+    const key = uuid.toLowerCase()
+    return this.reindexRoots.get(key) ?? key
+  }
+
+  /**
+   * Points `pageName`'s record at the uuid its page has now, keeping everything else. For a write
+   * that just found the page re-indexed while a read of it is held back (`unconfirmedWrites`).
+   */
+  public adoptPageUuid(pageName: string, uuid: string): void {
+    const record = this.getEntityByPageName(pageName)
+    if (!record || sameUuid(record.uuid, uuid)) return
+    this.applyLocalUpsert({ ...record, uuid })
+    this.noteChange(FULL_CHANGE)
+  }
+
+  /** `record`, with the uuid that replaced its own if the page was re-indexed since it was read. */
+  private withCurrentUuid<T extends EntityRecord>(record: T): T {
+    if (!record.uuid || !this.reindexedUuids.has(record.uuid.toLowerCase())) return record
+    const current = this.getEntityByUuid(record.uuid)
+    return current?.uuid ? { ...record, uuid: current.uuid } : record
+  }
+
+  /** Remembers that `prev`'s page now has `record`'s uuid, and keeps its loaded comments. */
+  private noteReindexed(prev: EntityRecord | undefined, record: EntityRecord): void {
+    const from = prev?.uuid?.toLowerCase()
+    const to = record.uuid?.toLowerCase()
+    // An empty page at the name is one Logseq made for a link to it, not the entity's page.
+    if (!from || !to || from === to || isBareStubRecord(record)) return
+    this.reindexedUuids.delete(to)
+    this.reindexedUuids.set(from, to)
+    const root = this.pageLockKey(from)
+    if (root !== to) this.reindexRoots.set(to, root)
+    const comments = this.commentCache.get(from)
+    if (comments && !this.commentCache.has(to)) this.commentCache.set(to, comments)
   }
 
   /**
@@ -955,6 +1018,8 @@ export class TaskManagerStore {
     this.entitiesByTicketId.clear()
     this.entitiesByTicketIdAll.clear()
     this.lowerNameByUuid.clear()
+    this.reindexedUuids.clear()
+    this.reindexRoots.clear()
     this.reassignedNames.clear()
     this.convertedPages.clear()
     this.unconfirmedWrites.clear()
@@ -1209,6 +1274,13 @@ export class TaskManagerStore {
         this.startOfWeek !== prevStartOfWeek ||
         JSON.stringify(this.settings) !== prevSettingsJson
 
+      for (const record of [...nextTasks.values(), ...nextProjects.values()]) {
+        const prev = this.getEntityByPageName(record.lowerName)
+        if (!prev || sameUuid(prev.uuid, record.uuid)) continue
+        this.noteReindexed(prev, record)
+        // As in `refreshOnePage`: rendered rows still carry the old uuid.
+        this.noteChange(FULL_CHANGE)
+      }
       this.tasksByLower = nextTasks
       this.projectsByLower = nextProjects
       this.rebuildTicketIndex()
@@ -1347,7 +1419,14 @@ export class TaskManagerStore {
     if (!isNewest) record = { ...record, ...(this.knownCommentsSummary(page.uuid) ?? comments) }
     this.contentSignatures.set(record.lowerName, meaningfulContentSignature(blocks))
     const prev = this.getEntityByPageName(record.lowerName)
-    if (!prev || JSON.stringify(prev) !== JSON.stringify(record)) {
+    if (prev && JSON.stringify({ ...prev, uuid: record.uuid }) === JSON.stringify(record)) {
+      // Only the uuid is new (a file linking to the page was re-parsed): nothing to render, so no
+      // notification. The next one is `full`, because rendered rows still carry the old uuid.
+      if (!sameUuid(prev.uuid, record.uuid)) {
+        this.applyLocalUpsert(record)
+        this.noteChange(FULL_CHANGE)
+      }
+    } else {
       // Read result, not a local write: no revision stamp.
       this.noteEntityReplaced(this.applyLocalUpsert(record), record)
       changed = true
@@ -1369,7 +1448,7 @@ export class TaskManagerStore {
    * carrying a pre-rename record must never remove the renamed one.
    */
   private async evictRenamedEntity(read: EntityRecord): Promise<EntityPageMove | null> {
-    let prior = this.getEntityByUuid(read.uuid)
+    let prior = read.uuid ? this.getEntityByCurrentUuid(read.uuid) : null
     if (!prior || prior.lowerName === read.lowerName) {
       // The uuid index may already point at the new name: an earlier refresh upserted it while
       // Logseq still answered to the old one. Find the old record by ticket ID instead, or it
@@ -1447,7 +1526,20 @@ export class TaskManagerStore {
     if (current !== undefined) this.stampedContentSignatures.set(lower, current)
   }
 
+  /**
+   * U-7: forget the content baselines of `pageNames`, whose content was changed outside Logseq
+   * without being read here. They are recorded again when the page is opened.
+   */
+  public forgetContentBaselines(pageNames: Iterable<string>): void {
+    for (const name of pageNames) {
+      const lower = name.trim().toLowerCase()
+      this.contentSignatures.delete(lower)
+      this.stampedContentSignatures.delete(lower)
+    }
+  }
+
   public upsertLocalEntity(record: EntityRecord, notifyListeners = true): void {
+    record = this.withCurrentUuid(record)
     this.markLocalWrite(record.lowerName, record, record.originalName)
     const prev = this.applyLocalUpsert(record)
     if (notifyListeners) {
@@ -1477,7 +1569,8 @@ export class TaskManagerStore {
    */
   public upsertLocalEntities(records: readonly EntityRecord[], notifyListeners = true): void {
     if (records.length === 0) return
-    for (const record of records) {
+    for (const written of records) {
+      const record = this.withCurrentUuid(written)
       this.markLocalWrite(record.lowerName, record, record.originalName)
       const prev = this.applyLocalUpsert(record)
       // One record is a single-task change; several are always `full` (see `StoreChange`).
@@ -1618,6 +1711,7 @@ export class TaskManagerStore {
       this.projectsByLower.set(record.lowerName, record)
     }
     const prev = prevSameType ?? prevOtherType
+    this.noteReindexed(prev, record)
     if (prev?.uuid && !sameUuid(prev.uuid, record.uuid)) this.releaseUuidIndex(prev.uuid, record.lowerName)
     if (record.uuid) this.lowerNameByUuid.set(record.uuid.toLowerCase(), record.lowerName)
     if (!isBareStubRecord(record)) this.reassignedNames.delete(record.lowerName)
@@ -1955,7 +2049,7 @@ export class TaskManagerStore {
       const loaded = this.commentCache.get(key)
       if (loaded) return { comments: loaded.comments, revision: this.commentsRevision(key) }
       // Forgotten meanwhile (a hydration, a conversion): read again if it still is an entity.
-      if (!this.getEntityByUuid(uuid)) return NOTHING_READ
+      if (!this.getEntityByCurrentUuid(uuid)) return NOTHING_READ
     }
   }
 
@@ -1976,7 +2070,7 @@ export class TaskManagerStore {
     containers: ReadonlyArray<CommentsContainer>,
     readAt: number
   ): boolean {
-    const record = this.getEntityByUuid(pageUuid)
+    const record = this.getEntityByCurrentUuid(pageUuid)
     if (!record || !this.claimComments(pageUuid, readAt)) return false
     const key = pageUuid.toLowerCase()
     const previous = this.commentCache.get(key)
@@ -2064,7 +2158,7 @@ export class TaskManagerStore {
     if (loaded) {
       return { commentCount: loaded.comments.length, commentsBlockUuid: loaded.containerUuid }
     }
-    const record = this.getEntityByUuid(pageUuid)
+    const record = this.getEntityByCurrentUuid(pageUuid)
     return (
       record && { commentCount: record.commentCount, commentsBlockUuid: record.commentsBlockUuid }
     )

@@ -1,3 +1,4 @@
+import type { PageEntity } from '@logseq/libs/dist/LSPlugin'
 import { type BlockLike, isPageBlocksEmpty } from '../model/reconcile'
 
 /**
@@ -155,4 +156,24 @@ export async function isPageConfirmedEmpty(
     console.warn(`${LOG_PREFIX} emptiness query failed; keeping page "${name}":`, err)
     return false
   }
+}
+
+/**
+ * T-21294: the page now at `pageName` when it is the page formerly known by `uuid`, under the new
+ * uuid Logseq OG gave it while re-parsing a file from disk; else `null`.
+ *
+ * Only when Logseq no longer knows `uuid` at all (a renamed page keeps its uuid), and only when the
+ * page at the name holds content: after a delete, Logseq creates an empty page there for any
+ * remaining link, which must not be taken for the deleted one.
+ */
+export async function findReindexedPage(
+  uuid: string,
+  pageName: string
+): Promise<PageEntity | null> {
+  if (await logseq.Editor.getPage(uuid)) return null
+  const page = await logseq.Editor.getPage(pageName)
+  if (!page?.uuid) return null
+  if (hasPageProperties(page.properties)) return page
+  const blocks = (await logseq.Editor.getPageBlocksTree(page.uuid)) as BlockLike[] | null
+  return Array.isArray(blocks) && !isPageBlocksEmpty(blocks) ? page : null
 }

@@ -91,4 +91,6 @@ export interface UiContext {
     reason: 'hub-mount' | 'entity-page-mount',
     opts?: { forceIfEmpty?: boolean }
   ) => void
+  /** A Task/Project view was mounted from the store: read its page again (T-21294). */
+  onEntityPageOpened?: (pageName: string) => void
 }

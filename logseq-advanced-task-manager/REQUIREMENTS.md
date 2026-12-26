@@ -632,6 +632,7 @@ logseq-advanced-task-manager/
     │   ├── dbChangeProcessor.ts         # DB.onChanged batching: refresh, edited:: stamps, TODO sync, reconciliation
     │   ├── editingState.ts              # Detects whether the user is typing in a block
     │   ├── entityListViews.ts           # Per-computer filters & display options of Project / Task page task lists
+    │   ├── externalSync.ts              # ExternalSyncController: finds pages changed outside Logseq by their new uuid
     │   ├── graphChanged.ts              # GraphChangedError for writes interrupted by a graph switch
     │   ├── graphState.ts                # Read/write latm-state & latm-hub-view on [[Tasks]] with queued writes & self-write suppression
     │   ├── hydration.ts                 # GraphHydrationController: startup/graph-change hydration with retry & settle schedules
@@ -753,6 +754,7 @@ logseq-advanced-task-manager/
 ### 7.3 Performance & Reactivity Requirements
 - **O(1) Inline Pill Lookups:** Maintain an in-memory `TaskManagerStore` indexed by lowercase page name (`tasks/(t-42) call dad`) and ticket ID (`T-42`), with a monotonic `version` that views compare to skip unchanged re-renders. Hydrate via `logseq.Editor.getAllPages()` + a batch Datalog query for Block 1 (`:block/pre-block?`) properties, together with the `[[Tasks]]` graph state. `GraphHydrationController` retries and re-settles while Logseq is still indexing (startup, graph change, graph indexed). Never perform per-link async `logseq.Editor` calls during DOM observation.
 - **Incremental Updates:** Subscribe to `logseq.DB.onChanged` (debounced ~180ms) to refresh only changed Task/Project pages (skipping notifications when nothing changed), reload graph state when `[[Tasks]]` changes, run linked-`TODO` sync and ticket reconciliation on changed blocks, plus optimistic local store updates on every plugin-initiated mutation so UI feels instantaneous.
+- **External File Changes (T-21294):** `logseq.DB.onChanged` does not report files changed by another app, so look for them with one query of page names and uuids (a re-parsed page has a new uuid): on route changes and window focus (at most once per second), and about every 2.5 s while the Tasks Hub or a Task/Project view is open and Logseq is visible. Read only the pages that differ, re-read a Task/Project page when its view opens, never stamp `edited::` / `status-changed::` for these changes, and don't re-render when nothing shown changed.
 - **Right Sidebar Awareness:** Inline pills MUST work in both the main viewport and the Right Sidebar (`#main-content-container` + `#right-sidebar`).
 - **Zero DOM churn:** Host scans diff a render key per pill / mounted view and never rebuild unchanged DOM (rebuilding breaks `:hover`, drops clicks, and steals focus).
 
@@ -771,6 +773,7 @@ logseq-advanced-task-manager/
 9. **Edited Ticket Links:** Editing the title inside an existing `[[Tasks/(T-N) …]]` link must not silently create a second `T-N`; it is reconciled as described in Section 3.4.
 10. **Duplicate Graph-State Comments:** If sync conflicts leave more than one `latm-state` comment on `[[Tasks]]`, merge them and rewrite a single comment.
 11. **Graph Switching:** Switching graphs resets the store, graph state, status history, Hub view state, and raw-property overrides, then re-hydrates the new graph.
+12. **Pages Changed Outside Logseq:** A Task/Project page whose uuid Logseq replaced (its file, or a file linking to it, was re-parsed) stays fully editable: writes find it again by name. A deleted page is never written to or created again, also when Logseq left an empty page at its name for a remaining link. A page whose file is briefly missing (editors that replace files) is not dropped.
 
 ---
 

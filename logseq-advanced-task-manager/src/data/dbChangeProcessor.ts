@@ -8,6 +8,7 @@ import type { PageIndex } from './pageIndex'
 import type { TicketReconciler } from './reconcile'
 import type { TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
+import { sameUuid } from './uuid'
 
 /** Stage names passed to `onStageError`, in pipeline order. */
 export type DbChangeStage =
@@ -34,6 +35,8 @@ export interface DbChangeProcessorDeps {
     | 'refreshPages'
     | 'dropUnconfirmedWrites'
     | 'acceptContentSignature'
+    | 'forgetContentBaselines'
+    | 'hydrate'
     | 'batch'
   >
   mutations: Pick<
@@ -331,6 +334,70 @@ export class DbChangeProcessor {
   }
 
   /**
+   * Reads `pageNames` again because their files changed outside Logseq (T-21294,
+   * `ExternalSyncController`; such changes never reach `enqueue`), with `hydrate` as one read of the
+   * whole graph. Resolves whether that worked.
+   *
+   * Never stamps `edited::` / `status-changed::`: a page Logseq re-indexed (new uuid) has its
+   * content accepted as is (U-7), and a stamp still deferred for it records no status change made
+   * elsewhere. Runs in the same chain as the batches, after the user's own edits received so far, so
+   * those are still compared with the state before them.
+   */
+  public refreshExternalPages(
+    pageNames: string[],
+    opts: { hydrate?: boolean } = {}
+  ): Promise<boolean> {
+    if (this.destroyed) return Promise.resolve(false)
+    if (this.debounceTimer) void this.flush()
+    const gen = this.generation
+    const run = this.queue.then(() =>
+      this.deps.store.batch(() => this.readExternalPages(pageNames, gen, opts.hydrate === true))
+    )
+    this.queue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    return run.catch((err: unknown) => {
+      // In the background and tried again: no toast.
+      if (!isGraphChangedError(err)) {
+        console.warn('[logseq-advanced-task-manager] reading externally changed pages failed:', err)
+      }
+      return false
+    })
+  }
+
+  private async readExternalPages(
+    pageNames: string[],
+    gen: number,
+    hydrate: boolean
+  ): Promise<boolean> {
+    const { store } = this.deps
+    const epoch = store.graphEpoch
+    const isStale = () => this.destroyed || this.generation !== gen || store.graphEpoch !== epoch
+    if (isStale()) return false
+    const uuidsBefore = new Map(
+      pageNames.map((name) => [name, store.getEntityByPageName(name)?.uuid])
+    )
+    if (hydrate) {
+      if (!(await store.hydrate()).ok || isStale()) return false
+      // Only properties were read, not the content the baselines are about.
+      store.forgetContentBaselines(pageNames)
+    } else {
+      await store.refreshPages(pageNames)
+      if (isStale()) return false
+    }
+    for (const name of pageNames) {
+      const entity = store.getEntityByPageName(name)
+      if (!entity || sameUuid(entity.uuid, uuidsBefore.get(name))) continue
+      const deferred = this.deferredEditedPages.get(name.toLowerCase())
+      if (deferred) deferred.initialStatus = entity.status
+      // Not while an edit of the user's waits to be judged: the page was read with it.
+      else if (!hydrate && !this.debounceTimer) store.acceptContentSignature(name)
+    }
+    return true
+  }
+
+  /**
    * Re-check the deferred edited pages after `delayMs` (called on editor `focusout` and route
    * changes) and stamp those no longer being edited. Pages still being edited keep being
    * re-checked (fast, then slow) in case Logseq leaves edit mode without a `focusout`.
@@ -515,8 +582,11 @@ export class DbChangeProcessor {
 
     // Snapshot statuses before `refreshPages` so hand-edited `status::` changes are detected.
     const statusBefore = new Map<string, string | undefined>()
+    const uuidBefore = new Map<string, string | undefined>()
     for (const pageName of editedPageBatch) {
-      statusBefore.set(pageName, store.getEntityByPageName(pageName)?.status)
+      const entity = store.getEntityByPageName(pageName)
+      statusBefore.set(pageName, entity?.status)
+      uuidBefore.set(pageName, entity?.uuid)
     }
 
     if (pageBatch.length > 0) {
@@ -529,6 +599,12 @@ export class DbChangeProcessor {
           ? store.refreshPages(pageBatch, { fromHistory: historyPages })
           : store.refreshPages(pageBatch)
       if (!(await runStage('refresh-pages', refresh))) return
+      // T-21294: re-indexed since it was last read, so the page also changed outside Logseq. The
+      // status known from before is outdated, and no proof that the user changed it now.
+      for (const [pageName, uuid] of uuidBefore) {
+        const now = store.getEntityByPageName(pageName)?.uuid
+        if (uuid && now && !sameUuid(uuid, now)) statusBefore.set(pageName, undefined)
+      }
       // U-7: content changed by something other than a user edit (the plugin's own writes,
       // undo/redo) becomes the new baseline, so only later user edits are judged against it.
       for (const pageName of pageBatch) {

@@ -8,7 +8,7 @@ import {
 import { GraphChangedError } from '../data/graphChanged'
 import { EntityMutations } from '../data/mutations'
 import { TicketReconciler } from '../data/reconcile'
-import { TaskManagerStore } from '../data/store'
+import { TaskManagerStore, type HydrateResult } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import type { EntityRecord } from '../model/types'
 import { createTaskRecord } from './helpers/factories'
@@ -81,6 +81,10 @@ function createHarness(opts: { debounceMs?: number } = {}) {
       log.push(`drop-unconfirmed:${Array.from(names).join(',')}`)
     }),
     acceptContentSignature: vi.fn((_name: string) => {}),
+    forgetContentBaselines: vi.fn((_names: Iterable<string>) => {}),
+    hydrate: vi.fn(async (): Promise<HydrateResult> => {
+      throw new Error('not expected')
+    }),
     batch: passThroughBatch,
   }
   const mutations = {

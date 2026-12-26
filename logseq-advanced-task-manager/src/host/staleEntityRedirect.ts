@@ -69,7 +69,10 @@ export async function resolveStaleEntityTarget(
   try {
     const stale = await logseq.Editor.getPage(pageName)
     if (stale && !(await isPageConfirmedEmpty(stale.uuid, parsed.lowerName))) return null
-    const target = await logseq.Editor.getPage(live.uuid ?? live.pageName)
+    // By name when Logseq re-indexed the page under a new uuid (T-21294).
+    const target =
+      (live.uuid ? await logseq.Editor.getPage(live.uuid) : null) ??
+      (await logseq.Editor.getPage(live.pageName))
     if (!target) return null
     if (live.uuid) targetName = target.originalName || target.name || targetName
   } catch {
