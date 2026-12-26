@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { UiContext } from '../ui/context'
 import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
 import { getLiveEntityListView } from '../ui/entityTaskList'
+import { bindHubSearchEscape } from '../ui/hubSearchEscape'
 import { closeActiveModal } from '../ui/modals'
 import { openCreateTaskModal } from '../ui/createTaskDialog'
 import { closeAllPopovers, hasAnyActivePopover } from '../ui/popoverManager'
@@ -177,6 +178,46 @@ describe('Tasks / Subtasks card search Escape (T-21284)', () => {
     expect(pressEscape().defaultPrevented).toBe(false)
     block.remove()
     expectSearchKeptThenCleared()
+  })
+
+  it('clears a focused search even while a Logseq block is selected', () => {
+    renderAndSearch()
+    const block = document.body.appendChild(document.createElement('div'))
+    block.className = 'ls-block selected'
+    expect(document.activeElement).toBe(input())
+    expectSearchKeptThenCleared()
+  })
+
+  it.each(['main', 'sidebar'])('clears the search of the view used last (%s), also after it re-rendered', (used) => {
+    const [root, other] = used === 'main' ? [main, sidebar] : [sidebar, main]
+    const states = new Map([main, sidebar].map((el) => [el, renderAndSearch(el)]))
+    input(sidebar)!.blur()
+    root
+      .querySelector('[data-latm-row-action="status"]')!
+      .dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    renderTaskHeader(root, ctx, parent, states.get(root)!)
+    pressEscape()
+    expect(input(root)).toBeNull()
+    expect(input(other)?.value).toBe('alpha')
+    pressEscape()
+    expect(input(other)).toBeNull()
+  })
+
+  it.each(['hub', 'card'])('with a searched Hub beside it, clears the one used last (%s)', (used) => {
+    let hubActive = true
+    const hub = document.body.appendChild(document.createElement('div'))
+    const unbind = bindHubSearchEscape(document, {
+      owner: hub,
+      searchEl: hub,
+      isActive: () => hubActive,
+      clear: () => (hubActive = false),
+    })
+    renderAndSearch()
+    input()!.blur()
+    ;(used === 'hub' ? hub : main).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    pressEscape()
+    expect({ hubActive, cardOpen: input() !== null }).toEqual({ hubActive: used !== 'hub', cardOpen: used === 'hub' })
+    unbind()
   })
 
   it('clears one search per press, a focused one first', () => {

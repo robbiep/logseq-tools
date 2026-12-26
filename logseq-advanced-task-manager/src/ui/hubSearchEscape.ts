@@ -37,51 +37,90 @@ export function hasOpenLogseqDialog(doc: Document): boolean {
 }
 
 /**
- * Logseq's dialogs, plus its block selection, which `Escape` clears (e.g. on the main page beside
- * a sidebar Hub).
+ * Whether something other than a search should get this `Escape`. Logseq clears its block selection
+ * on `Escape`, so that goes first, except while a search input is focused: the input stops its keys
+ * from reaching Logseq, so yielding there would make the key do nothing.
  */
-function hasLogseqLayer(doc: Document): boolean {
-  return hasOpenLogseqDialog(doc) || Boolean(doc.querySelector('.ls-block.selected'))
-}
-
-/** Whether something other than a search should get this `Escape`. */
-function isEscapeClaimed(doc: Document, e: KeyboardEvent): boolean {
+function isEscapeClaimed(doc: Document, e: KeyboardEvent, searchFocused: boolean): boolean {
   return (
     e.defaultPrevented ||
     hasOpenPluginOverlay(doc) ||
     [e.target, doc.activeElement].some((t) => asHostElement(t)?.closest(`${EDITABLE_SELECTOR}, ${COMMENT_CONFIRM_SELECTOR}`)) ||
     isReorderActive(doc) ||
     Boolean(doc.querySelector('.latm-has-selection')) ||
-    hasLogseqLayer(doc)
+    hasOpenLogseqDialog(doc) ||
+    (!searchFocused && Boolean(doc.querySelector('.ls-block.selected')))
   )
 }
 
+export interface HubSearchEscapeOptions {
+  /** The Hub or header container the search belongs to; the same element across re-renders. */
+  owner: HTMLElement
+  /** Contains the search input (which must have `HUB_SEARCH_INPUT_ATTR`) while it is open. */
+  searchEl: HTMLElement
+  isActive: () => boolean
+  clear: () => void
+}
+
+/** The searches bound now, in bind order. */
+const boundSearches = new WeakMap<Document, Set<HubSearchEscapeOptions>>()
+
 /**
- * Calls `clear` on an unclaimed `Escape` while the search under `searchEl` is active or focused. A
- * focused search elsewhere (another Hub or card, main view or sidebar) gets the key instead; with
- * several active and none focused, the first one bound takes it and the others see it as claimed.
- * The search's input must have `HUB_SEARCH_INPUT_ATTR`. Returns the disposer, which the owner runs
- * on every re-render and unmount.
+ * When the user last clicked or focused something in each owner (a counter, not a time). Kept
+ * outside the binding because that is made again on every re-render, e.g. after a property change.
  */
-export function bindHubSearchEscape(
-  doc: Document,
-  opts: { searchEl: HTMLElement; isActive: () => boolean; clear: () => void }
-): () => void {
+const lastUsed = new WeakMap<HTMLElement, number>()
+let useCount = 0
+
+/** The search an `Escape` is for: the focused one, else the active one whose owner was used last. */
+function findTargetSearch(doc: Document, focusedSearch: Element | null): HubSearchEscapeOptions | null {
+  let target: HubSearchEscapeOptions | null = null
+  for (const search of boundSearches.get(doc) ?? []) {
+    if (!search.searchEl.isConnected) continue
+    if (focusedSearch) {
+      if (search.searchEl.contains(focusedSearch)) return search
+    } else if (search.isActive()) {
+      if (!target || (lastUsed.get(search.owner) ?? 0) > (lastUsed.get(target.owner) ?? 0)) target = search
+    }
+  }
+  return target
+}
+
+/**
+ * Calls `clear` on an unclaimed `Escape` while the search is active or focused. With several (Hubs
+ * or cards, main view or sidebar) one press clears one: see `findTargetSearch`. Returns the
+ * disposer, which the owner runs on every re-render and unmount.
+ */
+export function bindHubSearchEscape(doc: Document, opts: HubSearchEscapeOptions): () => void {
+  const searches = boundSearches.get(doc) ?? new Set<HubSearchEscapeOptions>()
+  boundSearches.set(doc, searches)
+  searches.add(opts)
+
+  const onInteract = (e: Event) => {
+    const el = asHostElement(e.target)
+    if (el && opts.owner.contains(el)) lastUsed.set(opts.owner, ++useCount)
+  }
   const onKeyDown = (e: Event) => {
     const key = e as KeyboardEvent
     // A held key repeats: only a new press may dismiss the next layer.
     if (key.key !== 'Escape' || key.repeat) return
-    if (!opts.searchEl.isConnected) return
-    const focusedSearch = asHostElement(doc.activeElement)?.closest(`[${HUB_SEARCH_INPUT_ATTR}]`)
-    if (focusedSearch ? !opts.searchEl.contains(focusedSearch) : !opts.isActive()) return
-    if (isEscapeClaimed(doc, key)) return
+    const focusedSearch = asHostElement(doc.activeElement)?.closest(`[${HUB_SEARCH_INPUT_ATTR}]`) ?? null
+    if (findTargetSearch(doc, focusedSearch) !== opts) return
+    // Once one search took the key, the others see it as claimed.
+    if (isEscapeClaimed(doc, key, focusedSearch !== null)) return
     key.preventDefault()
     key.stopPropagation()
     opts.clear()
   }
   const targets = escapeKeyTargets(doc)
+  const interactTarget = doc.defaultView ?? doc
   for (const target of targets) target.addEventListener('keydown', onKeyDown, true)
+  interactTarget.addEventListener('pointerdown', onInteract, true)
+  interactTarget.addEventListener('focusin', onInteract, true)
   return () => {
+    searches.delete(opts)
     for (const target of targets) target.removeEventListener('keydown', onKeyDown, true)
+    interactTarget.removeEventListener('pointerdown', onInteract, true)
+    interactTarget.removeEventListener('focusin', onInteract, true)
   }
 }

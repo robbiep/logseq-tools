@@ -501,6 +501,7 @@ function createInlineSearchController(
   else syncButton()
 
   const destroy = bindHubSearchEscape(doc, {
+    owner: opts.owner,
     searchEl: section,
     isActive: () => openRow !== null,
     // Focus outside the row stays put: moving it could scroll the page away from where the user is.
