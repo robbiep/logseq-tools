@@ -87,6 +87,14 @@ const SETTINGS_SCHEMA: SettingSchemaDesc[] = [
     description:
       'Sync native TODO/DOING/WAITING/DONE/CANCELED markers on blocks explicitly linking to [[Tasks/(T-N) ...]].',
   },
+  {
+    key: 'autolabelNewTasks',
+    type: 'boolean',
+    default: true,
+    title: 'Autolabel new tasks',
+    description:
+      'When the first word of a new task\'s title is an existing label, add that label and remove the word from the title ("BUG - Fix login" → "Fix login" labeled Bug).',
+  },
   // Toast notification toggles (U-30, `model/notifications.ts`). Machine-local, all on by default.
   {
     key: 'notificationsHeading',

@@ -108,6 +108,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: HubGroupBy
     showCompletedByDefault: boolean
     enableLinkedTodoSync: boolean
+    autolabelNewTasks: boolean
     notifications: NotificationSettings
     customProperties: CustomPropertyDraft[]
   } = {
@@ -117,6 +118,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: store.settings.defaultHubGroupBy,
     showCompletedByDefault: store.settings.showCompletedByDefault,
     enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
+    autolabelNewTasks: store.settings.autolabelNewTasks,
     notifications: {
       showNotifications: store.settings.showNotifications,
       showErrorNotifications: store.settings.showErrorNotifications,
@@ -855,6 +857,13 @@ export function openSettingsDrawer(ctx: UiContext): void {
         (v) => {
           draft.enableLinkedTodoSync = v
         }
+      ),
+      makeCheckbox(
+        'Autolabel new tasks when the first word of the title is an existing label',
+        draft.autolabelNewTasks,
+        (v) => {
+          draft.autolabelNewTasks = v
+        }
       )
     )
 
@@ -981,6 +990,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
       draft.defaultHubGroupBy = DEFAULT_SETTINGS.defaultHubGroupBy
       draft.showCompletedByDefault = DEFAULT_SETTINGS.showCompletedByDefault
       draft.enableLinkedTodoSync = DEFAULT_SETTINGS.enableLinkedTodoSync
+      draft.autolabelNewTasks = DEFAULT_SETTINGS.autolabelNewTasks
       draft.notifications = { ...DEFAULT_NOTIFICATION_SETTINGS }
       renderBody()
     })
@@ -1076,6 +1086,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
         defaultHubGroupBy: draft.defaultHubGroupBy,
         showCompletedByDefault: draft.showCompletedByDefault,
         enableLinkedTodoSync: draft.enableLinkedTodoSync,
+        autolabelNewTasks: draft.autolabelNewTasks,
         ...draft.notifications,
       }
 

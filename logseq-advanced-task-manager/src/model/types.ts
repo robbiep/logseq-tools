@@ -288,6 +288,8 @@ export interface PluginSettings extends NotificationSettings {
   defaultHubGroupBy: HubGroupBy
   showCompletedByDefault: boolean
   enableLinkedTodoSync: boolean
+  /** Label new tasks from the first word of their title (T-21290, `model/autolabel.ts`). */
+  autolabelNewTasks: boolean
   savedViews: SavedView[]
   projectSavedViews: ProjectSavedView[]
   viewSorts: Record<string, ViewSortConfig>
