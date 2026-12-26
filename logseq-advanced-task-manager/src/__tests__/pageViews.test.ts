@@ -42,21 +42,21 @@ function makeProject(): ProjectRecord {
   })
 }
 
-/** RED-5: the Tasks section's `Show Completed` lives in its Display popover (main view header). */
-function withDisplayShowCompleted<T>(fn: (chk: HTMLInputElement) => T): T {
+/** The Tasks section's `Show Closed sub-tasks`, in its Display popover (main view header). */
+function withDisplayShowClosed<T>(fn: (chk: HTMLInputElement) => T): T {
   const btn = document.querySelector<HTMLButtonElement>(
     '[data-latm-mount="project-header"] [data-latm-tasks-display-btn]'
   )!
   btn.click()
   try {
-    return fn(document.querySelector<HTMLInputElement>('[data-latm-tasks-show-completed]')!)
+    return fn(document.querySelector<HTMLInputElement>('[data-latm-show-closed-subtasks]')!)
   } finally {
     closeAllPopovers()
   }
 }
-const isShowCompleted = () => withDisplayShowCompleted((chk) => chk.checked)
-const setShowCompleted = (on: boolean) =>
-  withDisplayShowCompleted((chk) => {
+const isShowClosed = () => withDisplayShowClosed((chk) => chk.checked)
+const setShowClosed = (on: boolean) =>
+  withDisplayShowClosed((chk) => {
     chk.checked = on
     chk.dispatchEvent(new Event('change'))
   })
@@ -222,11 +222,12 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
   it('resetForGraphChange() unmounts the main view and forgets per-task/per-project UI state', async () => {
     const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
 
-    // Customize per-project UI state (Show Completed on).
+    // Customize the Project's list (Show Closed sub-tasks on), saved per graph.
+    ctx.store.lastHydratedGraphUrl = 'graph-a'
     currentPage = { originalName: project.originalName, name: project.lowerName }
     await manager.sync()
-    setShowCompleted(true)
-    expect(isShowCompleted()).toBe(true)
+    setShowClosed(true)
+    expect(isShowClosed()).toBe(true)
 
     // Customize per-task UI state (status history expanded). The Subtasks toggle is graph state
     // (RED-12 `tasksExpanded`), not per-view UI state.
@@ -238,6 +239,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
     ).toBe('true')
 
     manager.resetForGraphChange()
+    ctx.store.lastHydratedGraphUrl = 'graph-b'
 
     expect(document.querySelector('[data-latm-mount="task-header"]')).toBeNull()
     expect(document.querySelector('[data-latm-mount="status-history"]')).toBeNull()
@@ -253,7 +255,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
 
     currentPage = { originalName: project.originalName, name: project.lowerName }
     await manager.sync()
-    expect(isShowCompleted()).toBe(false)
+    expect(isShowClosed()).toBe(false)
   })
 
   it('includes CSS rules hiding hierarchy on managed pages and references/editor on Tasks Hub', () => {
@@ -2284,7 +2286,7 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     const header = mainHeader() as HTMLElement
     expect(header).not.toBeNull()
     const pageEl = document.querySelector('#main-content-container .page') as HTMLElement
-    setShowCompleted(true)
+    setShowClosed(true)
 
     // The store moves first (renameEntity), while Logseq still shows the old route.
     store.renameLocalEntity(OLD, NEW)
@@ -2299,7 +2301,7 @@ describe('PageViewsManager (following a rename without remounting)', () => {
     await manager.sync()
     expect(mainHeader()).toBe(header)
     expect(document.querySelectorAll('[data-latm-mount="project-header"]').length).toBe(1)
-    expect(isShowCompleted()).toBe(true)
+    expect(isShowClosed()).toBe(true)
   })
 
   it('keeps the page visible when Logseq redirects before the store has moved (DT-7 pre-hide)', async () => {

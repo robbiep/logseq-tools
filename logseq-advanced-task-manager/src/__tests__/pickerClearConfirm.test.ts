@@ -1,7 +1,13 @@
 /** The option picker's `Clear` confirmation (T-21280, `ui/pickerClearConfirm.ts`). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createModalShell, closeActiveModal } from '../ui/modals'
-import { closeActivePicker, hasActivePicker, liveEntityLabels, openLabelsPicker } from '../ui/pickers'
+import {
+  closeActivePicker,
+  hasActivePicker,
+  liveEntityLabels,
+  openLabelsPicker,
+  type OptionPickerListHost,
+} from '../ui/pickers'
 import { closeAllPopovers, hasAnyActivePopover } from '../ui/popoverManager'
 import { createMockStore, createTaskRecord } from './helpers/factories'
 import {
@@ -15,6 +21,7 @@ import {
   openTestPicker as open,
   removeBtn,
   selectedNames,
+  type,
 } from './helpers/optionPicker'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -66,6 +73,49 @@ describe('picker Clear confirmation (T-21280)', () => {
     expect(document.activeElement).toBe(confirmClearBtn())
     expect(onChange).not.toHaveBeenCalled()
     expect(selectedNames()).toEqual(['API', 'UI'])
+  })
+
+  it('names the only value by its label, and counts values the search hides', () => {
+    open({ mode: 'single', selected: ['UI'], labelOf: (v) => `Label ${v}` })
+    clearBtn().click()
+    expect(clearConfirmation()!.textContent).toContain('"Label UI"')
+    expect(clearConfirmation()!.textContent).not.toContain('hidden')
+    closeActivePicker()
+
+    const onChange = open({ selected: ['UI', 'API', 'Docs'] })
+    type('api')
+    clearAll()
+    expect(onChange).toHaveBeenLastCalledWith([])
+    press(input(), 'z', { metaKey: true })
+    clearBtn().click()
+    expect(clearConfirmation()!.textContent).toContain('all 3')
+    expect(clearConfirmation()!.textContent).toContain('2 hidden')
+  })
+
+  it('with a custom list, a late result dismisses it and a press in the list does nothing', async () => {
+    let host!: OptionPickerListHost
+    const picked = vi.fn()
+    const onChange = open({
+      selected: ['UI'],
+      customList: (h) => {
+        host = h
+        const row = document.createElement('button')
+        row.addEventListener('mousedown', picked)
+        row.addEventListener('click', picked)
+        h.container.appendChild(row)
+        return { refresh: () => {}, handleKeyDown: () => false, destroy: () => {} }
+      },
+    })
+    clearBtn().click()
+    await tick()
+    mouseClick(host.container.querySelector('button')!)
+    expect(clearConfirmation()).toBeNull()
+    expect(picked).not.toHaveBeenCalled()
+
+    clearBtn().click()
+    host.addValues(['Docs'])
+    expect(clearConfirmation()).toBeNull()
+    expect(onChange.mock.calls).toEqual([[['UI', 'Docs']]])
   })
 
   it.each(['single', 'multi'] as const)('%s mode: confirming clears once and refocuses the picker', async (mode) => {

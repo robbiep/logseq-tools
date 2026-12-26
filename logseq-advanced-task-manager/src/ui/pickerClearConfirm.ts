@@ -18,8 +18,10 @@ import { stopTypingEvents, toAnchorRect } from './popoverPosition'
 export interface PickerClearConfirmOptions {
   /** Property name, as in the picker's Selected header. */
   name: string
-  /** Names of the values about to be removed (at least one). */
-  values: readonly string[]
+  /** What confirming does, e.g. `Remove all 3 selected values?`. */
+  message: string
+  /** How many of the values the picker's search hides; the confirmation says so when any are. */
+  hidden: number
   /** Runs after the confirmation closed, only when the user confirmed. */
   onConfirm: () => void
   /** Called once when it closes (any way), before `onConfirm`. */
@@ -66,9 +68,7 @@ export function openPickerClearConfirm(
   const message = doc.createElement('div')
   message.className = 'latm-option-edit-message'
   message.textContent =
-    opts.values.length === 1
-      ? `Remove "${opts.values[0]}"?`
-      : `Remove all ${opts.values.length} selected values?`
+    opts.hidden > 0 ? `${opts.message} This includes ${opts.hidden} hidden by the search.` : opts.message
   const actions = doc.createElement('div')
   actions.className = 'latm-option-edit-actions'
   const confirm = button('latm-btn-danger', 'data-latm-picker-clear-confirm', 'Clear', () => {

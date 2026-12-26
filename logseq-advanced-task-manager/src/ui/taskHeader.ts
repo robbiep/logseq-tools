@@ -1,28 +1,19 @@
-import { createSubtaskLinkCheck, getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
+import { getDescendantTasks, getSubtaskProgress } from '../model/hierarchy'
 import { formatPageDisplayName } from '../model/naming'
-import { createDefaultFilterState, filterTasks } from '../model/query'
 import type { TaskRecord } from '../model/types'
-import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { createEntityHeaderShell, renderEntityPills } from './entityHeaderShell'
 import { latestEntity, openTaskProjectDialog } from './entityPropertyDialogs'
-import { createEntityTasksSection, createShowCompletedToggle, createTasksActionButton } from './entityTasksSection'
-import type { GroupedListOptions } from './groupedList'
+import type { EntityTaskListUiState } from './entityTaskList'
+import { createEntityTasksSection, createTasksActionButton } from './entityTasksSection'
 import { markHeaderNoProjectFit, markHeaderProjectFit } from './headerLabelsFit'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
 import { createUiIcon } from './icons'
 import { createMetaPill } from './metaPill'
-import { handleTaskListReorder } from './sortUi'
 import { createTaskBreadcrumbAncestors } from './taskBreadcrumb'
-import { createAddTaskSplitButton, createTaskInline } from './taskLinkPicker'
+import { createAddTaskSplitButton } from './taskLinkPicker'
 
-export interface TaskViewState {
-  /** Session-only: the Subtasks filter query. */
-  search?: string
-  /** Session-only: the Subtasks filter row is open (a non-empty `search` opens it too). */
-  searchOpen?: boolean
-  /** Session-only: the Subtasks list shows completed/canceled subtasks (default `true`). */
-  showCompleted?: boolean
+export interface TaskViewState extends EntityTaskListUiState {
   /** Session-only (per view): the expanded Properties table shows empty custom properties. */
   propsShowEmpty?: boolean
   /**
@@ -30,9 +21,6 @@ export interface TaskViewState {
    * table toggle cell and the rail's Properties heading get a side panel toggle button.
    */
   onToggleSidePanel?: () => void
-  expandedSubtasks: Set<string>
-  selectedTasks?: Set<string>
-  selectionAnchor?: { current: string | null }
 }
 
 export function renderTaskHeader(
@@ -62,7 +50,7 @@ export function renderTaskHeader(
   const prog = getSubtaskProgress(task.lowerName, store.getAllTasks(), settings)
 
   // Add Subtask split button (shown collapsed and expanded): the New Task dialog for a child of
-  // this task; the chevron moves an existing task under it instead.
+  // this task; the chevron moves existing tasks under it instead.
   const addSubtaskBtn = createTasksActionButton(doc, {
     icon: 'plus',
     title: 'Add Subtask',
@@ -77,84 +65,8 @@ export function renderTaskHeader(
   const addSubtaskSplit = createAddTaskSplitButton(ctx, {
     owner: container,
     primary: addSubtaskBtn,
-    getTarget: () => latestEntity(ctx, task),
-    onSelect: (picked) => moveUnderTask(ctx, picked, task),
-    onCreateNewTask: (title) => {
-      const latest = latestEntity(ctx, task)
-      void createTaskInline(ctx, title, { parentTask: latest.originalName, project: latest.project })
-    },
+    target: task,
   })
-
-  if (!uiState.selectedTasks) uiState.selectedTasks = new Set<string>()
-  if (!uiState.selectionAnchor) uiState.selectionAnchor = { current: null }
-
-  // One set for every call: an in-place patch needs the options' state objects unchanged.
-  const collapsedGroups = new Set<string>()
-  const subtaskListOptions = (bulkBarHost: HTMLElement): GroupedListOptions => {
-    const latestSettings = store.settings
-    const latest = latestEntity(ctx, task)
-    // Search and Show Completed filter the descendants; `renderGroupedList` keeps a match's
-    // filtered-out ancestors as context rows, so the nested hierarchy stays. Always custom
-    // (manual, Block 1 `latm` rank) order.
-    const visibleDescendants = filterTasks(
-      getDescendantTasks(latest.lowerName, store.getAllTasks()),
-      {
-        ...createDefaultFilterState(latestSettings),
-        search: uiState.search ?? '',
-        showCompleted: uiState.showCompleted !== false,
-        sortBy: 'custom',
-        sortDir: 'asc',
-      },
-      latestSettings,
-      store.projectsByLower,
-      undefined,
-      store.dateFormat
-    )
-    const projects = store.getAllProjects()
-
-    return {
-      groupBy: 'none',
-      tasks: visibleDescendants,
-      projects,
-      search: uiState.search ?? '',
-      showCompleted: uiState.showCompleted !== false,
-      showSubtasks: true,
-      hideGroupHeader: true,
-      hideProjectPillOnRows: true,
-      hideQuickAddRows: true,
-      lockedProjectName: latest.project,
-      rootParentTaskName: latest.originalName,
-      collapsedGroups,
-      expandedSubtasks: uiState.expandedSubtasks,
-      selectedTasks: uiState.selectedTasks,
-      selectionAnchor: uiState.selectionAnchor,
-      bulkBarHost,
-      dismissSelectionOnOutsideClick: true,
-      selectRowsOnClickWhenSelecting: true,
-      emptyMessage: uiState.search || uiState.showCompleted === false
-        ? 'No subtasks match the current filters.'
-        : 'No subtasks yet.',
-      onReorderTasks: (req) => {
-        void handleTaskListReorder({
-          ctx,
-          groupBy: 'none',
-          sortBy: 'custom',
-          sortDir: 'asc',
-          visibleTasks: visibleDescendants,
-          projects,
-          showSubtasks: true,
-          collapsedGroups,
-          expandedSubtasks: uiState.expandedSubtasks,
-          rootParentTaskName: latest.originalName,
-          req,
-          selectedTasks: uiState.selectedTasks!,
-          selectionAnchor: uiState.selectionAnchor!,
-          // Subtasks are always custom-sorted (global per-task Block 1 `latm` rank): never prompts to remove a sort.
-          onApplyCustomSort: () => {},
-        })
-      },
-    }
-  }
 
   const subtasksSection = createEntityTasksSection(ctx, {
     owner: container,
@@ -163,55 +75,20 @@ export function renderTaskHeader(
     // No subtasks at all: no progress bar or count.
     progress: prog.allCount > 0 ? prog : null,
     addControl: addSubtaskSplit,
-    search: uiState.search ?? '',
-    searchOpen: Boolean(uiState.searchOpen || uiState.search),
-    searchPlaceholder: 'Filter subtasks...',
-    onSearchChange: (value) => {
-      uiState.search = value
+    ui: uiState,
+    scope: () => {
+      const latest = latestEntity(ctx, task)
+      return {
+        tasks: getDescendantTasks(latest.lowerName, store.getAllTasks()),
+        projects: store.getAllProjects(),
+        projectName: latest.project,
+        parentTaskName: latest.originalName,
+      }
     },
-    onSearchOpenChange: (open) => {
-      uiState.searchOpen = open
-    },
-    renderDisplayBody: (body, refresh) => {
-      body.appendChild(
-        createShowCompletedToggle(doc, uiState.showCompleted !== false, (next) => {
-          uiState.showCompleted = next
-          refresh()
-        })
-      )
-    },
-    listOptions: subtaskListOptions,
   })
   controllers.push(subtasksSection)
   card.appendChild(subtasksSection.el)
   mount()
-}
-
-/**
- * Makes `picked` a direct subtask of `target`, in `target`'s project (which cascades to `picked`'s
- * descendants; they keep their parents, so the subtree moves intact). Both are re-read first:
- * either may have been renamed, moved or deleted while the picker was open.
- */
-function moveUnderTask(ctx: UiContext, picked: TaskRecord, target: TaskRecord): void {
-  const { store, mutations } = ctx
-  const moved = latestEntity(ctx, picked)
-  const parent = latestEntity(ctx, target)
-  if (!store.getTask(moved.originalName) || !store.getTask(parent.originalName)) {
-    ctx.showToast('Could not move the task: it no longer exists.', 'warning')
-    return
-  }
-  const block = createSubtaskLinkCheck(parent, store.getAllTasks())(moved)
-  if (block === 'self' || block === 'ancestor') {
-    ctx.showToast(`${moved.ticketId} is now a parent of ${parent.ticketId}, so it cannot be its subtask.`, 'warning')
-    return
-  }
-  reportFailure(
-    ctx,
-    mutations.updateTaskFields(moved.originalName, {
-      parentTask: parent.originalName,
-      ...((moved.project ?? '').toLowerCase() !== (parent.project ?? '').toLowerCase() ? { project: parent.project } : {}),
-    })
-  )
 }
 
 /**

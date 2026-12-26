@@ -39,7 +39,7 @@ import {
 } from './entityPropertyDialogs'
 import {
   captureEntityTasksSectionState,
-  closeTasksDisplayPopoverIn,
+  closeTasksSectionPopoverIn,
   restoreEntityTasksSectionState,
 } from './entityTasksSection'
 import { clearGroupedListResources } from './groupedList'
@@ -68,11 +68,11 @@ const headerControllers = new WeakMap<HTMLElement, EntityHeaderController[]>()
 /**
  * Releases everything the header rendered into `container` holds (controllers, the Properties
  * table's fit observer) and closes the popovers opened from it. Hosts must call it before
- * unmounting the container; a re-render keeps an open Display popover instead, which the new
+ * unmounting the container; a re-render keeps an open Filter / Display popover instead, which the new
  * render re-anchors.
  */
 export function clearEntityHeaderControllers(container: HTMLElement): void {
-  closeTasksDisplayPopoverIn(container)
+  closeTasksSectionPopoverIn(container)
   releaseEntityHeader(container)
 }
 

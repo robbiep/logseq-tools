@@ -45,6 +45,7 @@ import { buildDeleteCleanupGraphStatePatch, type DeletedEntityRef } from '../mod
 import { getDescendantTasks, wouldCreateCycle } from '../model/hierarchy'
 import { formatEntityPageMarkdown, type EntityMarkdownOptions } from '../model/markdownExport'
 import { applyOptionChangeToList, type OptionChange } from '../model/optionEdits'
+import type { TaskLinkUpdate } from '../model/taskLinks'
 import {
   computeNextNumericId,
   findTopLevelWikiLinks,
@@ -1169,6 +1170,25 @@ export class EntityMutations {
     opts: { syncTodos?: boolean; touchEdited?: boolean } = {}
   ): Promise<void> {
     await this.applyTaskFields(taskPageName, patch, opts, this.store.graphEpoch)
+  }
+
+  /**
+   * Writes the `project::` / `parent-task::` of each task in `updates` (at most one entry per task;
+   * T-21262, `planTaskLinks`) as given: unlike `updateTaskFields`, a project change does not
+   * cascade to subtasks, so an undo can give every task its own previous project back. Tasks are
+   * looked up again before their write (renamed ones are found, deleted ones skipped). Several
+   * tasks run as one bulk operation: one re-render, with the progress dialog.
+   */
+  public async updateTaskLinks(updates: readonly TaskLinkUpdate[]): Promise<void> {
+    const byTicketId = new Map(updates.map((u) => [u.task.ticketId, u]))
+    const write = async (ticketId: string, epoch: number): Promise<void> => {
+      const { task, links } = byTicketId.get(ticketId)!
+      const live = this.liveRecord(task)
+      if (live) await this.applyTaskFields(live.originalName, links, { cascadeProject: false }, epoch)
+    }
+    const ids = Array.from(byTicketId.keys())
+    if (ids.length === 1) await write(ids[0], this.store.graphEpoch)
+    else if (ids.length > 1) await this.runBulk(ids, TASKS_UPDATED, write)
   }
 
   /**

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 /** T-21223: a pointer drop onto a task keeps its subtask toggle as it was; keyboard nesting opens it. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { saveEntityListView } from '../data/entityListViews'
+import { createDefaultEntityListView } from '../model/entityListView'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import type { TaskRecord, TaskSortBy } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
@@ -22,8 +24,8 @@ const CASES: Array<[Surface, TaskSortBy]> = [
   ['hub', 'name'],
   ['project', 'custom'],
   ['project', 'name'],
-  // Task Header subtasks are always in manual order.
   ['task', 'custom'],
+  ['task', 'name'],
 ]
 
 function pointer(type: string, y: number): Event {
@@ -99,14 +101,14 @@ describe('subtask toggle after a nesting drop (T-21223)', () => {
       selectedTasks,
       selectionAnchor,
     }
-    const projectState = projectViewState({
-      groupBy: 'none',
-      sortBy,
-      showCompleted: true,
-      expandedSubtasks,
-      selectedTasks,
-      selectionAnchor,
-    })
+    // The headers' lists: ungrouped and sorted like the Hub's.
+    store.lastHydratedGraphUrl = 'graph'
+    for (const { ticketId, entityType } of [project, root]) {
+      const view = createDefaultEntityListView(entityType)
+      view.filter = { ...view.filter, groupBy: 'none', sortBy }
+      saveEntityListView(document, 'graph', ticketId, entityType, view)
+    }
+    const projectState = projectViewState({ expandedSubtasks, selectedTasks, selectionAnchor })
     const taskState = taskViewState({ expandedSubtasks, selectedTasks, selectionAnchor })
     const render = () => {
       if (surface === 'hub') renderTasksHub(container, ctx, hubState)

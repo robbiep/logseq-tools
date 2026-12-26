@@ -107,10 +107,6 @@ describe('Autocomplete controller teardown on unmount', () => {
   it('clearProjectHeaderControllers destroys the active title editor controller', () => {
     renderProjectHeader(container, ctx, project, {
       search: '',
-      groupBy: 'status',
-      sortBy: 'custom',
-      sortDir: 'asc',
-      showCompleted: false,
       collapsedGroups: new Set(),
       expandedSubtasks: new Set(),
     })

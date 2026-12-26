@@ -1,26 +1,26 @@
-import { parseEntityPageName, sanitizeTitleForPageName } from '../model/naming'
 import type { CreateTaskInput } from '../data/mutations'
-import { createSubtaskLinkCheck, type SubtaskLinkBlock } from '../model/hierarchy'
-import { getLinkableSubtasks, getLinkableTasks, matchLinkableTasks } from '../model/query'
-import type { PluginSettings, ProjectRecord, TaskRecord } from '../model/types'
+import { createSubtaskLinkCheck, getDescendantTasks } from '../model/hierarchy'
+import { formatPageDisplayName, sanitizeTitleForPageName } from '../model/naming'
+import { getTaskLinkChoices, isExactTaskQuery, isTaskInProject, matchLinkableTasks } from '../model/query'
+import { planTaskLinks, sameRef, type TaskLinkPlan } from '../model/taskLinks'
+import type { ProjectRecord, TaskRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
-import { showFailureToast } from '../reportFailure'
+import { reportFailure, showFailureToast } from '../reportFailure'
 import type { UiContext } from './context'
+import { latestEntity } from './entityPropertyDialogs'
 import { createTasksActionButton } from './entityTasksSection'
-import { createStatusIcon, createUiIcon } from './icons'
-import { ListNavigation } from './listNavigation'
-import { closeActivePicker, createBasePopover } from './pickers'
-import { stopTypingEvents, toAnchorRect, type AnchorRect } from './popoverPosition'
+import { createStatusIcon } from './icons'
+import { closeActivePicker, openOptionPicker, type OptionPickerChange } from './pickers'
+import { toAnchorRect, type AnchorRect } from './popoverPosition'
 
 /** `data-latm-mount` of the open task-linking popover (U-25). */
 export const TASK_LINK_PICKER_MOUNT = 'task-link-picker'
 
-/** Rows rendered at a time: more are appended as the list is scrolled near its end. */
+/** Rows rendered per section at a time: more are appended as it is scrolled near its end. */
 export const TASK_LINK_PICKER_CHUNK = 100
-const LOAD_MORE_THRESHOLD_PX = 120
 
 /** Creates a task titled `title` with `fields` (its project and parent), reporting the outcome as a toast. */
-export async function createTaskInline(
+async function createTaskInline(
   ctx: Pick<UiContext, 'mutations' | 'showToast'>,
   title: string,
   fields: Pick<CreateTaskInput, 'project' | 'parentTask'>
@@ -43,200 +43,208 @@ export async function createTaskInline(
   }
 }
 
-/** `P-2 Alpha` for a `project::` reference, also when that project isn't in the store. */
-function projectRefLabel(
-  ref: string,
-  projectsByLower: ReadonlyMap<string, ProjectRecord>
-): string {
-  const project = projectsByLower.get(ref.toLowerCase()) ?? parseEntityPageName(ref)
-  return project ? `${project.ticketId} ${project.title}` : ref
-}
-
-/** Shown when the query names exactly one of the tasks that can't be moved under a task. */
-const SUBTASK_BLOCK_MESSAGES: Record<SubtaskLinkBlock, string> = {
-  self: 'This is the current task',
-  ancestor: 'A parent of this task cannot be its subtask',
-  subtask: 'Already a subtask of this task',
-}
-
 /**
- * Task-linking popover of a Project page (U-25) or Task page, the task counterpart of
- * `openProjectPicker`: search by ticket ID or title, one row per task that can be added to
- * `target` (tagged with its current project when moving changes it), and a create row. The create row is pinned below the scrolling list
- * so it stays reachable however many tasks the graph has.
+ * Task-linking popover of a Project page (U-25) or Task page: `openOptionPicker` (T-21262) over the
+ * tasks that `initialTarget` can hold, by ticket ID. Selected are the Project's tasks / the Task's
+ * direct subtasks; picking a task links it, `×` and (once confirmed) `Clear` unlink, and the picker stays open.
+ *
+ * - Every write goes through `mutations.updateTaskLinks`, one step after another. A step's plan
+ *   (`planTaskLinks`) is made when its turn comes, so it sees the links earlier steps wrote, and is
+ *   kept for undo / redo, which puts each task's own previous project and parent back.
+ * - On a Project, a task's subtasks move with it (they are selected and removed together).
+ * - The pinned create row is always offered, also when the query names an existing task; then it
+ *   isn't highlighted by typing, so `Enter` never creates a duplicate by accident. Undoing a
+ *   creation unlinks the new task but keeps its page.
+ * - Rows follow the store: renames, status changes, and tasks that became (in)eligible.
  */
 export function openTaskLinkPicker(
-  doc: Document,
+  ctx: UiContext,
   anchor: AnchorRect,
-  opts: {
-    /** Every task, including those `target` can't take (they hide the create row on an exact match). */
-    tasks: TaskRecord[]
-    /** The Project to add tasks to, or the Task to move them under. */
-    target: ProjectRecord | TaskRecord
-    projectsByLower: ReadonlyMap<string, ProjectRecord>
-    settings: PluginSettings
-    onSelect: (task: TaskRecord) => void
-    onCreateNewTask: (title: string) => void
-  }
+  initialTarget: ProjectRecord | TaskRecord
 ): () => void {
-  const { pop, close, reposition, attachGlobalListeners } = createBasePopover(
-    doc,
-    anchor,
-    'Add existing task',
-    'latm-task-link-picker',
-    {
-      mount: TASK_LINK_PICKER_MOUNT,
-      header: 'Add existing task',
-      // The chevron toggles the popover itself; closing here would make its click reopen it.
-      keepOpenOnSelector: '[data-latm-link-task-btn]',
+  const { doc, store, mutations } = ctx
+  const getTarget = () => latestEntity(ctx, initialTarget)
+  const isTask = initialTarget.entityType === 'task'
+
+  /** Last known record of every listed task, by ticket ID. */
+  const records = new Map<string, TaskRecord>()
+  const readChoices = () => {
+    const next = getTaskLinkChoices(store.getAllTasks(), getTarget(), store.settings, store.projectsByLower)
+    // If two pages share a ticket ID, the linked one wins.
+    for (const task of [...next.options, ...next.linked]) records.set(task.ticketId, task)
+    return next
+  }
+  let choices = readChoices()
+  /** The Task's own project, which decides the rows' project tags. */
+  const targetProject = () => {
+    const target = getTarget()
+    return target.entityType === 'task' ? target.project : null
+  }
+  /** What the rows were last built from (`live.readOptions`). */
+  let shown = { options: choices.options, settings: store.settings, project: targetProject() }
+  const idsOf = (tasks: readonly TaskRecord[]) => tasks.map((t) => t.ticketId)
+  /** The current records of `ids`; tasks deleted meanwhile are left out. */
+  const tasksOf = (ids: readonly string[]): TaskRecord[] =>
+    ids.flatMap((id) => {
+      const known = records.get(id)
+      const live = known && store.getTask(latestEntity(ctx, known).originalName)
+      return live ? [live] : []
+    })
+
+  const epoch = store.graphEpoch
+  const plans = new WeakMap<object, TaskLinkPlan>()
+  let queue: Promise<void> = Promise.resolve()
+  const applyChange = (next: string[], { kind, before, step }: OptionPickerChange): Promise<void> => {
+    const run = async (): Promise<void> => {
+      if (store.graphEpoch !== epoch) return
+      let plan = plans.get(step)
+      if (!plan) {
+        const [was, is] = [new Set(before), new Set(next)]
+        const added = tasksOf(next.filter((id) => !was.has(id)))
+        const removed = tasksOf(before.filter((id) => !is.has(id)))
+        plan = planTaskLinks(store.getAllTasks(), getTarget(), added, removed)
+        // A creation linked its task itself, so its step is first seen when it is undone.
+        if (kind === 'undo') plan = { apply: plan.revert, revert: plan.apply }
+        plans.set(step, plan)
+      }
+      await mutations.updateTaskLinks(kind === 'undo' ? plan.revert : plan.apply)
     }
-  )
-  const { target } = opts
-  const candidates =
-    target.entityType === 'project'
-      ? getLinkableTasks(opts.tasks, target.ticketId, opts.settings, opts.projectsByLower)
-      : getLinkableSubtasks(opts.tasks, target, opts.settings)
-  /** Never set for a Project: its candidates are all outside it. */
-  const keptProject = target.entityType === 'task' ? target.project?.toLowerCase() : undefined
+    const work = queue.then(run)
+    queue = work.catch(() => {})
+    reportFailure(ctx, work)
+    return work
+  }
 
-  const searchWrap = doc.createElement('div')
-  searchWrap.className = 'latm-popover-search-wrap'
-  const searchInput = doc.createElement('input')
-  searchInput.type = 'text'
-  searchInput.className = 'latm-popover-search forbid-edit'
-  searchInput.placeholder = 'Search tasks...'
-  stopTypingEvents(searchInput)
-  searchWrap.appendChild(searchInput)
+  /** Re-checked on selection: the task may be gone or an ancestor by now. */
+  const canSelect = (id: string): boolean => {
+    const [task] = tasksOf([id])
+    const target = getTarget()
+    if (!task) {
+      ctx.showToast('Could not link the task: it no longer exists.', 'warning')
+      return false
+    }
+    if (target.entityType === 'project') return true
+    const block = createSubtaskLinkCheck(target, store.getAllTasks())(task)
+    if (block !== 'self' && block !== 'ancestor') return true
+    ctx.showToast(`${task.ticketId} is now a parent of ${target.ticketId}, so it cannot be its subtask.`, 'warning')
+    return false
+  }
 
-  const list = doc.createElement('div')
-  list.className = 'latm-popover-list'
-
-  const createWrap = doc.createElement('div')
-  createWrap.className = 'latm-task-link-create'
-  const createBtn = doc.createElement('button')
-  createBtn.type = 'button'
-  createBtn.className = 'latm-popover-item forbid-edit'
-  createBtn.dataset.latmCreateTask = 'true'
-  const createLabel = doc.createElement('span')
-  createLabel.className = 'latm-popover-item-label'
-  createBtn.append(createUiIcon(doc, 'plus', 13), createLabel)
-  createWrap.appendChild(createBtn)
-  pop.append(searchWrap, list, createWrap)
-
-  /** Task rows, then the pinned create row while shown (U-66). */
-  const nav = new ListNavigation({
-    rows: () => [
-      ...list.querySelectorAll<HTMLElement>('.latm-popover-item'),
-      ...(createWrap.hidden ? [] : [createBtn]),
-    ],
-  })
-  nav.bindHover(list)
-  nav.bindHover(createWrap)
-
-  const createRow = (task: TaskRecord): HTMLButtonElement => {
-    const status = resolveStatusDefinition('task', task.status, opts.settings)
+  const renderItem = (id: string, selected: boolean): HTMLButtonElement => {
+    const task = records.get(id)!
+    const target = getTarget()
+    const status = resolveStatusDefinition('task', task.status, store.settings)
     const btn = doc.createElement('button')
     btn.type = 'button'
     btn.className = 'latm-popover-item forbid-edit'
-    btn.dataset.latmLinkTask = task.ticketId
     const label = doc.createElement('span')
     label.className = 'latm-popover-item-label'
     label.textContent = `[${task.ticketId}] ${task.title}`
     btn.title = label.textContent
     btn.append(createStatusIcon(doc, status.icon, status.color, 13), label)
-    if (task.project && task.project.toLowerCase() !== keptProject) {
-      const current = projectRefLabel(task.project, opts.projectsByLower)
+    const staysInProject =
+      target.entityType === 'project'
+        ? isTaskInProject(task, target.ticketId, store.projectsByLower)
+        : sameRef(task.project, target.project)
+    if (!selected && task.project && !staysInProject) {
+      const current = formatPageDisplayName(store.projectsByLower.get(task.project.toLowerCase())?.originalName ?? task.project)
       const tag = doc.createElement('span')
       tag.className = 'latm-task-link-project'
       tag.textContent = current
       btn.title += `\nMoves from ${current}`
       btn.appendChild(tag)
     }
-    btn.addEventListener('click', () => {
-      close()
-      opts.onSelect(task)
-    })
     return btn
   }
 
-  /** Why an exact match isn't listed; for a Project it can only be one of its own tasks. */
-  const blockedMessage = (task: TaskRecord): string => {
-    if (target.entityType === 'project') return 'Already in this project'
-    const block = createSubtaskLinkCheck(target, opts.tasks)(task)
-    return block ? SUBTASK_BLOCK_MESSAGES[block] : 'No matching tasks'
+  /** Says why a task named by the query can't be listed; linked ones show in Selected. */
+  const emptyMessage = (query: string, selectedMatch: boolean): string => {
+    if (!query) return 'No other tasks'
+    const target = getTarget()
+    if (target.entityType === 'task') {
+      const tasks = store.getAllTasks()
+      const blockOf = createSubtaskLinkCheck(target, tasks)
+      const blocks = tasks.filter((t) => isExactTaskQuery(t, query)).map(blockOf)
+      if (blocks.includes('self')) return 'This is the current task'
+      if (blocks.includes('ancestor')) return 'A parent of this task cannot be its subtask'
+    }
+    return selectedMatch ? 'No other matching tasks' : 'No matching tasks'
   }
 
-  let matched: TaskRecord[] = []
-  let rendered = 0
-  const appendChunk = () => {
-    const next = matched.slice(rendered, rendered + TASK_LINK_PICKER_CHUNK)
-    rendered += next.length
-    list.append(...next.map(createRow))
-  }
-
-  const renderList = () => {
-    const rawQuery = searchInput.value.trim()
-    const q = rawQuery.toLowerCase()
-    matched = matchLinkableTasks(candidates, rawQuery)
-    rendered = 0
-    list.textContent = ''
-    list.scrollTop = 0
-    appendChunk()
-
-    const exact = q
-      ? opts.tasks.find((t) => t.title.toLowerCase() === q || t.ticketId.toLowerCase() === q)
-      : undefined
-    if (matched.length === 0) {
-      const empty = doc.createElement('div')
-      empty.className = 'latm-task-link-empty'
-      empty.textContent = exact ? blockedMessage(exact) : 'No matching tasks'
-      list.appendChild(empty)
-    }
-    createWrap.hidden = exact !== undefined
-    createLabel.textContent = rawQuery ? `Create "${rawQuery}"` : 'New Task...'
-  }
-
-  list.addEventListener('scroll', () => {
-    if (
-      rendered < matched.length &&
-      list.scrollTop + list.clientHeight >= list.scrollHeight - LOAD_MORE_THRESHOLD_PX
-    ) {
-      appendChunk()
-    }
+  return openOptionPicker(doc, anchor, {
+    mode: 'multi',
+    name: isTask ? 'Subtasks' : 'Tasks',
+    header: 'Link to existing task',
+    placeholder: 'Search tasks...',
+    selected: idsOf(choices.linked),
+    options: idsOf(choices.options),
+    applyChange,
+    canSelect,
+    clearMessage: (ids) => {
+      const noun = isTask ? 'subtask' : 'task'
+      const what = ids.length === 1 ? `this ${noun}` : `all ${ids.length} ${noun}s`
+      return `Unlink ${what} from this ${isTask ? 'task' : 'project'}? The ${ids.length === 1 ? 'task is' : 'tasks are'} not deleted.`
+    },
+    companions: (id) => {
+      if (isTask) return []
+      return tasksOf([id]).flatMap((task) => idsOf(getDescendantTasks(task.lowerName, store.getAllTasks())))
+    },
+    live: {
+      read: () => {
+        const { originalName } = getTarget()
+        if (!(isTask ? store.getTask(originalName) : store.getProject(originalName))) return null
+        choices = readChoices()
+        return idsOf(choices.linked)
+      },
+      readOptions: () => {
+        const { options } = choices
+        const before = shown
+        shown = { options, settings: store.settings, project: targetProject() }
+        // Records are replaced on every change, so the same ones render the same rows.
+        const unchanged =
+          before.settings === shown.settings &&
+          before.project === shown.project &&
+          before.options.length === options.length &&
+          options.every((t, i) => t === before.options[i])
+        return unchanged ? null : idsOf(options)
+      },
+      subscribe: (listener) => store.subscribe(listener),
+    },
+    labelOf: (id) => {
+      const task = records.get(id)
+      return task ? `[${id}] ${task.title}` : id
+    },
+    renderItem,
+    search: (ids, query) => idsOf(matchLinkableTasks(ids.map((id) => records.get(id)!), query)),
+    isExact: (id, query) => isExactTaskQuery(records.get(id)!, query),
+    emptyMessage,
+    pinnedCreate: {
+      attr: 'data-latm-create-task',
+      label: (query) => (query ? `Create "${query}"` : 'New Task...'),
+      emptyPlaceholder: 'Type task title...',
+      highlight: (query) => !store.getAllTasks().some((t) => isExactTaskQuery(t, query)),
+      run: async (title) => {
+        const target = getTarget()
+        const task = await createTaskInline(
+          ctx,
+          title,
+          target.entityType === 'task'
+            ? { parentTask: target.originalName, project: target.project }
+            : { project: target.originalName }
+        )
+        if (task) records.set(task.ticketId, task)
+        return task?.ticketId ?? null
+      },
+    },
+    order: 'given',
+    chunkSize: TASK_LINK_PICKER_CHUNK,
+    fitViewport: true,
+    optionAttr: 'data-latm-link-task',
+    popoverClass: 'latm-task-link-picker',
+    mount: TASK_LINK_PICKER_MOUNT,
+    // The chevron toggles the popover itself; closing here would make its click reopen it.
+    keepOpenOnSelector: '[data-latm-link-task-btn]',
   })
-  createBtn.addEventListener('click', () => {
-    const title = searchInput.value.trim()
-    if (!title) {
-      searchInput.placeholder = 'Type task title...'
-      searchInput.focus()
-      return
-    }
-    close()
-    opts.onCreateNewTask(title)
-  })
-  searchInput.addEventListener('input', () => {
-    renderList()
-    // A query highlights its first result; an empty one highlights nothing (U-66).
-    if (searchInput.value.trim()) nav.highlightFirst()
-    else nav.clear()
-  })
-  searchInput.addEventListener('keydown', (e) => {
-    // Moving down off the last rendered task loads the next chunk first, so the highlight
-    // reaches every match before it wraps to the create row. ArrowUp deliberately loads
-    // nothing: from no highlight (or wrapping up from the first task) it lands on the create
-    // row, or the last *loaded* task when that row is hidden, never on an unloaded match.
-    const active = nav.activeRow
-    if (e.key === 'ArrowDown' && active && active === list.lastElementChild && rendered < matched.length) {
-      appendChunk()
-    }
-    nav.handleKeyDown(e)
-  })
-
-  renderList()
-  reposition()
-  attachGlobalListeners()
-  setTimeout(() => searchInput.focus(), 0)
-  return close
 }
 
 /** The picker last opened from each header container (which, unlike the chevron, survives re-renders). */
@@ -253,13 +261,11 @@ export function createAddTaskSplitButton(
     /** The header's container. */
     owner: HTMLElement
     primary: HTMLButtonElement
-    /** Read on each opening: the page's record may have changed since the header rendered. */
-    getTarget: () => ProjectRecord | TaskRecord
-    onSelect: (task: TaskRecord) => void
-    onCreateNewTask: (title: string) => void
+    /** The page's entity; its current record is looked up whenever the popover needs it. */
+    target: ProjectRecord | TaskRecord
   }
 ): HTMLElement {
-  const { doc, store } = ctx
+  const { doc } = ctx
   const split = doc.createElement('div')
   split.className = 'latm-split-btn'
   const linkBtn = createTasksActionButton(doc, {
@@ -272,14 +278,7 @@ export function createAddTaskSplitButton(
         closeActivePicker()
         return
       }
-      openTaskLinkPicker(doc, toAnchorRect(split), {
-        tasks: store.getAllTasks(),
-        target: opts.getTarget(),
-        projectsByLower: store.projectsByLower,
-        settings: store.settings,
-        onSelect: opts.onSelect,
-        onCreateNewTask: opts.onCreateNewTask,
-      })
+      openTaskLinkPicker(ctx, toAnchorRect(split), opts.target)
       const opened = openPicker()
       if (opened) pickerByOwner.set(opts.owner, opened)
     },
