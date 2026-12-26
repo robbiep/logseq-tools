@@ -6,7 +6,8 @@ import { createUiIcon } from './icons'
 /**
  * Unified drag-to-reorder engine (F1.7) shared by every reorderable list: the Tasks list
  * (`groupedList.ts` via `taskDragAdapter.ts`, also used by Task Header subtasks and Project
- * Header task lists) and the Projects pane (`projectReorder.ts`).
+ * Header task lists), the Projects pane (`projectReorder.ts`) and the Hub's saved views
+ * (`savedViewsReorder.ts`).
  *
  * `bindDragReorder(container, adapter, opts)` owns everything list-independent:
  * - pointer sessions: 4px threshold, pointer capture, `pointercancel` / `lostpointercapture`,
@@ -144,6 +145,10 @@ export interface DragReorderOptions {
    * context menu). Never called for a drag, dropped or canceled, nor for keyboard grabs.
    */
   onHandleClick?: (key: string, handle: HTMLElement) => void
+  /** `false` turns off edge auto-scroll of the surrounding scroller (default on). */
+  autoScroll?: boolean
+  /** Shows the ghost and drop line above popovers, for a list inside one. */
+  abovePopovers?: boolean
   /** Called right before a keyboard-grab refocus at bind time (e.g. cancel a scroll anchor). */
   beforeRefocus?: () => void
 }
@@ -381,7 +386,7 @@ export function bindDragReorder<TDrop>(
     const startY = typeof downEv.clientY === 'number' ? downEv.clientY : 0
     let lastClientX = startX
     let lastClientY = startY
-    const scrollEl = findScrollContainer(doc, win, container)
+    const scrollEl = opts.autoScroll === false ? null : findScrollContainer(doc, win, container)
 
     let dragging = false
     let currentDx = 0
@@ -635,6 +640,10 @@ export function bindDragReorder<TDrop>(
       overlayEl = overlay
 
       indicatorEl = mountDropIndicator(doc)
+      if (opts.abovePopovers) {
+        overlay.classList.add('latm-drag-above-popovers')
+        indicatorEl.classList.add('latm-drag-above-popovers')
+      }
       indicatorVertical = false
       setDraggingActive(doc, true)
       for (const item of items) {
