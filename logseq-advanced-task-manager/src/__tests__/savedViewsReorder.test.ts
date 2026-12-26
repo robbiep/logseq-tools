@@ -191,6 +191,26 @@ describe('saved views reordering', () => {
     expect(state.activeViewId ?? null).toBeNull()
   })
 
+  it("closes the view's own menu when its tab is dragged, but not on a plain press", () => {
+    state.activeViewId = 'a'
+    renderTasksHub(container, ctx, state)
+    el(TAB, 'a').click()
+    vi.advanceTimersByTime(1)
+    const menu = () => document.querySelector('.latm-view-context-menu')
+    expect(menu()).toBeTruthy()
+
+    press(el(TAB, 'a'))
+    release(1, 1)
+    expect(menu()).toBeTruthy()
+
+    press(el(TAB, 'a'))
+    move(290, 10)
+    expect(menu()).toBeNull()
+    release(290, 10)
+    expect(menu()).toBeNull()
+    expect(saved()).toBe('bcadef')
+  })
+
   it('does not save the promoted slot of an active overflowed view', () => {
     barWidth = 520
     state.activeViewId = 'f'
@@ -235,6 +255,18 @@ describe('saved views reordering', () => {
       expect(saved()).toBe('abcdef')
       escape()
       expect(picker()).toBeNull()
+    })
+
+    it("closes a row's own menu when the row is dragged and keeps the picker open", () => {
+      el(ROW, 'f').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      vi.advanceTimersByTime(1)
+      const menu = () => document.querySelector('.latm-view-context-menu')
+      expect(menu()).toBeTruthy()
+
+      dragRow('f', 5)
+      expect(menu()).toBeNull()
+      expect(picker()).toBeTruthy()
+      expect(saved()).toBe('fabcde')
     })
 
     it('does not drag while searching or from the row menu button', () => {

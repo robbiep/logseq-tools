@@ -1471,6 +1471,7 @@ function renderTasksPane(
     },
     openPopover: openAnchoredHubPopover,
     openSubPopover: openHubSubPopover,
+    closePopover: closeActiveHubPopover,
     closeSubPopover: closeActiveHubSubPopover,
   })
   viewsBarCleanups.set(hubContainer, () => viewsBar.destroy())
@@ -2190,6 +2191,7 @@ function renderProjectsPane(
     },
     openPopover: openAnchoredHubPopover,
     openSubPopover: openHubSubPopover,
+    closePopover: closeActiveHubPopover,
     closeSubPopover: closeActiveHubSubPopover,
   })
   viewsBarCleanups.set(hubContainer, () => viewsBar.destroy())

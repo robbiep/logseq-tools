@@ -19,6 +19,8 @@ export interface SavedViewsReorderOptions {
   /** Every view's ID in saved order, including views `container` does not show. */
   viewIds: () => string[]
   onReorder: (movedId: string, drop: SavedViewDrop) => void
+  /** A press became a drag. Closes the view's own menu, which a press on its anchor leaves open. */
+  onDragStart: () => void
   /** Presses on elements matching this never start a drag. */
   ignoreSelector?: string
   /** Set when `container` is inside a popover, so the ghost and drop line show above it. */
@@ -50,6 +52,7 @@ export function bindSavedViewsReorder(opts: SavedViewsReorderOptions): () => voi
     onDragStart(key) {
       movedId = key
       dragged = true
+      opts.onDragStart()
     },
     onDragEnd() {
       movedId = null

@@ -56,6 +56,7 @@ export interface CreateSavedViewsBarOptions<TView extends SavedViewsBarItem> {
   onReorderView: (movedId: string, drop: SavedViewDrop) => void
   openPopover: OpenHubPopoverFn
   openSubPopover: OpenHubSubPopoverFn
+  closePopover: () => void
   closeSubPopover: () => void
 }
 
@@ -620,6 +621,7 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
           viewIds: () => currentViews.map((v) => v.id),
           ignoreSelector: '[data-latm-view-row-menu]',
           inPopover: true,
+          onDragStart: opts.closeSubPopover,
           onReorder: (movedId, drop) => {
             currentViews = [...moveSavedView(currentViews, movedId, drop)]
             opts.onReorderView(movedId, drop)
@@ -891,6 +893,7 @@ export function createSavedViewsBar<TView extends SavedViewsBarItem>(
     itemAttr: 'data-latm-saved-view',
     axis: 'x',
     viewIds: () => views.map((v) => v.id),
+    onDragStart: opts.closePopover,
     onReorder: opts.onReorderView,
   })
 
