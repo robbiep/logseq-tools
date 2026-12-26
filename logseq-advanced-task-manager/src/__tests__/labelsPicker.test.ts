@@ -6,6 +6,7 @@ import {
   openLabelsPicker,
 } from '../ui/pickers'
 import { createMockStore, createTaskRecord } from './helpers/factories'
+import { clearAll } from './helpers/optionPicker'
 
 const ANCHOR = { top: 0, left: 0, bottom: 10, right: 10, width: 10, height: 10 }
 
@@ -271,7 +272,7 @@ describe('labels picker layout: sticky input, Selected section, unselected list 
 
   it('Clear deselects everything in one onChange', () => {
     const onChange = open(['Bug', 'UI'], ['Ops'])
-    document.querySelector<HTMLButtonElement>('[data-latm-labels-clear]')!.click()
+    clearAll()
     expect(onChange).toHaveBeenCalledTimes(1)
     expect(onChange).toHaveBeenCalledWith([])
     expect(section()).toBeNull()

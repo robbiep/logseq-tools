@@ -5,6 +5,7 @@ import { closeActivePicker, hasActivePicker } from '../ui/pickers'
 import { renderTaskHeader } from '../ui/taskHeader'
 import { createMockStore, createMockUiContext, createTaskRecord } from './helpers/factories'
 import {
+  clearBtn,
   clickValue,
   input,
   list,
@@ -52,7 +53,7 @@ describe('openOptionPicker (U-18-1)', () => {
 
       closeActivePicker()
       const onChange2 = open({ mode: 'single', selected: ['API'] })
-      document.querySelector<HTMLButtonElement>('[data-latm-labels-clear]')!.click()
+      clearBtn().click()
       expect(onChange2).toHaveBeenCalledWith([])
       expect(hasActivePicker()).toBe(true)
       expect(listNames()).toEqual(['API', 'Docs', 'UI'])

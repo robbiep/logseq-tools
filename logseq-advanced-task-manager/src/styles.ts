@@ -1155,6 +1155,17 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   user-select: none;
 }
 
+/* Status picker groups (T-21293); taller than other lists so the default statuses and their headings fit. */
+.latm-status-popover .latm-popover-list {
+  max-height: min(380px, 60vh);
+}
+
+.latm-status-popover-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 /* ---------- Option picker Selected section (U-17; every openOptionPicker, T-21262) ---------- */
 .latm-labels-selected {
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));

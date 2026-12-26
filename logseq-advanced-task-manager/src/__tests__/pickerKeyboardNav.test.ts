@@ -221,6 +221,51 @@ describe('status picker', () => {
     expect(onSelect).toHaveBeenCalledWith(names[1])
     expect(hasActiveStatusPopover()).toBe(false)
   })
+
+  /** Each group as `[accessible name, visible heading, statuses]`, top to bottom. */
+  const groups = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"] [role="group"]')).map((g) => [
+      g.getAttribute('aria-label'),
+      g.firstElementChild!.textContent,
+      Array.from(g.querySelectorAll<HTMLElement>('[role="option"]')).map((o) => o.dataset.statusName),
+    ])
+
+  it.each(['task', 'project'] as const)('lists %s statuses under their status group headings', (entityType) => {
+    const defaults = entityType === 'task' ? DEFAULT_SETTINGS.taskStatuses : DEFAULT_SETTINGS.projectStatuses
+    const custom = { ...defaults.find((s) => s.group === 'backlog')!, name: 'Icebox', isDefault: false }
+    openStatusPopover(document, ANCHOR, {
+      entityType,
+      statuses: [...defaults, custom],
+      currentStatus: 'Backlog',
+      onSelect: vi.fn(),
+    })
+    const active = entityType === 'task' ? ['TODO', 'In Progress', 'In Review'] : ['Planned', 'Active', 'On Hold']
+    const closed = entityType === 'task' ? ['Complete', 'Canceled', 'Duplicate'] : ['Complete', 'Canceled']
+    expect(groups()).toEqual([
+      ['Backlog', 'Backlog', ['Backlog', 'Icebox']],
+      ['Active', 'Active', active],
+      ['Closed', 'Closed', closed],
+    ])
+  })
+
+  it('shows no heading for an empty group; arrows cross groups and clicking a heading picks nothing', () => {
+    const onSelect = vi.fn()
+    openStatusPopover(document, ANCHOR, {
+      entityType: 'task',
+      statuses: DEFAULT_SETTINGS.taskStatuses.filter((s) => s.name === 'TODO' || s.name === 'Complete'),
+      currentStatus: 'TODO',
+      onSelect,
+    })
+    expect(groups().map(([name]) => name)).toEqual(['Active', 'Closed'])
+    document.querySelector<HTMLElement>('[role="group"]')!.querySelector<HTMLElement>('div')!.click()
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(hasActiveStatusPopover()).toBe(true)
+    key(document.body, 'ArrowDown')
+    key(document.body, 'ArrowDown')
+    expect(active()[0]!.dataset.statusName).toBe('Complete')
+    key(document.body, 'ArrowDown')
+    expect(active()[0]!.dataset.statusName).toBe('TODO')
+  })
 })
 
 describe('project picker', () => {
@@ -505,6 +550,7 @@ describe('Page link picker', () => {
     click('[data-latm-label-remove="Acme"]')
     expect(save).toHaveBeenLastCalledWith(['Zed', 'Beta'])
     click('[data-latm-labels-clear]')
+    click('[data-latm-picker-clear-confirm]')
     expect(save).toHaveBeenLastCalledWith(null)
     expect(selectedNames()).toEqual([])
 

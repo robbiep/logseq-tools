@@ -19,6 +19,7 @@ import {
   createTaskRecord,
 } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq } from './helpers/logseqFake'
+import { clearConfirmation, confirmClearBtn } from './helpers/optionPicker'
 
 const alpha = createProjectRecord({ numericId: 1, title: 'Alpha' })
 const beta = createProjectRecord({ numericId: 2, title: 'Beta' })
@@ -361,6 +362,13 @@ describe('Project page Add Task split button (U-25)', () => {
     expect(selectedIds()).toEqual(['T-1'])
     expect(picker()!.querySelector('.latm-labels-selected-count')!.textContent).toBe('Tasks · 1 of 6 selected')
     clearBtn().click()
+    // T-21280: asks first, counting the hidden tasks too.
+    expect(clearConfirmation()!.textContent).toContain('all 6 tasks from this project')
+    expect(clearConfirmation()!.textContent).toContain('5 hidden by the search')
+    await tick()
+    expect(linked()).toBe(6)
+    confirmClearBtn().click()
+    expect(document.activeElement).toBe(searchInput())
     await tick()
     expect(linked()).toBe(0)
     undo()
@@ -371,6 +379,35 @@ describe('Project page Add Task split button (U-25)', () => {
     redo() // The typing is newer, so there is nothing left to redo.
     await tick()
     expect(linked()).toBe(6)
+  })
+
+  it('a creation or unlink landing while Clear is being confirmed dismisses the confirmation', async () => {
+    const own = createTaskRecord({ numericId: 5, title: 'Also own', project: alpha.originalName })
+    const ctx = mount([...sample(), own])
+    const created = createTaskRecord({ numericId: 9, title: 'New', project: alpha.originalName })
+    let finish = () => {}
+    vi.mocked(ctx.mutations.createTask).mockReturnValue(
+      new Promise((resolve) => {
+        finish = () => {
+          ctx.store.upsertLocalEntity(created)
+          resolve({ task: created, titleChanged: false } as never)
+        }
+      })
+    )
+    chevron().click()
+    type('New')
+    createRow().click()
+    clearBtn().click()
+    finish()
+    await tick()
+    expect(clearConfirmation()).toBeNull()
+    expect(selectedIds()).toEqual(['T-9', 'T-5', 'T-1'])
+
+    clearBtn().click()
+    ctx.store.upsertLocalEntity({ ...created, project: null })
+    expect(clearConfirmation()).toBeNull()
+    expect(selectedIds()).toEqual(['T-5', 'T-1'])
+    expect(ctx.mutations.updateTaskLinks).not.toHaveBeenCalled()
   })
 
   it("a task's subtasks join and leave the project with it", async () => {

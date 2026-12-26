@@ -180,6 +180,8 @@ export function openTaskLinkPicker(
     options: idsOf(choices.options),
     applyChange,
     canSelect,
+    clearMessage: (count) =>
+      `Unlink all ${count} ${isTask ? 'subtasks from this task' : 'tasks from this project'}? The tasks are not deleted.`,
     companions: (id) => {
       if (isTask) return []
       return tasksOf([id]).flatMap((task) => idsOf(getDescendantTasks(task.lowerName, store.getAllTasks())))
