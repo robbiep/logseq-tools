@@ -3,6 +3,7 @@ import { isReorderActive } from './dragReorder'
 import {
   COMMENT_CONFIRM_SELECTOR,
   escapeKeyTargets,
+  findOpenCommentEdit,
   hasOpenPluginOverlay,
   HUB_SEARCH_INPUT_ATTR,
   TEXT_INPUT_SELECTOR,
@@ -37,19 +38,30 @@ export function hasOpenLogseqDialog(doc: Document): boolean {
 }
 
 /**
- * Whether something other than a search should get this `Escape`. Logseq clears its block selection
- * on `Escape`, so that goes first, except while a search input is focused: the input stops its keys
- * from reaching Logseq, so yielding there would make the key do nothing.
+ * Whether an overlay, a focused text field or delete confirmation, or a drag owns this `Escape`,
+ * or it was already handled. These come before searches and unfocused comment edits.
  */
-function isEscapeClaimed(doc: Document, e: KeyboardEvent, searchFocused: boolean): boolean {
+export function isEscapeOwned(doc: Document, e: KeyboardEvent): boolean {
   return (
     e.defaultPrevented ||
     hasOpenPluginOverlay(doc) ||
     [e.target, doc.activeElement].some((t) => asHostElement(t)?.closest(`${EDITABLE_SELECTOR}, ${COMMENT_CONFIRM_SELECTOR}`)) ||
     isReorderActive(doc) ||
+    hasOpenLogseqDialog(doc)
+  )
+}
+
+/**
+ * Whether something other than a search should get this `Escape`. Logseq clears its block selection
+ * on `Escape`, so that goes first, except while a search input is focused: the input stops its keys
+ * from reaching Logseq, so yielding there would make the key do nothing. An open comment edit also
+ * goes before a search that is not focused (`commentEditEscape.ts`).
+ */
+function isEscapeClaimed(doc: Document, e: KeyboardEvent, searchFocused: boolean): boolean {
+  return (
+    isEscapeOwned(doc, e) ||
     Boolean(doc.querySelector('.latm-has-selection')) ||
-    hasOpenLogseqDialog(doc) ||
-    (!searchFocused && Boolean(doc.querySelector('.ls-block.selected')))
+    (!searchFocused && (Boolean(doc.querySelector('.ls-block.selected')) || findOpenCommentEdit(doc) !== null))
   )
 }
 
