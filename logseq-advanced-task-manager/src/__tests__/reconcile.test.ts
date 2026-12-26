@@ -655,6 +655,9 @@ describe('TicketReconciler', () => {
       setup([CANON_PAGE, DUP_PAGE])
       const dupRecord = createTaskRecord({ numericId: 1, title: 'Task 2', hasPropertiesBlock: false })
       store.upsertLocalEntity(dupRecord, false)
+      vi.mocked(mutations.renamePagePreservingRoute).mockImplementation((from, to) =>
+        fake.Editor.renamePage(from, to)
+      )
 
       const res = await reconciler.resolveByReassigningNewId(DUP, 'task', 'Task 2')
 

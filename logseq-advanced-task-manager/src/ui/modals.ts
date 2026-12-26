@@ -668,7 +668,8 @@ export function openTicketConflictModal(
         await reconciler.resolveByReassigningNewId(
           duplicate.originalName,
           canonical.entityType,
-          duplicate.title
+          duplicate.title,
+          conflict.triggeringBlockUuid
         )
       })
     })

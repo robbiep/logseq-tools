@@ -28,7 +28,7 @@ import {
   isDateRangeEmpty,
 } from './dateRange'
 import { flushPendingKeyboardGrabFocus } from './dragReorder'
-import { closeEntityContextMenuIn, createEntityMenuButton } from './entityContextMenu'
+import { closeEntityContextMenuIn, createCopyReferenceButton, createEntityMenuButton } from './entityContextMenu'
 import { capturePropsTableFocus } from './entityPropertiesTable'
 import {
   latestEntity,
@@ -144,7 +144,7 @@ export function createEntityHeaderShell(
   }
 }
 
-/** `Tasks|Projects / [ancestors /] <ticket>`, then Page Info `(i)` and the `•••` menu. */
+/** `Tasks|Projects / [ancestors /] <ticket> [copy]`, then Page Info `(i)` and the `•••` menu. */
 function createIdentityRow(ctx: UiContext, entity: Entity, ancestorsEl: HTMLElement | null): HTMLElement {
   const { doc } = ctx
   const pane = entity.entityType === 'task' ? 'tasks' : 'projects'
@@ -173,7 +173,8 @@ function createIdentityRow(ctx: UiContext, entity: Entity, ancestorsEl: HTMLElem
   const ticketPill = doc.createElement('span')
   ticketPill.className = 'latm-ticket-pill'
   ticketPill.textContent = entity.ticketId
-  current.appendChild(ticketPill)
+  // Inside the current crumb, so the ancestor fitting (`taskBreadcrumb.ts`) counts its width.
+  current.append(ticketPill, createCopyReferenceButton(ctx, entity))
 
   const spacer = doc.createElement('div')
   spacer.className = 'latm-identity-spacer'

@@ -216,8 +216,10 @@ export class ExternalSyncController {
       liveTicketIds ??= new Set(
         pages.flatMap(({ name }) => {
           const known = store.getEntityByPageName(name)
-          // An empty page made for a link with this ticket ID is no renamed file.
-          return known && isBareStubRecord(known) ? [] : (parseEntityPageName(name)?.ticketId ?? [])
+          // An empty page made for a link with this ticket ID is no renamed file. The store may not
+          // keep it (`findOrphanEntityPages`): then it was already read by an earlier check.
+          const isEmpty = known ? isBareStubRecord(known) : this.handled.has(name)
+          return isEmpty ? [] : (parseEntityPageName(name)?.ticketId ?? [])
         })
       )
       return liveTicketIds.has(ticketId)

@@ -168,6 +168,7 @@ describe('external sync: reading changed pages', () => {
 
   it('still waits for a second check when only an empty link page has the ticket ID', async () => {
     const env = await setup()
+    answerEmptinessQueries(env.fake)
     env.fake.addPage({ name: 'Tasks/(T-1) Typo', blocks: [] })
     await env.sync.check()
     env.fake.removePageFile(TASK)
@@ -176,13 +177,15 @@ describe('external sync: reading changed pages', () => {
   })
 
   it.each([
-    ['page by page', 0],
-    ['with one hydration', 101],
-  ])('drops a deleted page that left an empty page for a link, read %s', async (_how, added) => {
+    ['page by page', 0, []],
+    ['with one hydration', 101, []],
+    ['page by page, with a blank block', 0, ['']],
+    ['with one hydration, with a blank block', 101, ['']],
+  ])('drops a deleted page that left an empty page for a link, read %s', async (_how, added, left) => {
     const env = await setup()
     answerEmptinessQueries(env.fake)
     env.fake.removePageFile(TASK)
-    env.fake.addPage({ name: TASK, blocks: [] })
+    env.fake.addPage({ name: TASK, blocks: left })
     for (let i = 0; i < added; i++) {
       env.fake.addPage({ name: `Tasks/(T-${100 + i}) Bulk`, blocks: ['x'] })
     }
@@ -195,7 +198,7 @@ describe('external sync: reading changed pages', () => {
     await expect(env.mutations.renameEntity(TASK, 'Gamma')).rejects.toThrow()
     await expect(env.mutations.addComment(TASK, 'Hi')).rejects.toThrow()
     expect(writeCalls(env)).toBe(0)
-    expect(env.fake.inspect.contents(TASK)).toEqual([])
+    expect(env.fake.inspect.contents(TASK)).toEqual(left)
   })
 
   it('keeps a page whose file was emptied outside Logseq', async () => {
@@ -568,6 +571,20 @@ describe('open views', () => {
     env.views.refreshMounted()
     expect(mount('task-header')).toBe(header)
     expect(header?.textContent).toContain('Gamma')
+  })
+
+  it('keeps the header of an open page without content when it gets a new uuid', async () => {
+    const DRAFT = 'Tasks/(T-50) Draft'
+    const env = await openView(DRAFT)
+    answerEmptinessQueries(env.fake)
+    env.fake.addPage({ name: DRAFT, blocks: [] })
+    await env.views.sync()
+    const header = mount('task-header')
+    expect(header).not.toBeNull()
+    env.fake.reparsePage(DRAFT) // a file linking to it was changed
+    await env.sync.check()
+    expect(env.store.getTask(DRAFT)).not.toBeNull()
+    expect(mount('task-header')).toBe(header)
   })
 
   it('updates the open Tasks Hub, and leaves it alone when nothing changed', async () => {

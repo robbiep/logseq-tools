@@ -198,3 +198,73 @@ export async function findReindexedPage(
   const blocks = (await logseq.Editor.getPageBlocksTree(page.uuid)) as BlockLike[] | null
   return Array.isArray(blocks) && !isPageBlocksEmpty(blocks) ? page : null
 }
+
+/** Lower-case `:block/name` prefixes of Task and Project pages, as matched by Datalog. */
+const ENTITY_NAME_PREFIXES = ['tasks/(t-', 'projects/(p-']
+
+/** Names of every page starting with `prefix` that also satisfies `clause` (may be empty). */
+function entityPagesQuery(prefix: string, clause: string): string {
+  return `
+[:find ?page-name
+ :where
+ [?p :block/name ?page-name]
+ [(clojure.string/starts-with? ?page-name ${JSON.stringify(prefix)})]
+ ${clause}]
+`
+}
+
+/**
+ * The Task/Project pages among `lowerNames` that are only a leftover entity in Logseq's DB: no
+ * `:block/file` and not a single block. Logseq OG keeps (or re-creates) those at names an entity
+ * was renamed or deleted from, and restores them with its cached DB on `Cmd+R`. Whether something
+ * links to the page does not matter: a stale link is what usually brings one back.
+ *
+ * The caller checks page properties. Fail-safe: a page is reported only when Datalog knows it by
+ * name (so an unavailable or still empty DB never hides a page), and a failed or malformed query
+ * reports none. The queries have a constant size and run only when there are candidates.
+ */
+export async function findOrphanEntityPages(lowerNames: readonly string[]): Promise<Set<string>> {
+  const orphans = new Set<string>()
+  for (const prefix of ENTITY_NAME_PREFIXES) {
+    const candidates = lowerNames.filter((name) => name.startsWith(prefix))
+    if (candidates.length === 0) continue
+    const names = async (clause: string): Promise<Set<string> | null> => {
+      const rows = rowStrings(await logseq.DB.datascriptQuery(entityPagesQuery(prefix, clause)))
+      return rows && new Set(rows.map((name) => name.toLowerCase()))
+    }
+    try {
+      // Known names first: a page that gets its first block meanwhile still counts as real.
+      const known = await names('')
+      const withFile = known && (await names('[?p :block/file ?f]'))
+      if (!withFile) continue
+      const fileless = candidates.filter((name) => known.has(name) && !withFile.has(name))
+      if (fileless.length === 0) continue
+      // Goes through every block of these pages, so only when a page without a file is left.
+      const withBlocks = await names('[?b :block/page ?p]')
+      if (!withBlocks) continue
+      for (const name of fileless) {
+        if (!withBlocks.has(name)) orphans.add(name)
+      }
+    } catch (err) {
+      console.warn(`${LOG_PREFIX} orphan page query failed; keeping every page:`, err)
+    }
+  }
+  return orphans
+}
+
+/** `findOrphanEntityPages` for one page of any name, without scanning the graph's other pages. */
+export async function isOrphanPage(pageLowerName: string): Promise<boolean> {
+  const name = pageLowerName.trim().toLowerCase()
+  if (!name) return false
+  try {
+    const ids = rowStrings(await logseq.DB.datascriptQuery(pageExistsQuery(name)))
+    if (!ids || ids.length === 0) return false
+    const files = await logseq.DB.datascriptQuery(pageFileQuery(name))
+    if (!Array.isArray(files) || files.length > 0) return false
+    const blocks = rowStrings(await logseq.DB.datascriptQuery(pageBlockEntitiesQuery(name)))
+    return blocks !== null && blocks.length === 0
+  } catch (err) {
+    console.warn(`${LOG_PREFIX} orphan page query failed; keeping page "${name}":`, err)
+    return false
+  }
+}

@@ -15,6 +15,7 @@ import type { CommentRecord } from '../model/comments'
 import { formatShortTimestampDisplay } from '../model/dates'
 import type { EntityRecord } from '../model/types'
 import { showFailureToast } from '../reportFailure'
+import { bindCommentEditEscape } from './commentEditEscape'
 import { refreshCommentBodyPills, renderCommentBody } from './commentBody'
 import type { UiContext } from './context'
 import { createUiIcon, type UiIconName } from './icons'
@@ -311,7 +312,7 @@ export function createCommentRow(
   let deleting = false
   let deleted = false
   let destroyed = false
-  let edit: { field: CommentField; form: SubmitForm; note: HTMLElement } | null = null
+  let edit: { field: CommentField; form: SubmitForm; note: HTMLElement; unbindEscape: () => void } | null = null
 
   const el = doc.createElement('div')
   el.className = 'latm-comment'
@@ -396,6 +397,7 @@ export function createCommentRow(
   }
 
   const closeEdit = () => {
+    edit?.unbindEscape()
     edit?.field.destroy()
     edit?.field.el.parentElement?.remove()
     edit = null
@@ -470,7 +472,7 @@ export function createCommentRow(
     const formEl = doc.createElement('div')
     formEl.className = 'latm-comment-edit'
     formEl.append(field.el, buttons)
-    edit = { field, form, note }
+    edit = { field, form, note, unbindEscape: bindCommentEditEscape(doc, formEl, cancel) }
     syncEdit()
     setMode('edit')
     el.appendChild(formEl)

@@ -9,8 +9,8 @@
  * Deliberate simplifications (override the spy when a test needs more fidelity):
  * - `DB.datascriptQuery` returns `[]`; Datalog is not evaluated, except the `:block/name`
  *   prefix query of ID allocation (`liveEntityNameRows`), the name + uuid query of external sync
- *   (`liveEntityPageRows`) and the comment container query of hydration (`commentContainerRows`),
- *   answered from the fake's pages.
+ *   (`liveEntityPageRows`), and the comment container query (`commentContainerRows`) and orphan
+ *   page queries (`orphanPageRows`) of hydration, answered from the fake's pages.
  * - Page `properties` come from the seed / `createPage` argument only; they are NOT re-derived
  *   from Block 1 content after `updateBlock`.
  * - `prependBlockInPage(<page uuid>)` appends, as Logseq OG does (see `patchPageBlock1`).
@@ -536,6 +536,7 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
         liveEntityNameRows(query, Array.from(pages.values(), (p) => p.originalName)) ??
         liveEntityPageRows(query, Array.from(pages.values(), pageSnapshot)) ??
         commentContainerRows(query) ??
+        orphanPageRows(query, fake) ??
         []
     ),
     onChanged: vi.fn((cb: (payload: DbChangedPayload) => void) => {
@@ -724,6 +725,23 @@ function liveEntityPageRows(query: string, pages: PageEntity[]): string[][] | un
 }
 
 /**
+ * Answers `findOrphanEntityPages`' queries: the lower-cased names of pages with the prefix, of
+ * those with a file, or of those with at least one block. `undefined` for any other query.
+ */
+function orphanPageRows(query: string, fake: FakeLogseq): string[][] | undefined {
+  if (!/\[:find \?page-name\s/.test(query) || query.includes(':block/pre-block?')) return undefined
+  const literal = /\(clojure\.string\/starts-with\? \?page-name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
+  if (!literal) return undefined
+  const prefix = JSON.parse(literal) as string
+  return fake.inspect
+    .pageNames()
+    .filter((name) => name.toLowerCase().startsWith(prefix))
+    .filter((name) => !query.includes(':block/file') || fake.inspect.file(name) !== null)
+    .filter((name) => !query.includes(':block/page') || fake.inspect.blockIds(name).length > 0)
+    .map((name) => [name.toLowerCase()])
+}
+
+/**
  * Answers the `isPageConfirmedEmpty` Datalog queries (uuid, page entity, `:block/file`, block
  * entities, block content) from the fake graph (the fake does not evaluate Datalog). `contents`
  * overrides what the content query reports (and, when given, the block-entity query reports one
@@ -737,6 +755,8 @@ export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): v
       liveEntityNameRows(query, fake.inspect.pageNames()) ??
       liveEntityPageRows(query, await fake.Editor.getAllPages())
     if (live) return live
+    const orphanRows = orphanPageRows(query, fake)
+    if (orphanRows) return orphanRows
     if (query.includes(':block/refs') || query.includes(':block/properties-text-values')) return []
     const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
     if (!literal) return []
