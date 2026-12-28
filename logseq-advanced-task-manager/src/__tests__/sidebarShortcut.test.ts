@@ -45,6 +45,22 @@ describe('SidebarShortcutManager (left-sidebar Task Manager item)', () => {
     expect(item.classList.contains('active')).toBe(false)
   })
 
+  it('keeps the highlight when Logseq re-renders the sidebar, and applies one set before mounting', () => {
+    const m = new SidebarShortcutManager(document, vi.fn(), vi.fn())
+    const isActive = () => document.querySelector('.latm-sidebar-item')!.classList.contains('active')
+    m.setActive(true)
+    m.ensureInjected()
+    expect(isActive()).toBe(true)
+    document.querySelector('[data-latm-mount="sidebar-tasks"]')!.remove()
+    m.ensureInjected()
+    expect(isActive()).toBe(true)
+    // Left the Hub while the sidebar was gone: the new row must not come back highlighted.
+    document.querySelector('[data-latm-mount="sidebar-tasks"]')!.remove()
+    m.setActive(false)
+    m.ensureInjected()
+    expect(isActive()).toBe(false)
+  })
+
   it('is idempotent, re-injects after host re-render, and cleans up on destroy', () => {
     const m = new SidebarShortcutManager(document, vi.fn(), vi.fn())
     m.ensureInjected()

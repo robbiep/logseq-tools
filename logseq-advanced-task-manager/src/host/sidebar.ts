@@ -15,8 +15,8 @@ const DESTINATIONS: ReadonlyArray<{ label: string; icon: UiIconName; pane?: Redi
  * "Task Manager" item in Logseq's left sidebar. The row opens the Tasks Hub on its last pane; the
  * toggle at its right expands an inline list of destinations (`DESTINATIONS`).
  *
- * The list starts collapsed on plugin load. Its state lives on this instance, so it survives
- * Logseq re-rendering the sidebar.
+ * The list starts collapsed on plugin load. Its state and the row's highlight live on this
+ * instance, so both survive Logseq re-rendering the sidebar.
  */
 export class SidebarShortcutManager {
   private doc: Document
@@ -24,6 +24,7 @@ export class SidebarShortcutManager {
   private onOpenPane: (pane: RedirectHubPane, shiftKey: boolean) => void
   private itemEl: HTMLAnchorElement | null = null
   private expanded = false
+  private active = false
 
   constructor(
     doc: Document,
@@ -64,6 +65,7 @@ export class SidebarShortcutManager {
 
     navContainer.appendChild(wrapper)
     this.itemEl = item
+    this.renderActive()
   }
 
   /**
@@ -163,11 +165,16 @@ export class SidebarShortcutManager {
     return toggle
   }
 
+  /** Called on route changes only; also remembered for a row that is injected later. */
   public setActive(isActive: boolean): void {
-    if (!this.itemEl || !this.itemEl.isConnected) return
+    this.active = isActive
+    this.renderActive()
+  }
+
+  private renderActive(): void {
     // `active` is the class Logseq's own nav items use for the current route.
-    this.itemEl.classList.toggle('active', isActive)
-    this.itemEl.classList.toggle('latm-sidebar-item-active', isActive)
+    this.itemEl?.classList.toggle('active', this.active)
+    this.itemEl?.classList.toggle('latm-sidebar-item-active', this.active)
   }
 
   public destroy(): void {
