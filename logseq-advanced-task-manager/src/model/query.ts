@@ -1,11 +1,10 @@
 import {
+  entityDateSortKey,
   formatJournalDateLink,
   isDateOverdue,
   isDateToday,
   isDateUpcoming,
-  parsePlaintextDate,
   parseTimestamp,
-  startOfLocalDay,
 } from './dates'
 import {
   compareCustomPropertySortKeys,
@@ -536,16 +535,6 @@ export interface SortTasksOptions {
   dateFormat?: string
 }
 
-/** Day-precision epoch ms of a stored date (`null` when empty or unparseable). */
-function parsedDayMs(
-  raw: string | null | undefined,
-  today: Date,
-  dateFormat: string | undefined
-): number | null {
-  const d = parsePlaintextDate(raw, today, dateFormat)
-  return d ? startOfLocalDay(d).getTime() : null
-}
-
 /** Epoch ms of a stored `created`/`edited`/`status-changed` timestamp (`null` when empty or unparseable). */
 function timestampMs(
   raw: string | null | undefined,
@@ -739,10 +728,10 @@ export function sortTasks(
       return [...tasks].sort((a, b) => compareByPriority(a, b, dir))
 
     case 'due':
-      return sortByMsKey(tasks, (t) => parsedDayMs(t.due, today, dateFormat), dir)
+      return sortByMsKey(tasks, (t) => entityDateSortKey(t.due, today, dateFormat), dir)
 
     case 'scheduled':
-      return sortByMsKey(tasks, (t) => parsedDayMs(t.scheduled, today, dateFormat), dir)
+      return sortByMsKey(tasks, (t) => entityDateSortKey(t.scheduled, today, dateFormat), dir)
 
     case 'created':
       return sortByMsKey(tasks, (t) => timestampMs(t.createdAt, today, dateFormat), dir)
@@ -1416,10 +1405,10 @@ export function sortProjects(
       return [...projects].sort((a, b) => compareByPriority(a, b, dir))
 
     case 'targetDate':
-      return sortByMsKey(projects, (p) => parsedDayMs(p.targetDate, today, dateFormat), dir)
+      return sortByMsKey(projects, (p) => entityDateSortKey(p.targetDate, today, dateFormat), dir)
 
     case 'startDate':
-      return sortByMsKey(projects, (p) => parsedDayMs(p.startDate, today, dateFormat), dir)
+      return sortByMsKey(projects, (p) => entityDateSortKey(p.startDate, today, dateFormat), dir)
 
     case 'created':
       return sortByMsKey(projects, (p) => timestampMs(p.createdAt, today, dateFormat), dir)

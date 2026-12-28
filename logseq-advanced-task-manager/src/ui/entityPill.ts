@@ -1,4 +1,4 @@
-import { formatShortDateDisplay, isDateOverdue } from '../model/dates'
+import { formatEntityDateDisplay, isDateOverdue } from '../model/dates'
 import type { PageSearchResult } from '../model/pageIndex'
 import type {
   EntityRecord,
@@ -249,14 +249,14 @@ export function buildEntityTooltipRows(
     if (task.priority) rows.push(['Priority', task.priority])
     if (task.due) {
       const overdue = isDateOverdue(task.due, closed, undefined, dateFormat)
-      rows.push(['Due', formatShortDateDisplay(task.due, undefined, dateFormat), overdue])
+      rows.push(['Due', formatEntityDateDisplay(task.due, undefined, dateFormat), overdue])
     }
   } else {
     const proj = entity as ProjectRecord
     if (proj.priority) rows.push(['Priority', proj.priority])
     if (proj.targetDate) {
       const overdue = isDateOverdue(proj.targetDate, closed, undefined, dateFormat)
-      rows.push(['Target', formatShortDateDisplay(proj.targetDate, undefined, dateFormat), overdue])
+      rows.push(['Target', formatEntityDateDisplay(proj.targetDate, undefined, dateFormat), overdue])
     }
   }
   return rows

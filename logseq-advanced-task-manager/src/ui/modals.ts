@@ -1,4 +1,4 @@
-import { formatJournalDateLink, parsePlaintextDate } from '../model/dates'
+import { formatEntityDateLink, parseEntityDateTime } from '../model/dates'
 import { parseBlockForPromotion } from '../model/legacy'
 import { sanitizeTitleForPageName } from '../model/naming'
 import type {
@@ -487,8 +487,8 @@ export function openPromoteTaskModal(
   const formatOptDate = (val: string): string | null => {
     const trimmed = val.trim()
     if (!trimmed) return null
-    const d = parsePlaintextDate(trimmed, new Date(), store.dateFormat)
-    return d ? formatJournalDateLink(d, store.dateFormat) : trimmed
+    const d = parseEntityDateTime(trimmed, new Date(), store.dateFormat)
+    return d ? formatEntityDateLink(d, store.dateFormat) : trimmed
   }
 
   const submit = async () => {

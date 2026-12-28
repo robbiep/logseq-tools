@@ -279,6 +279,109 @@ export function parseTimestamp(
   return parsePlaintextDate(clean, referenceDate, dateFormat)
 }
 
+/** A local calendar day with an optional time of day. */
+export interface EntityDateTime {
+  /** The local moment, for comparing; local midnight without a time. */
+  date: Date
+  hasTime: boolean
+  /**
+   * The time as written, 24h `HH:mm`; unset without one. Always show and store this, not `date`'s
+   * clock: a time skipped when daylight saving starts (`02:30`) doesn't exist there, so `date` is an
+   * hour later.
+   */
+  time?: string
+}
+
+/** `14:00`, `9:30`, `14:00:30`, `2:30 PM`, `2pm`; an hour alone (`14`) is not a time. */
+const TIME_SOURCE = String.raw`(\d{1,2})(?::(\d{2})(?::\d{2})?\s*(am|pm)?|\s*(am|pm))`
+const TIME_RE = new RegExp(`^${TIME_SOURCE}$`, 'i')
+/** `<date> <time>`, optionally joined by `,`, `at`, `@`, or an ISO `T`. */
+const DATE_THEN_TIME_RE = new RegExp(
+  String.raw`^(.*?\S)(?:\s*,\s*|\s+(?:at\s+|@\s*)?|T(?=\d))(${TIME_SOURCE})$`,
+  'i'
+)
+/** A leading `[[<date>]]` (or `#[[<date>]]`) link and whatever follows it. */
+const LEADING_DATE_LINK_RE = /^#?\[\[([^[\]]+)\]\](.*)$/
+
+/** Hours and minutes of a 24h or 12h time of day, or null when `raw` is anything else. */
+export function parseTimeOfDay(raw: string | null | undefined): { hours: number; minutes: number } | null {
+  const match = (raw ?? '').trim().match(TIME_RE)
+  if (!match) return null
+  let hours = Number(match[1])
+  const minutes = Number(match[2] ?? 0)
+  const meridiem = (match[3] ?? match[4])?.toLowerCase()
+  if (minutes > 59) return null
+  if (meridiem) {
+    if (hours < 1 || hours > 12) return null
+    hours = (hours % 12) + (meridiem === 'pm' ? 12 : 0)
+  } else if (hours > 23) {
+    return null
+  }
+  return { hours, minutes }
+}
+
+function atTimeOfDay(day: Date, { hours, minutes }: { hours: number; minutes: number }): EntityDateTime {
+  return {
+    date: new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes),
+    hasTime: true,
+    time: `${pad2(hours)}:${pad2(minutes)}`,
+  }
+}
+
+/** `day` at the time of `current`; date-only when `current` has none. */
+export function entityDateOnDay(day: Date, current: EntityDateTime | null): EntityDateTime {
+  const time = parseTimeOfDay(current?.time)
+  return time ? atTimeOfDay(day, time) : { date: startOfLocalDay(day), hasTime: false }
+}
+
+/**
+ * Parse a built-in Task/Project date (`scheduled`, `due`, `start-date`, `target-date`): any
+ * {@link parsePlaintextDate} expression, optionally followed by a 24h or 12h time
+ * (`[[Dec 28th, 2026]] 14:00`, `tomorrow 9am`, `+3d 10:00`). A time alone means that time on the
+ * reference day. Null when either part is invalid. Seconds are ignored.
+ */
+export function parseEntityDateTime(
+  raw: string | null | undefined,
+  referenceDate: Date = new Date(),
+  dateFormat?: string
+): EntityDateTime | null {
+  const text = unwrapEntityDate(raw)
+  if (!text) return null
+  const day = parsePlaintextDate(text, referenceDate, dateFormat)
+  if (day) return { date: day, hasTime: false }
+  const timeOnly = parseTimeOfDay(text)
+  if (timeOnly) return atTimeOfDay(referenceDate, timeOnly)
+  const match = text.match(DATE_THEN_TIME_RE)
+  const time = match && parseTimeOfDay(match[2])
+  const timedDay = time && parsePlaintextDate(match[1], referenceDate, dateFormat)
+  return timedDay ? atTimeOfDay(timedDay, time) : null
+}
+
+/**
+ * A stored built-in date without its journal link brackets: `[[<date>]]` → `<date>` and
+ * `[[<date>]] 2pm` → `<date> 14:00` (the time as 24h `HH:mm`). The form records are hydrated with.
+ * Text after the link that is not a time is kept as written, brackets included.
+ */
+export function unwrapEntityDate(raw: string | null | undefined): string {
+  const text = (raw ?? '').trim()
+  const match = text.match(LEADING_DATE_LINK_RE)
+  if (!match) return text
+  const day = match[1].trim()
+  const rest = match[2].trim()
+  if (!rest) return day
+  const time = parseTimeOfDay(rest)
+  return time ? `${day} ${pad2(time.hours)}:${pad2(time.minutes)}` : text
+}
+
+/**
+ * The Block 1 value of a built-in date: `[[<Journal Date>]]`, or `[[<Journal Date>]] HH:mm` when
+ * timed. The time stays outside the link, so the value still links to the journal page.
+ */
+export function formatEntityDateLink(value: EntityDateTime, pattern = 'MMM do, yyyy'): string {
+  const link = formatJournalDateLink(value.date, pattern)
+  return value.time ? `${link} ${value.time}` : link
+}
+
 /**
  * Parse a date expression (relative words, numeric or month-name dates, with or
  * without `[[...]]`) into a local Date, or null when unrecognized.
@@ -447,37 +550,46 @@ export function getMonthCalendarGrid(
   return grid
 }
 
+/**
+ * Whether an open Task/Project's delivery date has passed: a date-only value from the day after it,
+ * a timed one once its minute is over (`09:00` from 09:01).
+ */
 export function isDateOverdue(
   rawDate: string | null | undefined,
   closed: boolean,
-  today: Date = new Date(),
+  now: Date = new Date(),
   dateFormat?: string
 ): boolean {
   if (closed) return false
-  const parsed = parsePlaintextDate(rawDate, today, dateFormat)
+  const parsed = parseEntityDateTime(rawDate, now, dateFormat)
   if (!parsed) return false
-  return startOfLocalDay(parsed).getTime() < startOfLocalDay(today).getTime()
+  const current = parsed.hasTime
+    ? new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes())
+    : startOfLocalDay(now)
+  return parsed.date.getTime() < current.getTime()
 }
 
+/** Same calendar day as `today`, whatever the time. */
 export function isDateToday(
   rawDate: string | null | undefined,
   today: Date = new Date(),
   dateFormat?: string
 ): boolean {
-  const parsed = parsePlaintextDate(rawDate, today, dateFormat)
-  return isSameDay(parsed, today)
+  return isSameDay(parseEntityDateTime(rawDate, today, dateFormat)?.date ?? null, today)
 }
 
+/** On a later calendar day than `today`, whatever the time. */
 export function isDateUpcoming(
   rawDate: string | null | undefined,
   today: Date = new Date(),
   dateFormat?: string
 ): boolean {
-  const parsed = parsePlaintextDate(rawDate, today, dateFormat)
+  const parsed = parseEntityDateTime(rawDate, today, dateFormat)
   if (!parsed) return false
-  return startOfLocalDay(parsed).getTime() > startOfLocalDay(today).getTime()
+  return startOfLocalDay(parsed.date).getTime() > startOfLocalDay(today).getTime()
 }
 
+/** Short display of a date-only value (custom `date` properties); see `formatEntityDateDisplay`. */
 export function formatShortDateDisplay(
   rawDate: string | null | undefined,
   today: Date = new Date(),
@@ -500,18 +612,56 @@ export function formatShortDateDisplay(
   return `${MONTHS_SHORT[parsed.getMonth()]} ${parsed.getDate()}, ${parsed.getFullYear()}`
 }
 
+/**
+ * Short display of a built-in date: `formatShortDateDisplay`, plus the 24h time when it has one
+ * (`Today 14:00`, `Dec 28, 14:00`, `Dec 28, 2027 14:00`). `omitYear` leaves the year out.
+ */
+export function formatEntityDateDisplay(
+  rawDate: string | null | undefined,
+  today: Date = new Date(),
+  dateFormat?: string,
+  opts: { omitYear?: boolean } = {}
+): string {
+  const parsed = parseEntityDateTime(rawDate, today, dateFormat)
+  if (!parsed) return unwrapEntityDate(rawDate)
+  const { date, time } = parsed
+  const day = formatShortDateDisplay(formatLogseqDate(date, 'yyyy-MM-dd'), today)
+  const yearSuffix = `, ${date.getFullYear()}`
+  const hasYear = day.endsWith(yearSuffix)
+  const showYear = hasYear && !opts.omitYear
+  const shown = hasYear && !showYear ? day.slice(0, -yearSuffix.length) : day
+  if (!time) return shown
+  // A comma only after a bare month and day: `Dec 28, 14:00`, `Dec 28, 2027 14:00`, `Today 14:00`.
+  const separator = !showYear && /\d$/.test(shown) ? ', ' : ' '
+  return `${shown}${separator}${time}`
+}
+
+/**
+ * Sort key of a built-in date (`null` when empty or unparseable): by calendar day, and within a day
+ * date-only values before timed ones, those by time. The 1ms offset puts a date-only value ahead of
+ * `00:00` on its day yet after `23:59` on the day before.
+ */
+export function entityDateSortKey(
+  rawDate: string | null | undefined,
+  today: Date = new Date(),
+  dateFormat?: string
+): number | null {
+  const parsed = parseEntityDateTime(rawDate, today, dateFormat)
+  if (!parsed) return null
+  return parsed.hasTime ? parsed.date.getTime() : parsed.date.getTime() - 1
+}
+
+/** Ascending `entityDateSortKey` order, empty values last. */
 export function compareDatesAsc(
   aRaw: string | null | undefined,
   bRaw: string | null | undefined,
   today: Date = new Date(),
   dateFormat?: string
 ): number {
-  const a = parsePlaintextDate(aRaw, today, dateFormat)
-  const b = parsePlaintextDate(bRaw, today, dateFormat)
-  if (!a && !b) return 0
-  if (!a) return 1
-  if (!b) return -1
-  return startOfLocalDay(a).getTime() - startOfLocalDay(b).getTime()
+  const a = entityDateSortKey(aRaw, today, dateFormat)
+  const b = entityDateSortKey(bRaw, today, dateFormat)
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1
+  return a - b
 }
 
 export function compareTimestampsWithNullsLast(

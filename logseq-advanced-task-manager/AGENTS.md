@@ -81,6 +81,8 @@ Preserve these contracts unless explicitly asked to change them:
   - Task: `status`, `project`, `priority`, `scheduled`, `due`, `parent-task`, `labels`, `created`, `edited`, `status-changed`
   - Project: `status`, `priority`, `start-date`, `target-date`, `labels`, `created`, `edited`, `status-changed`
   - Dates use `[[<Journal Date>]]` formatted with the graph's `preferredDateFormat`;
+    `scheduled`, `due`, `start-date` and `target-date` may add a 24h time after the link, never inside it (`[[<Journal Date>]] HH:mm`; T-21308);
+    records hold them as `<date>` / `<date> HH:mm` when hydrated and in the Block 1 form right after a local write, so read them only with `parseEntityDateTime` / `unwrapEntityDate` (`model/dates.ts`), never `stripWikiLink` or `parsePlaintextDate` (date-only, for custom `date` properties);
     `created`, `edited`, and `status-changed` store plaintext `<preferredDateFormat> HH:mm` timestamps without `[[...]]` links (all stamped on creation;
     `edited` updated on real entity edits, never for blank-only hand edits (U-7, see `dbChangeProcessor.ts`);
     `status-changed` updated only when `status` actually changes, via plugin UI, linked `TODO` sync, or a hand-edit of `status::`;
@@ -364,13 +366,14 @@ Preserve these contracts unless explicitly asked to change them:
   `applyDateRangeTitle` leaves no whole-control tooltip then (summary in `aria-label`;
   `Set dates` when empty).
   `Tomorrow` shortens to `Tom…` next to a date that shows its year.
+  Two times on the same day show the day once (`Dec 28, 09:00 → 10:30`): the second side's `textContent` is then only its time (day in `data-latm-date-day`), and the halves split at the arrow.
   Clicks go into `openEntityDatesDialog`, which opens `openDateRangePicker` (`ui/datePicker.ts`): the single picker headed by two side selectors bridged by `→` (icon + label while unset, the date shorthand alone once set);
   the bulk bars take labels/fields from `dateRangeFieldsFor` too;
   switching retargets input, →, grid, quick actions and `×`;
   picks/clears report `(side, …)`;
   picks close, `×` keeps the picker open (U-52).
   Storage is unchanged (still one Block 1 field per side).
-  The table `date` column is the `Dates` range (160px).
+  The table `date` column is the `Dates` range (200px).
 - **Picker keyboard navigation (U-66):** every list picker uses `ListNavigation` (`ui/listNavigation.ts`, `latm-popover-item-active`) except the Page link picker's inline results, which `PageAutocompleteController` drives with the same rules.
   Open with no row highlighted;
   `ArrowDown`/`ArrowUp` wrap and are handled on the search input (focus stays there), or on the document via `createBasePopover`'s `attachGlobalListeners(onEscape, onKey)` / the status popover's own listener when there is no input;

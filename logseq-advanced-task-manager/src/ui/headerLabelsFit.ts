@@ -6,7 +6,8 @@
  * When the row is short, space is given up in one fixed order (`planHeaderRow`):
  * 1. Labels, down to the first label (cut short with `…` if need be) plus `+N`.
  * 2. Dates (`HEADER_FIT_RANK.dates`): the first date is cut, then hidden with the arrow. With only
- *    the first date set, the arrow and the `—` are hidden instead.
+ *    the first date set, the arrow and the `—` are hidden instead. A second date condensed to its
+ *    time (`Dec 28, 09:00 → 10:30`) shows its day again once the first is hidden.
  * 3. Labels, down to `<tag> +N`, never cut further.
  * 4. Project: the title is cut, then hidden (icon + ticket ID left); `No Project` goes to its icon.
  * 5. Priority: icon only.
@@ -29,7 +30,7 @@
  * `max-width` and the shrinkable last chip (`.latm-label-pill-shrink`) absorb small measuring
  * errors: only the `…` moves.
  */
-import { DATE_HOVER_SIDE_ATTR } from './dateRange'
+import { DATE_DAY_ATTR, DATE_HOVER_SIDE_ATTR } from './dateRange'
 import { chromeOf, measurerForStyle, observeRowOf, px } from './fitDom'
 import { createUiIcon } from './icons'
 import {
@@ -385,6 +386,14 @@ export function readHeaderLabelsLayout(
     if (drops.length > 0) {
       const gap = px(win.getComputedStyle(el).columnGap)
       compact = Math.ceil(natural - drops.reduce((sum, d) => sum + d.getBoundingClientRect().width + gap, 0))
+      const condensed = el.querySelector<HTMLElement>(`:scope > [${DATE_DAY_ATTR}]`)
+      if (condensed) {
+        const measure = measurerForStyle(el.ownerDocument, win.getComputedStyle(condensed), HEADER_LABEL_FONT_SIZE)
+        compact += Math.ceil(measure(condensed.getAttribute(DATE_DAY_ATTR) ?? ''))
+        // A long day (`Dec 31, 2027 `) can take more room than the first date gives up. Cut the first
+        // date only while that is wider than the compact form, so the day never ends up hidden.
+        min = Math.min(natural, Math.max(min, compact + 1))
+      }
     }
     let vanish: number | undefined
     if (el.hasAttribute(FIT_VANISH_ATTR)) {

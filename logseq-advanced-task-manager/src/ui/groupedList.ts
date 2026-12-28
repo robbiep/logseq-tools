@@ -39,6 +39,7 @@ import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import {
   createDateRangeContent,
+  dateMovedToDay,
   dateRangeFieldsFor,
   applyDateRangeTitle,
   dateRangeTitle,
@@ -684,6 +685,16 @@ export function renderGroupedList(
           startOfWeek: store.startOfWeek,
           onSelect: (side, formatted) => {
             reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { [fields[side]]: formatted }))
+          },
+          // Every selected item keeps its own time.
+          onSelectDay: (side, day) => {
+            const field = fields[side]
+            reportFailure(
+              ctx,
+              mutations.bulkUpdateTaskFields(selectedNames, (item) => ({
+                [field]: dateMovedToDay(item, field, day, store.dateFormat),
+              }))
+            )
           },
           onClear: (side) => {
             reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { [fields[side]]: null }))

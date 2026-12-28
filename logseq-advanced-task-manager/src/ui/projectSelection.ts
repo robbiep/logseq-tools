@@ -3,7 +3,7 @@ import { reportFailure } from '../reportFailure'
 import { createBulkSelectAllButton } from './bulkSelectAll'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
-import { dateRangeFieldsFor } from './dateRange'
+import { dateMovedToDay, dateRangeFieldsFor } from './dateRange'
 import { createUiIcon } from './icons'
 import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
@@ -176,6 +176,16 @@ export function createProjectSelectionController(opts: {
         startOfWeek: store.startOfWeek,
         onSelect: (side, formatted) => {
           reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [fields[side]]: formatted }))
+        },
+        // Every selected item keeps its own time.
+        onSelectDay: (side, day) => {
+          const field = fields[side]
+          reportFailure(
+            ctx,
+            mutations.bulkUpdateProjectFields(selectedNames, (item) => ({
+              [field]: dateMovedToDay(item, field, day, store.dateFormat),
+            }))
+          )
         },
         onClear: (side) => {
           reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [fields[side]]: null }))

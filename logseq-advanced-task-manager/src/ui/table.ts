@@ -51,7 +51,8 @@ export const TABLE_COLUMN_WIDTHS: Readonly<Record<TableColumnKind, { track: stri
   priority: { track: '74px', minPx: 74 },
   project: { track: '154px', minPx: 154 },
   progress: { track: '118px', minPx: 118 },
-  date: { track: '160px', minPx: 160 },
+  // Fits a range with times on both sides (`Dec 28, 14:00 → Dec 29, 11:00`).
+  date: { track: '200px', minPx: 200 },
   labels: { track: '168px', minPx: 168 },
 }
 
