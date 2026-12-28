@@ -235,7 +235,6 @@ export function openTaskLinkPicker(
     },
     order: 'given',
     chunkSize: TASK_LINK_PICKER_CHUNK,
-    fitViewport: true,
     optionAttr: 'data-latm-link-task',
     popoverClass: 'latm-task-link-picker',
     mount: TASK_LINK_PICKER_MOUNT,

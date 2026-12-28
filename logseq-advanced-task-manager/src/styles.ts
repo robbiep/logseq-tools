@@ -855,7 +855,9 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
   color: var(--ls-primary-text-color, #1e293b);
   font-size: 16px;
-  overflow: hidden;
+  /* Scrolls as a whole only in a window too short for it (margins of ui/popoverPosition.ts). */
+  max-height: calc(100vh - 20px);
+  overflow: hidden auto;
   outline: none;
 }
 
@@ -5858,10 +5860,10 @@ ${tableLayoutCss()}
   border-top: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.25));
 }
 
+/* Always one line of the same height, so nothing moves when the delete confirmation opens (T-21256). */
 .latm-comment-head {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
   min-height: 26px;
   color: var(--ls-secondary-text-color, #64748b);
@@ -5871,6 +5873,10 @@ ${tableLayoutCss()}
 /* Dimmed here, not on the head, so the action and delete controls keep full strength. */
 .latm-comment-time,
 .latm-comment-edited {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   opacity: 0.7;
   cursor: default;
 }
@@ -5878,9 +5884,16 @@ ${tableLayoutCss()}
 .latm-comment-actions,
 .latm-comment-confirm {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 4px;
   margin-left: auto;
+}
+
+/* No taller than the head's min-height. */
+.latm-comment-confirm .latm-btn {
+  height: 26px;
+  padding-block: 0;
 }
 
 /* Hidden by opacity, so the buttons stay reachable with the keyboard. */
@@ -6014,7 +6027,6 @@ ${tableLayoutCss()}
 
 .latm-ref-comment .latm-comment-head {
   flex: none;
-  flex-wrap: nowrap;
   white-space: nowrap;
 }
 
@@ -6054,6 +6066,7 @@ ${tableLayoutCss()}
   width: 380px;
   max-width: calc(100vw - 20px);
   padding: 10px 12px 12px;
+  overflow: hidden;
   animation: latm-comments-inflate 0.13s ease-out;
 }
 

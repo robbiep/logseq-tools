@@ -9,7 +9,8 @@ import {
 } from '../model/dates'
 import { createUiIcon } from './icons'
 import { createPropertyActionButtons } from './propertyActions'
-import { positionAnchoredElement, stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
+import { anchorPopover } from './popoverFollow'
+import { stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
 import { isTriggerPress } from './pickerToggle'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
@@ -280,11 +281,13 @@ function openPicker(
 
   let closed = false
   let unregisterPopover = (): void => {}
+  let stopFollowing = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onDocKey, true)
+    stopFollowing()
     pop.remove()
     unregisterPopover()
     opts.onClose?.()
@@ -461,7 +464,7 @@ function openPicker(
   pop.style.left = '0px'
   pop.style.top = '0px'
   doc.body.appendChild(pop)
-  positionAnchoredElement(doc, pop, anchor)
+  stopFollowing = anchorPopover(doc, pop, anchor, { key: POPOVER_KEYS.date }).destroy
   pop.style.visibility = 'visible'
 
   unregisterPopover = registerActivePopover(POPOVER_KEYS.date, close, { doc, anchor: anchor.el })

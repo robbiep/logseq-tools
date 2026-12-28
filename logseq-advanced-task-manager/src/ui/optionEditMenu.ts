@@ -64,6 +64,7 @@ export function describeOptionUsage(usage: OptionUsage): string {
 /** Opens the edit menu for `opts.value` at `trigger`; returns its `close`. */
 export function openOptionEditMenu(doc: Document, trigger: HTMLElement, opts: OptionEditMenuOptions): () => void {
   const { value } = opts
+  const picker = trigger.closest('.latm-popover')
   const { pop: menu, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
     doc,
     toAnchorRect(trigger),
@@ -75,6 +76,10 @@ export function openOptionEditMenu(doc: Document, trigger: HTMLElement, opts: Op
       parent: POPOVER_KEYS.picker,
       // The pencils toggle / switch the menu themselves (their buttons are re-rendered).
       keepOpenOnSelector: '[data-latm-option-edit]',
+      findTrigger: () =>
+        Array.from(picker?.querySelectorAll<HTMLElement>('[data-latm-option-edit]') ?? []).find(
+          (el) => el.getAttribute('data-latm-option-edit') === value
+        ),
     }
   )
   menu.setAttribute('data-latm-option-edit-menu', value)

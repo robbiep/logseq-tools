@@ -113,10 +113,10 @@ import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from
 import {
   type AnchorRect,
   keepPopoverScroll,
-  positionAnchoredElement,
   stopEvents,
   toAnchorRect,
 } from './popoverPosition'
+import { anchorPopover } from './popoverFollow'
 import { bindProjectReorder, createProjectDragHandle, type ProjectReorderRequest } from './projectReorder'
 import { appendRichTitle } from './richTitle'
 import { appendRowPropertySlots, type RowPropertySlot } from './rowProps'
@@ -926,6 +926,7 @@ function openHubSubPopover(
   let closed = false
   let attachTimer: ReturnType<typeof setTimeout> | null = null
   let unregisterPopover = (): void => {}
+  let stopFollowing = (): void => {}
 
   const onOutside = (e: MouseEvent) => {
     const target = e.target as Node | null
@@ -943,6 +944,7 @@ function openHubSubPopover(
       attachTimer = null
     }
     doc.removeEventListener('mousedown', onOutside, true)
+    stopFollowing()
     pop.remove()
     unregisterPopover()
     if (activeHubSubPopover?.el === pop) activeHubSubPopover = null
@@ -951,7 +953,7 @@ function openHubSubPopover(
   buildContent(pop, close)
 
   doc.body.appendChild(pop)
-  positionAnchoredElement(doc, pop, anchorRect)
+  stopFollowing = anchorPopover(doc, pop, anchorRect).destroy
 
   attachTimer = setTimeout(() => {
     attachTimer = null
@@ -973,6 +975,7 @@ function openAnchoredHubPopover(
   anchorSelector?: string
 ): void {
   const hubRoot = anchorEl.closest('.latm-hub') as HTMLElement | null
+  const hubMount = anchorEl.closest('[data-latm-mount]')
   const sameRoot =
     !hubRoot || !activeHubPopover?.root || activeHubPopover.root === hubRoot
   if (
@@ -996,6 +999,7 @@ function openAnchoredHubPopover(
   let closed = false
   let attachTimer: ReturnType<typeof setTimeout> | null = null
   let unregisterPopover = (): void => {}
+  let stopFollowing = (): void => {}
 
   const onOutside = (e: MouseEvent) => {
     const target = e.target as Node | null
@@ -1040,6 +1044,7 @@ function openAnchoredHubPopover(
     }
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onKeyDown, true)
+    stopFollowing()
     pop.remove()
     if (anchorEl.hasAttribute('aria-expanded')) {
       anchorEl.setAttribute('aria-expanded', 'false')
@@ -1059,7 +1064,13 @@ function openAnchoredHubPopover(
   buildContent(pop, close)
 
   doc.body.appendChild(pop)
-  positionAnchoredElement(doc, pop, anchorRect)
+  stopFollowing = anchorPopover(doc, pop, anchorRect, {
+    // A Hub re-render replaces the button, and `hubRoot` with it.
+    findTrigger: () =>
+      anchorSelector
+        ? (hubRoot?.isConnected ? hubRoot : hubMount)?.querySelector<HTMLElement>(anchorSelector)
+        : null,
+  }).destroy
   if (anchorEl.hasAttribute('aria-expanded')) {
     anchorEl.setAttribute('aria-expanded', 'true')
   }

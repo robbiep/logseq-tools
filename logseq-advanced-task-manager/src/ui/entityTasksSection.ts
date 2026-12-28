@@ -24,7 +24,7 @@ import { bindHubSearchEscape } from './hubSearchEscape'
 import { createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
-import { positionAnchoredElement, stopEvents, toAnchorRect } from './popoverPosition'
+import { stopEvents, toAnchorRect } from './popoverPosition'
 import {
   applyRowHeights,
   captureElementAnchor,
@@ -852,7 +852,7 @@ function toggleSectionPopover(ctx: UiContext, owner: HTMLElement, kind: SectionP
   const anchorBtn = liveSections.get(owner)?.buttons?.[kind]
   if (!anchorBtn) return
   const def = SECTION_POPOVERS[kind]
-  const { pop, close, attachGlobalListeners, onClose } = createBasePopover(
+  const { pop, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
     ctx.doc,
     toAnchorRect(anchorBtn),
     def.label,
@@ -862,6 +862,7 @@ function toggleSectionPopover(ctx: UiContext, owner: HTMLElement, kind: SectionP
       mount: def.mount,
       keepOpenOnSelector: `[${POPOVER_OPEN_ATTR}]`,
       closeOnOtherOpen: true,
+      findTrigger: () => state.anchor,
     }
   )
   const render = () => {
@@ -885,7 +886,7 @@ function toggleSectionPopover(ctx: UiContext, owner: HTMLElement, kind: SectionP
       if (!pop.isConnected || !state.anchor.isConnected) return
       const rect = state.anchor.getBoundingClientRect()
       if (rect.width === 0 && rect.height === 0) return
-      positionAnchoredElement(ctx.doc, pop, toAnchorRect(state.anchor))
+      reposition(toAnchorRect(state.anchor))
     },
   }
   activePopover = state
