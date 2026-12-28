@@ -23,7 +23,7 @@ import type { UiContext } from './context'
 import { createUiIcon } from './icons'
 import {
   createModalCustomPropertyFields,
-  createModalDateField,
+  createModalDateRangeFields,
   createModalLabelsField,
   createModalPriorityField,
   createModalStatusField,
@@ -289,8 +289,7 @@ export function openCreateProjectModal(
     defaults.status ?? getDefaultStatusName('project', store.settings)
   )
   const priorityField = createModalPriorityField(ctx)
-  const startField = createModalDateField(ctx, 'start-date')
-  const targetField = createModalDateField(ctx, 'target-date')
+  const { first: startField, second: targetField } = createModalDateRangeFields(ctx)
   const labelsField = createModalLabelsField(ctx)
   const cprops = createModalCustomPropertyFields(ctx, 'project')
   const cpropsSection = makeCustomPropertiesSection(doc, cprops)

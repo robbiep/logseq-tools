@@ -84,7 +84,7 @@ function ordinal(n: number): string {
   }
 }
 
-function pad2(n: number): string {
+export function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
 
@@ -320,7 +320,8 @@ export function parseTimeOfDay(raw: string | null | undefined): { hours: number;
   return { hours, minutes }
 }
 
-function atTimeOfDay(day: Date, { hours, minutes }: { hours: number; minutes: number }): EntityDateTime {
+/** `day` at a time of day, `time` written as `HH:mm`. */
+export function atTimeOfDay(day: Date, { hours, minutes }: { hours: number; minutes: number }): EntityDateTime {
   return {
     date: new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes),
     hasTime: true,

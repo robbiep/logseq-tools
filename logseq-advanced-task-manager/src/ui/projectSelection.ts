@@ -3,7 +3,7 @@ import { reportFailure } from '../reportFailure'
 import { createBulkSelectAllButton } from './bulkSelectAll'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
-import { dateMovedToDay, dateRangeFieldsFor } from './dateRange'
+import { dateRangeFieldsFor, entityDatesPatch } from './dateRange'
 import { createUiIcon } from './icons'
 import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
@@ -174,21 +174,12 @@ export function createProjectSelectionController(opts: {
         initialSide: 'second',
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
-        onSelect: (side, formatted) => {
-          reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [fields[side]]: formatted }))
-        },
-        // Every selected item keeps its own time.
-        onSelectDay: (side, day) => {
-          const field = fields[side]
+        // Applied to each selected item's own dates, so all keep their times and durations.
+        onChange: (_patch, edits) => {
           reportFailure(
             ctx,
-            mutations.bulkUpdateProjectFields(selectedNames, (item) => ({
-              [field]: dateMovedToDay(item, field, day, store.dateFormat),
-            }))
+            mutations.bulkUpdateProjectFields(selectedNames, (item) => entityDatesPatch(item, edits, store.dateFormat))
           )
-        },
-        onClear: (side) => {
-          reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { [fields[side]]: null }))
         },
       })
     })

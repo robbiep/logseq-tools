@@ -1294,6 +1294,52 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   display: none;
 }
 
+/* Time field: its list lies over the calendar, so the popover never changes size. */
+.latm-dp-time {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-dp-time > svg {
+  flex: none;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-dp-time-input[aria-invalid='true'] {
+  border-color: #ef4444;
+}
+
+.latm-dp-time [data-latm-time-clear][hidden],
+.latm-dp-time-list[hidden] {
+  display: none;
+}
+
+.latm-dp-time-list {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% - 2px);
+  left: 10px;
+  right: 10px;
+  max-height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
+  border-radius: 8px;
+  background: var(--ls-primary-background-color, #ffffff);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+
+.latm-dp-time-list > .latm-popover-item {
+  padding: 5px 8px;
+  font-size: 12.5px;
+}
+
 .latm-dp-cal-header {
   display: flex;
   align-items: center;
@@ -5598,10 +5644,61 @@ ${tableLayoutCss()}
 /* ---------- Left Sidebar Shortcut ----------
    Markup mirrors native .nav-header items, so Logseq's own CSS supplies row
    padding, typography and hover/active states. Only the inline SVG needs
-   sizing to match the native tabler icon glyph. */
-.latm-sidebar-item {
+   sizing to match the native tabler icon glyph. The toggle shares the row's grid
+   cell, so it sits over the row's right edge without nesting inside it. */
+.latm-sidebar-nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.latm-sidebar-item,
+.latm-sidebar-toggle {
+  grid-area: 1 / 1;
+}
+
+.latm-sidebar-item,
+.latm-sidebar-subitem {
   cursor: pointer;
   user-select: none;
+}
+
+.latm-sidebar-toggle {
+  justify-self: end;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  transition: background-color 0.15s, opacity 0.15s;
+}
+
+/* Mixed from the text color: the theme's own hover color is what Logseq paints the hovered or
+   active row with, so it would be invisible on top of it. */
+.latm-sidebar-toggle:hover,
+.latm-sidebar-toggle:focus-visible {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  opacity: 1;
+}
+
+/* \`a.item\` is needed to outrank Logseq's \`.left-sidebar-inner a.item\` padding and hover. The
+   indent lines the icons up with the parent row's label. */
+.left-sidebar-inner a.item.latm-sidebar-subitem {
+  padding-left: 34px;
+}
+
+.left-sidebar-inner a.item.latm-sidebar-subitem[aria-disabled='true'] {
+  background: transparent;
+  opacity: 0.45;
+  cursor: default;
 }
 
 .latm-sidebar-icon {

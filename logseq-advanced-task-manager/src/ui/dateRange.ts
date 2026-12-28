@@ -19,10 +19,9 @@
  * anything else (icon, arrow, `Dates`) opens it on the delivery side (`second`).
  */
 import type { EntityType, ProjectRecord, TaskRecord } from '../model/types'
+import { dateRangePatch, type DateRangeEdit, type DateRangePatch } from '../model/dateRangeEdit'
 import {
-  entityDateOnDay,
   formatEntityDateDisplay,
-  formatEntityDateLink,
   isSameDay,
   parseEntityDateTime,
 } from '../model/dates'
@@ -210,15 +209,26 @@ export function entityDateRangeValues(entity: TaskRecord | ProjectRecord): DateR
     : { first: entity.startDate, second: entity.targetDate }
 }
 
-/** The Block 1 value of `entity`'s `field` moved to `day`, keeping its own time (bulk reschedules). */
-export function dateMovedToDay(
+/** A date range patch by side → by the entity type's record fields. */
+export function dateFieldsPatch(
+  fields: DateRangeFields,
+  patch: DateRangePatch
+): Partial<Record<EntityDateField, string | null>> {
+  const out: Partial<Record<EntityDateField, string | null>> = {}
+  for (const side of ['first', 'second'] as const) {
+    if (patch[side] !== undefined) out[fields[side]] = patch[side]
+  }
+  return out
+}
+
+/** The fields to write for picker `edits` applied to `entity`'s own dates (bulk edits). */
+export function entityDatesPatch(
   entity: TaskRecord | ProjectRecord,
-  field: EntityDateField,
-  day: Date,
+  edits: readonly DateRangeEdit[],
   dateFormat: string
-): string {
-  const raw = (entity as Partial<Record<EntityDateField, string | null>>)[field]
-  return formatEntityDateLink(entityDateOnDay(day, parseEntityDateTime(raw, undefined, dateFormat)), dateFormat)
+): Partial<Record<EntityDateField, string | null>> {
+  const { first, second } = entityDateRangeValues(entity)
+  return dateFieldsPatch(dateRangeFieldsFor(entity.entityType), dateRangePatch({ first, second }, edits, dateFormat))
 }
 
 /** The interactive range control (`button.latm-date-range`) an event target is in, if any. */

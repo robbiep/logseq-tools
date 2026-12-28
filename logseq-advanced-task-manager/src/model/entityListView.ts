@@ -1,6 +1,19 @@
-import type { EntityType, FilterState, PluginSettings, TaskCreationDefaults, TaskViewMode } from './types'
+import type {
+  EntityType,
+  FilterState,
+  PluginSettings,
+  TaskCreationDefaults,
+  TaskViewMode,
+  ViewSubModes,
+} from './types'
 import { deriveTaskDefaultsFromFilter } from './query'
-import { cloneFilterState, normalizeTaskViewMode, sanitizeFilterState } from './views'
+import {
+  cloneFilterState,
+  normalizeTaskViewMode,
+  normalizeViewSubModes,
+  sanitizeFilterState,
+  withNormalizedSubModes,
+} from './views'
 import { getDefaultStatusName, resolveStatusDefinition } from './workflows'
 
 /**
@@ -12,9 +25,11 @@ import { getDefaultStatusName, resolveStatusDefinition } from './workflows'
  * value: the page itself is the scope, the search text lasts for the session only, and closed tasks
  * are left out by `filter.statusGroups`.
  *
+ * `calendarMode` / `timelineZoom` have the Tasks defaults on Project pages too: the list shows tasks.
+ *
  * Pure: no `@logseq/libs` or DOM imports.
  */
-export interface EntityListView {
+export interface EntityListView extends ViewSubModes {
   taskViewMode: TaskViewMode
   showSubtasks: boolean
   showClosedSubtasks: boolean
@@ -49,6 +64,7 @@ export function sanitizeEntityListView(raw: unknown, entityType: EntityType): En
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return view
   const src = raw as Record<string, unknown>
   view.taskViewMode = normalizeTaskViewMode(src.taskViewMode)
+  Object.assign(view, normalizeViewSubModes(src, 'task'))
   view.showSubtasks = src.showSubtasks !== false
   view.showClosedSubtasks = src.showClosedSubtasks === true
   if (src.filter && typeof src.filter === 'object' && !Array.isArray(src.filter)) {
@@ -66,7 +82,7 @@ export function sanitizeEntityListView(raw: unknown, entityType: EntityType): En
 }
 
 export function cloneEntityListView(view: EntityListView): EntityListView {
-  return { ...view, filter: cloneFilterState(view.filter) }
+  return { ...withNormalizedSubModes(view, 'task'), filter: cloneFilterState(view.filter) }
 }
 
 /**

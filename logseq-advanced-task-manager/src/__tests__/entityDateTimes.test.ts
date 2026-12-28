@@ -16,6 +16,7 @@ import {
   parsePlaintextDate,
   unwrapEntityDate,
 } from '../model/dates'
+import type { DateRangeEdit, DateRangePatch } from '../model/dateRangeEdit'
 import { parseProjectProperties, parseTaskProperties } from '../model/properties'
 import { createDefaultFilterState, filterTasksByStatusGroupTab, sortProjects, sortTasks } from '../model/query'
 import { DEFAULT_SETTINGS } from '../model/workflows'
@@ -24,9 +25,9 @@ import {
   applyDateRangeTitle,
   createDateRangeContent,
   createRowDateCompactButton,
-  dateMovedToDay,
   dateRangeFieldsFor,
   dateSideFromEvent,
+  entityDatesPatch,
 } from '../ui/dateRange'
 import { buildEntityTooltipRows } from '../ui/entityPill'
 import { createProjectRecord, createTaskRecord } from './helpers/factories'
@@ -234,10 +235,10 @@ describe('writes', () => {
   it('a bulk move to a day keeps the own time of each item', async () => {
     const day = new Date(2027, 0, 5)
     const other = (await mutations.createTask({ title: 'All day', due: 'Dec 30' })).task.originalName
-    await mutations.bulkUpdateTaskFields([TASK, other], (t) => ({ due: dateMovedToDay(t, 'due', day, FMT) }))
+    await mutations.bulkUpdateTaskFields([TASK, other], (t) => entityDatesPatch(t, [{ side: 'second', type: 'day', day }], FMT))
     expect(block1(TASK)).toMatch(/^due:: \[\[Jan 5th, 2027\]\] 10:30$/m)
     expect(block1(other)).toMatch(/^due:: \[\[Jan 5th, 2027\]\]$/m)
-    await mutations.bulkUpdateProjectFields([PROJECT], (p) => ({ startDate: dateMovedToDay(p, 'startDate', day, FMT) }))
+    await mutations.bulkUpdateProjectFields([PROJECT], (p) => entityDatesPatch(p, [{ side: 'first', type: 'day', day }], FMT))
     expect(block1(PROJECT)).toMatch(/^start-date:: \[\[Jan 5th, 2027\]\] 09:00$/m)
   })
 
@@ -326,8 +327,8 @@ describe('date picker', () => {
     [...document.querySelectorAll<HTMLButtonElement>('.latm-dp-day:not(.latm-dp-outside)')].find((b) => b.textContent === n)!
   const quick = (label: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('.latm-dp-quick-btn')].find((b) => b.textContent === label)!
-  const open = (extra: { onSelectDay?: (side: 'first' | 'second', day: Date) => void } = {}) => {
-    const spies = { onSelect: vi.fn(), onClear: vi.fn(), onOpenDatePage: vi.fn() }
+  const open = () => {
+    const spies = { onChange: vi.fn<(patch: DateRangePatch, edits: readonly DateRangeEdit[]) => void>(), onOpenDatePage: vi.fn() }
     openDateRangePicker(document, anchor, {
       first: { label: 'Scheduled', currentRaw: null },
       second: { label: 'Due', currentRaw: '[[Dec 30th, 2026]] 14:00' },
@@ -335,7 +336,6 @@ describe('date picker', () => {
       dateFormat: FMT,
       startOfWeek: 0,
       ...spies,
-      ...extra,
     })
     return spies
   }
@@ -353,47 +353,48 @@ describe('date picker', () => {
     // A time alone keeps the stored day.
     ['9am', '[[Dec 30th, 2026]] 09:00'],
   ])('typing %s saves %s', (typed, saved) => {
-    const { onSelect } = open()
+    const { onChange } = open()
     enter(typed)
-    expect(onSelect).toHaveBeenCalledWith('second', saved)
+    expect(onChange.mock.calls[0][0]).toEqual({ second: saved })
   })
 
   it('a picked day keeps the time shown in the input', () => {
     const first = open()
     day('31').click()
-    expect(first.onSelect).toHaveBeenCalledWith('second', '[[Dec 31st, 2026]] 14:00')
+    expect(first.onChange.mock.calls[0][0]).toEqual({ second: '[[Dec 31st, 2026]] 14:00' })
 
     const second = open()
     input().value = 'Dec 30'
+    input().dispatchEvent(new Event('input'))
     day('31').click()
-    expect(second.onSelect).toHaveBeenCalledWith('second', '[[Dec 31st, 2026]]')
+    expect(second.onChange.mock.calls[0][0]).toEqual({ second: '[[Dec 31st, 2026]]' })
   })
 
-  it('bulk: a picked day is reported without the shown time, a typed value as typed', () => {
-    const onSelectDay = vi.fn<(side: 'first' | 'second', day: Date) => void>()
-    const picked = open({ onSelectDay })
+  it('bulk: each item keeps its own time for a picked day, and gets a typed value as typed', () => {
+    const item = createTaskRecord({ due: 'Jan 5th, 2027 08:15' })
+    const forItem = (spies: ReturnType<typeof open>) => entityDatesPatch(item, spies.onChange.mock.lastCall![1], FMT)
+
+    const picked = open()
     day('31').click()
-    expect(onSelectDay).toHaveBeenLastCalledWith('second', new Date(2026, 11, 31))
-    expect(picked.onSelect).not.toHaveBeenCalled()
+    expect(forItem(picked)).toEqual({ due: '[[Dec 31st, 2026]] 08:15' })
     expect(document.querySelector('.latm-date-popover')).toBeNull()
 
-    open({ onSelectDay })
+    const viaQuick = open()
     quick('Tomorrow').click()
-    expect(onSelectDay).toHaveBeenCalledTimes(2)
+    expect(forItem(viaQuick)).toEqual({ due: '[[Dec 29th, 2026]] 08:15' })
 
     // Typed first, then a day picked: the typed time is meant for every item.
-    const typed = open({ onSelectDay })
+    const typed = open()
     input().value = 'today 4pm'
     input().dispatchEvent(new Event('input'))
     day('31').click()
-    expect(typed.onSelect).toHaveBeenCalledWith('second', '[[Dec 31st, 2026]] 16:00')
+    expect(forItem(typed)).toEqual({ due: '[[Dec 31st, 2026]] 16:00' })
 
-    // Cleared first: no item has a time left to keep.
-    const cleared = open({ onSelectDay })
+    // Cleared first: no item has a time left to keep, even while that write is still running.
+    const cleared = open()
     document.querySelector<HTMLElement>('[data-latm-date-clear]')!.click()
     day('31').click()
-    expect(cleared.onSelect).toHaveBeenCalledWith('second', '[[Dec 31st, 2026]]')
-    expect(onSelectDay).toHaveBeenCalledTimes(2)
+    expect(forItem(cleared)).toEqual({ due: '[[Dec 31st, 2026]]' })
   })
 
   it('custom date properties stay date-only', () => {
