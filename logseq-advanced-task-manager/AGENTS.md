@@ -786,7 +786,7 @@ Preserve these contracts unless explicitly asked to change them:
     the editor is a `<textarea>` sized by CSS alone: `.latm-entity-title-editor::after` repeats its text from `data-latm-title-text`, so code that sets its value must call `sync`), built-in pills (`renderEntityPills`);
     it also keeps keyboard focus on a custom checkbox row across re-renders (`capturePropsTableFocus`, also used by `entityRail.ts`)
   - `entityPill.ts`: inline pill content & tooltip rows
-  - `entityPropertiesTable.ts`: RED-2 unified single-column Properties table shared by the redesigned detail layouts: built-in rows `Status → Priority → Project (Tasks) → Parent (Tasks, no pill) → Dates → Labels`, hairline divider, custom rows from `listEntityCustomPropertyRows` (`model/customProperties.ts`;
+  - `entityPropertiesTable.ts`: RED-2 unified single-column Properties table shared by the redesigned detail layouts: built-in rows `Status → Priority → Project (Tasks) → Dates → Labels`, hairline divider, built-in rows without a header pill (`NO_PILL_PROPERTY_ROWS`: `Parent`, Tasks; add new pill-less built-ins there), custom rows from `listEntityCustomPropertyRows` (`model/customProperties.ts`;
     U-43 unmapped last), session-only `+ N empty` / `Hide N empty` toggle owned by the caller (`showEmpty` + `onToggleShowEmpty`;
     empty = `isCustomPropertyValueEmpty`, unchecked checkboxes included);
     rows open the `entityPropertyDialogs.ts` openers / `openCustomPropertyEditor` for `latestEntity`;

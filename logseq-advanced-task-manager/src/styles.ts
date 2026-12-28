@@ -6776,6 +6776,11 @@ ${tableLayoutCss()}
   gap: 1px;
 }
 
+/* The rows below the divider read as one list. */
+.latm-props-section + .latm-props-section {
+  margin-top: 1px;
+}
+
 .latm-props-row {
   display: grid;
   grid-template-columns: var(--latm-props-label-width, 120px) minmax(0, 1fr);

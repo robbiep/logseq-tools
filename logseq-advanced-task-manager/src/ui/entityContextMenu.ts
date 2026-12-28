@@ -78,7 +78,7 @@ interface MenuItem {
   run: (entity: EntityRecord) => void
 }
 
-/** Every editable built-in property of the entity's type, in header order. */
+/** Every editable built-in property of the entity's type, in the Properties table's order. */
 function builtInPropertyItems(ctx: UiContext, entity: EntityRecord, anchor: HTMLElement): MenuItem[] {
   const { doc, store } = ctx
   const statusDef = resolveStatusDefinition(entity.entityType, entity.status, store.settings)
@@ -126,7 +126,7 @@ function builtInPropertyItems(ctx: UiContext, entity: EntityRecord, anchor: HTML
       if (e.entityType === 'task') openTaskParentDialog(ctx, e, anchor)
     },
   }
-  return [status, priority, project, parent, dates, labels]
+  return [status, priority, project, dates, labels, parent]
 }
 
 function customPropertyItem(

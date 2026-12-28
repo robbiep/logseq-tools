@@ -126,7 +126,7 @@ describe('entity context menu (U-21)', () => {
       ])
       openProperties()
       expect(itemIds()).toEqual([
-        'back', 'status', 'priority', 'project', 'parent', 'dates', 'labels',
+        'back', 'status', 'priority', 'project', 'dates', 'labels', 'parent',
         'prop:estimate', 'prop:billable',
       ])
     })
