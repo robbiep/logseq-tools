@@ -1,7 +1,8 @@
 import type { StatusIconId, StatusIconMeta } from '../model/types'
 import { STATUS_COLOR_PALETTE, STATUS_ICON_CATALOG } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
-import { positionAnchoredElement, stopEvents, type AnchorRect } from './popoverPosition'
+import { anchorPopover } from './popoverFollow'
+import { stopEvents, type AnchorRect } from './popoverPosition'
 import { closePopover, POPOVER_KEYS, registerActivePopover } from './popoverManager'
 
 export interface IconPickerOptions {
@@ -130,6 +131,7 @@ export function openIconPicker(
   }
 
   let unregisterPopover = (): void => {}
+  let stopFollowing = (): void => {}
   const close = () => {
     if (closed) return
     closed = true
@@ -139,6 +141,7 @@ export function openIconPicker(
     }
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onKeyDown, true)
+    stopFollowing()
     pop.remove()
     unregisterPopover()
   }
@@ -222,7 +225,7 @@ export function openIconPicker(
   pop.style.left = '0px'
   pop.style.top = '0px'
   doc.body.appendChild(pop)
-  positionAnchoredElement(doc, pop, anchor)
+  stopFollowing = anchorPopover(doc, pop, anchor).destroy
   pop.style.visibility = 'visible'
 
   unregisterPopover = registerActivePopover(POPOVER_KEYS.icon, close, { doc })

@@ -717,6 +717,7 @@ logseq-advanced-task-manager/
     │   ├── pickerClearConfirm.ts        # Confirmation of the option picker's Clear
     │   ├── pickers.ts                   # Project, Priority, and Labels pickers
     │   ├── pickerToggle.ts              # Second click on a property trigger dismisses its picker
+    │   ├── popoverFollow.ts             # Keeps open popovers at their trigger while the window is resized
     │   ├── popoverManager.ts            # Registry of open popovers
     │   ├── popoverPosition.ts           # Anchored popover positioning
     │   ├── projectHeader.ts             # Project Page Header + progress bar + embedded tasks
