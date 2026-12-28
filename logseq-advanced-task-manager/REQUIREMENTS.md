@@ -471,7 +471,8 @@ When the user navigates to any Project page:
 
 ### 6.4 `[[Tasks Hub]]` Page & Navigation Shortcuts
 - **Navigation entry points:**
-  - Inject a **"Tasks"** item into Logseq's left sidebar navigation (alongside Journals / Flashcards / All Pages; highlighted while `[[Tasks Hub]]` is open; `Shift+Click` opens the Hub in the right sidebar), plus Command Palette command `Open Tasks Hub`.
+  - Inject a **"Task Manager"** item into Logseq's left sidebar navigation (alongside Journals / Flashcards / All Pages; highlighted while `[[Tasks Hub]]` is open; `Shift+Click` opens the Hub in the right sidebar), plus Command Palette command `Open Tasks Hub`.
+  - A toggle icon at the right of the **"Task Manager"** row expands or collapses an inline list below it, by mouse or keyboard and without navigating: **Inbox** (disabled placeholder for a future feature), **Tasks** and **Projects**. Tasks / Projects open the Hub on that pane (`Shift+Click` → right sidebar). The list starts collapsed on plugin load and keeps its state when Logseq re-renders the sidebar (T-21315).
   - Inject a Tasks Hub icon button (same `inbox` icon, tooltip and accessible label) into Logseq's top navbar, first among the right-hand controls, so the Hub is reachable while the left sidebar is collapsed. Click opens `[[Tasks Hub]]` in the main view; `Shift+Click` opens it in the right sidebar. It is never duplicated, is restored after Logseq re-renders the navbar, and is removed on plugin unload.
   - Navigating to the `[[Tasks Hub]]` page (created if it does not yet exist) mounts the **Tasks Hub** UI inside the page, at most 1280px wide with and without Logseq Wide Mode (T-21304). The page is a read-only workspace: page references and outliner block editing are hidden/disabled there. It is a non-namespace leaf page with no hierarchy children or linked references, so Logseq has nothing heavy to render before the Hub mounts; `[[Tasks]]` (the namespace parent of every task) keeps holding the graph-state comments.
   - Loading the `[[Tasks]]` or `[[Projects]]` namespace page in the main view redirects (route replace, so Back does not bounce) to `[[Tasks Hub]]`, both on route change and when the plugin loads while either is open. `Tasks/(T-N) ...` / `Projects/(P-N) ...` pages are unaffected and no `alias::` is added.
@@ -667,7 +668,7 @@ logseq-advanced-task-manager/
     │   ├── referenceComments.ts         # Single-line comments in Linked References (edit/delete, no composer)
     │   ├── referenceProps.ts            # Hides entity pages' Block 1 in Linked/Unlinked References
     │   ├── searchResults.ts             # Task/Project rendering in Logseq search (Cmd+K) and autocomplete
-    │   ├── sidebar.ts                   # Injects "Tasks" shortcut into Logseq's left sidebar
+    │   ├── sidebar.ts                   # Injects "Task Manager" item + toggle list into Logseq's left sidebar
     │   ├── staleEntityRedirect.ts       # Resolves pre-rename Task/Project names to the live page
     │   └── topbar.ts                    # Injects the Tasks Hub icon button into Logseq's top navbar
     ├── ui/                              # Vanilla TypeScript DOM components
@@ -819,7 +820,8 @@ npm run check   # typecheck, lint, test, build
 
 ### Manual Logseq OG Smoke-Test Checklist
 - [ ] Load unpacked plugin in Logseq OG (`Settings → Advanced → Developer mode` → `Plugins → Load unpacked plugin`).
-- [ ] Click **"Tasks"** in left sidebar → `[[Tasks]]` Hub renders cleanly in both light and dark themes.
+- [ ] Click **"Task Manager"** in left sidebar → `[[Tasks Hub]]` renders cleanly in both light and dark themes.
+- [ ] Click the toggle at the right of **"Task Manager"** → Inbox, Tasks and Projects are listed; Tasks and Projects open their Hub pane; Inbox does nothing.
 - [ ] Collapse the left sidebar and click the Tasks Hub icon in the top navbar → the Hub opens in the main view; `Shift+Click` opens it in the right sidebar. Only one icon shows after changing routes, and none after disabling the plugin.
 - [ ] Click a `[[Projects]]` link (and reload the plugin while on `[[Projects]]`) → lands on the `[[Tasks]]` Hub; Back does not bounce through `[[Projects]]`, and `Projects/(P-1) ...` pages still open normally.
 - [ ] Create two identically named tasks (e.g. `"Write tests"`) in two different projects → receive distinct IDs (`T-1`, `T-2`), zero collision, both searchable via native `[[Write tests`.

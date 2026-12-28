@@ -5598,10 +5598,61 @@ ${tableLayoutCss()}
 /* ---------- Left Sidebar Shortcut ----------
    Markup mirrors native .nav-header items, so Logseq's own CSS supplies row
    padding, typography and hover/active states. Only the inline SVG needs
-   sizing to match the native tabler icon glyph. */
-.latm-sidebar-item {
+   sizing to match the native tabler icon glyph. The toggle shares the row's grid
+   cell, so it sits over the row's right edge without nesting inside it. */
+.latm-sidebar-nav {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.latm-sidebar-item,
+.latm-sidebar-toggle {
+  grid-area: 1 / 1;
+}
+
+.latm-sidebar-item,
+.latm-sidebar-subitem {
   cursor: pointer;
   user-select: none;
+}
+
+.latm-sidebar-toggle {
+  justify-self: end;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+  transition: background-color 0.15s, opacity 0.15s;
+}
+
+/* Mixed from the text color: the theme's own hover color is what Logseq paints the hovered or
+   active row with, so it would be invisible on top of it. */
+.latm-sidebar-toggle:hover,
+.latm-sidebar-toggle:focus-visible {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  opacity: 1;
+}
+
+/* \`a.item\` is needed to outrank Logseq's \`.left-sidebar-inner a.item\` padding and hover. The
+   indent lines the icons up with the parent row's label. */
+.left-sidebar-inner a.item.latm-sidebar-subitem {
+  padding-left: 34px;
+}
+
+.left-sidebar-inner a.item.latm-sidebar-subitem[aria-disabled='true'] {
+  background: transparent;
+  opacity: 0.45;
+  cursor: default;
 }
 
 .latm-sidebar-icon {

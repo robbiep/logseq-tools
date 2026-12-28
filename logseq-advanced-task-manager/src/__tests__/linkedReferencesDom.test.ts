@@ -90,7 +90,7 @@ async function open(page: EntityRecord | string, refsHtml: string, { inSidebar =
     updateStatus: vi.fn(),
     openPage: vi.fn(),
   })
-  const sidebar = new SidebarShortcutManager(document, vi.fn())
+  const sidebar = new SidebarShortcutManager(document, vi.fn(), vi.fn())
   const observer = new HostDomObserver(document, pills, pageViews, sidebar)
   // As `main.ts` does on store changes.
   store.subscribe(() => {
