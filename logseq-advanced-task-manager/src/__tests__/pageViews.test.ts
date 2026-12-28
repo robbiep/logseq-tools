@@ -498,7 +498,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
       updateStatus: vi.fn(),
       openPage: vi.fn(),
     })
-    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn(), vi.fn())
     const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
     observer.start()
     await Promise.resolve()
@@ -597,7 +597,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
         updateStatus: vi.fn(),
         openPage: vi.fn(),
       })
-      const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+      const sidebarShortcut = new SidebarShortcutManager(document, vi.fn(), vi.fn())
       const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
       observer.start()
       await Promise.resolve()
@@ -1463,6 +1463,26 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
     expect(tasksItem.querySelector('.page-linked')?.classList.contains('latm-hidden-hierarchy-section')).toBe(false)
   })
 
+  it('draws a Calendar saved view as a List, unmodified and without persisting anything (T-21310)', async () => {
+    const hub = ctx.store.settings.hubViewState!
+    ctx.store.settings.savedViews = [
+      { ...hub.tasks, id: 'v1', name: 'Timeblocks', viewMode: 'calendar', calendarMode: 'day' },
+    ]
+    hub.tasks = { ...hub.tasks, activeViewId: 'v1', viewMode: 'calendar', calendarMode: 'day' }
+    manager.destroy()
+    manager = new PageViewsManager(ctx)
+    const item = buildSidebarTasksItem()
+    document.querySelector('#right-sidebar .sidebar-item-list')!.prepend(item)
+
+    await manager.sync()
+
+    const hubEl = item.querySelector('.latm-hub-compact') as HTMLElement
+    expect(hubEl.querySelector('.latm-task-row-title')?.textContent).toContain('Call dad')
+    expect(hubEl.querySelector('[data-latm-update-view-btn="true"]')).toBeNull()
+    expect(saveGraphStateSpy).not.toHaveBeenCalled()
+    expect(ctx.store.settings.hubViewState?.tasks).toMatchObject({ viewMode: 'calendar', calendarMode: 'day' })
+  })
+
   it('mounts synchronously in the HostDomObserver MutationObserver microtask before any debounce or getCurrentPage IPC', async () => {
     // Make getCurrentPage hang to prove right-sidebar mounting does not wait on it
     ;(globalThis as unknown as { logseq: { Editor: { getCurrentPage: ReturnType<typeof vi.fn> } } }).logseq.Editor.getCurrentPage =
@@ -1478,7 +1498,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
       updateStatus: vi.fn(),
       openPage: vi.fn(),
     })
-    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn(), vi.fn())
     const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
     observer.start()
 
@@ -1639,7 +1659,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
 
     // Shift+Click on left-sidebar shortcut forwards shiftKey=true
     const onOpenSpy = vi.fn()
-    const shortcut = new SidebarShortcutManager(document, onOpenSpy)
+    const shortcut = new SidebarShortcutManager(document, onOpenSpy, vi.fn())
     shortcut.ensureInjected()
     const btn = document.querySelector('[data-latm-mount="sidebar-tasks"] .latm-sidebar-item') as HTMLElement
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: false }))

@@ -20,7 +20,7 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openCustomPropertyTargetEditor } from './customPropertyFields'
 import { openDateRangePicker } from './datePicker'
-import { dateRangeFieldsFor, dateSideFromEvent } from './dateRange'
+import { dateFieldsPatch, dateRangeFieldsFor, dateSideFromEvent } from './dateRange'
 import { asHostElement } from './dom'
 import {
   capturePropsTableFocus,
@@ -117,8 +117,7 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
         initialSide: dateSideFromEvent(e),
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
-        onSelect: (side, formatted) => update({ [fields[side]]: formatted }),
-        onClear: (side) => update({ [fields[side]]: null }),
+        onChange: (patch) => update(dateFieldsPatch(fields, patch)),
       })
     },
     labels: (anchor) =>

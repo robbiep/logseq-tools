@@ -233,6 +233,8 @@ Preserve these contracts unless explicitly asked to change them:
     `project:<P-N>` / `task:<T-N>` keys of older versions are kept but no longer read or written, since those pages' lists are saved by `data/entityListViews.ts`), `customProperties` (custom property definitions, omitted when empty), and `nextTaskId` / `nextProjectId`.
   - Stored in `latm-hub-view` (`model/hubViewState.ts`): `hubViewState` (active Hub pane, status-group tab, layout `viewMode`, filters, grouping, sort, nested-subtask and `showClosedSubtasks` visibility across sessions;
     `showClosedSubtasks` is also stored per saved view, default `false`).
+    `calendarMode` / `timelineZoom` (`ViewSubModes`, T-21310) go with every stored `viewMode` (Hub panes, saved views, `EntityListView`) and are omitted when default: always read them with `resolveViewSubModes` and store them through `normalizeViewSubModes`.
+    Where Calendar / Timeline can't be drawn (the compact Hub), draw `toRowLayout(viewMode)` and leave the state's `viewMode` alone.
     In memory `hubViewState` stays on `GraphState`/`settings`, but `serializeGraphStateComment` never emits it and `mergeGraphStateForWrite` returns durable fields only.
     `store.updateGraphState()` routes by patch key: any non-`hubViewState` key → `latm-state` read-and-merge write;
     a changed `hubViewState` → `GraphStatePersistence.scheduleHubViewWrite` (500ms debounce, coalesced, last-writer-wins, own block, never appended to or rewriting `latm-state`;
@@ -369,8 +371,8 @@ Preserve these contracts unless explicitly asked to change them:
   Two times on the same day show the day once (`Dec 28, 09:00 → 10:30`): the second side's `textContent` is then only its time (day in `data-latm-date-day`), and the halves split at the arrow.
   Clicks go into `openEntityDatesDialog`, which opens `openDateRangePicker` (`ui/datePicker.ts`): the single picker headed by two side selectors bridged by `→` (icon + label while unset, the date shorthand alone once set);
   the bulk bars take labels/fields from `dateRangeFieldsFor` too;
-  switching retargets input, →, grid, quick actions and `×`;
-  picks/clears report `(side, …)`;
+  switching retargets input, →, time field, grid, quick actions and `×`;
+  every edit is reported once through `onChange(patch, edits)` and may change both sides (T-21309, Google Calendar rules in `model/dateRangeEdit.ts`): for stored entities (single or bulk) apply `edits` to each latest record with `entityDatesPatch` and write the result in one call; drafts without a page write `patch`;
   picks close, `×` keeps the picker open (U-52).
   Storage is unchanged (still one Block 1 field per side).
   The table `date` column is the `Dates` range (200px).
@@ -537,12 +539,14 @@ Preserve these contracts unless explicitly asked to change them:
     then, for 2+, task pills fold into `…` leftmost first (first fold takes two when 2+ task ancestors), the Project pill last;
     `…` opens the deepest ancestor it holds;
     a single ancestor ends at its pill) and `firstFittingBreadcrumbIndex` (richest whose estimated width fits)
+  - `calendarLayout.ts`: T-21310 Calendar positions: `layoutWeekRow` (Month weeks and the All-day strip, `+N more` counts), `layoutDayColumn` (overlapping blocks side by side)
   - `commentJson.ts`: HTML-comment-safe JSON serialization
   - `commentMarkdown.ts`: comment body Markdown → syntax tree, URL allowlist
   - `comments.ts`: Task/Project comment blocks: parse, serialize, containers, summaries
   - `contentSignature.ts`: U-7 meaningful-content page signature for blank-edit detection
   - `convertEntity.ts`: U-22 status/property mapping
   - `customProperties.ts`: custom property definitions: key validation, sanitize, value read/serialize/display, filter tokens and sort keys
+  - `dateRangeEdit.ts`: date range edits (duration kept, never inverted), time slots and duration hints
   - `dates.ts`: date formatting, natural-language & Org timestamp parsing, overdue logic
   - `entityListView.ts`: T-21283 list view of a Project / Task page: defaults, sanitizing, creation defaults; its filtering is `filterTasksForEntityList` in `query.ts`
   - `fractionalIndex.ts`: base-62 `generateKeyBetween` / `generateNKeysBetween` / `sanitizeOrderKey` for manual-order keys
@@ -550,6 +554,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `hierarchy.ts`: cycle-safe subtask trees, `buildFilteredTaskTree` keeping filtered-out ancestors as read-only context rows, cycle prevention, progress rollups excluding `canceled`;
     render loops use the single-pass `buildProjectProgressMap` / `buildSubtaskProgressMap` + `getProgressFromMap` instead of per-row `getProjectProgress` / `getSubtaskProgress`
   - `hubViewState.ts`: `<!-- latm-hub-view: ... -->` serialize/parse/extract/replace/remove helpers
+  - `intervalPacking.ts`: first-fit tracks for overlapping intervals, shared by the Calendar and Timeline layouts
   - `latmBlock1.ts`: Block 1 `<!-- latm: ... -->` metadata parse/serialize
   - `legacy.ts`: legacy `TODO` promotion & linked-block parsing
   - `linkValue.ts`: `link` property parse/format and safe-URL check
@@ -562,7 +567,11 @@ Preserve these contracts unless explicitly asked to change them:
     `sortTasks`/`sortProjects` precompute each item's sort key once (Schwartzian transform), and saved view badges use `countTasksForStatusGroupTab` / `countProjectsForStatusGroupTab`, which share their filter predicates with `filterTasks` / `filterAndSortProjectsByStatusGroupTab` but skip allocation and sorting;
     hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab`, `planCustomOrderMove` for lazy custom-order ranking on drop, keeping 0-task projects + `Unassigned`
   - `reconcile.ts`: duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
+  - `schedulePlan.ts`: T-21310 dates after a move or resize on the Calendar / Timeline; write the returned patch as one `updateTaskFields` / `updateProjectFields` call (`null`: nothing to write)
+  - `scheduleSpan.ts`: T-21310 `classifySchedule`: how a Task / Project's two dates are shown (timed block, all-day span, milestone, unscheduled).
+    Calendar and Timeline code counts in day numbers (`toDayNumber`) and clock minutes, never timestamps, so daylight saving can't shift it.
   - `statusHistory.ts`: transition sanitize/append/merge/cap helpers
+  - `timelineLayout.ts`: T-21310 Timeline positions: date ↔ offset per zoom, header ticks and weekends, sub-rows of a swimlane
   - `types.ts`
   - `views.ts`: pure saved custom view snapshot/apply/dirty-check/sanitization helpers
   - `workflows.ts`: status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping
@@ -751,7 +760,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `projectsRedirect.ts`: `redirectNamespacePagesToTasksHub` replaces the main-view `[[Tasks]]` / `[[Projects]]` route with `[[Tasks Hub]]` via `replaceState` (on route change and plugin load), first selecting the matching Hub pane through `PageViewsManager.setHubPane` (`NAMESPACE_PAGE_PANES` in `src/hubPage.ts` maps page name → pane).
     A `setHubPane` before the Hub view state hydrates is kept as `pendingHubPane` and wins over the persisted `activePane`.
   - `searchResults.ts`: `SearchResultsManager` Task/Project rendering inside Logseq search (Cmd+K) and autocomplete results.
-  - `sidebar.ts`: Injects `"Tasks"` shortcut into Logseq's left sidebar.
+  - `sidebar.ts`: Injects the `"Task Manager"` item and its toggle list (Inbox placeholder, Tasks, Projects) into Logseq's left sidebar.
   - `topbar.ts`: Injects the Tasks Hub icon button into Logseq's top navbar (`.cp__header > .r`), restored by `HostDomObserver.runScan`.
 - `src/ui/`: Vanilla TS components:
   - `bulkProgress.ts`: `BulkProgressDialog`: delayed warning dialog with summed progress across overlapping bulk operations, auto-closes, `Dismiss` button
@@ -766,7 +775,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `customPropertiesSettings.ts`: the settings drawer's **Custom Properties** tab: draft editor & validation
   - `customPropertyFields.ts`: per-type value editors with F1.6 filter/open buttons, opened from the Properties table rows, the context menu and the create modals, plus shared value pieces (`createCheckboxBox`, `createPageLinksList`, `CUSTOM_PROPERTY_TYPE_ICONS`);
     the editors read/write a `CustomPropertyValueTarget`: `entityValueTarget` writes via `mutations.updateCustomProperty`, the create modals pass their own
-  - `datePicker.ts`
+  - `datePicker.ts`: single date-only picker (custom `date` properties) and the dual picker with times (built-in dates)
   - `descriptionEditor.ts`: Logseq-like bullet outliner, one `<textarea>` with `[[` autocomplete per bullet, own undo history; the outline edits and the conversion to `bodyBlocks` are pure, `model/descriptionOutline.ts`
   - `dom.ts`: cross-realm `isHostElement` / `asHostElement`; use these instead of local `nodeType` checks, in `src/host/` too
   - `dragReorder.ts`: F1.7 unified drag-to-reorder engine for every reorderable list: `bindDragReorder(container, adapter, opts)` owns pointer sessions (`DRAG_THRESHOLD_PX`, pointer capture, `pointercancel`/`lostpointercapture`, Escape, rAF coalescing), hit-testing (`DragContext`: lazy `elementFromPoint`, per-drag item lookup, scroll-invalidated rect cache), the `.latm-drag-ghost` overlay (5 clones + `+N more`) and snap-back, the body-mounted drop line (horizontal or vertical) plus `.latm-drop-inside` / `.latm-group-drop-active`, edge auto-scroll, keyboard grab-move-drop with aria-live announcements and per-document, per-`scope` grab state that refocuses the moved handle after the commit's re-render (`flushPendingKeyboardGrabFocus(root)` after attaching a detached render), and delegated handle `mousedown`/`click`/`focusin`/`focusout`;

@@ -232,7 +232,7 @@ describe('PageViewsManager description placeholder (U-94)', () => {
       updateStatus: vi.fn(),
       openPage: vi.fn(),
     })
-    const observer = new HostDomObserver(document, inlinePills, manager, new SidebarShortcutManager(document, vi.fn()))
+    const observer = new HostDomObserver(document, inlinePills, manager, new SidebarShortcutManager(document, vi.fn(), vi.fn()))
     observer.start()
     try {
       // Logseq's Enter: the blank block leaves edit mode and the new block opens in the editor.

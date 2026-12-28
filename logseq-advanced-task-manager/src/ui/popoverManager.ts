@@ -23,6 +23,8 @@ export const POPOVER_KEYS = {
   rename: 'rename',
   pageAutocomplete: 'pageAutocomplete',
   date: 'date',
+  /** The date picker's time list (T-21309, `ui/timeField.ts`), a child of an open `date`. */
+  dateTime: 'dateTime',
   picker: 'picker',
   /** The option picker's edit menu (U-29), a child of an open `picker`. */
   optionEdit: 'optionEdit',

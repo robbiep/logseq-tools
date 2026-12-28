@@ -50,7 +50,7 @@ async function openPage(page: TaskRecord, refs: TaskRecord[], kind = 'page-linke
     updateStatus: vi.fn(),
     openPage: vi.fn(),
   })
-  const sidebar = new SidebarShortcutManager(document, vi.fn())
+  const sidebar = new SidebarShortcutManager(document, vi.fn(), vi.fn())
   const observer = new HostDomObserver(document, pills, pageViews, sidebar)
   teardown = () => {
     observer.destroy()

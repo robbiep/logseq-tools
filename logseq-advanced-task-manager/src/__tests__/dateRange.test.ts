@@ -165,8 +165,7 @@ describe('date range display (U-67)', () => {
 
 describe('dual-date picker (U-67)', () => {
   function open(first: string | null, second: string | null, initialSide: 'first' | 'second' = 'second') {
-    const onSelect = vi.fn()
-    const onClear = vi.fn()
+    const onChange = vi.fn()
     const onOpenDatePage = vi.fn()
     openDateRangePicker(document, { top: 0, left: 0 }, {
       first: { label: 'Scheduled', currentRaw: first },
@@ -174,11 +173,10 @@ describe('dual-date picker (U-67)', () => {
       initialSide,
       dateFormat: FMT,
       startOfWeek: 0,
-      onSelect,
-      onClear,
+      onChange,
       onOpenDatePage,
     })
-    return { onSelect, onClear, onOpenDatePage }
+    return { onChange, onOpenDatePage }
   }
 
   it('heads the picker with both selectors bridged by →, always showing their fixed labels', () => {
@@ -199,7 +197,7 @@ describe('dual-date picker (U-67)', () => {
   })
 
   it('switching sides retargets the input, grid, quick actions and ×, and × keeps the picker open', () => {
-    const { onSelect, onClear } = open('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]')
+    const { onChange } = open('[[Dec 15th, 2025]]', '[[Dec 31st, 2025]]')
     expect(document.querySelector('.latm-dp-sides')!.textContent).toBe('Scheduled→Due')
     expect(input().value).toBe('Dec 31st, 2025')
     expect(document.querySelector('.latm-dp-selected')!.textContent).toBe('31')
@@ -216,8 +214,7 @@ describe('dual-date picker (U-67)', () => {
     expect(input().value).toBe('Dec 15th, 2025')
     expect(document.querySelector('.latm-dp-selected')!.textContent).toBe('15')
     clearBtn().click()
-    expect(onClear).toHaveBeenCalledWith('first')
-    expect(onSelect).not.toHaveBeenCalled()
+    expect(onChange.mock.calls.map(([patch]) => patch)).toEqual([{ first: null }])
     // U-52: the picker stays open, the input/grid/selector show the side as unset.
     expect(document.querySelector('.latm-date-popover')).not.toBeNull()
     expect(input().value).toBe('')
@@ -248,14 +245,14 @@ describe('dual-date picker (U-67)', () => {
   })
 
   it('reports picks for the active side and closes', () => {
-    const { onSelect } = open(null, null)
+    const { onChange } = open(null, null)
     expect(activeSide()).toBe('second')
     sideBtn('first').click()
     expect(input().value).toBe('')
     expect(clearBtn().hidden).toBe(true)
     input().value = 'Jan 2, 2026'
     input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
-    expect(onSelect).toHaveBeenCalledWith('first', '[[Jan 2nd, 2026]]')
+    expect(onChange).toHaveBeenCalledWith({ first: '[[Jan 2nd, 2026]]' }, expect.anything())
     expect(document.querySelector('.latm-date-popover')).toBeNull()
   })
 })

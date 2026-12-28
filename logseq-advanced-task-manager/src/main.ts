@@ -473,9 +473,11 @@ async function main(): Promise<void> {
     getSettings: () => store.settings,
   })
 
-  const sidebar = new SidebarShortcutManager(hostDoc, (shiftKey) => {
-    openTasksHubFromUi(shiftKey)
-  })
+  const sidebar = new SidebarShortcutManager(
+    hostDoc,
+    (shiftKey) => openTasksHubFromUi(shiftKey),
+    (pane, shiftKey) => ctx.openTasksHub?.(pane, shiftKey)
+  )
 
   const topbar = new TopbarShortcutManager(hostDoc, (shiftKey) => {
     openTasksHubFromUi(shiftKey)

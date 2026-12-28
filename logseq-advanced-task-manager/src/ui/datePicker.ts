@@ -1,6 +1,5 @@
 import {
   entityDateOnDay,
-  formatEntityDateLink,
   formatLogseqDate,
   getMonthCalendarGrid,
   getMonthTitle,
@@ -12,32 +11,30 @@ import {
   unwrapEntityDate,
   type EntityDateTime,
 } from '../model/dates'
+import {
+  dateRangePatch,
+  minutesOfTime,
+  TIME_SLOT_MINUTES,
+  type DateRangeEdit,
+  type DateRangePatch,
+  type DateSide,
+} from '../model/dateRangeEdit'
 import { createUiIcon } from './icons'
-import { createPropertyActionButtons } from './propertyActions'
+import { createPropertyActionButtons, createRemoveButton } from './propertyActions'
 import { anchorPopover } from './popoverFollow'
 import { stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
 import { isTriggerPress } from './pickerToggle'
-import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import { closePopover, hasOpenChildPopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import { createTimeField, type TimeField } from './timeField'
+
+export type { DateSide } from '../model/dateRangeEdit'
 
 export interface DatePickerOptions {
   currentRaw: string | null
   /** Graph `preferredDateFormat`; used both to parse typed/current values and to format the result. */
   dateFormat: string
   startOfWeek: number
-  /**
-   * Accept a time with the date (`tomorrow 2pm`, `Dec 28 14:30`) and report it after the link
-   * (`[[<date>]] HH:mm`). Set for the built-in dates (always by `openDateRangePicker`); custom `date`
-   * properties are date-only. Until T-21309 adds a time control, typing is how a time is set or
-   * removed: a calendar day or quick action keeps the time the input shows.
-   */
-  allowTime?: boolean
   onSelect: (formattedLink: string) => void
-  /**
-   * When given, a day picked from the calendar or quick actions while the input is untouched is
-   * reported here instead of to `onSelect`. For bulk edits: the time shown is then only the first
-   * item's, so the caller moves each item to `day` at its own time (`dateMovedToDay`).
-   */
-  onSelectDay?: (day: Date) => void
   onClear: () => void
   onClose?: () => void
   /**
@@ -47,12 +44,6 @@ export interface DatePickerOptions {
    */
   onOpenDatePage?: (pageName: string, shiftKey: boolean) => void
 }
-
-/**
- * The two sides of a built-in date range (U-67): `first` is `Scheduled` (Tasks) / `Start`
- * (Projects), `second` the delivery date, `Due` / `Target`.
- */
-export type DateSide = 'first' | 'second'
 
 /** One side of the range picker: its fixed selector label and stored value. */
 export interface DateRangePickerSide {
@@ -64,18 +55,26 @@ export interface DateRangePickerSide {
  * The dual-date picker (U-67): the single picker below, headed by two side selectors bridged by
  * `→` (`[data-latm-date-side]`, the active one `aria-pressed="true"`). Each selector always shows
  * its fixed label (U-85), muted (`latm-dp-side-empty`) while that side is unset; the active
- * side's date appears only in the input. Switching sides points the input, open button,
+ * side's date appears only in the input. Switching sides points the input, open button, time field,
  * grid, quick actions and the `×` clear button at that side. Picking a date closes the picker;
- * `×` clears the active side and keeps the picker open (U-52). Both report the side.
+ * `×` clears the active side and keeps the picker open (U-52).
+ *
+ * Its dates take an optional time (T-21309): typed with the date (`tomorrow 2pm`) or set in the time
+ * field (`ui/timeField.ts`), whose `×` makes the date all-day and keeps the picker open. A day from
+ * the calendar or quick actions keeps the time. One edit may move both sides
+ * (`model/dateRangeEdit.ts`).
  */
-export interface DateRangePickerOptions
-  extends Omit<DatePickerOptions, 'currentRaw' | 'allowTime' | 'onSelect' | 'onSelectDay' | 'onClear'> {
+export interface DateRangePickerOptions extends Omit<DatePickerOptions, 'currentRaw' | 'onSelect' | 'onClear'> {
   first: DateRangePickerSide
   second: DateRangePickerSide
   initialSide: DateSide
-  onSelect: (side: DateSide, formattedLink: string) => void
-  onSelectDay?: (side: DateSide, day: Date) => void
-  onClear: (side: DateSide) => void
+  /**
+   * Saves an edit. `patch` holds the new Block 1 values of every side it changes, computed from the
+   * values shown (for drafts). Callers with stored entities instead apply `edits`, everything done
+   * since the picker opened, to each one's current dates (`entityDatesPatch`). Write both sides
+   * together, so one undo reverts them.
+   */
+  onChange: (patch: DateRangePatch, edits: readonly DateRangeEdit[]) => void
 }
 
 export function hasActiveDatePicker(): boolean {
@@ -91,7 +90,11 @@ export function openDatePicker(
   anchor: AnchorRect,
   opts: DatePickerOptions
 ): () => void {
-  return openPicker(doc, anchor, opts, null)
+  return openPicker(doc, anchor, opts, null, (edit) => {
+    const { first } = dateRangePatch({ first: null, second: null }, [edit], opts.dateFormat)
+    if (first) opts.onSelect(first)
+    else opts.onClear()
+  })
 }
 
 /** Opens the dual-date picker (U-67) on `opts.initialSide`. */
@@ -100,43 +103,21 @@ export function openDateRangePicker(
   anchor: AnchorRect,
   opts: DateRangePickerOptions
 ): () => void {
-  let side = opts.initialSide
-  // Tracks clears made while open, so switching back to a cleared side shows it empty.
   const raws: Record<DateSide, string | null> = {
     first: opts.first.currentRaw,
     second: opts.second.currentRaw,
   }
-  const { onSelectDay } = opts
-  const cleared = new Set<DateSide>()
+  const edits: DateRangeEdit[] = []
   return openPicker(
     doc,
     anchor,
-    {
-      ...opts,
-      allowTime: true,
-      currentRaw: opts[side].currentRaw,
-      onSelect: (link) => opts.onSelect(side, link),
-      onSelectDay: onSelectDay
-        ? (day) => {
-            // A side cleared here has no times left to keep, even if that write is still running.
-            if (cleared.has(side)) opts.onSelect(side, formatEntityDateLink(entityDateOnDay(day, null), opts.dateFormat))
-            else onSelectDay(side, day)
-          }
-        : undefined,
-      onClear: () => {
-        cleared.add(side)
-        raws[side] = null
-        opts.onClear(side)
-      },
-    },
-    {
-      first: opts.first,
-      second: opts.second,
-      initialSide: side,
-      onSwitch: (next) => {
-        side = next
-        return raws[next]
-      },
+    { ...opts, currentRaw: raws[opts.initialSide] },
+    { first: opts.first, second: opts.second, initialSide: opts.initialSide, raws },
+    (edit) => {
+      const patch = dateRangePatch(raws, [edit], opts.dateFormat)
+      edits.push(edit)
+      Object.assign(raws, patch)
+      opts.onChange(patch, [...edits])
     }
   )
 }
@@ -145,29 +126,30 @@ interface RangeHeader {
   first: DateRangePickerSide
   second: DateRangePickerSide
   initialSide: DateSide
-  /** Makes `side` active; returns its stored value. */
-  onSwitch: (side: DateSide) => string | null
+  /** Both sides' values, including the edits made while open (updated by `save`). */
+  raws: Readonly<Record<DateSide, string | null>>
 }
 
+/** The single date picker (`range` null: date-only, its edits are all for `first`) and the dual one. */
 function openPicker(
   doc: Document,
   anchor: AnchorRect,
-  opts: DatePickerOptions,
-  range: RangeHeader | null
+  opts: Omit<DatePickerOptions, 'onSelect' | 'onClear'>,
+  range: RangeHeader | null,
+  save: (edit: DateRangeEdit) => void
 ): () => void {
   closeActiveDatePicker()
 
   const today = new Date()
   let currentRaw = opts.currentRaw
   const parseValue = (raw: string | null, reference = today): EntityDateTime | null => {
-    if (opts.allowTime) return parseEntityDateTime(raw, reference, opts.dateFormat)
+    if (range) return parseEntityDateTime(raw, reference, opts.dateFormat)
     const date = parsePlaintextDate(raw, reference, opts.dateFormat)
     return date && { date, hasTime: false }
   }
-  /** The stored value; a time typed alone (`14:00`) applies to its day, else to today. */
   let stored = parseValue(currentRaw)
-  const parseTyped = (raw: string) =>
-    parseValue(raw, stored && parseTimeOfDay(raw) ? stored.date : today)
+  /** A time typed alone (`14:00`) applies to `dayForTime()`. */
+  const parseTyped = (raw: string) => parseValue(raw, parseTimeOfDay(raw) ? dayForTime() : today)
   let selectedDate: Date | null = stored?.date ?? null
   const initialView = selectedDate || today
   let viewYear = initialView.getFullYear()
@@ -217,7 +199,7 @@ function openPicker(
   function markSideEmpty(btn: HTMLButtonElement, empty: boolean) {
     btn.classList.toggle('latm-dp-side-empty', empty)
   }
-  let activeSide: DateSide | null = range ? range.initialSide : null
+  let activeSide: DateSide = range?.initialSide ?? 'first'
   const markActiveSide = (active: DateSide) => {
     activeSide = active
     for (const [side, btn] of sideButtons) {
@@ -232,32 +214,21 @@ function openPicker(
   const input = doc.createElement('input')
   input.type = 'text'
   input.className = 'latm-dp-input forbid-edit'
-  input.placeholder = opts.allowTime ? 'today, tomorrow 2pm, Dec 1 14:00...' : 'today, tomorrow, +3d, Dec 1...'
+  input.placeholder = range ? 'today, tomorrow 2pm, Dec 1 14:00...' : 'today, tomorrow, +3d, Dec 1...'
   input.value = unwrapEntityDate(currentRaw)
 
   /**
    * U-52: `×` clears the stored date (active side in range mode) without closing the picker.
-   * U-78: same close-icon remove button as the option picker's Selected rows
-   * (`latm-labels-remove-btn`, see `openOptionPicker`), placed after the `→` (`[input] [→] [×]`);
-   * shown only while a date is stored, regardless of what is typed in the input (see `syncClearBtn`).
+   * Placed after the `→` (`[input] [→] [×]`); shown only while a date is stored, regardless of
+   * what is typed in the input (see `syncClearBtn`).
    */
-  const clearBtn = doc.createElement('button')
-  clearBtn.type = 'button'
-  clearBtn.className = 'latm-prop-action-btn latm-labels-remove-btn forbid-edit'
-  clearBtn.setAttribute('data-latm-date-clear', '')
-  clearBtn.appendChild(createUiIcon(doc, 'close', 12))
+  const clearBtn = createRemoveButton(doc, ['data-latm-date-clear', ''], 'Remove date', clearDate)
   const syncClearBtn = () => {
     clearBtn.hidden = !currentRaw
     const label = currentRaw ? `Remove ${unwrapEntityDate(currentRaw)}` : 'Remove date'
     clearBtn.setAttribute('aria-label', label)
     clearBtn.title = label
   }
-  syncClearBtn()
-  clearBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    clearDate()
-  })
   /**
    * Arrow to the stored date's journal page: shown only while the input still holds the stored
    * value untouched (and it parses); hidden for good once the user types a new date.
@@ -281,6 +252,11 @@ function openPicker(
   if (openBtn) inputWrap.appendChild(openBtn)
   inputWrap.appendChild(clearBtn)
   pop.appendChild(inputWrap)
+
+  const timeField: TimeField | null = range
+    ? createTimeField(doc, { context: timeContext, onCommit: commitTime, onClear: clearTime })
+    : null
+  if (timeField) pop.appendChild(timeField.el)
 
   const headerEl = doc.createElement('div')
   headerEl.className = 'latm-dp-cal-header'
@@ -324,25 +300,76 @@ function openPicker(
     closed = true
     doc.removeEventListener('mousedown', onOutside, true)
     doc.removeEventListener('keydown', onDocKey, true)
+    closePopover(POPOVER_KEYS.dateTime)
     stopFollowing()
     pop.remove()
     unregisterPopover()
     opts.onClose?.()
   }
 
-  const commit = (value: EntityDateTime) => {
+  const commit = (edit: DateRangeEdit) => {
     close()
-    opts.onSelect(formatEntityDateLink(value, opts.dateFormat))
+    save(edit)
   }
 
-  /** A picked day, at the time the input shows, if any. */
+  /** The time the time field shows, which follows the input; undefined (and flagged) if unreadable. */
+  const shownTime = () => (timeField ? timeField.read() : null)
+
+  const commitDay = (day: Date, time: string | null) =>
+    commit({
+      side: activeSide,
+      type: 'set',
+      value: entityDateOnDay(day, time ? { date: day, hasTime: true, time } : null),
+    })
+
+  /** A picked day, at the time shown, if any. */
   const commitDate = (day: Date) => {
-    if (opts.onSelectDay && !inputEdited) {
-      close()
-      opts.onSelectDay(day)
-      return
+    const time = shownTime()
+    if (time === undefined) return
+    const typed = timeField?.edited() || (inputEdited && parseTyped(input.value))
+    // Nothing typed to save: in bulk, each item then keeps its own time.
+    if (!typed && time === (stored?.time ?? null)) commit({ side: activeSide, type: 'day', day })
+    else commitDay(day, time)
+  }
+
+  /** The day a time alone applies to: the side's own, else the other side's, else today. */
+  function dayForTime(): Date {
+    if (stored) return stored.date
+    const other = range ? parseValue(range.raws[activeSide === 'first' ? 'second' : 'first']) : null
+    return other?.date ?? today
+  }
+
+  function commitTime(time: string) {
+    const typed = inputEdited && !parseTimeOfDay(input.value) ? parseTyped(input.value) : null
+    if (typed) commitDay(typed.date, time)
+    else commit({ side: activeSide, type: 'time', time, fallbackDay: dayForTime() })
+  }
+
+  /** Back to all-day; keeps the picker open. An unsaved date in the input stays unsaved. */
+  function clearTime() {
+    const typed = inputEdited ? parseTyped(input.value) : null
+    if (typed) {
+      input.value = formatLogseqDate(typed.date, opts.dateFormat)
+      timeField?.show(null)
+    } else if (range && stored?.hasTime) {
+      save({ side: activeSide, type: 'clearTime' })
+      showStored(range.raws[activeSide])
+    } else {
+      timeField?.show(null)
     }
-    commit(entityDateOnDay(day, parseTyped(input.value)))
+    input.focus()
+  }
+
+  function timeContext(): { startAt: number; durationFrom: number | null } {
+    const day = parseTyped(input.value)?.date ?? dayForTime()
+    const start = range && activeSide === 'second' ? parseValue(range.raws.first) : null
+    const from = start && isSameDay(start.date, day) ? minutesOfTime(start.time) : null
+    if (from !== null) return { startAt: from + 60, durationFrom: from }
+    if (!isSameDay(day, today)) return { startAt: 9 * 60, durationFrom: null }
+    // The next slot from now.
+    const now = new Date()
+    const slot = Math.floor((now.getHours() * 60 + now.getMinutes()) / TIME_SLOT_MINUTES) + 1
+    return { startAt: slot * TIME_SLOT_MINUTES, durationFrom: null }
   }
 
   /** The journal page is the date alone, without the time. */
@@ -353,17 +380,29 @@ function openPicker(
   }
 
   function clearDate() {
-    opts.onClear()
-    currentRaw = null
-    syncClearBtn()
-    stored = null
-    selectedDate = null
-    inputEdited = false
-    input.value = ''
-    updateOpenBtn(null, '')
-    if (activeSide) markSideEmpty(sideButtons.get(activeSide)!, true)
-    renderGrid()
+    save({ side: activeSide, type: 'clear' })
+    const sideBtn = sideButtons.get(activeSide)
+    if (sideBtn) markSideEmpty(sideBtn, true)
+    showStored(null, { keepMonth: true })
     input.focus()
+  }
+
+  /** Points every control at the stored value `raw`, dropping what was typed. */
+  function showStored(raw: string | null, view: { keepMonth?: boolean } = {}) {
+    currentRaw = raw
+    syncClearBtn()
+    stored = parseValue(raw)
+    selectedDate = stored?.date ?? null
+    if (!view.keepMonth) {
+      const shown = selectedDate || today
+      viewYear = shown.getFullYear()
+      viewMonth = shown.getMonth()
+    }
+    inputEdited = false
+    input.value = unwrapEntityDate(raw)
+    timeField?.show(stored?.time ?? null)
+    updateOpenBtn(stored, input.value)
+    renderGrid()
   }
 
   const renderGrid = () => {
@@ -417,6 +456,8 @@ function openPicker(
     const parsed = parseTyped(input.value)
     updateOpenBtn(parsed, input.value)
     if (parsed) {
+      // A date typed without a time keeps one typed in the time field and not saved yet.
+      if (parsed.time || !timeField?.edited()) timeField?.show(parsed.time ?? null)
       selectedDate = parsed.date
       viewYear = parsed.date.getFullYear()
       viewMonth = parsed.date.getMonth()
@@ -430,12 +471,14 @@ function openPicker(
       e.stopPropagation()
       const raw = input.value.trim()
       if (!raw) {
-        close()
-        opts.onClear()
+        commit({ side: activeSide, type: 'clear' })
         return
       }
       const parsed = parseTyped(raw)
-      if (parsed) commit(parsed)
+      const time = parsed && shownTime()
+      if (!parsed || time === undefined) return
+      if (time && parseTimeOfDay(raw)) commitTime(time)
+      else commitDay(parsed.date, time)
     } else if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -470,28 +513,17 @@ function openPicker(
   )
   pop.appendChild(footer)
 
-  /** Range mode: points the input, open button, grid, quick actions and `×` at `side`. */
+  /** Range mode: points the input, open button, time field, grid, quick actions and `×` at `side`. */
   function switchSide(side: DateSide) {
     if (!range) return
-    currentRaw = range.onSwitch(side)
-    syncClearBtn()
-    stored = parseValue(currentRaw)
-    selectedDate = stored?.date ?? null
-    const view = selectedDate || today
-    viewYear = view.getFullYear()
-    viewMonth = view.getMonth()
-    inputEdited = false
-    input.value = unwrapEntityDate(currentRaw)
     markActiveSide(side)
-    updateOpenBtn(stored, input.value)
-    renderGrid()
+    showStored(range.raws[side])
     input.focus()
     input.select()
   }
 
   if (range) markActiveSide(range.initialSide)
-  updateOpenBtn(stored, input.value)
-  renderGrid()
+  showStored(currentRaw)
 
   const onOutside = (e: MouseEvent) => {
     if (pop.contains(e.target as Node)) return
@@ -502,6 +534,11 @@ function openPicker(
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
+      // The time list closes first.
+      if (hasOpenChildPopover(POPOVER_KEYS.date)) {
+        closePopover(POPOVER_KEYS.dateTime)
+        return
+      }
       close()
     }
   }
