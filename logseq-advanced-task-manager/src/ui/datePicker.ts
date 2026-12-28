@@ -1,4 +1,5 @@
 import {
+  entityDateOnDay,
   formatEntityDateLink,
   formatLogseqDate,
   getMonthCalendarGrid,
@@ -31,6 +32,12 @@ export interface DatePickerOptions {
    */
   allowTime?: boolean
   onSelect: (formattedLink: string) => void
+  /**
+   * When given, a day picked from the calendar or quick actions while the input is untouched is
+   * reported here instead of to `onSelect`. For bulk edits: the time shown is then only the first
+   * item's, so the caller moves each item to `day` at its own time (`dateMovedToDay`).
+   */
+  onSelectDay?: (day: Date) => void
   onClear: () => void
   onClose?: () => void
   /**
@@ -62,11 +69,12 @@ export interface DateRangePickerSide {
  * `×` clears the active side and keeps the picker open (U-52). Both report the side.
  */
 export interface DateRangePickerOptions
-  extends Omit<DatePickerOptions, 'currentRaw' | 'allowTime' | 'onSelect' | 'onClear'> {
+  extends Omit<DatePickerOptions, 'currentRaw' | 'allowTime' | 'onSelect' | 'onSelectDay' | 'onClear'> {
   first: DateRangePickerSide
   second: DateRangePickerSide
   initialSide: DateSide
   onSelect: (side: DateSide, formattedLink: string) => void
+  onSelectDay?: (side: DateSide, day: Date) => void
   onClear: (side: DateSide) => void
 }
 
@@ -98,6 +106,8 @@ export function openDateRangePicker(
     first: opts.first.currentRaw,
     second: opts.second.currentRaw,
   }
+  const { onSelectDay } = opts
+  const cleared = new Set<DateSide>()
   return openPicker(
     doc,
     anchor,
@@ -106,7 +116,15 @@ export function openDateRangePicker(
       allowTime: true,
       currentRaw: opts[side].currentRaw,
       onSelect: (link) => opts.onSelect(side, link),
+      onSelectDay: onSelectDay
+        ? (day) => {
+            // A side cleared here has no times left to keep, even if that write is still running.
+            if (cleared.has(side)) opts.onSelect(side, formatEntityDateLink(entityDateOnDay(day, null), opts.dateFormat))
+            else onSelectDay(side, day)
+          }
+        : undefined,
       onClear: () => {
+        cleared.add(side)
         raws[side] = null
         opts.onClear(side)
       },
@@ -319,11 +337,12 @@ function openPicker(
 
   /** A picked day, at the time the input shows, if any. */
   const commitDate = (day: Date) => {
-    const shown = parseTyped(input.value)
-    if (!shown?.hasTime) return commit({ date: day, hasTime: false })
-    const date = new Date(shown.date)
-    date.setFullYear(day.getFullYear(), day.getMonth(), day.getDate())
-    commit({ date, hasTime: true })
+    if (opts.onSelectDay && !inputEdited) {
+      close()
+      opts.onSelectDay(day)
+      return
+    }
+    commit(entityDateOnDay(day, parseTyped(input.value)))
   }
 
   /** The journal page is the date alone, without the time. */

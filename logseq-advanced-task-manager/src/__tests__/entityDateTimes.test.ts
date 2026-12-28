@@ -6,6 +6,7 @@ import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import {
   compareDatesAsc,
+  entityDateOnDay,
   formatEntityDateDisplay,
   formatEntityDateLink,
   isDateOverdue,
@@ -23,6 +24,7 @@ import {
   applyDateRangeTitle,
   createDateRangeContent,
   createRowDateCompactButton,
+  dateMovedToDay,
   dateRangeFieldsFor,
   dateSideFromEvent,
 } from '../ui/dateRange'
@@ -83,6 +85,20 @@ describe('parseEntityDateTime', () => {
     expect(link('05-03-2026 2pm', 'dd-MM-yyyy')).toBe('[[05-03-2026]] 14:00')
     expect(parseEntityDateTime('05-03-2026 2pm', now, 'dd-MM-yyyy')!.date).toEqual(new Date(2026, 2, 5, 14))
     expect(parseEntityDateTime('05-03-2026 2pm', now, 'MM-dd-yyyy')!.date).toEqual(new Date(2026, 4, 3, 14))
+  })
+
+  it('keeps a time that daylight saving skips on that day as written', () => {
+    // 02:30 does not exist on Mar 14, 2027 in New York; `date` itself has to land an hour later.
+    vi.stubEnv('TZ', 'America/New_York')
+    try {
+      expect(new Date(2027, 2, 14, 2, 30).getHours()).toBe(3)
+      expect(link('Mar 14 2027 2:30am')).toBe('[[Mar 14th, 2027]] 02:30')
+      expect(formatEntityDateDisplay('Mar 14th, 2027 02:30', now, FMT)).toBe('Mar 14, 2027 02:30')
+      const moved = entityDateOnDay(new Date(2027, 2, 14), parseEntityDateTime('Mar 13th, 2027 02:30', now, FMT))
+      expect(formatEntityDateLink(moved, FMT)).toBe('[[Mar 14th, 2027]] 02:30')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('leaves the date-only parser of custom properties alone', () => {
@@ -215,6 +231,16 @@ describe('writes', () => {
     expect(block1(TASK)).toContain('due:: [[Dec 28th, 2026]] 10:45')
   })
 
+  it('a bulk move to a day keeps the own time of each item', async () => {
+    const day = new Date(2027, 0, 5)
+    const other = (await mutations.createTask({ title: 'All day', due: 'Dec 30' })).task.originalName
+    await mutations.bulkUpdateTaskFields([TASK, other], (t) => ({ due: dateMovedToDay(t, 'due', day, FMT) }))
+    expect(block1(TASK)).toMatch(/^due:: \[\[Jan 5th, 2027\]\] 10:30$/m)
+    expect(block1(other)).toMatch(/^due:: \[\[Jan 5th, 2027\]\]$/m)
+    await mutations.bulkUpdateProjectFields([PROJECT], (p) => ({ startDate: dateMovedToDay(p, 'startDate', day, FMT) }))
+    expect(block1(PROJECT)).toMatch(/^start-date:: \[\[Jan 5th, 2027\]\] 09:00$/m)
+  })
+
   it('clones keep the times', async () => {
     const [task] = await mutations.bulkCloneTasks([TASK])
     expect(block1(task.originalName)).toContain('scheduled:: [[Dec 28th, 2026]] 09:00')
@@ -298,7 +324,9 @@ describe('date picker', () => {
   }
   const day = (n: string) =>
     [...document.querySelectorAll<HTMLButtonElement>('.latm-dp-day:not(.latm-dp-outside)')].find((b) => b.textContent === n)!
-  const open = () => {
+  const quick = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('.latm-dp-quick-btn')].find((b) => b.textContent === label)!
+  const open = (extra: { onSelectDay?: (side: 'first' | 'second', day: Date) => void } = {}) => {
     const spies = { onSelect: vi.fn(), onClear: vi.fn(), onOpenDatePage: vi.fn() }
     openDateRangePicker(document, anchor, {
       first: { label: 'Scheduled', currentRaw: null },
@@ -307,6 +335,7 @@ describe('date picker', () => {
       dateFormat: FMT,
       startOfWeek: 0,
       ...spies,
+      ...extra,
     })
     return spies
   }
@@ -338,6 +367,33 @@ describe('date picker', () => {
     input().value = 'Dec 30'
     day('31').click()
     expect(second.onSelect).toHaveBeenCalledWith('second', '[[Dec 31st, 2026]]')
+  })
+
+  it('bulk: a picked day is reported without the shown time, a typed value as typed', () => {
+    const onSelectDay = vi.fn<(side: 'first' | 'second', day: Date) => void>()
+    const picked = open({ onSelectDay })
+    day('31').click()
+    expect(onSelectDay).toHaveBeenLastCalledWith('second', new Date(2026, 11, 31))
+    expect(picked.onSelect).not.toHaveBeenCalled()
+    expect(document.querySelector('.latm-date-popover')).toBeNull()
+
+    open({ onSelectDay })
+    quick('Tomorrow').click()
+    expect(onSelectDay).toHaveBeenCalledTimes(2)
+
+    // Typed first, then a day picked: the typed time is meant for every item.
+    const typed = open({ onSelectDay })
+    input().value = 'today 4pm'
+    input().dispatchEvent(new Event('input'))
+    day('31').click()
+    expect(typed.onSelect).toHaveBeenCalledWith('second', '[[Dec 31st, 2026]] 16:00')
+
+    // Cleared first: no item has a time left to keep.
+    const cleared = open({ onSelectDay })
+    document.querySelector<HTMLElement>('[data-latm-date-clear]')!.click()
+    day('31').click()
+    expect(cleared.onSelect).toHaveBeenCalledWith('second', '[[Dec 31st, 2026]]')
+    expect(onSelectDay).toHaveBeenCalledTimes(2)
   })
 
   it('custom date properties stay date-only', () => {

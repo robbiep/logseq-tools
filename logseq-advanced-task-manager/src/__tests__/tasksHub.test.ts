@@ -2572,6 +2572,15 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       { priority: 'Urgent' }
     )
 
+    // Bulk day pick computes each task's own value (T-21308).
+    ;(container.querySelector('[data-latm-bulk-action="dates"]') as HTMLButtonElement).click()
+    ;(document.querySelector('.latm-dp-quick-btn') as HTMLButtonElement).click()
+    const [, datesPatch] = vi.mocked(ctx.mutations.bulkUpdateTaskFields).mock.lastCall!
+    const patchFor = datesPatch as (t: TaskRecord) => { due?: string | null }
+    const base = ctx.store.getAllTasks()[0]
+    expect(patchFor({ ...base, due: '2026-12-01 09:00' }).due).toMatch(/^\[\[.+\]\] 09:00$/)
+    expect(patchFor({ ...base, due: null }).due).toMatch(/^\[\[.+\]\]$/)
+
     // Bulk label toggle adds label cleanly without clobbering individual labels
     const bulkLblBtn = container.querySelector(
       '[data-latm-bulk-action="labels"]'

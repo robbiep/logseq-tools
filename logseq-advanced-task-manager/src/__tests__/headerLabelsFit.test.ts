@@ -417,7 +417,7 @@ describe('header labels pill fit (U-69)', () => {
   })
 
   it('makes room for the day a condensed second date shows again in the compact form (T-21308)', () => {
-    const compactWidth = (dayAttr: string) => {
+    const datesPill = (dayAttr: string) => {
       const bar = document.createElement('div')
       const dates = document.createElement('button')
       dates.innerHTML =
@@ -430,9 +430,14 @@ describe('header labels pill fit (U-69)', () => {
       rects.set(dates, rect(0, 140))
       rects.set(dates.children[1]!, rect(0, 80))
       rects.set(dates.children[2]!, rect(0, 12))
-      return readHeaderLabelsLayout(pill)!.pills[0]!.compact
+      return readHeaderLabelsLayout(pill)!.pills[0]!
     }
-    expect(compactWidth(' data-latm-date-day="Dec 1, "')).toBeGreaterThan(compactWidth(''))
+    expect(datesPill(' data-latm-date-day="Dec 1, "').compact).toBeGreaterThan(datesPill('').compact)
+
+    // A day longer than the room the first date frees: still compacted, so the day is shown.
+    const long = datesPill(' data-latm-date-day="Dec 31, 2027 "')
+    expect(long.compact).toBeLessThan(long.min)
+    expect(long.min).toBeLessThanOrEqual(long.natural)
   })
 
   it('stays on the row when it has no room: every label elided into +N, never a second line (RED-3)', () => {

@@ -3049,10 +3049,16 @@ export class EntityMutations {
     this.store.removeLocalEntity(task.originalName)
   }
 
-  public async bulkUpdateTaskFields(taskPageNames: string[], patch: TaskFieldsPatch): Promise<void> {
-    await this.runBulk(taskPageNames, TASKS_UPDATED, (pageName, epoch) =>
-      this.applyTaskFields(pageName, patch, {}, epoch)
-    )
+  /** `patch` is the same for every task, or computed from each task as it is when its turn comes. */
+  public async bulkUpdateTaskFields(
+    taskPageNames: string[],
+    patch: TaskFieldsPatch | ((task: TaskRecord) => TaskFieldsPatch)
+  ): Promise<void> {
+    await this.runBulk(taskPageNames, TASKS_UPDATED, async (pageName, epoch) => {
+      const task = this.store.getTask(pageName)
+      if (!task) return
+      await this.applyTaskFields(pageName, typeof patch === 'function' ? patch(task) : patch, {}, epoch)
+    })
   }
 
   public async bulkModifyTaskLabels(
@@ -3115,11 +3121,13 @@ export class EntityMutations {
 
   public async bulkUpdateProjectFields(
     projectPageNames: string[],
-    patch: ProjectFieldsPatch
+    patch: ProjectFieldsPatch | ((project: ProjectRecord) => ProjectFieldsPatch)
   ): Promise<void> {
-    await this.runBulk(projectPageNames, PROJECTS_UPDATED, (pageName, epoch) =>
-      this.applyProjectFields(pageName, patch, {}, epoch)
-    )
+    await this.runBulk(projectPageNames, PROJECTS_UPDATED, async (pageName, epoch) => {
+      const project = this.store.getProject(pageName)
+      if (!project) return
+      await this.applyProjectFields(pageName, typeof patch === 'function' ? patch(project) : patch, {}, epoch)
+    })
   }
 
   public async bulkModifyProjectLabels(

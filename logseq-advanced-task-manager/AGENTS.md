@@ -373,7 +373,7 @@ Preserve these contracts unless explicitly asked to change them:
   picks/clears report `(side, …)`;
   picks close, `×` keeps the picker open (U-52).
   Storage is unchanged (still one Block 1 field per side).
-  The table `date` column is the `Dates` range (160px).
+  The table `date` column is the `Dates` range (200px).
 - **Picker keyboard navigation (U-66):** every list picker uses `ListNavigation` (`ui/listNavigation.ts`, `latm-popover-item-active`) except the Page link picker's inline results, which `PageAutocompleteController` drives with the same rules.
   Open with no row highlighted;
   `ArrowDown`/`ArrowUp` wrap and are handled on the search input (focus stays there), or on the document via `createBasePopover`'s `attachGlobalListeners(onEscape, onKey)` / the status popover's own listener when there is no input;

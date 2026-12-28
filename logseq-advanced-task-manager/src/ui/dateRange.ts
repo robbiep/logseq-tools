@@ -19,7 +19,13 @@
  * anything else (icon, arrow, `Dates`) opens it on the delivery side (`second`).
  */
 import type { EntityType, ProjectRecord, TaskRecord } from '../model/types'
-import { formatEntityDateDisplay, formatTimeOfDay, isSameDay, parseEntityDateTime } from '../model/dates'
+import {
+  entityDateOnDay,
+  formatEntityDateDisplay,
+  formatEntityDateLink,
+  isSameDay,
+  parseEntityDateTime,
+} from '../model/dates'
 import type { DateSide } from './datePicker'
 import { createUiIcon } from './icons'
 
@@ -160,12 +166,11 @@ function rangeTexts(
   const a = parseEntityDateTime(first, today, dateFormat)
   const b = parseEntityDateTime(second, today, dateFormat)
   const secondText = formatEntityDateDisplay(second, today, dateFormat)
-  if (a?.hasTime && b?.hasTime && isSameDay(a.date, b.date)) {
-    const time = formatTimeOfDay(b.date)
+  if (a?.time && b?.time && isSameDay(a.date, b.date)) {
     return {
       first: formatEntityDateDisplay(first, today, dateFormat),
-      second: time,
-      secondDay: secondText.slice(0, -time.length),
+      second: b.time,
+      secondDay: secondText.slice(0, -b.time.length),
     }
   }
   const omitYear = Boolean(a && b && a.date.getFullYear() === b.date.getFullYear())
@@ -203,6 +208,17 @@ export function entityDateRangeValues(entity: TaskRecord | ProjectRecord): DateR
   return entity.entityType === 'task'
     ? { first: entity.scheduled, second: entity.due }
     : { first: entity.startDate, second: entity.targetDate }
+}
+
+/** The Block 1 value of `entity`'s `field` moved to `day`, keeping its own time (bulk reschedules). */
+export function dateMovedToDay(
+  entity: TaskRecord | ProjectRecord,
+  field: EntityDateField,
+  day: Date,
+  dateFormat: string
+): string {
+  const raw = (entity as Partial<Record<EntityDateField, string | null>>)[field]
+  return formatEntityDateLink(entityDateOnDay(day, parseEntityDateTime(raw, undefined, dateFormat)), dateFormat)
 }
 
 /** The interactive range control (`button.latm-date-range`) an event target is in, if any. */

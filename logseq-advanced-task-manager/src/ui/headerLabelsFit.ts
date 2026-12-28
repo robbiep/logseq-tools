@@ -390,6 +390,9 @@ export function readHeaderLabelsLayout(
       if (condensed) {
         const measure = measurerForStyle(el.ownerDocument, win.getComputedStyle(condensed), HEADER_LABEL_FONT_SIZE)
         compact += Math.ceil(measure(condensed.getAttribute(DATE_DAY_ATTR) ?? ''))
+        // A long day (`Dec 31, 2027 `) can take more room than the first date gives up. Cut the first
+        // date only while that is wider than the compact form, so the day never ends up hidden.
+        min = Math.min(natural, Math.max(min, compact + 1))
       }
     }
     let vanish: number | undefined

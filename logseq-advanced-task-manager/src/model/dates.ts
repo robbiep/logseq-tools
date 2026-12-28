@@ -279,10 +279,17 @@ export function parseTimestamp(
   return parsePlaintextDate(clean, referenceDate, dateFormat)
 }
 
-/** A local calendar day with an optional time of day (`date` is local midnight without one). */
+/** A local calendar day with an optional time of day. */
 export interface EntityDateTime {
+  /** The local moment, for comparing; local midnight without a time. */
   date: Date
   hasTime: boolean
+  /**
+   * The time as written, 24h `HH:mm`; unset without one. Always show and store this, not `date`'s
+   * clock: a time skipped when daylight saving starts (`02:30`) doesn't exist there, so `date` is an
+   * hour later.
+   */
+  time?: string
 }
 
 /** `14:00`, `9:30`, `14:00:30`, `2:30 PM`, `2pm`; an hour alone (`14`) is not a time. */
@@ -313,8 +320,18 @@ export function parseTimeOfDay(raw: string | null | undefined): { hours: number;
   return { hours, minutes }
 }
 
-function atTimeOfDay(day: Date, time: { hours: number; minutes: number }): Date {
-  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), time.hours, time.minutes)
+function atTimeOfDay(day: Date, { hours, minutes }: { hours: number; minutes: number }): EntityDateTime {
+  return {
+    date: new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes),
+    hasTime: true,
+    time: `${pad2(hours)}:${pad2(minutes)}`,
+  }
+}
+
+/** `day` at the time of `current`; date-only when `current` has none. */
+export function entityDateOnDay(day: Date, current: EntityDateTime | null): EntityDateTime {
+  const time = parseTimeOfDay(current?.time)
+  return time ? atTimeOfDay(day, time) : { date: startOfLocalDay(day), hasTime: false }
 }
 
 /**
@@ -333,11 +350,11 @@ export function parseEntityDateTime(
   const day = parsePlaintextDate(text, referenceDate, dateFormat)
   if (day) return { date: day, hasTime: false }
   const timeOnly = parseTimeOfDay(text)
-  if (timeOnly) return { date: atTimeOfDay(referenceDate, timeOnly), hasTime: true }
+  if (timeOnly) return atTimeOfDay(referenceDate, timeOnly)
   const match = text.match(DATE_THEN_TIME_RE)
   const time = match && parseTimeOfDay(match[2])
   const timedDay = time && parsePlaintextDate(match[1], referenceDate, dateFormat)
-  return timedDay ? { date: atTimeOfDay(timedDay, time), hasTime: true } : null
+  return timedDay ? atTimeOfDay(timedDay, time) : null
 }
 
 /**
@@ -356,18 +373,13 @@ export function unwrapEntityDate(raw: string | null | undefined): string {
   return time ? `${day} ${pad2(time.hours)}:${pad2(time.minutes)}` : text
 }
 
-/** `HH:mm` (24h, zero-padded) of a local Date. */
-export function formatTimeOfDay(date: Date): string {
-  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
-}
-
 /**
  * The Block 1 value of a built-in date: `[[<Journal Date>]]`, or `[[<Journal Date>]] HH:mm` when
  * timed. The time stays outside the link, so the value still links to the journal page.
  */
 export function formatEntityDateLink(value: EntityDateTime, pattern = 'MMM do, yyyy'): string {
   const link = formatJournalDateLink(value.date, pattern)
-  return value.hasTime ? `${link} ${formatTimeOfDay(value.date)}` : link
+  return value.time ? `${link} ${value.time}` : link
 }
 
 /**
@@ -612,16 +624,16 @@ export function formatEntityDateDisplay(
 ): string {
   const parsed = parseEntityDateTime(rawDate, today, dateFormat)
   if (!parsed) return unwrapEntityDate(rawDate)
-  const { date, hasTime } = parsed
+  const { date, time } = parsed
   const day = formatShortDateDisplay(formatLogseqDate(date, 'yyyy-MM-dd'), today)
   const yearSuffix = `, ${date.getFullYear()}`
   const hasYear = day.endsWith(yearSuffix)
   const showYear = hasYear && !opts.omitYear
   const shown = hasYear && !showYear ? day.slice(0, -yearSuffix.length) : day
-  if (!hasTime) return shown
+  if (!time) return shown
   // A comma only after a bare month and day: `Dec 28, 14:00`, `Dec 28, 2027 14:00`, `Today 14:00`.
   const separator = !showYear && /\d$/.test(shown) ? ', ' : ' '
-  return `${shown}${separator}${formatTimeOfDay(date)}`
+  return `${shown}${separator}${time}`
 }
 
 /**
