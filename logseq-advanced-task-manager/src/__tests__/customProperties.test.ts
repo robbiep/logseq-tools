@@ -35,6 +35,7 @@ import {
   sanitizeCustomPropertyFilters,
   sanitizeCustomPropertyPageFilter,
   serializeCustomPropertyValue,
+  parseTypedPageNames,
   splitPageLinkValue,
   unmappedTextPropertyDef,
   validateCustomPropertyKey,
@@ -920,6 +921,18 @@ describe('multiple-page Page link properties', () => {
     expect(readCustomPropertyValue(single, '[[Jane]], [[Ann]]')).toBe('Jane')
     expect(readCustomPropertyValue(single, '#Jane')).toBe('Jane')
     expect(formatCustomPropertyDisplay(multi, '[[Jane]], [[Ann]]')).toBe('Jane, Ann')
+  })
+
+  it('T-21276: reads typed text as one page name unless it is written as links or tags', () => {
+    expect(parseTypedPageNames(' Dec 28th, 2026 ')).toEqual(['Dec 28th, 2026'])
+    expect(parseTypedPageNames('Page [[Nested Page]]')).toEqual(['Page [[Nested Page]]'])
+    expect(parseTypedPageNames('Meet [[Ann]], Bob')).toEqual(['Meet [[Ann]], Bob'])
+    expect(parseTypedPageNames('[[Dec 28th, 2026]]')).toEqual(['Dec 28th, 2026'])
+    expect(parseTypedPageNames('[[Page [[Nested Page]]]]')).toEqual(['Page [[Nested Page]]'])
+    expect(parseTypedPageNames('[[A]], [[B, C]], D')).toEqual(['A', 'B, C', 'D'])
+    expect(parseTypedPageNames('[[A]] [[B]]')).toEqual(['A', 'B'])
+    expect(parseTypedPageNames('#Tag, Bob')).toEqual(['Tag', 'Bob'])
+    expect(parseTypedPageNames('  ')).toEqual([])
   })
 
   it('writes a list of links for multiple Page links and the first page for single ones', () => {

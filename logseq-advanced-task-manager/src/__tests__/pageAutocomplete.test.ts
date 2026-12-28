@@ -521,7 +521,7 @@ describe('U-36: Task/Project results in the page autocomplete', () => {
     const icon = items()[1].querySelector('.latm-page-ac-status') as HTMLElement
     icon.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
     expect(input.value).toBe(PROJECT)
-    expect(onApplied).toHaveBeenCalledWith(PROJECT)
+    expect(onApplied).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ name: PROJECT }))
     expect(document.querySelector('[data-latm-mount="page-autocomplete"]')).toBeNull()
     ac.destroy()
   })

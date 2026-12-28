@@ -42,11 +42,11 @@
 
 import {
   addCustomPropertyOption,
+  parseTypedPageNames,
   readCustomPropertyOptionValues,
   readCustomPropertyValue,
   serializeCustomPropertyValue,
   setCustomPropertyOptionColor,
-  splitPageLinkValue,
 } from '../model/customProperties'
 import { formatLinkMarkdown, linkDisplayText, parseLinkValue } from '../model/linkValue'
 import { formatPageDisplayName, parseEntityPageName, stripWikiLink } from '../model/naming'
@@ -514,7 +514,8 @@ function openNodePopover(
     placeholder: multi ? 'Search or add pages...' : 'Search pages...',
     selected: readNodePages(def, target.read() ?? ''),
     options: [],
-    onChange: (next) => target.save(next.length === 0 ? null : multi ? next : next[0]),
+    // Always a list: a plain string would be split at the commas and `[[links]]` of a page name.
+    onChange: (next) => target.save(next.length === 0 ? null : multi ? next : next.slice(0, 1)),
     live: target.liveOptionValues,
     valueActions: actionsFor,
     // A Task/Project page shows as `T-1 Title`, like a Task's Project property.
@@ -579,14 +580,15 @@ function createPageList(ctx: UiContext, def: CustomPropertyDef, host: OptionPick
         // The name of a held page: Enter must not add a longer match instead.
         highlightFirst: (q) => !host.selected().some((p) => p.toLowerCase() === q.toLowerCase()),
         inlineContainer: host.container,
-        onApplied: () => submit(),
+        // An existing page is linked by its exact name; `Create page:` holds the typed text.
+        onApplied: (_value, chosen) => submit(chosen.isNew ? undefined : chosen.name),
       })
     : null
 
   /** Set once the popover is dismissed: a page check still in flight must not save then. */
   let closed = false
   let checking = false
-  const submit = () => {
+  const submit = (chosenPage?: string) => {
     // A chosen result was put into the input from code.
     host.syncQuery()
     const typed = input.value.trim()
@@ -595,12 +597,11 @@ function createPageList(ctx: UiContext, def: CustomPropertyDef, host: OptionPick
       host.close()
       return
     }
-    // The pages the save will actually link: `splitPageLinkValue` drops leading `#`, splits
-    // comma lists (`[[A]], [[B]]`), and deduplicates case-insensitively; single Page links keep
-    // only the first.
-    const candidates = splitPageLinkValue(typed)
+    // The pages the save will actually link: a chosen page as is, else the typed name or list of
+    // links (`parseTypedPageNames`); single Page links keep only the first.
+    const candidates = chosenPage ? [chosenPage] : parseTypedPageNames(typed)
     const pages = multi ? candidates : candidates.slice(0, 1)
-    if (pages.length === 0 || serializeCustomPropertyValue(def, multi ? pages : pages[0]) === null) {
+    if (pages.length === 0 || serializeCustomPropertyValue(def, pages) === null) {
       error.show('Enter a value.')
       input.focus()
       return

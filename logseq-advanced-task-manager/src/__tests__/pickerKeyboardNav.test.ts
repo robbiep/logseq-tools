@@ -544,7 +544,7 @@ describe('Page link picker', () => {
     typeInto(input, 'Acme')
     await vi.waitFor(() => expect(selected()).toEqual(['Acme One']))
     key(input, 'Enter')
-    expect(save).toHaveBeenCalledWith('Acme One')
+    expect(save).toHaveBeenCalledWith(['Acme One'])
     expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
   })
 

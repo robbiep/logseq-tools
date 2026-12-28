@@ -564,6 +564,21 @@ export function splitPageLinkValue(raw: string): string[] {
   return out
 }
 
+/**
+ * Page names typed into a Page link field. Only link syntax makes a list: when a top-level
+ * comma-separated item is just `[[Page]]` link(s) or starts with `#`, the text is read by
+ * `splitPageLinkValue`. Anything else is one page name, whose commas and nested `[[links]]` belong
+ * to it (`Dec 28th, 2026`, `Page [[Nested Page]]`).
+ */
+export function parseTypedPageNames(text: string): string[] {
+  const clean = text.trim()
+  if (!clean) return []
+  // Each link becomes one private-use character, so commas inside links don't separate items.
+  const items = replaceTopLevelWikiLinks(clean, () => '\uE000').split(',')
+  const isList = items.some((item) => /^(?:#|\uE000[\uE000\s]*$)/.test(item.trim()))
+  return isList ? splitPageLinkValue(clean) : [clean]
+}
+
 const TRUE_RE = /^(?:true|yes|on|1|x|\[x\])$/i
 const FALSE_RE = /^(?:false|no|off|0|\[ ?\])$/i
 
