@@ -37,6 +37,7 @@ import {
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
+  openTaskParentDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
@@ -117,7 +118,15 @@ function builtInPropertyItems(ctx: UiContext, entity: EntityRecord, anchor: HTML
       if (e.entityType === 'task') openTaskProjectDialog(ctx, e, anchor)
     },
   }
-  return [status, priority, project, dates, labels]
+  const parent: MenuItem = {
+    id: 'parent',
+    label: 'Parent',
+    icon: createUiIcon(doc, 'subtask', 14),
+    run: (e) => {
+      if (e.entityType === 'task') openTaskParentDialog(ctx, e, anchor)
+    },
+  }
+  return [status, priority, project, parent, dates, labels]
 }
 
 function customPropertyItem(

@@ -8,8 +8,9 @@
  * Layout (`.latm-props-table[data-latm-props-table]`, label column width from
  * `--latm-props-label-width`):
  *
- * 1. Built-in rows, always in this order: `Status`, `Priority`, `Project` (Tasks only), `Dates`,
- *    `Labels` (`[data-latm-prop-row="status" | "priority" | "project" | "dates" | "labels"]`).
+ * 1. Built-in rows, always in this order: `Status`, `Priority`, `Project` and `Parent` (Tasks
+ *    only; no `Parent` with `hideParent`), `Dates`, `Labels`
+ *    (`[data-latm-prop-row="status" | "priority" | "project" | "parent" | "dates" | "labels"]`).
  * 2. A hairline divider (`.latm-props-divider`) when any custom row or the empty toggle follows.
  * 3. Custom property rows (`[data-latm-prop-row="cprop:<key>"][data-latm-cprop-row="<key>"]`):
  *    the definitions that apply to the entity type (definition order), then unmapped Block 1
@@ -80,11 +81,13 @@ import {
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
+  openTaskParentDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createExternalLink } from './externalLink'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createRowLabelPill } from './metaPill'
+import { parentTaskText } from './parentTaskPicker'
 import { stopEvents } from './popoverPosition'
 import { bindPropsTableFit, createPropsFitRow } from './propsRowFit'
 
@@ -110,15 +113,17 @@ export interface EntityPropertiesTableOptions {
   editors?: PropertyRowEditors
   /** Show `link` / `page-link` values and URLs in `text` values as text: clicking one edits it instead of leaving a dialog. */
   plainLinks?: boolean
+  /** Leave out a Task's `Parent` row (the New Task dialog, which doesn't edit it). */
+  hideParent?: boolean
 }
 
 /** The built-in rows, in their fixed order. */
-export const BUILT_IN_PROPERTY_ROWS = ['status', 'priority', 'project', 'dates', 'labels'] as const
+export const BUILT_IN_PROPERTY_ROWS = ['status', 'priority', 'project', 'parent', 'dates', 'labels'] as const
 export type BuiltInPropertyRow = (typeof BUILT_IN_PROPERTY_ROWS)[number]
 
-/** The built-in rows `entity` shows, in order: `Project` is for Tasks only. */
+/** The built-in rows `entity` shows, in order: `Project` and `Parent` are for Tasks only. */
 export function builtInPropertyRowsFor(entityType: Entity['entityType']): BuiltInPropertyRow[] {
-  return BUILT_IN_PROPERTY_ROWS.filter((row) => row !== 'project' || entityType === 'task')
+  return BUILT_IN_PROPERTY_ROWS.filter((row) => (row !== 'project' && row !== 'parent') || entityType === 'task')
 }
 
 /** The editors of an existing Task / Project: each change is written to its page. */
@@ -134,6 +139,8 @@ function savedEntityEditors(ctx: UiContext, entity: Entity): PropertyRowEditors 
           return openEntityPriorityDialog(ctx, latest(), anchor)
         case 'project':
           return openTaskProjectDialog(ctx, latest() as TaskRecord, anchor)
+        case 'parent':
+          return openTaskParentDialog(ctx, latest() as TaskRecord, anchor)
         case 'dates':
           // A click on the label (outside the range control) opens the delivery side.
           return openEntityDatesDialog(ctx, latest(), anchor, dateSideFromEvent(e))
@@ -151,6 +158,7 @@ interface RowContext {
   ctx: UiContext
   editors: PropertyRowEditors
   plainLinks: boolean
+  hideParent: boolean
 }
 
 /** Renders `entity`'s Properties table (see the module comment). */
@@ -170,6 +178,7 @@ export function renderEntityPropertiesTable(
     ctx,
     editors: opts.editors ?? savedEntityEditors(ctx, entity),
     plainLinks: opts.plainLinks === true,
+    hideParent: opts.hideParent === true,
   }
   let showEmpty = opts.showEmpty === true
   let current = entity
@@ -221,7 +230,10 @@ function buildTableContent(rowCtx: RowContext, entity: Entity, showEmpty: boolea
   const builtIns = doc.createElement('div')
   builtIns.className = 'latm-props-section'
   builtIns.setAttribute('data-latm-props-builtin', 'true')
-  for (const row of builtInPropertyRowsFor(entity.entityType)) builtIns.appendChild(createBuiltInRow(rowCtx, entity, row))
+  for (const row of builtInPropertyRowsFor(entity.entityType)) {
+    if (row === 'parent' && rowCtx.hideParent) continue
+    builtIns.appendChild(createBuiltInRow(rowCtx, entity, row))
+  }
   nodes.push(builtIns)
 
   const customRows = listEntityCustomPropertyRows(store.settings.customProperties, entity)
@@ -390,6 +402,20 @@ function createBuiltInRow({ ctx, editors }: RowContext, entity: Entity, row: Bui
         key: row,
         icon: icon('project'),
         label: 'Project',
+        value,
+        valueText: text ?? EMPTY_VALUE_TEXT,
+        onActivate,
+      })
+    }
+    case 'parent': {
+      const { parentTask } = entity as TaskRecord
+      const text = parentTask ? parentTaskText(parentTask, store.getTask(parentTask)) : null
+      const value = createValueCell(doc, 'button', [text ? createTextValue(doc, text) : createEmptyValue(doc)])
+      if (text) value.classList.add('latm-props-value-strong')
+      return createRow(doc, {
+        key: row,
+        icon: icon('subtask'),
+        label: 'Parent',
         value,
         valueText: text ?? EMPTY_VALUE_TEXT,
         onActivate,

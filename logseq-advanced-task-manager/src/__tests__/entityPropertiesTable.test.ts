@@ -116,11 +116,12 @@ describe('unified Properties table (RED-2)', () => {
       expect(table.classList.contains('forbid-edit')).toBe(true)
 
       const builtIn = table.querySelector<HTMLElement>('[data-latm-props-builtin]')!
-      expect(rowKeys(builtIn)).toEqual(['status', 'priority', 'project', 'dates', 'labels'])
+      expect(rowKeys(builtIn)).toEqual(['status', 'priority', 'project', 'parent', 'dates', 'labels'])
       expect(Array.from(builtIn.querySelectorAll('.latm-props-label-text')).map((l) => l.textContent)).toEqual([
         'Status',
         'Priority',
         'Project',
+        'Parent',
         'Dates',
         'Labels',
       ])

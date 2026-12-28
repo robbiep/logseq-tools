@@ -84,7 +84,8 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
     render()
   }
 
-  const openPicker: Record<BuiltInPropertyRow, (anchor: HTMLElement, e: MouseEvent) => void> = {
+  // No `parent`: the dialog keeps the parent it was opened with (`hideParent` below).
+  const openPicker: Record<Exclude<BuiltInPropertyRow, 'parent'>, (anchor: HTMLElement, e: MouseEvent) => void> = {
     status: (anchor) =>
       openStatusPopover(doc, toAnchorRect(anchor), {
         entityType: 'task',
@@ -134,7 +135,9 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
 
   const editors: PropertyRowEditors = {
     latest: () => draft,
-    openBuiltIn: (row, anchor, e) => togglePicker(anchor, `draft:${row}`, () => openPicker[row](anchor, e)),
+    openBuiltIn: (row, anchor, e) => {
+      if (row !== 'parent') togglePicker(anchor, `draft:${row}`, () => openPicker[row](anchor, e))
+    },
     openCustom: (def, anchor) => {
       // As configured now: an option created meanwhile keeps its spelling.
       const liveDef = () => findCustomPropertyDef(store.settings.customProperties, def.key, 'task') ?? def
@@ -186,6 +189,7 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
         },
         editors,
         plainLinks: true,
+        hideParent: true,
       })
     )
     restoreFocus()

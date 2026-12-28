@@ -12,7 +12,7 @@ import {
   type ProgressStats,
   wouldCreateCycle,
 } from '../model/hierarchy'
-import { countMatchingGroupTasks, groupFilteredTaskTree } from '../model/query'
+import { countMatchingGroupTasks, getParentTaskCandidates, groupFilteredTaskTree } from '../model/query'
 import { sameRef } from '../model/taskLinks'
 import type {
   HubGroupBy,
@@ -48,6 +48,7 @@ import {
   isDateRangeEmpty,
 } from './dateRange'
 import {
+  assignParentTask,
   openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
@@ -85,6 +86,7 @@ import {
   openPriorityPicker,
   openProjectPicker,
 } from './pickers'
+import { openParentTaskPicker } from './parentTaskPicker'
 import { togglePicker } from './pickerToggle'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
@@ -671,6 +673,19 @@ export function renderGroupedList(
         })
       )
     }
+
+    // T-21226: offers only tasks that can be the parent of the whole selection.
+    bar.appendChild(
+      makeActionBtn('parent', 'Parent', 'subtask', (btn) => {
+        const selected = selectedNames.flatMap((name) => store.getTask(name) ?? [])
+        openParentTaskPicker(doc, toAnchorRect(btn), {
+          tasks: getParentTaskCandidates(store.getAllTasks(), selected, settings),
+          currentParent: selected[0]?.parentTask ?? null,
+          settings,
+          onSelect: (parent) => reportFailure(ctx, assignParentTask(ctx, selectedNames, parent)),
+        })
+      })
+    )
 
     // U-67: one Dates action, the dual picker on `Due`, seeded from the first selected task.
     bar.appendChild(

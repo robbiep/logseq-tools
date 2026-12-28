@@ -2704,7 +2704,7 @@ describe('PageViewsManager (Wide two-column layout and right rail, RED-6)', () =
     const rows = Array.from(table.querySelectorAll('[data-latm-prop-row]')).map((r) =>
       r.getAttribute('data-latm-prop-row')
     )
-    expect(rows.slice(0, 5)).toEqual(['status', 'priority', 'project', 'dates', 'labels'])
+    expect(rows.slice(0, 6)).toEqual(['status', 'priority', 'project', 'parent', 'dates', 'labels'])
     // Always visible, whatever the header's propsExpanded is.
     expect(task.propsExpanded).toBeFalsy()
     // The empty custom property hides behind `+ 1 empty`; the choice survives a re-render.

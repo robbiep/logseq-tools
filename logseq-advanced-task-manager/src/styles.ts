@@ -1100,7 +1100,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 
 /* Long lists scroll: rows keep their height instead of shrinking to fit. (Not the Selected rows'
    items: they shrink in width to leave room for the remove button.) */
-.latm-task-link-picker .latm-popover-list > .latm-popover-item {
+:is(.latm-task-link-picker, .latm-parent-task-picker) .latm-popover-list > .latm-popover-item {
   flex-shrink: 0;
 }
 

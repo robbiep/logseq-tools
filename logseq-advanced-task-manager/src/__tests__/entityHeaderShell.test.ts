@@ -299,12 +299,12 @@ describe('entity header shell', () => {
   it('built-in Properties rows are one named Tab stop each', () => {
     renderTask({ ...task, propsExpanded: true, labels: ['ui', 'bug'] })
     const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-latm-props-builtin] .latm-props-row'))
-    expect(rows).toHaveLength(5)
+    expect(rows).toHaveLength(6)
     for (const row of rows) {
       const stops = Array.from(row.querySelectorAll<HTMLElement>('button, a, [tabindex]')).filter((el) => el.tabIndex >= 0)
       expect(stops).toEqual([row.querySelector('.latm-props-value')])
       expect(stops[0]!.getAttribute('aria-label')).toBeTruthy()
     }
-    expect(rows[4]!.querySelector('.latm-props-value')!.getAttribute('aria-label')).toBe('Labels: ui, bug')
+    expect(rows[5]!.querySelector('.latm-props-value')!.getAttribute('aria-label')).toBe('Labels: ui, bug')
   })
 })

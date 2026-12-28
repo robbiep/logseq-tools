@@ -485,7 +485,7 @@ export function countPopulatedCustomProperties(
 /**
  * How many rows of `entity`'s unified Properties table hold a value: the count on the compact
  * header's `Properties (N)` section toggle (RED-9). Built-ins: `Status` (always set), `Priority`,
- * `Project` (Tasks), `Dates` (one row, set when either date is) and `Labels` (one row, set when
+ * `Project` and `Parent` (Tasks), `Dates` (one row, set when either date is) and `Labels` (one row, set when
  * any label is); plus `countPopulatedCustomProperties`.
  */
 export function countPopulatedEntityProperties(
@@ -499,7 +499,7 @@ export function countPopulatedEntityProperties(
   return (
     1 +
     set(entity.priority) +
-    (entity.entityType === 'task' ? set(entity.project) : 0) +
+    (entity.entityType === 'task' ? set(entity.project) + set(entity.parentTask) : 0) +
     (first || second ? 1 : 0) +
     (entity.labels.length > 0 ? 1 : 0) +
     countPopulatedCustomProperties(defs, entity)
