@@ -1,7 +1,7 @@
 /**
  * Interactive property fields for the New Project modal (U-49): its Status, Priority, date and
  * Labels controls, which open the same shared pickers (`openStatusPopover`, `openPriorityPicker`,
- * `openDatePicker`, `openLabelsPicker`) as the Hub and the Task/Project headers, without F1.6
+ * `openDateRangePicker`, `openLabelsPicker`) as the Hub and the Task/Project headers, without F1.6
  * filter/open-page actions. Each field owns its value; the modal reads it with `get()` on submit.
  * (The Create Task dialog shows the Properties table instead, `taskDraftProperties.ts`.)
  *
@@ -50,7 +50,8 @@ import {
   openCustomPropertyTargetEditor,
   type CustomPropertyValueTarget,
 } from './customPropertyFields'
-import { openDatePicker } from './datePicker'
+import { openDatePicker, openDateRangePicker, type DateSide } from './datePicker'
+import { dateRangeFieldsFor } from './dateRange'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { labelColorSaver } from './labelColorPalette'
 import { labelEditHandlers } from './optionEditActions'
@@ -165,44 +166,77 @@ export function createModalPriorityField(
   return { el: btn, get: () => value }
 }
 
+/** A date trigger's content: calendar icon + the short date, or a muted `No date`. */
+function renderDateTrigger(ctx: UiContext, btn: HTMLButtonElement, value: string | null): void {
+  const { doc, store } = ctx
+  btn.classList.toggle('latm-picker-trigger-muted', !value)
+  btn.append(
+    createUiIcon(doc, 'calendar', 13),
+    triggerLabel(doc, value ? formatEntityDateDisplay(value, undefined, store.dateFormat) : 'No date')
+  )
+}
+
 /**
- * Date trigger + date picker in the graph's `dateFormat` / `startOfWeek` (quick picks,
- * natural-language entry with an optional time, Clear). The value is the `[[<journal date>]]` or
- * `[[<journal date>]] HH:mm` string the picker returns, or null (`No date`).
+ * Date-only trigger + date picker in the graph's `dateFormat` / `startOfWeek`, for custom `date`
+ * properties. The value is the `[[<journal date>]]` string the picker returns, or null (`No date`).
  */
-export function createModalDateField(
-  ctx: UiContext,
-  field: string
-): ModalPickerField<string | null> {
+function createModalDateField(ctx: UiContext, field: string): ModalPickerField<string | null> {
   const { doc, store } = ctx
   let value: string | null = null
+  const save = (next: string | null) => {
+    value = next
+    rerender()
+  }
   const { btn, rerender } = createPickerTrigger(
     doc,
     field,
-    (b) => {
-      b.classList.toggle('latm-picker-trigger-muted', !value)
-      b.append(
-        createUiIcon(doc, 'calendar', 13),
-        triggerLabel(doc, value ? formatEntityDateDisplay(value, undefined, store.dateFormat) : 'No date')
-      )
-    },
+    (b) => renderDateTrigger(ctx, b, value),
     (anchor) =>
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: value,
-        allowTime: true,
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
-        onSelect: (formatted) => {
-          value = formatted
-          rerender()
-        },
-        onClear: () => {
-          value = null
-          rerender()
-        },
+        onSelect: save,
+        onClear: () => save(null),
       })
   )
   return { el: btn, get: () => value }
+}
+
+/**
+ * A Project's Start and Target triggers. Each opens the dual picker (optional times) on its own
+ * side; one edit may change both (`model/dateRangeEdit.ts`). Values are `[[<journal date>]]` or
+ * `[[<journal date>]] HH:mm`, or null (`No date`).
+ */
+export function createModalDateRangeFields(ctx: UiContext): Record<DateSide, ModalPickerField<string | null>> {
+  const { doc, store } = ctx
+  const labels = dateRangeFieldsFor('project')
+  const values: Record<DateSide, string | null> = { first: null, second: null }
+  const trigger = (side: DateSide, field: string) =>
+    createPickerTrigger(
+      doc,
+      field,
+      (b) => renderDateTrigger(ctx, b, values[side]),
+      (anchor) =>
+        openDateRangePicker(doc, toAnchorRect(anchor), {
+          first: { label: labels.firstLabel, currentRaw: values.first },
+          second: { label: labels.secondLabel, currentRaw: values.second },
+          initialSide: side,
+          dateFormat: store.dateFormat,
+          startOfWeek: store.startOfWeek,
+          onChange: (patch) => {
+            Object.assign(values, patch)
+            first.rerender()
+            second.rerender()
+          },
+        })
+    )
+  const first = trigger('first', 'start-date')
+  const second = trigger('second', 'target-date')
+  return {
+    first: { el: first.btn, get: () => values.first },
+    second: { el: second.btn, get: () => values.second },
+  }
 }
 
 /**

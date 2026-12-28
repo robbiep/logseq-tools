@@ -369,8 +369,8 @@ Preserve these contracts unless explicitly asked to change them:
   Two times on the same day show the day once (`Dec 28, 09:00 → 10:30`): the second side's `textContent` is then only its time (day in `data-latm-date-day`), and the halves split at the arrow.
   Clicks go into `openEntityDatesDialog`, which opens `openDateRangePicker` (`ui/datePicker.ts`): the single picker headed by two side selectors bridged by `→` (icon + label while unset, the date shorthand alone once set);
   the bulk bars take labels/fields from `dateRangeFieldsFor` too;
-  switching retargets input, →, grid, quick actions and `×`;
-  picks/clears report `(side, …)`;
+  switching retargets input, →, time field, grid, quick actions and `×`;
+  every edit is reported once through `onChange(patch, edits)` and may change both sides (T-21309, Google Calendar rules in `model/dateRangeEdit.ts`): for stored entities (single or bulk) apply `edits` to each latest record with `entityDatesPatch` and write the result in one call; drafts without a page write `patch`;
   picks close, `×` keeps the picker open (U-52).
   Storage is unchanged (still one Block 1 field per side).
   The table `date` column is the `Dates` range (200px).
@@ -543,6 +543,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `contentSignature.ts`: U-7 meaningful-content page signature for blank-edit detection
   - `convertEntity.ts`: U-22 status/property mapping
   - `customProperties.ts`: custom property definitions: key validation, sanitize, value read/serialize/display, filter tokens and sort keys
+  - `dateRangeEdit.ts`: date range edits (duration kept, never inverted), time slots and duration hints
   - `dates.ts`: date formatting, natural-language & Org timestamp parsing, overdue logic
   - `entityListView.ts`: T-21283 list view of a Project / Task page: defaults, sanitizing, creation defaults; its filtering is `filterTasksForEntityList` in `query.ts`
   - `fractionalIndex.ts`: base-62 `generateKeyBetween` / `generateNKeysBetween` / `sanitizeOrderKey` for manual-order keys
@@ -764,7 +765,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `customPropertiesSettings.ts`: the settings drawer's **Custom Properties** tab: draft editor & validation
   - `customPropertyFields.ts`: per-type value editors with F1.6 filter/open buttons, opened from the Properties table rows, the context menu and the create modals, plus shared value pieces (`createCheckboxBox`, `createPageLinksList`, `CUSTOM_PROPERTY_TYPE_ICONS`);
     the editors read/write a `CustomPropertyValueTarget`: `entityValueTarget` writes via `mutations.updateCustomProperty`, the create modals pass their own
-  - `datePicker.ts`
+  - `datePicker.ts`: single date-only picker (custom `date` properties) and the dual picker with times (built-in dates)
   - `descriptionEditor.ts`: Logseq-like bullet outliner, one `<textarea>` with `[[` autocomplete per bullet, own undo history; the outline edits and the conversion to `bodyBlocks` are pure, `model/descriptionOutline.ts`
   - `dom.ts`: cross-realm `isHostElement` / `asHostElement`; use these instead of local `nodeType` checks, in `src/host/` too
   - `dragReorder.ts`: F1.7 unified drag-to-reorder engine for every reorderable list: `bindDragReorder(container, adapter, opts)` owns pointer sessions (`DRAG_THRESHOLD_PX`, pointer capture, `pointercancel`/`lostpointercapture`, Escape, rAF coalescing), hit-testing (`DragContext`: lazy `elementFromPoint`, per-drag item lookup, scroll-invalidated rect cache), the `.latm-drag-ghost` overlay (5 clones + `+N more`) and snap-back, the body-mounted drop line (horizontal or vertical) plus `.latm-drop-inside` / `.latm-group-drop-active`, edge auto-scroll, keyboard grab-move-drop with aria-live announcements and per-document, per-`scope` grab state that refocuses the moved handle after the commit's re-render (`flushPendingKeyboardGrabFocus(root)` after attaching a detached render), and delegated handle `mousedown`/`click`/`focusin`/`focusout`;

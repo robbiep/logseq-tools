@@ -70,6 +70,27 @@ export function createPropertyActionButtons(
 }
 
 /**
+ * The `×` that removes a picker's stored value (U-78): a selected option, a date, a time. `attr` is
+ * its `data-latm-*` hook.
+ */
+export function createRemoveButton(
+  doc: Document,
+  attr: [name: string, value: string],
+  label: string,
+  onRemove: () => void
+): HTMLButtonElement {
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-prop-action-btn latm-labels-remove-btn forbid-edit'
+  btn.setAttribute(...attr)
+  btn.setAttribute('aria-label', label)
+  btn.title = label
+  btn.appendChild(createUiIcon(doc, 'close', 12))
+  btn.addEventListener('click', onRemove)
+  return btn
+}
+
+/**
  * A dialog's action header: `actions.title` (else `title`), then the action buttons. Returns
  * null when there is no action, so callers can skip it.
  *
