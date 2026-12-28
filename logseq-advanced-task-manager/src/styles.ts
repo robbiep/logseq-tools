@@ -5038,10 +5038,13 @@ ${tableLayoutCss()}
   justify-content: flex-end;
 }
 
+/* Logseq's header and right sidebar top bar are Electron window-drag regions, which take clicks even
+   from elements painted over them. The drawer opts out so its close button works (T-21317). */
 .latm-drawer {
   width: 100%;
   max-width: 580px;
   height: 100%;
+  -webkit-app-region: no-drag;
   background: var(--ls-primary-background-color, #ffffff);
   border-left: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
   box-shadow: -8px 0 32px rgba(0, 0, 0, 0.25);
