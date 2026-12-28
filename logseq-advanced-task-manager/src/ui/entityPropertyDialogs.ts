@@ -1,5 +1,5 @@
 import { getParentTaskCandidates } from '../model/query'
-import { sameRef } from '../model/taskLinks'
+import { parentOutsideProjectWarning, sameRef } from '../model/taskLinks'
 import { resolveStatusDefinition } from '../model/workflows'
 import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
@@ -176,6 +176,7 @@ export function openTaskParentDialog(ctx: DialogContext, task: TaskRecord, ancho
       currentParent: task.parentTask,
       settings: ctx.store.settings,
       actions: createHeaderPropertyActions(ctx, 'tasks').parent(task.parentTask),
+      warningFor: (parent) => parentOutsideProjectWarning([latestEntity(ctx, task)], latestEntity(ctx, parent)),
       onSelect: (parent) => reportFailure(ctx, assignParentTask(ctx, [latestEntity(ctx, task).originalName], parent)),
     })
   })

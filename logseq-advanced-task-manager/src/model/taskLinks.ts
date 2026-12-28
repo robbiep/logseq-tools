@@ -1,4 +1,5 @@
 import { getDescendantTasks } from './hierarchy'
+import { formatPageDisplayName, parseEntityPageName } from './naming'
 import type { ProjectRecord, TaskRecord } from './types'
 
 /** New `project::` / `parent-task::` values of one task; omitted ones stay as they are. */
@@ -20,6 +21,24 @@ export interface TaskLinkPlan {
 
 /** Whether two `project::` / `parent-task::` references name the same page (or are both unset). */
 export const sameRef = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
+
+/**
+ * The warning to show before `parent` becomes the parent of `tasks` (T-21226): those in a project
+ * other than the parent's leave it. `null` when none does; a task without a project leaves nothing.
+ */
+export function parentOutsideProjectWarning(tasks: readonly TaskRecord[], parent: TaskRecord): string | null {
+  const leaving = tasks.filter((t) => t.project && !sameRef(t.project, parent.project))
+  if (leaving.length === 0) return null
+  const projects = Array.from(
+    new Set(leaving.map((t) => parseEntityPageName(t.project)?.ticketId ?? formatPageDisplayName(t.project!)))
+  )
+  const one = projects.length === 1
+  const who = tasks.length === 1 ? 'this task' : `${leaving.length} of the ${tasks.length} selected tasks`
+  return (
+    `Parent task not in Project${one ? '' : 's'} ${projects.join(', ')}. ` +
+    `Setting new parent will remove ${who} from ${one ? 'the project' : 'their projects'}.`
+  )
+}
 
 /**
  * Plans linking `added` to and unlinking `removed` from the Project or Task `target`

@@ -13,7 +13,7 @@ import {
   wouldCreateCycle,
 } from '../model/hierarchy'
 import { countMatchingGroupTasks, getParentTaskCandidates, groupFilteredTaskTree } from '../model/query'
-import { sameRef } from '../model/taskLinks'
+import { parentOutsideProjectWarning, sameRef } from '../model/taskLinks'
 import type {
   HubGroupBy,
   Priority,
@@ -49,6 +49,7 @@ import {
 } from './dateRange'
 import {
   assignParentTask,
+  latestEntity,
   openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
@@ -682,6 +683,11 @@ export function renderGroupedList(
           tasks: getParentTaskCandidates(store.getAllTasks(), selected, settings),
           currentParent: selected[0]?.parentTask ?? null,
           settings,
+          warningFor: (parent) =>
+            parentOutsideProjectWarning(
+              selected.map((t) => latestEntity(ctx, t)),
+              latestEntity(ctx, parent)
+            ),
           onSelect: (parent) => reportFailure(ctx, assignParentTask(ctx, selectedNames, parent)),
         })
       })

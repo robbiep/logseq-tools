@@ -4,6 +4,7 @@ import type { PluginSettings, TaskRecord } from '../model/types'
 import { resolveStatusDefinition } from '../model/workflows'
 import { createStatusIcon, createUiIcon } from './icons'
 import { ListNavigation } from './listNavigation'
+import { openPickerClearConfirm } from './pickerClearConfirm'
 import { createBasePopover } from './pickers'
 import { stopTypingEvents, type AnchorRect } from './popoverPosition'
 import { createPropertyActionBar, type PropertyDialogActions } from './propertyActions'
@@ -21,8 +22,9 @@ export function parentTaskText(parentRef: string, parent: TaskRecord | null): st
 /**
  * Single-select picker of a task's parent (T-21226), the Project picker's counterpart for tasks:
  * search, `No Parent` (hidden while searching), then `tasks` in the given order with the current
- * parent first and checked. Picking a row closes the picker and calls `onSelect`. Unlike projects,
- * tasks can number in the thousands, so rows are rendered in chunks.
+ * parent first and checked. Picking a row closes the picker and calls `onSelect`; when `warningFor`
+ * has a warning for it, only after the user confirmed that (cancelling returns to the picker). Tasks
+ * can number in the thousands, so rows are rendered in chunks.
  */
 export function openParentTaskPicker(
   doc: Document,
@@ -34,6 +36,8 @@ export function openParentTaskPicker(
     currentParent: string | null
     settings: PluginSettings
     onSelect: (parent: TaskRecord | null) => void
+    /** What to warn about before `parent` is set (`parentOutsideProjectWarning`), if anything. */
+    warningFor?: (parent: TaskRecord) => string | null
     /** Open button for the current parent (F1.6). */
     actions?: PropertyDialogActions | null
   }
@@ -102,8 +106,26 @@ export function openParentTaskPicker(
       btn.appendChild(check)
     }
     btn.addEventListener('click', () => {
-      close()
-      opts.onSelect(parent)
+      const select = () => {
+        close()
+        opts.onSelect(parent)
+      }
+      const warning = parent && opts.warningFor?.(parent)
+      if (!warning) {
+        select()
+        return
+      }
+      openPickerClearConfirm(doc, btn, {
+        name: 'Parent',
+        title: 'Set parent',
+        confirmLabel: 'Set parent',
+        message: warning,
+        hidden: 0,
+        onConfirm: select,
+        onClose: () => {
+          if (pop.isConnected) searchInput.focus()
+        },
+      })
     })
     return btn
   }

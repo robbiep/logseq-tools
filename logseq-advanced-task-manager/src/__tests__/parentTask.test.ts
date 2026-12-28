@@ -6,6 +6,7 @@ import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { countPopulatedEntityProperties } from '../model/customProperties'
 import { getParentTaskCandidates } from '../model/query'
+import { parentOutsideProjectWarning } from '../model/taskLinks'
 import type { TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
@@ -22,6 +23,8 @@ const picker = () => document.querySelector<HTMLElement>('.latm-parent-task-pick
 const options = () =>
   Array.from(picker()!.querySelectorAll('[data-latm-parent-task]')).map((r) => r.getAttribute('data-latm-parent-task'))
 const option = (id: string) => picker()!.querySelector<HTMLButtonElement>(`[data-latm-parent-task="${id}"]`)!
+const warning = () => document.querySelector('[data-latm-picker-clear-confirmation] .latm-option-edit-message')?.textContent
+const confirmWarning = () => document.querySelector<HTMLElement>('[data-latm-picker-clear-confirm]')!.click()
 const search = (query: string) => {
   const input = picker()!.querySelector('input')!
   input.value = query
@@ -52,6 +55,25 @@ describe('getParentTaskCandidates', () => {
 
   it('ends on a hand-made cycle', () => {
     expect(ids([a], [{ ...a, parentTask: b.originalName }, b, free])).toEqual(['T-4'])
+  })
+})
+
+describe('parentOutsideProjectWarning', () => {
+  const inProject = (numericId: number, project: string | null) => createTaskRecord({ numericId, project })
+  const parent = inProject(1, 'Projects/(P-1) Launch')
+
+  it('is null when no task leaves a project', () => {
+    expect(parentOutsideProjectWarning([inProject(2, 'projects/(p-1) launch'), inProject(3, null)], parent)).toBeNull()
+  })
+
+  it('counts only the selected tasks that leave, and names their projects', () => {
+    const tasks = [inProject(2, parent.project), inProject(3, 'Projects/(P-2) Site'), inProject(4, 'Projects/(P-3) App')]
+    expect(parentOutsideProjectWarning(tasks.slice(0, 2), parent)).toBe(
+      'Parent task not in Project P-2. Setting new parent will remove 1 of the 2 selected tasks from the project.'
+    )
+    expect(parentOutsideProjectWarning(tasks, parent)).toBe(
+      'Parent task not in Projects P-2, P-3. Setting new parent will remove 2 of the 3 selected tasks from their projects.'
+    )
   })
 })
 
@@ -130,6 +152,12 @@ describe('entry points', () => {
     expect(options()).toEqual(['', 'T-1', 'T-4'])
     option('T-4').click()
     // T-4 has no project, so the task leaves its own.
+    expect(warning()).toBe(
+      'Parent task not in Project P-1. Setting new parent will remove this task from the project.'
+    )
+    expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
+    confirmWarning()
+    expect(picker()).toBeNull()
     expect(ctx.mutations.updateTaskFields).toHaveBeenLastCalledWith(child.originalName, {
       parentTask: other.originalName,
       project: null,
@@ -149,6 +177,16 @@ describe('entry points', () => {
     expect(ctx.openPage).toHaveBeenCalledWith(parent.originalName, false)
   })
 
+  it('cancelling the warning saves nothing and returns to the picker', () => {
+    container.appendChild(renderEntityPropertiesTable(ctx, child))
+    parentRow()!.click()
+    option('T-4').click()
+    document.querySelector<HTMLElement>('[data-latm-picker-clear-cancel]')!.click()
+    expect(warning()).toBeUndefined()
+    expect(document.activeElement).toBe(picker()!.querySelector('input'))
+    expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
+  })
+
   it('Properties table: Empty without a parent, no row on Projects', () => {
     container.appendChild(renderEntityPropertiesTable(ctx, other))
     expect(parentRow()!.querySelector('.latm-props-value')!.textContent).toBe('Empty')
@@ -166,6 +204,7 @@ describe('entry points', () => {
     const item = (id: string) => document.querySelector<HTMLElement>(`[data-latm-menu-item="${id}"]`)!
     item('edit-properties').click()
     item('parent').click()
+    // T-4 has no project to leave: no warning.
     option('T-1').click()
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(other.originalName, {
       parentTask: parent.originalName,
@@ -239,6 +278,9 @@ describe('writes', () => {
     // T-3 is below a selected task.
     expect(options()).toEqual(['', 'T-4'])
     option('T-4').click()
+    expect(warning()).toContain('Project P-1. Setting new parent will remove 2 of the 2 selected tasks')
+    expect(links('T-1')).toEqual([null, P1])
+    confirmWarning()
     await vi.waitFor(() => expect(links('T-2')).toEqual([name('T-4'), P2]))
     expect(links('T-1')).toEqual([name('T-4'), P2])
     expect(links('T-3')).toEqual([name('T-2'), P2])
