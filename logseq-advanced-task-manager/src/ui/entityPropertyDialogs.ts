@@ -5,7 +5,7 @@ import type { EntityRecord, ProjectRecord, TaskRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
-import { dateRangeFieldsFor, type DateSide, type EntityDateField } from './dateRange'
+import { dateFieldsPatch, dateRangeFieldsFor, type DateSide, type EntityDateField } from './dateRange'
 import {
   createProjectInline,
   liveEntityLabels,
@@ -155,8 +155,7 @@ export function openEntityDatesDialog(
       onOpenDatePage: ctx.openPage,
       dateFormat: ctx.store.dateFormat,
       startOfWeek: ctx.store.startOfWeek,
-      onSelect: (s, formatted) => updateEntity(ctx, entity, { [fields[s]]: formatted }),
-      onClear: (s) => updateEntity(ctx, entity, { [fields[s]]: null }),
+      onChange: (patch) => updateEntity(ctx, entity, dateFieldsPatch(fields, patch)),
     })
   })
 }

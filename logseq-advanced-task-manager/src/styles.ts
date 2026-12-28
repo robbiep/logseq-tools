@@ -1294,6 +1294,52 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   display: none;
 }
 
+/* Time field: its list lies over the calendar, so the popover never changes size. */
+.latm-dp-time {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.2));
+}
+
+.latm-dp-time > svg {
+  flex: none;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-dp-time-input[aria-invalid='true'] {
+  border-color: #ef4444;
+}
+
+.latm-dp-time [data-latm-time-clear][hidden],
+.latm-dp-time-list[hidden] {
+  display: none;
+}
+
+.latm-dp-time-list {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% - 2px);
+  left: 10px;
+  right: 10px;
+  max-height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.35));
+  border-radius: 8px;
+  background: var(--ls-primary-background-color, #ffffff);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+
+.latm-dp-time-list > .latm-popover-item {
+  padding: 5px 8px;
+  font-size: 12.5px;
+}
+
 .latm-dp-cal-header {
   display: flex;
   align-items: center;
