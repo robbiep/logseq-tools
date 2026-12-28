@@ -7262,11 +7262,6 @@ ${tableLayoutCss()}
   font-weight: 600;
 }
 
-.latm-cal-tip-ticket {
-  flex-shrink: 0;
-  color: var(--ls-secondary-text-color, #64748b);
-}
-
 .latm-cal-tip-value {
   gap: 5px;
 }

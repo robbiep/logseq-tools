@@ -212,7 +212,7 @@ function tooltipLines(ctx: UiContext, entity: EntityRecord): TooltipLine[] {
   const { def } = statusOf(ctx, entity)
   const heading = el(doc, 'div', 'latm-cal-tip-heading')
   heading.append(
-    el(doc, 'span', 'latm-cal-tip-ticket', entity.ticketId),
+    el(doc, 'span', 'latm-ticket-pill', entity.ticketId),
     el(doc, 'span', 'latm-truncate', plainTitle(entity.title))
   )
   const withIcon = (icon: SVGSVGElement, text: string) => {
