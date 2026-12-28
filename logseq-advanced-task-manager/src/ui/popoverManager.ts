@@ -40,6 +40,8 @@ export const POPOVER_KEYS = {
   pageInfo: 'pageInfo',
   /** The Comments popover of task rows and project rows/cards (T-21183.5, `ui/commentsPopover.ts`). */
   comments: 'comments',
+  /** The Calendar's list of one day's items (T-21311, `ui/calendarView.ts`). */
+  calendarDay: 'calendarDay',
 } as const
 
 export interface PopoverFilterOptions {

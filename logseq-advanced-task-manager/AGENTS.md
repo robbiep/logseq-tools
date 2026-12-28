@@ -234,7 +234,7 @@ Preserve these contracts unless explicitly asked to change them:
   - Stored in `latm-hub-view` (`model/hubViewState.ts`): `hubViewState` (active Hub pane, status-group tab, layout `viewMode`, filters, grouping, sort, nested-subtask and `showClosedSubtasks` visibility across sessions;
     `showClosedSubtasks` is also stored per saved view, default `false`).
     `calendarMode` / `timelineZoom` (`ViewSubModes`, T-21310) go with every stored `viewMode` (Hub panes, saved views, `EntityListView`) and are omitted when default: always read them with `resolveViewSubModes` and store them through `normalizeViewSubModes`.
-    Where Calendar / Timeline can't be drawn (the compact Hub), draw `toRowLayout(viewMode)` and leave the state's `viewMode` alone.
+    Where Calendar / Timeline can't be drawn (Calendar: the compact Hub; Timeline: everywhere yet), draw `toShownLayout(viewMode, hasCalendar)` and leave the state's `viewMode` alone.
     In memory `hubViewState` stays on `GraphState`/`settings`, but `serializeGraphStateComment` never emits it and `mergeGraphStateForWrite` returns durable fields only.
     `store.updateGraphState()` routes by patch key: any non-`hubViewState` key → `latm-state` read-and-merge write;
     a changed `hubViewState` → `GraphStatePersistence.scheduleHubViewWrite` (500ms debounce, coalesced, last-writer-wins, own block, never appended to or rewriting `latm-state`;
@@ -540,6 +540,7 @@ Preserve these contracts unless explicitly asked to change them:
     `…` opens the deepest ancestor it holds;
     a single ancestor ends at its pill) and `firstFittingBreadcrumbIndex` (richest whose estimated width fits)
   - `calendarLayout.ts`: T-21310 Calendar positions: `layoutWeekRow` (Month weeks and the All-day strip, `+N more` counts), `layoutDayColumn` (overlapping blocks side by side)
+  - `calendarRange.ts`: T-21311 Calendar ranges: navigation, titles, time labels, first scroll position
   - `commentJson.ts`: HTML-comment-safe JSON serialization
   - `commentMarkdown.ts`: comment body Markdown → syntax tree, URL allowlist
   - `comments.ts`: Task/Project comment blocks: parse, serialize, containers, summaries
@@ -762,6 +763,8 @@ Preserve these contracts unless explicitly asked to change them:
   - `topbar.ts`: Injects the Tasks Hub icon button into Logseq's top navbar (`.cp__header > .r`), restored by `HostDomObserver.runScan`.
 - `src/ui/`: Vanilla TS components:
   - `bulkProgress.ts`: `BulkProgressDialog`: delayed warning dialog with summed progress across overlapping bulk operations, auto-closes, `Dismiss` button
+  - `calendarView.ts`: T-21311 Calendar layout of the Hub panes and the Tasks / Subtasks section.
+    Hosts own its session state (`CalendarViewState`), call `renderCalendarView` again for every change, and `clearCalendarView` / `clearCalendarViewsIn` before discarding it (they stop its clock)
   - `chips.ts`: removable chips and the type-then-Enter input of the Custom Properties tab
   - `commentBody.ts`: safe DOM rendering of a comment
   - `commentsPopover.ts`: comments button of rows/cards and its popover
@@ -808,6 +811,7 @@ Preserve these contracts unless explicitly asked to change them:
     there is no global close, so main-view navigation never closes a Right Sidebar item's popover;
     the headers pass only their session state (`ui`) and `scope()` (tasks, project, parent);
     below 560px `TASKS_SECTION_NARROW_RULES` drop the Filter / Display / Add labels, the compact header (`ENTITY_COMPACT_HEADER_RULES`, below 350px) starts the progress track at 44px, and at any width the track shrinks away before the `completed / total` count is cut
+  - `entityTooltip.ts`: delayed hover card of inline pills and Calendar items
   - `fitDom.ts`: DOM helpers shared by the fits: `px`, `chromeOf`, `measurerForStyle`, `observeElementResize`, `observeRowOf`, `describeMoreBadge`
   - `foldableSection.ts`: header with fold arrow, title and count, drawn like Logseq's Linked References
   - `groupedList.ts`: task rows carry no listeners: controls are tagged `data-latm-row-action` (`status`, `priority`, `date`, `labels`, `project-pick` (the whole project pill, like the Task header: no hover edit icon, no click-to-navigate;

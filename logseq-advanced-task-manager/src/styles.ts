@@ -6723,6 +6723,520 @@ ${tableLayoutCss()}
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
 }
 
+/* ---------- Calendar (T-21311, ui/calendarView.ts) ---------- */
+.latm-cal {
+  --latm-cal-line: color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.28)) 70%, transparent);
+  --latm-cal-gutter: 48px;
+  /* HOUR_HEIGHT. */
+  --latm-cal-hour: 48px;
+  --latm-cal-bg: var(--ls-primary-background-color, #ffffff);
+  /* Room left for the grid under the Hub's own bars. */
+  --latm-cal-max-height: clamp(320px, calc(100vh - 280px), 860px);
+  container: latm-cal / inline-size;
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  color: var(--ls-primary-text-color, inherit);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.latm-cal-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--latm-cal-line);
+}
+
+.latm-cal-nav {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.latm-cal-range {
+  margin-right: auto;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.latm-cal-modes .latm-seg-btn {
+  padding: 2px 9px;
+  font-size: 12px;
+}
+
+.latm-cal-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.latm-cal-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+.latm-cal:not([data-latm-cal-mode="month"]) .latm-cal-scroll {
+  max-height: var(--latm-cal-max-height);
+}
+
+.latm-cal-drawer {
+  flex: 0 0 230px;
+  box-sizing: border-box;
+  max-height: var(--latm-cal-max-height);
+  overflow-y: auto;
+  padding: 6px;
+  border-left: 1px solid var(--latm-cal-line);
+}
+
+.latm-cal-drawer-empty {
+  padding: 10px 6px;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+/* Narrow: the drawer goes above the grid, which scrolls sideways instead of squeezing its days. */
+@container latm-cal (width < 640px) {
+  .latm-cal-main {
+    flex-direction: column;
+  }
+
+  .latm-cal-drawer {
+    order: -1;
+    flex: 0 0 auto;
+    max-height: 150px;
+    border-left: none;
+    border-bottom: 1px solid var(--latm-cal-line);
+  }
+}
+
+/* Detail pages: as high as CALENDAR_MAX_HEIGHT_PX (ui/entityTasksSection.ts), or as the calendar itself. */
+.latm-tasks-section[data-latm-tasks-calendar] .latm-tasks-scroll {
+  max-height: none;
+  overflow: clip;
+}
+
+.latm-tasks-section[data-latm-tasks-calendar]:not([data-latm-tasks-unfurled]) .latm-cal {
+  height: 480px;
+}
+
+.latm-tasks-section[data-latm-tasks-calendar] .latm-cal {
+  --latm-cal-max-height: none;
+}
+
+/* Day and Week: every row has the hours' gutter, then one column per day. */
+.latm-cal-days {
+  min-width: calc(var(--latm-cal-gutter) + var(--latm-cal-cols) * 88px);
+}
+
+.latm-cal-day-names,
+.latm-cal-all-day,
+.latm-cal-hours {
+  display: grid;
+  grid-template-columns: var(--latm-cal-gutter) repeat(var(--latm-cal-cols), minmax(0, 1fr));
+}
+
+/* The extra pixel hides what shows above a pinned row at fractional scroll positions. */
+.latm-cal-head,
+.latm-cal-month-names {
+  position: sticky;
+  top: -1px;
+}
+
+.latm-cal-head {
+  padding-top: 1px;
+  z-index: 5;
+  background: var(--latm-cal-bg);
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.28));
+}
+
+.latm-cal-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  background: var(--latm-cal-bg);
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 10.5px;
+}
+
+.latm-cal-day-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 0;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-cal-day-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 999px;
+  color: var(--ls-primary-text-color, inherit);
+  font-weight: 600;
+}
+
+.latm-cal-day-number-today {
+  background: var(--ls-link-text-color, #3b82f6);
+  color: #ffffff;
+}
+
+.latm-cal-all-day {
+  border-top: 1px solid var(--latm-cal-line);
+}
+
+.latm-cal-all-day-label {
+  padding: 5px 4px 0 0;
+  font-size: 10px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.latm-cal-all-day-label .latm-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  white-space: nowrap;
+}
+
+/* Expanded, a very deep strip scrolls itself: the hours stay reachable under it. */
+.latm-cal-all-day-grid {
+  grid-column: 2 / -1;
+  display: grid;
+  grid-template-columns: repeat(var(--latm-cal-cols), minmax(0, 1fr));
+  grid-auto-rows: 21px;
+  align-content: start;
+  box-sizing: border-box;
+  min-height: 25px;
+  max-height: 220px;
+  padding: 2px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background-image: linear-gradient(to right, var(--latm-cal-line) 1px, transparent 1px);
+  background-size: calc(100% / var(--latm-cal-cols)) 100%;
+}
+
+.latm-cal-hours {
+  height: calc(24 * var(--latm-cal-hour));
+}
+
+.latm-cal-hour-label {
+  position: absolute;
+  right: 6px;
+  transform: translateY(-50%);
+}
+
+.latm-cal-column {
+  position: relative;
+  border-left: 1px solid var(--latm-cal-line);
+  background-image: linear-gradient(to bottom, var(--latm-cal-line) 1px, transparent 1px);
+  background-size: 100% var(--latm-cal-hour);
+}
+
+.latm-cal-column.latm-cal-today {
+  background-color: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 4%, transparent);
+}
+
+.latm-cal-now-line {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 3;
+  height: 2px;
+  margin-top: -1px;
+  background: #ef4444;
+  pointer-events: none;
+}
+
+.latm-cal-now-line::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: inherit;
+}
+
+.latm-cal-now-badge {
+  position: absolute;
+  right: 3px;
+  z-index: 1;
+  transform: translateY(-50%);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #ef4444;
+  color: #ffffff;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* Month: the day cells span their week's rows, behind its items. */
+.latm-cal-month {
+  min-width: 560px;
+}
+
+.latm-cal-month-names,
+.latm-cal-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.latm-cal-month-names {
+  z-index: 2;
+  padding: 6px 0 5px;
+  background: var(--latm-cal-bg);
+  color: var(--ls-secondary-text-color, #64748b);
+  text-align: center;
+}
+
+/* Day number, MONTH_TRACKS lines, the "+N more" line. */
+.latm-cal-week {
+  grid-template-rows: 26px repeat(5, 21px) 3px;
+  border-top: 1px solid var(--latm-cal-line);
+}
+
+.latm-cal-cell {
+  grid-row: 1 / -1;
+  min-width: 0;
+  padding: 3px 4px;
+}
+
+.latm-cal-cell + .latm-cal-cell {
+  border-left: 1px solid var(--latm-cal-line);
+}
+
+.latm-cal-cell-outside {
+  background: color-mix(in srgb, var(--ls-secondary-background-color, rgba(148, 163, 184, 0.1)) 55%, transparent);
+}
+
+.latm-cal-cell-outside > .latm-cal-day-number:not(.latm-cal-day-number-today) {
+  opacity: 0.45;
+}
+
+.latm-cal-more {
+  position: relative;
+  min-width: 0;
+  margin: 1px 3px;
+  padding: 0 5px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  font: inherit;
+  font-size: 11px;
+  line-height: 19px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.latm-cal-more:hover,
+.latm-cal-more[aria-expanded="true"] {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
+  color: var(--ls-primary-text-color, inherit);
+}
+
+/* Items. --latm-cal-color is the status color. */
+.latm-cal-item {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 5px;
+  font-size: 11.5px;
+  cursor: pointer;
+  outline: none;
+}
+
+.latm-cal-item-line,
+.latm-cal-details {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.latm-cal-item :is(.latm-cal-status, .latm-cal-title) {
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.latm-cal-status {
+  display: inline-flex;
+  flex-shrink: 0;
+  border-radius: 50%;
+}
+
+.latm-cal-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-cal :is(button):focus-visible,
+.latm-cal-day-popover button:focus-visible {
+  outline: 2px solid var(--ls-link-text-color, #3b82f6);
+  outline-offset: -1px;
+}
+
+.latm-cal-flag {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--latm-cal-color);
+}
+
+.latm-cal-time,
+.latm-cal-ticket,
+.latm-cal-detail {
+  flex-shrink: 0;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* Squeezed, a short block gives up its time before its title. */
+.latm-cal-item-block > .latm-cal-item-line > .latm-cal-time {
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.latm-cal-item-block .latm-cal-title {
+  flex: 1 1 auto;
+}
+
+.latm-cal-project {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.latm-cal-item-closed {
+  opacity: 0.55;
+}
+
+.latm-cal-item-closed .latm-cal-title {
+  text-decoration: line-through;
+}
+
+.latm-cal-item-block > .latm-cal-item-line {
+  line-height: 17px;
+}
+
+.latm-cal-item:is(.latm-cal-item-bar, .latm-cal-item-entry) {
+  align-self: start;
+  margin: 1px 3px;
+  padding: 0 4px;
+  height: 19px;
+  line-height: 19px;
+}
+
+.latm-cal-item-bar,
+.latm-cal-item-block {
+  border-left: 3px solid var(--latm-cal-color);
+  background: color-mix(in srgb, var(--latm-cal-color) 15%, var(--ls-primary-background-color, #ffffff));
+}
+
+.latm-cal-item:is(.latm-cal-item-bar, .latm-cal-item-block):hover {
+  background: color-mix(in srgb, var(--latm-cal-color) 25%, var(--ls-primary-background-color, #ffffff));
+}
+
+.latm-cal-item:is(.latm-cal-item-entry, .latm-cal-item-row):hover {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+}
+
+/* A bar going on in the row before or after ends square at the edge. */
+.latm-cal-item-bar[data-latm-cal-continues-before] {
+  margin-left: 0;
+  border-left: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.latm-cal-item-bar[data-latm-cal-continues-after] {
+  margin-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* A deadline alone is a marker on its day, not a bar of work. */
+.latm-cal-item-bar[data-latm-cal-milestone="deadline"] {
+  border: 1px dashed color-mix(in srgb, var(--latm-cal-color) 65%, transparent);
+  background: transparent;
+  line-height: 17px;
+}
+
+.latm-cal-item-block {
+  position: absolute;
+  z-index: 1;
+  padding: 1px 4px;
+  /* Keeps side-by-side blocks apart. */
+  box-shadow: 0 0 0 1px var(--latm-cal-bg);
+}
+
+/* No end was set: the block's length is only a default. */
+.latm-cal-item-block[data-latm-cal-anchor="start"] {
+  border-bottom: 2px dotted color-mix(in srgb, var(--latm-cal-color) 60%, transparent);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* Due at its bottom edge. */
+.latm-cal-item-block[data-latm-cal-anchor="deadline"] {
+  border-bottom: 2px solid var(--latm-cal-color);
+}
+
+.latm-cal-item-block > .latm-cal-time {
+  display: block;
+  line-height: 14px;
+}
+
+.latm-cal-item-row {
+  padding: 4px 6px;
+}
+
+.latm-cal-day-popover {
+  width: 290px;
+}
+
+.latm-cal-day-list {
+  max-height: min(340px, 60vh);
+  padding: 0 6px 8px;
+  overflow-y: auto;
+}
+
+/* Above the day list, whose items have it too. */
+.latm-tooltip[data-latm-mount="calendar-tooltip"] {
+  z-index: 10070;
+  max-width: 320px;
+}
+
+.latm-tooltip[data-latm-mount="calendar-tooltip"] .latm-tooltip-val {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Task/Project detail view in the Right Sidebar (B2.5) ---------- */
 #right-sidebar .latm-entity-compact {
   min-width: 0;
