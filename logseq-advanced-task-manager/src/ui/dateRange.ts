@@ -11,12 +11,15 @@
  * control: both unset `<calendar> —`; one unset `Dec 16 → <calendar> —` (or the reverse);
  * both set `Dec 16 → Dec 31, 2026`, no icon.
  *
+ * A timed side adds its 24h time (`Dec 28, 14:00`). When both sides are timed on the same day, the
+ * second shows its time alone (`Dec 28, 09:00 → 10:30`) and keeps the day in `DATE_DAY_ATTR`.
+ *
  * Each side is a span tagged `data-latm-date-side="first|second"`, so a click handler can open
  * the dual picker (`openDateRangePicker`) on the side the user clicked (`dateSideFromTarget`);
  * anything else (icon, arrow, `Dates`) opens it on the delivery side (`second`).
  */
 import type { EntityType, ProjectRecord, TaskRecord } from '../model/types'
-import { formatShortDateDisplay, parsePlaintextDate } from '../model/dates'
+import { formatEntityDateDisplay, formatTimeOfDay, isSameDay, parseEntityDateTime } from '../model/dates'
 import type { DateSide } from './datePicker'
 import { createUiIcon } from './icons'
 
@@ -78,6 +81,12 @@ const DATE_LABEL_ATTR = 'data-latm-date-label'
 /** Attribute on an interactive control naming the half under the pointer (`first` | `second`). */
 export const DATE_HOVER_SIDE_ATTR = 'data-latm-hover-side'
 
+/**
+ * On a second side condensed to its time: the day left out (`Dec 28, `). The header pill's compact
+ * form, which hides the first side, shows it again (CSS `::before`, `ui/headerLabelsFit.ts`).
+ */
+export const DATE_DAY_ATTR = 'data-latm-date-day'
+
 /** Short form of `Tomorrow`, used when the full word would push the other side into truncation. */
 const TOMORROW_SHORT = 'Tom…'
 
@@ -108,11 +117,11 @@ export function createDateRangeContent(doc: Document, opts: DateRangeContentOpti
   }
   // `Tomorrow` next to a full date with its year (`Dec 31, 2027`) is shortened to `Tom`, so the
   // range still fits the Hub's Dates column instead of cutting the other date off.
-  let firstText = opts.first ? shortRangeStart(opts.first, opts.second, opts.dateFormat) : ''
-  let secondText = opts.second ? formatShortDateDisplay(opts.second, undefined, opts.dateFormat) : ''
-  const hasYear = (text: string) => /, \d{4}$/.test(text)
-  if (firstText === 'Tomorrow' && hasYear(secondText)) firstText = TOMORROW_SHORT
-  if (secondText === 'Tomorrow' && hasYear(firstText)) secondText = TOMORROW_SHORT
+  const texts = rangeTexts(opts.first, opts.second, opts.dateFormat)
+  let { first: firstText, second: secondText } = texts
+  const hasYear = (text: string) => /, \d{4}( \d{2}:\d{2})?$/.test(text)
+  if (hasYear(secondText)) firstText = firstText.replace(/^Tomorrow\b/, TOMORROW_SHORT)
+  if (hasYear(firstText)) secondText = secondText.replace(/^Tomorrow\b/, TOMORROW_SHORT)
   const sideEl = (side: DateSide, raw: string | null | undefined) => {
     const el = doc.createElement('span')
     el.className = raw ? 'latm-date-range-side latm-tabular-nums' : 'latm-date-range-side latm-date-range-unset'
@@ -121,6 +130,7 @@ export function createDateRangeContent(doc: Document, opts: DateRangeContentOpti
       el.setAttribute(DATE_LABEL_ATTR, `${side === 'first' ? opts.fields.firstLabel : opts.fields.secondLabel} Date`)
     }
     el.textContent = !raw ? '—' : side === 'first' ? firstText : secondText
+    if (side === 'second' && texts.secondDay) el.setAttribute(DATE_DAY_ATTR, texts.secondDay)
     if (!raw && marker && iconSize > 0) {
       el.classList.add('latm-date-range-unset-marked')
       el.prepend(icon())
@@ -136,25 +146,36 @@ export function createDateRangeContent(doc: Document, opts: DateRangeContentOpti
 }
 
 /**
- * The first side's short date, without its year when both sides fall in the same year that is
- * not the current one (`Dec 15 → Dec 31, 2027`): the second side still names it, and the range
- * fits the table's Dates column.
+ * Both sides' short texts (`''` when unset).
+ * - Timed on the same day: the second is its time alone, `secondDay` the day it leaves out.
+ * - Otherwise the first drops its year when both fall in the same year that is not the current one
+ *   (`Dec 15 → Dec 31, 2027`): the second still names it, and the range fits the table's Dates column.
  */
-function shortRangeStart(first: string | null | undefined, second: string | null | undefined, dateFormat: string): string {
-  if (!first) return ''
+function rangeTexts(
+  first: string | null | undefined,
+  second: string | null | undefined,
+  dateFormat: string
+): { first: string; second: string; secondDay?: string } {
   const today = new Date()
-  const text = formatShortDateDisplay(first, today, dateFormat)
-  const a = parsePlaintextDate(first, today, dateFormat)
-  const b = second ? parsePlaintextDate(second, today, dateFormat) : null
-  if (!a || !b || a.getFullYear() !== b.getFullYear()) return text
-  const suffix = `, ${a.getFullYear()}`
-  return text.endsWith(suffix) ? text.slice(0, -suffix.length) : text
+  const a = parseEntityDateTime(first, today, dateFormat)
+  const b = parseEntityDateTime(second, today, dateFormat)
+  const secondText = formatEntityDateDisplay(second, today, dateFormat)
+  if (a?.hasTime && b?.hasTime && isSameDay(a.date, b.date)) {
+    const time = formatTimeOfDay(b.date)
+    return {
+      first: formatEntityDateDisplay(first, today, dateFormat),
+      second: time,
+      secondDay: secondText.slice(0, -time.length),
+    }
+  }
+  const omitYear = Boolean(a && b && a.date.getFullYear() === b.date.getFullYear())
+  return { first: formatEntityDateDisplay(first, today, dateFormat, { omitYear }), second: secondText }
 }
 
 /** Tooltip / accessible name: `Set dates`, or `Scheduled: Dec 15 → Due: —`. */
 export function dateRangeTitle(fields: DateRangeFields, values: DateRangeValues, dateFormat: string): string {
   if (isDateRangeEmpty(values)) return 'Set dates'
-  const show = (raw: string | null | undefined) => (raw ? formatShortDateDisplay(raw, undefined, dateFormat) : '—')
+  const show = (raw: string | null | undefined) => (raw ? formatEntityDateDisplay(raw, undefined, dateFormat) : '—')
   return `${fields.firstLabel}: ${show(values.first)} → ${fields.secondLabel}: ${show(values.second)}`
 }
 
@@ -192,7 +213,8 @@ export function dateRangeControlOf(target: EventTarget | null | undefined): HTML
 
 /**
  * The half of a control holding at least one date that `clientX` falls in (`first`: the left
- * 50%), or `null` for an empty control or one without layout (e.g. jsdom).
+ * 50%, or up to the arrow when the second side is condensed to its time and so much narrower than
+ * the first), or `null` for an empty control or one without layout (e.g. jsdom).
  */
 function sideAtPoint(control: HTMLElement, clientX: number): DateSide | null {
   if (!control.querySelector(`[${DATE_SIDE_ATTR}]`)) return null
@@ -207,7 +229,12 @@ function sideAtPoint(control: HTMLElement, clientX: number): DateSide | null {
   if (sides.length === 1) return sides[0].getAttribute(DATE_SIDE_ATTR) === 'first' ? 'first' : 'second'
   const rect = control.getBoundingClientRect()
   if (rect.width <= 0) return null
-  return clientX < rect.left + rect.width / 2 ? 'first' : 'second'
+  let boundary = rect.left + rect.width / 2
+  if (control.querySelector(`[${DATE_DAY_ATTR}]`)) {
+    const arrow = control.querySelector('.latm-date-range-arrow')?.getBoundingClientRect()
+    if (arrow && arrow.width > 0) boundary = arrow.left + arrow.width / 2
+  }
+  return clientX < boundary ? 'first' : 'second'
 }
 
 /**
@@ -315,7 +342,7 @@ export function createRowDateCompactButton(doc: Document, opts: RowDateRangeButt
   el.className = 'latm-date-range-side latm-tabular-nums'
   el.setAttribute(DATE_SIDE_ATTR, side)
   el.setAttribute(DATE_LABEL_ATTR, `${side === 'first' ? opts.fields.firstLabel : opts.fields.secondLabel} Date`)
-  el.textContent = formatShortDateDisplay(raw, undefined, opts.dateFormat)
+  el.textContent = formatEntityDateDisplay(raw, undefined, opts.dateFormat)
   btn.append(createUiIcon(doc, 'calendar', 11), el)
   return btn
 }

@@ -1,11 +1,15 @@
 import {
-  formatJournalDateLink,
+  formatEntityDateLink,
   formatLogseqDate,
   getMonthCalendarGrid,
   getMonthTitle,
   getWeekdayShortHeaders,
   isSameDay,
+  parseEntityDateTime,
   parsePlaintextDate,
+  parseTimeOfDay,
+  unwrapEntityDate,
+  type EntityDateTime,
 } from '../model/dates'
 import { createUiIcon } from './icons'
 import { createPropertyActionButtons } from './propertyActions'
@@ -19,6 +23,13 @@ export interface DatePickerOptions {
   /** Graph `preferredDateFormat`; used both to parse typed/current values and to format the result. */
   dateFormat: string
   startOfWeek: number
+  /**
+   * Accept a time with the date (`tomorrow 2pm`, `Dec 28 14:30`) and report it after the link
+   * (`[[<date>]] HH:mm`). Set for the built-in dates (always by `openDateRangePicker`); custom `date`
+   * properties are date-only. Until T-21309 adds a time control, typing is how a time is set or
+   * removed: a calendar day or quick action keeps the time the input shows.
+   */
+  allowTime?: boolean
   onSelect: (formattedLink: string) => void
   onClear: () => void
   onClose?: () => void
@@ -51,7 +62,7 @@ export interface DateRangePickerSide {
  * `×` clears the active side and keeps the picker open (U-52). Both report the side.
  */
 export interface DateRangePickerOptions
-  extends Omit<DatePickerOptions, 'currentRaw' | 'onSelect' | 'onClear'> {
+  extends Omit<DatePickerOptions, 'currentRaw' | 'allowTime' | 'onSelect' | 'onClear'> {
   first: DateRangePickerSide
   second: DateRangePickerSide
   initialSide: DateSide
@@ -92,6 +103,7 @@ export function openDateRangePicker(
     anchor,
     {
       ...opts,
+      allowTime: true,
       currentRaw: opts[side].currentRaw,
       onSelect: (link) => opts.onSelect(side, link),
       onClear: () => {
@@ -129,9 +141,17 @@ function openPicker(
 
   const today = new Date()
   let currentRaw = opts.currentRaw
-  let initialDate = parsePlaintextDate(currentRaw, today, opts.dateFormat)
-  let selectedDate: Date | null = initialDate
-  const initialView = initialDate || today
+  const parseValue = (raw: string | null, reference = today): EntityDateTime | null => {
+    if (opts.allowTime) return parseEntityDateTime(raw, reference, opts.dateFormat)
+    const date = parsePlaintextDate(raw, reference, opts.dateFormat)
+    return date && { date, hasTime: false }
+  }
+  /** The stored value; a time typed alone (`14:00`) applies to its day, else to today. */
+  let stored = parseValue(currentRaw)
+  const parseTyped = (raw: string) =>
+    parseValue(raw, stored && parseTimeOfDay(raw) ? stored.date : today)
+  let selectedDate: Date | null = stored?.date ?? null
+  const initialView = selectedDate || today
   let viewYear = initialView.getFullYear()
   let viewMonth = initialView.getMonth()
 
@@ -194,9 +214,8 @@ function openPicker(
   const input = doc.createElement('input')
   input.type = 'text'
   input.className = 'latm-dp-input forbid-edit'
-  input.placeholder = 'today, tomorrow, +3d, Dec 1...'
-  const rawInputValue = (raw: string | null) => (raw ?? '').trim().replace(/^\[\[(.+)\]\]$/, '$1')
-  input.value = rawInputValue(currentRaw)
+  input.placeholder = opts.allowTime ? 'today, tomorrow 2pm, Dec 1 14:00...' : 'today, tomorrow, +3d, Dec 1...'
+  input.value = unwrapEntityDate(currentRaw)
 
   /**
    * U-52: `×` clears the stored date (active side in range mode) without closing the picker.
@@ -211,7 +230,7 @@ function openPicker(
   clearBtn.appendChild(createUiIcon(doc, 'close', 12))
   const syncClearBtn = () => {
     clearBtn.hidden = !currentRaw
-    const label = currentRaw ? `Remove ${rawInputValue(currentRaw)}` : 'Remove date'
+    const label = currentRaw ? `Remove ${unwrapEntityDate(currentRaw)}` : 'Remove date'
     clearBtn.setAttribute('aria-label', label)
     clearBtn.title = label
   }
@@ -293,14 +312,24 @@ function openPicker(
     opts.onClose?.()
   }
 
-  const commitDate = (d: Date) => {
+  const commit = (value: EntityDateTime) => {
     close()
-    opts.onSelect(formatJournalDateLink(d, opts.dateFormat))
+    opts.onSelect(formatEntityDateLink(value, opts.dateFormat))
   }
 
-  const updateOpenBtn = (parsed: Date | null, rawText: string) => {
+  /** A picked day, at the time the input shows, if any. */
+  const commitDate = (day: Date) => {
+    const shown = parseTyped(input.value)
+    if (!shown?.hasTime) return commit({ date: day, hasTime: false })
+    const date = new Date(shown.date)
+    date.setFullYear(day.getFullYear(), day.getMonth(), day.getDate())
+    commit({ date, hasTime: true })
+  }
+
+  /** The journal page is the date alone, without the time. */
+  const updateOpenBtn = (parsed: EntityDateTime | null, rawText: string) => {
     openPage =
-      !inputEdited && rawText.trim() && parsed ? formatLogseqDate(parsed, opts.dateFormat) : null
+      !inputEdited && rawText.trim() && parsed ? formatLogseqDate(parsed.date, opts.dateFormat) : null
     if (openBtn) openBtn.hidden = !openPage
   }
 
@@ -308,7 +337,7 @@ function openPicker(
     opts.onClear()
     currentRaw = null
     syncClearBtn()
-    initialDate = null
+    stored = null
     selectedDate = null
     inputEdited = false
     input.value = ''
@@ -366,12 +395,12 @@ function openPicker(
 
   input.addEventListener('input', () => {
     inputEdited = true
-    const parsed = parsePlaintextDate(input.value, today, opts.dateFormat)
+    const parsed = parseTyped(input.value)
     updateOpenBtn(parsed, input.value)
     if (parsed) {
-      selectedDate = parsed
-      viewYear = parsed.getFullYear()
-      viewMonth = parsed.getMonth()
+      selectedDate = parsed.date
+      viewYear = parsed.date.getFullYear()
+      viewMonth = parsed.date.getMonth()
       renderGrid()
     }
   })
@@ -386,10 +415,8 @@ function openPicker(
         opts.onClear()
         return
       }
-      const parsed = parsePlaintextDate(raw, today, opts.dateFormat)
-      if (parsed) {
-        commitDate(parsed)
-      }
+      const parsed = parseTyped(raw)
+      if (parsed) commit(parsed)
     } else if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -429,22 +456,22 @@ function openPicker(
     if (!range) return
     currentRaw = range.onSwitch(side)
     syncClearBtn()
-    initialDate = parsePlaintextDate(currentRaw, today, opts.dateFormat)
-    selectedDate = initialDate
-    const view = initialDate || today
+    stored = parseValue(currentRaw)
+    selectedDate = stored?.date ?? null
+    const view = selectedDate || today
     viewYear = view.getFullYear()
     viewMonth = view.getMonth()
     inputEdited = false
-    input.value = rawInputValue(currentRaw)
+    input.value = unwrapEntityDate(currentRaw)
     markActiveSide(side)
-    updateOpenBtn(initialDate, input.value)
+    updateOpenBtn(stored, input.value)
     renderGrid()
     input.focus()
     input.select()
   }
 
   if (range) markActiveSide(range.initialSide)
-  updateOpenBtn(initialDate, input.value)
+  updateOpenBtn(stored, input.value)
   renderGrid()
 
   const onOutside = (e: MouseEvent) => {

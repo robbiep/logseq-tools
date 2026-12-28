@@ -13,6 +13,7 @@ import {
   HEADER_FIT_RANK,
   headerLabelsMinWidth,
   markHeaderDatesFit,
+  readHeaderLabelsLayout,
   markHeaderNoProjectFit,
   markHeaderProjectFit,
   markHeaderTextFit,
@@ -413,6 +414,25 @@ describe('header labels pill fit (U-69)', () => {
     // The hidden side's hover state went with it.
     expect(dates.hasAttribute('data-latm-hover-side')).toBe(false)
     expect(dates.title).toBe('')
+  })
+
+  it('makes room for the day a condensed second date shows again in the compact form (T-21308)', () => {
+    const compactWidth = (dayAttr: string) => {
+      const bar = document.createElement('div')
+      const dates = document.createElement('button')
+      dates.innerHTML =
+        `<i></i><span data-latm-date-side="first">Dec 1, 09:00</span><span class="latm-date-range-arrow">→</span><span data-latm-date-side="second"${dayAttr}>10:30</span>`
+      markHeaderDatesFit(dates)
+      const { pill } = createHeaderLabelsPill(document, { labels: ['Backend'], colorOf: () => '#3b82f6', onEdit: vi.fn() })
+      bar.append(dates, pill)
+      document.body.appendChild(bar)
+      rects.set(bar, rect(0, 500))
+      rects.set(dates, rect(0, 140))
+      rects.set(dates.children[1]!, rect(0, 80))
+      rects.set(dates.children[2]!, rect(0, 12))
+      return readHeaderLabelsLayout(pill)!.pills[0]!.compact
+    }
+    expect(compactWidth(' data-latm-date-day="Dec 1, "')).toBeGreaterThan(compactWidth(''))
   })
 
   it('stays on the row when it has no room: every label elided into +N, never a second line (RED-3)', () => {

@@ -1,4 +1,5 @@
 import { pickCustomPropertyRawValues } from './customProperties'
+import { unwrapEntityDate } from './dates'
 import { isLatmBlock1Line, parseBlock1Meta, serializeBlock1MetaComment, type Block1Meta } from './latmBlock1'
 import { camelToKebabKey, replaceTopLevelWikiLinks, stripWikiLink, toWikiLink } from './naming'
 import type { EntityRecord, Priority } from './types'
@@ -101,6 +102,18 @@ function parsePageLinkValue(raw: unknown): string | null {
   return cleaned || null
 }
 
+/**
+ * A built-in date (`scheduled`, `due`, `start-date`, `target-date`) as `<date>` or `<date> HH:mm`
+ * (`unwrapEntityDate`): the time sits after the journal link, so it is not a plain page link value.
+ */
+function parseDateValue(raw: unknown): string | null {
+  for (const item of Array.isArray(raw) ? raw : [raw]) {
+    const cleaned = item ? unwrapEntityDate(String(item)) : ''
+    if (cleaned) return cleaned
+  }
+  return null
+}
+
 /** Logseq page properties (camelCase keys, as the plugin API reports them) with kebab-case keys. */
 export function normalizePropertyObject(
   rawObj: Record<string, unknown> | undefined | null
@@ -142,8 +155,8 @@ export function parseTaskProperties(
     status,
     project: parsePageLinkValue(getVal('project')),
     priority: normalizePriority(getVal('priority') ? String(getVal('priority')) : undefined),
-    scheduled: parsePageLinkValue(getVal('scheduled')),
-    due: parsePageLinkValue(getVal('due')),
+    scheduled: parseDateValue(getVal('scheduled')),
+    due: parseDateValue(getVal('due')),
     parentTask: parsePageLinkValue(getVal('parent-task')),
     labels: parseLabelsValue(getVal('labels')),
     createdAt: parsePageLinkValue(getVal('created')),
@@ -215,8 +228,8 @@ export function parseProjectProperties(
   return {
     status,
     priority: normalizePriority(getVal('priority') ? String(getVal('priority')) : undefined),
-    startDate: parsePageLinkValue(getVal('start-date')),
-    targetDate: parsePageLinkValue(getVal('target-date')),
+    startDate: parseDateValue(getVal('start-date')),
+    targetDate: parseDateValue(getVal('target-date')),
     labels: parseLabelsValue(getVal('labels')),
     createdAt: parsePageLinkValue(getVal('created')),
     editedAt: parsePageLinkValue(getVal('edited')),

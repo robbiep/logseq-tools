@@ -31,7 +31,7 @@ import {
   readCustomPropertyValue,
   serializeCustomPropertyValue,
 } from '../model/customProperties'
-import { formatShortDateDisplay } from '../model/dates'
+import { formatEntityDateDisplay } from '../model/dates'
 import type {
   CustomPropertyDef,
   EntityType,
@@ -167,8 +167,8 @@ export function createModalPriorityField(
 
 /**
  * Date trigger + date picker in the graph's `dateFormat` / `startOfWeek` (quick picks,
- * natural-language entry, Clear). The value is the `[[<journal date>]]` link the picker returns,
- * or null (`No date`).
+ * natural-language entry with an optional time, Clear). The value is the `[[<journal date>]]` or
+ * `[[<journal date>]] HH:mm` string the picker returns, or null (`No date`).
  */
 export function createModalDateField(
   ctx: UiContext,
@@ -183,12 +183,13 @@ export function createModalDateField(
       b.classList.toggle('latm-picker-trigger-muted', !value)
       b.append(
         createUiIcon(doc, 'calendar', 13),
-        triggerLabel(doc, value ? formatShortDateDisplay(value, undefined, store.dateFormat) : 'No date')
+        triggerLabel(doc, value ? formatEntityDateDisplay(value, undefined, store.dateFormat) : 'No date')
       )
     },
     (anchor) =>
       openDatePicker(doc, toAnchorRect(anchor), {
         currentRaw: value,
+        allowTime: true,
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
         onSelect: (formatted) => {

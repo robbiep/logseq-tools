@@ -1938,6 +1938,11 @@ button.latm-date-range:is(.latm-text-danger, .latm-meta-pill-overdue)[data-latm-
   display: none;
 }
 
+/* The second date condensed to its time names its day again while the first date is hidden. */
+.latm-meta-bar-single > .latm-meta-pill[data-latm-fit-compact] > [data-latm-date-day]::before {
+  content: attr(data-latm-date-day);
+}
+
 .latm-meta-bar-single > .latm-meta-pill[data-latm-fit-vanishing] {
   overflow: hidden;
 }

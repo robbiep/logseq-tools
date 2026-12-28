@@ -15,10 +15,11 @@ import {
   type CommentsSummary,
 } from '../model/comments'
 import {
-  formatJournalDateLink,
+  formatEntityDateLink,
   formatTimestamp,
   formatTimestampWithSeconds,
-  parsePlaintextDate,
+  parseEntityDateTime,
+  unwrapEntityDate,
 } from '../model/dates'
 import {
   customPropertyKeyRenameMaps,
@@ -973,17 +974,15 @@ export class EntityMutations {
   }
 
   /**
-   * Convert user or picker input into a journal link in the graph's date format.
-   * Idempotent: parsing honours that same format, so an already formatted link is
+   * Convert user or picker input into a built-in date value in the graph's date format:
+   * `[[<Journal Date>]]`, or `[[<Journal Date>]] HH:mm` when it names a time.
+   * Idempotent: parsing honours that same format, so an already formatted value is
    * returned unchanged. Unrecognized input is passed through trimmed.
    */
   public normalizeDateInput(raw: string | null | undefined): string | null {
     if (!raw || !raw.trim()) return null
-    const parsed = parsePlaintextDate(raw, new Date(), this.store.dateFormat)
-    if (parsed) {
-      return formatJournalDateLink(parsed, this.store.dateFormat)
-    }
-    return raw.trim()
+    const parsed = parseEntityDateTime(raw, new Date(), this.store.dateFormat)
+    return parsed ? formatEntityDateLink(parsed, this.store.dateFormat) : raw.trim()
   }
 
   public async createTask(
@@ -1548,13 +1547,13 @@ export class EntityMutations {
     }
     if (patch.scheduled !== undefined) {
       propUpdates.scheduled = patch.scheduled ? this.normalizeDateInput(patch.scheduled) : null
-      if (stripWikiLink(propUpdates.scheduled ?? '') !== stripWikiLink(existing.scheduled ?? '')) {
+      if (unwrapEntityDate(propUpdates.scheduled) !== unwrapEntityDate(existing.scheduled)) {
         hasFieldChange = true
       }
     }
     if (patch.due !== undefined) {
       propUpdates.due = patch.due ? this.normalizeDateInput(patch.due) : null
-      if (stripWikiLink(propUpdates.due ?? '') !== stripWikiLink(existing.due ?? '')) {
+      if (unwrapEntityDate(propUpdates.due) !== unwrapEntityDate(existing.due)) {
         hasFieldChange = true
       }
     }
@@ -1746,13 +1745,13 @@ export class EntityMutations {
     }
     if (patch.startDate !== undefined) {
       propUpdates['start-date'] = patch.startDate ? this.normalizeDateInput(patch.startDate) : null
-      if (stripWikiLink(propUpdates['start-date'] ?? '') !== stripWikiLink(existing.startDate ?? '')) {
+      if (unwrapEntityDate(propUpdates['start-date']) !== unwrapEntityDate(existing.startDate)) {
         hasFieldChange = true
       }
     }
     if (patch.targetDate !== undefined) {
       propUpdates['target-date'] = patch.targetDate ? this.normalizeDateInput(patch.targetDate) : null
-      if (stripWikiLink(propUpdates['target-date'] ?? '') !== stripWikiLink(existing.targetDate ?? '')) {
+      if (unwrapEntityDate(propUpdates['target-date']) !== unwrapEntityDate(existing.targetDate)) {
         hasFieldChange = true
       }
     }
