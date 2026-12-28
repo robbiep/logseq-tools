@@ -1,17 +1,42 @@
-import { createUiIcon } from '../ui/icons'
+import type { RedirectHubPane } from '../hubPage'
+import { createUiIcon, type UiIconName } from '../ui/icons'
 
+const MOUNT_SELECTOR = '[data-latm-mount="sidebar-tasks"]'
+const LIST_ID = 'latm-sidebar-list'
+
+/** Destinations in the toggle list, in display order. No `pane`: not available yet (disabled). */
+const DESTINATIONS: ReadonlyArray<{ label: string; icon: UiIconName; pane?: RedirectHubPane }> = [
+  { label: 'Inbox', icon: 'inbox' },
+  { label: 'Tasks', icon: 'tasks', pane: 'tasks' },
+  { label: 'Projects', icon: 'projects', pane: 'projects' },
+]
+
+/**
+ * "Task Manager" item in Logseq's left sidebar. The row opens the Tasks Hub on its last pane; the
+ * toggle at its right expands an inline list of destinations (`DESTINATIONS`).
+ *
+ * The list starts collapsed on plugin load. Its state lives on this instance, so it survives
+ * Logseq re-rendering the sidebar.
+ */
 export class SidebarShortcutManager {
   private doc: Document
   private onOpenTasksHub: (shiftKey?: boolean) => void
+  private onOpenPane: (pane: RedirectHubPane, shiftKey: boolean) => void
   private itemEl: HTMLAnchorElement | null = null
+  private expanded = false
 
-  constructor(doc: Document, onOpenTasksHub: (shiftKey?: boolean) => void) {
+  constructor(
+    doc: Document,
+    onOpenTasksHub: (shiftKey?: boolean) => void,
+    onOpenPane: (pane: RedirectHubPane, shiftKey: boolean) => void
+  ) {
     this.doc = doc
     this.onOpenTasksHub = onOpenTasksHub
+    this.onOpenPane = onOpenPane
   }
 
   public ensureInjected(): void {
-    const existing = this.doc.querySelector('[data-latm-mount="sidebar-tasks"]')
+    const existing = this.doc.querySelector(MOUNT_SELECTOR)
     const existingItem = existing?.querySelector<HTMLAnchorElement>('.latm-sidebar-item') ?? null
     if (existing && existing.isConnected && existingItem) {
       this.itemEl = existingItem
@@ -25,30 +50,44 @@ export class SidebarShortcutManager {
 
     if (!navContainer) return
 
-    // Mirror Logseq OG's native nav markup (`.nav-header > div > a.item.group.flex
-    // .items-center.text-sm.font-medium.rounded-md > span.ui__icon + span.flex-1`)
-    // so the host's own left-sidebar CSS drives padding, icon size/gap,
-    // typography and hover/active (`.active`) colors in every theme. Our CSS
-    // only sizes the inline SVG to match the native icon glyph.
     const wrapper = this.doc.createElement('div')
     wrapper.className = 'latm-sidebar-nav tasks-nav'
     wrapper.setAttribute('data-latm-mount', 'sidebar-tasks')
 
-    const item = this.doc.createElement('a')
-    item.className = 'item group flex items-center text-sm font-medium rounded-md latm-sidebar-item'
-    item.setAttribute('role', 'button')
-    item.tabIndex = 0
+    const item = this.createNavItem('Task Manager', 'inbox', (shiftKey) => this.onOpenTasksHub(shiftKey))
+    item.classList.add('latm-sidebar-item')
     item.title = 'Open Tasks Hub (Shift+Click for Right Sidebar)'
+
+    const list = this.createList()
+    // The toggle is a sibling of the row, not a child: a button can't nest inside another one.
+    wrapper.append(item, this.createToggle(list), list)
+
+    navContainer.appendChild(wrapper)
+    this.itemEl = item
+  }
+
+  /**
+   * Mirrors Logseq OG's native nav markup (`.nav-header > div > a.item.group.flex
+   * .items-center.text-sm.font-medium.rounded-md > span.ui__icon + span.flex-1`), so the host's
+   * own left-sidebar CSS drives padding, icon size/gap, typography and hover/active (`.active`)
+   * colors in every theme. Without `onOpen` the item is disabled.
+   */
+  private createNavItem(
+    labelText: string,
+    iconName: UiIconName,
+    onOpen?: (shiftKey: boolean) => void
+  ): HTMLAnchorElement {
+    const item = this.doc.createElement('a')
+    item.className = 'item group flex items-center text-sm font-medium rounded-md'
+    item.setAttribute('role', 'button')
 
     const icon = this.doc.createElement('span')
     icon.className = 'ui__icon latm-sidebar-icon'
-    icon.appendChild(createUiIcon(this.doc, 'inbox', 16))
-    item.appendChild(icon)
+    icon.appendChild(createUiIcon(this.doc, iconName, 16))
     const label = this.doc.createElement('span')
     label.className = 'flex-1'
-    label.textContent = 'Tasks'
-    item.appendChild(label)
-    wrapper.appendChild(item)
+    label.textContent = labelText
+    item.append(icon, label)
 
     item.addEventListener('mousedown', (e) => {
       e.preventDefault()
@@ -57,17 +96,71 @@ export class SidebarShortcutManager {
     item.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()
-      this.onOpenTasksHub(e.shiftKey)
+      onOpen?.(e.shiftKey)
     })
 
+    if (!onOpen) {
+      item.setAttribute('aria-disabled', 'true')
+      return item
+    }
+
+    item.tabIndex = 0
     item.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' && e.key !== ' ') return
       e.preventDefault()
-      this.onOpenTasksHub(e.shiftKey)
+      onOpen(e.shiftKey)
     })
+    return item
+  }
 
-    navContainer.appendChild(wrapper)
-    this.itemEl = item
+  private createList(): HTMLElement {
+    const list = this.doc.createElement('div')
+    list.id = LIST_ID
+    list.className = 'latm-sidebar-list'
+    list.setAttribute('role', 'group')
+    list.setAttribute('aria-label', 'Task Manager')
+    for (const { label, icon, pane } of DESTINATIONS) {
+      const item = this.createNavItem(
+        label,
+        icon,
+        pane && ((shiftKey) => this.onOpenPane(pane, shiftKey))
+      )
+      item.classList.add('latm-sidebar-subitem')
+      item.title = pane ? `Open ${label} (Shift+Click for Right Sidebar)` : `${label} (coming soon)`
+      list.appendChild(item)
+    }
+    return list
+  }
+
+  private createToggle(list: HTMLElement): HTMLButtonElement {
+    const toggle = this.doc.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'latm-sidebar-toggle'
+    toggle.setAttribute('aria-controls', LIST_ID)
+    toggle.setAttribute('aria-label', 'Task Manager list')
+
+    const render = () => {
+      list.hidden = !this.expanded
+      toggle.setAttribute('aria-expanded', String(this.expanded))
+      toggle.title = this.expanded ? 'Collapse' : 'Expand'
+      toggle.replaceChildren(
+        createUiIcon(this.doc, this.expanded ? 'chevronDown' : 'chevronRight', 14)
+      )
+    }
+    render()
+
+    toggle.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+    })
+    // Enter / Space reach this too: the browser turns them into a click on a native button.
+    toggle.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.expanded = !this.expanded
+      render()
+    })
+    return toggle
   }
 
   public setActive(isActive: boolean): void {
@@ -78,7 +171,7 @@ export class SidebarShortcutManager {
   }
 
   public destroy(): void {
-    this.doc.querySelectorAll('[data-latm-mount="sidebar-tasks"]').forEach((el) => el.remove())
+    this.doc.querySelectorAll(MOUNT_SELECTOR).forEach((el) => el.remove())
     this.itemEl = null
   }
 }

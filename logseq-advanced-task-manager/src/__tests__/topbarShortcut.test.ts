@@ -56,7 +56,7 @@ describe('TopbarShortcutManager (top navbar Tasks Hub icon)', () => {
       document,
       { scan: vi.fn() } as unknown as InlinePillsManager,
       pageViews,
-      new SidebarShortcutManager(document, vi.fn()),
+      new SidebarShortcutManager(document, vi.fn(), vi.fn()),
       null,
       topbar
     )

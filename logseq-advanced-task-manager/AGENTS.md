@@ -746,7 +746,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `projectsRedirect.ts`: `redirectNamespacePagesToTasksHub` replaces the main-view `[[Tasks]]` / `[[Projects]]` route with `[[Tasks Hub]]` via `replaceState` (on route change and plugin load), first selecting the matching Hub pane through `PageViewsManager.setHubPane` (`NAMESPACE_PAGE_PANES` in `src/hubPage.ts` maps page name → pane).
     A `setHubPane` before the Hub view state hydrates is kept as `pendingHubPane` and wins over the persisted `activePane`.
   - `searchResults.ts`: `SearchResultsManager` Task/Project rendering inside Logseq search (Cmd+K) and autocomplete results.
-  - `sidebar.ts`: Injects `"Tasks"` shortcut into Logseq's left sidebar.
+  - `sidebar.ts`: Injects the `"Task Manager"` item and its toggle list (Inbox placeholder, Tasks, Projects) into Logseq's left sidebar.
   - `topbar.ts`: Injects the Tasks Hub icon button into Logseq's top navbar (`.cp__header > .r`), restored by `HostDomObserver.runScan`.
 - `src/ui/`: Vanilla TS components:
   - `bulkProgress.ts`: `BulkProgressDialog`: delayed warning dialog with summed progress across overlapping bulk operations, auto-closes, `Dismiss` button

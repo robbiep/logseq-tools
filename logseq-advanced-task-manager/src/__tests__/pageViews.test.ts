@@ -498,7 +498,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
       updateStatus: vi.fn(),
       openPage: vi.fn(),
     })
-    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn(), vi.fn())
     const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
     observer.start()
     await Promise.resolve()
@@ -597,7 +597,7 @@ describe('PageViewsManager (Hierarchy hiding & Hub read-only behavior)', () => {
         updateStatus: vi.fn(),
         openPage: vi.fn(),
       })
-      const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+      const sidebarShortcut = new SidebarShortcutManager(document, vi.fn(), vi.fn())
       const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
       observer.start()
       await Promise.resolve()
@@ -1478,7 +1478,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
       updateStatus: vi.fn(),
       openPage: vi.fn(),
     })
-    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn())
+    const sidebarShortcut = new SidebarShortcutManager(document, vi.fn(), vi.fn())
     const observer = new HostDomObserver(document, inlinePills, manager, sidebarShortcut)
     observer.start()
 
@@ -1639,7 +1639,7 @@ describe('PageViewsManager (Right Sidebar Compact Tasks Hub)', () => {
 
     // Shift+Click on left-sidebar shortcut forwards shiftKey=true
     const onOpenSpy = vi.fn()
-    const shortcut = new SidebarShortcutManager(document, onOpenSpy)
+    const shortcut = new SidebarShortcutManager(document, onOpenSpy, vi.fn())
     shortcut.ensureInjected()
     const btn = document.querySelector('[data-latm-mount="sidebar-tasks"] .latm-sidebar-item') as HTMLElement
     btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: false }))
