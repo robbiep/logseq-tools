@@ -73,7 +73,7 @@ export function buildFallbackEntityRecord(fallback: EntityPillFallback, statusNa
   } as EntityRecord
 }
 
-/** Changes whenever `renderEntityPillContent` would draw the pill differently. */
+/** Changes whenever `renderEntityPillContent` or `renderReadOnlyEntityPill` would draw the pill differently. */
 export function entityPillRenderKey(
   entity: EntityRecord | null,
   fallback: EntityPillFallback,
@@ -97,6 +97,35 @@ export function entityPillRenderKey(
   ].join('|')
 }
 
+/**
+ * What the editable and the read-only pill share: empties `pillEl`, sets its state classes and page,
+ * and returns the ticket ID and (projects only) project icon for the caller to place.
+ */
+function resetPill(
+  pillEl: HTMLSpanElement,
+  doc: Document,
+  { entityType, ticketId, lowerName }: EntityPillFallback | EntityRecord,
+  closed: boolean
+): { ticketSpan: HTMLSpanElement; projectIcon: HTMLSpanElement | null } {
+  pillEl.classList.toggle('latm-pill-project', entityType === 'project')
+  pillEl.classList.toggle('latm-pill-task', entityType === 'task')
+  pillEl.classList.toggle('latm-pill-completed', closed)
+  pillEl.setAttribute('data-latm-page', lowerName)
+  pillEl.textContent = ''
+
+  const ticketSpan = doc.createElement('span')
+  ticketSpan.className = 'latm-pill-ticket'
+  ticketSpan.textContent = ticketId
+
+  let projectIcon: HTMLSpanElement | null = null
+  if (entityType === 'project') {
+    projectIcon = doc.createElement('span')
+    projectIcon.className = 'latm-pill-project-icon'
+    projectIcon.appendChild(createUiIcon(doc, 'project', 12))
+  }
+  return { ticketSpan, projectIcon }
+}
+
 export function renderEntityPillContent(
   pillEl: HTMLSpanElement,
   opts: RenderEntityPillOptions
@@ -107,17 +136,10 @@ export function renderEntityPillContent(
   const ticketId = entity?.ticketId ?? fallback.ticketId
   const title = entity?.title ?? fallback.title
   const originalName = entity?.originalName ?? fallback.originalName
-  const pageLower = entity?.lowerName ?? fallback.lowerName
   const statusName = entity?.status ?? ''
   const statusDef = resolveStatusDefinition(entityType, statusName, settings)
-  const doneOrCanceled = isStatusClosed(entityType, statusDef, settings)
-
-  pillEl.classList.toggle('latm-pill-project', entityType === 'project')
-  pillEl.classList.toggle('latm-pill-task', entityType === 'task')
-  pillEl.classList.toggle('latm-pill-completed', doneOrCanceled)
-  pillEl.setAttribute('data-latm-page', pageLower)
-
-  pillEl.textContent = ''
+  const closed = isStatusClosed(entityType, statusDef, settings)
+  const { ticketSpan, projectIcon } = resetPill(pillEl, doc, entity ?? fallback, closed)
 
   const statusBtn = doc.createElement('button')
   statusBtn.type = 'button'
@@ -154,19 +176,8 @@ export function renderEntityPillContent(
     })
   })
 
-  const ticketSpan = doc.createElement('span')
-  ticketSpan.className = 'latm-pill-ticket'
-  ticketSpan.textContent = ticketId
-  pillEl.appendChild(ticketSpan)
-
-  pillEl.appendChild(statusBtn)
-
-  if (entityType === 'project') {
-    const projIcon = doc.createElement('span')
-    projIcon.className = 'latm-pill-project-icon'
-    projIcon.appendChild(createUiIcon(doc, 'project', 12))
-    pillEl.appendChild(projIcon)
-  }
+  pillEl.append(ticketSpan, statusBtn)
+  if (projectIcon) pillEl.appendChild(projectIcon)
 
   const titleSpan = doc.createElement('span')
   titleSpan.className = 'latm-pill-title'
@@ -245,17 +256,10 @@ export function renderReadOnlyEntityPill(
   }
 ): void {
   const { doc, entity, settings } = opts
-  const { entityType, ticketId, title, originalName, lowerName } = entity ?? opts.fallback
-  const statusDef = resolveStatusDefinition(entityType, entity?.status ?? '', settings)
-
-  pillEl.classList.toggle('latm-pill-project', entityType === 'project')
-  pillEl.classList.toggle('latm-pill-task', entityType === 'task')
-  pillEl.classList.toggle('latm-pill-completed', isStatusClosed(entityType, statusDef, settings))
-  pillEl.setAttribute('data-latm-page', lowerName)
-
-  const ticketSpan = doc.createElement('span')
-  ticketSpan.className = 'latm-pill-ticket'
-  ticketSpan.textContent = ticketId
+  const shown = entity ?? opts.fallback
+  const statusDef = resolveStatusDefinition(shown.entityType, entity?.status ?? '', settings)
+  const closed = isStatusClosed(shown.entityType, statusDef, settings)
+  const { ticketSpan, projectIcon } = resetPill(pillEl, doc, shown, closed)
 
   const statusSpan = doc.createElement('span')
   statusSpan.className = 'latm-pill-status-icon'
@@ -266,15 +270,10 @@ export function renderReadOnlyEntityPill(
 
   const titleSpan = doc.createElement('span')
   titleSpan.className = 'latm-pill-title'
-  titleSpan.textContent = richTitleText(title || originalName)
+  titleSpan.textContent = richTitleText(shown.title || shown.originalName)
 
-  pillEl.replaceChildren(ticketSpan, statusSpan)
-  if (entityType === 'project') {
-    const projIcon = doc.createElement('span')
-    projIcon.className = 'latm-pill-project-icon'
-    projIcon.appendChild(createUiIcon(doc, 'project', 12))
-    pillEl.appendChild(projIcon)
-  }
+  pillEl.append(ticketSpan, statusSpan)
+  if (projectIcon) pillEl.appendChild(projectIcon)
   pillEl.appendChild(titleSpan)
 }
 

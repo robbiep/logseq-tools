@@ -469,7 +469,6 @@ async function main(): Promise<void> {
   })
 
   const recentPills = new RecentPillsManager(hostDoc, {
-    getEntity: (pageName) => store.getEntityByPageName(pageName),
     getLiveEntity: (pageName) => store.getLiveEntity(pageName),
     getSettings: () => store.settings,
   })

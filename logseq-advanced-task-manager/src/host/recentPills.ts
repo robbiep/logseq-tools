@@ -3,9 +3,10 @@ import type { EntityRecord, PluginSettings } from '../model/types'
 import { entityPillRenderKey, renderReadOnlyEntityPill } from '../ui/entityPill'
 
 export interface RecentPillsHostApi {
-  /** The cached entity of exactly this page name (`store.getEntityByPageName`). */
-  getEntity: (pageName: string) => EntityRecord | null
-  /** The live entity a name that is not cached stands for, e.g. just renamed (`store.getLiveEntity`). */
+  /**
+   * The entity a page name stands for now (`store.getLiveEntity`): the page itself, or the renamed
+   * one when the name is not cached or only the empty page Logseq left at the old name (DT-4).
+   */
   getLiveEntity: (pageName: string) => EntityRecord | null
   getSettings: () => PluginSettings
 }
@@ -55,9 +56,7 @@ export class RecentPillsManager {
       this.unmount(titleEl)
       return
     }
-    // The exact page first, even without properties: it is the one a click opens.
-    const entity =
-      this.api.getEntity(parsed.lowerName) ?? this.api.getLiveEntity(parsed.lowerName)
+    const entity = this.api.getLiveEntity(parsed.lowerName)
     const settings = this.api.getSettings()
     const renderKey = entityPillRenderKey(entity, parsed, settings, false)
 

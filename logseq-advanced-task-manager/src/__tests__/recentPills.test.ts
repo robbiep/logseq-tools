@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TaskManagerStore } from '../data/store'
 import type { InlinePillsManager } from '../host/inlinePills'
 import { HostDomObserver, isPluginOnlyMutation } from '../host/observer'
 import type { PageViewsManager } from '../host/pageViews'
@@ -11,9 +12,10 @@ import { buildFallbackEntityRecord } from '../ui/entityPill'
 const TASK = 'Tasks/(T-1) Call dad'
 const PROJECT = 'Projects/(P-5) Q4 Launch'
 
-function entity(originalName: string, status: string): EntityRecord {
+/** `stub`: the empty page Logseq leaves at a name, without Block 1 properties. */
+function entity(originalName: string, status: string, stub = false): EntityRecord {
   const [, ticketId, title] = /\((.+?)\) (.*)$/.exec(originalName)!
-  return buildFallbackEntityRecord(
+  const record = buildFallbackEntityRecord(
     {
       entityType: originalName.startsWith('Tasks/') ? 'task' : 'project',
       ticketId,
@@ -23,6 +25,7 @@ function entity(originalName: string, status: string): EntityRecord {
     },
     status
   )
+  return { ...record, hasPropertiesBlock: !stub }
 }
 
 /** A row as Logseq OG renders it (`page-name` in its `components/container.cljs`). */
@@ -32,8 +35,7 @@ const row = (name: string) =>
   `<span class="page-icon"></span><span class="page-title">${name}</span><button>dots</button></a></li>`
 
 describe('RecentPillsManager (jsdom)', () => {
-  let entities: Map<string, EntityRecord>
-  let live: Map<string, EntityRecord>
+  let store: TaskManagerStore
   let manager: RecentPillsManager
 
   const list = () => document.querySelector<HTMLElement>('#left-sidebar .recent ul')!
@@ -46,21 +48,19 @@ describe('RecentPillsManager (jsdom)', () => {
     pillOf(name)?.querySelector('[role="img"]')?.getAttribute('aria-label')
   const isNativeHidden = (name: string) =>
     rowOf(name).querySelector('.page-title')!.classList.contains('latm-native-ref-hidden')
-  const cache = (name: string, status: string) =>
-    entities.set(name.toLowerCase(), entity(name, status))
+  const cache = (name: string, status: string, stub = false) =>
+    store.upsertLocalEntities([entity(name, status, stub)])
 
   beforeEach(() => {
     document.body.innerHTML =
       '<div id="left-sidebar">' +
       `<div class="favorites"><ul><li class="favorite-item">${row(TASK).replace(/<\/?li[^>]*>/g, '')}</li></ul></div>` +
       `<div class="recent"><ul>${row(TASK)}${row('Groceries')}${row(PROJECT)}</ul></div></div>`
-    entities = new Map()
-    live = new Map()
+    store = new TaskManagerStore()
     cache(TASK, 'In Progress')
     cache(PROJECT, 'Active')
     manager = new RecentPillsManager(document, {
-      getEntity: (name) => entities.get(name.toLowerCase()) ?? null,
-      getLiveEntity: (name) => live.get(name.toLowerCase()) ?? null,
+      getLiveEntity: (name) => store.getLiveEntity(name),
       getSettings: () => DEFAULT_SETTINGS,
     })
   })
@@ -127,20 +127,28 @@ describe('RecentPillsManager (jsdom)', () => {
     expect(statusOf(TASK)).toBe('Status: Complete')
 
     // Renamed, before Logseq updates its row.
-    entities.delete(TASK.toLowerCase())
-    live.set(TASK.toLowerCase(), entity('Tasks/(T-1) Call mom', 'Complete'))
+    store.removeLocalEntity(TASK)
+    cache('Tasks/(T-1) Call mom', 'Complete')
     manager.scan()
     expect(pillOf(TASK)!.textContent).toBe('T-1Call mom')
   })
 
+  it('shows the renamed Task when only an empty page is left at the old name', () => {
+    cache(TASK, '', true)
+    cache('Tasks/(T-1) Call mom', 'Complete')
+    manager.scan()
+    expect(pillOf(TASK)!.textContent).toBe('T-1Call mom')
+    expect(statusOf(TASK)).toBe('Status: Complete')
+  })
+
   it('shows the exact page, not another one with the same ticket ID', () => {
-    live.set(TASK.toLowerCase(), entity('Tasks/(T-1) Something else', 'TODO'))
+    cache('Tasks/(T-1) Something else', 'TODO')
     manager.scan()
     expect(pillOf(TASK)!.textContent).toBe('T-1Call dad')
   })
 
   it('shows an uncached Task by its page name', () => {
-    entities.clear()
+    store.removeLocalEntity(TASK)
     manager.scan()
     expect(pillOf(TASK)!.textContent).toBe('T-1Call dad')
   })
