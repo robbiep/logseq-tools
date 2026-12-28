@@ -5631,6 +5631,12 @@ ${tableLayoutCss()}
   margin: 0 auto 0 0;
 }
 
+/* Logseq's ••• button, shown on hover, is absolutely positioned over the last ~34px of the row,
+   past the row's own 24px padding. Always reserve its space, so the pill does not resize on hover. */
+#left-sidebar .recent-item a:has(> .latm-recent-pill) {
+  padding-right: 38px;
+}
+
 /* ---------- Top Navbar Shortcut ----------
    Logseq's own \`.button.icon\` header CSS supplies size, hover and colors. The inbox icon has a
    16-unit viewBox, so thin its stroke to match the native 20px tabler glyphs. */
