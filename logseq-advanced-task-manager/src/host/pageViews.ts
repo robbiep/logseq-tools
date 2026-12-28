@@ -17,8 +17,7 @@ import type {
 import {
   cloneFilterState,
   cloneProjectFilterState,
-  normalizeProjectViewMode,
-  normalizeTaskViewMode,
+  isDateLayout,
   removeProjectFromFilterList,
   rewriteStatusFilterList,
   type StatusFilterChanges,
@@ -67,6 +66,8 @@ import {
   persistHubViewState,
   renderTasksHub,
   applyHubTempView,
+  applyProjectLayout,
+  applyTaskLayout,
   dismissHubTempView,
   type HubTempViewRequest,
   type TasksHubState,
@@ -336,7 +337,7 @@ export class PageViewsManager {
 
     this.hubState.activePane = persisted.activePane === 'projects' ? 'projects' : 'tasks'
     this.hubState.preset = taskPreset
-    this.hubState.taskViewMode = normalizeTaskViewMode(persisted.tasks.viewMode)
+    applyTaskLayout(this.hubState, persisted.tasks)
     this.hubState.showSubtasks = persisted.tasks.showSubtasks !== false
     this.hubState.showClosedSubtasks = persisted.tasks.showClosedSubtasks === true
     this.hubState.activeViewId = taskActiveView ? taskActiveView.id : null
@@ -350,7 +351,7 @@ export class PageViewsManager {
       persisted.projects.preset,
       settings
     )
-    this.hubState.projectViewMode = normalizeProjectViewMode(persisted.projects.viewMode)
+    applyProjectLayout(this.hubState, persisted.projects)
     this.hubState.activeProjectViewId = projActiveView ? projActiveView.id : null
     this.hubState.projectFilter = cloneProjectFilterState(persisted.projects.filter)
 
@@ -454,16 +455,22 @@ export class PageViewsManager {
     this.hydrateHubViewStateIfNeeded()
     const nextPane = this.pendingSidebarHubPane ?? this.hubState.activePane
     this.pendingSidebarHubPane = null
+    const { taskViewMode, projectViewMode } = this.hubState
+    // List only. A Calendar or Timeline layout is kept, drawn as List (`toRowLayout`), so an active
+    // saved view with it doesn't show as modified here, and updating it doesn't make it a List view.
     return {
       activePane: nextPane,
       preset: this.hubState.preset,
-      taskViewMode: 'list',
+      taskViewMode: taskViewMode && isDateLayout(taskViewMode) ? taskViewMode : 'list',
+      calendarMode: this.hubState.calendarMode,
+      timelineZoom: this.hubState.timelineZoom,
       activeViewId: this.hubState.activeViewId ?? null,
       activeProjectViewId: this.hubState.activeProjectViewId ?? null,
       searchExpanded: false,
       viewsScrollLeft: 0,
       projectPreset: this.hubState.projectPreset,
-      projectViewMode: 'list',
+      projectViewMode: isDateLayout(projectViewMode) ? projectViewMode : 'list',
+      projectSubModes: { ...this.hubState.projectSubModes },
       projectFilter: cloneProjectFilterState(this.hubState.projectFilter),
       showCompletedProjects: this.hubState.showCompletedProjects,
       showSubtasks: this.hubState.showSubtasks,

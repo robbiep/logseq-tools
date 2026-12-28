@@ -17,8 +17,9 @@ import type {
   SortDirection,
   TaskSortBy,
   TaskViewMode,
+  ViewSubModes,
 } from '../model/types'
-import { normalizeTaskViewMode } from '../model/views'
+import { normalizeTaskViewMode, toRowLayout } from '../model/views'
 import {
   getLabelColor,
   orderStatusesByGroup,
@@ -44,7 +45,7 @@ import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
  * They edit the caller's live `TaskViewControlState` in place, then call `onChanged`: saving it and
  * rendering the list again is the caller's job, as are the popover shell and its position.
  */
-export interface TaskViewControlState {
+export interface TaskViewControlState extends ViewSubModes {
   filter: FilterState
   taskViewMode?: TaskViewMode
   showSubtasks: boolean
@@ -608,7 +609,7 @@ export function renderTaskDisplayPopover(
 
   const layoutGrid = doc.createElement('div')
   layoutGrid.className = 'latm-pop-grid-2'
-  const activeTaskLayout = normalizeTaskViewMode(state.taskViewMode)
+  const activeTaskLayout = toRowLayout(normalizeTaskViewMode(state.taskViewMode))
   for (const [val, label] of [
     ['list', 'List'],
     ['table', 'Table'],

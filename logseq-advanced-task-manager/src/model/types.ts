@@ -117,9 +117,22 @@ export const ALL_STATUS_GROUP_TAB = 'all' as const
 
 export type StatusGroupTab = StatusGroupId | typeof ALL_STATUS_GROUP_TAB
 
-export type TaskViewMode = 'list' | 'table'
+export type TaskViewMode = 'list' | 'table' | 'calendar' | 'timeline'
 
-export type ProjectViewMode = 'list' | 'table' | 'grid'
+export type ProjectViewMode = 'list' | 'table' | 'grid' | 'calendar' | 'timeline'
+
+export type CalendarSubMode = 'day' | 'week' | 'month'
+
+export type TimelineZoom = 'day' | 'week' | 'month'
+
+/**
+ * The Calendar sub-view and Timeline zoom of a view, kept whichever layout is active. Stored only
+ * when not the default (`DEFAULT_VIEW_SUB_MODES` in `model/views.ts`: week for Tasks, month for Projects).
+ */
+export interface ViewSubModes {
+  calendarMode?: CalendarSubMode
+  timelineZoom?: TimelineZoom
+}
 
 /** Projects pane sort; `default` (labelled Manual) is manual order, like `TaskSortBy` `custom` (F1.4). */
 export type ProjectSortBy =
@@ -217,7 +230,7 @@ export type CustomPropertyValue = string | number | boolean | string[] | LinkVal
  */
 export type CustomPropertyFilters = Record<string, string[]>
 
-export interface ProjectSavedView {
+export interface ProjectSavedView extends ViewSubModes {
   id: string
   name: string
   preset: StatusGroupTab
@@ -225,7 +238,7 @@ export interface ProjectSavedView {
   filter: ProjectFilterState
 }
 
-export interface SavedView {
+export interface SavedView extends ViewSubModes {
   id: string
   name: string
   preset: StatusGroupTab
@@ -236,7 +249,7 @@ export interface SavedView {
   showClosedSubtasks: boolean
 }
 
-export interface HubTasksViewState {
+export interface HubTasksViewState extends ViewSubModes {
   preset: StatusGroupTab
   activeViewId: string | null
   viewMode: TaskViewMode
@@ -245,7 +258,7 @@ export interface HubTasksViewState {
   filter: FilterState
 }
 
-export interface HubProjectsViewState {
+export interface HubProjectsViewState extends ViewSubModes {
   preset: StatusGroupTab
   activeViewId: string | null
   viewMode: ProjectViewMode
