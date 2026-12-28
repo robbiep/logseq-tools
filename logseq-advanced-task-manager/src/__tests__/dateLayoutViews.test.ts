@@ -215,4 +215,23 @@ describe('date layouts in the Hub', () => {
     expect(container.querySelector('.latm-proj-list-row')).toBeTruthy()
     expect(state).toMatchObject({ taskViewMode: 'calendar', projectViewMode: 'timeline' })
   })
+
+  it('keeps them when List, the layout shown, is chosen again', () => {
+    const choose = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click()
+    renderTasksHub(container, ctx, state)
+    choose('[data-latm-task-view="list"]')
+    choose('[data-latm-open-display]')
+    choose('[data-latm-task-layout-opt="list"]')
+    state.activePane = 'projects'
+    renderTasksHub(container, ctx, state)
+    choose('[data-latm-proj-view="list"]')
+    choose('[data-latm-open-display]')
+    choose('[data-latm-proj-layout-opt="list"]')
+    expect(state).toMatchObject({ taskViewMode: 'calendar', projectViewMode: 'timeline' })
+    expect(button('update')).toBeNull()
+
+    choose('[data-latm-open-display]')
+    choose('[data-latm-proj-layout-opt="table"]')
+    expect(state.projectViewMode).toBe('table')
+  })
 })

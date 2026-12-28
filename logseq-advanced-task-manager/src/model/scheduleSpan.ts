@@ -45,6 +45,11 @@ export interface ScheduleSide {
 export interface SchedulePair {
   first: ScheduleSide | null
   second: ScheduleSide | null
+  /**
+   * The date that has text which is not a date (`end of Q1`), when the other one is set. It is `null`
+   * above; the patches of `schedulePlan.ts` leave it alone.
+   */
+  unreadable?: 'first' | 'second'
 }
 
 export type ScheduleSpan =
@@ -85,14 +90,20 @@ function readSide(raw: string | null | undefined, today: Date, dateFormat?: stri
   return { day: toDayNumber(parsed.date), minutes: time ? time.hours * 60 + time.minutes : null }
 }
 
-/** Reads both dates as a record holds them; one that is not a date counts as not set. */
+/** Reads both dates as a record holds them; one that is not a date is placed as if not set. */
 export function readSchedulePair(
   first: string | null | undefined,
   second: string | null | undefined,
   today: Date = new Date(),
   dateFormat?: string
 ): SchedulePair {
-  return { first: readSide(first, today, dateFormat), second: readSide(second, today, dateFormat) }
+  const pair: SchedulePair = {
+    first: readSide(first, today, dateFormat),
+    second: readSide(second, today, dateFormat),
+  }
+  if (pair.second && !pair.first && first?.trim()) pair.unreadable = 'first'
+  if (pair.first && !pair.second && second?.trim()) pair.unreadable = 'second'
+  return pair
 }
 
 /**

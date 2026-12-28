@@ -69,6 +69,17 @@ describe('layoutTimelineLane', () => {
     })
   })
 
+  it('shares a sub-row between bars that only touch, whatever their offsets round to', () => {
+    const scale = createTimelineScale('day', DAY)
+    for (let start = 5; start < 24 * 60 - 180; start += 5) {
+      const items = [
+        { id: 'a', span: timed(start, start + 90) },
+        { id: 'b', span: timed(start + 90, start + 155) },
+      ]
+      expect(layoutTimelineLane(items, scale).trackCount).toBe(1)
+    }
+  })
+
   it('has no sub-rows when empty', () => {
     expect(lane({})).toEqual({ tracks: {}, trackCount: 0 })
   })

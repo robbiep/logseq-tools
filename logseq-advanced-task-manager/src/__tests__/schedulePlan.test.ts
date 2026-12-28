@@ -8,37 +8,48 @@ import {
   toProjectSchedulePatch,
   toTaskSchedulePatch,
 } from '../model/schedulePlan'
-import { readSchedulePair, toDayNumber } from '../model/scheduleSpan'
+import { readSchedulePair, type SchedulePair, toDayNumber } from '../model/scheduleSpan'
 
 const FORMAT = 'yyyy-MM-dd'
 const TODAY = new Date(2026, 11, 28)
 const dec = (day: number) => toDayNumber(new Date(2026, 11, day))
 const h = (hours: number, minutes = 0) => hours * 60 + minutes
 
-/** `28 09:00` → `2026-12-28 09:00`. */
-const full = (short: string | null) => short && `2026-12-${short}`
+/** `28 09:00` → `2026-12-28 09:00`; other text stays as it is. */
+const full = (short: string | null) => short && (/^\d/.test(short) ? `2026-12-${short}` : short)
 type Dates = [first: string | null, second: string | null]
 
-function shorten(plan: ReturnType<typeof planScheduleMove>): Dates | null {
+function shorten(plan: ReturnType<typeof planScheduleMove>, original: SchedulePair): Dates | null {
   if (!plan) return null
-  const { scheduled, due } = toTaskSchedulePatch(plan, FORMAT)
+  const { scheduled = null, due = null } = toTaskSchedulePatch(plan, original, FORMAT)
   const short = (raw: string | null) => raw && raw.replace(/\[\[2026-12-(\d\d)\]\]/, '$1')
   return [short(scheduled), short(due)]
 }
 const read = ([first, second]: Dates) => readSchedulePair(full(first), full(second), TODAY, FORMAT)
-const move = (dates: Dates, target: MoveTarget) => shorten(planScheduleMove(read(dates), target))
+const move = (dates: Dates, target: MoveTarget) => shorten(planScheduleMove(read(dates), target), read(dates))
 const resize = (dates: Dates, edge: 'start' | 'end', target: ResizeTarget) =>
-  shorten(planScheduleResize(read(dates), edge, target))
+  shorten(planScheduleResize(read(dates), edge, target), read(dates))
 
 const hours = (day: number, minutes: number): MoveTarget => ({ grid: 'hours', day: dec(day), minutes })
 const strip = (day: number): MoveTarget => ({ grid: 'allDay', day: dec(day) })
 const cell = (day: number) => ({ grid: 'days', day: dec(day) }) as const
 
 describe('patches', () => {
-  it('hold both dates in the stored form', () => {
+  it('hold the dates in the stored form, and nothing for one that is not set', () => {
     const plan = readSchedulePair('Dec 28 9am', null, TODAY)
-    expect(toTaskSchedulePatch(plan)).toEqual({ scheduled: '[[Dec 28th, 2026]] 09:00', due: null })
-    expect(toProjectSchedulePatch(plan, 'dd-MM-yyyy')).toEqual({ startDate: '[[28-12-2026]] 09:00', targetDate: null })
+    expect(toTaskSchedulePatch(plan, plan)).toEqual({ scheduled: '[[Dec 28th, 2026]] 09:00' })
+    expect(toProjectSchedulePatch(plan, plan, 'dd-MM-yyyy')).toEqual({ startDate: '[[28-12-2026]] 09:00' })
+  })
+
+  it('leave a date that cannot be read as it is', () => {
+    expect(move(['28', 'end of Q1'], cell(30))).toEqual(['30', null])
+    expect(move(['28', 'end of Q1'], hours(28, h(9)))).toEqual(['28 09:00', null])
+    expect(move(['soon', '28 14:00'], strip(30))).toEqual([null, '30'])
+    expect(resize(['28 09:00', 'end of Q1'], 'start', { grid: 'hours', minutes: h(8) })).toEqual(['28 08:00', null])
+  })
+
+  it('replace it when the item has no other date and gets both', () => {
+    expect(move(['soon', null], hours(28, h(9)))).toEqual(['28 09:00', '28 10:00'])
   })
 
   it('snaps to the nearest quarter of an hour', () => {
@@ -60,6 +71,9 @@ describe('planScheduleMove', () => {
     ['turns a day into an hour', ['28', '28'], hours(28, h(9)), ['28 09:00', '28 10:00']],
     ['turns a start day into an hour', ['28', null], hours(28, h(9)), ['28 09:00', '28 10:00']],
     ['turns days into an hour', ['28', '30'], hours(28, h(9)), ['28 09:00', '28 10:00']],
+    ['keeps a deadline on the day it is dropped on', [null, '28 14:00'], hours(28, h(23, 30)), [null, '28 23:59']],
+    ['keeps a deadline day on its day', ['27', '27 14:00'], hours(28, h(24)), ['28', '28 23:59']],
+    ['keeps the time of a deadline days later', ['28', '30 14:00'], hours(29, h(9)), ['29 09:00', '31 14:00']],
     ['gives a deadline day a time', [null, '28'], hours(28, h(9)), [null, '28 09:30']],
     ['schedules an undated item for an hour', [null, null], hours(28, h(9)), ['28 09:00', '28 10:00']],
   ])('on hours, %s', (_name, dates, target, expected) => {
@@ -95,6 +109,8 @@ describe('planScheduleMove', () => {
   it('repairs a range written backwards to what was shown', () => {
     expect(move(['28 09:00', '28 08:00'], hours(28, h(10)))).toEqual(['28 10:00', '28 10:30'])
     expect(move(['28', '20'], cell(29))).toEqual(['29', '29'])
+    expect(move(['28 23:45', '28 08:00'], strip(30))).toEqual(['30', '30'])
+    expect(resize(['28 23:45', '28 08:00'], 'start', { grid: 'hours', minutes: h(23) })).toEqual(['28 23:00', '29 00:00'])
   })
 })
 
@@ -111,6 +127,7 @@ describe('planScheduleResize', () => {
     ['sets the start of a deadline', [null, '28 14:00'], 'start', h(12), ['28 12:00', '28 14:00']],
     ['sets both dates as shown from the other edge', ['28 09:00', null], 'start', h(8), ['28 08:00', '28 10:00']],
     ['writes nothing when unmoved', ['28 09:00', null], 'end', h(10), null],
+    ['writes nothing when it snaps back', ['28 09:00', null], 'end', h(10, 3), null],
     ['does nothing for all-day items', ['28', '29'], 'end', h(10), null],
   ])('on hours, %s', (_name, dates, edge, target, expected) => {
     expect(resize(dates, edge, minutes(target))).toEqual(expected)

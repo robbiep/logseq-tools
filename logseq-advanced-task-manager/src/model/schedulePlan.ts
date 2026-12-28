@@ -1,4 +1,4 @@
-import { formatEntityDateLink } from './dates'
+import { atTimeOfDay, formatEntityDateLink } from './dates'
 import {
   classifySchedule,
   DEFAULT_BLOCK_MINUTES,
@@ -12,8 +12,8 @@ import {
 
 /**
  * The dates an entity gets when its block or bar is dropped or resized on the Calendar or Timeline
- * (T-21310). Plans return both dates, to be written together in one Block 1 write, or `null` when
- * there is nothing to write.
+ * (T-21310). Plans return both dates, to be written together in one Block 1 write
+ * (`toTaskSchedulePatch`, `toProjectSchedulePatch`), or `null` when there is nothing to write.
  *
  * Pure: no `@logseq/libs` or DOM imports.
  */
@@ -76,7 +76,10 @@ function withoutInversion(pair: SchedulePair): SchedulePair {
   if (!inverted) return pair
   return {
     first,
-    second: first.minutes === null ? dateOnly(first.day) : timedSide(first.day, first.minutes + SHORT_BLOCK_MINUTES),
+    second:
+      first.minutes === null
+        ? dateOnly(first.day)
+        : timedSide(first.day, Math.min(MINUTES_PER_DAY, first.minutes + SHORT_BLOCK_MINUTES)),
   }
 }
 
@@ -84,6 +87,7 @@ function withoutInversion(pair: SchedulePair): SchedulePair {
  * Moves an entity, keeping its duration and which of its dates are set. Undated entities, and
  * date-only ones dropped on an hour, get a new range instead: one hour, or on a day grid that day as
  * the first date. A date-only deadline dropped on an hour stays a deadline, at the end of its block.
+ * A date-only start with a timed end on a later day gets the hour, and the end keeps its time.
  */
 export function planScheduleMove(original: SchedulePair, target: MoveTarget): SchedulePair | null {
   const pair = withoutInversion(original)
@@ -104,12 +108,16 @@ export function planScheduleMove(original: SchedulePair, target: MoveTarget): Sc
     return { first: shiftDays(first, delta), second: shiftDays(second, delta) }
   }
 
+  // At 23:59 at the latest: `00:00` would be a deadline of the next day.
+  const deadlineAt = (startMinutes: number): ScheduleSide => ({
+    day: target.day,
+    minutes: Math.min(MINUTES_PER_DAY - 1, startMinutes + SHORT_BLOCK_MINUTES),
+  })
   const start = Math.min(MINUTES_PER_DAY - SNAP_MINUTES, Math.max(0, snapMinutes(target.minutes)))
   if (span.kind === 'timed') {
     if (target.day === span.day && target.minutes === span.startMinutes) return null
     if (span.anchor === 'deadline') {
-      const nextSecond = timedSide(target.day, start + SHORT_BLOCK_MINUTES)
-      return changed(original, { first: shiftDays(first, nextSecond.day - span.day), second: nextSecond })
+      return changed(original, { first: shiftDays(first, target.day - span.day), second: deadlineAt(start) })
     }
   }
   if (first && first.minutes !== null) {
@@ -122,7 +130,10 @@ export function planScheduleMove(original: SchedulePair, target: MoveTarget): Sc
     return changed(original, { first: nextFirst, second: nextSecond })
   }
   if (span.kind === 'milestone' && span.milestone === 'deadline') {
-    return { first: null, second: timedSide(target.day, start + SHORT_BLOCK_MINUTES) }
+    return { first: null, second: deadlineAt(start) }
+  }
+  if (first && second && second.minutes !== null) {
+    return { first: timedSide(target.day, start), second: shiftDays(second, target.day - first.day) }
   }
   return {
     first: timedSide(target.day, start),
@@ -154,6 +165,7 @@ export function planScheduleResize(
     const snapped = snapMinutes(target.minutes)
     if (edge === 'start') startMinutes = Math.max(0, Math.min(snapped, endMinutes - SNAP_MINUTES))
     else endMinutes = Math.min(MINUTES_PER_DAY, Math.max(snapped, startMinutes + SNAP_MINUTES))
+    if (startMinutes === span.startMinutes && endMinutes === span.endMinutes) return null
     return changed(original, {
       first: timedSide(span.day, startMinutes),
       second: timedSide(span.day, endMinutes),
@@ -183,28 +195,45 @@ export function planScheduleResize(
   return { first, second }
 }
 
-/** The Block 1 value of a date (`formatEntityDateLink`), or `null` when not set. */
-function formatSide(side: ScheduleSide | null, dateFormat?: string): string | null {
-  if (!side) return null
-  const date = fromDayNumber(side.day)
-  if (side.minutes === null) return formatEntityDateLink({ date, hasTime: false }, dateFormat)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const time = `${pad(Math.floor(side.minutes / 60))}:${pad(side.minutes % 60)}`
-  return formatEntityDateLink({ date, hasTime: true, time }, dateFormat)
+/** The Block 1 value of a date (`formatEntityDateLink`). */
+function formatSide({ day, minutes }: ScheduleSide, dateFormat?: string): string {
+  const date = fromDayNumber(day)
+  const value =
+    minutes === null
+      ? { date, hasTime: false }
+      : atTimeOfDay(date, { hours: Math.floor(minutes / 60), minutes: minutes % 60 })
+  return formatEntityDateLink(value, dateFormat)
 }
 
-/** A plan as the patch of `EntityMutations.updateTaskFields`. */
+/** `side` of a plan as a patch value; `undefined` leaves the property as it is. */
+function patchSide(plan: SchedulePair, original: SchedulePair, side: 'first' | 'second', dateFormat?: string) {
+  const next = plan[side]
+  return next && original.unreadable !== side ? formatSide(next, dateFormat) : undefined
+}
+
+/**
+ * A plan for `original` as the patch of `EntityMutations.updateTaskFields`. Dates the plan doesn't set
+ * are `undefined`, never `null`: a plan removes no date, and one that can't be read keeps its text.
+ */
 export function toTaskSchedulePatch(
   plan: SchedulePair,
+  original: SchedulePair,
   dateFormat?: string
-): { scheduled: string | null; due: string | null } {
-  return { scheduled: formatSide(plan.first, dateFormat), due: formatSide(plan.second, dateFormat) }
+): { scheduled?: string; due?: string } {
+  return {
+    scheduled: patchSide(plan, original, 'first', dateFormat),
+    due: patchSide(plan, original, 'second', dateFormat),
+  }
 }
 
-/** A plan as the patch of `EntityMutations.updateProjectFields`. */
+/** `toTaskSchedulePatch` for `EntityMutations.updateProjectFields`. */
 export function toProjectSchedulePatch(
   plan: SchedulePair,
+  original: SchedulePair,
   dateFormat?: string
-): { startDate: string | null; targetDate: string | null } {
-  return { startDate: formatSide(plan.first, dateFormat), targetDate: formatSide(plan.second, dateFormat) }
+): { startDate?: string; targetDate?: string } {
+  return {
+    startDate: patchSide(plan, original, 'first', dateFormat),
+    targetDate: patchSide(plan, original, 'second', dateFormat),
+  }
 }

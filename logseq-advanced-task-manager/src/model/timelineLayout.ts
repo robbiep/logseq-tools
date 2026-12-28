@@ -1,11 +1,10 @@
-import { startOfWeekDay } from './calendarLayout'
+import { type CalendarItem, startOfWeekDay } from './calendarLayout'
 import { formatLogseqDate } from './dates'
-import { type Interval, packIntervals } from './intervalPacking'
+import { packIntervals } from './intervalPacking'
 import {
   fromDayNumber,
   MINUTES_PER_DAY,
   type ScheduledSpan,
-  type ScheduleSpan,
   spanDays,
   toDayNumber,
   weekdayOf,
@@ -81,6 +80,9 @@ export function timelineBar(scale: TimelineScale, span: ScheduledSpan): Timeline
   return { left, width: right - left }
 }
 
+/** In px. Offsets are fractions, so bars that only touch can come out overlapping by a rounding error. */
+const ROUNDING_TOLERANCE = 1e-3
+
 export interface TimelineItemLayout extends TimelineBar {
   id: string
   /** 0-based sub-row within the swimlane. */
@@ -92,7 +94,7 @@ export interface TimelineItemLayout extends TimelineBar {
  * Bars narrower than `minWidth` get that width, and bars in a sub-row are at least `gap` apart.
  */
 export function layoutTimelineLane(
-  items: ReadonlyArray<{ id: string; span: ScheduleSpan }>,
+  items: readonly CalendarItem[],
   scale: TimelineScale,
   opts: { minWidth?: number; gap?: number } = {}
 ): { items: TimelineItemLayout[]; trackCount: number } {
@@ -104,10 +106,12 @@ export function layoutTimelineLane(
       return [{ id, left, width: Math.max(width, minWidth) }]
     })
     .sort((a, b) => a.left - b.left || b.width - a.width)
-  const tracks = packIntervals(bars.map(({ left, width }): Interval => ({ start: left, end: left + width + gap })))
+  const { tracks, trackCount } = packIntervals(
+    bars.map(({ left, width }) => ({ start: left, end: left + width + gap - ROUNDING_TOLERANCE }))
+  )
   return {
     items: bars.map((bar, i) => ({ ...bar, track: tracks[i] })),
-    trackCount: tracks.reduce((count, track) => Math.max(count, track + 1), 0),
+    trackCount,
   }
 }
 

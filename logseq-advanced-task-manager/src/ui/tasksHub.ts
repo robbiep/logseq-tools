@@ -70,6 +70,7 @@ import {
   upsertProjectSavedView,
   upsertSavedView,
   type ProjectViewStateSnapshot,
+  type ViewStateSnapshot,
 } from '../model/views'
 import {
   getDefaultStatusGroupTab,
@@ -676,6 +677,24 @@ export function applyTaskLayout(state: TasksHubState, view: { viewMode?: TaskVie
 export function applyProjectLayout(state: TasksHubState, view: { viewMode: ProjectViewMode } & ViewSubModes): void {
   state.projectViewMode = normalizeProjectViewMode(view.viewMode)
   state.projectSubModes = normalizeViewSubModes(view, 'project')
+}
+
+/** Puts all a saved view holds on the Tasks pane. */
+function applyTaskView(state: TasksHubState, view: ViewStateSnapshot): void {
+  state.preset = view.preset
+  applyTaskLayout(state, view)
+  state.filter = view.filter
+  state.showSubtasks = view.showSubtasks
+  state.showClosedSubtasks = view.showClosedSubtasks
+  state.searchExpanded = view.filter.search.length > 0
+}
+
+/** `applyTaskView` for the Projects pane. */
+function applyProjectView(state: TasksHubState, view: ProjectViewStateSnapshot): void {
+  state.projectPreset = view.preset
+  applyProjectLayout(state, view)
+  state.projectFilter = view.filter
+  state.searchExpanded = view.filter.search.length > 0
 }
 
 const LAYOUT_LABELS: Record<ProjectViewMode, string> = {
@@ -1440,14 +1459,8 @@ function renderTasksPane(
       hasDuplicateSavedViewName(ctx.store.settings.savedViews ?? [], candidate, excludeId),
     onSelectView: (view) => {
       releaseHubTempViewForPane(state, 'tasks')
-      const applied = applySavedViewToState(view, settings)
       state.activeViewId = view.id
-      state.preset = applied.preset
-      applyTaskLayout(state, applied)
-      state.filter = applied.filter
-      state.showSubtasks = applied.showSubtasks
-      state.showClosedSubtasks = applied.showClosedSubtasks
-      state.searchExpanded = applied.filter.search.length > 0
+      applyTaskView(state, applySavedViewToState(view, settings))
       state.selectedTasks?.clear()
       if (state.selectionAnchor) state.selectionAnchor.current = null
       closeActiveHubPopover()
@@ -1478,14 +1491,8 @@ function renderTasksPane(
       const { views: nextViews, duplicated } = duplicateSavedView(latest, view.id)
       if (!duplicated) return null
       persistSavedViews(ctx, nextViews)
-      const applied = applySavedViewToState(duplicated, settings)
       state.activeViewId = duplicated.id
-      state.preset = applied.preset
-      applyTaskLayout(state, applied)
-      state.filter = applied.filter
-      state.showSubtasks = applied.showSubtasks
-      state.showClosedSubtasks = applied.showClosedSubtasks
-      state.searchExpanded = applied.filter.search.length > 0
+      applyTaskView(state, applySavedViewToState(duplicated, settings))
       state.selectedTasks?.clear()
       if (state.selectionAnchor) state.selectionAnchor.current = null
       persistHubViewState(ctx, state)
@@ -1855,13 +1862,7 @@ function renderTasksPane(
         resetBtn.addEventListener('click', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          const restored = applySavedViewToState(activeView, settings)
-          state.preset = restored.preset
-          applyTaskLayout(state, restored)
-          state.filter = restored.filter
-          state.showSubtasks = restored.showSubtasks
-          state.showClosedSubtasks = restored.showClosedSubtasks
-          state.searchExpanded = state.filter.search.length > 0
+          applyTaskView(state, applySavedViewToState(activeView, settings))
           searchCtrl.setValue(state.filter.search)
           persistHubViewState(ctx, state)
           renderTasksHub(hubContainer, ctx, state, opts)
@@ -1901,7 +1902,8 @@ function renderTasksPane(
   taskListBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    if (state.taskViewMode === 'list') return
+    // Also a Calendar or Timeline drawn as List: that is the layout shown, so nothing changes.
+    if (toRowLayout(normalizeTaskViewMode(state.taskViewMode)) === 'list') return
     state.taskViewMode = 'list'
     persistHubViewState(ctx, state)
     renderTaskListBody()
@@ -2154,12 +2156,8 @@ function renderProjectsPane(
       ),
     onSelectView: (view) => {
       releaseHubTempViewForPane(state, 'projects')
-      const applied = applyProjectSavedViewToState(view)
       state.activeProjectViewId = view.id
-      state.projectPreset = applied.preset
-      applyProjectLayout(state, applied)
-      state.projectFilter = applied.filter
-      state.searchExpanded = applied.filter.search.length > 0
+      applyProjectView(state, applyProjectSavedViewToState(view))
       clearProjectSelectionState()
       closeActiveHubPopover()
       persistHubViewState(ctx, state)
@@ -2193,12 +2191,8 @@ function renderProjectsPane(
       const { views: nextViews, duplicated } = duplicateProjectSavedView(latest, view.id)
       if (!duplicated) return null
       persistProjectSavedViews(ctx, nextViews)
-      const applied = applyProjectSavedViewToState(duplicated)
       state.activeProjectViewId = duplicated.id
-      state.projectPreset = applied.preset
-      applyProjectLayout(state, applied)
-      state.projectFilter = applied.filter
-      state.searchExpanded = applied.filter.search.length > 0
+      applyProjectView(state, applyProjectSavedViewToState(duplicated))
       clearProjectSelectionState()
       persistHubViewState(ctx, state)
       ctx.showToast(`Duplicated view "${duplicated.name}"`, 'success')
@@ -2549,12 +2543,8 @@ function renderProjectsPane(
         resetBtn.addEventListener('click', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          const restored = applyProjectSavedViewToState(activeProjectView)
-          state.projectPreset = restored.preset
-          applyProjectLayout(state, restored)
-          state.projectFilter = restored.filter
-          state.searchExpanded = restored.filter.search.length > 0
-          searchCtrl.setValue(restored.filter.search)
+          applyProjectView(state, applyProjectSavedViewToState(activeProjectView))
+          searchCtrl.setValue(state.projectFilter.search)
           persistHubViewState(ctx, state)
           renderTasksHub(hubContainer, ctx, state, opts)
         })
@@ -2778,7 +2768,8 @@ function renderProjectsPane(
   listBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    if (state.projectViewMode === 'list') return
+    // Also a Calendar or Timeline drawn as List: that is the layout shown, so nothing changes.
+    if (toRowLayout(state.projectViewMode) === 'list') return
     state.projectViewMode = 'list'
     persistHubViewState(ctx, state)
     renderProjectsBody()
@@ -2863,7 +2854,8 @@ function renderProjectsPane(
         btn.className = `latm-pop-grid-btn forbid-edit ${toRowLayout(state.projectViewMode) === val ? 'latm-pop-grid-btn-active' : ''}`
         btn.textContent = label
         btn.addEventListener('click', () => {
-          state.projectViewMode = val
+          // Kept when already shown, as by the List button.
+          if (toRowLayout(state.projectViewMode) !== val) state.projectViewMode = val
           persistHubViewState(ctx, state)
           renderProjectsBody()
           close()

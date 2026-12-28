@@ -620,7 +620,8 @@ export function renderTaskDisplayPopover(
     btn.className = `latm-pop-grid-btn forbid-edit ${activeTaskLayout === val ? 'latm-pop-grid-btn-active' : ''}`
     btn.textContent = label
     btn.addEventListener('click', () => {
-      state.taskViewMode = val
+      // The layout shown already: a Calendar or Timeline drawn as List stays stored.
+      if (activeTaskLayout !== val) state.taskViewMode = val
       opts.onChanged()
       opts.onChoice()
     })

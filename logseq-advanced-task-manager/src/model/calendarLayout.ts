@@ -99,21 +99,19 @@ export function layoutWeekRow(
       continuesAfter: days.endDay > endDay,
     }
   })
-  const tracks = packIntervals(bars.map((bar) => ({ start: bar.startCol, end: bar.endCol + 1 })))
+  const { tracks, trackCount } = packIntervals(bars.map((bar) => ({ start: bar.startCol, end: bar.endCol + 1 })))
 
   const segments: WeekSegment[] = []
   const overflow = new Array<number>(dayCount).fill(0)
-  let trackCount = 0
   bars.forEach((bar, i) => {
     const track = tracks[i]
     if (track < maxTracks) {
       segments.push({ ...bar, track })
-      trackCount = Math.max(trackCount, track + 1)
     } else {
       for (let col = bar.startCol; col <= bar.endCol; col++) overflow[col]++
     }
   })
-  return { segments, trackCount, overflow }
+  return { segments, trackCount: Math.min(trackCount, maxTracks), overflow }
 }
 
 /** One timed block in a day's hour column. */
@@ -164,8 +162,7 @@ export function layoutDayColumn(
       to++
     }
     const group = blocks.slice(from, to)
-    const columns = packIntervals(group)
-    const colCount = Math.max(...columns) + 1
+    const { tracks: columns, trackCount: colCount } = packIntervals(group)
     group.forEach(({ id, start, end }, i) => {
       out.push({
         id,
