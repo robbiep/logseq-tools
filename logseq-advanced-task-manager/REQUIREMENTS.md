@@ -250,6 +250,7 @@ Persisted on the `[[Tasks]]` page (`pages/Tasks.md`) as a single-line HTML comme
 - `taskStatuses`, `projectStatuses`: `StatusDefinition[]` (Section 4.1).
 - `labelColors`: map of `labelName -> color`. A color is auto-assigned (hashed from a fixed palette) and persisted the first time a label is used.
 - `savedViews`, `projectSavedViews`: Hub saved custom views for the Tasks and Projects panes.
+- Layout of a view (`viewMode`, in saved views, `hubViewState` and the per-computer lists of Section 6.2): `list | table | calendar | timeline` for Tasks, plus `grid` for Projects. Optional `calendarMode` and `timelineZoom` (`day | week | month`) are stored only when not the default (`week` for Tasks, `month` for Projects); changing either marks an active saved view as modified. Until the Calendar and Timeline views ship (T-21311, T-21312), no control selects them and a stored `calendar` or `timeline` is drawn as List.
 - `viewSorts`: sort configs keyed by `preset:<tab>` (Hub status-group tab), each `{ sortBy, sortDir }`. `project:<P-N>` / `task:<T-N>` keys written by older versions are kept but unused: those lists' sorts are per computer (Section 6.2). Manual order is not stored here: it lives on each Task page (Section 4.5).
 - `hubViewState`: active Hub pane, status-group tab, layout, filters, grouping, sort, and nested/Closed-subtask visibility, restored when the Hub reopens.
 
@@ -476,7 +477,7 @@ When the user navigates to any Project page:
   - Inject a Tasks Hub icon button (same `inbox` icon, tooltip and accessible label) into Logseq's top navbar, first among the right-hand controls, so the Hub is reachable while the left sidebar is collapsed. Click opens `[[Tasks Hub]]` in the main view; `Shift+Click` opens it in the right sidebar. It is never duplicated, is restored after Logseq re-renders the navbar, and is removed on plugin unload.
   - Navigating to the `[[Tasks Hub]]` page (created if it does not yet exist) mounts the **Tasks Hub** UI inside the page, at most 1280px wide with and without Logseq Wide Mode (T-21304). The page is a read-only workspace: page references and outliner block editing are hidden/disabled there. It is a non-namespace leaf page with no hierarchy children or linked references, so Logseq has nothing heavy to render before the Hub mounts; `[[Tasks]]` (the namespace parent of every task) keeps holding the graph-state comments.
   - Loading the `[[Tasks]]` or `[[Projects]]` namespace page in the main view redirects (route replace, so Back does not bounce) to `[[Tasks Hub]]`, both on route change and when the plugin loads while either is open. `Tasks/(T-N) ...` / `Projects/(P-N) ...` pages are unaffected and no `alias::` is added.
-  - **Right Sidebar Compact Hub:** Opening `[[Tasks Hub]]` in the right sidebar renders a compact Hub variant (List layouts) whose view state is independent of, and never persisted over, the main Hub's.
+  - **Right Sidebar Compact Hub:** Opening `[[Tasks Hub]]` in the right sidebar renders a compact Hub variant (List layouts; a Calendar or Timeline view is drawn as List and keeps its layout) whose view state is independent of, and never persisted over, the main Hub's.
   - **Scroll position on Back / Forward (T-21239, main view only):** returning to `[[Tasks Hub]]` through history navigation (toolbar arrows, `Cmd+[` / `Cmd+]`, mouse buttons) restores the scroll position of that visit, in every pane and view mode, stopping at the end of the page if it got shorter. The pane and temporary view themselves are not restored: if the Hub now shows another pane, or the visit was in a temporary view (closed by leaving it), it opens at the top. Going Back from a temporary view opened inside the Hub closes it and returns to the full list at its old position. Any other navigation (wiki-links, breadcrumbs, sidebar shortcut, navbar icon, command palette, search) opens at the top. Deleting or renaming an entity from the Hub keeps the position. Positions are session-only and cleared on graph switch and plugin unload; Right Sidebar Hubs are not involved. Opening the Hub from a plugin entry point (sidebar shortcut, navbar icon, command palette) while the main view already shows it goes to the top: from more than 50px down it adds one history entry, so Back returns to the previous position; within 50px of the top it adds none; links and search results Logseq handles itself still add one.
 - **Top bar (shared by all panes):**
   - Segmented pane switcher: **Tasks** | **Projects** | **Logseq TODOs** (the last with a live unpromoted-count badge; see Section 5.2).
@@ -602,6 +603,7 @@ logseq-advanced-task-manager/
     ├── routeHash.ts                     # Page name from the host URL hash; pre-hide route classes
     ├── model/                           # 100% pure logic (zero @logseq/libs or DOM imports)
     │   ├── breadcrumb.ts                # Task ancestor chain and the plan that fits it on one line (RED-10)
+    │   ├── calendarLayout.ts            # Calendar positions: week rows with overflow, overlapping blocks of a day
     │   ├── commentJson.ts               # HTML-comment-safe JSON serialization
     │   ├── commentMarkdown.ts           # Comment body Markdown -> syntax tree (links, formatting, URL allowlist)
     │   ├── comments.ts                  # Comment blocks: parse, serialize, containers, summaries
@@ -615,6 +617,7 @@ logseq-advanced-task-manager/
     │   ├── graphState.ts                # <!-- latm-state: ... --> serialize/parse/merge/migrate helpers, view-sort keys
     │   ├── hierarchy.ts                 # Cycle-safe subtask trees, filtered trees with context rows, descendants, progress rollups
     │   ├── hubViewState.ts              # <!-- latm-hub-view: ... --> serialize/parse helpers
+    │   ├── intervalPacking.ts           # First free track for overlapping intervals (Calendar & Timeline)
     │   ├── latmBlock1.ts                # Block 1 <!-- latm: ... --> comment: order, history, section toggles
     │   ├── legacy.ts                    # Promotion parsing (markers, priority cookies, SCHEDULED/DEADLINE), linked-TODO parsing
     │   ├── linkedReferences.ts          # Child Tasks left out of Linked References, count and filter rules
@@ -627,9 +630,12 @@ logseq-advanced-task-manager/
     │   ├── properties.ts                # Parse/serialize/patch Block 1 properties non-destructively, rename link rewriting
     │   ├── query.ts                     # Filter/search/sort/group engine, hierarchy-preserving status-tab filtering, custom-order move planner
     │   ├── reconcile.ts                 # Duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
+    │   ├── schedulePlan.ts              # New dates of a moved or resized Calendar / Timeline item
+    │   ├── scheduleSpan.ts              # Task / Project dates -> timed block, all-day span, milestone or unscheduled
     │   ├── statusHistory.ts             # Status transition entries: sanitize/merge/append/cap helpers
     │   ├── shortcut.ts                  # Configurable shortcuts: parse, validate, match key presses, display
     │   ├── taskLinks.ts                 # Plans linking / unlinking tasks to a Project or parent Task, with their undo
+    │   ├── timelineLayout.ts            # Timeline positions: date <-> offset, header ticks, sub-rows of a lane
     │   ├── types.ts                     # Task, Project, StatusDefinition, status groups, filters, saved views, GraphState, PluginSettings
     │   ├── views.ts                     # Saved view snapshot/apply/dirty-check/sanitization helpers
     │   └── workflows.ts                 # Default statuses, fixed status groups, icon catalog, categories, marker <-> category, status migrations

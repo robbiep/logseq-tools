@@ -233,6 +233,8 @@ Preserve these contracts unless explicitly asked to change them:
     `project:<P-N>` / `task:<T-N>` keys of older versions are kept but no longer read or written, since those pages' lists are saved by `data/entityListViews.ts`), `customProperties` (custom property definitions, omitted when empty), and `nextTaskId` / `nextProjectId`.
   - Stored in `latm-hub-view` (`model/hubViewState.ts`): `hubViewState` (active Hub pane, status-group tab, layout `viewMode`, filters, grouping, sort, nested-subtask and `showClosedSubtasks` visibility across sessions;
     `showClosedSubtasks` is also stored per saved view, default `false`).
+    `calendarMode` / `timelineZoom` (`ViewSubModes`, T-21310) go with every stored `viewMode` (Hub panes, saved views, `EntityListView`) and are omitted when default: always read them with `resolveViewSubModes` and store them through `normalizeViewSubModes`.
+    Where Calendar / Timeline can't be drawn (the compact Hub), draw `toRowLayout(viewMode)` and leave the state's `viewMode` alone.
     In memory `hubViewState` stays on `GraphState`/`settings`, but `serializeGraphStateComment` never emits it and `mergeGraphStateForWrite` returns durable fields only.
     `store.updateGraphState()` routes by patch key: any non-`hubViewState` key → `latm-state` read-and-merge write;
     a changed `hubViewState` → `GraphStatePersistence.scheduleHubViewWrite` (500ms debounce, coalesced, last-writer-wins, own block, never appended to or rewriting `latm-state`;
@@ -537,6 +539,7 @@ Preserve these contracts unless explicitly asked to change them:
     then, for 2+, task pills fold into `…` leftmost first (first fold takes two when 2+ task ancestors), the Project pill last;
     `…` opens the deepest ancestor it holds;
     a single ancestor ends at its pill) and `firstFittingBreadcrumbIndex` (richest whose estimated width fits)
+  - `calendarLayout.ts`: T-21310 Calendar positions: `layoutWeekRow` (Month weeks and the All-day strip, `+N more` counts), `layoutDayColumn` (overlapping blocks side by side)
   - `commentJson.ts`: HTML-comment-safe JSON serialization
   - `commentMarkdown.ts`: comment body Markdown → syntax tree, URL allowlist
   - `comments.ts`: Task/Project comment blocks: parse, serialize, containers, summaries
@@ -551,6 +554,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `hierarchy.ts`: cycle-safe subtask trees, `buildFilteredTaskTree` keeping filtered-out ancestors as read-only context rows, cycle prevention, progress rollups excluding `canceled`;
     render loops use the single-pass `buildProjectProgressMap` / `buildSubtaskProgressMap` + `getProgressFromMap` instead of per-row `getProjectProgress` / `getSubtaskProgress`
   - `hubViewState.ts`: `<!-- latm-hub-view: ... -->` serialize/parse/extract/replace/remove helpers
+  - `intervalPacking.ts`: first-fit tracks for overlapping intervals, shared by the Calendar and Timeline layouts
   - `latmBlock1.ts`: Block 1 `<!-- latm: ... -->` metadata parse/serialize
   - `legacy.ts`: legacy `TODO` promotion & linked-block parsing
   - `linkValue.ts`: `link` property parse/format and safe-URL check
@@ -563,7 +567,11 @@ Preserve these contracts unless explicitly asked to change them:
     `sortTasks`/`sortProjects` precompute each item's sort key once (Schwartzian transform), and saved view badges use `countTasksForStatusGroupTab` / `countProjectsForStatusGroupTab`, which share their filter predicates with `filterTasks` / `filterAndSortProjectsByStatusGroupTab` but skip allocation and sorting;
     hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab`, `planCustomOrderMove` for lazy custom-order ranking on drop, keeping 0-task projects + `Unassigned`
   - `reconcile.ts`: duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
+  - `schedulePlan.ts`: T-21310 dates after a move or resize on the Calendar / Timeline; write the returned patch as one `updateTaskFields` / `updateProjectFields` call (`null`: nothing to write)
+  - `scheduleSpan.ts`: T-21310 `classifySchedule`: how a Task / Project's two dates are shown (timed block, all-day span, milestone, unscheduled).
+    Calendar and Timeline code counts in day numbers (`toDayNumber`) and clock minutes, never timestamps, so daylight saving can't shift it.
   - `statusHistory.ts`: transition sanitize/append/merge/cap helpers
+  - `timelineLayout.ts`: T-21310 Timeline positions: date ↔ offset per zoom, header ticks and weekends, sub-rows of a swimlane
   - `types.ts`
   - `views.ts`: pure saved custom view snapshot/apply/dirty-check/sanitization helpers
   - `workflows.ts`: status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping

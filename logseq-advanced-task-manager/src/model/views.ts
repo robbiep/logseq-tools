@@ -12,6 +12,7 @@ import {
   ALL_STATUS_GROUP_TAB,
   type CustomPropertyFilters,
   type DueFilter,
+  type EntityType,
   type FilterState,
   type HubGroupBy,
   type HubViewState,
@@ -29,6 +30,7 @@ import {
   type TaskSortBy,
   type TaskViewMode,
   type ViewSortConfig,
+  type ViewSubModes,
 } from './types'
 
 const VALID_GROUP_BY = new Set<HubGroupBy>(['project', 'status', 'statusGroup', 'priority', 'none'])
@@ -266,7 +268,7 @@ export function createSavedViewId(existingViews: readonly SavedView[]): string {
   return candidate
 }
 
-export interface ViewStateSnapshot {
+export interface ViewStateSnapshot extends ViewSubModes {
   preset: StatusGroupTab
   viewMode?: TaskViewMode
   filter: FilterState
@@ -275,7 +277,62 @@ export interface ViewStateSnapshot {
 }
 
 export function normalizeTaskViewMode(raw: unknown): TaskViewMode {
-  return raw === 'table' ? 'table' : 'list'
+  return raw === 'table' || raw === 'calendar' || raw === 'timeline' ? raw : 'list'
+}
+
+export const DEFAULT_VIEW_SUB_MODES: Readonly<Record<EntityType, Readonly<Required<ViewSubModes>>>> = {
+  task: { calendarMode: 'week', timelineZoom: 'week' },
+  project: { calendarMode: 'month', timelineZoom: 'month' },
+}
+
+type RawViewSubModes = { calendarMode?: unknown; timelineZoom?: unknown }
+
+const isSubMode = (raw: unknown): raw is 'day' | 'week' | 'month' =>
+  raw === 'day' || raw === 'week' || raw === 'month'
+
+/** The sub-modes in effect: a missing or unknown one is the default of `entityType`'s lists. */
+export function resolveViewSubModes(raw: RawViewSubModes, entityType: EntityType): Required<ViewSubModes> {
+  const defaults = DEFAULT_VIEW_SUB_MODES[entityType]
+  return {
+    calendarMode: isSubMode(raw.calendarMode) ? raw.calendarMode : defaults.calendarMode,
+    timelineZoom: isSubMode(raw.timelineZoom) ? raw.timelineZoom : defaults.timelineZoom,
+  }
+}
+
+/** The sub-modes as stored: only those that differ from the default. */
+export function normalizeViewSubModes(raw: RawViewSubModes, entityType: EntityType): ViewSubModes {
+  const defaults = DEFAULT_VIEW_SUB_MODES[entityType]
+  const { calendarMode, timelineZoom } = resolveViewSubModes(raw, entityType)
+  return {
+    ...(calendarMode !== defaults.calendarMode ? { calendarMode } : {}),
+    ...(timelineZoom !== defaults.timelineZoom ? { timelineZoom } : {}),
+  }
+}
+
+/** A copy of `view` with its sub-modes as stored (`normalizeViewSubModes`). */
+export function withNormalizedSubModes<T extends ViewSubModes>(view: T, entityType: EntityType): T {
+  const next = { ...view }
+  delete next.calendarMode
+  delete next.timelineZoom
+  return Object.assign(next, normalizeViewSubModes(view, entityType))
+}
+
+function sameViewSubModes(a: ViewSubModes, b: ViewSubModes, entityType: EntityType): boolean {
+  const left = resolveViewSubModes(a, entityType)
+  const right = resolveViewSubModes(b, entityType)
+  return left.calendarMode === right.calendarMode && left.timelineZoom === right.timelineZoom
+}
+
+export function isDateLayout(viewMode: ProjectViewMode): viewMode is 'calendar' | 'timeline' {
+  return viewMode === 'calendar' || viewMode === 'timeline'
+}
+
+/**
+ * The layout that draws `viewMode` as rows or cards. Calendar and Timeline are drawn as List where
+ * they are not available, without changing the stored `viewMode`.
+ */
+export function toRowLayout<T extends ProjectViewMode>(viewMode: T): Exclude<T, 'calendar' | 'timeline'> | 'list' {
+  return isDateLayout(viewMode) ? 'list' : (viewMode as Exclude<T, 'calendar' | 'timeline'>)
 }
 
 export function createSavedViewFromState(
@@ -289,6 +346,7 @@ export function createSavedViewFromState(
     name: name.trim(),
     preset: normalizeViewPreset(snapshot.preset),
     viewMode: normalizeTaskViewMode(snapshot.viewMode),
+    ...normalizeViewSubModes(snapshot, 'task'),
     filter: cloneFilterState(snapshot.filter),
     showSubtasks: snapshot.showSubtasks,
     showClosedSubtasks: snapshot.showClosedSubtasks === true,
@@ -302,6 +360,7 @@ export function applySavedViewToState(
   return {
     preset: normalizeViewPreset(view.preset),
     viewMode: normalizeTaskViewMode(view.viewMode),
+    ...normalizeViewSubModes(view, 'task'),
     filter: cloneFilterState(view.filter),
     showSubtasks: view.showSubtasks,
     showClosedSubtasks: view.showClosedSubtasks === true,
@@ -332,6 +391,7 @@ export function isSavedViewModified(
 ): boolean {
   if (normalizeViewPreset(view.preset) !== normalizeViewPreset(current.preset)) return true
   if (normalizeTaskViewMode(view.viewMode) !== normalizeTaskViewMode(current.viewMode)) return true
+  if (!sameViewSubModes(view, current, 'task')) return true
   if (view.showSubtasks !== current.showSubtasks) return true
   if ((view.showClosedSubtasks === true) !== (current.showClosedSubtasks === true)) return true
   if (view.filter.search.trim() !== current.filter.search.trim()) return true
@@ -384,6 +444,7 @@ export function sanitizeSavedViews(raw: unknown, defaultGroupBy: HubGroupBy): Sa
       name,
       preset: normalizeViewPreset(rec.preset),
       viewMode: normalizeTaskViewMode(rec.viewMode),
+      ...normalizeViewSubModes(rec, 'task'),
       filter: sanitizeFilterState(rec.filter, defaultGroupBy),
       showSubtasks: rec.showSubtasks !== false,
       showClosedSubtasks: rec.showClosedSubtasks === true,
@@ -396,7 +457,7 @@ export function sanitizeSavedViews(raw: unknown, defaultGroupBy: HubGroupBy): Sa
 export function upsertSavedView(views: readonly SavedView[], next: SavedView): SavedView[] {
   const idx = views.findIndex((v) => v.id === next.id)
   const cloned: SavedView = {
-    ...next,
+    ...withNormalizedSubModes(next, 'task'),
     viewMode: normalizeTaskViewMode(next.viewMode),
     filter: cloneFilterState(next.filter),
   }
@@ -761,9 +822,7 @@ export function normalizeProjectSortBy(raw: unknown): ProjectSortBy {
 }
 
 export function normalizeProjectViewMode(raw: unknown): ProjectViewMode {
-  if (raw === 'grid') return 'grid'
-  if (raw === 'list') return 'list'
-  return 'table'
+  return raw === 'list' || raw === 'grid' || raw === 'calendar' || raw === 'timeline' ? raw : 'table'
 }
 
 function sanitizeProjectFilterState(raw: unknown): ProjectFilterState {
@@ -807,7 +866,7 @@ export function cloneProjectFilterState(filter: ProjectFilterState): ProjectFilt
   }
 }
 
-export interface ProjectViewStateSnapshot {
+export interface ProjectViewStateSnapshot extends ViewSubModes {
   preset: StatusGroupTab
   viewMode: ProjectViewMode
   filter: ProjectFilterState
@@ -844,6 +903,7 @@ export function createProjectSavedViewFromState(
     name: name.trim(),
     preset: normalizeViewPreset(snapshot.preset),
     viewMode: normalizeProjectViewMode(snapshot.viewMode),
+    ...normalizeViewSubModes(snapshot, 'project'),
     filter: cloneProjectFilterState(snapshot.filter),
   }
 }
@@ -852,6 +912,7 @@ export function applyProjectSavedViewToState(view: ProjectSavedView): ProjectVie
   return {
     preset: normalizeViewPreset(view.preset),
     viewMode: normalizeProjectViewMode(view.viewMode),
+    ...normalizeViewSubModes(view, 'project'),
     filter: cloneProjectFilterState(view.filter),
   }
 }
@@ -862,6 +923,7 @@ export function isProjectSavedViewModified(
 ): boolean {
   if (normalizeViewPreset(view.preset) !== normalizeViewPreset(current.preset)) return true
   if (normalizeProjectViewMode(view.viewMode) !== normalizeProjectViewMode(current.viewMode)) return true
+  if (!sameViewSubModes(view, current, 'project')) return true
   if (view.filter.search.trim() !== current.filter.search.trim()) return true
   if (normalizeProjectGroupBy(view.filter.groupBy) !== normalizeProjectGroupBy(current.filter.groupBy)) {
     return true
@@ -912,6 +974,7 @@ export function sanitizeProjectSavedViews(raw: unknown): ProjectSavedView[] {
       name,
       preset: normalizeViewPreset(rec.preset),
       viewMode: normalizeProjectViewMode(rec.viewMode),
+      ...normalizeViewSubModes(rec, 'project'),
       filter: sanitizeProjectFilterState(rec.filter),
     })
   }
@@ -925,7 +988,7 @@ export function upsertProjectSavedView(
 ): ProjectSavedView[] {
   const idx = views.findIndex((v) => v.id === next.id)
   const cloned: ProjectSavedView = {
-    ...next,
+    ...withNormalizedSubModes(next, 'project'),
     filter: cloneProjectFilterState(next.filter),
   }
   if (idx >= 0) {
@@ -1009,6 +1072,7 @@ export function cloneHubViewState(state: HubViewState): HubViewState {
           ? state.tasks.activeViewId.trim()
           : null,
       viewMode: normalizeTaskViewMode(state.tasks.viewMode),
+      ...normalizeViewSubModes(state.tasks, 'task'),
       showSubtasks: state.tasks.showSubtasks !== false,
       showClosedSubtasks: state.tasks.showClosedSubtasks === true,
       filter: cloneFilterState(state.tasks.filter),
@@ -1020,6 +1084,7 @@ export function cloneHubViewState(state: HubViewState): HubViewState {
           ? state.projects.activeViewId.trim()
           : null,
       viewMode: normalizeProjectViewMode(state.projects.viewMode),
+      ...normalizeViewSubModes(state.projects, 'project'),
       filter: cloneProjectFilterState(state.projects.filter),
     },
   }
@@ -1057,6 +1122,7 @@ export function sanitizeHubViewState(
       preset: normalizeViewPreset(tasksSrc.preset),
       activeViewId: activeTaskViewId,
       viewMode: normalizeTaskViewMode(tasksSrc.viewMode),
+      ...normalizeViewSubModes(tasksSrc, 'task'),
       showSubtasks: tasksSrc.showSubtasks !== false,
       showClosedSubtasks: tasksSrc.showClosedSubtasks === true,
       filter: sanitizeFilterState(tasksSrc.filter, defaultGroupBy),
@@ -1065,6 +1131,7 @@ export function sanitizeHubViewState(
       preset: normalizeViewPreset(projectsSrc.preset),
       activeViewId: activeProjectViewId,
       viewMode: normalizeProjectViewMode(projectsSrc.viewMode),
+      ...normalizeViewSubModes(projectsSrc, 'project'),
       filter: sanitizeProjectFilterState(projectsSrc.filter),
     },
   }
