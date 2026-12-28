@@ -597,9 +597,11 @@ function createPageList(ctx: UiContext, def: CustomPropertyDef, host: OptionPick
       host.close()
       return
     }
-    // The pages the save will actually link: a chosen page as is, else the typed name or list of
-    // links (`parseTypedPageNames`); single Page links keep only the first.
-    const candidates = chosenPage ? [chosenPage] : parseTypedPageNames(typed)
+    // The pages the save will actually link: a chosen page, or a held one whose name was typed
+    // again, as is; else the typed name or list of links (`parseTypedPageNames`). Single Page
+    // links keep only the first.
+    const wholePage = chosenPage ?? host.selected().find((p) => p.toLowerCase() === typed.toLowerCase())
+    const candidates = wholePage ? [wholePage] : parseTypedPageNames(typed)
     const pages = multi ? candidates : candidates.slice(0, 1)
     if (pages.length === 0 || serializeCustomPropertyValue(def, pages) === null) {
       error.show('Enter a value.')

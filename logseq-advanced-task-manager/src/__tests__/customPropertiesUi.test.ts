@@ -815,6 +815,18 @@ describe('custom properties UI', () => {
       expect(saved(true)).toBe('[[Dec 28th, 2026]], [[Page [[Nested Page]]]], [[B]]')
     })
 
+    it('adds nothing when the name of a held page is typed again', async () => {
+      const { pop, input } = await openPicker(true, '[[[[Ann]], Bob]]')
+      type(input, '[[ann]], Bob')
+      await row('Create page: ')
+      expect(document.querySelector('.latm-page-ac-item[aria-selected="true"]')).toBeNull()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      const held = Array.from(pop.querySelectorAll('[data-latm-cprop-page]'))
+      expect(held.map((el) => el.getAttribute('data-latm-cprop-page'))).toEqual(['[[Ann]], Bob'])
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+      expect(input.value).toBe('')
+    })
+
     it('runs the page check on the whole name only', async () => {
       const name = 'Tasks/(T-4) Call [[Ann]], Bob'
       const { input } = await openPicker(true)
