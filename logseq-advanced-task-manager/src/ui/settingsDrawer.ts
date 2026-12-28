@@ -36,9 +36,11 @@ import {
   syncCategoryForGroup,
   validateStatusList,
 } from '../model/workflows'
+import { formatShortcut, isReservedShortcut, shortcutFromEvent } from '../model/shortcut'
 import { isGraphChangedError } from '../data/graphChanged'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
+import { isMacPlatform } from './hubSearchShortcut'
 import { closeActiveIconPicker, openIconPicker } from './iconPicker'
 import {
   customPropertyDraftsToDefs,
@@ -50,6 +52,7 @@ import {
 } from './customPropertiesSettings'
 import { createStatusIcon, createUiIcon } from './icons'
 import { closeActiveModal, openDeleteStatusModal } from './modals'
+import { SHORTCUT_RECORDER_ATTR } from './newTaskShortcut'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 
 let activeSettingsDrawerClose: (() => void) | null = null
@@ -108,6 +111,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: HubGroupBy
     showCompletedByDefault: boolean
     enableLinkedTodoSync: boolean
+    newTaskShortcut: string
     notifications: NotificationSettings
     customProperties: CustomPropertyDraft[]
   } = {
@@ -117,6 +121,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
     defaultHubGroupBy: store.settings.defaultHubGroupBy,
     showCompletedByDefault: store.settings.showCompletedByDefault,
     enableLinkedTodoSync: store.settings.enableLinkedTodoSync,
+    newTaskShortcut: store.settings.newTaskShortcut,
     notifications: {
       showNotifications: store.settings.showNotifications,
       showErrorNotifications: store.settings.showErrorNotifications,
@@ -161,6 +166,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
   backdrop.appendChild(drawer)
 
   let closed = false
+  let closeDeleteStatusModal: (() => void) | null = null
   const onEsc = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       // If an icon picker or modal is open, let its Escape listener close it first
@@ -173,7 +179,8 @@ export function openSettingsDrawer(ctx: UiContext): void {
     if (closed) return
     closed = true
     closeActiveIconPicker()
-    closeActiveModal()
+    // Only the drawer's own dialog: a New Task dialog opened over the drawer stays (T-21306).
+    closeDeleteStatusModal?.()
     doc.removeEventListener('keydown', onEsc, true)
     backdrop.remove()
     if (activeSettingsDrawerClose === close) activeSettingsDrawerClose = null
@@ -591,7 +598,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
           )
           const displayName = st.originName ?? (st.name.trim() || 'Unnamed')
 
-          openDeleteStatusModal(ctx, {
+          closeDeleteStatusModal = openDeleteStatusModal(ctx, {
             entityType,
             statusName: displayName,
             affectedCount,
@@ -901,6 +908,44 @@ export function openSettingsDrawer(ctx: UiContext): void {
       return section
     }
 
+    /** The New Task shortcut (T-21306): the field takes the keys pressed in it, so it is always valid. */
+    const renderShortcutSetting = () => {
+      const isMac = isMacPlatform(doc)
+      const field = doc.createElement('div')
+      field.className = 'latm-form-field'
+      const lbl = doc.createElement('label')
+      lbl.className = 'latm-form-label'
+      lbl.textContent = 'New Task Shortcut'
+      const input = doc.createElement('input')
+      input.type = 'text'
+      input.readOnly = true
+      input.className = 'latm-input forbid-edit'
+      input.setAttribute('data-latm-setting', 'newTaskShortcut')
+      input.setAttribute(SHORTCUT_RECORDER_ATTR, '')
+      input.setAttribute('aria-label', 'New Task Shortcut')
+      input.value = formatShortcut(draft.newTaskShortcut, isMac)
+      const hint = doc.createElement('div')
+      hint.className = 'latm-settings-hint'
+      hint.textContent = 'Click the field and press the new shortcut.'
+      const error = doc.createElement('div')
+      error.className = 'latm-form-error'
+      error.setAttribute('role', 'alert')
+      input.addEventListener('keydown', (e) => {
+        const pressed = shortcutFromEvent(e, isMac)
+        if (!pressed) return
+        e.preventDefault()
+        if (isReservedShortcut(pressed)) {
+          error.textContent = `${formatShortcut(pressed, isMac)} is already used for editing or search.`
+          return
+        }
+        error.textContent = ''
+        draft.newTaskShortcut = pressed
+        input.value = formatShortcut(pressed, isMac)
+      })
+      field.append(lbl, input, hint, error)
+      return field
+    }
+
     const makeSelect = <T extends string>(
       key: string,
       label: string,
@@ -946,6 +991,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
         }
       )
     )
+    prefs.appendChild(renderShortcutSetting())
     body.appendChild(prefs)
     body.appendChild(renderNotificationSettings())
 
@@ -981,6 +1027,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
       draft.defaultHubGroupBy = DEFAULT_SETTINGS.defaultHubGroupBy
       draft.showCompletedByDefault = DEFAULT_SETTINGS.showCompletedByDefault
       draft.enableLinkedTodoSync = DEFAULT_SETTINGS.enableLinkedTodoSync
+      draft.newTaskShortcut = DEFAULT_SETTINGS.newTaskShortcut
       draft.notifications = { ...DEFAULT_NOTIFICATION_SETTINGS }
       renderBody()
     })
@@ -1076,6 +1123,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
         defaultHubGroupBy: draft.defaultHubGroupBy,
         showCompletedByDefault: draft.showCompletedByDefault,
         enableLinkedTodoSync: draft.enableLinkedTodoSync,
+        newTaskShortcut: draft.newTaskShortcut,
         ...draft.notifications,
       }
 

@@ -17,10 +17,12 @@ export function openCreateTaskModal(
   ctx: UiContext,
   defaults: TaskCreationDefaults & {
     onCreated?: (task: TaskRecord) => void
-  } = {}
+  } = {},
+  /** `stack`: open over another dialog, which stays as it is, instead of closing it. */
+  opts: { stack?: boolean } = {}
 ): void {
   const { doc, mutations } = ctx
-  const { modal, body, close, onClose } = createModalShell(doc, 'New Task')
+  const { modal, body, close, onClose } = createModalShell(doc, 'New Task', opts)
   modal.classList.add('latm-modal-create-task')
 
   const titleInput = doc.createElement('input')

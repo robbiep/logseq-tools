@@ -1,5 +1,6 @@
 import { sanitizeCustomPropertyDefs } from './customProperties'
 import { DEFAULT_NOTIFICATION_SETTINGS, parseNotificationSettings } from './notifications'
+import { DEFAULT_NEW_TASK_SHORTCUT, normalizeNewTaskShortcut } from './shortcut'
 import {
   ALL_STATUS_GROUP_TAB,
   type EntityType,
@@ -437,6 +438,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   defaultHubGroupBy: 'project',
   showCompletedByDefault: false,
   enableLinkedTodoSync: true,
+  newTaskShortcut: DEFAULT_NEW_TASK_SHORTCUT,
   ...DEFAULT_NOTIFICATION_SETTINGS,
   savedViews: [],
   projectSavedViews: [],
@@ -820,6 +822,7 @@ export function parseSettings(raw: Record<string, unknown> | undefined | null): 
     defaultHubGroupBy,
     showCompletedByDefault: src.showCompletedByDefault === true,
     enableLinkedTodoSync: src.enableLinkedTodoSync !== false,
+    newTaskShortcut: normalizeNewTaskShortcut(src.newTaskShortcut),
     ...parseNotificationSettings(src),
     savedViews: sanitizeSavedViews(src.savedViews, defaultHubGroupBy),
     projectSavedViews: sanitizeProjectSavedViews(src.projectSavedViews),
@@ -843,6 +846,7 @@ export function buildMergedSettings(
     defaultHubGroupBy: base.defaultHubGroupBy,
     showCompletedByDefault: base.showCompletedByDefault,
     enableLinkedTodoSync: base.enableLinkedTodoSync,
+    newTaskShortcut: base.newTaskShortcut,
     showNotifications: base.showNotifications,
     showErrorNotifications: base.showErrorNotifications,
     showInfoNotifications: base.showInfoNotifications,

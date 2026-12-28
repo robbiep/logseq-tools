@@ -10,6 +10,7 @@ import { markHeaderNoProjectFit, markHeaderProjectFit } from './headerLabelsFit'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
 import { createUiIcon } from './icons'
 import { createMetaPill } from './metaPill'
+import { getEntityNewTaskDefaults } from './newTaskDefaults'
 import { createTaskBreadcrumbAncestors } from './taskBreadcrumb'
 import { createAddTaskSplitButton } from './taskLinkPicker'
 
@@ -55,11 +56,7 @@ export function renderTaskHeader(
     icon: 'plus',
     title: 'Add Subtask',
     label: 'Add Subtask',
-    onClick: () => {
-      // This closure's `task` may predate a rename or field edit: use the record as cached now.
-      const latest = latestEntity(ctx, task)
-      ctx.openCreateTaskModal({ parentTask: latest.originalName, project: latest.project })
-    },
+    onClick: () => ctx.openCreateTaskModal(getEntityNewTaskDefaults(ctx, task)),
   })
   addSubtaskBtn.setAttribute('data-latm-add-subtask-btn', '')
   const addSubtaskSplit = createAddTaskSplitButton(ctx, {

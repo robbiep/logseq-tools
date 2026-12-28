@@ -18,3 +18,21 @@ export function discardFocusedInput(doc: Document): void {
   if (!active?.closest(PLUGIN_UI_SELECTOR)) return
   active.dispatchEvent(new Event(DISCARD_INPUT_EVENT, { bubbles: true }))
 }
+
+/**
+ * The opposite, for the New Task shortcut (T-21306): a field whose text would be lost with its popover
+ * puts it aside for the next time it opens.
+ */
+const KEEP_INPUT_EVENT = 'latm-keep-input'
+
+/** Runs `keep` when the popover around the text field in `el` is about to close, focused or not. */
+export function onKeepInput(el: HTMLElement, keep: () => void): void {
+  el.addEventListener(KEEP_INPUT_EVENT, keep)
+}
+
+/** Has every text field in an open popover keep its unsaved input. Call it before closing them. */
+export function keepPopoverInputs(doc: Document): void {
+  for (const field of doc.querySelectorAll('.latm-popover :is(input, textarea)')) {
+    field.dispatchEvent(new Event(KEEP_INPUT_EVENT, { bubbles: true }))
+  }
+}

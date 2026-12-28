@@ -7,6 +7,7 @@ import { latestEntity } from './entityPropertyDialogs'
 import type { EntityTaskListUiState } from './entityTaskList'
 import { createEntityTasksSection, createTasksActionButton } from './entityTasksSection'
 import { renderHeaderPropertiesRegion } from './headerPropertiesRegion'
+import { getEntityNewTaskDefaults } from './newTaskDefaults'
 import { createAddTaskSplitButton } from './taskLinkPicker'
 
 export interface ProjectViewState extends EntityTaskListUiState {
@@ -48,7 +49,7 @@ export function renderProjectHeader(
     icon: 'plus',
     title: 'Add Task',
     label: 'Add Task',
-    onClick: () => ctx.openCreateTaskModal({ project: latestEntity(ctx, project).originalName }),
+    onClick: () => ctx.openCreateTaskModal(getEntityNewTaskDefaults(ctx, project)),
   })
   const addTaskSplit = createAddTaskSplitButton(ctx, {
     owner: container,

@@ -98,6 +98,7 @@ import {
 import { flushPendingKeyboardGrabFocus, isReorderActive } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
+import { getHubNewTaskDefaults } from './newTaskDefaults'
 import { createRowLabelPill } from './metaPill'
 import {
   clearProjectSelectionResources,
@@ -1217,16 +1218,7 @@ export function renderTasksHub(
           : undefined
       ctx.openCreateProjectModal(projStatusDefault ? { status: projStatusDefault } : undefined)
     } else {
-      const activeTaskTab = normalizeStatusGroupTab('task', state.preset, settings)
-      const defaults =
-        state.activePane === 'tasks'
-          ? deriveTaskDefaultsFromFilter(state.filter, settings, {
-              preset: activeTaskTab,
-              projects: store.getAllProjects(),
-              dateFormat: store.dateFormat,
-            })
-          : undefined
-      ctx.openCreateTaskModal(defaults && Object.keys(defaults).length > 0 ? defaults : undefined)
+      ctx.openCreateTaskModal(getHubNewTaskDefaults(ctx, state))
     }
   })
 

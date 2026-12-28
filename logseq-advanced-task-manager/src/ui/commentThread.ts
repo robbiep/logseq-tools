@@ -19,20 +19,28 @@ import { bindCommentEditEscape } from './commentEditEscape'
 import { refreshCommentBodyPills, renderCommentBody } from './commentBody'
 import type { UiContext } from './context'
 import { createUiIcon, type UiIconName } from './icons'
-import { onDiscardInput } from './inputDiscard'
+import { onDiscardInput, onKeepInput } from './inputDiscard'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closePopoversAnchoredIn } from './popoverManager'
 import { stopEvents, stopTypingEvents } from './popoverPosition'
 
 /**
- * Sent comments whose write failed after their thread was closed, by `entityKey`: the entity's next
- * thread starts with the text in its composer. In memory only, and only for the open graph.
+ * Sent comments whose write failed after their thread was closed, and drafts whose popover the New
+ * Task shortcut closed (T-21306), by `entityKey`: the entity's next thread starts with the text in
+ * its composer. In memory only, and only for the open graph.
  */
 const failedComments = new Map<string, string>()
+
+/**
+ * Unsaved text of comment edits whose popover the New Task shortcut closed, by lower-case comment
+ * uuid: the comment's next row opens with its edit form and this text. Kept like `failedComments`.
+ */
+const keptEdits = new Map<string, string>()
 
 /** Call when the graph changes: a page of the next one can have the same key. */
 export function clearFailedComments(): void {
   failedComments.clear()
+  keptEdits.clear()
 }
 
 /** Not the ticket ID: two pages can hold the same one until the user resolves the conflict. */
@@ -245,6 +253,12 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
     scrollEl.scrollTop = scrollEl.scrollHeight
   })
   failedComments.delete(entityKey(entity))
+  onKeepInput(composer.el, () => {
+    const text = composer.field.input.value
+    // A comment being sent is kept by the composer itself if that fails.
+    if (!text.trim() || composer.field.input.readOnly) return
+    failedComments.set(entityKey(known), text)
+  })
 
   el.append(status, scrollEl, composer.el)
   refresh()
@@ -312,7 +326,14 @@ export function createCommentRow(
   let deleting = false
   let deleted = false
   let destroyed = false
-  let edit: { field: CommentField; form: SubmitForm; note: HTMLElement; unbindEscape: () => void } | null = null
+  let edit: {
+    field: CommentField
+    /** The field's text for the comment as it was when the edit opened. */
+    before: string
+    form: SubmitForm
+    note: HTMLElement
+    unbindEscape: () => void
+  } | null = null
 
   const el = doc.createElement('div')
   el.className = 'latm-comment'
@@ -423,7 +444,7 @@ export function createCommentRow(
     edit.note.hidden = !deleted
   }
 
-  const openEdit = () => {
+  const openEdit = (draft?: string) => {
     if (mode === 'edit') return
     const field = createCommentField(ctx, {
       label: 'Edit comment',
@@ -433,6 +454,7 @@ export function createCommentRow(
       onEscape: cancel,
     })
     const before = field.input.value
+    if (draft !== undefined) field.setValue(draft)
 
     const save = () => {
       // Nothing typed: don't write an old body over one that changed meanwhile.
@@ -472,7 +494,7 @@ export function createCommentRow(
     const formEl = doc.createElement('div')
     formEl.className = 'latm-comment-edit'
     formEl.append(field.el, buttons)
-    edit = { field, form, note, unbindEscape: bindCommentEditEscape(doc, formEl, cancel) }
+    edit = { field, before, form, note, unbindEscape: bindCommentEditEscape(doc, formEl, cancel) }
     syncEdit()
     setMode('edit')
     el.appendChild(formEl)
@@ -542,8 +564,18 @@ export function createCommentRow(
     },
   }
   onDiscardInput(el, cancel)
+  onKeepInput(el, () => {
+    // An unchanged edit is dropped: reopened after the comment changed elsewhere, it would look new.
+    if (!edit || edit.form.isBusy() || edit.field.input.value === edit.before) return
+    keptEdits.set(row.comment.uuid.toLowerCase(), edit.field.input.value)
+  })
   setMode('view')
   drawTimes()
+  const keptEdit = keptEdits.get(initial.uuid.toLowerCase())
+  if (keptEdit !== undefined) {
+    keptEdits.delete(initial.uuid.toLowerCase())
+    openEdit(keptEdit)
+  }
   return row
 }
 

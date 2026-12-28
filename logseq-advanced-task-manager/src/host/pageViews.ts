@@ -6,7 +6,14 @@ import { parseEntityPageName } from '../model/naming'
 import { deferRenderWhileTitleEditing } from '../ui/titleEditGuard'
 import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
 import { isCommentsOnlyChange } from '../data/store'
-import type { EntityRecord, HubPane, HubViewState, ProjectRecord, TaskRecord } from '../model/types'
+import type {
+  EntityRecord,
+  HubPane,
+  HubViewState,
+  ProjectRecord,
+  TaskCreationDefaults,
+  TaskRecord,
+} from '../model/types'
 import {
   cloneFilterState,
   cloneProjectFilterState,
@@ -20,6 +27,7 @@ import { getDefaultStatusGroupTab, normalizeStatusGroupTab } from '../model/work
 import type { UiContext } from '../ui/context'
 import { asHostElement, isEditableElement, PLUGIN_UI_SELECTOR } from '../ui/dom'
 import { createCommentsSection, type CommentsSection } from '../ui/commentsSection'
+import { getEntityNewTaskDefaults, getHubNewTaskDefaults } from '../ui/newTaskDefaults'
 import { stopEvents } from '../ui/popoverPosition'
 import { reportFailure } from '../reportFailure'
 import { clearCloneIndicators, syncCloneIndicators } from './cloneIndicators'
@@ -989,6 +997,21 @@ export class PageViewsManager {
       this.mountedSidebarHubs.size > 0 ||
       this.mountedSidebarEntities.size > 0
     )
+  }
+
+  /**
+   * What the New Task shortcut (T-21306) pre-fills: as the create button of the view in
+   * `sidebarItem`, or in the main view for `null`. `undefined` when no Hub or Task/Project view is there.
+   */
+  public getNewTaskDefaults(sidebarItem: HTMLElement | null): TaskCreationDefaults | undefined {
+    const sidebarHub = sidebarItem && this.mountedSidebarHubs.get(sidebarItem)
+    if (sidebarHub) return getHubNewTaskDefaults(this.ctx, sidebarHub.state)
+    const view = sidebarItem ? this.mountedSidebarEntities.get(sidebarItem) : this.mountedMain
+    // Logseq already replaced the page; its view is unmounted on the next sync.
+    if (!view?.mountEl.isConnected) return undefined
+    if (view.kind === 'hub') return getHubNewTaskDefaults(this.ctx, this.hubState)
+    const entity = this.resolveMountedEntity(view, view.pageLower)
+    return entity ? getEntityNewTaskDefaults(this.ctx, entity) : undefined
   }
 
   /** The Task/Project page (lower-case) whose mounted view contains `el`, or `null`. */

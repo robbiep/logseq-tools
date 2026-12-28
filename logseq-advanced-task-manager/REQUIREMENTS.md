@@ -240,6 +240,7 @@ Exposed in `logseq.useSettingsSchema` (keys and defaults are a plugin contract):
 - `defaultHubGroupBy`: `'project' | 'status' | 'statusGroup' | 'priority' | 'none'` (default `'project'`) — grouping used when the Hub Tasks pane opens with no persisted view state. *(Currently the Hub starts grouped by `Status` regardless, and this setting is only used as a fallback when sanitizing persisted views — see Known Discrepancies.)*
 - `showCompletedByDefault`: `boolean` (default `false`) — whether closed Projects appear as group headers in the Hub Tasks pane outside the `Closed`/`All` tabs. Task visibility is governed by the status-group tabs in the Hub and by the page's own filters on Project and Task pages (Section 6.2).
 - `enableLinkedTodoSync`: `boolean` (default `true`) — toggles 2-way marker sync on blocks like `TODO [[Tasks/(T-42) ...]]`.
+- `newTaskShortcut`: `string` (default `'mod+shift+d'`) — the New Task shortcut (Section 6.5): modifiers (`mod`, `ctrl`, `alt`, `shift`) and one letter or digit joined with `+`; `mod` is `Cmd` on macOS and `Ctrl` elsewhere. It needs `mod`, `ctrl` or `alt`. A missing or invalid value, and one that would take over copy, cut, paste, undo, redo, select all or a search (e.g. `mod+c`, `mod+k`), counts as the default. The Settings drawer records it from the keys pressed in its field.
 - `showNotifications`: `boolean` (default `true`) — master toggle for plugin toast notifications (U-30). When `false`, no toast shows, regardless of the group toggles, whose values are kept.
 - `showErrorNotifications`, `showInfoNotifications`: `boolean` (default `true`) — show toasts of the **Errors** group (`error` status: failed operations, mutations, commands, syncing, reconciliation; and `warning`: input validation and precondition notices, partial failures/conflicts, mid-edit graph-switch aborts) and the **Info** group (`success` / `info`: confirmations, routine action feedback and informational notices). Shown in the Settings drawer's **Notifications** section (group toggles disabled while the master is off; **Reset Defaults** turns all three on). Only toasts are filtered: console logging, inline validation, modals and the bulk-progress dialog always work.
 
@@ -545,6 +546,10 @@ When the user navigates to any Project page:
   - `Advanced Task Manager: New Task` (also inserts the link into the current block if one is being edited; otherwise just creates the Task)
   - `Advanced Task Manager: New Project` (creates the Project; no link insertion)
   - `Advanced Task Manager: Promote Current Block to Task`
+- **New Task shortcut (T-21306):** `Cmd+Shift+D` (`Ctrl+Shift+D` on Windows/Linux), changeable with `newTaskShortcut` (Section 4.2; a change applies at once), opens the Create Task dialog from anywhere, also while a block or a plugin text field is edited. It inserts no link into the block.
+  - **Pre-filled** like the create button of the view the user is in: the Hub's Tasks pane (active filters and tab), a Project page (that Project), a Task page (that task as parent, and its Project); nothing anywhere else, including the Hub's other panes. The view is the Right Sidebar page last clicked or focused, else the main view; navigating goes back to the main view.
+  - **Nothing typed is lost:** it opens over an open plugin dialog or the Settings drawer, which keep their input. Open popovers close as on a click outside; unsaved comments and changed comment edits in the Comments popover are back when it is opened again. Closing the dialog returns the focus to the dialog or drawer below it. While the dialog is already open, the shortcut does nothing.
+  - Does nothing while the bulk progress warning is shown. Left alone while a Logseq dialog, search or menu is open, and during IME composition.
 - **Create Task dialog (T-21260, `src/ui/createTaskDialog.ts`):** the one dialog of every New Task / Add Task / Add Subtask / group `+` / project card `+` control and of the New Task commands:
   - **Title:** a large input with `[[` page autocomplete; `Enter` creates. An empty or invalid title is refused inline.
   - **Properties:** the detail page's expanded two-column Properties table over an unsaved draft (`Status`, `Priority`, `Project`, `Dates`, `Labels`, then the applicable custom properties), edited with the shared pickers without F1.6 filter / open-page buttons. Empty custom properties are hidden behind `+ N empty` / `Hide N empty`. Page and URL values, and URLs in Text values, are plain text, so a click edits them instead of leaving the dialog.
@@ -621,6 +626,7 @@ logseq-advanced-task-manager/
     │   ├── query.ts                     # Filter/search/sort/group engine, hierarchy-preserving status-tab filtering, custom-order move planner
     │   ├── reconcile.ts                 # Duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
     │   ├── statusHistory.ts             # Status transition entries: sanitize/merge/append/cap helpers
+    │   ├── shortcut.ts                  # Configurable shortcuts: parse, validate, match key presses, display
     │   ├── taskLinks.ts                 # Plans linking / unlinking tasks to a Project or parent Task, with their undo
     │   ├── types.ts                     # Task, Project, StatusDefinition, status groups, filters, saved views, GraphState, PluginSettings
     │   ├── views.ts                     # Saved view snapshot/apply/dirty-check/sanitization helpers
@@ -702,7 +708,7 @@ logseq-advanced-task-manager/
     │   ├── iconPicker.ts                # Status icon & color picker (Settings)
     │   ├── icons.ts                     # Status & UI SVG icons
     │   ├── inlineTitleCell.ts           # Inline title rename + Open button + Cmd/Shift+Click open in list rows
-    │   ├── inputDiscard.ts              # Drops the focused field's unsaved input on Cmd+K
+    │   ├── inputDiscard.ts              # Drops the focused field's unsaved input on Cmd+K, keeps it on the New Task shortcut
     │   ├── labelColorPalette.ts         # Label / option color editor
     │   ├── labelFit.ts                  # Shared rule for which pills fit a width (+N)
     │   ├── listNavigation.ts            # Keyboard navigation for list pickers
@@ -710,6 +716,8 @@ logseq-advanced-task-manager/
     │   ├── metaPill.ts                  # Header property pill
     │   ├── modalPickerFields.ts         # Property fields of the New Project modal
     │   ├── modals.ts                    # Dialog shell; Create Project, Promote, Delete, Ticket Conflict, Remove Sorting, Delete Status dialogs
+    │   ├── newTaskDefaults.ts           # What a view pre-fills in the Create Task dialog (its button and the shortcut)
+    │   ├── newTaskShortcut.ts           # The New Task shortcut, anywhere in Logseq
     │   ├── optionEditActions.ts         # Graph-wide label / option rename & delete
     │   ├── optionEditMenu.ts            # Option edit (pencil) menu
     │   ├── pageAutocomplete.ts          # [[Page]] autocomplete for title inputs
