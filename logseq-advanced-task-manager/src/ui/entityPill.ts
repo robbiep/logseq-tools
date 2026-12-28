@@ -18,7 +18,7 @@ import { createStatusIcon, createUiIcon } from './icons'
 import { togglePicker } from './pickerToggle'
 import { toAnchorRect } from './popoverPosition'
 import { openRenamePopover } from './renamePopover'
-import { appendRichTitle } from './richTitle'
+import { appendRichTitle, richTitleText } from './richTitle'
 import { openStatusPopover } from './statusPopover'
 
 export interface EntityPillFallback {
@@ -229,6 +229,53 @@ export function renderEntityPillContent(
   pillEl.onmouseleave = () => {
     opts.onHoverEnd?.()
   }
+}
+
+/**
+ * The pill as plain content: same look as `renderEntityPillContent`, but with no buttons, title links
+ * or event handlers, for places where something around it handles the clicks (Recents, T-21320).
+ */
+export function renderReadOnlyEntityPill(
+  pillEl: HTMLSpanElement,
+  opts: {
+    doc: Document
+    entity: EntityRecord | null
+    fallback: EntityPillFallback
+    settings: PluginSettings
+  }
+): void {
+  const { doc, entity, settings } = opts
+  const { entityType, ticketId, title, originalName, lowerName } = entity ?? opts.fallback
+  const statusDef = resolveStatusDefinition(entityType, entity?.status ?? '', settings)
+
+  pillEl.classList.toggle('latm-pill-project', entityType === 'project')
+  pillEl.classList.toggle('latm-pill-task', entityType === 'task')
+  pillEl.classList.toggle('latm-pill-completed', isStatusClosed(entityType, statusDef, settings))
+  pillEl.setAttribute('data-latm-page', lowerName)
+
+  const ticketSpan = doc.createElement('span')
+  ticketSpan.className = 'latm-pill-ticket'
+  ticketSpan.textContent = ticketId
+
+  const statusSpan = doc.createElement('span')
+  statusSpan.className = 'latm-pill-status-icon'
+  statusSpan.setAttribute('role', 'img')
+  statusSpan.setAttribute('aria-label', `Status: ${statusDef.name}`)
+  statusSpan.title = statusDef.name
+  statusSpan.appendChild(createStatusIcon(doc, statusDef.icon, statusDef.color, 14))
+
+  const titleSpan = doc.createElement('span')
+  titleSpan.className = 'latm-pill-title'
+  titleSpan.textContent = richTitleText(title || originalName)
+
+  pillEl.replaceChildren(ticketSpan, statusSpan)
+  if (entityType === 'project') {
+    const projIcon = doc.createElement('span')
+    projIcon.className = 'latm-pill-project-icon'
+    projIcon.appendChild(createUiIcon(doc, 'project', 12))
+    pillEl.appendChild(projIcon)
+  }
+  pillEl.appendChild(titleSpan)
 }
 
 export function buildEntityTooltipRows(

@@ -1,6 +1,7 @@
 import { asHostElement, isHostElement } from '../ui/dom'
 import type { InlinePillsManager } from './inlinePills'
 import type { PageViewsManager } from './pageViews'
+import type { RecentPillsManager } from './recentPills'
 import type { ReferenceCommentsManager } from './referenceComments'
 import { syncReferenceEntityProps } from './referenceProps'
 import type { SearchResultsManager } from './searchResults'
@@ -70,6 +71,7 @@ export class HostDomObserver {
   private searchResults: SearchResultsManager | null
   private topbar: TopbarShortcutManager | null
   private referenceComments: ReferenceCommentsManager | null
+  private recentPills: RecentPillsManager | null
 
   private observer: MutationObserver | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -82,7 +84,8 @@ export class HostDomObserver {
     sidebar: SidebarShortcutManager,
     searchResults: SearchResultsManager | null = null,
     topbar: TopbarShortcutManager | null = null,
-    referenceComments: ReferenceCommentsManager | null = null
+    referenceComments: ReferenceCommentsManager | null = null,
+    recentPills: RecentPillsManager | null = null
   ) {
     this.doc = doc
     this.inlinePills = inlinePills
@@ -91,6 +94,7 @@ export class HostDomObserver {
     this.searchResults = searchResults
     this.topbar = topbar
     this.referenceComments = referenceComments
+    this.recentPills = recentPills
   }
 
   public start(): void {
@@ -123,6 +127,10 @@ export class HostDomObserver {
         if (this.searchResults && mutations.some(mutationTouchesSearchUi)) {
           this.searchResults.scan()
         }
+        // Before paint, so a page added to Recents never flashes its raw name (T-21320).
+        if (mutations.some((mut) => mutationTouches(mut, '.recent-item'))) {
+          this.recentPills?.scan()
+        }
         this.scheduleScan(80)
       })
       this.observer.observe(this.doc.body, {
@@ -154,6 +162,7 @@ export class HostDomObserver {
     // After what hides native blocks: links in those get no pill.
     this.inlinePills.scan()
     this.searchResults?.scan()
+    this.recentPills?.scan()
   }
 
   public destroy(): void {

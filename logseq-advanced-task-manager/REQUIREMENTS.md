@@ -385,6 +385,7 @@ Applies anywhere a rendered `a.page-ref` links to a Task (`Tasks/(T-N) ...`) or 
     - `[[Page]]` links inside a title render as clickable links to those pages.
   - **Pencil (rename) button:** Opens an anchored rename popover (with `[[` page autocomplete) that renames the entity (Section 2.3).
   - **Hover tooltip (short delay):** Compact summary — Tasks: Status, Project, Priority, Due (red when overdue); Projects: Status, Priority, Target (red when overdue).
+- **Recents (T-21320):** Task and Project pages in the left sidebar's Recents show as the inline pill (ticket ID, status indicator, title) instead of the raw page name. It is display-only: a click anywhere on it, the status indicator included, is Logseq's own click on the row (`Shift+Click` → Right Sidebar), and there is no status picker, rename button or link inside the title. It follows status and title changes. Other pages in Recents, and Favorites, keep their native look.
 - **Logseq search integration:** Task/Project results in Logseq search (`Cmd+K`) and `[[` autocomplete render as status icon + ticket ID + title instead of the raw `Tasks/(T-N) …` name, preserving Logseq's match highlighting.
   - **`Cmd+K` (`Ctrl+K` on Windows/Linux) always opens Logseq search (T-21274):** also while a plugin picker, popover, menu, dialog or drawer is open (all are closed first; a running bulk update continues, only its progress dialog is hidden), while rows are selected (the selection stays), and from any plugin text field or comment. Input in progress in the focused field is discarded, never saved, unlike on other losses of focus: a title edit is cancelled without a rename or warning, a typed label color is not applied, and a half-written comment, comment edit, delete confirmation or quick-add title is dropped. A comment already being sent is still sent, and a Hub or task list search keeps its text, as it is a filter and not an edit. The shortcut is fixed: it does not follow a remapped search shortcut in Logseq. Presses with `Shift` or `Alt`, during IME composition, and `Ctrl+K` on macOS are left alone. All other keys stay isolated from Logseq as before.
 
@@ -664,6 +665,7 @@ logseq-advanced-task-manager/
     │   ├── pageMenuFilter.ts            # Shows only applicable conversion items in Logseq's page menu
     │   ├── pageViews.ts                 # Mounts Tasks Hub, Task Header, Project Header, Comments, Status History, side panel rail; compact sidebar Hub
     │   ├── projectsRedirect.ts          # Replaces the main-view [[Tasks]] / [[Projects]] route with [[Tasks Hub]]
+    │   ├── recentPills.ts               # Display-only Task/Project pills in the left sidebar's Recents
     │   ├── referenceComments.ts         # Single-line comments in Linked References (edit/delete, no composer)
     │   ├── referenceProps.ts            # Hides entity pages' Block 1 in Linked/Unlinked References
     │   ├── searchResults.ts             # Task/Project rendering in Logseq search (Cmd+K) and autocomplete

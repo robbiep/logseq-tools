@@ -631,6 +631,15 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
   box-shadow: inset 0 0 0 1px var(--ls-link-text-color, #3b82f6);
 }
 
+/* Display-only status in a pill without buttons; same box as .latm-pill-status-btn. */
+.latm-pill-status-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px;
+  line-height: 1;
+}
+
 .latm-pill-project-icon {
   display: inline-flex;
   align-items: center;
@@ -5614,6 +5623,12 @@ ${tableLayoutCss()}
   width: 16px;
   height: 16px;
   flex-shrink: 0;
+}
+
+/* Recents rows (T-21320) are native \`justify-between\` flex links: keep the pill next to the page
+   icon. It shrinks with the sidebar, cutting the title (.latm-pill). */
+.latm-recent-pill {
+  margin: 0 auto 0 0;
 }
 
 /* ---------- Top Navbar Shortcut ----------
