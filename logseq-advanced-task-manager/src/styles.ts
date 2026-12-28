@@ -7238,7 +7238,7 @@ ${tableLayoutCss()}
 
 .latm-tooltip[data-latm-mount="calendar-tooltip"] .latm-tooltip-key {
   flex-shrink: 0;
-  font-weight: 700;
+  font-weight: 500;
 }
 
 .latm-tooltip[data-latm-mount="calendar-tooltip"] .latm-tooltip-val {
