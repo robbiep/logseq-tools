@@ -5624,19 +5624,24 @@ ${tableLayoutCss()}
   color: inherit;
   opacity: 0.6;
   cursor: pointer;
+  transition: background-color 0.15s, opacity 0.15s;
 }
 
+/* Mixed from the text color: the theme's own hover color is what Logseq paints the hovered or
+   active row with, so it would be invisible on top of it. */
 .latm-sidebar-toggle:hover,
 .latm-sidebar-toggle:focus-visible {
-  background: var(--ls-quaternary-background-color, rgba(148, 163, 184, 0.24));
+  background: color-mix(in srgb, currentColor 18%, transparent);
   opacity: 1;
 }
 
-.left-sidebar-inner .latm-sidebar-subitem {
-  padding-left: 28px;
+/* \`a.item\` is needed to outrank Logseq's \`.left-sidebar-inner a.item\` padding and hover. The
+   indent lines the icons up with the parent row's label. */
+.left-sidebar-inner a.item.latm-sidebar-subitem {
+  padding-left: 34px;
 }
 
-.left-sidebar-inner .latm-sidebar-subitem[aria-disabled='true'] {
+.left-sidebar-inner a.item.latm-sidebar-subitem[aria-disabled='true'] {
   background: transparent;
   opacity: 0.45;
   cursor: default;
