@@ -212,6 +212,17 @@ describe('deriveTaskDefaultsFromFilter (T-21212)', () => {
     expect(deriveTaskDefaultsFromFilter(nonWritable, settings, { today, dateFormat }).extraProperties).toBeUndefined()
   })
 
+  it('T-21276: keeps page names with commas or nested links whole', () => {
+    for (const key of ['owner', 'refs']) {
+      for (const name of ['Dec 28th, 2026', 'Page [[Nested Page]]']) {
+        const settings = makeSettings()
+        const filter = { ...createDefaultFilterState(settings), customFilters: { [key]: [name] } }
+        const defaults = deriveTaskDefaultsFromFilter(filter, settings, { today, dateFormat })
+        expect(defaults.extraProperties).toEqual({ [key]: `[[${name}]]` })
+      }
+    }
+  })
+
   it('produces defaults that satisfy filterTasks for combined OR filters', () => {
     const settings = makeSettings()
     const projects = makeProjects()

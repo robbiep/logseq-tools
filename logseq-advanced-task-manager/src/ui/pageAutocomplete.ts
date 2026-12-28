@@ -33,7 +33,8 @@ export interface PageAutocompleteOptions {
   input: HTMLInputElement | HTMLTextAreaElement
   anchorEl?: HTMLElement
   searchPages: (query: string) => Promise<PageSearchResult[]>
-  onApplied?: (nextValue: string) => void
+  /** After a result was put into the input: its new text and the chosen result. */
+  onApplied?: (nextValue: string, chosen: PageSearchResult) => void
   /**
    * `'wikilink'` (default): suggest only inside an unclosed `[[...` and insert `[[Page]]`.
    * `'whole-value'`: the whole input is the page query (no `[[` needed) and choosing a
@@ -126,7 +127,7 @@ export class PageAutocompleteController {
   private input: HTMLInputElement | HTMLTextAreaElement
   private anchorEl: HTMLElement
   private searchPages: (query: string) => Promise<PageSearchResult[]>
-  private onApplied?: (nextValue: string) => void
+  private onApplied?: PageAutocompleteOptions['onApplied']
   private mode: 'wikilink' | 'whole-value'
   private suggestWhenEmpty: boolean
   private highlightFirst: (query: string) => boolean
@@ -532,7 +533,7 @@ export class PageAutocompleteController {
     }
 
     this.close()
-    this.onApplied?.(nextValue)
+    this.onApplied?.(nextValue, chosen)
   }
 
   /** Closes the dropdown and drops a search still running, so its results can't reopen it. */
