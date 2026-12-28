@@ -288,6 +288,8 @@ export interface PluginSettings extends NotificationSettings {
   defaultHubGroupBy: HubGroupBy
   showCompletedByDefault: boolean
   enableLinkedTodoSync: boolean
+  /** Opens the New Task dialog; canonical form of `model/shortcut.ts`. */
+  newTaskShortcut: string
   savedViews: SavedView[]
   projectSavedViews: ProjectSavedView[]
   viewSorts: Record<string, ViewSortConfig>

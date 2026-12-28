@@ -31,6 +31,7 @@ import {
   toWikiLink,
 } from './model/naming'
 import { createNotifier } from './model/notifications'
+import { DEFAULT_NEW_TASK_SHORTCUT } from './model/shortcut'
 import type { PageSearchOptions, PageSearchResult } from './model/pageIndex'
 import type { EntityRecord } from './model/types'
 import { reportFailure, showFailureToast } from './reportFailure'
@@ -44,6 +45,7 @@ import { installOpenModifierTracker } from './ui/inlineTitleCell'
 import { destroyLabelTextMeasurers } from './ui/labelFit'
 import { annotateEntitySearchResults } from './ui/pageAutocomplete'
 import { installLogseqSearchShortcut } from './ui/logseqSearchShortcut'
+import { installNewTaskShortcut } from './ui/newTaskShortcut'
 import {
   closeActiveModal,
   openConfirmDeleteModal,
@@ -87,6 +89,14 @@ const SETTINGS_SCHEMA: SettingSchemaDesc[] = [
     title: 'Enable 2-way TODO marker sync',
     description:
       'Sync native TODO/DOING/WAITING/DONE/CANCELED markers on blocks explicitly linking to [[Tasks/(T-N) ...]].',
+  },
+  {
+    key: 'newTaskShortcut',
+    type: 'string',
+    default: DEFAULT_NEW_TASK_SHORTCUT,
+    title: 'New Task shortcut',
+    description:
+      'Opens the New Task dialog from anywhere. Modifiers (mod, ctrl, alt, shift) and one letter or digit joined with "+"; mod is Cmd on macOS and Ctrl elsewhere. The default is used when this is not a valid shortcut.',
   },
   // Toast notification toggles (U-30, `model/notifications.ts`). Machine-local, all on by default.
   {
@@ -559,6 +569,12 @@ async function main(): Promise<void> {
     dismissBulkProgress: () => bulkProgress.dismiss(),
     onError: logFailure('Opening Logseq search'),
   })
+  // Over an open dialog or the Settings drawer, whose input stays.
+  const newTaskShortcut = installNewTaskShortcut(hostDoc, {
+    getShortcut: () => store.settings.newTaskShortcut,
+    open: (sidebarItem) =>
+      openCreateTaskModal(ctx, pageViews.getNewTaskDefaults(sidebarItem), { stack: true }),
+  })
   const reportCommandFailure = (command: string) => (err: unknown) => {
     logFailure(command)(err)
     showToast(`${command} failed. See the developer console for details.`, 'error')
@@ -769,6 +785,7 @@ async function main(): Promise<void> {
   }
 
   const offRoute = logseq.App.onRouteChanged(() => {
+    newTaskShortcut.routeChanged()
     handleRouteChanged(++routeSeq).catch(logFailure('Route change handling'))
   })
 
@@ -843,6 +860,7 @@ async function main(): Promise<void> {
     bulkProgress.destroy()
     removeOpenModifierTracker()
     removeSearchShortcut()
+    newTaskShortcut.destroy()
     hostDoc.documentElement?.classList.remove('latm-dragging-active')
     hostDoc.body?.classList.remove('latm-dragging-active')
     // Last, once nothing can fit pills again (that would re-attach it): the fits' one

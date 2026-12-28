@@ -12,9 +12,29 @@ export function onDiscardInput(el: HTMLElement, discard: () => void): void {
   el.addEventListener(DISCARD_INPUT_EVENT, discard)
 }
 
-/** Drops the unsaved input of the focused plugin field. Call it before anything closes or blurs. */
-export function discardFocusedInput(doc: Document): void {
+function notifyFocusedInput(doc: Document, event: string): void {
   const active = asHostElement(doc.activeElement)
   if (!active?.closest(PLUGIN_UI_SELECTOR)) return
-  active.dispatchEvent(new Event(DISCARD_INPUT_EVENT, { bubbles: true }))
+  active.dispatchEvent(new Event(event, { bubbles: true }))
+}
+
+/** Drops the unsaved input of the focused plugin field. Call it before anything closes or blurs. */
+export function discardFocusedInput(doc: Document): void {
+  notifyFocusedInput(doc, DISCARD_INPUT_EVENT)
+}
+
+/**
+ * The opposite, for the New Task shortcut (T-21306): a field whose text would be lost with its popover
+ * puts it aside for the next time it opens.
+ */
+const KEEP_INPUT_EVENT = 'latm-keep-input'
+
+/** Runs `keep` when the popover around the input focused in `el` is about to close. */
+export function onKeepInput(el: HTMLElement, keep: () => void): void {
+  el.addEventListener(KEEP_INPUT_EVENT, keep)
+}
+
+/** Has the focused plugin field keep its unsaved input. Call it before closing its popover. */
+export function keepFocusedInput(doc: Document): void {
+  notifyFocusedInput(doc, KEEP_INPUT_EVENT)
 }
