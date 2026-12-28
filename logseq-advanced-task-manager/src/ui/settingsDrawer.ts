@@ -166,6 +166,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
   backdrop.appendChild(drawer)
 
   let closed = false
+  let closeDeleteStatusModal: (() => void) | null = null
   const onEsc = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       // If an icon picker or modal is open, let its Escape listener close it first
@@ -178,7 +179,8 @@ export function openSettingsDrawer(ctx: UiContext): void {
     if (closed) return
     closed = true
     closeActiveIconPicker()
-    closeActiveModal()
+    // Only the drawer's own dialog: a New Task dialog opened over the drawer stays (T-21306).
+    closeDeleteStatusModal?.()
     doc.removeEventListener('keydown', onEsc, true)
     backdrop.remove()
     if (activeSettingsDrawerClose === close) activeSettingsDrawerClose = null
@@ -596,7 +598,7 @@ export function openSettingsDrawer(ctx: UiContext): void {
           )
           const displayName = st.originName ?? (st.name.trim() || 'Unnamed')
 
-          openDeleteStatusModal(ctx, {
+          closeDeleteStatusModal = openDeleteStatusModal(ctx, {
             entityType,
             statusName: displayName,
             affectedCount,

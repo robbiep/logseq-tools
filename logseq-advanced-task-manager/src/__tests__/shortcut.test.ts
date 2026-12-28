@@ -35,7 +35,7 @@ describe('parseShortcut', () => {
 
 describe('the saved setting', () => {
   it('falls back to the default when missing, invalid or reserved', () => {
-    for (const raw of [undefined, '', 'nope', 'mod+c', 'ctrl+k', 'mod+shift+z']) {
+    for (const raw of [undefined, '', 'nope', 'mod+c', 'ctrl+k', 'mod+ctrl+c', 'mod+shift+z']) {
       expect(normalizeNewTaskShortcut(raw)).toBe(DEFAULT_NEW_TASK_SHORTCUT)
     }
     expect(normalizeNewTaskShortcut('alt+n')).toBe('alt+n')
@@ -68,6 +68,12 @@ describe('key presses', () => {
     expect(shortcutFromEvent(press('!', 'Digit1', META_SHIFT), true)).toBe('mod+shift+1')
     // Dvorak: the typed letter counts.
     expect(shortcutFromEvent(press('d', 'KeyH', META_SHIFT), true)).toBe('mod+shift+d')
+  })
+
+  it('leaves AltGr to typing', () => {
+    const altGr = press('ń', 'KeyN', { ctrlKey: true, altKey: true, modifierAltGraph: true })
+    expect(shortcutFromEvent(altGr, false)).toBeNull()
+    expect(shortcutFromEvent(press('n', 'KeyN', { ctrlKey: true, altKey: true }), false)).toBe('mod+alt+n')
   })
 
   it('is no shortcut without a letter or digit, or with Shift only', () => {

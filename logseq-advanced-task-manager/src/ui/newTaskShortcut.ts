@@ -2,7 +2,7 @@ import { matchesShortcut } from '../model/shortcut'
 import { asHostElement } from './dom'
 import { hasOpenLogseqDialog } from './hubSearchEscape'
 import { isMacPlatform } from './hubSearchShortcut'
-import { keepFocusedInput } from './inputDiscard'
+import { keepPopoverInputs } from './inputDiscard'
 import { dismissPageAutocomplete } from './pageAutocomplete'
 import { closeAllPopovers } from './popoverManager'
 import { escapeKeyTargets, OVERLAY_CONTEXT_SELECTOR } from './selectionController'
@@ -52,10 +52,11 @@ export function installNewTaskShortcut(
     if (hasOpenLogseqDialog(doc)) return
     key.preventDefault()
     key.stopImmediatePropagation()
-    // Held down, or the dialog is already open: its draft stays.
-    if (key.repeat || doc.querySelector('.latm-modal-create-task')) return
+    // Held down; the dialog is already open (its draft stays); or the bulk progress warning, which
+    // lies over every dialog, is shown.
+    if (key.repeat || doc.querySelector('.latm-modal-create-task, [data-latm-mount="bulk-progress"]')) return
     // Popovers would lie over the dialog.
-    keepFocusedInput(doc)
+    keepPopoverInputs(doc)
     dismissPageAutocomplete()
     closeAllPopovers()
     opts.open(lastSidebarItem?.isConnected ? lastSidebarItem : null)

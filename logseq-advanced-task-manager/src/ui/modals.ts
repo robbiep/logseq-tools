@@ -41,7 +41,10 @@ export function closeActiveModal(): void {
   }
 }
 
-/** A dialog's backdrop, box, title row and closing behavior (Esc, backdrop, ×, popovers first). */
+/**
+ * A dialog's backdrop, box, title row and closing behavior (Esc, backdrop, ×, popovers first).
+ * `stack` opens it over the open dialog or Settings drawer, which gets its focus back afterwards.
+ */
 export function createModalShell(
   doc: Document,
   title: string,
@@ -56,6 +59,9 @@ export function createModalShell(
   if (!opts.stack) {
     closeActiveModal()
   }
+
+  const active = opts.stack ? (doc.activeElement as HTMLElement | null) : null
+  const focusBelow = active?.closest('.latm-modal, .latm-drawer') ? active : null
 
   const backdrop = doc.createElement('div')
   backdrop.className = 'latm-modal-backdrop forbid-edit'
@@ -123,9 +129,11 @@ export function createModalShell(
     }
     doc.removeEventListener('mousedown', onDocMouseDownCapture, true)
     doc.removeEventListener('keydown', onEsc, true)
+    const hadFocus = backdrop.contains(doc.activeElement)
     backdrop.remove()
     const idx = modalStack.indexOf(close)
     if (idx !== -1) modalStack.splice(idx, 1)
+    if (hadFocus && focusBelow?.isConnected) focusBelow.focus()
   }
 
   closeBtn.addEventListener('click', close)
@@ -798,6 +806,7 @@ export function openRemoveSortConfirmModal(
   modalStack.push(cancelClose)
 }
 
+/** Returns its `close`. */
 export function openDeleteStatusModal(
   ctx: UiContext,
   opts: {
@@ -809,7 +818,7 @@ export function openDeleteStatusModal(
     defaultTargetName: string
     onConfirm: (replacementStatusName: string) => void
   }
-): void {
+): () => void {
   const { doc } = ctx
   const { body, close } = createModalShell(doc, `Delete "${opts.statusName}" Status`)
 
@@ -869,4 +878,5 @@ export function openDeleteStatusModal(
   footer.append(cancelBtn, confirmBtn)
   body.appendChild(footer)
   setTimeout(() => sel.focus(), 0)
+  return close
 }

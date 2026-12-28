@@ -3,6 +3,7 @@ import { hasOpenLogseqDialog } from './hubSearchEscape'
 import { isLetterKey, isMacPlatform } from './hubSearchShortcut'
 import { discardFocusedInput } from './inputDiscard'
 import { closeActiveModal } from './modals'
+import { SHORTCUT_RECORDER_ATTR } from './newTaskShortcut'
 import { dismissPageAutocomplete } from './pageAutocomplete'
 import { closeAllPopovers } from './popoverManager'
 import { escapeKeyTargets, hasOpenPluginOverlay } from './selectionController'
@@ -28,7 +29,8 @@ function isSearchShortcut(doc: Document, e: KeyboardEvent): boolean {
 /** Whether Logseq might not get this press: plugin UI is open, focused, or has rows selected. */
 function involvesPluginUi(doc: Document, e: KeyboardEvent): boolean {
   const target = asHostElement(e.target)
-  if (target?.closest(LOGSEQ_DIALOG_SELECTOR)) return false
+  // The Settings field that records a shortcut refuses this one itself; the drawer must stay open.
+  if (target?.closest(`${LOGSEQ_DIALOG_SELECTOR}, [${SHORTCUT_RECORDER_ATTR}]`)) return false
   if (hasOpenPluginOverlay(doc)) return true
   if (hasOpenLogseqDialog(doc)) return false
   return Boolean(target?.closest(PLUGIN_UI_SELECTOR) || doc.querySelector('.latm-has-selection'))

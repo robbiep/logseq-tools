@@ -256,7 +256,7 @@ export function createCommentThread(ctx: UiContext, entity: EntityRecord): Comme
   onKeepInput(composer.el, () => {
     const text = composer.field.input.value
     // A comment being sent is kept by the composer itself if that fails.
-    if (!text.trim() || composer.field.input.readOnly || !el.closest('.latm-popover')) return
+    if (!text.trim() || composer.field.input.readOnly) return
     failedComments.set(entityKey(known), text)
   })
 
@@ -326,7 +326,14 @@ export function createCommentRow(
   let deleting = false
   let deleted = false
   let destroyed = false
-  let edit: { field: CommentField; form: SubmitForm; note: HTMLElement; unbindEscape: () => void } | null = null
+  let edit: {
+    field: CommentField
+    /** The field's text for the comment as it was when the edit opened. */
+    before: string
+    form: SubmitForm
+    note: HTMLElement
+    unbindEscape: () => void
+  } | null = null
 
   const el = doc.createElement('div')
   el.className = 'latm-comment'
@@ -487,7 +494,7 @@ export function createCommentRow(
     const formEl = doc.createElement('div')
     formEl.className = 'latm-comment-edit'
     formEl.append(field.el, buttons)
-    edit = { field, form, note, unbindEscape: bindCommentEditEscape(doc, formEl, cancel) }
+    edit = { field, before, form, note, unbindEscape: bindCommentEditEscape(doc, formEl, cancel) }
     syncEdit()
     setMode('edit')
     el.appendChild(formEl)
@@ -558,8 +565,8 @@ export function createCommentRow(
   }
   onDiscardInput(el, cancel)
   onKeepInput(el, () => {
-    // A thread on a page stays open, and so does its edit.
-    if (!edit || edit.form.isBusy() || !el.closest('.latm-popover')) return
+    // An unchanged edit is dropped: reopened after the comment changed elsewhere, it would look new.
+    if (!edit || edit.form.isBusy() || edit.field.input.value === edit.before) return
     keptEdits.set(row.comment.uuid.toLowerCase(), edit.field.input.value)
   })
   setMode('view')

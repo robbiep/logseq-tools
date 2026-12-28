@@ -5,6 +5,7 @@ import { PageViewsManager } from '../host/pageViews'
 import { TASKS_HUB_PAGE_NAME } from '../hubPage'
 import type { UiContext } from '../ui/context'
 import { openCreateTaskModal } from '../ui/createTaskDialog'
+import { installLogseqSearchShortcut } from '../ui/logseqSearchShortcut'
 import { closeActiveModal, openCreateProjectModal } from '../ui/modals'
 import { installNewTaskShortcut, type NewTaskShortcut } from '../ui/newTaskShortcut'
 import { closeActiveSettingsDrawer, openSettingsDrawer } from '../ui/settingsDrawer'
@@ -203,10 +204,12 @@ describe('where it works', () => {
     projectTitle.value = 'Half a name'
     press()
     expect(dialogs()).toHaveLength(1)
+    title().focus()
     press({ key: 'Escape' })
     expect(dialogs()).toHaveLength(0)
     expect(projectTitle.isConnected).toBe(true)
     expect(projectTitle.value).toBe('Half a name')
+    expect(document.activeElement).toBe(projectTitle)
   })
 
   it('keeps a comment draft and a comment edit whose popover it closes', async () => {
@@ -232,6 +235,43 @@ describe('where it works', () => {
     closeActiveModal()
     pop = await open()
     expect(pop.querySelector<HTMLTextAreaElement>('[role="listitem"] textarea')!.value).toBe('First, edited')
+  })
+
+  it('keeps every unsaved comment field, focused or not, but not an unchanged edit', async () => {
+    await openPages(TASKS_HUB_PAGE_NAME)
+    const open = async () => {
+      main().querySelector<HTMLElement>('button[aria-haspopup="dialog"][aria-label*="comment"]')!.click()
+      const pop = document.querySelector<HTMLElement>('[data-latm-mount="comments-popover"]')!
+      await vi.waitFor(() => expect(pop.querySelector('[role="listitem"]')).not.toBeNull())
+      return {
+        pop,
+        composer: pop.querySelector<HTMLTextAreaElement>('[aria-label="Add a comment"]')!,
+        editor: () => pop.querySelector<HTMLTextAreaElement>('[role="listitem"] textarea'),
+      }
+    }
+    let view = await open()
+    type(view.composer, 'Half a comment')
+    findButton('Edit comment', view.pop)!.click()
+    press()
+    closeActiveModal()
+    view = await open()
+    expect(view.composer.value).toBe('Half a comment')
+    expect(view.editor()).toBeNull()
+
+    findButton('Edit comment', view.pop)!.click()
+    type(view.editor()!, 'First, edited')
+    view.editor()!.blur()
+    press()
+    closeActiveModal()
+    view = await open()
+    expect(view.composer.value).toBe('Half a comment')
+    expect(view.editor()!.value).toBe('First, edited')
+  })
+
+  it('does nothing while the bulk progress warning is shown', () => {
+    document.body.innerHTML = '<div data-latm-mount="bulk-progress"></div>'
+    press()
+    expect(opened).not.toHaveBeenCalled()
   })
 
   it('neither reopens nor resets a New Task dialog that is open', () => {
@@ -285,6 +325,34 @@ describe('the setting', () => {
     press({ key: 'c', code: 'KeyC', metaKey: true }, field())
     expect(field().value).toBe('Cmd+Shift+D')
     expect(field().parentElement!.querySelector('[role="alert"]')!.textContent).toContain('Cmd+C')
+  })
+
+  it('refuses Cmd+K itself, keeping the drawer and its unsaved settings', () => {
+    const openSearch = vi.fn(async () => {})
+    const uninstall = installLogseqSearchShortcut(document, {
+      openSearch,
+      dismissBulkProgress: vi.fn(),
+      onError: vi.fn(),
+    })
+    try {
+      openSettingsDrawer(ctx)
+      press(N, field())
+      press({ key: 'k', code: 'KeyK', metaKey: true }, field())
+      expect(openSearch).not.toHaveBeenCalled()
+      expect(field().value).toBe('Cmd+Option+N')
+      expect(field().parentElement!.querySelector('[role="alert"]')!.textContent).toContain('Cmd+K')
+    } finally {
+      uninstall()
+    }
+  })
+
+  it('leaves a New Task dialog open when the drawer below it closes', () => {
+    openSettingsDrawer(ctx)
+    press()
+    title().value = 'My draft'
+    closeActiveSettingsDrawer()
+    expect(field()).toBeNull()
+    expect(title().value).toBe('My draft')
   })
 
   it('goes back to the default with Reset Defaults', () => {

@@ -19,7 +19,7 @@ const MODIFIER_ALIASES: Readonly<Record<string, Modifier>> = {
   opt: 'alt',
 }
 
-/** Keys that with only `mod` or `ctrl` edit text everywhere or already open a search. */
+/** Keys that with only `mod` and / or `ctrl` edit text everywhere or already open a search. */
 const RESERVED_KEYS = new Set(['a', 'c', 'f', 'k', 'v', 'x', 'y', 'z'])
 
 function build(modifiers: ReadonlySet<Modifier>, key: string): string {
@@ -45,11 +45,11 @@ export function parseShortcut(raw: unknown): string | null {
 
 /** Whether a parsed shortcut would take over copy, paste, undo, select all or a search. */
 export function isReservedShortcut(shortcut: string): boolean {
-  const parts = shortcut.split('+')
-  const key = parts.pop() ?? ''
-  const modifiers = parts.join('+')
-  if (modifiers === 'mod+shift' || modifiers === 'ctrl+shift') return key === 'z'
-  return (modifiers === 'mod' || modifiers === 'ctrl') && RESERVED_KEYS.has(key)
+  const modifiers = shortcut.split('+')
+  const key = modifiers.pop() ?? ''
+  if (modifiers.includes('alt')) return false
+  // `mod+ctrl` counts as either one: off macOS both are the same key.
+  return modifiers.includes('shift') ? key === 'z' : RESERVED_KEYS.has(key)
 }
 
 /** The saved setting in canonical form; the default when it is missing or unusable. */
@@ -58,7 +58,10 @@ export function normalizeNewTaskShortcut(raw: unknown): string {
   return parsed && !isReservedShortcut(parsed) ? parsed : DEFAULT_NEW_TASK_SHORTCUT
 }
 
-type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>
+type KeyPress = Pick<
+  KeyboardEvent,
+  'key' | 'code' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'getModifierState'
+>
 
 function pressedKey(e: KeyPress): string | null {
   // By position: `Shift` changes what a digit key types.
@@ -75,6 +78,8 @@ export function shortcutFromEvent(e: KeyPress, isMac: boolean): string | null {
   const key = pressedKey(e)
   // The Windows / Super key belongs to the system.
   if (!key || (!isMac && e.metaKey)) return null
+  // `AltGr` types characters, and Windows may report it as `Ctrl+Alt`.
+  if (!isMac && e.getModifierState('AltGraph')) return null
   const modifiers = new Set<Modifier>()
   if (isMac ? e.metaKey : e.ctrlKey) modifiers.add('mod')
   if (isMac && e.ctrlKey) modifiers.add('ctrl')
