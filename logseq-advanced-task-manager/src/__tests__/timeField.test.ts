@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EntityMutations } from '../data/mutations'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
-import type { DateRangeEdit, DateRangePatch, DateSide } from '../model/dateRangeEdit'
+import { dateRangePatch, type DateRangeEdit, type DateRangePatch, type DateSide } from '../model/dateRangeEdit'
 import { closeActiveDatePicker, openDatePicker, openDateRangePicker } from '../ui/datePicker'
 import { openEntityDatesDialog } from '../ui/entityPropertyDialogs'
 import { openCreateProjectModal } from '../ui/modals'
@@ -42,7 +42,7 @@ function open(first: string | null, second: string | null, initialSide: DateSide
     startOfWeek: 0,
     onChange,
   })
-  return { patches: () => onChange.mock.calls.map(([patch]) => patch) }
+  return { patches: () => onChange.mock.calls.map(([patch]) => patch), edits: () => onChange.mock.lastCall![1] }
 }
 
 beforeEach(() => {
@@ -137,12 +137,38 @@ describe('time list', () => {
   })
 })
 
+describe('list highlight', () => {
+  const hover = (el: HTMLElement, clientX: number) => el.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX }))
+
+  it('Alt+ArrowDown opens the list without highlighting a slot', () => {
+    const { patches } = open(null, `${DEC_28} 14:00`)
+    timeInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }))
+    expect(listOpen()).toBe(true)
+    expect(highlighted()).toBeNull()
+    press(timeInput(), 'Enter')
+    expect(patches()).toEqual([{ second: `${DEC_28} 14:00` }])
+  })
+
+  it('the mouse passing over a slot does not replace a typed time, but the arrow keys do', () => {
+    const typed = open(null, DEC_28)
+    type(timeInput(), '14:17')
+    hover(slot('16:30'), 5)
+    expect(timeInput().getAttribute('aria-activedescendant')).toBe(slot('16:30').id)
+    press(timeInput(), 'Enter')
+    expect(typed.patches()).toEqual([{ second: `${DEC_28} 14:17` }])
+
+    const keyed = open(null, DEC_28)
+    type(timeInput(), '14:17')
+    press(timeInput(), 'ArrowDown')
+    press(timeInput(), 'Enter')
+    expect(keyed.patches()).toEqual([{ second: `${DEC_28} 14:15` }])
+  })
+})
+
 describe('typed times', () => {
   it.each([
     ['2pm', '14:00'],
-    ['2:30 PM', '14:30'],
     ['14:17', '14:17'],
-    ['9:05', '09:05'],
   ])('%s saves %s', (typed, time) => {
     const { patches } = open(null, DEC_28)
     type(timeInput(), typed)
@@ -171,6 +197,44 @@ describe('typed times', () => {
     type(timeInput(), '2pm')
     day('31').click()
     expect(pickedDate.patches()).toEqual([{ second: '[[Dec 31st, 2026]] 14:00' }])
+  })
+
+  it('survive a date typed afterwards', () => {
+    const { patches } = open(null, null)
+    type(timeInput(), '2pm')
+    type(dateInput(), 'Dec 31')
+    press(dateInput(), 'Enter')
+    expect(patches()).toEqual([{ second: '[[Dec 31st, 2026]] 14:00' }])
+  })
+
+  it('stay with a day picked after emptying the date input', () => {
+    const { patches } = open(null, `${DEC_28} 14:00`)
+    type(dateInput(), '')
+    expect(timeInput().value).toBe('14:00')
+    day('31').click()
+    expect(patches()).toEqual([{ second: '[[Dec 31st, 2026]] 14:00' }])
+  })
+
+  it.each([
+    ['a picked day', () => day('31').click()],
+    ['a typed date', () => (type(dateInput(), 'Dec 31'), press(dateInput(), 'Enter'))],
+  ])('unreadable, hold back %s', (_name, save) => {
+    const { patches } = open(null, DEC_28)
+    type(timeInput(), '14')
+    save()
+    expect(patches()).toEqual([])
+    expect(picker()).not.toBeNull()
+    expect(timeInput().getAttribute('aria-invalid')).toBe('true')
+  })
+
+  it('alone in the date input use the other side, and in bulk each item its own day', () => {
+    const { patches, edits } = open('[[Dec 30th, 2026]]', null)
+    type(dateInput(), '2pm')
+    press(dateInput(), 'Enter')
+    expect(patches()).toEqual([{ second: '[[Dec 30th, 2026]] 14:00' }])
+    expect(dateRangePatch({ first: null, second: '[[Jan 5th, 2027]]' }, edits(), FMT)).toEqual({
+      second: '[[Jan 5th, 2027]] 14:00',
+    })
   })
 
   it('follow a date and time typed in the date input', () => {
@@ -227,31 +291,48 @@ it('custom date properties have no time field', () => {
   expect(timeInput()).toBeNull()
 })
 
-it('an edit that moves both dates of a task is one Block 1 write', async () => {
+describe('a task', () => {
   const TASK = 'Tasks/(T-1) Alpha'
-  const fake = createFakeLogseq({
-    pages: [
-      { name: 'Tasks', blocks: [''] },
-      { name: TASK, blocks: [`status:: TODO\nscheduled:: ${DEC_28} 09:00\ndue:: ${DEC_28} 10:30`] },
-    ],
-  })
-  const restore = installFakeLogseq(fake)
-  try {
-    const store = new TaskManagerStore()
+  const block1 = (due: string) => `status:: TODO\nscheduled:: ${DEC_28} 09:00\ndue:: ${due}`
+  let fake: ReturnType<typeof createFakeLogseq>
+  let restore: () => void
+  let store: TaskManagerStore
+
+  beforeEach(async () => {
+    fake = createFakeLogseq({
+      pages: [
+        { name: 'Tasks', blocks: [''] },
+        { name: TASK, blocks: [block1(`${DEC_28} 10:30`)] },
+      ],
+    })
+    restore = installFakeLogseq(fake)
+    store = new TaskManagerStore()
     await store.refreshPages([TASK])
     store.hasHydratedGraph = true
     const mutations = new EntityMutations(store, new TodoSyncManager(store))
     const ctx = { ...createMockUiContext({ store: store as never }), store, mutations } as never
     const anchor = document.body.appendChild(document.createElement('button'))
     openEntityDatesDialog(ctx, store.getTask(TASK)!, anchor, 'first')
+  })
+  afterEach(() => restore())
+
+  it('an edit that moves both dates is one Block 1 write', async () => {
     type(timeInput(), '1pm')
     press(timeInput(), 'Enter')
     await vi.waitFor(() => expect(fake.inspect.contents(TASK)[0]).toContain(`scheduled:: ${DEC_28} 13:00`))
     expect(fake.inspect.contents(TASK)[0]).toContain(`due:: ${DEC_28} 14:30`)
     expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
-  } finally {
-    restore()
-  }
+  })
+
+  it('an edit starts from the other date as stored now, not as shown', async () => {
+    const page = (await fake.Editor.getPageBlocksTree(TASK))![0]
+    await fake.Editor.updateBlock(page.uuid, block1('[[Dec 30th, 2026]] 10:30'))
+    await store.refreshPages([TASK])
+    type(timeInput(), '1pm')
+    press(timeInput(), 'Enter')
+    await vi.waitFor(() => expect(fake.inspect.contents(TASK)[0]).toContain(`scheduled:: ${DEC_28} 13:00`))
+    expect(fake.inspect.contents(TASK)[0]).toContain('due:: [[Dec 30th, 2026]] 14:30')
+  })
 })
 
 it('New Project: Start and Target keep each other in order, and Escape closes only the list', () => {

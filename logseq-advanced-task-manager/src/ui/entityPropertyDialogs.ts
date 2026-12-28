@@ -5,7 +5,7 @@ import type { EntityRecord, ProjectRecord, TaskRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
-import { dateFieldsPatch, dateRangeFieldsFor, type DateSide, type EntityDateField } from './dateRange'
+import { dateRangeFieldsFor, entityDatesPatch, type DateSide, type EntityDateField } from './dateRange'
 import {
   createProjectInline,
   liveEntityLabels,
@@ -155,7 +155,10 @@ export function openEntityDatesDialog(
       onOpenDatePage: ctx.openPage,
       dateFormat: ctx.store.dateFormat,
       startOfWeek: ctx.store.startOfWeek,
-      onChange: (patch) => updateEntity(ctx, entity, dateFieldsPatch(fields, patch)),
+      // From the dates as stored now, not as shown: an edit may write the other side too, which may
+      // have changed (sync, another window) since the picker opened.
+      onChange: (_patch, edits) =>
+        updateEntity(ctx, entity, entityDatesPatch(latestEntity(ctx, entity), edits, ctx.store.dateFormat)),
     })
   })
 }

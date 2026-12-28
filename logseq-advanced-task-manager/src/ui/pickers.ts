@@ -12,6 +12,7 @@ import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import {
   createPropertyActionBar,
   createPropertyActionButtons,
+  createRemoveButton,
   type PropertyDialogActions,
 } from './propertyActions'
 import { stopEvents, stopTypingEvents, type AnchorRect } from './popoverPosition'
@@ -1342,13 +1343,9 @@ export function openOptionPicker(doc: Document, anchor: AnchorRect, opts: Option
     if (edit) row.appendChild(edit)
     const actions = createPropertyActionButtons(doc, opts.valueActions?.(value), close)
     if (actions) row.appendChild(actions)
-    const remove = button('latm-prop-action-btn latm-labels-remove-btn', ['data-latm-label-remove', value], () =>
-      toggle(value)
+    row.appendChild(
+      createRemoveButton(doc, ['data-latm-label-remove', value], `Remove ${labelOf(value)}`, () => toggle(value))
     )
-    remove.setAttribute('aria-label', `Remove ${labelOf(value)}`)
-    remove.title = `Remove ${labelOf(value)}`
-    remove.appendChild(createUiIcon(doc, 'close', 12))
-    row.appendChild(remove)
     return row
   }
   /** A list row; its edit button is revealed on row hover / focus. */

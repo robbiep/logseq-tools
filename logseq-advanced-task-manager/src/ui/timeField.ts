@@ -5,16 +5,17 @@
  *
  * - Focusing or clicking the input opens the list, scrolled to the current time, with nothing
  *   highlighted (U-66). The first arrow key highlights the slot it is scrolled to.
- * - `Enter` saves the highlighted slot, else the typed time as is (`14:17`).
+ * - `Enter` saves the highlighted slot, else the typed time as is (`14:17`). A slot highlighted only
+ *   by the mouse passing over it never replaces a typed time.
  * - The list is inside the picker but registered as its child popover, so `Esc` (also a modal's)
  *   closes only the list.
  */
-import { formatMinutes, TIME_SLOT_MINUTES, timeSlots } from '../model/dateRangeEdit'
-import { parseTimeOfDay } from '../model/dates'
+import { formatMinutes, minutesOfTime, TIME_SLOT_MINUTES, timeSlots } from '../model/dateRangeEdit'
 import { asHostElement } from './dom'
 import { createUiIcon } from './icons'
 import { ListNavigation } from './listNavigation'
 import { closePopover, isPopoverOpen, POPOVER_KEYS, registerActivePopover } from './popoverManager'
+import { createRemoveButton } from './propertyActions'
 
 export interface TimeFieldContext {
   /** Slot the list starts at while the field is empty (minutes since midnight). */
@@ -36,8 +37,10 @@ export interface TimeField {
   el: HTMLElement
   /** Shows a time (null: none), dropping whatever was typed. */
   show: (time: string | null) => void
-  /** What was typed but not confirmed: `HH:mm`, null when emptied, undefined for nothing usable. */
-  pending: () => string | null | undefined
+  /** Something was typed (or emptied) since `show` and not confirmed. */
+  edited: () => boolean
+  /** The time in the field, null when empty; undefined, flagging the field, when it can't be read. */
+  read: () => string | null | undefined
 }
 
 const LIST_ID = 'latm-dp-time-list'
@@ -58,13 +61,7 @@ export function createTimeField(doc: Document, opts: TimeFieldOptions): TimeFiel
   input.setAttribute('aria-autocomplete', 'none')
   input.setAttribute('aria-controls', LIST_ID)
 
-  const clearBtn = doc.createElement('button')
-  clearBtn.type = 'button'
-  clearBtn.className = 'latm-prop-action-btn latm-labels-remove-btn forbid-edit'
-  clearBtn.setAttribute('data-latm-time-clear', '')
-  clearBtn.setAttribute('aria-label', 'Remove time')
-  clearBtn.title = 'Remove time'
-  clearBtn.appendChild(createUiIcon(doc, 'close', 12))
+  const clearBtn = createRemoveButton(doc, ['data-latm-time-clear', ''], 'Remove time', () => opts.onClear())
 
   const list = doc.createElement('div')
   list.id = LIST_ID
@@ -80,13 +77,21 @@ export function createTimeField(doc: Document, opts: TimeFieldOptions): TimeFiel
   nav.bindHover(list)
 
   const typedTime = (): string | null => {
-    const time = parseTimeOfDay(input.value)
-    return time && formatMinutes(time.hours * 60 + time.minutes)
+    const minutes = minutesOfTime(input.value)
+    return minutes === null ? null : formatMinutes(minutes)
+  }
+  const edited = () => input.value.trim() !== shown
+  const read = (): string | null | undefined => {
+    if (!input.value.trim()) return null
+    const time = typedTime()
+    if (time) return time
+    input.setAttribute('aria-invalid', 'true')
+    input.focus()
+    return undefined
   }
   /** The slot at or before the time in the field, else where the list starts. */
   const nearestRow = (): number => {
-    const time = parseTimeOfDay(input.value)
-    const minutes = time ? time.hours * 60 + time.minutes : opts.context().startAt
+    const minutes = minutesOfTime(input.value) ?? opts.context().startAt
     return Math.min(Math.floor(minutes / TIME_SLOT_MINUTES), rows().length - 1)
   }
   const scrollToNearest = () => {
@@ -102,11 +107,14 @@ export function createTimeField(doc: Document, opts: TimeFieldOptions): TimeFiel
     input.removeAttribute('aria-invalid')
   }
 
+  /** The highlight was moved with the arrow keys since the last typing, not just by the mouse. */
+  let keyed = false
   let unregister = (): void => {}
   const hideList = () => {
     unregister()
     list.hidden = true
     nav.clear()
+    keyed = false
     syncActive()
     input.setAttribute('aria-expanded', 'false')
   }
@@ -144,6 +152,8 @@ export function createTimeField(doc: Document, opts: TimeFieldOptions): TimeFiel
 
   // Keeps focus (and so the list) on the input while the list is clicked or scrolled.
   list.addEventListener('mousedown', (e) => e.preventDefault())
+  // After `bindHover`'s own listener.
+  list.addEventListener('mousemove', syncActive)
   input.addEventListener('focus', openList)
   input.addEventListener('click', openList)
   el.addEventListener('focusout', (e) => {
@@ -155,6 +165,7 @@ export function createTimeField(doc: Document, opts: TimeFieldOptions): TimeFiel
     syncInput()
     openList()
     nav.clear()
+    keyed = false
     syncActive()
     scrollToNearest()
   })
@@ -170,31 +181,28 @@ export function createTimeField(doc: Document, opts: TimeFieldOptions): TimeFiel
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       openList()
-      if (!nav.activeRow) {
+      // `nav` leaves modified arrows alone, so `Alt+↓` only opens the list.
+      if (!e.altKey && !e.ctrlKey && !e.metaKey) keyed = true
+      if (keyed && !nav.activeRow) {
         // One before the slot in view, so the key lands on it.
         const all = rows()
         const back = e.key === 'ArrowDown' ? -1 : 1
         nav.set(all[(nearestRow() + back + all.length) % all.length], { scroll: false })
       }
     }
-    if (nav.handleKeyDown(e)) {
+    const typedWins = e.key === 'Enter' && edited() && !keyed
+    if (!typedWins && nav.handleKeyDown(e)) {
       syncActive()
       return
     }
     if (e.key !== 'Enter') return
     e.preventDefault()
     e.stopPropagation()
-    const time = typedTime()
+    const time = read()
     if (time) opts.onCommit(time)
-    else if (input.value.trim()) input.setAttribute('aria-invalid', 'true')
+    else if (time === undefined) return
     else if (shown) opts.onClear()
     else closeList()
-  })
-
-  clearBtn.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    opts.onClear()
   })
 
   const show = (time: string | null) => {
@@ -206,13 +214,5 @@ export function createTimeField(doc: Document, opts: TimeFieldOptions): TimeFiel
   input.setAttribute('aria-expanded', 'false')
   syncInput()
 
-  return {
-    el,
-    show,
-    pending: () => {
-      const text = input.value.trim()
-      if (text === shown) return undefined
-      return text ? (typedTime() ?? undefined) : null
-    },
-  }
+  return { el, show, edited, read }
 }

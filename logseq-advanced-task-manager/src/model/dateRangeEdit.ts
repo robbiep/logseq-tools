@@ -15,6 +15,8 @@
 import {
   entityDateOnDay,
   formatEntityDateLink,
+  isSameDay,
+  pad2,
   parseEntityDateTime,
   parseTimeOfDay,
   type EntityDateTime,
@@ -52,7 +54,7 @@ export function minutesOfTime(time: string | null | undefined): number | null {
 }
 
 export function formatMinutes(minutes: number): string {
-  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+  return `${pad2(Math.floor(minutes / 60))}:${pad2(minutes % 60)}`
 }
 
 /** The day as a count of days, free of daylight saving. */
@@ -72,8 +74,6 @@ function withTime(day: Date, time: string | undefined): EntityDateTime {
   return entityDateOnDay(day, time ? { date: day, hasTime: true, time } : null)
 }
 
-const sameDay = (a: EntityDateTime, b: EntityDateTime) => dayNumber(a.date) === dayNumber(b.date)
-
 /** The end is before the start; an all-day side covers its whole day. */
 function isInverted(first: EntityDateTime, second: EntityDateTime): boolean {
   return first.time && second.time ? wall(second) < wall(first) : dayNumber(second.date) < dayNumber(first.date)
@@ -89,7 +89,7 @@ function endForStart(first: EntityDateTime, was: EntityDateTime | null, second: 
   let end = second
   if (was && !isInverted(was, second)) {
     end = moved(second, shiftOf(was, first, second))
-    if (first.time && !was.time && !end.time && sameDay(first, end)) return moved(first, HOUR)
+    if (first.time && !was.time && !end.time && isSameDay(first.date, end.date)) return moved(first, HOUR)
   }
   if (!isInverted(first, end)) return end
   return end.time && first.time ? moved(first, HOUR) : withTime(first.date, end.time)
@@ -163,7 +163,6 @@ export function formatDurationHint(minutes: number): string {
 export interface TimeSlot {
   /** 24h `HH:mm`. */
   time: string
-  minutes: number
   /** Time since `durationFrom`, on slots after it. */
   hint: string | null
 }
@@ -173,6 +172,6 @@ export function timeSlots(durationFrom: number | null = null): TimeSlot[] {
   return Array.from({ length: DAY / TIME_SLOT_MINUTES }, (_, i) => {
     const minutes = i * TIME_SLOT_MINUTES
     const after = durationFrom === null ? 0 : minutes - durationFrom
-    return { time: formatMinutes(minutes), minutes, hint: after > 0 ? formatDurationHint(after) : null }
+    return { time: formatMinutes(minutes), hint: after > 0 ? formatDurationHint(after) : null }
   })
 }

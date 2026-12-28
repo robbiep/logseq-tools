@@ -370,7 +370,7 @@ Preserve these contracts unless explicitly asked to change them:
   Clicks go into `openEntityDatesDialog`, which opens `openDateRangePicker` (`ui/datePicker.ts`): the single picker headed by two side selectors bridged by `→` (icon + label while unset, the date shorthand alone once set);
   the bulk bars take labels/fields from `dateRangeFieldsFor` too;
   switching retargets input, →, time field, grid, quick actions and `×`;
-  every edit is reported once through `onChange(patch, edits)` and may change both sides (T-21309, Google Calendar rules in `model/dateRangeEdit.ts`): write the whole `patch` in one call, or for bulk edits apply `edits` to each item with `entityDatesPatch`;
+  every edit is reported once through `onChange(patch, edits)` and may change both sides (T-21309, Google Calendar rules in `model/dateRangeEdit.ts`): for stored entities (single or bulk) apply `edits` to each latest record with `entityDatesPatch` and write the result in one call; drafts without a page write `patch`;
   picks close, `×` keeps the picker open (U-52).
   Storage is unchanged (still one Block 1 field per side).
   The table `date` column is the `Dates` range (200px).
