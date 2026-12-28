@@ -7232,9 +7232,47 @@ ${tableLayoutCss()}
   max-width: 320px;
 }
 
+.latm-tooltip[data-latm-mount="calendar-tooltip"] .latm-tooltip-row {
+  align-items: center;
+}
+
+.latm-tooltip[data-latm-mount="calendar-tooltip"] .latm-tooltip-key {
+  flex-shrink: 0;
+  font-weight: 700;
+}
+
 .latm-tooltip[data-latm-mount="calendar-tooltip"] .latm-tooltip-val {
-  text-align: right;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+  font-weight: 400;
   overflow-wrap: anywhere;
+}
+
+.latm-cal-tip-heading,
+.latm-cal-tip-value {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.latm-cal-tip-heading {
+  gap: 6px;
+  padding-bottom: 4px;
+  font-weight: 600;
+}
+
+.latm-cal-tip-ticket {
+  flex-shrink: 0;
+  color: var(--ls-secondary-text-color, #64748b);
+}
+
+.latm-cal-tip-value {
+  gap: 5px;
+}
+
+.latm-cal-tip-value svg {
+  flex-shrink: 0;
 }
 
 /* ---------- Task/Project detail view in the Right Sidebar (B2.5) ---------- */

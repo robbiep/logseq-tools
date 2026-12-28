@@ -19,7 +19,7 @@
  * `clearCalendarView(container)` stops the clock and the hover card. Call it before discarding a
  * calendar; rendering into the same container does so by itself.
  */
-import { formatLogseqDate, isDateOverdue, parseEntityDateTime } from '../model/dates'
+import { formatLogseqDate, isDateOverdue } from '../model/dates'
 import {
   getMonthWeekStarts,
   layoutDayColumn,
@@ -46,14 +46,15 @@ import {
   toDayNumber,
   type SchedulePair,
 } from '../model/scheduleSpan'
-import type { EntityRecord, EntityType, StatusDefinition } from '../model/types'
-import { isStatusClosed, resolveStatusDefinition } from '../model/workflows'
+import type { EntityRecord, EntityType, ProjectRecord, StatusDefinition } from '../model/types'
+import { PRIORITY_COLORS, isStatusClosed, resolveStatusDefinition } from '../model/workflows'
 import type { UiContext } from './context'
 import { dateRangeFieldsFor, dateRangeTitle, entityDateRangeValues } from './dateRange'
 import { asHostElement, isPointerClick } from './dom'
 import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContextMenu'
+import { renderEntityPillContent } from './entityPill'
 import { latestEntity, openEntityStatusDialog } from './entityPropertyDialogs'
-import { EntityTooltip, type TooltipRow } from './entityTooltip'
+import { EntityTooltip, type TooltipLine } from './entityTooltip'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
@@ -205,28 +206,46 @@ function projectLabel(ctx: UiContext, entity: EntityRecord): string | null {
   return project ? `${project.ticketId} ${plainTitle(project.title)}` : entity.project
 }
 
-/** The hover card: what a small item leaves out. */
-function tooltipRows(ctx: UiContext, entity: EntityRecord): TooltipRow[] {
-  const { dateFormat } = ctx.store
-  const { def, closed } = statusOf(ctx, entity)
-  const rows: TooltipRow[] = [
-    [entity.ticketId, plainTitle(entity.title)],
-    ['Status', def.name],
-  ]
-  if (entity.priority) rows.push(['Priority', entity.priority])
-  const project = projectLabel(ctx, entity)
-  if (project) rows.push(['Project', project])
-  const fields = dateRangeFieldsFor(entity.entityType)
-  const { first, second } = entityDateRangeValues(entity)
-  const fullDate = (raw: string) => {
-    const parsed = parseEntityDateTime(raw, new Date(), dateFormat)
-    if (!parsed) return raw
-    const day = calendarDayTitle(toDayNumber(parsed.date))
-    return parsed.time ? `${day} ${parsed.time}` : day
+/** The hover card. Not the dates: the item's place in the calendar shows those. */
+function tooltipLines(ctx: UiContext, entity: EntityRecord): TooltipLine[] {
+  const { doc, store } = ctx
+  const { def } = statusOf(ctx, entity)
+  const heading = el(doc, 'div', 'latm-cal-tip-heading')
+  heading.append(
+    el(doc, 'span', 'latm-cal-tip-ticket', entity.ticketId),
+    el(doc, 'span', 'latm-truncate', plainTitle(entity.title))
+  )
+  const withIcon = (icon: SVGSVGElement, text: string) => {
+    const value = el(doc, 'span', 'latm-cal-tip-value')
+    value.append(icon, el(doc, 'span', 'latm-truncate', text))
+    return value
   }
-  if (first) rows.push([fields.firstLabel, fullDate(first)])
-  if (second) rows.push([fields.secondLabel, fullDate(second), isDateOverdue(second, closed, undefined, dateFormat)])
-  return rows
+  const lines: TooltipLine[] = [heading, ['Status', withIcon(createStatusIcon(doc, def.icon, def.color, 13), def.name)]]
+  if (entity.priority) {
+    const value = withIcon(createPriorityIcon(doc, entity.priority, 13), entity.priority)
+    value.style.color = PRIORITY_COLORS[entity.priority]
+    lines.push(['Priority', value])
+  }
+  if (entity.entityType === 'task' && entity.project) {
+    const project = store.getProject(entity.project)
+    lines.push(['Project', project ? createProjectPill(ctx, project) : entity.project])
+  }
+  return lines
+}
+
+/** The inline pill of a project, only to look at: the hover card can't be reached with the pointer. */
+function createProjectPill(ctx: UiContext, project: ProjectRecord): HTMLElement {
+  const pill = el(ctx.doc, 'span', 'latm-pill')
+  pill.setAttribute('inert', '')
+  renderEntityPillContent(pill, {
+    doc: ctx.doc,
+    entity: project,
+    fallback: project,
+    getSettings: () => ctx.store.settings,
+    onUpdateStatus: () => {},
+    onOpenPage: () => {},
+  })
+  return pill
 }
 
 type ItemVariant = 'bar' | 'entry' | 'block' | 'row'
@@ -362,7 +381,7 @@ function bindItemEvents(
     const found = find(e.target)
     // Moves within an item keep its card.
     if (!found || found.node.contains(asHostElement(e.relatedTarget))) return
-    tooltip.schedule(found.node, () => tooltipRows(ctx, latestEntity(ctx, found.entity)))
+    tooltip.schedule(found.node, () => tooltipLines(ctx, latestEntity(ctx, found.entity)))
   })
   root.addEventListener('mouseout', (e) => {
     const node = asHostElement(e.target)?.closest('.latm-cal-item')

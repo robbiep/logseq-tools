@@ -394,24 +394,29 @@ describe('item interactions', () => {
     expect(ctx.openPage).toHaveBeenLastCalledWith(record.originalName, false)
   })
 
-  it('names the dates in full in the hover card, red once overdue', () => {
+  it('shows status, priority and the project pill, but no dates, in the hover card', () => {
     renderHub()
-    const rows = (ticket: string) => {
-      itemIn('.latm-cal', ticket).dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
-      vi.advanceTimersByTime(400)
-      return Array.from(document.querySelectorAll('[data-latm-mount="calendar-tooltip"] .latm-tooltip-row'))
-    }
-    const texts = rows('T-1').map((row) => row.textContent)
-    expect(texts).toEqual([
+    itemIn('.latm-cal', 'T-1').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(400)
+    const card = q('[data-latm-mount="calendar-tooltip"]')!
+    expect(Array.from(card.children, (line) => line.textContent)).toEqual([
       'T-1Focus',
       'StatusTODO',
       'PriorityHigh',
-      'ProjectP-1 Alpha',
-      'ScheduledMon, Dec 28, 2026 09:00',
-      'DueMon, Dec 28, 2026 10:30',
+      'ProjectP-1Alpha',
     ])
-    const isRed = (ticket: string) => rows(ticket).at(-1)!.querySelector('.latm-text-danger') !== null
-    expect([isRed('T-1'), isRed('T-2')]).toEqual([false, true])
+    const pill = q('[data-latm-page]', card)!
+    expect(pill.getAttribute('data-latm-page')).toBe(project.lowerName)
+    // Its status button is only drawn, so Tab must not reach it.
+    expect(pill.hasAttribute('inert')).toBe(true)
+  })
+
+  it('names a project without a page in the hover card', () => {
+    setup([task(6, 'Orphan', { due: 'Dec 28th, 2026', project: 'Projects/Gone' })])
+    renderHub()
+    itemIn('.latm-cal', 'T-6').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    vi.advanceTimersByTime(400)
+    expect(q('[data-latm-mount="calendar-tooltip"]')!.textContent).toContain('ProjectProjects/Gone')
   })
 })
 
