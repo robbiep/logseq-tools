@@ -59,6 +59,7 @@ import {
   hasDuplicateSavedViewName,
   isProjectSavedViewModified,
   isSavedViewModified,
+  moveSavedView,
   normalizeProjectViewMode,
   normalizeTaskViewMode,
   renameProjectSavedView,
@@ -94,7 +95,7 @@ import {
   patchGroupedList,
   renderGroupedList,
 } from './groupedList'
-import { flushPendingKeyboardGrabFocus } from './dragReorder'
+import { flushPendingKeyboardGrabFocus, isReorderActive } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
 import { createRowLabelPill } from './metaPill'
@@ -1016,6 +1017,8 @@ function openAnchoredHubPopover(
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+      // Let a drag of the saved view rows cancel itself first.
+      if (isReorderActive(doc)) return
       e.preventDefault()
       e.stopPropagation()
       if (isPopoverOpen(POPOVER_KEYS.hubSub)) {
@@ -1448,6 +1451,13 @@ function renderTasksPane(
       renderTasksHub(hubContainer, ctx, state, opts)
       return duplicated
     },
+    onReorderView: (movedId, drop) => {
+      const latest = ctx.store.settings.savedViews ?? []
+      const nextViews = moveSavedView(latest, movedId, drop)
+      if (nextViews === latest) return
+      persistSavedViews(ctx, [...nextViews])
+      renderTasksHub(hubContainer, ctx, state, opts)
+    },
     onDeleteView: (view) => {
       const latest = ctx.store.settings.savedViews ?? []
       const nextViews = deleteSavedView(latest, view.id)
@@ -1461,6 +1471,7 @@ function renderTasksPane(
     },
     openPopover: openAnchoredHubPopover,
     openSubPopover: openHubSubPopover,
+    closePopover: closeActiveHubPopover,
     closeSubPopover: closeActiveHubSubPopover,
   })
   viewsBarCleanups.set(hubContainer, () => viewsBar.destroy())
@@ -2160,6 +2171,13 @@ function renderProjectsPane(
       renderTasksHub(hubContainer, ctx, state, opts)
       return duplicated
     },
+    onReorderView: (movedId, drop) => {
+      const latest = ctx.store.settings.projectSavedViews ?? []
+      const nextViews = moveSavedView(latest, movedId, drop)
+      if (nextViews === latest) return
+      persistProjectSavedViews(ctx, [...nextViews])
+      renderTasksHub(hubContainer, ctx, state, opts)
+    },
     onDeleteView: (view) => {
       const latest = ctx.store.settings.projectSavedViews ?? []
       const nextViews = deleteProjectSavedView(latest, view.id)
@@ -2173,6 +2191,7 @@ function renderProjectsPane(
     },
     openPopover: openAnchoredHubPopover,
     openSubPopover: openHubSubPopover,
+    closePopover: closeActiveHubPopover,
     closeSubPopover: closeActiveHubSubPopover,
   })
   viewsBarCleanups.set(hubContainer, () => viewsBar.destroy())

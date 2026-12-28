@@ -687,6 +687,55 @@ export function computeSavedViewsOverflowLayout(
   }
 }
 
+export interface SavedViewDrop {
+  targetId: string
+  position: 'before' | 'after'
+}
+
+/**
+ * Where dropping `movedId` next to the shown view `targetId` puts it in the saved order, or `null`
+ * when that would not visibly move it. `visibleIds` are the views shown, in display order.
+ *
+ * An overflowed active view shown in the last slot (see `computeSavedViewsOverflowLayout`) is not
+ * at its saved position, so a drop beside it is placed next to its shown neighbor instead.
+ */
+export function planSavedViewDrop(
+  viewIds: readonly string[],
+  visibleIds: readonly string[],
+  movedId: string,
+  targetId: string,
+  position: 'before' | 'after'
+): SavedViewDrop | null {
+  const from = visibleIds.indexOf(movedId)
+  if (from < 0 || targetId === movedId) return null
+  const others = visibleIds.filter((id) => id !== movedId)
+  const targetIndex = others.indexOf(targetId)
+  if (targetIndex < 0) return null
+
+  const lastId = visibleIds[visibleIds.length - 1]
+  const isLastPromoted = viewIds.indexOf(lastId) !== visibleIds.length - 1
+  const anchors = isLastPromoted ? others.filter((id) => id !== lastId) : others
+  const slot = Math.min(position === 'after' ? targetIndex + 1 : targetIndex, anchors.length)
+  if (anchors.length === 0 || slot === from) return null
+  return slot === 0
+    ? { targetId: anchors[0], position: 'before' }
+    : { targetId: anchors[slot - 1], position: 'after' }
+}
+
+/** Moves a view next to another one. Returns `views` itself when nothing changes. */
+export function moveSavedView<T extends { id: string }>(
+  views: readonly T[],
+  movedId: string,
+  { targetId, position }: SavedViewDrop
+): readonly T[] {
+  const moved = views.find((v) => v.id === movedId)
+  const next = views.filter((v) => v.id !== movedId)
+  const targetIndex = next.findIndex((v) => v.id === targetId)
+  if (!moved || targetIndex < 0) return views
+  next.splice(position === 'after' ? targetIndex + 1 : targetIndex, 0, moved)
+  return next.every((v, i) => v === views[i]) ? views : next
+}
+
 // =============================================================================
 // Project Saved Views Pure Helpers
 // =============================================================================

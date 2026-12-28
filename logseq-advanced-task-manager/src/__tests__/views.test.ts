@@ -19,6 +19,8 @@ import {
   hasDuplicateSavedViewName,
   isProjectSavedViewModified,
   isSavedViewModified,
+  moveSavedView,
+  planSavedViewDrop,
   MAX_SAVED_VIEW_LABEL_CHARS,
   normalizeProjectFilterEntry,
   MAX_TABLE_BADGE_CHARS,
@@ -870,5 +872,48 @@ describe('removeProjectFromFilterList', () => {
   it('returns the same array when nothing matches', () => {
     const list = ['P-3', 'P-20']
     expect(removeProjectFromFilterList(list, 'P-2')).toBe(list)
+  })
+})
+
+describe('saved view reordering (T-21299)', () => {
+  const ids = (views: ReadonlyArray<{ id: string }>) => views.map((v) => v.id).join('')
+  const list = (s: string) => s.split('').map((id) => ({ id }))
+
+  it('moves a view before or after another and keeps the others in order', () => {
+    expect(ids(moveSavedView(list('abcd'), 'd', { targetId: 'a', position: 'before' }))).toBe('dabc')
+    expect(ids(moveSavedView(list('abcd'), 'a', { targetId: 'c', position: 'after' }))).toBe('bcad')
+  })
+
+  it('returns the same array when nothing moves or a view is gone', () => {
+    const views = list('abc')
+    expect(moveSavedView(views, 'a', { targetId: 'b', position: 'before' })).toBe(views)
+    expect(moveSavedView(views, 'x', { targetId: 'b', position: 'before' })).toBe(views)
+    expect(moveSavedView(views, 'a', { targetId: 'x', position: 'before' })).toBe(views)
+  })
+
+  /** Saved order after dropping `moved` beside `target`, with only `visible` shown. */
+  const drop = (all: string, visible: string, moved: string, target: string, position: 'before' | 'after') => {
+    const plan = planSavedViewDrop(all.split(''), visible.split(''), moved, target, position)
+    return plan && ids(moveSavedView(list(all), moved, plan))
+  }
+
+  it('plans drops among the shown views, ignoring those that move nothing', () => {
+    expect(drop('abcde', 'abc', 'a', 'c', 'after')).toBe('bcade')
+    expect(drop('abcde', 'abc', 'c', 'a', 'before')).toBe('cabde')
+    expect(drop('abc', 'abc', 'a', 'b', 'before')).toBeNull()
+    expect(drop('abc', 'abc', 'b', 'a', 'after')).toBeNull()
+    expect(drop('abc', 'abc', 'b', 'b', 'after')).toBeNull()
+  })
+
+  it('places a drop beside a promoted overflowed view next to its shown neighbor', () => {
+    expect(drop('abcdef', 'abf', 'a', 'f', 'before')).toBe('bacdef')
+    expect(drop('abcdef', 'abf', 'a', 'f', 'after')).toBe('bacdef')
+    expect(drop('abcdef', 'abf', 'b', 'f', 'after')).toBeNull()
+    expect(drop('abcdef', 'af', 'a', 'f', 'after')).toBeNull()
+  })
+
+  it('moves the promoted view itself only when it is dropped at another slot', () => {
+    expect(drop('abcdef', 'abf', 'f', 'b', 'before')).toBe('afbcde')
+    expect(drop('abcdef', 'abf', 'f', 'b', 'after')).toBeNull()
   })
 })

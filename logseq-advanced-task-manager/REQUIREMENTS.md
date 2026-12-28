@@ -484,7 +484,7 @@ When the user navigates to any Project page:
 
 #### Tasks Pane
 - **Status-group tabs:** `Active` *(default)* | `Backlog` | `Closed` | `All`.
-- **Saved Views** bar (Notion-style): save the current tab/layout/filters/grouping/sort/subtask settings as a named view; switch views; `Update view`, `Save as new`, or `Reset` when the active view is modified; left-click the active tab or right-click any tab to rename / duplicate / delete; an `N more...` overflow picker with search and the same context menu; an active overflowed view is promoted into the last visible slot and at least one view always stays visible. Stored in `savedViews`.
+- **Saved Views** bar (Notion-style): save the current tab/layout/filters/grouping/sort/subtask settings as a named view; switch views; `Update view`, `Save as new`, or `Reset` when the active view is modified; left-click the active tab or right-click any tab to rename / duplicate / delete; an `N more...` overflow picker with search and the same context menu; an active overflowed view is promoted into the last visible slot and at least one view always stays visible. Drag a view's tab, or its row in the `N more...` picker (not while searching), to reorder the views; `Esc` cancels. The order is the order of the stored list (never the promoted slot), and a local reorder survives a merge with external changes. The status-group tabs are fixed. Stored in `savedViews`.
 - **Search:** expandable live search matching task title, ticket ID (`T-42`), labels, and the project's name/ticket ID. On every pane, `Escape` clears and collapses an active search even when its input isn't focused, one layer per press: an open picker, popover, menu, modal or drawer, an inline edit or other focused text field, a drag/keyboard reorder, a row selection, or a Logseq dialog, menu or block selection takes `Escape` first (a block selection only while the search input isn't focused). With several active searches, one press clears one: the focused one, else the one in the view last clicked or focused.
   - **`Cmd+F` / `Ctrl+F` (T-21237):** in the Hub, on every pane, expands and focuses this search instead of opening Logseq's find; if it is already expanded, focuses it and selects its text. `Ctrl+F` is left alone on macOS (it moves the text cursor there), and so are presses with `Shift` or `Alt`. Logseq's find still opens on Task, Project and all other pages; while the user is working in the Right Sidebar or the PDF viewer (last click or focus, until it is closed) beside the main Hub; in a text field outside the Hub; and while a plugin or Logseq dialog, menu or popover is open. A Right Sidebar Hub takes the shortcut only while the user is working in that Hub.
 - **Layout toggle:** **List** | **Table** (Table columns: Task, Status, Priority, Project, Due, Labels).
@@ -522,7 +522,7 @@ When the user navigates to any Project page:
 
 #### Projects Pane
 - **Status-group tabs:** `Active` *(default)* | `Backlog` | `Closed` | `All`.
-- **Saved Views** bar with the same behavior as the Tasks pane (stored in `projectSavedViews`).
+- **Saved Views** bar with the same behavior as the Tasks pane (stored in `projectSavedViews`, with its own order).
 - **Search**, **layout toggle** **List** | **Table** *(default)* | **Card Grid**.
 - **Table layout:** the same shared table as Tasks (Table columns: Project, Status, Priority, Progress, Target, Labels): a header row per expanded group (or one when ungrouped); the select-all checkbox is at the start of each table header row, and the "Project" label lines up with the ticket IDs below. List and Card Grid keep the select-all in the group header. Ungrouped (`None`): List view shows a collapsible "All Projects" group header (chevron, label, count, select-all; disabled while collapsed), while Table and Card Grid render without one; collapsing it in List view never hides Table or Grid projects.
 - **List layout:** rows match the Tasks List view. Left: checkbox, drag handle, priority, ticket ID, status, title, progress pill, comments button. Right: labels (up to 2 + `+N`, or a hover/focus tag button when empty), Start → Target dates (only when at least one is set), and the timestamp while sorted by created, edited or status changed time. The responsive fit and the narrow (< 460px) layout are the Tasks ones; there is no project pill and no per-row new-task button.
@@ -731,6 +731,7 @@ logseq-advanced-task-manager/
     │   ├── rowPropsFit.ts               # Responsive fit of List row properties (RED-14)
     │   ├── rowSlots.ts                  # Slots shared by Tasks and Projects List rows
     │   ├── savedViewsBar.ts             # Saved view tabs, context menus & overflow picker
+    │   ├── savedViewsReorder.ts         # Drag reordering of saved view tabs & picker rows
     │   ├── scrollShadows.ts             # More-above / more-below edge shadows
     │   ├── selectionController.ts       # Shared multi-select engine
     │   ├── settingsDrawer.ts            # Workflow & Status Settings drawer (graph state + local preferences)

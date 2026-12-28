@@ -1001,6 +1001,53 @@ describe('mergeGraphStateForWrite (3-way read-and-merge before writing [[Tasks]]
     ])
   })
 
+  it('keeps a local reorder when disk changed, with views added, edited and deleted on either side', () => {
+    const base = stateWith({
+      savedViews: [view('v-a', 'A'), view('v-b', 'B'), view('v-c', 'C'), view('v-d', 'D'), view('v-e', 'E')],
+      projectSavedViews: [projectView('pv-a', 'PA'), projectView('pv-b', 'PB')],
+    })
+    // Disk: B edited, D deleted, Remote added.
+    const disk = stateWith({
+      ...base,
+      savedViews: [
+        view('v-a', 'A'),
+        view('v-b', 'B', { priorities: ['High'] }),
+        view('v-remote', 'Remote'),
+        view('v-c', 'C'),
+        view('v-e', 'E'),
+      ],
+    })
+    // Local: C moved first, A renamed, E deleted, Local added.
+    const local = stateWith({
+      savedViews: [
+        view('v-c', 'C'),
+        view('v-a', 'A renamed'),
+        view('v-b', 'B'),
+        view('v-d', 'D'),
+        view('v-local', 'Local'),
+      ],
+      projectSavedViews: [projectView('pv-b', 'PB'), projectView('pv-a', 'PA')],
+    })
+
+    const merged = mergeGraphStateForWrite(base, disk, local)
+    expect(merged.savedViews.map((v) => [v.id, v.name, v.filter.priorities])).toEqual([
+      ['v-c', 'C', []],
+      ['v-a', 'A renamed', []],
+      ['v-b', 'B', ['High']],
+      ['v-local', 'Local', []],
+      ['v-remote', 'Remote', []],
+    ])
+    expect(merged.projectSavedViews.map((v) => v.id)).toEqual(['pv-b', 'pv-a'])
+  })
+
+  it('takes an external reorder when the views were not reordered locally', () => {
+    const base = stateWith({ savedViews: [view('v-a', 'A'), view('v-b', 'B')] })
+    const disk = stateWith({ savedViews: [view('v-b', 'B'), view('v-a', 'A')] })
+    const local = stateWith({ savedViews: [view('v-a', 'A renamed'), view('v-b', 'B')] })
+    const merged = mergeGraphStateForWrite(base, disk, local)
+    expect(merged.savedViews.map((v) => v.name)).toEqual(['B', 'A renamed'])
+  })
+
   it('drops an externally added view whose name collides with a locally added one, and honors remote deletes', () => {
     const base = stateWith({ savedViews: [view('v-a', 'A'), view('v-gone', 'Gone')] })
     const disk = stateWith({ savedViews: [view('v-a', 'A'), view('v-remote', 'sprint')] })
