@@ -788,7 +788,8 @@ Preserve these contracts unless explicitly asked to change them:
   - `entityPill.ts`: inline pill content & tooltip rows
   - `entityPropertiesTable.ts`: RED-2 unified single-column Properties table shared by the redesigned detail layouts: built-in rows `Status → Priority → Project (Tasks) → Dates → Labels`, hairline divider, custom rows from `listEntityCustomPropertyRows` (`model/customProperties.ts`;
     U-43 unmapped last), session-only `+ N empty` / `Hide N empty` toggle owned by the caller (`showEmpty` + `onToggleShowEmpty`;
-    empty = `isCustomPropertyValueEmpty`, unchecked checkboxes included);
+    empty = `isCustomPropertyValueEmpty`, unchecked checkboxes included;
+    a definition's `hideWhenEmpty: false` keeps its empty row out of the toggle and its count);
     rows open the `entityPropertyDialogs.ts` openers / `openCustomPropertyEditor` for `latestEntity`;
     Page link values reuse `createPageLinksList` from `customPropertyFields.ts`;
     the Labels / select / multi-select / Page link rows are single fitted lines (RED-8, `propsRowFit.ts`: `fitLabelPills` with a 10-character `minChars`, room read from the live value cell, no per-chip width / chip count / character caps;

@@ -932,6 +932,14 @@ describe('multiple-page Page link properties', () => {
     ])
   })
 
+  it('keeps `hideWhenEmpty` for any type, only when it is false (T-21318)', () => {
+    const def = { key: 'x', label: 'X', type: 'checkbox', appliesTo: 'both' }
+    expect(sanitizeCustomPropertyDefs([{ ...def, hideWhenEmpty: false }])).toEqual([{ ...def, hideWhenEmpty: false }])
+    for (const hideWhenEmpty of [true, null, 'false', 0]) {
+      expect(sanitizeCustomPropertyDefs([{ ...def, hideWhenEmpty }])).toEqual([def])
+    }
+  })
+
   it('filters by any page and sorts by the list', () => {
     expect(matchesCustomPropertyFilter(multi, '[[Jane]], [[Ann]]', ['ann'])).toBe(true)
     expect(matchesCustomPropertyFilter(multi, '[[Jane]]', ['Ann'])).toBe(false)

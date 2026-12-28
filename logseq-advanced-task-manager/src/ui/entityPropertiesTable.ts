@@ -14,9 +14,10 @@
  * 3. Custom property rows (`[data-latm-prop-row="cprop:<key>"][data-latm-cprop-row="<key>"]`):
  *    the definitions that apply to the entity type (definition order), then unmapped Block 1
  *    properties as Text (U-43, `[data-latm-cprop-unmapped]`), from `listEntityCustomPropertyRows`.
- *    Empty ones (unset/blank, or an unchecked checkbox) are hidden unless `showEmpty`; shown,
- *    they carry `latm-props-row-empty` / `[data-latm-cprop-empty]`.
- * 4. When at least one custom property is empty: a `+ N empty` / `Hide N empty` toggle button
+ *    Empty ones (unset/blank, or an unchecked checkbox) are hidden unless `showEmpty` or their
+ *    definition has `hideWhenEmpty: false`; shown, they carry `latm-props-row-empty` /
+ *    `[data-latm-cprop-empty]`.
+ * 4. When at least one custom property is hidden that way (`N` counts only those): a `+ N empty` / `Hide N empty` toggle button
  *    (`[data-latm-props-empty-toggle]`). Its state is session-only: the caller owns it (per view)
  *    and is told of each change through `onToggleShowEmpty`; the table re-renders itself in place.
  *
@@ -225,8 +226,9 @@ function buildTableContent(rowCtx: RowContext, entity: Entity, showEmpty: boolea
   nodes.push(builtIns)
 
   const customRows = listEntityCustomPropertyRows(store.settings.customProperties, entity)
-  const emptyCount = customRows.filter((r) => r.empty).length
-  const shownRows = showEmpty ? customRows : customRows.filter((r) => !r.empty)
+  const hidesWhenEmpty = (r: EntityCustomPropertyRow) => r.empty && r.def.hideWhenEmpty !== false
+  const emptyCount = customRows.filter(hidesWhenEmpty).length
+  const shownRows = showEmpty ? customRows : customRows.filter((r) => !hidesWhenEmpty(r))
   if (shownRows.length === 0 && emptyCount === 0) return nodes
 
   const divider = doc.createElement('div')
