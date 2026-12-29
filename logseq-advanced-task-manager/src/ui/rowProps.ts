@@ -5,8 +5,8 @@
  * Nothing here (or in the fit engine, `ui/rowPropsFit.ts`) knows what a slot holds: the fit
  * compresses and then hides slots strictly by position, rightmost first. The caller decides which
  * properties are shown and in what order (today `groupedList.ts` builds a fixed `labels`,
- * `project`, `dates`, `timestamp` list and the Projects pane, `tasksHub.ts`, the same without
- * `project`, both from the shared slots in `ui/rowSlots.ts`; a later user-controlled List view
+ * `parent` (flat lists only), `project`, `dates`, `timestamp` list and the Projects pane,
+ * `tasksHub.ts`, the same without `parent` and `project`, both from the shared slots in `ui/rowSlots.ts`; a later user-controlled List view
  * display setting only has to change that array).
  *
  * DOM contract (built by `appendRowPropertySlots`):
@@ -28,7 +28,7 @@
  * delegated listeners handle both forms alike.
  */
 
-/** Slot key attribute (`labels`, `project`, `dates`, `timestamp`, later custom property keys). */
+/** Slot key attribute (`labels`, `parent`, `project`, `dates`, `timestamp`, later custom property keys). */
 export const ROW_PROP_ATTR = 'data-latm-row-prop'
 /** A slot's fit state: `full` (or absent), `shrunk`, `compact` or `hidden`. */
 export const ROW_PROP_FIT_ATTR = 'data-latm-row-prop-fit'

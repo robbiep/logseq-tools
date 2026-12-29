@@ -4177,6 +4177,7 @@ body.latm-dragging-active,
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
 }
 
+/* A task row's project pill, and a flat list's parent task pill (T-21325). */
 .latm-row-proj-pill {
   position: relative;
   display: inline-flex;
@@ -4406,6 +4407,7 @@ ${tableLayoutCss()}
 
 .latm-table-col-status,
 .latm-table-col-priority,
+.latm-table-col-parent,
 .latm-table-col-project,
 .latm-table-col-date {
   display: flex;
@@ -4413,7 +4415,7 @@ ${tableLayoutCss()}
   min-width: 0;
 }
 
-.latm-table-col-project .latm-row-proj-pill {
+:is(.latm-table-col-parent, .latm-table-col-project) .latm-row-proj-pill {
   max-width: 100%;
 }
 

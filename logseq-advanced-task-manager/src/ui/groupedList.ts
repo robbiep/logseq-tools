@@ -54,6 +54,7 @@ import {
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
+  openTaskParentDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createCommentsTrigger, openCommentsPopover, updateCommentsTriggers } from './commentsPopover'
@@ -209,8 +210,8 @@ export interface ReorderTasksRequest {
    */
   expandTargetParent?: boolean
   /**
-   * The list is flat (nested subtasks off), so its rows say nothing about parents: the drop changes
-   * the order and the group's value only.
+   * The list is flat (Display → Subtasks → Flat), so a row's place says nothing about its parent:
+   * the drop changes the order and the group's value only.
    */
   keepParents?: boolean
 }
@@ -222,6 +223,10 @@ export interface GroupedListOptions {
   projects: ProjectRecord[]
   search?: string
   showCompleted: boolean
+  /**
+   * `false`: a flat list. Every task is on one level without a subtask toggle, and shows its parent
+   * in a Parent column (Table) or indicator (List) instead (T-21325). Default: nested.
+   */
   showSubtasks?: boolean
   /**
    * Tasks that directly match the view; others in `tasks` are shown only to preserve
@@ -522,7 +527,7 @@ export function renderGroupedList(
 
   // U-46/U-53: Table view renders each expanded group as its own scroll region with its own
   // header row on the shared table layout (see ui/table.ts); group headers stay at the top level.
-  const taskTableLayout = taskTableLayoutId(hideProjectColumn)
+  const taskTableLayout = taskTableLayoutId(hideProjectColumn, !showSubtasks)
 
   const renderedEntries: RenderedTaskEntry[] = []
   const renderedGroups: RenderedGroupEntry[] = []
@@ -1366,6 +1371,8 @@ export function renderGroupedList(
     if (!sameRef(change.prev.parentTask, change.next.parentTask)) {
       return false
     }
+    // In a flat list any other row can show this task's title as its parent.
+    if (!showSubtasks && change.prev.title !== change.next.title) return false
     if (
       listConfigKey(nextOpts) !== configKey ||
       nextOpts.collapsedGroups !== opts.collapsedGroups ||
@@ -1630,6 +1637,7 @@ type RowAction =
   | 'date'
   | 'labels'
   | 'project-pick'
+  | 'parent-pick'
   | 'comments'
 
 /**
@@ -1663,6 +1671,9 @@ function dispatchRowAction(
       // The pill's edit button anchors on the whole pill, like the old per-row handler did.
       openTaskProjectDialog(ctx, task, actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl)
       return
+    case 'parent-pick':
+      openTaskParentDialog(ctx, task, actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl)
+      return
     case 'comments':
       openCommentsPopover(ctx, task, actionEl, { fromPointer: isPointerClick(event) })
       return
@@ -1676,6 +1687,7 @@ const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
   'date',
   'labels',
   'project-pick',
+  'parent-pick',
   'comments',
 ])
 
@@ -1793,9 +1805,41 @@ interface TaskRowRenderOptions {
   rowOnly?: boolean
 }
 
-/** Shared table layout of the Tasks table, with or without its Project column (U-53). */
-function taskTableLayoutId(hideProjectColumn: boolean): TableLayoutId {
+/** Shared table layout of the Tasks table: without its Project column (U-53), with Parent when flat. */
+function taskTableLayoutId(hideProjectColumn: boolean, flat: boolean): TableLayoutId {
+  if (flat) return hideProjectColumn ? 'task-flat-no-project' : 'task-flat'
   return hideProjectColumn ? 'task-no-project' : 'task'
+}
+
+/**
+ * A flat list's parent task pill (T-21325), which opens the parent picker: `full` (ticket ID +
+ * title), `min` (its narrowest cut, measured only) or `compact` (ticket ID alone). It is built like
+ * the project pill and shares its classes, which `dispatchRowAction` and `pickerToggle.ts` anchor on.
+ */
+function createParentTaskPill(
+  doc: Document,
+  parent: TaskRecord,
+  form: 'full' | 'min' | 'compact' = 'full'
+): HTMLElement {
+  const pill = doc.createElement('span')
+  pill.className = 'latm-row-proj-pill forbid-edit'
+  pill.setAttribute('data-latm-row-parent', parent.ticketId)
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-row-proj-link forbid-edit'
+  btn.title = `Parent: ${parent.ticketId} ${parent.title}`
+  btn.setAttribute('aria-label', btn.title)
+  btn.setAttribute('data-latm-row-action', 'parent-pick')
+  const txt = doc.createElement('span')
+  txt.className = 'latm-truncate'
+  const title = formatTableBadgeLabel(parent.title)
+  txt.textContent =
+    form === 'compact'
+      ? parent.ticketId
+      : `${parent.ticketId} ${form === 'min' ? `${title.slice(0, ROW_PROJECT_MIN_CHARS).trimEnd()}…` : title}`
+  btn.append(createUiIcon(doc, 'subtask', 11), txt)
+  pill.appendChild(btn)
+  return pill
 }
 
 /** Fewest characters the List row project name is cut to before it becomes an icon (RED-14). */
@@ -1830,11 +1874,13 @@ function renderTaskRowAndSubtasks(
   const isExpanded =
     opts.showSubtasks && (isForcedExpanded || opts.expandedSubtasks.has(task.lowerName))
   const inClosedGroup = resolveStatusGroup('task', task.status, settings).isClosed === true
+  // Flat lists only: nested rows show their parent by their place.
+  const flatParent = !opts.showSubtasks && task.parentTask ? store.getTask(task.parentTask) ?? null : null
   const isTable = opts.viewMode === 'table'
 
   const row = doc.createElement('div')
   row.className = isTable
-    ? `${tableRowClassName(taskTableLayoutId(opts.hideProjectPill))} latm-task-row latm-task-row-table forbid-edit`
+    ? `${tableRowClassName(taskTableLayoutId(opts.hideProjectPill, !opts.showSubtasks))} latm-task-row latm-task-row-table forbid-edit`
     : 'latm-task-row forbid-edit'
   row.setAttribute('data-latm-task-ticket', task.ticketId)
   if (doneOrCanceled) row.classList.add('latm-task-row-done')
@@ -1981,7 +2027,7 @@ function renderTaskRowAndSubtasks(
   const sortTimestamp = sortTimestampOf(task, opts.activeSortBy)
 
   if (isTable) {
-    // Cells follow TABLE_LAYOUTS (ui/table.ts): Name, Status, Priority, [Project], Due, Labels.
+    // Cells follow TABLE_LAYOUTS (ui/table.ts): Name, Status, Priority, [Parent], [Project], Due, Labels.
     // Name: checkbox + drag handle + subtask chevron + ticket ID + title + subtask progress +
     // comments + timestamp.
     const titleArea = createInlineTitleArea({
@@ -2029,6 +2075,23 @@ function renderTaskRowAndSubtasks(
     const priority = createTablePriorityCell(doc, task.priority)
     priority.button.setAttribute('data-latm-row-action', 'priority')
     row.append(status.cell, priority.cell)
+
+    // Parent (flat lists only)
+    if (!opts.showSubtasks) {
+      const parentCol = createTableCell(doc, 'parent')
+      if (flatParent) {
+        parentCol.appendChild(createParentTaskPill(doc, flatParent))
+      } else {
+        const setBtn = doc.createElement('button')
+        setBtn.type = 'button'
+        setBtn.className = 'latm-proj-cell-btn latm-table-cell-empty forbid-edit'
+        setBtn.textContent = '—'
+        setBtn.title = 'Set parent'
+        setBtn.setAttribute('data-latm-row-action', 'parent-pick')
+        parentCol.appendChild(setBtn)
+      }
+      row.appendChild(parentCol)
+    }
 
     // Project (optional: hidden on Project pages and when grouped by project)
     if (!opts.hideProjectPill) {
@@ -2117,7 +2180,7 @@ function renderTaskRowAndSubtasks(
 
     // Right cluster (RED-14): position-based property slots (ui/rowProps.ts), compressed and
     // then hidden rightmost first by the list's fit (ui/rowPropsFit.ts). The order lives only in
-    // this array (labels, project, dates, timestamp), ready for a user-chosen one later.
+    // this array (labels, parent when flat, project, dates, timestamp), ready for a user-chosen one later.
     const right = doc.createElement('div')
     right.className = 'latm-task-row-right'
     const slots: RowPropertySlot[] = []
@@ -2129,6 +2192,18 @@ function renderTaskRowAndSubtasks(
     } else if (!isContext) {
       // Omitted on read-only context rows so they never reserve space for an inert trigger.
       slots.push(createEmptyLabelsSlot(doc, tag('labels')))
+    }
+
+    if (flatParent) {
+      slots.push({
+        key: 'parent',
+        full: [createParentTaskPill(doc, flatParent)],
+        shrinkTo:
+          formatTableBadgeLabel(flatParent.title).length > ROW_PROJECT_MIN_CHARS
+            ? () => [createParentTaskPill(doc, flatParent, 'min')]
+            : undefined,
+        compact: () => [createParentTaskPill(doc, flatParent, 'compact')],
+      })
     }
 
     const rowProject = task.project ? store.getProject(task.project) : null
