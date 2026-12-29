@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   calendarTitle,
+  dayRangeTitle,
   formatMinutes,
   initialScrollMinutes,
   stepCalendarAnchor,
@@ -38,6 +39,14 @@ describe('visibleDays and calendarTitle', () => {
     expect(calendarTitle('week', MONDAY, 1)).toBe('Dec 28, 2026 – Jan 3, 2027')
     expect(calendarTitle('week', day(2026, 12, 2), 1)).toBe('Nov 30 – Dec 6, 2026')
     expect(calendarTitle('week', day(2026, 12, 22), 1)).toBe('Dec 21 – 27, 2026')
+  })
+})
+
+describe('dayRangeTitle', () => {
+  it('names any range, and a single day like the Calendar does', () => {
+    expect(dayRangeTitle(MONDAY, MONDAY)).toBe('Mon, Dec 28, 2026')
+    expect(dayRangeTitle(day(2026, 11, 3), day(2027, 2, 9))).toBe('Nov 3, 2026 – Feb 9, 2027')
+    expect(dayRangeTitle(day(2027, 1, 3), day(2027, 1, 9))).toBe('Jan 3 – 9, 2027')
   })
 })
 

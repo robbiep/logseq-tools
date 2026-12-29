@@ -234,7 +234,7 @@ Preserve these contracts unless explicitly asked to change them:
   - Stored in `latm-hub-view` (`model/hubViewState.ts`): `hubViewState` (active Hub pane, status-group tab, layout `viewMode`, filters, grouping, sort, nested-subtask and `showClosedSubtasks` visibility across sessions;
     `showClosedSubtasks` is also stored per saved view, default `false`).
     `calendarMode` / `timelineZoom` (`ViewSubModes`, T-21310) go with every stored `viewMode` (Hub panes, saved views, `EntityListView`) and are omitted when default: always read them with `resolveViewSubModes` and store them through `normalizeViewSubModes`.
-    Where Calendar / Timeline can't be drawn (Calendar: the compact Hub; Timeline: everywhere yet), draw `toShownLayout(viewMode, hasCalendar)` and leave the state's `viewMode` alone.
+    Where Calendar / Timeline can't be drawn (the compact Hub), draw `toShownLayout(viewMode, hasDateLayouts)` and leave the state's `viewMode` alone.
     In memory `hubViewState` stays on `GraphState`/`settings`, but `serializeGraphStateComment` never emits it and `mergeGraphStateForWrite` returns durable fields only.
     `store.updateGraphState()` routes by patch key: any non-`hubViewState` key → `latm-state` read-and-merge write;
     a changed `hubViewState` → `GraphStatePersistence.scheduleHubViewWrite` (500ms debounce, coalesced, last-writer-wins, own block, never appended to or rewriting `latm-state`;
@@ -540,7 +540,8 @@ Preserve these contracts unless explicitly asked to change them:
     `…` opens the deepest ancestor it holds;
     a single ancestor ends at its pill) and `firstFittingBreadcrumbIndex` (richest whose estimated width fits)
   - `calendarLayout.ts`: T-21310 Calendar positions: `layoutWeekRow` (Month weeks and the All-day strip, `+N more` counts), `layoutDayColumn` (overlapping blocks side by side)
-  - `calendarRange.ts`: T-21311 Calendar ranges: navigation, titles, time labels, first scroll position
+  - `calendarRange.ts`: T-21311 Calendar ranges: navigation, titles, time labels, first scroll position;
+    `dayRangeTitle` also names the Timeline's
   - `commentJson.ts`: HTML-comment-safe JSON serialization
   - `commentMarkdown.ts`: comment body Markdown → syntax tree, URL allowlist
   - `comments.ts`: Task/Project comment blocks: parse, serialize, containers, summaries
@@ -573,6 +574,7 @@ Preserve these contracts unless explicitly asked to change them:
     Calendar and Timeline code counts in day numbers (`toDayNumber`) and clock minutes, never timestamps, so daylight saving can't shift it.
   - `statusHistory.ts`: transition sanitize/append/merge/cap helpers
   - `timelineLayout.ts`: T-21310 Timeline positions: date ↔ offset per zoom, header ticks and weekends, sub-rows of a swimlane
+  - `timelineRange.ts`: T-21312 `timelineWindow`: the days on the Timeline's canvas, which moves along before the user gets to one of its ends
   - `types.ts`
   - `views.ts`: pure saved custom view snapshot/apply/dirty-check/sanitization helpers
   - `workflows.ts`: status definitions, semantic categories, unknown-status fallback, marker ↔ category mapping
@@ -769,7 +771,7 @@ Preserve these contracts unless explicitly asked to change them:
     The last step's `...` menu (`BULK_MENU_MOUNT`) lists the same properties; while it is open `SelectionController` leaves `Esc` and outside presses to it
   - `bulkProgress.ts`: `BulkProgressDialog`: delayed warning dialog with summed progress across overlapping bulk operations, auto-closes, `Dismiss` button
   - `calendarView.ts`: T-21311 Calendar layout of the Hub panes and the Tasks / Subtasks section.
-    Hosts own its session state (`CalendarViewState`), call `renderCalendarView` again for every change, and `clearCalendarView` / `clearCalendarViewsIn` before discarding it (they stop its clock)
+    Hosts own its session state (`CalendarViewState`), call `renderCalendarView` again for every change, and `clearScheduleView` / `clearScheduleViewsIn` (`scheduleFrame.ts`) before discarding it (they stop its clock)
   - `chips.ts`: removable chips and the type-then-Enter input of the Custom Properties tab
   - `commentBody.ts`: safe DOM rendering of a comment
   - `commentsPopover.ts`: comments button of rows/cards and its popover
@@ -817,7 +819,7 @@ Preserve these contracts unless explicitly asked to change them:
     there is no global close, so main-view navigation never closes a Right Sidebar item's popover;
     the headers pass only their session state (`ui`) and `scope()` (tasks, project, parent);
     below 560px `TASKS_SECTION_NARROW_RULES` drop the Filter / Display / Add labels, the compact header (`ENTITY_COMPACT_HEADER_RULES`, below 350px) starts the progress track at 44px, and at any width the track shrinks away before the `completed / total` count is cut
-  - `entityTooltip.ts`: delayed hover card of inline pills and Calendar items
+  - `entityTooltip.ts`: delayed hover card of inline pills and Calendar / Timeline items
   - `externalLink.ts`: `createExternalLink`, the only way to render an external URL:
     it opens the URL safely and adds the **Copy link** right-click menu (T-21321, `linkContextMenu.ts`), so never build an `<a href>` for a URL yourself
   - `fitDom.ts`: DOM helpers shared by the fits: `px`, `chromeOf`, `measurerForStyle`, `observeElementResize`, `observeRowOf`, `describeMoreBadge`
@@ -829,6 +831,7 @@ Preserve these contracts unless explicitly asked to change them:
     any other case returns `false` for a full render, including a title change in a flat list, whose other rows can show that task as their parent.
     `tasksHub.ts`'s `patchTasksHub` adds the status-tab and saved-view (`SavedViewsBarHandle.updateCounts`) counts;
     keep anything a task edit can change in a full render reachable from these patchers
+  - `groupHeader.ts`: parts of a group's header (toggle, icon, project heading, progress, `+`) shared by the grouped lists and the Timeline's swimlanes
   - `groupScrollSync.ts`: U-51: `bindGroupScrollSync(root, { isEnabled, initialScrollLeft, onScroll })` keeps every `.latm-group .latm-table-scroll-wrap` under `root` at one `scrollLeft` via a capture-phase `scroll` listener plus a `MutationObserver` for wraps added later;
     `tasksHub.ts` binds one per Tasks/Projects pane body, enabled only for grouped Table views, and keeps the last position per pane across full Hub re-renders;
     `entityTasksSection.ts` binds one per section, for ungrouped tables too
@@ -908,6 +911,11 @@ Preserve these contracts unless explicitly asked to change them:
     a layout switch keeps `scrollTop` as is, like the Projects pane);
     any new full-list renderer must do the same, and row descendants must stay inside the row box since paint containment clips them
   - `savedViewsBar.ts`: saved view tabs & overflow menu
+  - `scheduleFrame.ts`: T-21312 what the Calendar and Timeline have around their grids: toolbar, Unscheduled drawer, clock, focus and scroll kept across renders, cleanup.
+    Their controls carry `data-latm-cal-action`, which is also how a control gets its focus back after a render
+  - `scheduleItem.ts`: T-21312 the items of the Calendar and Timeline: `createItem`, their hover card, and `bindItemEvents`, one set of delegated listeners per view (keep new item actions there).
+    The card is the same in every layout;
+    `addHoverCard` shows it on other elements too
   - `selectionController.ts`: `SelectionController`: shared checkbox multi-select engine for Tasks and Projects (toggle, `Shift+Click` range, drag-sweep, group select-all, `selectAll()` over the registered (= rendered, selectable) items for the bulk bars' **Select all** (`bulkSelectAll.ts`, `[data-latm-bulk-select-all]`), row-click-to-select, `Esc` / outside-click dismissal, `destroy()`, owner-keyed `bindSelectionController` / `destroySelectionController`);
     callers own the selection `Set`/anchor and their bulk bars;
     controllers are rebuilt per render, and a destroyed controller's `clear()` forwards to the live controller of the same `Set`, so async bulk actions (e.g. Clone, whose new pages re-render the list mid-operation) can clear through the controller they captured
@@ -942,6 +950,15 @@ Preserve these contracts unless explicitly asked to change them:
     U-71: the same CSS and `bindTextSelectionGuard(root)` cover Task/Project pages: `.latm-entity-header` (bound in `createEntityHeaderShell`), the `entity-rail` mount (`renderEntityRail` / `releaseEntityRail`) and the Page Info popover;
     there a guarded click blurs a focused text field anywhere in the document, so a rail click commits a header title edit
   - `ticketColumn.ts`: aligned ticket-ID column; `syncTicketColumnWidth` measures only the longest pill (monospace), one layout read per call, and skips unchanged writes
+  - `timelineMetrics.ts`: T-21312 sizes that both the Timeline's layout and `styles.ts` (as custom properties) use
+  - `timelineView.ts`: T-21312 Timeline layout of the same hosts as `calendarView.ts`, with the same life cycle (`TimelineViewState`, `renderTimelineView`, `clearScheduleView`).
+    Elements only get their position as custom properties (`setBar`, `--latm-tl-track`), never `left` / `width` / `top`: `styles.ts` draws them;
+    a bar without a start or an end is `max-content` wide, and `openContentWidth` measures the same width for the stacking: change its padding, icons or fonts in both;
+    a collapsed group has one `.latm-tl-composite` bar, which is no item (`itemAt` finds nothing);
+    One element scrolls both ways, with sticky names and dates, so nothing has to be kept in sync;
+    `centerDay` in its state is the scroll position: set it and call `show()` instead of writing `scrollLeft`;
+    `null` is Today, with now at 20% of the width (`TODAY_POSITION`) instead of in the middle;
+    only a sideways scroll of the user, `<` or `>` may replace `null`, so that an untouched Timeline follows today
 - **List row property fit (RED-14):** a Tasks or Projects List row's right cluster is position-based slots (`ui/rowProps.ts`: `appendRowPropertySlots`, each slot a full form plus optional lazily built `shrinkTo` (narrowest cut, measured only) and `compact` forms).
   `ui/rowPropsFit.ts` (`bindRowPropsFit`, bound per List render on the list element: the container in `renderGroupedList`, the Projects pane body (`.latm-proj-list-body`) in `tasksHub.ts`;
   destroyed with that render's cleanups) keeps the title at least `min(natural width, 200px)`, then compresses slots rightmost first (cut to their `shrinkTo` width, then compact) and hides them rightmost first by position only, never by property type.

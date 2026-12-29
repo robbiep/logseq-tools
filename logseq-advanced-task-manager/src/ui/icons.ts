@@ -375,6 +375,7 @@ export type UiIconName =
   | 'plus'
   | 'gear'
   | 'calendar'
+  | 'timeline'
   | 'tag'
   | 'search'
   | 'clipboard'
@@ -470,6 +471,9 @@ export function createUiIcon(doc: Document, name: UiIconName, size = 14): SVGSVG
       break
     case 'calendar':
       addPath(doc, svg, 'M3 4.5H13V13H3V4.5ZM5.5 2.5V4.5M10.5 2.5V4.5M3 7H13', common)
+      break
+    case 'timeline':
+      addPath(doc, svg, 'M2.5 4.5H8.5M5.5 8H12M8 11.5H13.5', { ...common, 'stroke-width': '2' })
       break
     case 'info':
       addCircle(doc, svg, 8, 8, 6, common)

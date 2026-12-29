@@ -513,17 +513,15 @@ describe('item interactions', () => {
     expect(ctx.openPage).toHaveBeenLastCalledWith(record.originalName, false)
   })
 
-  it('shows status, priority and the project pill, but no dates, in the hover card', () => {
+  it('shows status, priority, the project pill and dates in the hover card', () => {
     renderHub()
     itemIn('.latm-cal', 'T-1').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
     vi.advanceTimersByTime(400)
     const card = q('[data-latm-mount="calendar-tooltip"]')!
-    expect(Array.from(card.children, (line) => line.textContent)).toEqual([
-      'T-1Focus',
-      'StatusTODO',
-      'PriorityHigh',
-      'ProjectP-1Alpha',
-    ])
+    const lines = Array.from(card.children, (line) => line.textContent)
+    expect(lines.slice(0, 4)).toEqual(['T-1Focus', 'StatusTODO', 'PriorityHigh', 'ProjectP-1Alpha'])
+    expect(lines).toHaveLength(5)
+    expect(lines[4]).toMatch(/^Dates.*→/)
     const pill = q('[data-latm-page]', card)!
     expect(pill.getAttribute('data-latm-page')).toBe(project.lowerName)
     // Its status button is only drawn, so Tab must not reach it.

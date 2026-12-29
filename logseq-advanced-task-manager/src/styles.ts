@@ -1,5 +1,6 @@
 import { DESCRIPTION_PLACEHOLDER_TEXT } from './host/descriptionPlaceholder'
 import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
+import { timelineMetricsCss } from './ui/timelineMetrics'
 
 /**
  * Every native section of the main-view page (title, blocks, properties, references, hierarchy),
@@ -6781,7 +6782,7 @@ ${tableLayoutCss()}
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
 }
 
-/* ---------- Calendar (T-21311, ui/calendarView.ts) ---------- */
+/* ---------- Calendar (T-21311, ui/calendarView.ts); .latm-cal, its toolbar, drawer and items are also the Timeline's ---------- */
 .latm-cal {
   --latm-cal-line: color-mix(in srgb, var(--ls-border-color, rgba(148, 163, 184, 0.28)) 70%, transparent);
   --latm-cal-gutter: 48px;
@@ -6921,17 +6922,17 @@ ${tableLayoutCss()}
   }
 }
 
-/* Detail pages: as high as CALENDAR_MAX_HEIGHT_PX (ui/entityTasksSection.ts), or as the calendar itself. */
-.latm-tasks-section[data-latm-tasks-calendar] .latm-tasks-scroll {
+/* Detail pages: as high as DATE_LAYOUT_MAX_HEIGHT_PX (ui/entityTasksSection.ts), or as the view itself. */
+.latm-tasks-section[data-latm-tasks-date-layout] .latm-tasks-scroll {
   max-height: none;
   overflow: clip;
 }
 
-.latm-tasks-section[data-latm-tasks-calendar]:not([data-latm-tasks-unfurled]) .latm-cal {
+.latm-tasks-section[data-latm-tasks-date-layout]:not([data-latm-tasks-unfurled]) .latm-cal {
   height: 480px;
 }
 
-.latm-tasks-section[data-latm-tasks-calendar] .latm-cal {
+.latm-tasks-section[data-latm-tasks-date-layout] .latm-cal {
   --latm-cal-max-height: none;
 }
 
@@ -7072,6 +7073,7 @@ ${tableLayoutCss()}
   height: 2px;
   margin-top: -1px;
   background: #ef4444;
+  opacity: 0.5;
   pointer-events: none;
 }
 
@@ -7397,6 +7399,413 @@ ${tableLayoutCss()}
 
 .latm-cal-tip-value svg {
   flex-shrink: 0;
+}
+
+/* ---------- Timeline (T-21312, ui/timelineView.ts) ----------
+   Toolbar, drawer and items are the Calendar's (.latm-cal*). One element scrolls both ways: the names
+   stick to its left edge and the dates to its top. --latm-tl-canvas (the width of all days) and
+   --latm-tl-now are set by the view; those of the bars are described in ui/timelineMetrics.ts. */
+${timelineMetricsCss()}
+.latm-tl .latm-cal-scroll {
+  --latm-tl-side: 250px;
+  --latm-tl-head: 45px;
+  /* An item focused with the keyboard doesn't end up behind the names or dates. */
+  scroll-padding: var(--latm-tl-head) 0 0 var(--latm-tl-side);
+  overscroll-behavior-x: contain;
+}
+
+/* One lane without a name: no column for it. */
+.latm-tl[data-latm-tl-nameless] .latm-cal-scroll {
+  --latm-tl-side: 0px;
+}
+
+.latm-tl[data-latm-tl-nameless] .latm-tl-side {
+  display: none;
+}
+
+.latm-tl-grid {
+  display: flex;
+  flex-direction: column;
+  width: calc(var(--latm-tl-side) + var(--latm-tl-canvas));
+  min-height: 100%;
+}
+
+.latm-tl-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  box-sizing: border-box;
+  height: var(--latm-tl-head);
+  background: var(--latm-cal-bg);
+}
+
+/* On the cells of the header and of the lanes, not around them: the names cover the line of the current
+   time and its dot with their border too. */
+.latm-tl-head > * {
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.28));
+}
+
+.latm-tl-side {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  flex: 0 0 var(--latm-tl-side);
+  box-sizing: border-box;
+  min-width: 0;
+  background: var(--latm-cal-bg);
+  border-right: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.28));
+}
+
+.latm-tl-dates,
+.latm-tl-items {
+  position: relative;
+  flex: 0 0 var(--latm-tl-canvas);
+}
+
+.latm-tl-tier {
+  position: relative;
+  height: 22px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 11px;
+  line-height: 22px;
+}
+
+.latm-tl-tier-major {
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:is(.latm-tl-tick, .latm-tl-weekend, .latm-tl-line) {
+  left: var(--latm-tl-left);
+  width: var(--latm-tl-bar);
+}
+
+.latm-tl-tick {
+  position: absolute;
+  inset-block: 0;
+  box-sizing: border-box;
+  overflow: clip;
+  border-left: 1px solid var(--latm-cal-line);
+  white-space: nowrap;
+}
+
+/* Stays in view while its month or week does. */
+.latm-tl-tick-label {
+  position: sticky;
+  left: calc(var(--latm-tl-side) + 4px);
+  display: inline-block;
+  padding: 0 4px;
+}
+
+/* Today's month, or its week, which is named by its first day. */
+.latm-tl-tick[aria-current] .latm-tl-tick-label {
+  color: var(--ls-link-text-color, #3b82f6);
+  font-weight: 600;
+}
+
+.latm-tl[data-latm-tl-zoom="day"] .latm-tl-tick[aria-current] .latm-tl-tick-label {
+  margin-left: 2px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ls-link-text-color, #3b82f6);
+  color: #ffffff;
+  line-height: 18px;
+}
+
+.latm-tl-body {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.latm-tl-rest {
+  flex: 1;
+  display: flex;
+}
+
+.latm-tl-backdrop {
+  position: absolute;
+  inset-block: 0;
+  left: var(--latm-tl-side);
+  width: var(--latm-tl-canvas);
+}
+
+.latm-tl-weekend,
+.latm-tl-line {
+  position: absolute;
+  inset-block: 0;
+}
+
+.latm-tl-weekend {
+  background: color-mix(in srgb, var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18)) 55%, transparent);
+}
+
+.latm-tl-line {
+  border-left: 1px solid var(--latm-cal-line);
+}
+
+.latm-tl-lane {
+  position: relative;
+  display: flex;
+}
+
+.latm-tl-lane > * {
+  border-bottom: 1px solid var(--latm-cal-line);
+}
+
+.latm-tl-items {
+  box-sizing: content-box;
+  /* At least: it is as high as the names, so that their bottom lines meet. */
+  min-height: calc(var(--latm-tl-tracks) * var(--latm-tl-track-height) + 2 * var(--latm-tl-lane-padding));
+  overflow: clip;
+}
+
+.latm-tl-items > :is(.latm-cal-item-bar, .latm-tl-composite) {
+  position: absolute;
+  top: calc(var(--latm-tl-lane-padding) + var(--latm-tl-track, 0) * var(--latm-tl-track-height));
+  left: var(--latm-tl-left);
+  width: max(var(--latm-tl-bar), var(--latm-tl-min-width));
+}
+
+.latm-tl-lane-header > .latm-tl-side,
+.latm-tl-lane-header > .latm-tl-items {
+  background: color-mix(in srgb, var(--ls-secondary-background-color, #f8fafc) 70%, var(--latm-cal-bg));
+}
+
+/* The names of a tall lane stay under the dates. */
+.latm-tl-names {
+  position: sticky;
+  top: var(--latm-tl-head);
+  padding: 4px 8px;
+}
+
+.latm-tl-side-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 23px;
+}
+
+.latm-tl-side-line > :is(svg, button, .latm-group-count) {
+  flex-shrink: 0;
+}
+
+.latm-tl-side-line > :is(.latm-group-title-btn, .latm-group-label) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.latm-tl-side-line > [data-latm-cal-action^="add "] {
+  margin-left: auto;
+}
+
+.latm-tl-side-line > .latm-progress-bar-wrap {
+  flex: 1;
+  padding-left: 24px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 11px;
+}
+
+.latm-tl-side-line .latm-progress-track {
+  flex: 1;
+  width: auto;
+}
+
+.latm-tl-empty {
+  background: var(--latm-cal-bg);
+  flex: 1;
+  position: sticky;
+  left: 0;
+  width: min(100%, 100cqw);
+  box-sizing: border-box;
+}
+
+.latm-tl-now {
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--latm-tl-side) + var(--latm-tl-now));
+  z-index: 2;
+  width: 2px;
+  margin-left: -1px;
+  background: #ef4444;
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Ends where the line starts: they would be darker where they overlap. */
+.latm-tl-now-dot {
+  position: absolute;
+  bottom: -1px;
+  left: var(--latm-tl-now);
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: #ef4444;
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Clipped rather than hidden, so that its text can stick to the names while the bar goes on. */
+.latm-tl-items > .latm-cal-item-bar {
+  margin: 0;
+  overflow: clip;
+}
+
+.latm-tl-items .latm-cal-item-line {
+  position: sticky;
+  left: calc(var(--latm-tl-side) + 6px);
+  width: max-content;
+  max-width: 100%;
+}
+
+/* Its bar is shorter than its text: --latm-tl-bar is the bar's width. */
+.latm-tl-items > .latm-cal-item-bar[data-latm-tl-short] {
+  padding-left: 7px;
+  border-left: none;
+  background: transparent;
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-tl-short="tiny"] {
+  padding-left: calc(var(--latm-tl-bar) + 4px);
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-tl-short]::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: var(--latm-tl-bar);
+  border-left: 3px solid var(--latm-cal-color);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--latm-cal-color) 15%, var(--ls-primary-background-color, #ffffff));
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-tl-short]:hover::before {
+  background: color-mix(in srgb, var(--latm-cal-color) 30%, var(--ls-primary-background-color, #ffffff));
+}
+
+/* One date only: the bar is as wide as its content (see openContentWidth), at least as its date, and fades
+   out on the side without one. */
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone] {
+  width: max-content;
+  min-width: calc(var(--latm-tl-bar) + var(--latm-tl-fade));
+  padding: 0 var(--latm-tl-open-inset);
+  border: none;
+  background: transparent;
+  line-height: 19px;
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone] .latm-cal-title {
+  max-width: var(--latm-tl-open-max-title);
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone="start"] {
+  padding-right: calc(var(--latm-tl-open-end-gap) + var(--latm-tl-fade));
+}
+
+/* Ends with its date, and fades in up to the middle of its first icon. */
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone="deadline"] {
+  right: calc(100% - var(--latm-tl-left) - var(--latm-tl-bar));
+  left: auto;
+  padding-left: var(--latm-tl-open-start-gap);
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--latm-cal-color) 15%, var(--ls-primary-background-color, #ffffff));
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone]:hover::before {
+  background: color-mix(in srgb, var(--latm-cal-color) 30%, var(--ls-primary-background-color, #ffffff));
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone="start"]::before {
+  border-left: 3px solid var(--latm-cal-color);
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--latm-tl-fade));
+  mask-image: linear-gradient(to left, transparent, #000 var(--latm-tl-fade));
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone="deadline"]::before {
+  border-right: 3px solid var(--latm-cal-color);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--latm-tl-fade));
+  mask-image: linear-gradient(to right, transparent, #000 var(--latm-tl-fade));
+}
+
+/* All items of a collapsed group as one bar, --latm-tl-bar wide. */
+.latm-tl-items > .latm-tl-composite {
+  box-sizing: border-box;
+  width: var(--latm-tl-bar);
+  height: 19px;
+  margin: 0;
+  padding: 0 7px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 19px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.latm-tl-items > .latm-tl-composite[data-latm-tl-short] {
+  width: max-content;
+  padding-left: calc(var(--latm-tl-bar) + 6px);
+}
+
+.latm-tl-composite::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: var(--latm-tl-bar);
+  border: 1.5px dotted var(--ls-secondary-text-color, #64748b);
+  border-radius: 5px;
+}
+
+.latm-tl-composite:hover::before {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
+}
+
+.latm-tl-items > [data-latm-cal-overdue] .latm-cal-title {
+  color: #ef4444;
+}
+
+.latm-tl-done {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: calc(var(--latm-tl-bar) * var(--latm-tl-percent) / 100);
+  height: 3px;
+  background: #22c55e;
+  pointer-events: none;
+}
+
+@container latm-cal (width < 640px) {
+  .latm-tl .latm-cal-scroll {
+    --latm-tl-side: 150px;
+  }
+
+  .latm-tl-side-line {
+    gap: 4px;
+  }
 }
 
 /* ---------- Task/Project detail view in the Right Sidebar (B2.5) ---------- */

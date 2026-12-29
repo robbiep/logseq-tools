@@ -63,6 +63,7 @@ import {
   moveSavedView,
   normalizeProjectViewMode,
   normalizeTaskViewMode,
+  isDateLayout,
   normalizeViewSubModes,
   renameProjectSavedView,
   renameSavedView,
@@ -87,13 +88,10 @@ import {
 } from '../model/workflows'
 import { isCommentsOnlyChange, type EntityUpdatedChange, type TaskUpdatedChange } from '../data/store'
 import { createCommentsTrigger, openCommentsPopover, updateCommentsTriggers } from './commentsPopover'
-import {
-  clearCalendarView,
-  clearCalendarViewsIn,
-  createCalendarViewState,
-  renderCalendarView,
-  type CalendarViewState,
-} from './calendarView'
+import { createCalendarViewState, renderCalendarView, type CalendarViewState } from './calendarView'
+import { createGroupIcon, createGroupToggle } from './groupHeader'
+import { clearScheduleView, clearScheduleViewsIn } from './scheduleFrame'
+import { createTimelineViewState, renderTimelineView, type TimelineViewState } from './timelineView'
 import type { UiContext } from './context'
 import {
   openEntityDatesDialog,
@@ -108,6 +106,7 @@ import {
   type GroupedListOptions,
   patchGroupedList,
   renderGroupedList,
+  matchingTasks,
 } from './groupedList'
 import { flushPendingKeyboardGrabFocus, isReorderActive } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
@@ -219,6 +218,8 @@ export interface TasksHubState extends ViewSubModes {
   legacyCount: number
   /** Session-only: where each pane's Calendar is (day, scroll position, drawer). */
   calendars?: Partial<Record<'tasks' | 'projects', CalendarViewState>>
+  /** Session-only: where each pane's Timeline is. */
+  timelines?: Partial<Record<'tasks' | 'projects', TimelineViewState>>
   /** When true, UI pane/tab/layout/filter changes stay local to this instance and do not overwrite [[Tasks]] hubViewState. */
   ephemeralViewState?: boolean
   /** Renders the compact variant (used inside Logseq's right sidebar). */
@@ -515,15 +516,37 @@ function calendarStateOf(state: TasksHubState, pane: 'tasks' | 'projects'): Cale
   return (calendars[pane] ??= createCalendarViewState())
 }
 
-/** The Calendar button of a layout switcher; the compact Hub, which has only Lists, gets none. */
-function createCalendarViewButton(doc: Document, attr: string, onClick: () => void): HTMLButtonElement {
+/** The session state of a pane's Timeline. */
+function timelineStateOf(state: TasksHubState, pane: 'tasks' | 'projects'): TimelineViewState {
+  const timelines = (state.timelines ??= {})
+  return (timelines[pane] ??= createTimelineViewState())
+}
+
+/** The Calendar and Timeline buttons of a layout switcher; the compact Hub, which has only Lists, gets none. */
+function createDateLayoutButtons(
+  doc: Document,
+  attr: string,
+  onClick: (layout: 'calendar' | 'timeline') => void
+): Record<'calendar' | 'timeline', HTMLButtonElement> {
+  const create = (layout: 'calendar' | 'timeline') =>
+    createDateLayoutButton(doc, attr, layout, () => onClick(layout))
+  return { calendar: create('calendar'), timeline: create('timeline') }
+}
+
+function createDateLayoutButton(
+  doc: Document,
+  attr: string,
+  layout: 'calendar' | 'timeline',
+  onClick: () => void
+): HTMLButtonElement {
+  const label = `${LAYOUT_LABELS[layout]} view`
   const btn = doc.createElement('button')
   btn.type = 'button'
-  btn.setAttribute(attr, 'calendar')
-  btn.title = 'Calendar view'
-  btn.setAttribute('aria-label', 'Calendar view')
+  btn.setAttribute(attr, layout)
+  btn.title = label
+  btn.setAttribute('aria-label', label)
   btn.className = 'latm-view-toggle-btn forbid-edit'
-  btn.appendChild(createUiIcon(doc, 'calendar', 13))
+  btn.appendChild(createUiIcon(doc, layout, 13))
   btn.addEventListener('mousedown', (e) => {
     e.preventDefault()
     e.stopPropagation()
@@ -537,7 +560,7 @@ function createCalendarViewButton(doc: Document, attr: string, onClick: () => vo
 }
 
 export function clearTasksHubResources(container: HTMLElement): void {
-  clearCalendarViewsIn(container)
+  clearScheduleViewsIn(container)
   clearViewsBarCleanup(container)
   searchKeyCleanups.get(container)?.()
   searchKeyCleanups.delete(container)
@@ -1585,7 +1608,7 @@ function renderTasksPane(
   const viewToggle = doc.createElement('div')
   viewToggle.className = 'latm-view-toggle'
 
-  /** The layout shown, which for a Timeline (and the compact Hub's Calendar) is the List. */
+  /** The layout shown, which for the compact Hub's Calendar and Timeline is the List. */
   const taskLayout = () => toShownLayout(normalizeTaskViewMode(state.taskViewMode), !state.compact)
   const taskListBtn = doc.createElement('button')
   taskListBtn.type = 'button'
@@ -1604,13 +1627,13 @@ function renderTasksPane(
   taskTableBtn.appendChild(createUiIcon(doc, 'table', 13))
 
   viewToggle.append(taskListBtn, taskTableBtn)
-  const taskCalendarBtn = createCalendarViewButton(doc, 'data-latm-task-view', () => {
-    if (taskLayout() === 'calendar') return
-    state.taskViewMode = 'calendar'
+  const taskDateBtns = createDateLayoutButtons(doc, 'data-latm-task-view', (layout) => {
+    if (taskLayout() === layout) return
+    state.taskViewMode = layout
     persistHubViewState(ctx, state)
     renderTaskListBody()
   })
-  if (!state.compact) viewToggle.append(taskCalendarBtn)
+  if (!state.compact) viewToggle.append(taskDateBtns.calendar, taskDateBtns.timeline)
   controls.append(viewToggle)
 
   if (tasksTemp) {
@@ -1732,10 +1755,10 @@ function renderTasksPane(
   const listBody = doc.createElement('div')
   listBody.className = 'latm-hub-body'
   shell.appendChild(listBody)
-  /** Shown instead of `listBody` in the Calendar layout. */
-  const calendarBody = doc.createElement('div')
-  calendarBody.style.display = 'none'
-  shell.appendChild(calendarBody)
+  /** Shown instead of `listBody` in the Calendar and Timeline layouts. */
+  const dateBody = doc.createElement('div')
+  dateBody.style.display = 'none'
+  shell.appendChild(dateBody)
   bindHubGroupScrollSync(
     hubContainer,
     'tasks',
@@ -1852,7 +1875,8 @@ function renderTasksPane(
     const layout = taskLayout()
     taskListBtn.classList.toggle('latm-view-toggle-btn-active', layout === 'list')
     taskTableBtn.classList.toggle('latm-view-toggle-btn-active', layout === 'table')
-    taskCalendarBtn.classList.toggle('latm-view-toggle-btn-active', layout === 'calendar')
+    taskDateBtns.calendar.classList.toggle('latm-view-toggle-btn-active', layout === 'calendar')
+    taskDateBtns.timeline.classList.toggle('latm-view-toggle-btn-active', layout === 'timeline')
     syncTaskFilterButton(filterBtn, filterBadge, 'Filter tasks', state, store.settings.customProperties)
     syncTaskDisplayButton(displayBtn, displaySortDot, state, store.settings.customProperties)
 
@@ -1964,31 +1988,42 @@ function renderTasksPane(
 
     chipsStrip.style.display = chipsStrip.childElementCount > 0 ? 'flex' : 'none'
 
-    const isCalendar = layout === 'calendar'
-    listBody.style.display = isCalendar ? 'none' : ''
-    calendarBody.style.display = isCalendar ? '' : 'none'
-    if (!isCalendar) {
-      clearCalendarView(calendarBody)
-      calendarBody.replaceChildren()
-      renderGroupedList(listBody, ctx, buildListOptions(activeTaskViewMode))
+    const isDate = isDateLayout(layout)
+    listBody.style.display = isDate ? 'none' : ''
+    dateBody.style.display = isDate ? '' : 'none'
+    const listOptions = buildListOptions(activeTaskViewMode)
+    if (!isDate) {
+      clearScheduleView(dateBody)
+      dateBody.replaceChildren()
+      renderGroupedList(listBody, ctx, listOptions)
       return
     }
     emptyGroupedList(listBody)
-    // The Calendar has no selection: one kept would come back with the List.
+    // These layouts have no selection: one kept would come back with the List.
     state.selectedTasks?.clear()
     if (state.selectionAnchor) state.selectionAnchor.current = null
-    const { tasks, primaryLowerNames } = buildListOptions(activeTaskViewMode)
-    renderCalendarView(calendarBody, ctx, {
+    const subModes = resolveViewSubModes(state, 'task')
+    const onSubModeChange = (change: ViewSubModes) => {
+      Object.assign(state, change)
+      persistHubViewState(ctx, state)
+      renderTaskListBody()
+    }
+    if (layout === 'timeline') {
+      renderTimelineView(dateBody, ctx, {
+        source: { entityType: 'task', list: listOptions },
+        zoom: subModes.timelineZoom,
+        state: timelineStateOf(state, 'tasks'),
+        collapsedGroups: state.collapsedGroups,
+        onZoomChange: (timelineZoom) => onSubModeChange({ timelineZoom }),
+      })
+      return
+    }
+    renderCalendarView(dateBody, ctx, {
       entityType: 'task',
-      // The list's other tasks only show where a match belongs.
-      entities: tasks.filter((t) => primaryLowerNames?.has(t.lowerName) ?? true),
-      mode: resolveViewSubModes(state, 'task').calendarMode,
+      entities: matchingTasks(listOptions),
+      mode: subModes.calendarMode,
       state: calendarStateOf(state, 'tasks'),
-      onModeChange: (mode) => {
-        state.calendarMode = mode
-        persistHubViewState(ctx, state)
-        renderTaskListBody()
-      },
+      onModeChange: (calendarMode) => onSubModeChange({ calendarMode }),
     })
   }
 
@@ -1999,7 +2034,7 @@ function renderTasksPane(
   taskListBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    // Also a Timeline drawn as List: that is the layout shown, so nothing changes.
+    // Also a Calendar or Timeline drawn as List: that is the layout shown, so nothing changes.
     if (taskLayout() === 'list') return
     state.taskViewMode = 'list'
     persistHubViewState(ctx, state)
@@ -2051,8 +2086,8 @@ function renderTasksPane(
 
   tasksPanePatchers.set(hubContainer, (change) => {
     if (!listBody.isConnected) return false
-    // The Calendar shows nothing of a task's comments and is drawn again for any other change.
-    if (taskLayout() === 'calendar') return isCommentsOnlyChange(change)
+    // The Calendar and Timeline show nothing of a task's comments and are drawn again for any other change.
+    if (isDateLayout(taskLayout())) return isCommentsOnlyChange(change)
     const viewMode = normalizeTaskViewMode(state.taskViewMode)
     if (!patchGroupedList(listBody, buildListOptions(viewMode), change)) return false
     const counts = computeStatusGroupTabCounts('task', store.getAllTasks(), settings)
@@ -2117,7 +2152,7 @@ function openTasksDisplayPopover(
       onChanged,
       onChoice: close,
       rerender: () => render(pop, close),
-      hasCalendar: !state.compact,
+      hasDateLayouts: !state.compact,
     })
   openAnchoredHubPopover(
     doc,
@@ -2330,7 +2365,7 @@ function renderProjectsPane(
   const viewToggle = doc.createElement('div')
   viewToggle.className = 'latm-view-toggle'
 
-  /** The layout shown, which for a Timeline (and the compact Hub's Calendar) is the List. */
+  /** The layout shown, which for the compact Hub's Calendar and Timeline is the List. */
   const projectLayout = () => toShownLayout(state.projectViewMode, !state.compact)
   const listBtn = doc.createElement('button')
   listBtn.type = 'button'
@@ -2357,13 +2392,13 @@ function renderProjectsPane(
   gridBtn.appendChild(createUiIcon(doc, 'grid', 13))
 
   viewToggle.append(listBtn, tableBtn, gridBtn)
-  const calendarBtn = createCalendarViewButton(doc, 'data-latm-proj-view', () => {
-    if (projectLayout() === 'calendar') return
-    state.projectViewMode = 'calendar'
+  const dateBtns = createDateLayoutButtons(doc, 'data-latm-proj-view', (layout) => {
+    if (projectLayout() === layout) return
+    state.projectViewMode = layout
     persistHubViewState(ctx, state)
     renderProjectsBody()
   })
-  if (!state.compact) viewToggle.append(calendarBtn)
+  if (!state.compact) viewToggle.append(dateBtns.calendar, dateBtns.timeline)
 
   controls.append(viewToggle)
   if (projectsTemp) {
@@ -2693,7 +2728,8 @@ function renderProjectsPane(
       store.dateFormat
     )
     const layout = projectLayout()
-    calendarBtn.classList.toggle('latm-view-toggle-btn-active', layout === 'calendar')
+    dateBtns.calendar.classList.toggle('latm-view-toggle-btn-active', layout === 'calendar')
+    dateBtns.timeline.classList.toggle('latm-view-toggle-btn-active', layout === 'timeline')
     listBtn.classList.toggle('latm-view-toggle-btn-active', layout === 'list')
     tableBtn.classList.toggle('latm-view-toggle-btn-active', state.projectViewMode === 'table')
     gridBtn.classList.toggle('latm-view-toggle-btn-active', state.projectViewMode === 'grid')
@@ -2702,8 +2738,8 @@ function renderProjectsPane(
     body
       .querySelectorAll('[data-latm-project-group-body="true"]')
       .forEach((el) => runProjectRendererCleanups(el as HTMLElement))
-    if (layout !== 'calendar') {
-      clearCalendarView(body)
+    if (!isDateLayout(layout)) {
+      clearScheduleView(body)
       body.textContent = ''
     }
     // The pane body is the List view's list element, as `.latm-grouped-list` is on Tasks: the narrow
@@ -2712,31 +2748,44 @@ function renderProjectsPane(
     body.classList.toggle('latm-proj-list-body', isList)
     if (!isList) body.style.removeProperty('--latm-ticket-col-width')
     selection.beginRender(bulkBarHost)
-    if (layout === 'calendar') {
-      // The Calendar has no selection: ending the render without rows drops one.
+    const emptyMessage =
+      store.isInitialLoading && allProjects.length === 0
+        ? 'Loading projects…'
+        : projectFilter.search.trim() || countActiveProjectFilters(projectFilter, store.settings.customProperties) > 0
+          ? 'No projects match the current filter.'
+          : 'No projects in this status group yet.'
+    if (isDateLayout(layout)) {
+      // These layouts have no selection: ending the render without rows drops one.
       selection.endRender()
+      const subModes = resolveViewSubModes(state.projectSubModes ?? {}, 'project')
+      const onSubModeChange = (change: ViewSubModes) => {
+        state.projectSubModes = { ...state.projectSubModes, ...change }
+        persistHubViewState(ctx, state)
+        renderProjectsBody()
+      }
+      if (layout === 'timeline') {
+        renderTimelineView(body, ctx, {
+          source: { entityType: 'project', projects, groupBy: projectFilter.groupBy, emptyMessage },
+          zoom: subModes.timelineZoom,
+          state: timelineStateOf(state, 'projects'),
+          collapsedGroups: state.collapsedGroups,
+          onZoomChange: (timelineZoom) => onSubModeChange({ timelineZoom }),
+        })
+        return
+      }
       renderCalendarView(body, ctx, {
         entityType: 'project',
         entities: projects,
-        mode: resolveViewSubModes(state.projectSubModes ?? {}, 'project').calendarMode,
+        mode: subModes.calendarMode,
         state: calendarStateOf(state, 'projects'),
-        onModeChange: (mode) => {
-          state.projectSubModes = { ...state.projectSubModes, calendarMode: mode }
-          persistHubViewState(ctx, state)
-          renderProjectsBody()
-        },
+        onModeChange: (calendarMode) => onSubModeChange({ calendarMode }),
       })
       return
     }
     if (projects.length === 0) {
       const empty = doc.createElement('div')
       empty.className = 'latm-empty-state'
-      empty.textContent =
-        store.isInitialLoading && allProjects.length === 0
-          ? 'Loading projects…'
-          : projectFilter.search.trim() || countActiveProjectFilters(projectFilter, store.settings.customProperties) > 0
-            ? 'No projects match the current filter.'
-            : 'No projects in this status group yet.'
+      empty.textContent = emptyMessage
       body.appendChild(empty)
       selection.endRender()
       return
@@ -2811,18 +2860,7 @@ function renderProjectsPane(
         tableGroupSelect = selection.registerGroup(group.key, group.label, group.projects)
       }
 
-      const chevBtn = doc.createElement('button')
-      chevBtn.type = 'button'
-      chevBtn.className = 'latm-icon-btn latm-group-toggle forbid-edit'
-      chevBtn.setAttribute('aria-label', isCollapsed ? 'Expand group' : 'Collapse group')
-      chevBtn.appendChild(createUiIcon(doc, isCollapsed ? 'chevronRight' : 'chevronDown', 12))
-      chevBtn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      chevBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
+      const chevBtn = createGroupToggle(doc, isCollapsed, () => {
         if (state.collapsedGroups.has(collapseKey)) state.collapsedGroups.delete(collapseKey)
         else state.collapsedGroups.add(collapseKey)
         // U-76: keep the clicked header still, so the group opens and closes below it.
@@ -2837,21 +2875,7 @@ function renderProjectsPane(
       })
       leftPart.appendChild(chevBtn)
 
-      if (group.kind === 'status' && group.statusDef) {
-        leftPart.appendChild(createStatusIcon(doc, group.statusDef.icon, group.statusDef.color, 14))
-      } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
-        const groupId = group.statusGroupDef.id.toLowerCase()
-        const sample = settings.projectStatuses.find((st) => st.group.toLowerCase() === groupId)
-        leftPart.appendChild(
-          sample
-            ? createStatusIcon(doc, sample.icon, sample.color, 14)
-            : createUiIcon(doc, 'layers', 13)
-        )
-      } else if (group.kind === 'priority') {
-        leftPart.appendChild(createPriorityIcon(doc, group.priority ?? null, 13))
-      } else if (group.kind === 'all') {
-        leftPart.appendChild(createUiIcon(doc, 'projects', 13))
-      }
+      leftPart.appendChild(createGroupIcon(doc, 'project', group, settings))
       const lbl = doc.createElement('span')
       lbl.className = 'latm-group-label'
       lbl.textContent = group.label
@@ -2896,7 +2920,7 @@ function renderProjectsPane(
   listBtn.addEventListener('click', (e) => {
     e.preventDefault()
     e.stopPropagation()
-    // Also a Timeline drawn as List: that is the layout shown, so nothing changes.
+    // Also a Calendar or Timeline drawn as List: that is the layout shown, so nothing changes.
     if (projectLayout() === 'list') return
     state.projectViewMode = 'list'
     persistHubViewState(ctx, state)
@@ -2975,7 +2999,12 @@ function renderProjectsPane(
         ['list', 'List'],
         ['table', 'Table'],
         ['grid', 'Card Grid'],
-        ...(state.compact ? [] : ([['calendar', 'Calendar']] as const)),
+        ...(state.compact
+          ? []
+          : ([
+              ['calendar', 'Calendar'],
+              ['timeline', 'Timeline'],
+            ] as const)),
       ] as const) {
         const btn = doc.createElement('button')
         btn.type = 'button'

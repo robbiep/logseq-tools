@@ -581,8 +581,8 @@ export interface TaskDisplayPopoverOptions {
   onChoice: () => void
   /** Renders the popover again, after a sort change. */
   rerender: () => void
-  /** Offers the Calendar layout: everywhere but the compact Hub, which has only Lists. */
-  hasCalendar: boolean
+  /** Offers the Calendar and Timeline layouts: everywhere but the compact Hub, which has only Lists. */
+  hasDateLayouts: boolean
 }
 
 /** (Re)fills `pop` with the Display popover's header and sections, keeping its scroll position. */
@@ -611,12 +611,17 @@ export function renderTaskDisplayPopover(
   layoutSec.appendChild(layoutLbl)
 
   const layoutGrid = doc.createElement('div')
-  layoutGrid.className = opts.hasCalendar ? 'latm-pop-grid-3' : 'latm-pop-grid-2'
-  const activeTaskLayout = toShownLayout(normalizeTaskViewMode(state.taskViewMode), opts.hasCalendar)
+  layoutGrid.className = 'latm-pop-grid-2'
+  const activeTaskLayout = toShownLayout(normalizeTaskViewMode(state.taskViewMode), opts.hasDateLayouts)
   for (const [val, label] of [
     ['list', 'List'],
     ['table', 'Table'],
-    ...(opts.hasCalendar ? ([['calendar', 'Calendar']] as const) : []),
+    ...(opts.hasDateLayouts
+      ? ([
+          ['calendar', 'Calendar'],
+          ['timeline', 'Timeline'],
+        ] as const)
+      : []),
   ] as const) {
     const btn = doc.createElement('button')
     btn.type = 'button'
@@ -624,7 +629,7 @@ export function renderTaskDisplayPopover(
     btn.className = `latm-pop-grid-btn forbid-edit ${activeTaskLayout === val ? 'latm-pop-grid-btn-active' : ''}`
     btn.textContent = label
     btn.addEventListener('click', () => {
-      // The layout shown already: a Timeline (or compact Calendar) drawn as List stays stored.
+      // The layout shown already: a compact Calendar or Timeline drawn as List stays stored.
       if (activeTaskLayout !== val) state.taskViewMode = val
       opts.onChanged()
       opts.onChoice()
