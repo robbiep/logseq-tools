@@ -691,7 +691,6 @@ logseq-advanced-task-manager/
     │   └── topbar.ts                    # Injects the Tasks Hub icon button into Logseq's top navbar
     ├── ui/                              # Vanilla TypeScript DOM components
     │   ├── bulkProgress.ts              # Bulk operation progress dialog
-    │   ├── hubBulkBar.ts                # Places the Hub's bulk bar over the views row
     │   ├── bulkBar.ts                   # Task and project bulk bars: one line, collapse steps, ... menu
     │   ├── bulkSelectAll.ts             # Select all button of the task and project bulk bars
     │   ├── calendarView.ts              # Calendar layout: Day / Week / Month, Unscheduled drawer, day popover
@@ -727,6 +726,7 @@ logseq-advanced-task-manager/
     │   ├── groupedList.ts               # Grouped List / Table rows, quick-add, multi-select & bulk bar
     │   ├── headerLabelsFit.ts           # Header pills row fit and Labels pill
     │   ├── headerPropertiesRegion.ts    # Header pills / table toggle / ▸ Properties region, side panel button
+    │   ├── hubBulkBar.ts                # Places the Hub's bulk bar over the views row
     │   ├── commentEditEscape.ts         # Escape for a comment edit whose text field is not focused
     │   ├── hubSearchEscape.ts           # Escape that clears the Hub topbar / Tasks card search
     │   ├── hubSearchShortcut.ts         # Cmd+F / Ctrl+F in the Hub opens the topbar search

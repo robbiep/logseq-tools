@@ -1,3 +1,5 @@
+import { observeElementResize } from './fitDom'
+
 /** Stuck offset input of `.latm-hub-bulk-dock` (see `styles.ts`): the bar's current height. */
 const BAR_HEIGHT_VAR = '--latm-hub-bulk-bar-height'
 
@@ -26,14 +28,9 @@ export function createHubBulkBarDock(doc: Document): HubBulkBarDock {
   el.appendChild(host)
 
   // Observes the host, not the bar: the bar is rebuilt on every selection change.
-  const ResizeObserverCtor = doc.defaultView?.ResizeObserver ?? globalThis.ResizeObserver
-  const observer =
-    typeof ResizeObserverCtor === 'function'
-      ? new ResizeObserverCtor(() => {
-          el.style.setProperty(BAR_HEIGHT_VAR, `${host.offsetHeight}px`)
-        })
-      : null
-  observer?.observe(host)
+  const observer = observeElementResize(host, () => {
+    el.style.setProperty(BAR_HEIGHT_VAR, `${host.offsetHeight}px`)
+  })
 
   return { el, host, destroy: () => observer?.disconnect() }
 }
