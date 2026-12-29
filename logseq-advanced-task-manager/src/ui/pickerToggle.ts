@@ -26,6 +26,7 @@ const SURFACE_SELECTORS = [
   '.latm-proj-list-row',
   '.latm-proj-row',
   '.latm-proj-card',
+  '.latm-cal-item',
   '.latm-group-header',
   '[data-latm-props-table]',
   '[data-latm-header-pills]',
@@ -52,8 +53,11 @@ const CONTROL_SELECTOR = CONTROL_ATTRS.map((attr) => `[${attr}]`).join(', ')
 /** Anchors that are not the tagged control itself: a table row's value cell, a task row's project pill. */
 const ANCHOR_PARTS = ['.latm-props-value', '.latm-row-proj-pill'] as const
 
-/** The actions menu opens pickers anchored to its own button / drag handle, which opens the menu, not a picker. */
-const MENU_ANCHOR_SELECTOR = '.latm-drag-handle, [aria-haspopup="menu"]'
+/**
+ * The actions menu opens pickers anchored to what it was opened from: its button, a drag handle or a
+ * Calendar item, whose click opens no picker.
+ */
+const MENU_ANCHOR_SELECTOR = '.latm-drag-handle, .latm-cal-item, [aria-haspopup="menu"]'
 
 /** `<attr>=<value>` of the tagged control `el`; every part of one trigger has the same. */
 function controlKey(el: Element | null): string | null {

@@ -4,6 +4,7 @@ import type { PageSearchResult } from '../model/pageIndex'
 import { parseEntityPageName } from '../model/naming'
 import type { EntityRecord, ParsedEntityName, PluginSettings, ProjectRecord } from '../model/types'
 import { buildEntityTooltipRows, entityPillRenderKey, renderEntityPillContent } from '../ui/entityPill'
+import { EntityTooltip } from '../ui/entityTooltip'
 import { closeActiveRenamePopover } from '../ui/renamePopover'
 import { closeActiveStatusPopover } from '../ui/statusPopover'
 import { HIDDEN_COMMENTS_BLOCK_CLASS } from './commentsBlock'
@@ -66,12 +67,12 @@ export class InlinePillsManager {
   private doc: Document
   private api: InlinePillsHostApi
   private mounted = new Map<HTMLElement, MountedPill>()
-  private tooltipEl: HTMLDivElement | null = null
-  private tooltipTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly tooltip: EntityTooltip
 
   constructor(doc: Document, api: InlinePillsHostApi) {
     this.doc = doc
     this.api = api
+    this.tooltip = new EntityTooltip(doc, 'pill-tooltip')
   }
 
   public scan(): void {
@@ -169,7 +170,7 @@ export class InlinePillsManager {
   }
 
   public destroy(): void {
-    this.hideTooltip()
+    this.tooltip.hide()
     closeActiveStatusPopover()
     closeActiveRenamePopover()
     for (const entry of this.mounted.values()) {
@@ -275,9 +276,9 @@ export class InlinePillsManager {
       // predate a rename, and opening it would recreate the old page (DT-2).
       onOpenPage: (pageName, shiftKey) =>
         this.api.openPage(this.livePageName(pillEl, pageName), shiftKey),
-      onBeforeModalOrPopover: () => this.hideTooltip(),
+      onBeforeModalOrPopover: () => this.tooltip.hide(),
       onHoverStart: () => this.scheduleTooltip(pillEl),
-      onHoverEnd: () => this.hideTooltip(),
+      onHoverEnd: () => this.tooltip.hide(),
     })
   }
 
@@ -311,56 +312,18 @@ export class InlinePillsManager {
   }
 
   private scheduleTooltip(pillEl: HTMLSpanElement): void {
-    this.hideTooltip()
-    this.tooltipTimer = setTimeout(() => {
+    this.tooltip.schedule(pillEl, () => {
       // Resolved like the pill itself (exact page, its uuid, then the live entity), at hover time.
       const entry = this.entryForPill(pillEl)
       const entity = entry ? this.resolveTarget(entry.anchorEl, entry)?.entity : null
-      if (!entity || !pillEl.isConnected) return
-      this.showTooltip(pillEl, entity)
-    }, 350)
-  }
-
-  private showTooltip(anchorEl: HTMLElement, entity: EntityRecord): void {
-    const tip = this.doc.createElement('div')
-    tip.className = 'latm-tooltip forbid-edit'
-    tip.setAttribute('data-latm-mount', 'pill-tooltip')
-
-    const rows = buildEntityTooltipRows(
-      entity,
-      this.api.getProject,
-      this.api.getSettings(),
-      this.api.getDateFormat()
-    )
-    for (const [k, v, warn] of rows) {
-      const r = this.doc.createElement('div')
-      r.className = 'latm-tooltip-row'
-      const label = this.doc.createElement('span')
-      label.className = 'latm-tooltip-key'
-      label.textContent = k
-      const val = this.doc.createElement('span')
-      val.className = warn ? 'latm-tooltip-val latm-text-danger' : 'latm-tooltip-val'
-      val.textContent = v
-      r.append(label, val)
-      tip.appendChild(r)
-    }
-
-    const rect = anchorEl.getBoundingClientRect()
-    tip.style.left = `${Math.max(8, rect.left)}px`
-    tip.style.top = `${Math.max(8, rect.bottom + 6)}px`
-    this.doc.body.appendChild(tip)
-    this.tooltipEl = tip
-  }
-
-  private hideTooltip(): void {
-    if (this.tooltipTimer) {
-      clearTimeout(this.tooltipTimer)
-      this.tooltipTimer = null
-    }
-    if (this.tooltipEl) {
-      this.tooltipEl.remove()
-      this.tooltipEl = null
-    }
+      if (!entity) return null
+      return buildEntityTooltipRows(
+        entity,
+        this.api.getProject,
+        this.api.getSettings(),
+        this.api.getDateFormat()
+      )
+    })
   }
 
   private cleanupOrphans(): void {

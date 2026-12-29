@@ -24,7 +24,7 @@ Build a standalone **Logseq OG plugin** (`logseq-advanced-task-manager`) that de
 - **Reference sibling plugin:** Inspect `logseq-notion-table/` in this monorepo for proven Logseq OG build setup (`Vite 6`, `TypeScript 5.7`, `Vitest` + `jsdom`), host DOM enhancement conventions, and date formatting patterns.
 
 ### Explicit Non-Goals for v1
-- Kanban Board view (Tasks offer List and Table layouts; Projects offer List, Table, and Card Grid layouts).
+- Kanban Board view (Tasks offer List, Table, and Calendar layouts; Projects offer List, Table, Card Grid, and Calendar layouts).
 - Per-project custom status workflow overrides (statuses are customizable per graph, separated into Task statuses vs. Project statuses).
 - Dependencies/blockers (`blocked-by::`), recurring tasks, waiting-on/assignee fields, and Project Areas/sub-projects.
 
@@ -250,7 +250,7 @@ Persisted on the `[[Tasks]]` page (`pages/Tasks.md`) as a single-line HTML comme
 - `taskStatuses`, `projectStatuses`: `StatusDefinition[]` (Section 4.1).
 - `labelColors`: map of `labelName -> color`. A color is auto-assigned (hashed from a fixed palette) and persisted the first time a label is used.
 - `savedViews`, `projectSavedViews`: Hub saved custom views for the Tasks and Projects panes.
-- Layout of a view (`viewMode`, in saved views, `hubViewState` and the per-computer lists of Section 6.2): `list | table | calendar | timeline` for Tasks, plus `grid` for Projects. Optional `calendarMode` and `timelineZoom` (`day | week | month`) are stored only when not the default (`week` for Tasks, `month` for Projects); changing either marks an active saved view as modified. Until the Calendar and Timeline views ship (T-21311, T-21312), no control selects them and a stored `calendar` or `timeline` is drawn as List.
+- Layout of a view (`viewMode`, in saved views, `hubViewState` and the per-computer lists of Section 6.2): `list | table | calendar | timeline` for Tasks, plus `grid` for Projects. Optional `calendarMode` and `timelineZoom` (`day | week | month`) are stored only when not the default (`week` for Tasks, `month` for Projects); changing either marks an active saved view as modified. Until the Timeline view ships (T-21312), no control selects it and a stored `timeline` is drawn as List.
 - `viewSorts`: sort configs keyed by `preset:<tab>` (Hub status-group tab), each `{ sortBy, sortDir }`. `project:<P-N>` / `task:<T-N>` keys written by older versions are kept but unused: those lists' sorts are per computer (Section 6.2). Manual order is not stored here: it lives on each Task page (Section 4.5).
 - `hubViewState`: active Hub pane, status-group tab, layout, filters, grouping, sort, and nested/Closed-subtask visibility, restored when the Hub reopens.
 
@@ -496,7 +496,7 @@ When the user navigates to any Project page:
 - **Table layout (shared with Projects):** group headers render at the top level; each expanded group shows its own table header row directly below its group header (collapsed groups show none; an ungrouped table shows one). The select-all checkbox sits at the start of each table header row (one per expanded group, or the single header when ungrouped), aligned with the row checkboxes; the group header holds no checkbox. Either way the first column label ("Task") lines up with the ticket IDs below. List view keeps the select-all in the group header. Ungrouped (`None`): Table view renders no "All Tasks" group header (the table header row, rows and quick-add row render directly), while List view keeps the collapsible "All Tasks" header; collapsing it in List view never hides Table rows.
 - **`+ Filter` popover:** Project (including `No Project (Standalone)`), Priority, Status Group, Status, Due Date (`Overdue`, `Due Today`, `Upcoming`, `No Due Date`), and Labels; active filters show as removable chips with a `Clear` action.
 - **`Display` popover:**
-  - Layout (List / Table).
+  - Layout (List / Table / Calendar).
   - Group by: `Status` (current initial grouping; see `defaultHubGroupBy` in Section 4.2), `Status Group`, `Project`, `Priority`, or `No Grouping`.
   - Sort: manual order by default (no sort selected), or `ID`, `Status`, `Priority`, `Due`, `Scheduled`, `Created Time`, `Edited Time`, `Status Changed Time`, `Name`, each `Asc`/`Desc`. Manual (custom) order is one global per-task rank (Section 4.5) shared by every view; only the sort choice is stored per tab (`viewSorts["preset:<tab>"]`) or per saved view.
   - `Show nested subtasks` (default on) and `Show Closed sub-tasks` (default off; saved with the Hub state and with custom views).
@@ -525,10 +525,18 @@ When the user navigates to any Project page:
 - **Group header `+`:** always opens the New Task dialog, whether the group is expanded or collapsed (List and Table), without scrolling the list or focusing the group's quick-add input. The dialog is pre-filled with the group's Project (or none for Unassigned), Status, Priority (or None), or its Status Group's primary status (unless the active filters already pick a status in that group), on top of the active tab/filter defaults, the locked Project (Project pages) and the parent task.
 - **Inline Quick-Add Row:** each group has an `Add task to <group>...` input; `Enter` creates `Tasks/(T-N) <Title>` with that group's Project/Status/Priority (and the active tab's primary status when not on the default tab) pre-populated. An expanded task ends with an `Add subtask to <TICKET_ID>...` input naming that immediate parent, its `+` aligned with the drag handles of that parent's subtasks (List and Table, normal and compact, any depth). Both support `[[` page autocomplete.
 
+#### Calendar (Tasks and Projects panes, Project pages, Task subtasks; T-21311)
+- **What it shows:** the entities matching the current tab, view, filters and search, placed by `Scheduled → Due` (Tasks) or `Start → Target` (Projects); grouping, selection and the extra rows of `Show nested subtasks` / `Show Closed sub-tasks` don't apply: a subtask shows when it matches itself. Chosen with the layout toggle or in `Display` (only there on Project and Task pages); the Right Sidebar Compact Hub has no Calendar.
+- **Toolbar:** **Today** / `<` / `>` move by the shown range, whose name follows (`Mon, Dec 28, 2026`, `Dec 28, 2026 – Jan 3, 2027`, `December 2026`); **Day** | **Week** | **Month** is stored as `calendarMode`; **Unscheduled (N)** slides a drawer in and out with the entities that have no readable date (with scroll shadows, like the pickers). The day navigated to, the scroll position and the drawer are kept for the session, per pane or page, and never stored; the day starts as today.
+- **Day / Week:** weeks start on the graph's first day of the week. Pinned day headers (Week only: in Day view the toolbar names the day) and an **All-day** strip (dates without times and ranges of 24 hours or more; three lines, then `+N more` or the chevron at the bottom of the label's cell expands it in place, and the chevron collapses it) over 24 hours. A range with both times that is shorter than 24 hours is a block on the hours; over midnight it has a part on each day (in Month view a bar over both). Blocks that overlap share the column. A block of 45 minutes or more shows the ticket ID, title and time range, from 75 minutes also priority and project; a shorter one is a single line. With a start only, the block is one hour with an open bottom edge; with a timed deadline only, it ends at the deadline. The hours start scrolled to an hour before now (07:30 at the earliest), or to the first timed item when today isn't shown. A red line and its `HH:mm` badge mark the current time on today.
+- **Month:** one row per week. Spans are bars that continue over the rows, timed entities single lines with their time, and a lone date-only deadline a dashed marker with a flag. Four lines per day, then **`+N more`** opens a popover with all of that day's items (`Esc`, an outside click or a second click closes it; it follows edits made from it).
+- **Every item** (also in the drawer and the day popover): its `<status indicator>` opens the status dialog in place, a click opens the page (`Shift+Click` → Right Sidebar), a right-click the action menu at the pointer, and hovering shows a card: ticket ID pill and title on one line (cut with `…`), then status and priority with their icons and colors and the project's inline pill; no dates. Closed items are de-emphasized.
+- **Project and Task pages:** the Calendar is 480px tall and scrolls inside; **Show all** / **Show less** switch to its full height and back as for lists (Section 6.2), without a count.
+
 #### Projects Pane
 - **Status-group tabs:** `Active` *(default)* | `Backlog` | `Closed` | `All`.
 - **Saved Views** bar with the same behavior as the Tasks pane (stored in `projectSavedViews`, with its own order).
-- **Search**, **layout toggle** **List** | **Table** *(default)* | **Card Grid**.
+- **Search**, **layout toggle** **List** | **Table** *(default)* | **Card Grid** | **Calendar**.
 - **Table layout:** the same shared table as Tasks (Table columns: Project, Status, Priority, Progress, Target, Labels): a header row per expanded group (or one when ungrouped); the select-all checkbox is at the start of each table header row, and the "Project" label lines up with the ticket IDs below. List and Card Grid keep the select-all in the group header. Ungrouped (`None`): List view shows a collapsible "All Projects" group header (chevron, label, count, select-all; disabled while collapsed), while Table and Card Grid render without one; collapsing it in List view never hides Table or Grid projects.
 - **List layout:** rows match the Tasks List view. Left: checkbox, drag handle, priority, ticket ID, status, title, progress pill, comments button. Right: labels (up to 2 + `+N`, or a hover/focus tag button when empty), Start → Target dates (only when at least one is set), and the timestamp while sorted by created, edited or status changed time. The responsive fit and the narrow (< 460px) layout are the Tasks ones; there is no project pill and no per-row new-task button.
 - **Shared table (U-53):** both tables use one implementation (`ui/table.ts`): columns shared with Tasks (Name, Status, Priority, Date, Labels) have identical widths, alignment, spacing and cell presentation, including row density, header styling and Compact mode; the Labels column shows fitted label pills with `+N` overflow and `—` when empty, like the Tasks table.
@@ -605,6 +613,7 @@ logseq-advanced-task-manager/
     ├── model/                           # 100% pure logic (zero @logseq/libs or DOM imports)
     │   ├── breadcrumb.ts                # Task ancestor chain and the plan that fits it on one line (RED-10)
     │   ├── calendarLayout.ts            # Calendar positions: week rows with overflow, overlapping blocks of a day
+    │   ├── calendarRange.ts             # Calendar ranges: navigation, titles, time labels, first scroll position
     │   ├── commentJson.ts               # HTML-comment-safe JSON serialization
     │   ├── commentMarkdown.ts           # Comment body Markdown -> syntax tree (links, formatting, URL allowlist)
     │   ├── comments.ts                  # Comment blocks: parse, serialize, containers, summaries
@@ -682,6 +691,7 @@ logseq-advanced-task-manager/
     ├── ui/                              # Vanilla TypeScript DOM components
     │   ├── bulkProgress.ts              # Bulk operation progress dialog
     │   ├── bulkSelectAll.ts             # Select all button of the task and project bulk bars
+    │   ├── calendarView.ts              # Calendar layout: Day / Week / Month, Unscheduled drawer, day popover
     │   ├── chips.ts                     # Removable chips & type-then-Enter input
     │   ├── commentBody.ts               # Safe DOM rendering of a comment body, live Task/Project pills
     │   ├── commentThread.ts             # Shared comment list + composer: add, inline edit, delete
@@ -697,7 +707,7 @@ logseq-advanced-task-manager/
     │   ├── descriptionEditor.ts         # Bullet outliner of the Create Task dialog
     │   ├── dom.ts                       # Cross-realm element checks
     │   ├── dragReorder.ts               # Shared drag-to-reorder engine
-    │   ├── entityContextMenu.ts         # Per-entity ... / drag handle menu
+    │   ├── entityContextMenu.ts         # Per-entity ... / drag handle / Calendar right-click menu
     │   ├── entityHeaderShell.ts         # Shared Task/Project header card, identity row, title editor, built-in pills
     │   ├── entityPill.ts                # Inline pill content & tooltip rows
     │   ├── entityPropertiesTable.ts     # Unified single-column Properties table (+ N empty)
@@ -705,6 +715,7 @@ logseq-advanced-task-manager/
     │   ├── entityRail.ts                # Side panel's sticky right rail (Properties heading + actions row, Properties, Details)
     │   ├── entityTaskList.ts            # The Tasks/Subtasks list: its page's filters and display options, list options
     │   ├── entityTasksSection.ts        # Tasks/Subtasks toggle bar, progress, Search/Filter/Display toolbar, scroll box, Show all / Show less
+    │   ├── entityTooltip.ts             # Hover card of inline pills and Calendar items
     │   ├── externalLink.ts              # External URL <a> shared by comments and the Properties table
     │   ├── fitDom.ts                    # DOM helpers shared by the responsive fits
     │   ├── foldableSection.ts           # Fold header shared by Comments and Status Change History

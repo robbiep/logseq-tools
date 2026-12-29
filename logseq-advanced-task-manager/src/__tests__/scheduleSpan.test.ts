@@ -59,6 +59,8 @@ describe('classifySchedule', () => {
     ['an end before the start', 'Dec 28 09:00', 'Dec 28 08:00', block('range', h(9), h(9, 30))],
     ['a start without a time', 'Dec 28', 'Dec 28 14:00', block('deadline', h(13, 30), h(14))],
     ['an end at midnight', 'Dec 28 22:00', 'Dec 29 00:00', block('range', h(22), h(24))],
+    ['a range over midnight', 'Dec 28 14:00', 'Dec 29 11:00', block('range', h(14), h(35))],
+    ['a range just under 24 hours', 'Dec 28 14:00', 'Dec 29 13:59', block('range', h(14), h(37, 59))],
     ['only a start', 'Dec 28 09:15', null, block('start', h(9, 15), h(10, 15))],
     ['only a start, late', 'Dec 28 23:30', null, block('start', h(23, 30), h(24))],
     ['only a deadline', null, 'Dec 28 14:00', block('deadline', h(13, 30), h(14))],
@@ -70,7 +72,9 @@ describe('classifySchedule', () => {
   it.each([
     ['one day', 'Dec 28', 'Dec 28', allDay(D28, D28)],
     ['several days', 'Dec 28', 'Jan 2 2027', allDay(D28, D28 + 5)],
-    ['a timed range over days', 'Dec 28 14:00', 'Dec 29 11:00', allDay(D28, D28 + 1, h(14), h(11))],
+    ['a timed range of 24 hours', 'Dec 28 14:00', 'Dec 29 14:00', allDay(D28, D28 + 1, h(14), h(14))],
+    ['a day from midnight to midnight', 'Dec 28 00:00', 'Dec 29 00:00', allDay(D28, D28, 0, 0)],
+    ['a timed start and a date-only end', 'Dec 28 23:00', 'Dec 29', allDay(D28, D28 + 1, h(23))],
     ['a timed range to midnight', 'Dec 28 14:00', 'Dec 30 00:00', allDay(D28, D28 + 1, h(14), 0)],
     ['a date-only start and a timed end', 'Dec 28', 'Dec 30 00:00', allDay(D28, D28 + 2, null, 0)],
   ])('shows whole days for %s', (_name, first, second, expected) => {

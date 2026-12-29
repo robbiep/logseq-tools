@@ -55,9 +55,10 @@ export interface SchedulePair {
 export type ScheduleSpan =
   | { kind: 'unscheduled' }
   /**
-   * A block on the hours of one day. `anchor` says which times are real: `range` both dates, `start` only
-   * the start (the end is a default), `deadline` only the end (the block is the time just before it).
-   * `endMinutes` is at most `MINUTES_PER_DAY`.
+   * A block on the hours, shorter than 24 hours. `anchor` says which times are real: `range` both dates,
+   * `start` only the start (the end is a default), `deadline` only the end (the block is the time just
+   * before it). `endMinutes` counts from `day` too: a `range` that goes on after midnight has more than
+   * `MINUTES_PER_DAY`.
    */
   | {
       kind: 'timed'
@@ -67,7 +68,7 @@ export type ScheduleSpan =
       endMinutes: number
     }
   /**
-   * Whole days, `endDay` included. The times are the stored ones of a span over several days; an end at
+   * Whole days, `endDay` included. The times are the stored ones of a span of 24 hours or more; an end at
    * `00:00` leaves `endDay` whole.
    */
   | {
@@ -107,17 +108,19 @@ export function readSchedulePair(
 }
 
 /**
- * The last day a range is shown on. A range from a time to `00:00` ends as that day begins, so it
- * doesn't cover it: `22:00 → 00:00` is a block of its first day.
+ * The last day of a range of whole days. One from a time to `00:00` ends as that day begins, so it
+ * doesn't cover it.
  */
 function lastDay(first: ScheduleSide, second: ScheduleSide): number {
   const endsAtMidnight = second.minutes === 0 && first.minutes !== null && second.day > first.day
   return endsAtMidnight ? second.day - 1 : second.day
 }
 
-function rangeBlock(day: number, startMinutes: number, endMinutes: number): ScheduleSpan {
-  const end = endMinutes > startMinutes ? endMinutes : startMinutes + SHORT_BLOCK_MINUTES
-  return { kind: 'timed', anchor: 'range', day, startMinutes, endMinutes: Math.min(end, MINUTES_PER_DAY) }
+/** A block of `length` minutes, or a short one within the day when that is not a length. */
+function rangeBlock(day: number, startMinutes: number, length: number): ScheduleSpan {
+  const endMinutes =
+    length > 0 ? startMinutes + length : Math.min(startMinutes + SHORT_BLOCK_MINUTES, MINUTES_PER_DAY)
+  return { kind: 'timed', anchor: 'range', day, startMinutes, endMinutes }
 }
 
 function deadlineBlock({ day }: ScheduleSide, minutes: number): ScheduleSpan {
@@ -132,7 +135,8 @@ function deadlineBlock({ day }: ScheduleSide, minutes: number): ScheduleSpan {
 }
 
 /**
- * Where to show an entity with these dates. A range written backwards by hand is shown from its first
+ * Where to show an entity with these dates. A range with both times is a block when it is shorter than
+ * 24 hours, also over midnight, and whole days from there on. A range written backwards by hand is shown from its first
  * date: a short block when that has a time, else that one day.
  */
 export function classifySchedule({ first, second }: SchedulePair): ScheduleSpan {
@@ -150,15 +154,16 @@ export function classifySchedule({ first, second }: SchedulePair): ScheduleSpan 
     return { kind: 'timed', anchor: 'start', day, startMinutes: minutes, endMinutes }
   }
 
-  const endDay = lastDay(first, second)
-  if (endDay > day) {
+  if (minutes !== null && second.minutes !== null) {
+    const length = (second.day - day) * MINUTES_PER_DAY + second.minutes - minutes
+    if (length < MINUTES_PER_DAY) return rangeBlock(day, minutes, length)
+  }
+  // Without one of the times, a range over days covers its last day.
+  if (second.day > day) {
+    const endDay = lastDay(first, second)
     return { kind: 'allDay', startDay: day, endDay, startMinutes: minutes, endMinutes: second.minutes }
   }
-  if (minutes !== null) {
-    // `00:00` of the next day is the end of this one; an earlier day gives the short block.
-    const end = second.day > day ? MINUTES_PER_DAY : second.day === day ? second.minutes : null
-    return rangeBlock(day, minutes, end ?? minutes)
-  }
+  if (minutes !== null) return rangeBlock(day, minutes, 0)
   if (second.day === day && second.minutes !== null) return deadlineBlock(second, second.minutes)
   return { kind: 'allDay', startDay: day, endDay: day, startMinutes: null, endMinutes: null }
 }
@@ -166,5 +171,6 @@ export function classifySchedule({ first, second }: SchedulePair): ScheduleSpan 
 /** First and last day (included) `span` is shown on. */
 export function spanDays(span: ScheduledSpan): { startDay: number; endDay: number } {
   if (span.kind === 'allDay') return { startDay: span.startDay, endDay: span.endDay }
-  return { startDay: span.day, endDay: span.day }
+  const isOverMidnight = span.kind === 'timed' && span.endMinutes > MINUTES_PER_DAY
+  return { startDay: span.day, endDay: isOverMidnight ? span.day + 1 : span.day }
 }
