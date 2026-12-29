@@ -24,7 +24,7 @@ import {
   serializeCustomPropertyValue,
 } from './customProperties'
 import { compareOrderKeys, generateNKeysBetween } from './fractionalIndex'
-import { createSubtaskLinkCheck, type FilteredTaskTree, withAnchorGroupingFields } from './hierarchy'
+import { createSubtaskLinkCheck, type FilteredTaskTree, getSubtreeTicketIds, withAnchorGroupingFields } from './hierarchy'
 import {
   ALL_STATUS_GROUP_TAB,
   type DueFilter,
@@ -217,6 +217,19 @@ export function getTaskLinkChoices(
     settings
   )
   return { options, linked: options.filter((t) => blockOf(t) === 'subtask') }
+}
+
+/**
+ * The tasks that can become the parent of every task in `edited` (T-21226), open ones first, then
+ * newest ticket first: all but the edited tasks and their descendants.
+ */
+export function getParentTaskCandidates(
+  tasks: readonly TaskRecord[],
+  edited: readonly TaskRecord[],
+  settings: PluginSettings
+): TaskRecord[] {
+  const excluded = getSubtreeTicketIds(edited, tasks)
+  return orderLinkCandidates(tasks.filter((t) => !excluded.has(t.ticketId)), settings)
 }
 
 /** Open tasks first, then newest ticket first. */

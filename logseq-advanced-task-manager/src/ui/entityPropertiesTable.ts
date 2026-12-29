@@ -8,16 +8,20 @@
  * Layout (`.latm-props-table[data-latm-props-table]`, label column width from
  * `--latm-props-label-width`):
  *
- * 1. Built-in rows, always in this order: `Status`, `Priority`, `Project` (Tasks only), `Dates`,
- *    `Labels` (`[data-latm-prop-row="status" | "priority" | "project" | "dates" | "labels"]`).
- * 2. A hairline divider (`.latm-props-divider`) when any custom row or the empty toggle follows.
- * 3. Custom property rows (`[data-latm-prop-row="cprop:<key>"][data-latm-cprop-row="<key>"]`):
+ * 1. Built-in rows that also have a header pill, always in this order: `Status`, `Priority`,
+ *    `Project` (Tasks only), `Dates`, `Labels`
+ *    (`[data-latm-prop-row="status" | "priority" | "project" | "dates" | "labels"]`).
+ * 2. A hairline divider (`.latm-props-divider`) when anything below follows.
+ * 3. Built-in rows without a header pill (`NO_PILL_PROPERTY_ROWS`, `[data-latm-props-no-pill]`):
+ *    `Parent` (Tasks only; `[data-latm-prop-row="parent"]`). New built-in
+ *    properties that get no pill belong here.
+ * 4. Custom property rows (`[data-latm-prop-row="cprop:<key>"][data-latm-cprop-row="<key>"]`):
  *    the definitions that apply to the entity type (definition order), then unmapped Block 1
  *    properties as Text (U-43, `[data-latm-cprop-unmapped]`), from `listEntityCustomPropertyRows`.
  *    Empty ones (unset/blank, or an unchecked checkbox) are hidden unless `showEmpty` or their
  *    definition has `hideWhenEmpty: false`; shown, they carry `latm-props-row-empty` /
  *    `[data-latm-cprop-empty]`.
- * 4. When at least one custom property is hidden that way (`N` counts only those): a `+ N empty` /
+ * 5. When at least one custom property is hidden that way (`N` counts only those): a `+ N empty` /
  *    `Hide N empty` toggle button (`[data-latm-props-empty-toggle]`). Its state is session-only:
  *    the caller owns it (per view) and is told of each change through `onToggleShowEmpty`; the
  *    table re-renders itself in place.
@@ -82,11 +86,13 @@ import {
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
+  openTaskParentDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createExternalLink } from './externalLink'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createRowLabelPill } from './metaPill'
+import { parentTaskText } from './parentTaskPicker'
 import { stopEvents } from './popoverPosition'
 import { bindPropsTableFit, createPropsFitRow } from './propsRowFit'
 
@@ -114,13 +120,15 @@ export interface EntityPropertiesTableOptions {
   plainLinks?: boolean
 }
 
-/** The built-in rows, in their fixed order. */
-export const BUILT_IN_PROPERTY_ROWS = ['status', 'priority', 'project', 'dates', 'labels'] as const
-export type BuiltInPropertyRow = (typeof BUILT_IN_PROPERTY_ROWS)[number]
+/** The built-in rows that also have a header pill, in their fixed order (above the divider). */
+export const PILL_PROPERTY_ROWS = ['status', 'priority', 'project', 'dates', 'labels'] as const
+/** The built-in rows without a header pill, in their fixed order (below the divider, above the custom ones). */
+export const NO_PILL_PROPERTY_ROWS = ['parent'] as const
+export type BuiltInPropertyRow = (typeof PILL_PROPERTY_ROWS)[number] | (typeof NO_PILL_PROPERTY_ROWS)[number]
 
-/** The built-in rows `entity` shows, in order: `Project` is for Tasks only. */
-export function builtInPropertyRowsFor(entityType: Entity['entityType']): BuiltInPropertyRow[] {
-  return BUILT_IN_PROPERTY_ROWS.filter((row) => row !== 'project' || entityType === 'task')
+/** Those of `rows` that `entityType` has: `Project` and `Parent` are for Tasks only. */
+function builtInPropertyRowsFor(rows: readonly BuiltInPropertyRow[], entityType: Entity['entityType']): BuiltInPropertyRow[] {
+  return rows.filter((row) => (row !== 'project' && row !== 'parent') || entityType === 'task')
 }
 
 /** The editors of an existing Task / Project: each change is written to its page. */
@@ -136,6 +144,8 @@ function savedEntityEditors(ctx: UiContext, entity: Entity): PropertyRowEditors 
           return openEntityPriorityDialog(ctx, latest(), anchor)
         case 'project':
           return openTaskProjectDialog(ctx, latest() as TaskRecord, anchor)
+        case 'parent':
+          return openTaskParentDialog(ctx, latest() as TaskRecord, anchor)
         case 'dates':
           // A click on the label (outside the range control) opens the delivery side.
           return openEntityDatesDialog(ctx, latest(), anchor, dateSideFromEvent(e))
@@ -220,29 +230,32 @@ function buildTableContent(rowCtx: RowContext, entity: Entity, showEmpty: boolea
   const { doc, store } = rowCtx.ctx
   const nodes: Node[] = []
 
-  const builtIns = doc.createElement('div')
-  builtIns.className = 'latm-props-section'
-  builtIns.setAttribute('data-latm-props-builtin', 'true')
-  for (const row of builtInPropertyRowsFor(entity.entityType)) builtIns.appendChild(createBuiltInRow(rowCtx, entity, row))
-  nodes.push(builtIns)
+  const createSection = (attr: string, rows: readonly HTMLElement[]) => {
+    const section = doc.createElement('div')
+    section.className = 'latm-props-section'
+    section.setAttribute(attr, 'true')
+    section.append(...rows)
+    return section
+  }
+  const builtInRows = (rows: readonly BuiltInPropertyRow[]) =>
+    builtInPropertyRowsFor(rows, entity.entityType).map((row) => createBuiltInRow(rowCtx, entity, row))
+  nodes.push(createSection('data-latm-props-builtin', builtInRows(PILL_PROPERTY_ROWS)))
 
   const customRows = listEntityCustomPropertyRows(store.settings.customProperties, entity)
   const hidesWhenEmpty = (r: EntityCustomPropertyRow) => r.empty && r.def.hideWhenEmpty !== false
   const emptyCount = customRows.filter(hidesWhenEmpty).length
   const shownRows = showEmpty ? customRows : customRows.filter((r) => !hidesWhenEmpty(r))
-  if (shownRows.length === 0 && emptyCount === 0) return nodes
+  const noPillRows = builtInRows(NO_PILL_PROPERTY_ROWS)
+  if (noPillRows.length === 0 && shownRows.length === 0 && emptyCount === 0) return nodes
 
   const divider = doc.createElement('div')
   divider.className = 'latm-props-divider'
   divider.setAttribute('role', 'separator')
   nodes.push(divider)
 
+  if (noPillRows.length > 0) nodes.push(createSection('data-latm-props-no-pill', noPillRows))
   if (shownRows.length > 0) {
-    const custom = doc.createElement('div')
-    custom.className = 'latm-props-section'
-    custom.setAttribute('data-latm-props-custom', 'true')
-    for (const row of shownRows) custom.appendChild(createCustomRow(rowCtx, row))
-    nodes.push(custom)
+    nodes.push(createSection('data-latm-props-custom', shownRows.map((row) => createCustomRow(rowCtx, row))))
   }
 
   if (emptyCount > 0) nodes.push(createEmptyToggle(doc, emptyCount, showEmpty, onToggleEmpty))
@@ -393,6 +406,20 @@ function createBuiltInRow({ ctx, editors }: RowContext, entity: Entity, row: Bui
         key: row,
         icon: icon('project'),
         label: 'Project',
+        value,
+        valueText: text ?? EMPTY_VALUE_TEXT,
+        onActivate,
+      })
+    }
+    case 'parent': {
+      const { parentTask } = entity as TaskRecord
+      const text = parentTask ? parentTaskText(parentTask, store.getTask(parentTask)) : null
+      const value = createValueCell(doc, 'button', [text ? createTextValue(doc, text) : createEmptyValue(doc)])
+      if (text) value.classList.add('latm-props-value-strong')
+      return createRow(doc, {
+        key: row,
+        icon: icon('subtask'),
+        label: 'Parent',
         value,
         valueText: text ?? EMPTY_VALUE_TEXT,
         onActivate,
