@@ -39,7 +39,7 @@
  *   show their option chips; `text` / `number` / `date` / `link` cut to one line
  *   with an ellipsis (tooltip: the full value / URL). URLs in a `text` value are links that open
  *   externally, recognized like in comments (`parseTextUrls`). A safe `link` is a real `<a>` that opens the
- *   URL; `page-link` values are page links (`createPageLinksList`: `ctx.openPage`, Shift+Click for
+ *   URL, and a right-click on it offers **Copy link** (`linkContextMenu.ts`); `page-link` values are page links (`createPageLinksList`: `ctx.openPage`, Shift+Click for
  *   the sidebar, `+N` overflow) — those links keep their clicks to themselves, while the label,
  *   an empty value or the `+N` opens the editor. With `plainLinks` all of these are plain text instead, so
  *   the whole row opens the editor.
@@ -90,6 +90,7 @@ import {
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createExternalLink } from './externalLink'
+import { bindLinkContextMenu } from './linkContextMenu'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createRowLabelPill } from './metaPill'
 import { parentTaskText } from './parentTaskPicker'
@@ -527,9 +528,14 @@ function createCustomValueContent({ ctx, plainLinks }: RowContext, row: EntityCu
       const href = link && getLinkHref(link.url)
       if (!link || !href) break
       const title = link.title ? `${link.title}\n${href}` : href
-      return [
-        createExternalLink(doc, { href, className: 'latm-cprop-link latm-props-link', content: linkPillText(link), title }),
-      ]
+      const a = createExternalLink(doc, {
+        href,
+        className: 'latm-cprop-link latm-props-link',
+        content: linkPillText(link),
+        title,
+      })
+      bindLinkContextMenu(ctx, a, link.url)
+      return [a]
     }
     case 'text': {
       if (plainLinks) break

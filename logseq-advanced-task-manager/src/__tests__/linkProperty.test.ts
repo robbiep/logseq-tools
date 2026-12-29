@@ -256,6 +256,83 @@ describe('link property UI', () => {
     expect(popover()).toBeNull()
   })
 
+  describe('right-click menu (T-21321)', () => {
+    const URL_A = 'https://x.io/a'
+    const menu = () => document.querySelector<HTMLElement>('[data-latm-mount="link-context-menu"]')
+    const copyItem = () => menu()!.querySelector<HTMLButtonElement>('[role="menuitem"]')!
+    const openMenu = (init: MouseEventInit = { button: 2, clientX: 20, clientY: 30 }) => {
+      const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, ...init })
+      anchor()!.dispatchEvent(e)
+      return e
+    }
+    const press = (key: string) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      document.activeElement!.dispatchEvent(e)
+      return e
+    }
+
+    it('opens instead of the native menu, the editor and the menus around it', () => {
+      render(`[Spec](${URL_A})`)
+      const outer = vi.fn()
+      container.addEventListener('contextmenu', outer)
+      expect(openMenu().defaultPrevented).toBe(true)
+      expect(outer).not.toHaveBeenCalled()
+      expect(popover()).toBeNull()
+      expect(menu()!.getAttribute('role')).toBe('menu')
+      expect(copyItem().textContent).toBe('Copy link')
+      openMenu()
+      expect(document.querySelectorAll('[data-latm-mount="link-context-menu"]')).toHaveLength(1)
+    })
+
+    it.each([`[Spec](${URL_A})`, URL_A])('copies only the URL of %s and closes, without an edit', (raw) => {
+      render(raw)
+      openMenu()
+      copyItem().click()
+      expect(ctx.copyToClipboard).toHaveBeenCalledTimes(1)
+      expect(ctx.copyToClipboard).toHaveBeenCalledWith(URL_A)
+      expect(menu()).toBeNull()
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+    })
+
+    it('closes on Esc and on an outside press without copying', async () => {
+      render(URL_A)
+      openMenu()
+      press('Escape')
+      expect(menu()).toBeNull()
+
+      openMenu()
+      // Outside presses count from the next task on.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      expect(menu()).toBeNull()
+      expect(ctx.copyToClipboard).not.toHaveBeenCalled()
+    })
+
+    it('takes the focus, and gives it back to the link when opened from the keyboard', () => {
+      render(URL_A)
+      const fromKeyboard = { button: 0 }
+      for (const leave of [() => press('Escape'), () => press('Tab'), () => copyItem().click()]) {
+        openMenu(fromKeyboard)
+        expect(document.activeElement).toBe(copyItem())
+        leave()
+        expect(menu()).toBeNull()
+        expect(document.activeElement).toBe(anchor())
+      }
+    })
+
+    it('keeps its keys from the page', () => {
+      render(URL_A)
+      openMenu()
+      const outer = vi.fn()
+      document.body.addEventListener('keydown', outer)
+      press('Enter')
+      press('ArrowDown')
+      document.body.removeEventListener('keydown', outer)
+      expect(outer).not.toHaveBeenCalled()
+      expect(document.activeElement).toBe(copyItem())
+    })
+  })
+
   it('shows a muted Empty row when empty and opens an empty editor', () => {
     const task = render()
     expect(anchor()).toBeNull()
