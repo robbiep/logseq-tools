@@ -182,6 +182,30 @@ describe('Bulk action bar on one line (T-21324)', () => {
     expect(pane === 'tasks' ? bulkCloneTasks : bulkCloneProjects).toHaveBeenCalledWith(sameNames)
   })
 
+  it('sets the Parent of the whole selection from the menu (T-21226)', async () => {
+    room = 200
+    const target = createTaskRecord({ numericId: 3, status: 'TODO', project: project.originalName })
+    ctx = createMockUiContext({ store: createMockStore({ tasks: [...tasks, target], projects: [project] }) })
+    renderTasksHub(container, ctx, state)
+    for (const { ticketId } of tasks) {
+      container.querySelector<HTMLInputElement>(`[data-latm-row-select="${ticketId}"]`)!.click()
+    }
+    more().click()
+    menuItem('edit-properties').click()
+    menuItem('parent').click()
+    expect(menu()).toBeNull()
+    const options = Array.from(document.querySelectorAll<HTMLElement>('[data-latm-parent-task]'))
+    // The selected tasks cannot be their own parent.
+    expect(options.map((el) => el.getAttribute('data-latm-parent-task')).filter(Boolean)).toEqual([target.ticketId])
+    options.at(-1)!.click()
+    await vi.runAllTimersAsync()
+    const [names, patchFor] = vi.mocked(ctx.mutations.bulkUpdateTaskFields).mock.calls[0]
+    expect([...names].sort()).toEqual(tasks.map((t) => t.originalName).sort())
+    expect(tasks.map((t) => (typeof patchFor === 'function' ? patchFor(t) : patchFor))).toEqual(
+      tasks.map(() => ({ parentTask: target.originalName }))
+    )
+  })
+
   it('leaves Project out where the bar does', () => {
     room = 200
     renderProjectHeader(container, ctx, project, projectViewState())
