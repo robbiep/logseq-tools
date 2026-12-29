@@ -22,16 +22,19 @@ export interface TaskLinkPlan {
 /** Whether two `project::` / `parent-task::` references name the same page (or are both unset). */
 export const sameRef = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
 
+/** What a project reference is shown and compared by: its ID, which survives a rename, else its name. */
+const projectIdOf = (ref: string) => parseEntityPageName(ref)?.ticketId ?? formatPageDisplayName(ref)
+
 /**
  * The warning to show before `parent` becomes the parent of `tasks` (T-21226): those in a project
  * other than the parent's leave it. `null` when none does; a task without a project leaves nothing.
+ * Projects are compared by ID, so a stale name left by a rename is not taken for another project.
  */
 export function parentOutsideProjectWarning(tasks: readonly TaskRecord[], parent: TaskRecord): string | null {
-  const leaving = tasks.filter((t) => t.project && !sameRef(t.project, parent.project))
+  const parentProject = parent.project && projectIdOf(parent.project)
+  const leaving = tasks.filter((t) => t.project && !sameRef(projectIdOf(t.project), parentProject))
   if (leaving.length === 0) return null
-  const projects = Array.from(
-    new Set(leaving.map((t) => parseEntityPageName(t.project)?.ticketId ?? formatPageDisplayName(t.project!)))
-  )
+  const projects = Array.from(new Set(leaving.map((t) => projectIdOf(t.project!))))
   const one = projects.length === 1
   const who = tasks.length === 1 ? 'this task' : `${leaving.length} of the ${tasks.length} selected tasks`
   return (

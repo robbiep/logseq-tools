@@ -42,12 +42,15 @@ export function openParentTaskPicker(
     actions?: PropertyDialogActions | null
   }
 ): () => void {
-  const { pop, close, reposition, attachGlobalListeners } = createBasePopover(
+  const { pop, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
     doc,
     anchor,
     'Select parent task',
     'latm-project-picker latm-parent-task-picker'
   )
+  /** Closes the open warning, if any: it must not outlive the picker, or it could still save. */
+  let closeWarning: (() => void) | null = null
+  onClose(() => closeWarning?.())
   const currentLower = opts.currentParent?.toLowerCase() ?? null
   const current = opts.tasks.find((t) => t.lowerName === currentLower) ?? null
   const tasks = current ? [current, ...opts.tasks.filter((t) => t !== current)] : opts.tasks
@@ -115,7 +118,7 @@ export function openParentTaskPicker(
         select()
         return
       }
-      openPickerClearConfirm(doc, btn, {
+      closeWarning = openPickerClearConfirm(doc, btn, {
         name: 'Parent',
         title: 'Set parent',
         confirmLabel: 'Set parent',

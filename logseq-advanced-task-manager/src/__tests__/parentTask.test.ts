@@ -15,7 +15,7 @@ import { renderEntityPropertiesTable } from '../ui/entityPropertiesTable'
 import { assignParentTask } from '../ui/entityPropertyDialogs'
 import { renderGroupedList } from '../ui/groupedList'
 import { openParentTaskPicker, PARENT_TASK_PICKER_CHUNK } from '../ui/parentTaskPicker'
-import { closeAllPopovers } from '../ui/popoverManager'
+import { closeAllPopovers, closePopoversAnchoredIn } from '../ui/popoverManager'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
 
@@ -64,6 +64,8 @@ describe('parentOutsideProjectWarning', () => {
 
   it('is null when no task leaves a project', () => {
     expect(parentOutsideProjectWarning([inProject(2, 'projects/(p-1) launch'), inProject(3, null)], parent)).toBeNull()
+    // The same project under the name it had before a rename.
+    expect(parentOutsideProjectWarning([inProject(2, 'Projects/(P-1) Old name')], parent)).toBeNull()
   })
 
   it('counts only the selected tasks that leave, and names their projects', () => {
@@ -184,6 +186,18 @@ describe('entry points', () => {
     document.querySelector<HTMLElement>('[data-latm-picker-clear-cancel]')!.click()
     expect(warning()).toBeUndefined()
     expect(document.activeElement).toBe(picker()!.querySelector('input'))
+    expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
+  })
+
+  it('closes the warning with the picker, e.g. when its page is left, so it can no longer save', () => {
+    container.appendChild(renderEntityPropertiesTable(ctx, child))
+    parentRow()!.click()
+    option('T-4').click()
+    const confirm = document.querySelector<HTMLElement>('[data-latm-picker-clear-confirm]')!
+    closePopoversAnchoredIn(container)
+    expect(picker()).toBeNull()
+    expect(warning()).toBeUndefined()
+    confirm.click()
     expect(ctx.mutations.updateTaskFields).not.toHaveBeenCalled()
   })
 
