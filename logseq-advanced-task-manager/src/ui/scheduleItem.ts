@@ -4,6 +4,7 @@
  */
 import type { CalendarItem } from '../model/calendarLayout'
 import { isDateOverdue } from '../model/dates'
+import { getProjectProgress, getSubtaskProgress } from '../model/hierarchy'
 import { parseTitleSegments } from '../model/pageIndex'
 import { classifySchedule, readSchedulePair, type SchedulePair } from '../model/scheduleSpan'
 import type { EntityRecord, ProjectRecord, StatusDefinition } from '../model/types'
@@ -21,6 +22,7 @@ import { openEntityContextMenu } from './entityContextMenu'
 import { renderEntityPillContent } from './entityPill'
 import { latestEntity, openEntityStatusDialog } from './entityPropertyDialogs'
 import { EntityTooltip, type TooltipLine } from './entityTooltip'
+import { createProgressBar } from './groupHeader'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 
 export function el<K extends keyof HTMLElementTagNameMap>(
@@ -78,11 +80,28 @@ function projectLabel(ctx: UiContext, entity: EntityRecord): string | null {
   return project ? `${project.ticketId} ${plainTitle(project.title)}` : entity.project
 }
 
+/** Elements other than items that show the hover card of an entity. */
+const HOVER_CARD_ATTR = 'data-latm-cal-card'
+const cardEntityOf = new WeakMap<Element, EntityRecord>()
+
+/** Shows the hover card of `entity` on `node` too, except on its icon buttons, which say what they do. */
+export function addHoverCard(node: HTMLElement, entity: EntityRecord): void {
+  node.setAttribute(HOVER_CARD_ATTR, '')
+  cardEntityOf.set(node, entity)
+}
+
+/** The element whose hover card shows while the pointer is on `target`. */
+function hoverCardAt(target: EventTarget | null): { node: HTMLElement; entity: EntityRecord } | null {
+  const node = asHostElement(target)?.closest<HTMLElement>(`.latm-cal-item, .latm-icon-btn, [${HOVER_CARD_ATTR}]`)
+  const entity = node && (itemOf.get(node)?.entity ?? cardEntityOf.get(node))
+  return node && entity ? { node, entity } : null
+}
+
 /** The hover card of items. */
 export const createItemTooltip = (doc: Document) => new EntityTooltip(doc, 'calendar-tooltip')
 
-/** `showDates`: for a layout where the item's place doesn't tell its dates. */
-function tooltipLines(ctx: UiContext, entity: EntityRecord, showDates: boolean): TooltipLine[] {
+/** The same in every layout. */
+function tooltipLines(ctx: UiContext, entity: EntityRecord): TooltipLine[] {
   const { doc, store } = ctx
   const { def, closed } = statusOf(ctx, entity)
   const heading = el(doc, 'div', 'latm-cal-tip-heading')
@@ -106,10 +125,15 @@ function tooltipLines(ctx: UiContext, entity: EntityRecord, showDates: boolean):
     lines.push(['Project', project ? createProjectPill(ctx, project) : entity.project])
   }
   const dates = entityDateRangeValues(entity)
-  if (showDates && !isDateRangeEmpty(dates)) {
-    const value = el(doc, 'span', 'latm-date-range latm-tabular-nums')
+  if (!isDateRangeEmpty(dates)) {
+    const value = el(doc, 'span', 'latm-cal-tip-value latm-date-range latm-tabular-nums')
     value.append(...createDateRangeContent(doc, { ...dates, dateFormat: store.dateFormat, iconSize: 0 }))
     lines.push(['Dates', value, isDateOverdue(dates.second, closed, undefined, store.dateFormat)])
+  }
+  const getProgress = entity.entityType === 'project' ? getProjectProgress : getSubtaskProgress
+  const progress = getProgress(entity.lowerName, store.getAllTasks(), store.settings)
+  if (entity.entityType === 'project' || progress.allCount > 0) {
+    lines.push(['Progress', createProgressBar(doc, progress).el])
   }
   return lines
 }
@@ -208,7 +232,7 @@ export function createItem(
   return root
 }
 
-/** Item interactions of everything in `root`, with `tooltip` as the hover card. */
+/** Item interactions of everything in `root`, with `tooltip` as the hover card, also of `addHoverCard`. */
 export function bindItemEvents(
   root: HTMLElement,
   ctx: UiContext,
@@ -216,8 +240,6 @@ export function bindItemEvents(
   opts: {
     /** The page is about to change. */
     beforeOpen?: () => void
-    /** The hover card has the dates too. */
-    showDates?: boolean
   } = {}
 ): void {
   const find = (target: EventTarget | null) => {
@@ -229,12 +251,13 @@ export function bindItemEvents(
     e.stopPropagation()
     if (asHostElement(e.target)?.closest('button, .latm-cal-item')) e.preventDefault()
   })
+  // Captured: buttons outside items handle their clicks themselves and stop them there.
+  root.addEventListener('click', () => tooltip.hide(), true)
   root.addEventListener('click', (e) => {
     e.stopPropagation()
     const found = find(e.target)
     if (!found) return
     e.preventDefault()
-    tooltip.hide()
     const status = asHostElement(e.target)!.closest<HTMLElement>('.latm-cal-status')
     if (status) {
       openEntityStatusDialog(ctx, found.entity, status)
@@ -254,16 +277,16 @@ export function bindItemEvents(
     openEntityContextMenu(ctx, found.entity, found.node, { at, fromPointer: e.button === 2 || e.ctrlKey })
   })
   root.addEventListener('mouseover', (e) => {
-    const found = find(e.target)
+    const card = hoverCardAt(e.target)
     // Moves within an item keep its card.
-    if (!found || found.node.contains(asHostElement(e.relatedTarget))) return
-    tooltip.schedule(found.node, () => tooltipLines(ctx, latestEntity(ctx, found.entity), opts.showDates === true), {
+    if (!card || hoverCardAt(e.relatedTarget)?.node === card.node) return
+    tooltip.schedule(card.node, () => tooltipLines(ctx, latestEntity(ctx, card.entity)), {
       x: e.clientX,
       y: e.clientY,
     })
   })
   root.addEventListener('mouseout', (e) => {
-    const node = asHostElement(e.target)?.closest('.latm-cal-item')
-    if (node && !node.contains(asHostElement(e.relatedTarget))) tooltip.hide()
+    const card = hoverCardAt(e.target)
+    if (card && hoverCardAt(e.relatedTarget)?.node !== card.node) tooltip.hide()
   })
 }

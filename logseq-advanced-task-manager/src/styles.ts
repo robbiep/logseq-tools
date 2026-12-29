@@ -7036,6 +7036,7 @@ ${tableLayoutCss()}
   height: 2px;
   margin-top: -1px;
   background: #ef4444;
+  opacity: 0.5;
   pointer-events: none;
 }
 
@@ -7533,8 +7534,7 @@ ${tableLayoutCss()}
   white-space: nowrap;
 }
 
-.latm-tl-side-line > [data-latm-cal-action^="add "],
-.latm-tl-progress-count {
+.latm-tl-side-line > [data-latm-cal-action^="add "] {
   margin-left: auto;
 }
 
@@ -7567,18 +7567,21 @@ ${tableLayoutCss()}
   width: 2px;
   margin-left: -1px;
   background: #ef4444;
+  opacity: 0.5;
   pointer-events: none;
 }
 
+/* Ends where the line starts: they would be darker where they overlap. */
 .latm-tl-now-dot {
   position: absolute;
-  bottom: -4px;
+  bottom: -1px;
   left: var(--latm-tl-now);
   width: 8px;
   height: 8px;
   margin-left: -4px;
   border-radius: 50%;
   background: #ef4444;
+  opacity: 0.5;
   pointer-events: none;
 }
 

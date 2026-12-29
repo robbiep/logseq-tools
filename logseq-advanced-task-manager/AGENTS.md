@@ -903,7 +903,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `savedViewsBar.ts`: saved view tabs & overflow menu
   - `scheduleFrame.ts`: T-21312 what the Calendar and Timeline have around their grids: toolbar, Unscheduled drawer, clock, focus and scroll kept across renders, cleanup.
     Their controls carry `data-latm-cal-action`, which is also how a control gets its focus back after a render
-  - `scheduleItem.ts`: T-21312 the items of the Calendar and Timeline: `createItem`, their hover card, and `bindItemEvents`, one set of delegated listeners per view (keep new item actions there)
+  - `scheduleItem.ts`: T-21312 the items of the Calendar and Timeline: `createItem`, their hover card (the same in every layout; `addHoverCard` shows it on other elements), and `bindItemEvents`, one set of delegated listeners per view (keep new item actions there)
   - `selectionController.ts`: `SelectionController`: shared checkbox multi-select engine for Tasks and Projects (toggle, `Shift+Click` range, drag-sweep, group select-all, `selectAll()` over the registered (= rendered, selectable) items for the bulk bars' **Select all** (`bulkSelectAll.ts`, `[data-latm-bulk-select-all]`), row-click-to-select, `Esc` / outside-click dismissal, `destroy()`, owner-keyed `bindSelectionController` / `destroySelectionController`);
     callers own the selection `Set`/anchor and their bulk bars;
     controllers are rebuilt per render, and a destroyed controller's `clear()` forwards to the live controller of the same `Set`, so async bulk actions (e.g. Clone, whose new pages re-render the list mid-operation) can clear through the controller they captured

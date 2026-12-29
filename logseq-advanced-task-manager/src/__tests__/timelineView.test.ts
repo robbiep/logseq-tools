@@ -336,11 +336,9 @@ describe('Tasks swimlanes', () => {
 })
 
 describe('Projects roadmap', () => {
-  it('has one row per project, in the order of the list, with its progress', () => {
+  it('has one row per project, in the order of the list, with its progress on the bar', () => {
     renderProjects()
     expect(laneLabels()).toEqual(['P-1 Alpha', 'P-2 Beta', 'P-3 Gamma'])
-    expect(lane('P-1 Alpha').textContent).toContain('1 / 4')
-    expect(lane('P-3 Gamma').textContent).toContain('0 / 0')
     // From Start to Target, or only the Target.
     expect(parseFloat(itemOf('P-1').style.width)).toBe(20 * 8)
     expect(itemOf('P-1').hasAttribute('data-latm-cal-milestone')).toBe(false)
@@ -447,13 +445,69 @@ describe('item interactions', () => {
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(trip.originalName, { status: 'In Progress' })
   })
 
-  it('has the dates in the hover card', () => {
-    renderHub()
-    itemOf('T-1').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+})
+
+describe('hover card', () => {
+  const lines = () =>
+    Array.from(q('[data-latm-mount="calendar-tooltip"]')?.children ?? [], (line) => line.textContent)
+  const hover = (node: Element) => {
+    node.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
     vi.advanceTimersByTime(400)
-    const lines = Array.from(q('[data-latm-mount="calendar-tooltip"]')!.children, (line) => line.textContent)
-    expect(lines.slice(0, 4)).toEqual(['T-1Trip', 'StatusTODO', 'PriorityHigh', 'ProjectP-1Alpha'])
-    expect(lines[4]).toMatch(/^Dates.*Dec 24.*Tomorrow$/)
+    return lines()
+  }
+  const leave = (node: Element, to: Element | null = null) =>
+    node.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: to }))
+
+  it('is the same in the Calendar', () => {
+    const child = task(6, 'Pack', { parentTask: trip.originalName, status: 'Complete' })
+    setup([...TASKS, child, task(7, 'Book', { parentTask: trip.originalName })])
+    renderHub()
+    const card = hover(itemOf('T-1'))
+    expect(card.slice(0, 4)).toEqual(['T-1Trip', 'StatusTODO', 'PriorityHigh', 'ProjectP-1Alpha'])
+    expect(card[4]).toMatch(/^Dates.*Dec 24.*Tomorrow$/)
+    expect(card[5]).toBe('Progress1/2')
+    renderHub({ taskViewMode: 'calendar', calendarMode: 'month' })
+    expect(lines()).toEqual([])
+    expect(hover(itemOf('T-1', '.latm-cal-month'))).toEqual(card)
+  })
+
+  it('has the progress of a project, and none for a task without subtasks', () => {
+    renderHub()
+    expect(hover(itemOf('T-1')).join()).not.toContain('Progress')
+    renderProjects()
+    expect(hover(itemOf('P-1'))).toContain('Progress1/4')
+  })
+
+  it.each([
+    ['a project row', () => renderProjects()],
+    ['a swimlane of a project', () => renderHub()],
+  ] as const)('shows on the name of %s', (_name, open) => {
+    open()
+    const name = inLane('P-1 Alpha', '.latm-group-title-btn')
+    const status = inLane('P-1 Alpha', '.latm-pill-status-btn')
+    const card = hover(name)
+    expect(card[0]).toBe('P-1Alpha')
+    expect(card.at(-1)).toBe('Progress1/4')
+    // It stays while the pointer moves over the name's parts, and goes with a click.
+    leave(name, status)
+    expect(lines()).toEqual(card)
+    status.click()
+    expect(lines()).toEqual([])
+    closeAllPopovers()
+    hover(name)
+    leave(name)
+    expect(lines()).toEqual([])
+  })
+
+  it('does not show on the buttons of a lane, or on groups that are no project', () => {
+    renderHub()
+    const name = inLane('P-1 Alpha', '.latm-group-title-btn')
+    const toggle = inLane('P-1 Alpha', '.latm-group-toggle')
+    hover(name)
+    leave(name, toggle)
+    expect(lines()).toEqual([])
+    expect(hover(toggle)).toEqual([])
+    expect(hover(inLane('Unassigned', '.latm-group-label'))).toEqual([])
   })
 })
 

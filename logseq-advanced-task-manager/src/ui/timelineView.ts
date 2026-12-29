@@ -58,7 +58,15 @@ import {
   startClock,
   type ScheduleViewState,
 } from './scheduleFrame'
-import { bindItemEvents, createItem, createItemTooltip, el, placeItems, type PlacedItem } from './scheduleItem'
+import {
+  addHoverCard,
+  bindItemEvents,
+  createItem,
+  createItemTooltip,
+  el,
+  placeItems,
+  type PlacedItem,
+} from './scheduleItem'
 
 /** Height of a sub-row and the space above and below them, px. */
 const TRACK_HEIGHT = 23
@@ -110,7 +118,9 @@ interface Lane {
   kind: 'swimlane' | 'project' | 'header'
   createSide: () => Node[]
   items: readonly PlacedItem[]
-  /** Projects only. */
+  /** The project its name stands for, which shows that project's hover card. */
+  project?: ProjectRecord | null
+  /** Of a project row, drawn on its bar. */
   progress?: ProgressStats
 }
 
@@ -132,8 +142,7 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
 
   const root = el(doc, 'div', 'latm-cal latm-tl')
   root.setAttribute('data-latm-tl-zoom', zoom)
-  // At most zoom levels, a bar's place doesn't tell its exact days.
-  bindItemEvents(root, ctx, tooltip, { showDates: true })
+  bindItemEvents(root, ctx, tooltip)
 
   const unscheduled = items.filter((item) => item.span.kind === 'unscheduled')
   const toolbar = createScheduleToolbar(doc, {
@@ -315,7 +324,9 @@ function createLaneSource(
   }
   const heading = (project: ProjectRecord): HTMLElement[] => {
     const { status, ticket, title } = createProjectHeading(ctx, project)
-    title.title = project.title
+    // The hover card tells the status and the whole title.
+    status.setAttribute('aria-label', status.title)
+    status.removeAttribute('title')
     return [named(status, `status ${project.lowerName}`), ticket, named(title, `open ${project.lowerName}`)]
   }
   const labelWithCount = (label: string, count: number) => [
@@ -338,6 +349,7 @@ function createLaneSource(
         key: group.key,
         label: group.label,
         kind: 'swimlane',
+        project: group.project,
         items: collapsedGroups.has(group.key) ? [] : placed(group.tasks),
         createSide: () => {
           const add = createGroupAddButton(ctx, group.label, () => getGroupTaskDefaults(group, list, settings))
@@ -374,20 +386,17 @@ function createLaneSource(
           ),
         ],
       }
-      const rows = group.projects.map((project): Lane => {
-        const progress = progressOf(project)
-        const count = el(doc, 'span', 'latm-group-count latm-tl-progress-count')
-        count.textContent = `${progress.completed} / ${progress.total}`
-        count.title = `${progress.percent}% completed`
-        return {
+      const rows = group.projects.map(
+        (project): Lane => ({
           key: project.lowerName,
           label: `${project.ticketId} ${project.title}`,
           kind: 'project',
+          project,
           items: placed([project]),
-          progress,
-          createSide: () => [line(...heading(project), count)],
-        }
-      })
+          progress: progressOf(project),
+          createSide: () => [line(...heading(project))],
+        })
+      )
       if (group.kind === 'all') return rows
       return collapsedGroups.has(key) ? [header] : [header, ...rows]
     })
@@ -466,6 +475,7 @@ function renderLane(ctx: UiContext, lane: Lane, range: DayRange, scale: Timeline
   const side = el(doc, 'div', 'latm-tl-side')
   const names = el(doc, 'div', 'latm-tl-names')
   names.append(...lane.createSide())
+  if (lane.project) addHoverCard(names, lane.project)
   side.appendChild(names)
 
   const track = el(doc, 'div', 'latm-tl-items')
