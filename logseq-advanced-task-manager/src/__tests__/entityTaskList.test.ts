@@ -408,6 +408,16 @@ describe.each(KINDS)('Subtasks display option on a %s page (T-21325)', (kind) =>
     expectNoGraphWrites()
   })
 
+  it('keeps keyboard focus on the picked option', () => {
+    mount(kind, [top, child, grandchild])
+    const flat = q('[data-latm-subtasks-opt="flat"]', open('display'))!
+    flat.focus()
+    flat.click()
+    expect(flat.isConnected).toBe(true)
+    expect(document.activeElement).toBe(flat)
+    expect(pressed()).toEqual(['Flat'])
+  })
+
   it.each(['list', 'table'])('the parent pill opens the parent picker, which changes and removes it (%s)', (layout) => {
     mount(kind, [top, child, grandchild])
     pick('display', `[data-latm-task-layout-opt="${layout}"]`)

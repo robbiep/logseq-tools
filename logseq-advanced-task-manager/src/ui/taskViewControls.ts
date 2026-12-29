@@ -579,7 +579,7 @@ export interface TaskDisplayPopoverOptions {
   onSortChanged?: () => void
   /** A layout or grouping was picked; runs after `onChanged` (close the popover, or render it again). */
   onChoice: () => void
-  /** Renders the popover again, after a sort or Subtasks change. */
+  /** Renders the popover again, after a sort change. */
   rerender: () => void
   /** Offers the Calendar layout: everywhere but the compact Hub, which has only Lists. */
   hasCalendar: boolean
@@ -696,22 +696,29 @@ export function renderTaskDisplayPopover(
   subGrid.className = 'latm-pop-grid-2'
   subGrid.setAttribute('role', 'group')
   subGrid.setAttribute('aria-label', 'Subtasks')
+  // Updated in place: rendering the popover again would drop keyboard focus from the picked button.
+  const syncSubtaskButtons: Array<() => void> = []
   for (const [val, label, nested] of [
     ['nested', 'Nested', true],
     ['flat', 'Flat', false],
   ] as const) {
-    const active = state.showSubtasks === nested
     const btn = doc.createElement('button')
     btn.type = 'button'
     btn.setAttribute('data-latm-subtasks-opt', val)
-    btn.setAttribute('aria-pressed', String(active))
-    btn.className = `latm-pop-grid-btn forbid-edit ${active ? 'latm-pop-grid-btn-active' : ''}`
+    btn.className = 'latm-pop-grid-btn forbid-edit'
     btn.textContent = label
+    const sync = () => {
+      const active = state.showSubtasks === nested
+      btn.setAttribute('aria-pressed', String(active))
+      btn.classList.toggle('latm-pop-grid-btn-active', active)
+    }
+    sync()
+    syncSubtaskButtons.push(sync)
     btn.addEventListener('click', () => {
       if (state.showSubtasks === nested) return
       state.showSubtasks = nested
+      for (const syncButton of syncSubtaskButtons) syncButton()
       opts.onChanged()
-      opts.rerender()
     })
     subGrid.appendChild(btn)
   }
