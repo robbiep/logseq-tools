@@ -553,11 +553,9 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       ; (displayPop.querySelector('[data-latm-group-opt="priority"]') as HTMLButtonElement).click()
 
     displayBtn.click()
-    const subChk = document.querySelector(
-      '[data-latm-mount="hub-popover"] input[type="checkbox"]'
-    ) as HTMLInputElement
-    subChk.checked = false
-    subChk.dispatchEvent(new Event('change'))
+    ;(document.querySelector(
+      '[data-latm-mount="hub-popover"] [data-latm-subtasks-opt="flat"]'
+    ) as HTMLButtonElement).click()
     closeActiveHubPopover()
 
     // Apply backlog statusGroup filter -> reveals "Save view" button in chips strip

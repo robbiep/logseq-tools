@@ -359,6 +359,68 @@ describe.each(KINDS)('a quick-add title on a %s page', (kind) => {
   })
 })
 
+describe.each(KINDS)('Subtasks display option on a %s page (T-21325)', (kind) => {
+  const top = row(kind, 1)
+  const child = row(kind, 2, { parentTask: top.originalName })
+  const grandchild = row(kind, 3, { parentTask: child.originalName })
+  const pressed = () =>
+    all('[data-latm-subtasks-opt][aria-pressed="true"]', open('display')).map((b) => b.textContent)
+  const parentOf = (ticket: string) =>
+    q(`.latm-task-row[data-latm-task-ticket="${ticket}"] [data-latm-row-parent]`)?.getAttribute('data-latm-row-parent') ??
+    null
+  /** The top row's parent: the page's own task on a Task page. */
+  const topParent = kind === 'task' ? parent.ticketId : null
+
+  it('starts Nested, with subtask toggles and no parent shown', () => {
+    mount(kind, [top, child, grandchild])
+    expect(pressed()).toEqual(['Nested'])
+    expect(tickets()).toEqual(['T-1'])
+    expect(all('[data-latm-subtask-toggle]')).toHaveLength(1)
+    expect(q('[data-latm-row-parent]')).toBeNull()
+    pick('display', '[data-latm-task-layout-opt="table"]')
+    expect(q('[data-latm-column="parent"]')).toBeNull()
+  })
+
+  it.each(['list', 'table'])('Flat puts every task on one level with its parent (%s), and is remembered', (layout) => {
+    mount(kind, [top, child, grandchild])
+    pick('display', `[data-latm-task-layout-opt="${layout}"]`)
+    pick('display', '[data-latm-subtasks-opt="flat"]')
+    expect(pressed()).toEqual(['Flat'])
+
+    const check = () => {
+      expect(tickets().sort()).toEqual(['T-1', 'T-2', 'T-3'])
+      expect(q('[data-latm-subtask-toggle]')).toBeNull()
+      expect(q('[data-latm-subtask-depth]')).toBeNull()
+      expect([parentOf('T-1'), parentOf('T-2'), parentOf('T-3')]).toEqual([topParent, 'T-1', 'T-2'])
+      expect(q('[data-latm-column="parent"]') !== null).toBe(layout === 'table')
+    }
+    check()
+    groupBy('priority')
+    check()
+    expect(savedView(kind).showSubtasks).toBe(false)
+    closeAllPopovers()
+    remount(kind)
+    check()
+
+    pick('display', '[data-latm-subtasks-opt="nested"]')
+    expect(tickets()).toEqual(['T-1'])
+    expect(q('[data-latm-row-parent]')).toBeNull()
+    expectNoGraphWrites()
+  })
+
+  it('shows a changed or renamed parent', () => {
+    mount(kind, [top, child, grandchild])
+    pick('display', '[data-latm-subtasks-opt="flat"]')
+    ctx.store.upsertLocalEntity({ ...ctx.store.getTask(grandchild.originalName)!, parentTask: top.originalName })
+    expect(parentOf('T-3')).toBe('T-1')
+    // Like `renameEntityTitle`: the page moves, then its subtasks' `parent-task::` follows.
+    const renamed = 'Tasks/(T-1) Renamed'
+    ctx.store.renameLocalEntity(top.originalName, renamed)
+    ctx.store.upsertLocalEntity({ ...ctx.store.getTask(grandchild.originalName)!, parentTask: renamed })
+    expect(q('.latm-task-row[data-latm-task-ticket="T-3"] [data-latm-row-parent]')!.textContent).toBe('T-1 Renamed')
+  })
+})
+
 describe('dragging', () => {
   const pointer = (type: string, y: number) => {
     const Ctor = (globalThis as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? MouseEvent
@@ -397,13 +459,8 @@ describe('dragging', () => {
     expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(moved.originalName, { status: target.status })
   })
 
-  /** Turns `Show nested subtasks` off. */
   const flatten = () => {
-    const chk = all('label', open('display'))
-      .find((l) => l.textContent!.includes('Show nested subtasks'))!
-      .querySelector('input')!
-    chk.checked = false
-    chk.dispatchEvent(new Event('change'))
+    pick('display', '[data-latm-subtasks-opt="flat"]')
     closeAllPopovers()
   }
 

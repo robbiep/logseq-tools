@@ -226,6 +226,31 @@ describe('Tasks Hub delegated row events and in-place patching (S6.7)', () => {
     expect(row('T-3')).not.toBe(sorted)
   })
 
+  it('shows the parent left of the project in a flat list, and declines when a title other rows show changes (T-21325)', () => {
+    state.showSubtasks = false
+    state.filter.groupBy = 'none'
+    renderTasksHub(container, ctx, state)
+    const slots = Array.from(row('T-3')!.querySelectorAll('[data-latm-row-prop]')).map((el) =>
+      el.getAttribute('data-latm-row-prop')
+    )
+    expect(slots.indexOf('parent')).toBe(slots.indexOf('project') - 1)
+    expect(row('T-3')!.querySelector('[data-latm-row-parent]')?.textContent).toBe('T-1 Parent')
+    expect(row('T-1')!.querySelector('[data-latm-row-prop="parent"]')).toBeNull()
+
+    // An edit that keeps the title patches the row, which still shows its parent.
+    const edit = asTaskUpdate(editTask(store, child.originalName, { priority: 'High' }))
+    expect(patchTasksHub(container, state, edit)).toBe(true)
+    expect(row('T-3')!.querySelector('[data-latm-row-parent]')?.textContent).toBe('T-1 Parent')
+
+    // A case-only rename keeps the page's lower name, so it arrives as a single-task change.
+    const renamed = asTaskUpdate(
+      editTask(store, parent.originalName, { title: 'PARENT', originalName: 'Tasks/(T-1) PARENT' })
+    )
+    expect(patchTasksHub(container, state, renamed)).toBe(false)
+    renderTasksHub(container, ctx, state)
+    expect(row('T-3')!.querySelector('[data-latm-row-parent]')?.textContent).toBe('T-1 PARENT')
+  })
+
   it('leaves a pane alone when a comment changes an entity of the other one', () => {
     state.activePane = 'projects'
     renderTasksHub(container, ctx, state)

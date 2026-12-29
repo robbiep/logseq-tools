@@ -57,7 +57,7 @@ export interface TaskDrop {
    */
   expandTargetParent?: boolean
   /**
-   * The list is flat (nested subtasks off), so its rows say nothing about parents: the drop changes
+   * The list is flat (Subtasks: Flat), so its rows say nothing about parents: the drop changes
    * the order and the group's value only.
    */
   keepParents?: boolean

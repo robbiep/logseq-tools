@@ -48,6 +48,7 @@ import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 export interface TaskViewControlState extends ViewSubModes {
   filter: FilterState
   taskViewMode?: TaskViewMode
+  /** Display → Subtasks: `true` = Nested, `false` = Flat (every task on one level, with its parent). */
   showSubtasks: boolean
   /** Show subtasks in the Closed status group (default `false`). */
   showClosedSubtasks?: boolean
@@ -578,7 +579,7 @@ export interface TaskDisplayPopoverOptions {
   onSortChanged?: () => void
   /** A layout or grouping was picked; runs after `onChanged` (close the popover, or render it again). */
   onChoice: () => void
-  /** Renders the popover again, after a sort change. */
+  /** Renders the popover again, after a sort or Subtasks change. */
   rerender: () => void
 }
 
@@ -681,19 +682,38 @@ export function renderTaskDisplayPopover(
     })
   )
 
-  const subRow = doc.createElement('label')
-  subRow.className = 'latm-pop-toggle-row'
-  const subTxt = doc.createElement('span')
-  subTxt.textContent = 'Show nested subtasks'
-  const subChk = doc.createElement('input')
-  subChk.type = 'checkbox'
-  subChk.checked = state.showSubtasks
-  subChk.addEventListener('change', () => {
-    state.showSubtasks = subChk.checked
-    opts.onChanged()
-  })
-  subRow.append(subTxt, subChk)
-  body.appendChild(subRow)
+  const subSec = doc.createElement('div')
+  subSec.className = 'latm-hub-pop-section'
+  const subLbl = doc.createElement('div')
+  subLbl.className = 'latm-hub-pop-label'
+  subLbl.textContent = 'Subtasks'
+  subSec.appendChild(subLbl)
+
+  const subGrid = doc.createElement('div')
+  subGrid.className = 'latm-pop-grid-2'
+  subGrid.setAttribute('role', 'group')
+  subGrid.setAttribute('aria-label', 'Subtasks')
+  for (const [val, label, nested] of [
+    ['nested', 'Nested', true],
+    ['flat', 'Flat', false],
+  ] as const) {
+    const active = state.showSubtasks === nested
+    const btn = doc.createElement('button')
+    btn.type = 'button'
+    btn.setAttribute('data-latm-subtasks-opt', val)
+    btn.setAttribute('aria-pressed', String(active))
+    btn.className = `latm-pop-grid-btn forbid-edit ${active ? 'latm-pop-grid-btn-active' : ''}`
+    btn.textContent = label
+    btn.addEventListener('click', () => {
+      if (state.showSubtasks === nested) return
+      state.showSubtasks = nested
+      opts.onChanged()
+      opts.rerender()
+    })
+    subGrid.appendChild(btn)
+  }
+  subSec.appendChild(subGrid)
+  body.appendChild(subSec)
 
   const closedSubRow = doc.createElement('label')
   closedSubRow.className = 'latm-pop-toggle-row'

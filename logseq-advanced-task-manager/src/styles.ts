@@ -4218,6 +4218,24 @@ body.latm-dragging-active,
   outline-offset: -2px;
 }
 
+/* A flat list's read-only parent task (T-21325): plain text next to the bordered project pill. */
+.latm-row-parent-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 154px;
+  padding: 2px 0;
+  overflow: hidden;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.latm-row-parent-pill svg {
+  flex-shrink: 0;
+}
+
 .latm-row-date-btn {
   display: inline-flex;
   align-items: center;
@@ -4405,6 +4423,7 @@ ${tableLayoutCss()}
 
 .latm-table-col-status,
 .latm-table-col-priority,
+.latm-table-col-parent,
 .latm-table-col-project,
 .latm-table-col-date {
   display: flex;
@@ -4414,6 +4433,21 @@ ${tableLayoutCss()}
 
 .latm-table-col-project .latm-row-proj-pill {
   max-width: 100%;
+}
+
+/* Read-only content, inset like the cell buttons so it lines up with its header title. */
+.latm-table-col-parent {
+  padding-inline: ${TABLE_CELL_INSET_PX}px;
+}
+
+.latm-table-col-parent .latm-row-parent-pill {
+  max-width: 100%;
+}
+
+.latm-table-parent-empty {
+  margin-inline-start: 3px;
+  color: var(--ls-secondary-text-color, #64748b);
+  font-size: 12px;
 }
 
 .latm-table-col-progress {
@@ -6698,6 +6732,11 @@ ${tableLayoutCss()}
 }
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-row-proj-pill {
+  max-width: 110px;
+  font-size: 10.5px;
+}
+
+:is(.latm-hub-compact, .latm-entity-compact) .latm-row-parent-pill {
   max-width: 110px;
   font-size: 10.5px;
 }
