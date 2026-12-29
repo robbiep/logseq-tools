@@ -16,10 +16,8 @@
  * clone and U-22 conversion mutations and the delete confirmation modals. Entries act on the record as cached when
  * they are chosen, not the one the trigger was rendered with.
  *
- * The menu is a `createBasePopover` (registered under `POPOVER_KEYS.picker`), so it is a
- * singleton, is replaced by the dialog it opens, and closes on outside click, `Esc` and unload.
- * Renderers call `closeEntityContextMenuIn(root)` before discarding a trigger, because a menu
- * must never outlive its anchor (a detached anchor would place the next dialog at 0,0).
+ * The popover, its keyboard navigation and its closing rules are `popoverMenu.ts`. Renderers call
+ * `closeEntityContextMenuIn(root)` before discarding a trigger.
  */
 
 import { getCustomPropertyDefsFor, readCustomPropertyValue } from '../model/customProperties'
@@ -30,7 +28,7 @@ import { resolveStatusDefinition } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { confirmConvertToPage, convertEntity } from './conversion'
-import { createCheckboxBox, CUSTOM_PROPERTY_TYPE_ICONS, openCustomPropertyEditor } from './customPropertyFields'
+import { CUSTOM_PROPERTY_TYPE_ICONS, openCustomPropertyEditor } from './customPropertyFields'
 import { isPointerClick } from './dom'
 import {
   latestEntity,
@@ -42,44 +40,21 @@ import {
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
-import { createBasePopover } from './pickers'
-import { closeAllPopovers, popoverKeyAround } from './popoverManager'
-import { toAnchorRect } from './popoverPosition'
+import { closePopoverMenuIn, openPopoverMenu, type PopoverMenuItem, type PopoverMenuOptions } from './popoverMenu'
 
-export interface EntityContextMenuOptions {
+export interface EntityContextMenuOptions extends Pick<PopoverMenuOptions, 'fromPointer' | 'at'> {
   /**
    * Detail page headers: "Show / Hide raw properties" replaces "Edit properties", and Delete
    * deletes the open page.
    */
   onEntityPage?: boolean
-  /** The trigger was clicked with the mouse: `Esc` does not focus it, nor does closing by a second click (T-21157). */
-  fromPointer?: boolean
-  /** Right-click: opens the menu here instead of below the trigger, also when it is open already. */
-  at?: { x: number; y: number }
 }
-
-/** Set on the trigger while its menu is open (keeps a hover-only handle visible, see `styles.ts`). */
-const OPEN_ATTR = 'data-latm-menu-open'
-
-let activeMenu: { anchor: HTMLElement; close: () => void } | null = null
 
 /** Closes the open menu if its trigger is inside `root` (call before re-rendering `root`). */
-export function closeEntityContextMenuIn(root: HTMLElement): void {
-  if (activeMenu && root.contains(activeMenu.anchor)) activeMenu.close()
-}
+export { closePopoverMenuIn as closeEntityContextMenuIn }
 
-interface MenuItem {
-  /** `data-latm-menu-item` value. */
-  id: string
-  label: string
-  icon: Node
-  danger?: boolean
-  /** Checkbox custom properties: current state, shown as a box. */
-  checked?: boolean
-  /** `run` swaps the menu's content instead of closing it (`submenu` shows a right arrow). */
-  nav?: 'submenu' | 'back'
-  /** `run` opens a modal, which the popover the trigger is in (a Calendar day's list) would cover. */
-  opensModal?: boolean
+/** A menu entry; `run` gets the record as cached when the entry is chosen. */
+interface MenuItem extends Omit<PopoverMenuItem, 'run'> {
   run: (entity: EntityRecord) => void
 }
 
@@ -201,86 +176,17 @@ export function openEntityContextMenu(
   opts: EntityContextMenuOptions = {}
 ): void {
   const { doc, store } = ctx
-  const wasOpenHere = activeMenu?.anchor === anchor
-  // A press on a drag handle fires no `mousedown` (the drag engine cancels its `pointerdown`),
-  // so popovers open elsewhere do not see it as an outside click: close them here, except the one
-  // the trigger is in (a Calendar day's list).
-  const hostKey = popoverKeyAround(anchor)
-  closeAllPopovers({ excludeKeys: hostKey ? [hostKey] : [] })
-  if (wasOpenHere && !opts.at) {
-    if (opts.fromPointer) anchor.blur()
-    return
-  }
-
   const entity = latestEntity(ctx, rendered)
-  const { at } = opts
-  const { pop, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
-    doc,
-    at ? { left: at.x, top: at.y, el: anchor } : toAnchorRect(anchor),
-    `${entity.ticketId} actions`,
-    'latm-context-menu',
-    // No second click closes a menu opened at the pointer, so any press outside does.
-    { mount: 'entity-context-menu', keepOpenOnSelector: at ? undefined : `[${OPEN_ATTR}]` }
-  )
-  pop.setAttribute('role', 'menu')
-
-  activeMenu = { anchor, close }
-  anchor.setAttribute(OPEN_ATTR, 'true')
-  if (anchor.hasAttribute('aria-expanded')) anchor.setAttribute('aria-expanded', 'true')
-  onClose(() => {
-    activeMenu = null
-    anchor.removeAttribute(OPEN_ATTR)
-    if (anchor.hasAttribute('aria-expanded')) anchor.setAttribute('aria-expanded', 'false')
+  const menu = openPopoverMenu(doc, anchor, {
+    ariaLabel: `${entity.ticketId} actions`,
+    mount: 'entity-context-menu',
+    fromPointer: opts.fromPointer,
+    at: opts.at,
   })
+  if (!menu) return
 
-  /** The focusable entries of the view on screen, in order. */
-  let buttons: HTMLButtonElement[] = []
-  const createItem = (item: MenuItem): HTMLButtonElement => {
-    const btn = doc.createElement('button')
-    btn.type = 'button'
-    btn.className = `latm-popover-item${item.danger ? ' latm-text-danger' : ''} forbid-edit`
-    btn.setAttribute('data-latm-menu-item', item.id)
-    btn.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox')
-    const label = doc.createElement('span')
-    label.className = 'latm-popover-item-label'
-    label.textContent = item.label
-    btn.append(item.icon, label)
-    if (item.checked !== undefined) {
-      btn.setAttribute('aria-checked', String(item.checked))
-      btn.appendChild(createCheckboxBox(doc, item.checked))
-    }
-    if (item.nav === 'submenu') {
-      btn.setAttribute('aria-haspopup', 'menu')
-      btn.appendChild(createUiIcon(doc, 'chevronRight', 14))
-    }
-    btn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      if (!item.nav) close()
-      if (item.opensModal) closeAllPopovers()
-      item.run(latestEntity(ctx, entity))
-    })
-    return btn
-  }
-
-  /** Replaces the menu's content with `sections` (divider between each), focusing one entry. */
-  const showView = (sections: MenuItem[][], focusIndex = 0) => {
-    buttons = []
-    pop.textContent = ''
-    for (const items of sections) {
-      const section = doc.createElement('div')
-      section.className = 'latm-popover-list latm-context-menu-section'
-      section.setAttribute('role', 'group')
-      for (const item of items) {
-        const btn = createItem(item)
-        buttons.push(btn)
-        section.appendChild(btn)
-      }
-      pop.appendChild(section)
-    }
-    reposition()
-    buttons[focusIndex].focus({ preventScroll: true })
-  }
+  const bind = (items: MenuItem[]): PopoverMenuItem[] =>
+    items.map((item) => ({ ...item, run: () => item.run(latestEntity(ctx, entity)) }))
 
   /** "Edit properties" submenu: a back row, then every property that applies to the entity. */
   const showProperties = () => {
@@ -291,26 +197,11 @@ export function openEntityContextMenu(
         customPropertyItem(ctx, latest, def, anchor)
       ),
     ]
-    const back: MenuItem = {
-      id: 'back',
-      label: 'Edit properties',
-      icon: createUiIcon(doc, 'chevronLeft', 14),
-      nav: 'back',
-      run: () => showActions('edit-properties'),
-    }
-    showView([[back], items], 1)
-    buttons[0].setAttribute('aria-label', 'Back to actions')
+    menu.showSubmenu('Edit properties', bind(items), () => showActions('edit-properties'))
   }
 
   /** "Copy" submenu (U-99): a back row, then Markdown, Markdown with properties, and page reference. */
   const showCopy = () => {
-    const back: MenuItem = {
-      id: 'back',
-      label: 'Copy',
-      icon: createUiIcon(doc, 'chevronLeft', 14),
-      nav: 'back',
-      run: () => showActions('copy'),
-    }
     const items: MenuItem[] = [
       {
         id: 'copy-markdown',
@@ -331,8 +222,7 @@ export function openEntityContextMenu(
         run: (e) => copyPageReference(ctx, e),
       },
     ]
-    showView([[back], items], 1)
-    buttons[0].setAttribute('aria-label', 'Back to actions')
+    menu.showSubmenu('Copy', bind(items), () => showActions('copy'))
   }
 
   const showActions = (focusItemId?: string) => {
@@ -397,44 +287,9 @@ export function openEntityContextMenu(
     }
     const allItems = [...main, ...convert, deleteItem]
     const focusIndex = focusItemId ? Math.max(0, allItems.findIndex((i) => i.id === focusItemId)) : 0
-    showView([main, convert, [deleteItem]], focusIndex)
+    menu.showView([bind(main), bind(convert), bind([deleteItem])], focusIndex)
   }
 
-  pop.addEventListener('keydown', (e) => {
-    // `Enter` / `Space` click the focused item natively; nothing reaches Logseq's shortcuts.
-    e.stopPropagation()
-    if (e.key === 'Tab') {
-      e.preventDefault()
-      close()
-      anchor.focus({ preventScroll: true })
-      return
-    }
-    const focused = doc.activeElement as HTMLButtonElement
-    const at = buttons.indexOf(focused)
-    const arrowTarget =
-      e.key === 'ArrowRight' && focused.hasAttribute('aria-haspopup')
-        ? focused
-        : e.key === 'ArrowLeft'
-          ? buttons.find((btn) => btn.getAttribute('data-latm-menu-item') === 'back')
-          : undefined
-    if (arrowTarget) {
-      e.preventDefault()
-      arrowTarget.click()
-      return
-    }
-    let next: number
-    if (e.key === 'ArrowDown') next = (at + 1) % buttons.length
-    else if (e.key === 'ArrowUp') next = at <= 0 ? buttons.length - 1 : at - 1
-    else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = buttons.length - 1
-    else return
-    e.preventDefault()
-    buttons[next].focus()
-  })
-
-  attachGlobalListeners(() => {
-    if (!opts.fromPointer) anchor.focus({ preventScroll: true })
-  })
   showActions()
 }
 

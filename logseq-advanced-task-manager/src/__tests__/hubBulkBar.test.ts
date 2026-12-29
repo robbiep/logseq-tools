@@ -19,7 +19,7 @@ describe('Hub bulk bar dock (T-21297)', () => {
     document.body.innerHTML = ''
   })
 
-  it('keeps the stuck offset in step with the height of the bar, e.g. when it wraps', () => {
+  it('keeps the stuck offset in step with the height of the bar, e.g. when fonts load', () => {
     const dock = createHubBulkBarDock(document)
     let height = 38
     Object.defineProperty(dock.host, 'offsetHeight', { get: () => height })
@@ -77,7 +77,8 @@ describe('Hub bulk bar dock (T-21297)', () => {
       expect(bars()).toHaveLength(1)
       const observed = () =>
         FakeResizeObserver.live().filter((o) => o.targets.some((t) => t.matches('.latm-bulk-bar-host')))
-      expect(observed()).toHaveLength(1)
+      // The dock's height and the bar's fit (T-21324).
+      expect(observed()).toHaveLength(2)
 
       // The Calendar has no selection, so the bar, which is not part of the list, must go with it.
       const viewAttr = pane === 'tasks' ? 'data-latm-task-view' : 'data-latm-proj-view'

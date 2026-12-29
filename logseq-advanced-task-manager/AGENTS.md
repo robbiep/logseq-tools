@@ -786,7 +786,7 @@ Preserve these contracts unless explicitly asked to change them:
     Generic classes: `latm-drag-source`, `latm-drag-source-secondary`, `latm-drag-ghost`, `latm-drag-kbd-grabbed`.
     Change shared drag behavior only here;
     never add pointer-session, ghost, indicator, auto-scroll or keyboard-grab code to a list
-  - `entityContextMenu.ts`: U-21 per-entity action menu
+  - `entityContextMenu.ts`: U-21 per-entity action menu, on `popoverMenu.ts` (`openPopoverMenu`: the menu popover, submenus and keyboard navigation shared with the bulk bars' `...` menu)
   - `entityHeaderShell.ts`: shared by `taskHeader.ts` / `projectHeader.ts`: controller registry (`clearEntityHeaderControllers`, the one teardown hosts call), card + identity row, inline title editor (the `<h1>` is a focusable `role="button"`, Enter/Space edits;
     the editor is a `<textarea>` sized by CSS alone: `.latm-entity-title-editor::after` repeats its text from `data-latm-title-text`, so code that sets its value must call `sync`), built-in pills (`renderEntityPills`);
     it also keeps keyboard focus on a custom checkbox row across re-renders (`capturePropsTableFocus`, also used by `entityRail.ts`)
@@ -888,8 +888,11 @@ Preserve these contracts unless explicitly asked to change them:
   - `projectReorder.ts`: F1.4 Projects pane adapter: `bindProjectReorder` per layout container (pane body or one group body, so drops never cross groups), keys are ticket IDs, before/after by vertical (rows) or horizontal (grid) midpoint, every arrow moves one slot;
     its cleanup is registered in `projectTableCleanups`
   - `hubBulkBar.ts`: `createHubBulkBarDock` (T-21297): zero-height sticky dock right after the views row (`.latm-hub-subbar`) holding the `.latm-bulk-bar-host` of the Tasks and Projects panes;
-    the bar stands on it and grows upwards, and a `ResizeObserver` publishes its height as `--latm-hub-bulk-bar-height` for the sticky offset. Detail pages use their own static host (`entityTasksSection.ts`)
-  - `projectSelection.ts`: Projects pane bulk bar on top of `SelectionController`
+    the bar stands on it, and a `ResizeObserver` publishes its height as `--latm-hub-bulk-bar-height` for the sticky offset. Detail pages use their own static host (`entityTasksSection.ts`)
+  - `bulkBar.ts`: `renderBulkBar` / `clearBulkBar` (T-21324): the one bulk action bar of tasks (`groupedList.ts`) and projects (`projectSelection.ts`); callers pass only their properties, Clone and Delete.
+    Always one line: it measures its width in each `BULK_BAR_STEP` and shows the first that fits the host's width, so a host must be as wide as the room it has (never shrink to the bar).
+    The last step's `...` menu (`BULK_MENU_MOUNT`) lists the same properties; while it is open `SelectionController` leaves `Esc` and outside presses to it
+  - `projectSelection.ts`: Projects pane selection and its bulk bar's actions, on top of `SelectionController`
   - `propertyActions.ts`: F1.6 dialog filter/open buttons and header action builders
   - `renamePopover.ts`
   - `richTitle.ts`: titles with clickable `[[Page]]` links

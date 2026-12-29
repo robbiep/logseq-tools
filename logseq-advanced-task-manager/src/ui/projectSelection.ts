@@ -1,16 +1,15 @@
 import type { ProjectRecord } from '../model/types'
 import { reportFailure } from '../reportFailure'
-import { createBulkSelectAllButton } from './bulkSelectAll'
+import { clearBulkBar, renderBulkBar, type BulkBarProperty } from './bulkBar'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import { dateRangeFieldsFor, entityDatesPatch } from './dateRange'
-import { createUiIcon } from './icons'
+import type { UiIconName } from './icons'
 import { openConfirmDeleteModal } from './modals'
 import { openLabelsPicker, openPriorityPicker } from './pickers'
 import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
-import { togglePicker } from './pickerToggle'
-import { stopEvents, toAnchorRect } from './popoverPosition'
+import { toAnchorRect } from './popoverPosition'
 import {
   bindSelectionController,
   destroySelectionController,
@@ -78,6 +77,10 @@ export function createProjectSelectionController(opts: {
     onChange: () => syncBulkBar(),
   })
 
+  selection.onDestroy(() => {
+    if (bulkBarHost) clearBulkBar(bulkBarHost)
+  })
+
   const getSelectedNames = (): string[] =>
     selection.getSelectedKeys().map((lower) => originalNames.get(lower) ?? lower)
 
@@ -85,66 +88,18 @@ export function createProjectSelectionController(opts: {
 
   const syncBulkBar = () => {
     if (!bulkBarHost) return
-    bulkBarHost.textContent = ''
     const selectedNames = getSelectedNames()
     if (selectedNames.length === 0) {
-      bulkBarHost.style.display = 'none'
+      clearBulkBar(bulkBarHost)
       return
     }
-    bulkBarHost.style.display = 'flex'
     const settings = store.settings
     const firstProject = store.getProject(selectedNames[0])
+    const properties: BulkBarProperty[] = []
+    const addProperty = (key: string, label: string, icon: UiIconName, open: BulkBarProperty['open']) =>
+      properties.push({ key, label, icon, open })
 
-    const bar = doc.createElement('div')
-    bar.className = 'latm-bulk-bar forbid-edit'
-    bar.setAttribute('data-latm-bulk-bar', 'true')
-    bar.setAttribute('role', 'toolbar')
-    bar.setAttribute('aria-label', 'Bulk edit selected projects')
-    stopEvents(bar, ['mousedown', 'mouseup', 'click'])
-
-    const countEl = doc.createElement('span')
-    countEl.className = 'latm-bulk-count latm-tabular-nums'
-    countEl.textContent = `${selectedNames.length} selected`
-    bar.appendChild(countEl)
-    bar.appendChild(createBulkSelectAllButton(doc, selection, 'projects'))
-
-    const addSep = () => {
-      const sep = doc.createElement('span')
-      sep.className = 'latm-bulk-sep'
-      bar.appendChild(sep)
-    }
-
-    const addActionBtn = (
-      actionKey: string,
-      label: string,
-      iconName: Parameters<typeof createUiIcon>[1],
-      onClick: (btn: HTMLButtonElement) => void,
-      extraClass?: string
-    ) => {
-      const btn = doc.createElement('button')
-      btn.type = 'button'
-      btn.className = `latm-bulk-btn forbid-edit ${extraClass ?? ''}`
-      btn.setAttribute('data-latm-bulk-action', actionKey)
-      btn.title = label
-      btn.appendChild(createUiIcon(doc, iconName, 12))
-      const span = doc.createElement('span')
-      span.textContent = label
-      btn.appendChild(span)
-      btn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      btn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        togglePicker(btn, `bulk:project:${actionKey}`, () => onClick(btn))
-      })
-      bar.appendChild(btn)
-    }
-
-    addSep()
-
-    addActionBtn('status', 'Status', 'status', (btn) => {
+    addProperty('status', 'Status', 'status', (btn) => {
       openStatusPopover(doc, toAnchorRect(btn), {
         entityType: 'project',
         statuses: settings.projectStatuses,
@@ -159,14 +114,14 @@ export function createProjectSelectionController(opts: {
       })
     })
 
-    addActionBtn('priority', 'Priority', 'flag', (btn) => {
+    addProperty('priority', 'Priority', 'flag', (btn) => {
       openPriorityPicker(doc, toAnchorRect(btn), firstProject?.priority ?? null, (prio) => {
         reportFailure(ctx, mutations.bulkUpdateProjectFields(selectedNames, { priority: prio }))
       })
     })
 
     // U-67: one Dates action, the dual picker on `Target`, seeded from the first selected project.
-    addActionBtn('dates', 'Dates', 'calendar', (btn) => {
+    addProperty('dates', 'Dates', 'calendar', (btn) => {
       const fields = dateRangeFieldsFor('project')
       openDateRangePicker(doc, toAnchorRect(btn), {
         first: { label: fields.firstLabel, currentRaw: firstProject?.startDate ?? null },
@@ -184,7 +139,7 @@ export function createProjectSelectionController(opts: {
       })
     })
 
-    addActionBtn('labels', 'Labels', 'tag', (btn) => {
+    addProperty('labels', 'Labels', 'tag', (btn) => {
       const records = selectedNames
         .map((n) => store.getProject(n))
         .filter((p): p is ProjectRecord => Boolean(p))
@@ -228,25 +183,23 @@ export function createProjectSelectionController(opts: {
       })
     })
 
-    addSep()
-
-    addActionBtn('clone', 'Clone', 'copy', () => {
-      const count = selectedNames.length
-      const plural = count === 1 ? '' : 's'
-      reportFailure(
-        ctx,
-        mutations.bulkCloneProjects(selectedNames).then(() => {
-          clearSelection()
-          ctx.showToast(`Cloned ${count} project${plural}`, 'info')
-        })
-      )
-    })
-
-    addActionBtn(
-      'delete',
-      'Delete',
-      'trash',
-      () => {
+    renderBulkBar(doc, bulkBarHost, {
+      entityType: 'project',
+      count: selectedNames.length,
+      selection,
+      properties,
+      onClone: () => {
+        const count = selectedNames.length
+        const plural = count === 1 ? '' : 's'
+        reportFailure(
+          ctx,
+          mutations.bulkCloneProjects(selectedNames).then(() => {
+            clearSelection()
+            ctx.showToast(`Cloned ${count} project${plural}`, 'info')
+          })
+        )
+      },
+      onDelete: () => {
         const count = selectedNames.length
         const plural = count === 1 ? '' : 's'
         openConfirmDeleteModal(ctx, {
@@ -260,34 +213,14 @@ export function createProjectSelectionController(opts: {
           },
         })
       },
-      'latm-bulk-btn-danger'
-    )
-
-    const clearBtn = doc.createElement('button')
-    clearBtn.type = 'button'
-    clearBtn.className = 'latm-icon-btn latm-bulk-clear-btn forbid-edit'
-    clearBtn.setAttribute('data-latm-bulk-clear', 'true')
-    clearBtn.title = 'Clear selection (Esc)'
-    clearBtn.setAttribute('aria-label', 'Clear selection')
-    clearBtn.appendChild(createUiIcon(doc, 'close', 12))
-    clearBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
     })
-    clearBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      clearSelection()
-    })
-    bar.appendChild(clearBtn)
-
-    bulkBarHost.appendChild(bar)
   }
 
   const controller: ProjectSelectionController = {
     beginRender(host) {
       selection.beginRender()
       originalNames = new Map()
+      if (bulkBarHost && bulkBarHost !== host) clearBulkBar(bulkBarHost)
       bulkBarHost = host
     },
 

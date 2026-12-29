@@ -34,7 +34,7 @@ import {
 import { reportFailure, showFailureToast } from '../reportFailure'
 import type { CreateTaskInput } from '../data/mutations'
 import { isCommentsOnlyChange, type TaskUpdatedChange } from '../data/store'
-import { createBulkSelectAllButton } from './bulkSelectAll'
+import { clearBulkBar, renderBulkBar, type BulkBarProperty } from './bulkBar'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import {
@@ -65,7 +65,7 @@ import {
   type DragReorderBinding,
 } from './dragReorder'
 import { closeEntityContextMenuIn, openEntityContextMenu } from './entityContextMenu'
-import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
+import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createTaskDragAdapter, LIST_SUBTASK_INDENT_PX } from './taskDragAdapter'
 import { createInlineTitleArea } from './inlineTitleCell'
 import { onDiscardInput } from './inputDiscard'
@@ -88,8 +88,7 @@ import {
   openProjectPicker,
 } from './pickers'
 import { openParentTaskPicker } from './parentTaskPicker'
-import { togglePicker } from './pickerToggle'
-import { stopEvents, toAnchorRect } from './popoverPosition'
+import { toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
 import {
   applyRowHeights,
@@ -503,10 +502,7 @@ export function renderGroupedList(
 
   if (groups.length === 0) {
     container.classList.remove('latm-has-selection')
-    if (opts.bulkBarHost) {
-      opts.bulkBarHost.textContent = ''
-      opts.bulkBarHost.style.display = 'none'
-    }
+    if (opts.bulkBarHost) clearBulkBar(opts.bulkBarHost)
     clearKeyboardGrab(doc, TASK_DRAG_SCOPE)
     const empty = doc.createElement('div')
     empty.className = 'latm-empty-state'
@@ -518,11 +514,6 @@ export function renderGroupedList(
   let bulkBarHost: HTMLElement
   if (opts.bulkBarHost) {
     bulkBarHost = opts.bulkBarHost
-    const externalHost = opts.bulkBarHost
-    activeCleanups.push(() => {
-      externalHost.textContent = ''
-      externalHost.style.display = 'none'
-    })
   } else {
     bulkBarHost = doc.createElement('div')
     bulkBarHost.className = 'latm-bulk-bar-host'
@@ -568,216 +559,158 @@ export function renderGroupedList(
   }
 
   const syncBulkBar = () => {
-    bulkBarHost.textContent = ''
     const selectedNames = getSelectedOriginalNames()
     if (selectedNames.length === 0) {
-      bulkBarHost.style.display = 'none'
+      clearBulkBar(bulkBarHost)
       return
     }
-    bulkBarHost.style.display = 'flex'
+    const properties: BulkBarProperty[] = []
+    const addProperty = (key: string, label: string, icon: UiIconName, open: BulkBarProperty['open']) =>
+      properties.push({ key, label, icon, open })
 
-    const bar = doc.createElement('div')
-    bar.className = 'latm-bulk-bar forbid-edit'
-    bar.setAttribute('data-latm-bulk-bar', 'true')
-    bar.setAttribute('role', 'toolbar')
-    bar.setAttribute('aria-label', 'Bulk edit selected tasks')
-    stopEvents(bar, ['mousedown', 'mouseup', 'click'])
-
-    const countEl = doc.createElement('span')
-    countEl.className = 'latm-bulk-count latm-tabular-nums'
-    countEl.textContent = `${selectedNames.length} selected`
-    bar.appendChild(countEl)
-    bar.appendChild(createBulkSelectAllButton(doc, selection, 'tasks'))
-
-    const addSep = () => {
-      const sep = doc.createElement('span')
-      sep.className = 'latm-bulk-sep'
-      bar.appendChild(sep)
-    }
-
-    const makeActionBtn = (
-      actionKey: string,
-      label: string,
-      iconName: Parameters<typeof createUiIcon>[1],
-      onClick: (btn: HTMLButtonElement) => void,
-      extraClass?: string
-    ) => {
-      const btn = doc.createElement('button')
-      btn.type = 'button'
-      btn.className = `latm-bulk-btn forbid-edit ${extraClass ?? ''}`
-      btn.setAttribute('data-latm-bulk-action', actionKey)
-      btn.title = label
-      btn.appendChild(createUiIcon(doc, iconName, 12))
-      const span = doc.createElement('span')
-      span.textContent = label
-      btn.appendChild(span)
-      btn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
+    addProperty('status', 'Status', 'status', (btn) => {
+      const firstTask = store.getTask(selectedNames[0])
+      openStatusPopover(doc, toAnchorRect(btn), {
+        entityType: 'task',
+        statuses: settings.taskStatuses,
+        statusGroups: settings.taskStatusGroups,
+        currentStatus: firstTask?.status ?? '',
+        onSelect: (nextStatus) => {
+          reportFailure(
+            ctx,
+            mutations.bulkUpdateTaskFields(selectedNames, { status: nextStatus })
+          )
+        },
       })
-      btn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        togglePicker(btn, `bulk:task:${actionKey}`, () => onClick(btn))
+    })
+
+    addProperty('priority', 'Priority', 'flag', (btn) => {
+      const firstTask = store.getTask(selectedNames[0])
+      openPriorityPicker(doc, toAnchorRect(btn), firstTask?.priority ?? null, (prio) => {
+        reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { priority: prio }))
       })
-      return btn
-    }
+    })
 
-    addSep()
-
-    bar.appendChild(
-      makeActionBtn('status', 'Status', 'status', (btn) => {
+    if (!opts.lockedProjectName) {
+      addProperty('project', 'Project', 'project', (btn) => {
         const firstTask = store.getTask(selectedNames[0])
-        openStatusPopover(doc, toAnchorRect(btn), {
-          entityType: 'task',
-          statuses: settings.taskStatuses,
-          statusGroups: settings.taskStatusGroups,
-          currentStatus: firstTask?.status ?? '',
-          onSelect: (nextStatus) => {
+        openProjectPicker(doc, toAnchorRect(btn), {
+          projects: store.getAllProjects(),
+          currentProject: firstTask?.project ?? null,
+          settings,
+          onSelect: (projName) => {
             reportFailure(
               ctx,
-              mutations.bulkUpdateTaskFields(selectedNames, { status: nextStatus })
+              mutations.bulkUpdateTaskFields(selectedNames, { project: projName })
+            )
+          },
+          onCreateNewProject: (title) => {
+            reportFailure(
+              ctx,
+              createProjectInline(ctx, title).then(async (created) => {
+                if (created) {
+                  await mutations.bulkUpdateTaskFields(selectedNames, {
+                    project: created.originalName,
+                  })
+                }
+              })
             )
           },
         })
       })
-    )
-
-    bar.appendChild(
-      makeActionBtn('priority', 'Priority', 'flag', (btn) => {
-        const firstTask = store.getTask(selectedNames[0])
-        openPriorityPicker(doc, toAnchorRect(btn), firstTask?.priority ?? null, (prio) => {
-          reportFailure(ctx, mutations.bulkUpdateTaskFields(selectedNames, { priority: prio }))
-        })
-      })
-    )
-
-    if (!opts.lockedProjectName) {
-      bar.appendChild(
-        makeActionBtn('project', 'Project', 'project', (btn) => {
-          const firstTask = store.getTask(selectedNames[0])
-          openProjectPicker(doc, toAnchorRect(btn), {
-            projects: store.getAllProjects(),
-            currentProject: firstTask?.project ?? null,
-            settings,
-            onSelect: (projName) => {
-              reportFailure(
-                ctx,
-                mutations.bulkUpdateTaskFields(selectedNames, { project: projName })
-              )
-            },
-            onCreateNewProject: (title) => {
-              reportFailure(
-                ctx,
-                createProjectInline(ctx, title).then(async (created) => {
-                  if (created) {
-                    await mutations.bulkUpdateTaskFields(selectedNames, {
-                      project: created.originalName,
-                    })
-                  }
-                })
-              )
-            },
-          })
-        })
-      )
     }
 
     // T-21226: offers only tasks that can be the parent of the whole selection.
-    bar.appendChild(
-      makeActionBtn('parent', 'Parent', 'subtask', (btn) => {
-        const selected = selectedNames.flatMap((name) => store.getTask(name) ?? [])
-        openParentTaskPicker(doc, toAnchorRect(btn), {
-          tasks: getParentTaskCandidates(store.getAllTasks(), selected, settings),
-          currentParent: selected[0]?.parentTask ?? null,
-          settings,
-          warningFor: (parent) =>
-            parentOutsideProjectWarning(
-              selected.map((t) => latestEntity(ctx, t)),
-              latestEntity(ctx, parent)
-            ),
-          onSelect: (parent) => reportFailure(ctx, assignParentTask(ctx, selectedNames, parent)),
-        })
+    addProperty('parent', 'Parent', 'subtask', (btn) => {
+      const selected = selectedNames.flatMap((name) => store.getTask(name) ?? [])
+      openParentTaskPicker(doc, toAnchorRect(btn), {
+        tasks: getParentTaskCandidates(store.getAllTasks(), selected, settings),
+        currentParent: selected[0]?.parentTask ?? null,
+        settings,
+        warningFor: (parent) =>
+          parentOutsideProjectWarning(
+            selected.map((t) => latestEntity(ctx, t)),
+            latestEntity(ctx, parent)
+          ),
+        onSelect: (parent) => reportFailure(ctx, assignParentTask(ctx, selectedNames, parent)),
       })
-    )
+    })
 
     // U-67: one Dates action, the dual picker on `Due`, seeded from the first selected task.
-    bar.appendChild(
-      makeActionBtn('dates', 'Dates', 'calendar', (btn) => {
-        const firstTask = store.getTask(selectedNames[0])
-        const fields = dateRangeFieldsFor('task')
-        openDateRangePicker(doc, toAnchorRect(btn), {
-          first: { label: fields.firstLabel, currentRaw: firstTask?.scheduled ?? null },
-          second: { label: fields.secondLabel, currentRaw: firstTask?.due ?? null },
-          initialSide: 'second',
-          dateFormat: store.dateFormat,
-          startOfWeek: store.startOfWeek,
-          // Applied to each selected item's own dates, so all keep their times and durations.
-          onChange: (_patch, edits) => {
-            reportFailure(
-              ctx,
-              mutations.bulkUpdateTaskFields(selectedNames, (item) => entityDatesPatch(item, edits, store.dateFormat))
-            )
-          },
-        })
-      })
-    )
-
-    bar.appendChild(
-      makeActionBtn('labels', 'Labels', 'tag', (btn) => {
-        const selectedTaskRecords = selectedNames
-          .map((n) => store.getTask(n))
-          .filter((t): t is TaskRecord => Boolean(t))
-        // Common labels present on ALL selected tasks
-        let commonLabels: string[] = []
-        if (selectedTaskRecords.length > 0) {
-          commonLabels = selectedTaskRecords[0].labels.filter((lbl) =>
-            selectedTaskRecords.every((t) =>
-              t.labels.some((other) => other.toLowerCase() === lbl.toLowerCase())
-            )
+    addProperty('dates', 'Dates', 'calendar', (btn) => {
+      const firstTask = store.getTask(selectedNames[0])
+      const fields = dateRangeFieldsFor('task')
+      openDateRangePicker(doc, toAnchorRect(btn), {
+        first: { label: fields.firstLabel, currentRaw: firstTask?.scheduled ?? null },
+        second: { label: fields.secondLabel, currentRaw: firstTask?.due ?? null },
+        initialSide: 'second',
+        dateFormat: store.dateFormat,
+        startOfWeek: store.startOfWeek,
+        // Applied to each selected item's own dates, so all keep their times and durations.
+        onChange: (_patch, edits) => {
+          reportFailure(
+            ctx,
+            mutations.bulkUpdateTaskFields(selectedNames, (item) => entityDatesPatch(item, edits, store.dateFormat))
           )
-        }
-        let prevSelected = new Set(commonLabels.map((l) => l.toLowerCase()))
-
-        openLabelsPicker(doc, toAnchorRect(btn), {
-          selectedLabels: commonLabels,
-          availableLabels: Array.from(store.allLabels),
-          labelColors: settings.labelColors,
-          onLabelColorChange: labelColorSaver(ctx),
-          // A rename/delete already rewrote every task: only follow it here.
-          edit: labelEditHandlers(ctx, {
-            onSelectionEdited: (next) => {
-              prevSelected = new Set(next.map((l) => l.toLowerCase()))
-            },
-          }),
-          onChange: (nextLabels) => {
-            const nextLowerMap = new Map<string, string>()
-            for (const l of nextLabels) {
-              nextLowerMap.set(l.toLowerCase(), l)
-            }
-            for (const [lower, orig] of nextLowerMap.entries()) {
-              if (!prevSelected.has(lower)) {
-                reportFailure(ctx, mutations.bulkModifyTaskLabels(selectedNames, { add: orig }))
-              }
-            }
-            for (const prevLower of prevSelected) {
-              if (!nextLowerMap.has(prevLower)) {
-                reportFailure(
-                  ctx,
-                  mutations.bulkModifyTaskLabels(selectedNames, { remove: prevLower })
-                )
-              }
-            }
-            prevSelected = new Set(nextLowerMap.keys())
-          },
-        })
+        },
       })
-    )
+    })
 
-    addSep()
+    addProperty('labels', 'Labels', 'tag', (btn) => {
+      const selectedTaskRecords = selectedNames
+        .map((n) => store.getTask(n))
+        .filter((t): t is TaskRecord => Boolean(t))
+      // Common labels present on ALL selected tasks
+      let commonLabels: string[] = []
+      if (selectedTaskRecords.length > 0) {
+        commonLabels = selectedTaskRecords[0].labels.filter((lbl) =>
+          selectedTaskRecords.every((t) =>
+            t.labels.some((other) => other.toLowerCase() === lbl.toLowerCase())
+          )
+        )
+      }
+      let prevSelected = new Set(commonLabels.map((l) => l.toLowerCase()))
 
-    bar.appendChild(
-      makeActionBtn('clone', 'Clone', 'copy', () => {
+      openLabelsPicker(doc, toAnchorRect(btn), {
+        selectedLabels: commonLabels,
+        availableLabels: Array.from(store.allLabels),
+        labelColors: settings.labelColors,
+        onLabelColorChange: labelColorSaver(ctx),
+        // A rename/delete already rewrote every task: only follow it here.
+        edit: labelEditHandlers(ctx, {
+          onSelectionEdited: (next) => {
+            prevSelected = new Set(next.map((l) => l.toLowerCase()))
+          },
+        }),
+        onChange: (nextLabels) => {
+          const nextLowerMap = new Map<string, string>()
+          for (const l of nextLabels) {
+            nextLowerMap.set(l.toLowerCase(), l)
+          }
+          for (const [lower, orig] of nextLowerMap.entries()) {
+            if (!prevSelected.has(lower)) {
+              reportFailure(ctx, mutations.bulkModifyTaskLabels(selectedNames, { add: orig }))
+            }
+          }
+          for (const prevLower of prevSelected) {
+            if (!nextLowerMap.has(prevLower)) {
+              reportFailure(
+                ctx,
+                mutations.bulkModifyTaskLabels(selectedNames, { remove: prevLower })
+              )
+            }
+          }
+          prevSelected = new Set(nextLowerMap.keys())
+        },
+      })
+    })
+
+    renderBulkBar(doc, bulkBarHost, {
+      entityType: 'task',
+      count: selectedNames.length,
+      selection,
+      properties,
+      onClone: () => {
         const count = selectedNames.length
         const plural = count === 1 ? '' : 's'
         reportFailure(
@@ -787,50 +720,21 @@ export function renderGroupedList(
             ctx.showToast(`Cloned ${count} task${plural}`, 'info')
           })
         )
-      })
-    )
-
-    bar.appendChild(
-      makeActionBtn(
-        'delete',
-        'Delete',
-        'trash',
-        () => {
-          const count = selectedNames.length
-          openConfirmDeleteModal(ctx, {
-            title: `Delete ${count} task${count === 1 ? '' : 's'}?`,
-            message: `Are you sure you want to delete ${count} selected task${count === 1 ? '' : 's'}? Any direct subtasks will be re-parented automatically.`,
-            confirmLabel: `Delete ${count} Task${count === 1 ? '' : 's'}`,
-            onConfirm: async () => {
-              await mutations.bulkDeleteTasks(selectedNames)
-              selection.clear()
-              ctx.showToast(`Deleted ${count} task${count === 1 ? '' : 's'}`, 'info')
-            },
-          })
-        },
-        'latm-bulk-btn-danger'
-      )
-    )
-
-    const clearBtn = doc.createElement('button')
-    clearBtn.type = 'button'
-    clearBtn.className = 'latm-icon-btn latm-bulk-clear-btn forbid-edit'
-    clearBtn.setAttribute('data-latm-bulk-clear', 'true')
-    clearBtn.title = 'Clear selection (Esc)'
-    clearBtn.setAttribute('aria-label', 'Clear selection')
-    clearBtn.appendChild(createUiIcon(doc, 'close', 12))
-    clearBtn.addEventListener('mousedown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
+      },
+      onDelete: () => {
+        const count = selectedNames.length
+        openConfirmDeleteModal(ctx, {
+          title: `Delete ${count} task${count === 1 ? '' : 's'}?`,
+          message: `Are you sure you want to delete ${count} selected task${count === 1 ? '' : 's'}? Any direct subtasks will be re-parented automatically.`,
+          confirmLabel: `Delete ${count} Task${count === 1 ? '' : 's'}`,
+          onConfirm: async () => {
+            await mutations.bulkDeleteTasks(selectedNames)
+            selection.clear()
+            ctx.showToast(`Deleted ${count} task${count === 1 ? '' : 's'}`, 'info')
+          },
+        })
+      },
     })
-    clearBtn.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      selection.clear()
-    })
-    bar.appendChild(clearBtn)
-
-    bulkBarHost.appendChild(bar)
   }
 
   // Checkbox multi-select (toggle, Shift+Click range, drag-sweep, group select-all, Escape and
@@ -854,6 +758,7 @@ export function renderGroupedList(
       opts.onSelectionChange?.()
     },
   })
+  selection.onDestroy(() => clearBulkBar(bulkBarHost))
   activeCleanups.push(() => selection.destroy())
 
   {
