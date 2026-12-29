@@ -828,6 +828,8 @@ Preserve these contracts unless explicitly asked to change them:
     `tasksHub.ts` binds one per Tasks/Projects pane body, enabled only for grouped Table views, and keeps the last position per pane across full Hub re-renders;
     `entityTasksSection.ts` binds one per section, for ungrouped tables too
   - `headerPropertiesRegion.ts`: RED-3 Default-width header properties region: single-line pills or the Properties table beside the anchored table toggle, RED-4 `▸ Properties` toggle, RED-6 side panel button `createSidePanelToggle`; see its module comment
+  - `hubBulkBar.ts`: `createHubBulkBarDock` (T-21297): zero-height sticky dock right after the views row (`.latm-hub-subbar`) holding the `.latm-bulk-bar-host` of the Tasks and Projects panes;
+    the bar stands on it and grows upwards, and a `ResizeObserver` publishes its height as `--latm-hub-bulk-bar-height` for the sticky offset. Detail pages use their own static host (`entityTasksSection.ts`)
   - `hubSearchEscape.ts`: T-21236, T-21284: the only `Esc` handling of the Hub topbar search and the detail pages' Tasks / Subtasks card search, whose inputs carry `HUB_SEARCH_INPUT_ATTR`;
     focused or not, as the lowest layer;
     its window-capture listener must see every other open layer, so a new `Esc`-handled UI must register in `popoverManager`, match `OVERLAY_CONTEXT_SELECTOR`, or be added to `isEscapeClaimed`;

@@ -6375,6 +6375,35 @@ ${tableLayoutCss()}
   pointer-events: none;
 }
 
+/* Tasks Hub: the bar stands on the bottom edge of the views row and grows upwards when it wraps, so
+   it never covers the first rows. The height is set by ui/hubBulkBar.ts; without it the bar would
+   stick above the visible area. */
+.latm-hub-bulk-dock {
+  display: flex;
+  position: sticky;
+  top: calc(8px + var(--latm-hub-bulk-bar-height, 0px));
+  z-index: 25;
+  height: 0;
+  padding: 0 16px;
+  overflow: visible;
+  justify-content: center;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.latm-hub-bulk-dock > .latm-bulk-bar-host {
+  position: static;
+  flex: 0 1 auto;
+  min-width: 0;
+  block-size: auto;
+  height: auto;
+  padding: 0 0 2px;
+}
+
+.latm-hub-bulk-dock .latm-bulk-bar {
+  margin-top: 0;
+}
+
 .latm-bulk-bar {
   display: inline-flex;
   flex-wrap: wrap;
@@ -6719,7 +6748,7 @@ ${tableLayoutCss()}
   font-size: 13px;
 }
 
-.latm-hub-compact .latm-bulk-bar-host {
+.latm-hub-compact .latm-hub-bulk-dock {
   padding: 0 8px;
 }
 
