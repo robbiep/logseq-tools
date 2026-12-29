@@ -1111,7 +1111,7 @@ html.latm-entity-route-pending ${NATIVE_MAIN_PAGE_SECTIONS} {
 
 /* Long lists scroll: rows keep their height instead of shrinking to fit. (Not the Selected rows'
    items: they shrink in width to leave room for the remove button.) */
-.latm-task-link-picker .latm-popover-list > .latm-popover-item {
+:is(.latm-task-link-picker, .latm-parent-task-picker) .latm-popover-list > .latm-popover-item {
   flex-shrink: 0;
 }
 
@@ -4178,6 +4178,7 @@ body.latm-dragging-active,
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
 }
 
+/* A task row's project pill, and a flat list's parent task pill (T-21325). */
 .latm-row-proj-pill {
   position: relative;
   display: inline-flex;
@@ -4407,6 +4408,7 @@ ${tableLayoutCss()}
 
 .latm-table-col-status,
 .latm-table-col-priority,
+.latm-table-col-parent,
 .latm-table-col-project,
 .latm-table-col-date {
   display: flex;
@@ -4414,7 +4416,7 @@ ${tableLayoutCss()}
   min-width: 0;
 }
 
-.latm-table-col-project .latm-row-proj-pill {
+:is(.latm-table-col-parent, .latm-table-col-project) .latm-row-proj-pill {
   max-width: 100%;
 }
 
@@ -6376,6 +6378,35 @@ ${tableLayoutCss()}
   pointer-events: none;
 }
 
+/* Tasks Hub: the bar stands on the bottom edge of the views row and grows upwards when it wraps, so
+   it never covers the first rows. The height is set by ui/hubBulkBar.ts; without it the bar would
+   stick above the visible area. */
+.latm-hub-bulk-dock {
+  display: flex;
+  position: sticky;
+  top: calc(8px + var(--latm-hub-bulk-bar-height, 0px));
+  z-index: 25;
+  height: 0;
+  padding: 0 16px;
+  overflow: visible;
+  justify-content: center;
+  align-items: flex-end;
+  pointer-events: none;
+}
+
+.latm-hub-bulk-dock > .latm-bulk-bar-host {
+  position: static;
+  flex: 0 1 auto;
+  min-width: 0;
+  block-size: auto;
+  height: auto;
+  padding: 0 0 2px;
+}
+
+.latm-hub-bulk-dock .latm-bulk-bar {
+  margin-top: 0;
+}
+
 .latm-bulk-bar {
   display: inline-flex;
   flex-wrap: wrap;
@@ -6720,7 +6751,7 @@ ${tableLayoutCss()}
   font-size: 13px;
 }
 
-.latm-hub-compact .latm-bulk-bar-host {
+.latm-hub-compact .latm-hub-bulk-dock {
   padding: 0 8px;
 }
 
@@ -7814,6 +7845,11 @@ ${timelineMetricsCss()}
   gap: 1px;
 }
 
+/* The rows below the divider read as one list. */
+.latm-props-section + .latm-props-section {
+  margin-top: 1px;
+}
+
 .latm-props-row {
   display: grid;
   grid-template-columns: var(--latm-props-label-width, 120px) minmax(0, 1fr);
@@ -8044,11 +8080,16 @@ ${timelineMetricsCss()}
   color: #fff;
 }
 
-.latm-cprop-node-multiple {
+.latm-cprop-check {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+}
+
+/* Only the box and its text are clickable, not the rest of the card's width. */
+.latm-cprop-card > .latm-cprop-check {
+  align-self: flex-start;
 }
 
 .latm-cprop-page-filter {

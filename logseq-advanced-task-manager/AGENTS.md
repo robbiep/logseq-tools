@@ -793,9 +793,10 @@ Preserve these contracts unless explicitly asked to change them:
     the editor is a `<textarea>` sized by CSS alone: `.latm-entity-title-editor::after` repeats its text from `data-latm-title-text`, so code that sets its value must call `sync`), built-in pills (`renderEntityPills`);
     it also keeps keyboard focus on a custom checkbox row across re-renders (`capturePropsTableFocus`, also used by `entityRail.ts`)
   - `entityPill.ts`: inline pill content & tooltip rows
-  - `entityPropertiesTable.ts`: RED-2 unified single-column Properties table shared by the redesigned detail layouts: built-in rows `Status → Priority → Project (Tasks) → Dates → Labels`, hairline divider, custom rows from `listEntityCustomPropertyRows` (`model/customProperties.ts`;
+  - `entityPropertiesTable.ts`: RED-2 unified single-column Properties table shared by the redesigned detail layouts: built-in rows `Status → Priority → Project (Tasks) → Dates → Labels`, hairline divider, built-in rows without a header pill (`NO_PILL_PROPERTY_ROWS`: `Parent`, Tasks; add new pill-less built-ins there), custom rows from `listEntityCustomPropertyRows` (`model/customProperties.ts`;
     U-43 unmapped last), session-only `+ N empty` / `Hide N empty` toggle owned by the caller (`showEmpty` + `onToggleShowEmpty`;
-    empty = `isCustomPropertyValueEmpty`, unchecked checkboxes included);
+    empty = `isCustomPropertyValueEmpty`, unchecked checkboxes included;
+    a definition's `hideWhenEmpty: false` keeps its empty row out of the toggle and its count);
     rows open the `entityPropertyDialogs.ts` openers / `openCustomPropertyEditor` for `latestEntity`;
     Page link values reuse `createPageLinksList` from `customPropertyFields.ts`;
     the Labels / select / multi-select / Page link rows are single fitted lines (RED-8, `propsRowFit.ts`: `fitLabelPills` with a 10-character `minChars`, room read from the live value cell, no per-chip width / chip count / character caps;
@@ -816,13 +817,15 @@ Preserve these contracts unless explicitly asked to change them:
     the headers pass only their session state (`ui`) and `scope()` (tasks, project, parent);
     below 560px `TASKS_SECTION_NARROW_RULES` drop the Filter / Display / Add labels, the compact header (`ENTITY_COMPACT_HEADER_RULES`, below 350px) starts the progress track at 44px, and at any width the track shrinks away before the `completed / total` count is cut
   - `entityTooltip.ts`: delayed hover card of inline pills and Calendar / Timeline items
+  - `externalLink.ts`: `createExternalLink`, the only way to render an external URL:
+    it opens the URL safely and adds the **Copy link** right-click menu (T-21321, `linkContextMenu.ts`), so never build an `<a href>` for a URL yourself
   - `fitDom.ts`: DOM helpers shared by the fits: `px`, `chromeOf`, `measurerForStyle`, `observeElementResize`, `observeRowOf`, `describeMoreBadge`
   - `foldableSection.ts`: header with fold arrow, title and count, drawn like Logseq's Linked References
   - `groupedList.ts`: task rows carry no listeners: controls are tagged `data-latm-row-action` (`status`, `priority`, `date`, `labels`, `project-pick` (the whole project pill, like the Task header: no hover edit icon, no click-to-navigate;
-    the dialog's → opens the project), `subtask-toggle`) and handled by delegated `mousedown`/`click`/capture-`click` listeners on the list container, which look the task up in the store when the event fires (keep new row controls on this scheme);
+    the dialog's → opens the project), `parent-pick` (a flat list's parent pill, or the Table's empty Parent cell), `subtask-toggle`) and handled by delegated `mousedown`/`click`/capture-`click` listeners on the list container, which look the task up in the store when the event fires (keep new row controls on this scheme);
     the `.latm-drag-handle` and row-body drags go through `bindDragReorder` with the task adapter, bound once per render after the rows exist (in-place patches call `refreshItems` / `preservingGrab`, and decline while a pointer drag is active).
     `patchGroupedList` (S6.7) applies a `task-updated` change in place only when `computeListSignature` (group keys + per-row task/depth/context/expanded/child count, in render order) and every non-data option are unchanged and the parent is unchanged: it swaps the edited row and its rendered ancestors (`rowOnly` render, `SelectionController.replaceItem`, `copyRowIntrinsicSize`, focus restored) and updates group header counts/progress (a comments-only change just updates the row's comments button, unless sorted by Edited or on a context row);
-    any other case returns `false` for a full render.
+    any other case returns `false` for a full render, including a title change in a flat list, whose other rows can show that task as their parent.
     `tasksHub.ts`'s `patchTasksHub` adds the status-tab and saved-view (`SavedViewsBarHandle.updateCounts`) counts;
     keep anything a task edit can change in a full render reachable from these patchers
   - `groupHeader.ts`: parts of a group's header (toggle, icon, project heading, progress, `+`) shared by the grouped lists and the Timeline's swimlanes
@@ -830,6 +833,8 @@ Preserve these contracts unless explicitly asked to change them:
     `tasksHub.ts` binds one per Tasks/Projects pane body, enabled only for grouped Table views, and keeps the last position per pane across full Hub re-renders;
     `entityTasksSection.ts` binds one per section, for ungrouped tables too
   - `headerPropertiesRegion.ts`: RED-3 Default-width header properties region: single-line pills or the Properties table beside the anchored table toggle, RED-4 `▸ Properties` toggle, RED-6 side panel button `createSidePanelToggle`; see its module comment
+  - `hubBulkBar.ts`: `createHubBulkBarDock` (T-21297): zero-height sticky dock right after the views row (`.latm-hub-subbar`) holding the `.latm-bulk-bar-host` of the Tasks and Projects panes;
+    the bar stands on it and grows upwards, and a `ResizeObserver` publishes its height as `--latm-hub-bulk-bar-height` for the sticky offset. Detail pages use their own static host (`entityTasksSection.ts`)
   - `hubSearchEscape.ts`: T-21236, T-21284: the only `Esc` handling of the Hub topbar search and the detail pages' Tasks / Subtasks card search, whose inputs carry `HUB_SEARCH_INPUT_ATTR`;
     focused or not, as the lowest layer;
     its window-capture listener must see every other open layer, so a new `Esc`-handled UI must register in `popoverManager`, match `OVERLAY_CONTEXT_SELECTOR`, or be added to `isEscapeClaimed`;

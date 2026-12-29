@@ -123,7 +123,7 @@ function renderInline(ctx: UiContext, inline: CommentInline): Node {
     case 'block-ref':
       return renderBlockRef(ctx, inline)
     case 'url':
-      return createExternalLink(doc, {
+      return createExternalLink(ctx, {
         href: inline.href,
         className: 'latm-comment-link',
         content: renderInlines(ctx, inline.children),

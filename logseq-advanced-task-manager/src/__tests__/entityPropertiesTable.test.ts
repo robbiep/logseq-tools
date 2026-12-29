@@ -124,8 +124,9 @@ describe('unified Properties table (RED-2)', () => {
         'Dates',
         'Labels',
       ])
-      // Hairline divider between the built-in and the custom sections.
-      expect(builtIn.nextElementSibling?.classList.contains('latm-props-divider')).toBe(true)
+      // Below the divider: the built-in rows without a header pill, then the custom ones.
+      expect(builtIn.nextElementSibling?.getAttribute('role')).toBe('separator')
+      expect(rowKeys(table).slice(5, 7)).toEqual(['parent', 'cprop:url'])
 
       // Populated custom rows in definition order, then the unmapped Text property (U-43);
       // the empty date and the unchecked checkbox are collapsed.
@@ -153,9 +154,15 @@ describe('unified Properties table (RED-2)', () => {
       expect(toggle(table)!.textContent).toBe('+ 6 empty')
     })
 
-    it('has no divider or toggle when no custom property applies', () => {
+    it('has nothing below the pill properties of a Project when no custom property applies', () => {
       ctx.store.updateGraphState({ customProperties: [] }, { persist: false })
-      const table = render({ ...task, customProperties: {} })
+      // A Task keeps the divider for its Parent row.
+      const taskTable = render({ ...task, customProperties: {} })
+      expect(taskTable.querySelector('[role="separator"]')).toBeTruthy()
+      expect(rowKeys(taskTable).at(-1)).toBe('parent')
+      expect(toggle(taskTable)).toBeNull()
+
+      const table = render({ ...project, customProperties: {} })
       expect(table.querySelector('.latm-props-divider')).toBeNull()
       expect(table.querySelector('[data-latm-props-custom]')).toBeNull()
       expect(toggle(table)).toBeNull()
@@ -206,6 +213,55 @@ describe('unified Properties table (RED-2)', () => {
       expect(onToggleShowEmpty).toHaveBeenLastCalledWith(false)
       expect(toggle(table)!.textContent).toBe('+ 2 empty')
       expect(row(table, 'cprop:qa')).toBeNull()
+    })
+
+    describe('properties with "Hide when empty" off (T-21318)', () => {
+      const showWhenEmpty = (...keys: string[]) => {
+        ctx.store.settings.customProperties = DEFS.map((d) =>
+          keys.includes(d.key) ? { ...d, hideWhenEmpty: false as const } : d
+        )
+      }
+
+      it('show while empty, in their usual position and editable; the count leaves them out', () => {
+        showWhenEmpty('qa')
+        const table = render(task)
+        expect(rowKeys(table.querySelector('[data-latm-props-custom]')!)).toEqual([
+          'cprop:url',
+          'cprop:area',
+          'cprop:estimate',
+          'cprop:owners',
+          'cprop:browsers',
+          'cprop:qa',
+          'cprop:notes',
+        ])
+        expect(value(table, 'cprop:qa').textContent).toBe('Empty')
+        expect(toggle(table)!.textContent).toBe('+ 1 empty')
+
+        value(table, 'cprop:qa').click()
+        expect(document.querySelector('[data-latm-mount="date-popover"]')).toBeTruthy()
+
+        toggle(table)!.click()
+        expect(toggle(table)!.textContent).toBe('Hide 1 empty')
+        expect(row(table, 'cprop:docs')).toBeTruthy()
+        toggle(table)!.click()
+        expect(row(table, 'cprop:qa')).toBeTruthy()
+        expect(row(table, 'cprop:docs')).toBeNull()
+      })
+
+      it('leave no toggle when no other property is empty, an unchecked checkbox included', () => {
+        showWhenEmpty('qa', 'docs')
+        const table = render(task)
+        expect(row(table, 'cprop:docs')).toBeTruthy()
+        expect(toggle(table)).toBeNull()
+      })
+
+      it('stay when their value is cleared, unlike the others', () => {
+        showWhenEmpty('estimate')
+        const { estimate: _estimate, area: _area, ...rest } = task.customProperties
+        const table = render({ ...task, customProperties: rest })
+        expect(row(table, 'cprop:estimate')).toBeTruthy()
+        expect(row(table, 'cprop:area')).toBeNull()
+      })
     })
 
     it('spans the full table width with left-aligned text in both states (RED-16)', () => {
@@ -375,6 +431,25 @@ describe('unified Properties table (RED-2)', () => {
         el.dispatchEvent(e)
         return e
       }
+
+      it('offer to copy their URL on right-click, without opening the editor (T-21321)', () => {
+        const text = 'www.google.com/a and [google](www.google.com/b)'
+        const urls = ['https://www.google.com/a', 'https://www.google.com/b']
+        const tables = [
+          { root: render({ ...task, customProperties: { notes: text } }), key: 'cprop:notes' },
+          { root: render({ ...project, customProperties: { sponsor: text } }), key: 'cprop:sponsor' },
+        ]
+        for (const { root, key } of tables) {
+          vi.mocked(ctx.copyToClipboard).mockClear()
+          container.replaceChildren(root)
+          for (const a of links(root, key)) {
+            a.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+            click(document.querySelector('[data-latm-mount="link-context-menu"] [role="menuitem"]')!)
+          }
+          expect(vi.mocked(ctx.copyToClipboard).mock.calls).toEqual(urls.map((url) => [url]))
+          expect(popover()).toBeNull()
+        }
+      })
 
       it('are external links between the plain text, in unmapped and configured properties', () => {
         const tables = [

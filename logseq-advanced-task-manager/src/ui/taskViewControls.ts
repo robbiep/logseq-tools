@@ -48,6 +48,7 @@ import { createTicketColumn, syncTicketColumnWidth } from './ticketColumn'
 export interface TaskViewControlState extends ViewSubModes {
   filter: FilterState
   taskViewMode?: TaskViewMode
+  /** Display → Subtasks: `true` = Nested, `false` = Flat (every task on one level, with its parent). */
   showSubtasks: boolean
   /** Show subtasks in the Closed status group (default `false`). */
   showClosedSubtasks?: boolean
@@ -689,19 +690,45 @@ export function renderTaskDisplayPopover(
     })
   )
 
-  const subRow = doc.createElement('label')
-  subRow.className = 'latm-pop-toggle-row'
-  const subTxt = doc.createElement('span')
-  subTxt.textContent = 'Show nested subtasks'
-  const subChk = doc.createElement('input')
-  subChk.type = 'checkbox'
-  subChk.checked = state.showSubtasks
-  subChk.addEventListener('change', () => {
-    state.showSubtasks = subChk.checked
-    opts.onChanged()
-  })
-  subRow.append(subTxt, subChk)
-  body.appendChild(subRow)
+  const subSec = doc.createElement('div')
+  subSec.className = 'latm-hub-pop-section'
+  const subLbl = doc.createElement('div')
+  subLbl.className = 'latm-hub-pop-label'
+  subLbl.textContent = 'Subtasks'
+  subSec.appendChild(subLbl)
+
+  const subGrid = doc.createElement('div')
+  subGrid.className = 'latm-pop-grid-2'
+  subGrid.setAttribute('role', 'group')
+  subGrid.setAttribute('aria-label', 'Subtasks')
+  // Updated in place: rendering the popover again would drop keyboard focus from the picked button.
+  const syncSubtaskButtons: Array<() => void> = []
+  for (const [val, label, nested] of [
+    ['nested', 'Nested', true],
+    ['flat', 'Flat', false],
+  ] as const) {
+    const btn = doc.createElement('button')
+    btn.type = 'button'
+    btn.setAttribute('data-latm-subtasks-opt', val)
+    btn.className = 'latm-pop-grid-btn forbid-edit'
+    btn.textContent = label
+    const sync = () => {
+      const active = state.showSubtasks === nested
+      btn.setAttribute('aria-pressed', String(active))
+      btn.classList.toggle('latm-pop-grid-btn-active', active)
+    }
+    sync()
+    syncSubtaskButtons.push(sync)
+    btn.addEventListener('click', () => {
+      if (state.showSubtasks === nested) return
+      state.showSubtasks = nested
+      for (const syncButton of syncSubtaskButtons) syncButton()
+      opts.onChanged()
+    })
+    subGrid.appendChild(btn)
+  }
+  subSec.appendChild(subGrid)
+  body.appendChild(subSec)
 
   const closedSubRow = doc.createElement('label')
   closedSubRow.className = 'latm-pop-toggle-row'
