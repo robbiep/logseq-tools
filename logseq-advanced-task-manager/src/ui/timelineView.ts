@@ -7,6 +7,7 @@
  * - Tasks: one swimlane per group of the list's `Group by`, collapsed together with the list's group.
  *   Tasks that overlap are stacked in it.
  * - Projects: one row per project, under collapsible headers when grouped.
+ * - A collapsed group has one bar over the dates of all its items, which expands it.
  *
  * Everything is in one scroll element: the names stay at its left edge and the dates at its top
  * (`position: sticky`), so they can't get out of step with the bars. Its canvas ends somewhere, but is
@@ -17,12 +18,13 @@
  * never stored. Call `clearScheduleView(container)` before discarding a timeline; rendering into the
  * same container does so by itself.
  */
-import { dayRangeTitle, timedItemLabel } from '../model/calendarRange'
+import { dayRangeTitle, formatMinutes, timedItemLabel } from '../model/calendarRange'
 import { buildProjectProgressMap, getProgressFromMap, type ProgressStats } from '../model/hierarchy'
 import { groupProjects, groupTasks } from '../model/query'
 import { MINUTES_PER_DAY, toDayNumber } from '../model/scheduleSpan'
 import {
   buildTimelineHeader,
+  compositeBar,
   createTimelineScale,
   dayToOffset,
   layoutTimelineLane,
@@ -46,6 +48,8 @@ import {
   createProgressBar,
   createProjectHeading,
 } from './groupHeader'
+import { getLabelTextMeasurer, onLabelFontsLoaded } from './labelFit'
+import { captureElementAnchor, restoreElementAnchor } from './rowLayout'
 import {
   ACTION_ATTR,
   captureFocus,
@@ -65,26 +69,39 @@ import {
   createItemTooltip,
   el,
   placeItems,
+  plainTitle,
   type PlacedItem,
 } from './scheduleItem'
+import {
+  FLAG_ICON_SIZE,
+  ITEM_FONT_SIZE,
+  ITEM_LINE_GAP,
+  ITEM_TIME_FONT_SIZE,
+  MIN_ITEM_WIDTH,
+  OPEN_END_GAP,
+  OPEN_FADE,
+  OPEN_INSET,
+  OPEN_MAX_TITLE,
+  OPEN_START_GAP,
+  STATUS_ICON_SIZE,
+} from './timelineMetrics'
 
-/** Height of a sub-row and the space above and below them, px. */
-const TRACK_HEIGHT = 23
-const LANE_PADDING = 4
-/** Room each item gets, px: one that takes less time has its text go on after its bar. */
-const MIN_ITEM_WIDTH: Readonly<Record<TimelineZoom, number>> = { day: 150, week: 110, month: 110 }
 /** Between two items of a sub-row, px. */
 const ITEM_GAP = 4
 /** The shortest bar that can still be seen, px. */
 const MIN_BAR_WIDTH = 4
 /** Below this, an item's text comes after its bar instead of starting on it, px. */
 const TINY_BAR_WIDTH = 24
+/** Room for the text of a collapsed group's bar, px: on a shorter bar, the text comes after it. */
+const COMPOSITE_TEXT_WIDTH = 220
 /** Used until the view is laid out, px. */
 const FALLBACK_VIEWPORT_WIDTH = 800
+/** Where now is on Today, as a part of the width: near the left, so that most of the view is what comes next. */
+const TODAY_POSITION = 0.2
 
 /** Session-only state of one timeline, owned by its host and edited in place. */
 export interface TimelineViewState extends ScheduleViewState {
-  /** The day in the middle, with a fraction for the time; `null` is now. */
+  /** The day in the middle, with a fraction for the time; `null` is Today, with now at `TODAY_POSITION`. */
   centerDay: number | null
 }
 
@@ -106,6 +123,8 @@ export interface TimelineViewOptions {
   collapsedGroups: Set<string>
   /** Another zoom level was picked: store it and render again. */
   onZoomChange: (zoom: TimelineZoom) => void
+  /** A group was collapsed or expanded, which is drawn in place: the lanes' height changed. */
+  onGroupToggle?: () => void
 }
 
 /** On each swimlane, project row and group header: its group key or project. */
@@ -114,10 +133,13 @@ const LANE_ATTR = 'data-latm-tl-lane'
 /** One line of the grid: what is at its left, and its items. */
 interface Lane {
   key: string
+  /** Its accessible name; `''` for the only lane of a list without group headers. */
   label: string
   kind: 'swimlane' | 'project' | 'header'
   createSide: () => Node[]
   items: readonly PlacedItem[]
+  /** A collapsed group, whose items are drawn as one bar; a click on it calls `expand`. */
+  collapsed?: { expand: () => void } | null
   /** The project its name stands for, which shows that project's hover card. */
   project?: ProjectRecord | null
   /** Of a project row, drawn on its bar. */
@@ -136,12 +158,13 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
   const items = placeItems(ctx, entityType === 'task' ? matchingTasks(source.list) : source.projects, new Date())
   const getLanes = createLaneSource(ctx, opts, items, (key) => {
     if (!opts.collapsedGroups.delete(key)) opts.collapsedGroups.add(key)
-    redraw()
+    redraw(key)
   })
   const tooltip = createItemTooltip(doc)
 
   const root = el(doc, 'div', 'latm-cal latm-tl')
   root.setAttribute('data-latm-tl-zoom', zoom)
+  root.toggleAttribute('data-latm-tl-nameless', isNameless(source))
   bindItemEvents(root, ctx, tooltip)
 
   const unscheduled = items.filter((item) => item.span.kind === 'unscheduled')
@@ -176,7 +199,8 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
     const width = scroller.clientWidth - names
     return width > 0 ? width : FALLBACK_VIEWPORT_WIDTH
   }
-  const centerDay = () => state.centerDay ?? dayAndTime(new Date())
+  const centerDay = () =>
+    state.centerDay ?? dayAndTime(new Date()) + ((0.5 - TODAY_POSITION) * viewportWidth()) / scale.dayWidth
   const leftOffset = () => dayToOffset(scale, centerDay()) - viewportWidth() / 2
   const syncTitle = () => {
     const { startDay, endDay } = visibleDays(scale, leftOffset(), viewportWidth())
@@ -204,18 +228,34 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
     draw(next)
     return true
   }
+  /** Where the canvas is scrolled to for `state.centerDay`, as the browser rounds it. */
+  let shownLeft: number | null = null
+  const scrollToCenter = () => {
+    scroller.scrollLeft = leftOffset()
+    shownLeft = scroller.scrollLeft
+  }
   /** Scrolls to where `state` says. */
   const show = () => {
     follow()
-    scroller.scrollLeft = leftOffset()
+    scrollToCenter()
     scroller.scrollTop = state.scroll.lanes?.top ?? 0
     drawer.restoreScroll()
     syncTitle()
   }
-  /** After a group was collapsed or expanded. */
-  const redraw = () => {
+  /** After the group `key` was collapsed or expanded: its name stays where it is (U-76). */
+  const redraw = (key: string) => {
+    const findLane = () =>
+      Array.from(scroller.querySelectorAll<HTMLElement>(`[${LANE_ATTR}]`)).find(
+        (lane) => lane.getAttribute(LANE_ATTR) === key
+      )
+    // The name, which is below the top of a lane that is partly scrolled away.
+    const name = findLane()?.querySelector<HTMLElement>('.latm-tl-names')
+    const anchor = name ? captureElementAnchor(name) : null
     draw(range!)
     show()
+    const lane = findLane()
+    if (anchor && lane) restoreElementAnchor(lane, anchor)
+    opts.onGroupToggle?.()
   }
   scroller.addEventListener(
     'scroll',
@@ -225,8 +265,11 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
       // A direction it does not scroll in, as at full height, reads 0: that must not replace the position.
       if (scroller.scrollHeight > scroller.clientHeight) state.scroll.lanes = { top: scroller.scrollTop, left: null }
       if (scroller.scrollWidth <= scroller.clientWidth) return
+      // Scrolled by `show` or only up or down: `null` must stay Today.
+      if (scroller.scrollLeft === shownLeft) return
       state.centerDay = scale.originDay + (scroller.scrollLeft + viewportWidth() / 2) / scale.dayWidth
-      if (follow()) scroller.scrollLeft = leftOffset()
+      if (follow()) scrollToCenter()
+      else shownLeft = scroller.scrollLeft
       syncTitle()
     },
     { passive: true }
@@ -270,10 +313,17 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
   restoreFocus?.()
   // Its width decides what is in the middle.
   const observer = observeElementResize(scroller, show)
+  // Their widths decide how items are stacked.
+  const stopFonts = onLabelFontsLoaded(doc, () => {
+    if (!scroller.isConnected || !range) return
+    draw(range)
+    show()
+  })
   const stopClock = startClock(root, today, syncNow, () => renderTimelineView(container, ctx, opts))
 
   onScheduleClear(container, () => {
     stopClock()
+    stopFonts()
     observer?.disconnect()
     tooltip.hide()
     drawer.destroy()
@@ -291,6 +341,9 @@ function emptyMessageOf(source: TimelineSource): string {
     ? source.emptyMessage
     : source.list.emptyMessage ?? 'No tasks match the current view and filters.'
 }
+
+/** The list has no group headers, so there is nothing to name, collapse or add to at the left. */
+const isNameless = (source: TimelineSource) => source.entityType === 'task' && Boolean(source.list.hideGroupHeader)
 
 /** Returns what computes the lanes; again after `onToggle` collapsed or expanded one. */
 function createLaneSource(
@@ -322,6 +375,7 @@ function createLaneSource(
     btn.setAttribute('aria-expanded', String(!isCollapsed))
     return btn
   }
+  const collapsed = (key: string) => (collapsedGroups.has(key) ? { expand: () => onToggle(key) } : null)
   const heading = (project: ProjectRecord): HTMLElement[] => {
     const { status, ticket, title } = createProjectHeading(ctx, project)
     // The hover card tells the status and the whole title.
@@ -343,16 +397,27 @@ function createLaneSource(
       settings,
       search: list.search,
       hideUnassignedIfEmpty: list.hideUnassignedIfEmpty,
-    })
+    }).filter((group) => group.kind !== 'all' || group.tasks.length > 0)
+    if (isNameless(source)) {
+      return () =>
+        groups.map((group) => ({
+          key: group.key,
+          label: '',
+          kind: 'swimlane',
+          items: placed(group.tasks),
+          createSide: () => [],
+        }))
+    }
     return () =>
       groups.map((group) => ({
         key: group.key,
-        label: group.label,
+        label: plainTitle(group.label),
         kind: 'swimlane',
         project: group.project,
-        items: collapsedGroups.has(group.key) ? [] : placed(group.tasks),
+        items: placed(group.tasks),
+        collapsed: collapsed(group.key),
         createSide: () => {
-          const add = createGroupAddButton(ctx, group.label, () => getGroupTaskDefaults(group, list, settings))
+          const add = createGroupAddButton(ctx, plainTitle(group.label), () => getGroupTaskDefaults(group, list, settings))
           named(add, `add ${group.key}`)
           const { project } = group
           if (!project) {
@@ -377,7 +442,8 @@ function createLaneSource(
         key,
         label: group.label,
         kind: 'header',
-        items: [],
+        items: collapsedGroups.has(key) ? placed(group.projects) : [],
+        collapsed: collapsed(key),
         createSide: () => [
           line(
             toggle(key),
@@ -389,7 +455,7 @@ function createLaneSource(
       const rows = group.projects.map(
         (project): Lane => ({
           key: project.lowerName,
-          label: `${project.ticketId} ${project.title}`,
+          label: `${project.ticketId} ${plainTitle(project.title)}`,
           kind: 'project',
           project,
           items: placed([project]),
@@ -413,8 +479,7 @@ function renderGrid(
   const { range, scale, today } = opts
   const { major, minor, weekends } = buildTimelineHeader(range.startDay, range.endDay, scale.zoom, store.startOfWeek)
   const place = <T extends HTMLElement>(node: T, days: DayRange): T => {
-    node.style.left = `${dayToOffset(scale, days.startDay)}px`
-    node.style.width = `${(days.endDay - days.startDay + 1) * scale.dayWidth}px`
+    setBar(node, dayToOffset(scale, days.startDay), (days.endDay - days.startDay + 1) * scale.dayWidth)
     return node
   }
 
@@ -457,9 +522,12 @@ function renderGrid(
   }
 
   if (today >= range.startDay && today <= range.endDay) {
-    const nowLine = el(doc, 'div', 'latm-tl-now')
-    nowLine.setAttribute('data-latm-cal-now', '')
-    body.appendChild(nowLine)
+    // Not over the empty message.
+    if (lanes.length > 0) {
+      const nowLine = el(doc, 'div', 'latm-tl-now')
+      nowLine.setAttribute('data-latm-cal-now', '')
+      body.appendChild(nowLine)
+    }
     dates.appendChild(el(doc, 'div', 'latm-tl-now-dot'))
   }
   grid.append(head, body)
@@ -470,8 +538,10 @@ function renderLane(ctx: UiContext, lane: Lane, range: DayRange, scale: Timeline
   const { doc } = ctx
   const row = el(doc, 'div', `latm-tl-lane latm-tl-lane-${lane.kind}`)
   row.setAttribute(LANE_ATTR, lane.key)
-  row.setAttribute('role', 'group')
-  row.setAttribute('aria-label', lane.label)
+  if (lane.label) {
+    row.setAttribute('role', 'group')
+    row.setAttribute('aria-label', lane.label)
+  }
   const side = el(doc, 'div', 'latm-tl-side')
   const names = el(doc, 'div', 'latm-tl-names')
   names.append(...lane.createSide())
@@ -481,41 +551,112 @@ function renderLane(ctx: UiContext, lane: Lane, range: DayRange, scale: Timeline
   const track = el(doc, 'div', 'latm-tl-items')
   const byId = new Map(lane.items.map((item) => [item.id, item]))
   // Also of what is not on the canvas, so that a lane keeps its height when that moves.
-  const { items, trackCount } = layoutTimelineLane(lane.items, scale, {
+  const laneItems = (lane.collapsed ? [] : lane.items).map((item) => {
+    const side = openSideOf(item)
+    return { ...item, open: side && { side, contentWidth: openContentWidth(doc, item, side, scale.zoom) } }
+  })
+  const { items, trackCount } = layoutTimelineLane(laneItems, scale, {
     minWidth: MIN_ITEM_WIDTH[scale.zoom],
     gap: ITEM_GAP,
+    openLength: OPEN_FADE,
   })
-  track.style.height = `${Math.max(1, trackCount) * TRACK_HEIGHT + 2 * LANE_PADDING}px`
+  track.style.setProperty('--latm-tl-tracks', String(Math.max(1, trackCount)))
   const canvasEnd = dayToOffset(scale, range.endDay + 1)
   for (const { id, left, width, track: index } of items) {
     if (left + width <= 0 || left >= canvasEnd) continue
     const node = createBar(ctx, byId.get(id)!, scale, lane.progress)
-    node.style.left = `${left}px`
-    node.style.width = `${width}px`
-    node.style.top = `${LANE_PADDING + index * TRACK_HEIGHT}px`
+    node.style.setProperty('--latm-tl-track', String(index))
     track.appendChild(node)
   }
+  const composite = lane.collapsed ? createCompositeBar(ctx, lane, lane.collapsed.expand, scale) : null
+  if (composite) track.appendChild(composite)
   row.append(side, track)
   return row
 }
 
-/** A bar, or the pill of an item with only one date, which marks where it is set. */
-function createBar(ctx: UiContext, item: PlacedItem, scale: TimelineScale, progress?: ProgressStats): HTMLElement {
-  const { pair, span } = item
-  const milestone = !pair.first ? 'deadline' : !pair.second ? 'start' : null
-  // Where it ends shows by its length.
-  const time = scale.zoom === 'day' ? timedItemLabel(pair, span).split('–')[0] : ''
-  const node = createItem(ctx, item, 'bar', { time, milestone })
-  if (milestone || span.kind === 'unscheduled') return node
-  const width = Math.max(MIN_BAR_WIDTH, timelineBar(scale, span).width)
+/** One bar for all items of a collapsed group, with their number and dates; `null` if none has dates. */
+function createCompositeBar(
+  { doc }: UiContext,
+  lane: Lane,
+  expand: () => void,
+  scale: TimelineScale
+): HTMLElement | null {
+  const bar = compositeBar(lane.items, scale)
+  if (!bar) return null
+  const count = lane.items.filter((item) => item.span.kind !== 'unscheduled').length
+  const noun = lane.kind === 'header' ? 'project' : 'task'
+  const label = `${count} ${noun}${count === 1 ? '' : 's'}`
+  const dates = dayRangeTitle(bar.startDay, bar.endDay)
+
+  const node = el(doc, 'button', 'latm-tl-composite forbid-edit')
+  node.type = 'button'
+  // The action of the group's toggle, which has the focus once this is gone.
+  node.setAttribute(ACTION_ATTR, `toggle ${lane.key}`)
+  node.setAttribute('aria-label', `Expand ${lane.label}: ${label}, ${dates}`)
+  const line = el(doc, 'span', 'latm-cal-item-line')
+  line.append(el(doc, 'span', '', label), el(doc, 'span', 'latm-cal-time latm-tabular-nums', dates))
+  node.appendChild(line)
+
+  const width = Math.max(MIN_BAR_WIDTH, bar.width)
+  const isShort = width < COMPOSITE_TEXT_WIDTH
+  node.toggleAttribute('data-latm-tl-short', isShort)
+  setBar(node, bar.left, width)
+  node.addEventListener('click', expand)
+  return node
+}
+
+/** The side on which an item has no date. */
+function openSideOf({ pair, span }: PlacedItem): 'start' | 'end' | null {
+  if (span.kind === 'unscheduled') return null
+  return !pair.first ? 'start' : !pair.second ? 'end' : null
+}
+
+/** Its time at Day zoom; where it ends shows by its length. */
+function timeOf({ pair, span }: PlacedItem, zoom: TimelineZoom): string {
+  if (zoom !== 'day') return ''
+  // 24 hours or more, with times.
+  if (span.kind === 'allDay' && span.startMinutes !== null) return formatMinutes(span.startMinutes)
+  return timedItemLabel(pair, span).split('–')[0]
+}
+
+/**
+ * How wide the bar of an item with only one date is with its text and icons. Measured rather than read
+ * from the element, which is `max-content` wide, as the lane is laid out before it is on the page.
+ */
+function openContentWidth(doc: Document, item: PlacedItem, side: 'start' | 'end', zoom: TimelineZoom): number {
+  const measure = getLabelTextMeasurer(doc, ITEM_FONT_SIZE, 400)
+  const time = timeOf(item, zoom)
+  const parts = [STATUS_ICON_SIZE, Math.min(OPEN_MAX_TITLE, measure(plainTitle(item.entity.title)))]
+  if (time) parts.push(getLabelTextMeasurer(doc, ITEM_TIME_FONT_SIZE, 400)(time))
+  if (side === 'start') parts.push(FLAG_ICON_SIZE)
+  const padding = OPEN_INSET + (side === 'end' ? OPEN_END_GAP + OPEN_FADE : OPEN_START_GAP)
+  return Math.ceil(padding + parts.reduce((sum, width) => sum + width, 0) + (parts.length - 1) * ITEM_LINE_GAP)
+}
+
+/** Where a bar is and how wide its dates make it; `styles.ts` draws it there. */
+function setBar(node: HTMLElement, left: number, width: number): void {
+  node.style.setProperty('--latm-tl-left', `${left}px`)
   node.style.setProperty('--latm-tl-bar', `${width}px`)
+}
+
+/** A bar; that of an item with only one date fades out on its other side. */
+function createBar(ctx: UiContext, item: PlacedItem, scale: TimelineScale, progress?: ProgressStats): HTMLElement {
+  const { span } = item
+  const openSide = openSideOf(item)
+  const milestone = openSide && (openSide === 'start' ? 'deadline' : 'start')
+  const node = createItem(ctx, item, 'bar', { time: timeOf(item, scale.zoom), milestone })
+  if (span.kind === 'unscheduled') return node
+  const { left, width: exactWidth } = timelineBar(scale, span)
+  const width = Math.max(MIN_BAR_WIDTH, exactWidth)
+  setBar(node, left, width)
+  if (milestone) return node
   if (width < MIN_ITEM_WIDTH[scale.zoom]) {
     node.setAttribute('data-latm-tl-short', width < TINY_BAR_WIDTH ? 'tiny' : '')
   }
   if (progress && progress.total > 0) {
     const done = el(ctx.doc, 'span', 'latm-tl-done')
     done.setAttribute('data-latm-tl-done', String(progress.percent))
-    done.style.width = `${(width * progress.percent) / 100}px`
+    done.style.setProperty('--latm-tl-percent', String(progress.percent))
     node.appendChild(done)
   }
   return node

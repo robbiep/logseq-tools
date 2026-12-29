@@ -90,6 +90,14 @@ export function timelineBar(scale: TimelineScale, span: ScheduledSpan): Timeline
 /** In px. Offsets are fractions, so bars that only touch can come out overlapping by a rounding error. */
 const ROUNDING_TOLERANCE = 1e-3
 
+export interface TimelineLaneItem extends CalendarItem {
+  /**
+   * The side without a date. The bar is `contentWidth` wide, and goes on at least `openLength` past its
+   * days there, whatever `minWidth` is.
+   */
+  open?: { side: 'start' | 'end'; contentWidth: number } | null
+}
+
 export interface TimelineItemLayout extends TimelineBar {
   id: string
   /** 0-based sub-row within the swimlane. */
@@ -101,16 +109,17 @@ export interface TimelineItemLayout extends TimelineBar {
  * Bars narrower than `minWidth` get that width, and bars in a sub-row are at least `gap` apart.
  */
 export function layoutTimelineLane(
-  items: readonly CalendarItem[],
+  items: readonly TimelineLaneItem[],
   scale: TimelineScale,
-  opts: { minWidth?: number; gap?: number } = {}
+  opts: { minWidth?: number; gap?: number; openLength?: number } = {}
 ): { items: TimelineItemLayout[]; trackCount: number } {
-  const { minWidth = 0, gap = 0 } = opts
+  const { minWidth = 0, gap = 0, openLength = 0 } = opts
   const bars = items
-    .flatMap(({ id, span }) => {
+    .flatMap(({ id, span, open }) => {
       if (span.kind === 'unscheduled') return []
-      const { left, width } = timelineBar(scale, span)
-      return [{ id, left, width: Math.max(width, minWidth) }]
+      const bar = timelineBar(scale, span)
+      const width = open ? Math.max(bar.width + openLength, open.contentWidth) : Math.max(bar.width, minWidth)
+      return [{ id, left: open?.side === 'start' ? bar.left + bar.width - width : bar.left, width }]
     })
     .sort((a, b) => a.left - b.left || b.width - a.width)
   const { tracks, trackCount } = packIntervals(
@@ -119,6 +128,21 @@ export function layoutTimelineLane(
   return {
     items: bars.map((bar, i) => ({ ...bar, track: tracks[i] })),
     trackCount,
+  }
+}
+
+/** One bar over all `items`, from the first start to the last end, with its days; `null` if none has dates. */
+export function compositeBar(items: readonly CalendarItem[], scale: TimelineScale): (TimelineBar & DayRange) | null {
+  const spans = items.flatMap(({ span }) => (span.kind === 'unscheduled' ? [] : [span]))
+  if (spans.length === 0) return null
+  const bars = spans.map((span) => timelineBar(scale, span))
+  const days = spans.map(spanDays)
+  const left = Math.min(...bars.map((bar) => bar.left))
+  return {
+    left,
+    width: Math.max(...bars.map((bar) => bar.left + bar.width)) - left,
+    startDay: Math.min(...days.map((d) => d.startDay)),
+    endDay: Math.max(...days.map((d) => d.endDay)),
   }
 }
 

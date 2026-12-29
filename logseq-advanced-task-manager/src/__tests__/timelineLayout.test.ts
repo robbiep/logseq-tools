@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { type ScheduleSpan, toDayNumber } from '../model/scheduleSpan'
 import {
   buildTimelineHeader,
+  compositeBar,
   createTimelineScale,
   dayToOffset,
   layoutTimelineLane,
@@ -90,6 +91,33 @@ describe('layoutTimelineLane', () => {
     expect(lane(neighbors).trackCount).toBe(1)
     expect(lane(neighbors, { minWidth: 15 }).trackCount).toBe(2)
     expect(lane(neighbors, { gap: 1 }).trackCount).toBe(2)
+  })
+
+  it('makes an item with one date as wide as its content, from or up to that date', () => {
+    const scale = createTimelineScale('week', DAY, 10)
+    const bar = (side: 'start' | 'end', contentWidth: number) => {
+      const items = [{ id: 'a', span: days(5), open: { side, contentWidth } }]
+      const { left, width } = layoutTimelineLane(items, scale, { openLength: 15, minWidth: 100 }).items[0]
+      return [left, left + width]
+    }
+    expect(bar('end', 40)).toEqual([50, 90])
+    expect(bar('end', 70)).toEqual([50, 120])
+    expect(bar('start', 40)).toEqual([20, 60])
+    // Never without room to fade out next to its day.
+    expect(bar('end', 5)).toEqual([50, 75])
+    expect(bar('start', 5)).toEqual([35, 60])
+  })
+})
+
+describe('compositeBar', () => {
+  it('goes from the first start to the last end', () => {
+    const items = [days(4, 6), days(1, 2), days(3, 9), { kind: 'unscheduled' } as const].map((span, i) => ({
+      id: String(i),
+      span,
+    }))
+    const scale = createTimelineScale('week', DAY, 10)
+    expect(compositeBar(items, scale)).toEqual({ left: 10, width: 90, startDay: DAY + 1, endDay: DAY + 9 })
+    expect(compositeBar(items.slice(3), scale)).toBeNull()
   })
 })
 

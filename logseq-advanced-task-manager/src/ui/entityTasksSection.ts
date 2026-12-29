@@ -744,6 +744,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
           state: (opts.ui.timeline ??= createTimelineViewState()),
           collapsedGroups: list.collapsedGroups,
           onZoomChange: (timelineZoom) => onSubModeChange({ timelineZoom }),
+          onGroupToggle: () => syncListSize(),
         })
         return
       }

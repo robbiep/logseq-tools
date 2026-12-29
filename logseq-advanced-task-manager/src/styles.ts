@@ -1,5 +1,6 @@
 import { DESCRIPTION_PLACEHOLDER_TEXT } from './host/descriptionPlaceholder'
 import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/table'
+import { timelineMetricsCss } from './ui/timelineMetrics'
 
 /**
  * Every native section of the main-view page (title, blocks, properties, references, hierarchy),
@@ -7367,13 +7368,23 @@ ${tableLayoutCss()}
 /* ---------- Timeline (T-21312, ui/timelineView.ts) ----------
    Toolbar, drawer and items are the Calendar's (.latm-cal*). One element scrolls both ways: the names
    stick to its left edge and the dates to its top. --latm-tl-canvas (the width of all days) and
-   --latm-tl-now are set by the view. */
+   --latm-tl-now are set by the view; those of the bars are described in ui/timelineMetrics.ts. */
+${timelineMetricsCss()}
 .latm-tl .latm-cal-scroll {
   --latm-tl-side: 250px;
   --latm-tl-head: 45px;
   /* An item focused with the keyboard doesn't end up behind the names or dates. */
   scroll-padding: var(--latm-tl-head) 0 0 var(--latm-tl-side);
   overscroll-behavior-x: contain;
+}
+
+/* One lane without a name: no column for it. */
+.latm-tl[data-latm-tl-nameless] .latm-cal-scroll {
+  --latm-tl-side: 0px;
+}
+
+.latm-tl[data-latm-tl-nameless] .latm-tl-side {
+  display: none;
 }
 
 .latm-tl-grid {
@@ -7423,6 +7434,11 @@ ${tableLayoutCss()}
   color: var(--ls-primary-text-color, inherit);
   font-size: 12px;
   font-weight: 600;
+}
+
+:is(.latm-tl-tick, .latm-tl-weekend, .latm-tl-line) {
+  left: var(--latm-tl-left);
+  width: var(--latm-tl-bar);
 }
 
 .latm-tl-tick {
@@ -7497,7 +7513,15 @@ ${tableLayoutCss()}
 }
 
 .latm-tl-items {
+  height: calc(var(--latm-tl-tracks) * var(--latm-tl-track-height) + 2 * var(--latm-tl-lane-padding));
   overflow: clip;
+}
+
+.latm-tl-items > :is(.latm-cal-item-bar, .latm-tl-composite) {
+  position: absolute;
+  top: calc(var(--latm-tl-lane-padding) + var(--latm-tl-track, 0) * var(--latm-tl-track-height));
+  left: var(--latm-tl-left);
+  width: max(var(--latm-tl-bar), var(--latm-tl-min-width));
 }
 
 .latm-tl-lane-header > .latm-tl-side,
@@ -7587,7 +7611,6 @@ ${tableLayoutCss()}
 
 /* Clipped rather than hidden, so that its text can stick to the names while the bar goes on. */
 .latm-tl-items > .latm-cal-item-bar {
-  position: absolute;
   margin: 0;
   overflow: clip;
 }
@@ -7626,16 +7649,92 @@ ${tableLayoutCss()}
   background: color-mix(in srgb, var(--latm-cal-color) 30%, var(--ls-primary-background-color, #ffffff));
 }
 
-/* One date only: a pill that starts there. */
+/* One date only: the bar is as wide as its content (see openContentWidth), at least as its date, and fades
+   out on the side without one. */
 .latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone] {
-  padding: 0 7px;
-  border: 1px solid color-mix(in srgb, var(--latm-cal-color) 65%, transparent);
-  border-radius: 999px;
-  line-height: 17px;
+  width: max-content;
+  min-width: calc(var(--latm-tl-bar) + var(--latm-tl-fade));
+  padding: 0 var(--latm-tl-open-inset);
+  border: none;
+  background: transparent;
+  line-height: 19px;
 }
 
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone] .latm-cal-title {
+  max-width: var(--latm-tl-open-max-title);
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone="start"] {
+  padding-right: calc(var(--latm-tl-open-end-gap) + var(--latm-tl-fade));
+}
+
+/* Ends with its date, and fades in up to the middle of its first icon. */
 .latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone="deadline"] {
-  border-style: dashed;
+  right: calc(100% - var(--latm-tl-left) - var(--latm-tl-bar));
+  left: auto;
+  padding-left: var(--latm-tl-open-start-gap);
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--latm-cal-color) 15%, var(--ls-primary-background-color, #ffffff));
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone]:hover::before {
+  background: color-mix(in srgb, var(--latm-cal-color) 30%, var(--ls-primary-background-color, #ffffff));
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone="start"]::before {
+  border-left: 3px solid var(--latm-cal-color);
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--latm-tl-fade));
+  mask-image: linear-gradient(to left, transparent, #000 var(--latm-tl-fade));
+}
+
+.latm-tl-items > .latm-cal-item-bar[data-latm-cal-milestone="deadline"]::before {
+  border-right: 3px solid var(--latm-cal-color);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--latm-tl-fade));
+  mask-image: linear-gradient(to right, transparent, #000 var(--latm-tl-fade));
+}
+
+/* All items of a collapsed group as one bar, --latm-tl-bar wide. */
+.latm-tl-items > .latm-tl-composite {
+  box-sizing: border-box;
+  width: var(--latm-tl-bar);
+  height: 19px;
+  margin: 0;
+  padding: 0 7px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 19px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.latm-tl-items > .latm-tl-composite[data-latm-tl-short] {
+  width: max-content;
+  padding-left: calc(var(--latm-tl-bar) + 6px);
+}
+
+.latm-tl-composite::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: var(--latm-tl-bar);
+  border: 1.5px dotted var(--ls-secondary-text-color, #64748b);
+  border-radius: 5px;
+}
+
+.latm-tl-composite:hover::before {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.16));
 }
 
 .latm-tl-items > [data-latm-cal-overdue] .latm-cal-title {
@@ -7646,6 +7745,7 @@ ${tableLayoutCss()}
   position: absolute;
   left: 0;
   bottom: 0;
+  width: calc(var(--latm-tl-bar) * var(--latm-tl-percent) / 100);
   height: 3px;
   background: #22c55e;
   pointer-events: none;

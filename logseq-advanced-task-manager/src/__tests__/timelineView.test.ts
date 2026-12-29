@@ -57,6 +57,9 @@ const laneLabels = () => all('[data-latm-tl-lane]').map((lane) => lane.getAttrib
 const lane = (label: string) => all('[data-latm-tl-lane]').find((node) => node.getAttribute('aria-label') === label)!
 const itemOf = (ticket: string, root = '.latm-tl') =>
   q(`${root} :is([data-latm-task-ticket="${ticket}"], [data-latm-project-ticket="${ticket}"]).latm-cal-item`)!
+/** Where the view says an item is, and how wide its dates make it. */
+const barValue = (node: HTMLElement, name: 'left' | 'bar' | 'track') =>
+  parseFloat(node.style.getPropertyValue(`--latm-tl-${name}`))
 const inLane = (label: string, selector: string) => q(selector, lane(label))!
 const menuEvent = () => new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 9, clientY: 9 })
 
@@ -154,16 +157,16 @@ describe('choosing the Timeline', () => {
 describe('zoom and navigation', () => {
   it('stores the zoom, keeps the middle day and names the days shown', () => {
     renderHub()
-    expect(title()).toBe('Dec 18, 2026 – Jan 7, 2027')
+    expect(title()).toBe('Dec 24, 2026 – Jan 13, 2027')
     expect(q('[data-latm-cal-action="mode-week"]')!.getAttribute('aria-pressed')).toBe('true')
     action('next')
-    expect(title()).toBe('Jan 7 – 27, 2027')
+    expect(title()).toBe('Jan 13 – Feb 2, 2027')
     action('mode-day')
-    expect(title()).toBe('Jan 14 – 19, 2027')
+    expect(title()).toBe('Jan 20 – 25, 2027')
     expect(q('[data-latm-cal-action="mode-day"]')!.getAttribute('aria-pressed')).toBe('true')
     expect(ctx.store.settings.hubViewState?.tasks.timelineZoom).toBe('day')
     action('mode-month')
-    expect(title()).toBe('Nov 28, 2026 – Mar 8, 2027')
+    expect(title()).toBe('Dec 4, 2026 – Mar 14, 2027')
     expect(ctx.store.settings.hubViewState?.tasks.timelineZoom).toBe('month')
 
     renderHub({ activePane: 'projects' })
@@ -175,29 +178,39 @@ describe('zoom and navigation', () => {
   it('goes back, forward and to today, and keeps its place across panes', () => {
     renderHub()
     action('prev')
-    expect(title()).toBe('Nov 28 – Dec 18, 2026')
+    expect(title()).toBe('Dec 4 – 24, 2026')
     state.activePane = 'projects'
     renderTasksHub(container, ctx, state)
-    expect(title()).toBe('Nov 8, 2026 – Feb 16, 2027')
+    expect(title()).toBe('Dec 8, 2026 – Mar 18, 2027')
     state.activePane = 'tasks'
     renderTasksHub(container, ctx, state)
-    expect(title()).toBe('Nov 28 – Dec 18, 2026')
+    expect(title()).toBe('Dec 4 – 24, 2026')
     action('today')
-    expect(title()).toBe('Dec 18, 2026 – Jan 7, 2027')
+    expect(title()).toBe('Dec 24, 2026 – Jan 13, 2027')
   })
 
-  it('scrolls to today at first', async () => {
+  it('starts on today, with a fifth of the view before now', async () => {
     renderHub()
-    await Promise.resolve()
-    const now = parseFloat(q('.latm-tl-grid')!.style.getPropertyValue('--latm-tl-now'))
-    expect(q('[data-latm-cal-scroll]')!.scrollLeft).toBeCloseTo(now - 400, 0)
+    const expectNowAtAFifth = async () => {
+      await Promise.resolve()
+      const now = parseFloat(q('.latm-tl-grid')!.style.getPropertyValue('--latm-tl-now'))
+      expect(q('[data-latm-cal-scroll]')!.scrollLeft).toBeCloseTo(now - 160, 0)
+    }
+    await expectNowAtAFifth()
+    for (const zoom of ['day', 'month', 'week']) {
+      action(`mode-${zoom}`)
+      await expectNowAtAFifth()
+    }
+    action('next')
+    action('today')
+    await expectNowAtAFifth()
   })
 
   it('has no last day: the dates go on however far it goes', () => {
     renderHub()
     q('[data-latm-cal-action="next"]')!.focus()
     for (let i = 0; i < 40; i++) action('next')
-    expect(title()).toBe('Feb 25 – Mar 17, 2029')
+    expect(title()).toBe('Mar 3 – 23, 2029')
     expect(q('.latm-tl-tier-major')!.textContent).toContain('March 2029')
     expect(q('[data-latm-cal-now]')).toBeNull()
     expect(document.activeElement).toBe(q('[data-latm-cal-action="next"]'))
@@ -216,9 +229,37 @@ describe('zoom and navigation', () => {
     }
     // 1200px are 30 days.
     for (let i = 0; i < 12; i++) scrollBy(1200)
-    expect(title()).toBe('Dec 13, 2027 – Jan 2, 2028')
+    expect(title()).toBe('Dec 19, 2027 – Jan 8, 2028')
     renderTasksHub(container, ctx, state)
-    expect(title()).toBe('Dec 13, 2027 – Jan 2, 2028')
+    expect(title()).toBe('Dec 19, 2027 – Jan 8, 2028')
+  })
+
+  it('follows today until the user scrolls sideways', async () => {
+    renderHub()
+    await Promise.resolve()
+    const scroller = q('[data-latm-cal-scroll]')!
+    Object.defineProperties(scroller, { clientWidth: { value: 800 }, scrollWidth: { value: 14_000 } })
+    // Browsers also report the scroll that rendering causes, and those up and down.
+    scroller.dispatchEvent(new Event('scroll'))
+    scroller.scrollTop = 50
+    scroller.dispatchEvent(new Event('scroll'))
+    vi.setSystemTime(new Date(2027, 0, 20, 10, 20))
+    renderTasksHub(container, ctx, state)
+    expect(title()).toBe('Jan 16 – Feb 5, 2027')
+  })
+
+  it('keeps the day the user scrolled back to', async () => {
+    renderHub()
+    await Promise.resolve()
+    const scroller = q('[data-latm-cal-scroll]')!
+    Object.defineProperties(scroller, { clientWidth: { value: 800 }, scrollWidth: { value: 14_000 } })
+    const start = scroller.scrollLeft
+    for (const left of [start + 400, start]) {
+      scroller.scrollLeft = left
+      scroller.dispatchEvent(new Event('scroll'))
+    }
+    renderTasksHub(container, ctx, state)
+    expect(title()).toBe('Dec 24, 2026 – Jan 13, 2027')
   })
 
   it('has the dates in two tiers, weekends except at Month zoom, and the graph\'s start of week', () => {
@@ -265,13 +306,12 @@ describe('Tasks swimlanes', () => {
 
   it('stack what overlaps and share a sub-row otherwise', () => {
     renderHub()
-    const top = (ticket: string) => parseFloat(itemOf(ticket).style.top)
-    expect(top('T-2')).toBeGreaterThan(top('T-1'))
-    expect(top('T-3')).toBe(top('T-1'))
+    const track = (ticket: string) => barValue(itemOf(ticket), 'track')
+    expect([track('T-1'), track('T-2'), track('T-3')]).toEqual([0, 1, 0])
     // 6 and 5 days, two days apart.
-    const left = (ticket: string) => parseFloat(itemOf(ticket).style.left)
+    const left = (ticket: string) => barValue(itemOf(ticket), 'left')
     expect(left('T-2') - left('T-1')).toBe(2 * 40)
-    expect(parseFloat(itemOf('T-1').style.width)).toBe(6 * 40)
+    expect(barValue(itemOf('T-1'), 'bar')).toBe(6 * 40)
   })
 
   it('mark what has only one date', () => {
@@ -280,6 +320,19 @@ describe('Tasks swimlanes', () => {
     renderHub()
     const milestone = (ticket: string) => itemOf(ticket).getAttribute('data-latm-cal-milestone')
     expect([milestone('T-4'), milestone('T-6'), milestone('T-1')]).toEqual(['deadline', 'start', null])
+    // Their dates are where they are set: Dec 30th is 2 days after Dec 28th.
+    expect(barValue(itemOf('T-4'), 'left') - barValue(itemOf('T-6'), 'left')).toBe(2 * 40)
+  })
+
+  it('stack a task without an end below what its title reaches', () => {
+    const next = task(7, 'Next', { scheduled: 'Jan 5th, 2027', due: 'Jan 6th, 2027' })
+    const trackOfNext = (title: string) => {
+      setup([task(6, title, { scheduled: 'Dec 28th, 2026' }), next])
+      renderHub()
+      return barValue(itemOf('T-7'), 'track')
+    }
+    expect(trackOfNext('Short')).toBe(0)
+    expect(trackOfNext('A title that goes on for much longer than a week')).toBe(1)
   })
 
   it('collapse and expand, together with the group of the list', () => {
@@ -297,6 +350,66 @@ describe('Tasks swimlanes', () => {
     click('[data-latm-task-view="timeline"]')
     inLane('Alpha', '.latm-group-toggle').click()
     expect(tickets(lane('Alpha'))).toHaveLength(3)
+  })
+
+  it('show one bar for all tasks with dates while collapsed, which expands them', () => {
+    renderHub()
+    expect(q('.latm-tl-composite')).toBeNull()
+    for (const label of ['Alpha', 'Beta']) inLane(label, '.latm-group-toggle').click()
+    const bar = inLane('Alpha', '.latm-tl-composite')
+    expect(bar.getAttribute('aria-label')).toBe('Expand Alpha: 3 tasks, Dec 24, 2026 – Jan 6, 2027')
+    expect(bar.textContent).toContain('3 tasks')
+    expect(barValue(bar, 'bar')).toBe(14 * 40)
+    // Nothing to show.
+    expect(inLane('Beta', '.latm-tl-composite')).toBeNull()
+
+    bar.focus()
+    bar.click()
+    expect(tickets(lane('Alpha'))).toHaveLength(3)
+    expect(q('.latm-tl-composite')).toBeNull()
+    expect(document.activeElement).toBe(inLane('Alpha', '.latm-group-toggle'))
+  })
+
+  it('keep the clicked name in place when a lane that is partly scrolled away is collapsed', async () => {
+    renderHub()
+    await Promise.resolve()
+    const scroller = q('[data-latm-cal-scroll]')!
+    scroller.style.overflowY = 'auto'
+    Object.defineProperties(scroller, { clientHeight: { value: 300 }, scrollHeight: { value: 2000 } })
+    // The lane starts at 100px, and its name stays below the 45px of dates.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const isName = this.classList.contains('latm-tl-names')
+      const isLane = isName || this.hasAttribute('data-latm-tl-lane')
+      const top = isLane ? 100 - scroller.scrollTop : 0
+      return { top: isName ? Math.max(45, top) : top } as DOMRect
+    })
+    try {
+      scroller.scrollTop = 400
+      scroller.dispatchEvent(new Event('scroll'))
+      inLane('Alpha', '.latm-group-toggle').click()
+      expect(100 - scroller.scrollTop).toBe(45)
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('show the start time at Day zoom, also of a task over several days', () => {
+    const long = task(6, 'Long', { scheduled: 'Dec 28th, 2026 09:00', due: 'Dec 30th, 2026 17:00' })
+    const short = task(7, 'Short', { scheduled: 'Dec 28th, 2026 11:00', due: 'Dec 28th, 2026 12:00' })
+    setup([long, short, trip])
+    renderHub({ timelineZoom: 'day' })
+    const time = (ticket: string) => q('.latm-cal-time', itemOf(ticket))?.textContent
+    expect([time('T-6'), time('T-7'), time('T-1')]).toEqual(['09:00', '11:00', undefined])
+  })
+
+  it('are named without the brackets of links in a project\'s title', () => {
+    const linked = createProjectRecord({ numericId: 9, title: 'Launch [[Website]]', status: 'Active' })
+    setup([], { projects: [linked] })
+    renderHub()
+    expect(laneLabels()).toContain('Launch Website')
+    expect(q('[title="Add task to Launch Website"]')).not.toBeNull()
+    renderProjects()
+    expect(laneLabels()).toEqual(['P-9 Launch Website'])
   })
 
   it('have the project\'s status and page, and add tasks to it', () => {
@@ -328,10 +441,14 @@ describe('Tasks swimlanes', () => {
     expect(tickets(q('.latm-tl'))).toEqual(['T-1'])
     // Grouped by Project, the open projects and Unassigned stay, as in the list.
     state.filter.search = 'nothing like this'
-    state.filter.groupBy = 'status'
-    renderTasksHub(container, ctx, state)
-    expect(laneKeys()).toEqual([])
-    expect(q('.latm-tl .latm-empty-state')!.textContent).not.toBe('')
+    for (const groupBy of ['status', 'none'] as const) {
+      state.filter.groupBy = groupBy
+      renderTasksHub(container, ctx, state)
+      expect(laneKeys()).toEqual([])
+      expect(q('.latm-tl .latm-empty-state')!.textContent).toBe('No tasks match the current view and filters.')
+      // No line through the message.
+      expect(q('[data-latm-cal-now]')).toBeNull()
+    }
   })
 })
 
@@ -340,7 +457,7 @@ describe('Projects roadmap', () => {
     renderProjects()
     expect(laneLabels()).toEqual(['P-1 Alpha', 'P-2 Beta', 'P-3 Gamma'])
     // From Start to Target, or only the Target.
-    expect(parseFloat(itemOf('P-1').style.width)).toBe(20 * 8)
+    expect(barValue(itemOf('P-1'), 'bar')).toBe(20 * 8)
     expect(itemOf('P-1').hasAttribute('data-latm-cal-milestone')).toBe(false)
     expect(q('[data-latm-tl-done]', itemOf('P-1'))!.getAttribute('data-latm-tl-done')).toBe('25')
     expect(itemOf('P-2').getAttribute('data-latm-cal-milestone')).toBe('deadline')
@@ -356,6 +473,7 @@ describe('Projects roadmap', () => {
     expect(laneLabels()).toEqual(['Active', 'P-1 Alpha', 'P-2 Beta', 'Backlog', 'P-3 Gamma'])
     inLane('Active', '.latm-group-toggle').click()
     expect(laneLabels()).toEqual(['Active', 'Backlog', 'P-3 Gamma'])
+    expect(inLane('Active', '.latm-tl-composite').textContent).toContain('2 projects')
     inLane('Active', '.latm-group-toggle').click()
     expect(laneLabels()).toHaveLength(5)
   })
@@ -572,7 +690,7 @@ describe('on detail pages', () => {
     action('mode-day')
     action('next')
     render()
-    expect(title()).toBe('Dec 30, 2026 – Jan 4, 2027')
+    expect(title()).toBe('Jan 1 – 6, 2027')
     const { ticketId, entityType } = kind === 'project' ? alpha : parent
     expect(readEntityListView(document, GRAPH, ticketId, entityType)).toMatchObject({
       taskViewMode: 'timeline',
@@ -591,5 +709,42 @@ describe('on detail pages', () => {
     expect(vi.getTimerCount()).toBe(1)
     clearEntityHeaderControllers(container)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('offers Show all only while the lanes are higher than the box', () => {
+    // jsdom has no layout: only expanded lanes don't fit.
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
+      return this.hasAttribute('data-latm-cal-scroll') && this.querySelector('.latm-cal-item') ? 1000 : 400
+    })
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(400)
+    renderProjectHeader(container, ctx, alpha, projectViewState())
+    click('[data-latm-tasks-display-btn]')
+    click('[data-latm-task-layout-opt="timeline"]')
+    const toggleAll = () => {
+      for (const key of laneKeys()) {
+        all('[data-latm-tl-lane]')
+          .find((node) => node.getAttribute('data-latm-tl-lane') === key)!
+          .querySelector<HTMLElement>('.latm-group-toggle')!
+          .click()
+      }
+    }
+    expect(q('[data-latm-tasks-unfurl]')).not.toBeNull()
+    toggleAll()
+    expect(q('.latm-tl .latm-cal-item')).toBeNull()
+    expect(q('[data-latm-tasks-unfurl]')).toBeNull()
+    toggleAll()
+    expect(q('[data-latm-tasks-unfurl]')!.textContent).toBe('Show all')
+  })
+
+  it('has no name for the lane of ungrouped subtasks, which can\'t be collapsed', () => {
+    setup([parent, { ...trip, parentTask: parent.originalName }])
+    const ui = taskViewState()
+    renderTaskHeader(container, ctx, parent, ui)
+    click('[data-latm-tasks-display-btn]')
+    click('[data-latm-task-layout-opt="timeline"]')
+    expect(tickets(q('.latm-tl'))).toEqual(['T-1'])
+    expect(q('.latm-tl')!.textContent).not.toContain('All Tasks')
+    expect(laneLabels()).toEqual([null])
+    expect(q('.latm-tl .latm-group-toggle')).toBeNull()
   })
 })
