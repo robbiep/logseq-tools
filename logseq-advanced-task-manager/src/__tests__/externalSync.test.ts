@@ -407,13 +407,22 @@ describe('reading comments of a page Logseq re-indexed', () => {
 })
 
 describe('writing to a page Logseq re-indexed', () => {
-  it('names the real reason when an order or toggle cannot be saved', async () => {
+  it('names the real reason when an order cannot be saved', async () => {
     const env = await setup()
     env.fake.reparsePage(TASK, ['Only prose now'])
-    await expect(
-      env.mutations.updateEntityPropsExpanded(env.store.getTask(TASK)!, true)
-    ).rejects.toThrow(/Could not save/)
+    await expect(env.mutations.updateTaskOrders([{ ticketId: 'T-1', order: 'a0V' }])).rejects.toThrow(
+      /Could not save the order/
+    )
     expect(env.fake.inspect.contents(TASK)).toEqual(['Only prose now'])
+  })
+
+  it('regenerates the properties on the re-indexed page when a toggle is saved (T-21159)', async () => {
+    const env = await setup()
+    env.fake.reparsePage(TASK, ['Only prose now'])
+    await env.mutations.updateEntityPropsExpanded(env.store.getTask(TASK)!, true)
+    const [first, ...rest] = env.fake.inspect.contents(TASK)
+    expect(first).toMatch(/^created:: UNKNOWN\nedited:: UNKNOWN\nstatus:: .+\n<!-- latm: .*"propsExpanded":true/)
+    expect(rest).toEqual(['Only prose now'])
   })
 
   it.each<[string, Parameters<EntityMutations['updateTaskFields']>[1], string]>([

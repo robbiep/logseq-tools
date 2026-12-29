@@ -109,7 +109,8 @@ Preserve these contracts unless explicitly asked to change them:
   - Clearing a field removes its property line cleanly; updating preserves all unrelated user properties and never touches Block 2+.
   - **Block 1 `latm` metadata comment (B2.6, `model/latmBlock1.ts`):** per-entity plugin metadata lives in ONE single-line `<!-- latm: {"v":1,"order":"a0V","history":[{"at","from","to"}],"propsExpanded":true,"tasksExpanded":true} -->` comment that is always the LAST line of Block 1 (Logseq ignores property lines below it;
     `page-property` queries still match because Block 1 stays the pre-block).
-    Empty keys and an empty comment are omitted (`propsExpanded` is written only as `true`, RED-2: the detail page's Properties toggle, `TaskRecord`/`ProjectRecord.propsExpanded` via `block1RecordFields` / `buildEntityRecord`, written by `EntityMutations.updateEntityPropsExpanded` with one Block 1 `updateBlock` exactly like an `order` write: optimistic, serialized per page (a newer toggle keeps its value when an older write lands), no `edited::`/`status-changed::` stamp, own-write suppressed, graph-epoch guarded, properties-block-only, reverted on failure;
+    Empty keys and an empty comment are omitted (`propsExpanded` is written only as `true`, RED-2: the detail page's Properties toggle, `TaskRecord`/`ProjectRecord.propsExpanded` via `block1RecordFields` / `buildEntityRecord`, written by `EntityMutations.updateEntityPropsExpanded` with one Block 1 `updateBlock` exactly like an `order` write: optimistic, serialized per page (a newer toggle keeps its value when an older write lands), no `edited::`/`status-changed::` stamp, own-write suppressed, graph-epoch guarded, reverted on failure;
+    a page without a properties block gets one regenerated in that same write (T-21159, `patchOrRegenerateBlock1Meta`): `created::` / `edited::` from the page's file (`data/pageFile.ts`; `UNKNOWN` when they can't be determined, never the current time) and the default `status::`;
     `tasksExpanded`, RED-12, is the Tasks (Project) / Subtasks (Task) section toggle, written only as `true` too, by `EntityMutations.updateEntityTasksExpanded`;
     both go through the shared `updateEntityBlock1Toggle`, whose writes share the page's one Block 1 write queue, `withBlock1WriteLock`, with every other Block 1 write (field edits, custom properties, orders, renames), so no read-modify-write loses another;
     RED-CLEAN-1);
@@ -157,6 +158,7 @@ Preserve these contracts unless explicitly asked to change them:
   - **Transient Block 1 reads:** while Logseq OG re-parses a page file (e.g. after an app reload, Cmd+R) its tree can briefly read with a blank or missing Block 1.
     `patchPageBlock1` therefore refuses (throws) to write a blank/missing Block 1 while `page.properties` is non-empty, and `touchEditedTimeIfNeeded` (background stamp) only ever patches a Block 1 that already is a properties block (`onlyExistingPropertiesBlock`), otherwise skipping;
     never relax either, or a stamp replaces every property with a lone `edited::`.
+    Regenerating a missing Block 1 (T-21159) also refuses above a prose first block (Block 1 may be missing from the tree), with one exception to `page.properties`: OG keeps the old ones when they are removed from the file outside Logseq, so it goes ahead when the page's `:file/content` is known to start without properties.
 - **Comments (T-21183, `model/comments.ts`):** native blocks on the entity's own page, never in `latm-state`, `latm-hub-view` or Block 1's `latm` JSON.
   - Schema: one top-level container `## Comments` + `latm-comments:: true` (no `collapsed::`: collapse is view state, see Page section), created with the first comment and removed with the last (one `removeBlock`).
     Each direct child is a comment: body plus `created::` / `edited::` in `<preferredDateFormat> HH:mm:ss` (`formatTimestampWithSeconds`;
@@ -667,6 +669,7 @@ Preserve these contracts unless explicitly asked to change them:
     Logseq OG cuts a link short at the first closing `]]`, so `[[Tasks/(T-1) Fix [v2]]]` is indexed under `Tasks/(T-1) Fix [v2` (`logseqLinkTargets` in `naming.ts`);
     check the link itself in the block's content with `findTopLevelWikiLinks`, which reads it whole.
     `store.ts` never caches the empty page Logseq creates there (`isCutShortLinkStub`), and `rewriteBracketedLinks` re-points those links after a rename, which Logseq's `renamePage` misses.
+  - `pageFile.ts`: a page's `:file/content`, and its file's created / edited times through the host's `apis.doAction` IPC (`stat` has no creation time; `getFiles` does but reads the whole folder, so rare repairs only).
   - `pageEmptiness.ts`: `isPageConfirmedEmpty(pageUuid, pageLowerName)`, the fail-safe check required before any `deletePage` of a presumed empty stub.
     `getPageBlocksTree` returning `null`/`undefined` or throwing is never "empty";
     an empty/blank tree is cross-checked with Datalog (page name embedded as an escaped literal), and any doubt keeps the page.

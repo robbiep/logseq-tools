@@ -24,12 +24,11 @@ type ToggleField = 'propsExpanded' | 'tasksExpanded'
 interface ToggleSpec {
   field: ToggleField
   write: (m: EntityMutations, e: EntityRecord, expanded: boolean) => Promise<void>
-  errRe: RegExp
 }
 
 const TOGGLES: readonly ToggleSpec[] = [
-  { field: 'propsExpanded', write: (m, e, v) => m.updateEntityPropsExpanded(e, v), errRe: /Properties toggle/ },
-  { field: 'tasksExpanded', write: (m, e, v) => m.updateEntityTasksExpanded(e, v), errRe: /Tasks section toggle/ },
+  { field: 'propsExpanded', write: (m, e, v) => m.updateEntityPropsExpanded(e, v) },
+  { field: 'tasksExpanded', write: (m, e, v) => m.updateEntityTasksExpanded(e, v) },
 ]
 
 function createProcessor(
@@ -128,7 +127,7 @@ describe('Block 1 disclosure toggles (RED-2, RED-12)', () => {
     }
   })
 
-  describe.each(TOGGLES)('$field', ({ field, write, errRe }) => {
+  describe.each(TOGGLES)('$field', ({ field, write }) => {
     const otherField: ToggleField = field === 'propsExpanded' ? 'tasksExpanded' : 'propsExpanded'
 
     it.each([
@@ -256,18 +255,6 @@ describe('Block 1 disclosure toggles (RED-2, RED-12)', () => {
 
       expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
       expect(store.getTask(TASK)![field]).toBe(true)
-    })
-
-    it('fails without writing on a non-properties Block 1 and reverts the optimistic value', async () => {
-      const b1 = fake.inspect.blocks(TASK)[0]
-      await fake.Editor.updateBlock(b1.uuid, 'Some prose the user typed')
-      await store.refreshPages([TASK])
-      fake.Editor.updateBlock.mockClear()
-
-      await expect(write(mutations, store.getTask(TASK)!, true)).rejects.toThrow(errRe)
-      expect(fake.Editor.updateBlock).not.toHaveBeenCalled()
-      expect(fake.Editor.prependBlockInPage).not.toHaveBeenCalled()
-      expect(store.getTask(TASK)![field]).toBe(false)
     })
 
     it('reverts the optimistic value when the write itself fails', async () => {

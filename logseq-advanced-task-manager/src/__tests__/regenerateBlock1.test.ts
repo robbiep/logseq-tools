@@ -1,0 +1,272 @@
+/**
+ * T-21159: expanding Properties (or Tasks / Subtasks) on a Task or Project page without a
+ * properties block regenerates Block 1 from the page's file times and the default status, instead
+ * of failing because there is no Block 1 to hold the toggle.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EntityMutations } from '../data/mutations'
+import { TaskManagerStore } from '../data/store'
+import { TodoSyncManager } from '../data/todoSync'
+import { formatShortTimestampDisplay } from '../model/dates'
+import { parseBlock1Meta } from '../model/latmBlock1'
+import { isPropertiesBlock, parseRawProperties } from '../model/properties'
+import { sortTasks } from '../model/query'
+import type { EntityRecord } from '../model/types'
+import { createFakeLogseq, installFakeLogseq, type FakeBlockSeed, type FakeLogseq } from './helpers/logseqFake'
+
+const TASK = 'Tasks/(T-1) Alpha'
+const PROJECT = 'Projects/(P-8) New Page'
+const CREATED = new Date(2026, 10, 2, 8, 15)
+const EDITED = new Date(2026, 10, 20, 17, 45)
+const CREATED_TEXT = '2026-11-02 08:15'
+const EDITED_TEXT = '2026-11-20 17:45'
+
+describe('regenerating a missing properties block (T-21159)', () => {
+  let fake: FakeLogseq
+  let restore: () => void
+  let store: TaskManagerStore
+  let mutations: EntityMutations
+  /** `:file/path` / `:file/content` of every page; `null`: the page has no file. */
+  let file: { path: string; content: string } | null
+  let doAction: ReturnType<typeof vi.fn<(args: unknown[]) => Promise<unknown>>>
+
+  const setup = async (page: string, blocks: FakeBlockSeed[], properties?: Record<string, unknown>) => {
+    fake = createFakeLogseq({ pages: [{ name: page, blocks, properties }] })
+    restore = installFakeLogseq(fake)
+    const query = fake.DB.datascriptQuery.getMockImplementation()!
+    fake.DB.datascriptQuery.mockImplementation(async (q: string, ...inputs: unknown[]) => {
+      if (q.includes(':file/path')) return file ? [[file.path]] : []
+      if (q.includes(':file/content')) return file ? [[file.content]] : []
+      return query(q, ...inputs)
+    })
+    store = new TaskManagerStore()
+    await store.hydrate()
+    store.dateFormat = 'yyyy-MM-dd'
+    await store.refreshPages([page])
+    mutations = new EntityMutations(store, new TodoSyncManager(store))
+  }
+  const entity = (page: string): EntityRecord => store.getEntityByPageName(page)!
+  const contents = (page: string) => fake.inspect.contents(page)
+  const expectNoWrites = () => {
+    for (const spy of [
+      fake.Editor.updateBlock,
+      fake.Editor.insertBlock,
+      fake.Editor.prependBlockInPage,
+      fake.Editor.createPage,
+    ]) {
+      expect(spy).not.toHaveBeenCalled()
+    }
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 5, 14, 30))
+    file = { path: 'pages/page.md', content: '' }
+    // As Logseq OG answers: `stat` has no creation time, `getFiles` passes the whole stat on.
+    doAction = vi.fn(async ([action]: unknown[]) =>
+      action === 'stat'
+        ? { size: 1, mtime: EDITED, ctime: new Date(2026, 11, 1) }
+        : {
+            files: [
+              { path: '/fake-graph/pages/other.md', stat: { birthtimeMs: 1000 } },
+              { path: '/fake-graph/pages/page.md', stat: { birthtimeMs: CREATED.getTime() } },
+            ],
+          }
+    )
+    vi.stubGlobal('window', { top: { apis: { doAction } } })
+  })
+
+  afterEach(() => {
+    restore()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  describe.each([
+    ['task', TASK, 'TODO'],
+    ['project', PROJECT, 'Backlog'],
+  ])('%s', (type, page) => {
+    it.each<[string, FakeBlockSeed[], string[]]>([
+      ['no blocks', [], []],
+      ['an empty first block', ['', 'note'], ['note']],
+      ['a text first block', [{ content: 'My notes', children: ['nested'] }, 'more'], ['My notes', 'more']],
+    ])('regenerates Block 1 of a page with %s', async (_case, blocks, rest) => {
+      await setup(page, blocks)
+      const defaultStatus = entity(page).status
+
+      await mutations.updateEntityPropsExpanded(entity(page), true)
+
+      const [block1, ...others] = contents(page)
+      expect(block1.split('\n').slice(0, -1)).toEqual([
+        `created:: ${CREATED_TEXT}`,
+        `edited:: ${EDITED_TEXT}`,
+        `status:: ${defaultStatus}`,
+      ])
+      expect(parseBlock1Meta(block1).propsExpanded).toBe(true)
+      expect(others).toEqual(rest)
+      expect(entity(page)).toMatchObject({
+        entityType: type,
+        propsExpanded: true,
+        hasPropertiesBlock: true,
+        createdAt: CREATED_TEXT,
+        editedAt: EDITED_TEXT,
+        status: defaultStatus,
+      })
+
+      await store.refreshPages([page])
+      expect(entity(page).propsExpanded).toBe(true)
+    })
+  })
+
+  it('keeps nested blocks below the text it moves down', async () => {
+    await setup(TASK, [{ content: 'My notes', children: ['nested'] }])
+    await mutations.updateEntityPropsExpanded(entity(TASK), true)
+    expect(fake.inspect.blocks(TASK)[1].children).toMatchObject([{ content: 'nested' }])
+  })
+
+  it('works for the Tasks / Subtasks toggle too', async () => {
+    await setup(PROJECT, ['My notes'])
+    await mutations.updateEntityTasksExpanded(entity(PROJECT), true)
+    expect(parseBlock1Meta(contents(PROJECT)[0]).tasksExpanded).toBe(true)
+    expect(entity(PROJECT).tasksExpanded).toBe(true)
+  })
+
+  it('adds only one properties block for quick repeated toggles of both sections', async () => {
+    await setup(TASK, ['My notes'])
+    await Promise.all([
+      mutations.updateEntityPropsExpanded(entity(TASK), true),
+      mutations.updateEntityTasksExpanded(entity(TASK), true),
+      mutations.updateEntityPropsExpanded(entity(TASK), false),
+      mutations.updateEntityPropsExpanded(entity(TASK), true),
+    ])
+    expect(contents(TASK).filter((c) => isPropertiesBlock(c))).toHaveLength(1)
+    expect(contents(TASK)).toHaveLength(2)
+    expect(entity(TASK)).toMatchObject({ propsExpanded: true, tasksExpanded: true })
+    expect(parseBlock1Meta(contents(TASK)[0])).toMatchObject({ propsExpanded: true, tasksExpanded: true })
+  })
+
+  it('only patches a properties block that turns up while the file times are read', async () => {
+    await setup(TASK, [''])
+    const uuid = fake.inspect.blocks(TASK)[0].uuid
+    doAction.mockImplementation(async () => {
+      await fake.Editor.updateBlock(uuid, 'status:: Done\npriority:: High')
+      return null
+    })
+    await mutations.updateEntityPropsExpanded(entity(TASK), true)
+    expect(parseRawProperties(contents(TASK)[0])).toEqual({ status: 'Done', priority: 'High' })
+    expect(entity(TASK)).toMatchObject({ status: 'Done', propsExpanded: true })
+  })
+
+  it('leaves an existing properties block alone and never reads file times for it', async () => {
+    await setup(TASK, ['priority:: High'])
+    await mutations.updateEntityPropsExpanded(entity(TASK), true)
+    expect(parseRawProperties(contents(TASK)[0])).toEqual({ priority: 'High' })
+    expect(doAction).not.toHaveBeenCalled()
+  })
+
+  describe('unknown file times', () => {
+    const dates = () => {
+      const { created, edited } = parseRawProperties(contents(TASK)[0])
+      return { created, edited }
+    }
+    const UNKNOWN = { created: 'UNKNOWN', edited: 'UNKNOWN' }
+
+    it.each<[string, () => void]>([
+      ['there is no host bridge', () => vi.stubGlobal('window', { top: {} })],
+      ['the page has no file', () => (file = null)],
+      ['the host request fails', () => doAction.mockRejectedValue(new Error('no such file'))],
+      // Logseq returns the error instead of throwing it.
+      ['the host answers with an error', () => doAction.mockResolvedValue(new Error('no such file'))],
+    ])('are written as UNKNOWN when %s', async (_case, arrange) => {
+      await setup(TASK, [''])
+      arrange()
+      await mutations.updateEntityPropsExpanded(entity(TASK), true)
+      expect(dates()).toEqual(UNKNOWN)
+      expect(entity(TASK)).toMatchObject({ createdAt: 'UNKNOWN', editedAt: 'UNKNOWN', propsExpanded: true })
+    })
+
+    it('are written one by one: a missing creation time never falls back to another time', async () => {
+      await setup(TASK, [''])
+      doAction.mockImplementation(async ([action]) => (action === 'stat' ? { mtime: EDITED, ctime: EDITED } : null))
+      await mutations.updateEntityPropsExpanded(entity(TASK), true)
+      expect(dates()).toEqual({ created: 'UNKNOWN', edited: EDITED_TEXT })
+    })
+
+    it('show as is, sort last, and edited:: is replaced by the next edit', async () => {
+      file = null
+      await setup(TASK, [''])
+      await mutations.updateEntityPropsExpanded(entity(TASK), true)
+      expect(formatShortTimestampDisplay(entity(TASK).editedAt)).toBe('UNKNOWN')
+      const unknown = store.getTask(TASK)!
+      const known = { ...unknown, ticketId: 'T-2', numericId: 2, createdAt: CREATED_TEXT, editedAt: EDITED_TEXT }
+      for (const dir of ['asc', 'desc'] as const) {
+        for (const by of ['created', 'edited'] as const) {
+          expect(sortTasks([unknown, known], store.settings, { sortBy: by, sortDir: dir, dateFormat: store.dateFormat }).map((t) => t.ticketId)).toEqual(['T-2', 'T-1'])
+        }
+      }
+
+      await mutations.updateTaskFields(TASK, { priority: 'High' })
+      expect(dates()).toEqual({ created: 'UNKNOWN', edited: '2026-12-05 14:30' })
+    })
+  })
+
+  it('uses an absolute file path as is', async () => {
+    file = { path: '/elsewhere/page.md', content: '' }
+    await setup(TASK, [''])
+    doAction.mockResolvedValue({ mtimeMs: EDITED.getTime(), birthtimeMs: CREATED.getTime() })
+    await mutations.updateEntityPropsExpanded(entity(TASK), true)
+    expect(doAction.mock.calls).toEqual([[['stat', '/elsewhere/page.md']]])
+    expect(parseRawProperties(contents(TASK)[0])).toMatchObject({ created: CREATED_TEXT, edited: EDITED_TEXT })
+  })
+
+  describe('while Logseq still reports page properties', () => {
+    const PROPS = { status: 'Done' }
+
+    it.each<[string, FakeBlockSeed[]]>([
+      ['missing', []],
+      ['blank', ['']],
+      ['missing above a note', ['My notes']],
+    ])('writes nothing when Block 1 reads as %s but the file has properties', async (_case, blocks) => {
+      file = { path: 'pages/page.md', content: '\nstatus:: Done\n\n- My notes' }
+      await setup(TASK, blocks, PROPS)
+      await expect(mutations.updateEntityPropsExpanded(entity(TASK), true)).rejects.toThrow(/could not be read/)
+      expectNoWrites()
+      expect(entity(TASK).propsExpanded).toBe(false)
+    })
+
+    it('writes nothing when the file content is unknown', async () => {
+      file = null
+      await setup(TASK, [''], PROPS)
+      await expect(mutations.updateEntityPropsExpanded(entity(TASK), true)).rejects.toThrow(/could not be read/)
+      expectNoWrites()
+    })
+
+    it('regenerates when the properties were removed from the file outside Logseq', async () => {
+      file = { path: 'pages/page.md', content: '- My notes' }
+      await setup(TASK, ['My notes'], PROPS)
+      await mutations.updateEntityPropsExpanded(entity(TASK), true)
+      expect(isPropertiesBlock(contents(TASK)[0])).toBe(true)
+      expect(contents(TASK)[1]).toBe('My notes')
+    })
+  })
+
+  it('never creates a deleted page again', async () => {
+    await setup(TASK, ['My notes'])
+    const before = entity(TASK)
+    fake.removePageFile(TASK)
+    await expect(mutations.updateEntityPropsExpanded(before, true)).rejects.toThrow(/no longer exists/)
+    expectNoWrites()
+    expect(fake.inspect.pageNames()).not.toContain(TASK)
+  })
+
+  it('writes nothing when the graph is switched while the file times are read', async () => {
+    await setup(TASK, ['My notes'])
+    doAction.mockImplementation(async () => {
+      store.resetForGraphChange()
+      return null
+    })
+    await expect(mutations.updateEntityPropsExpanded(entity(TASK), true)).rejects.toThrow()
+    expectNoWrites()
+  })
+})

@@ -133,7 +133,7 @@ status-changed:: Nov 26th, 2026 09:14
 
 ### 3.3 Property Mutation Rules
 - **Non-destructive updates:** Updating or removing any managed property MUST preserve all other user-authored properties in Block 1 and MUST never overwrite or reorder Block 2+ content.
-- **Missing Block 1 handling:** If a manually created Task/Project page has no blocks, prepend a page-properties block. If its first block is empty or already a properties block, patch it in place. If its first block is regular text (not a page-properties block), prepend a new properties block above it so the user's text moves to Block 2 unchanged.
+- **Missing Block 1 handling:** If a manually created Task/Project page has no blocks, prepend a page-properties block. If its first block is empty or already a properties block, patch it in place. If its first block is regular text (not a page-properties block), prepend a new properties block above it so the user's text moves to Block 2 unchanged. Expanding or collapsing a section (Properties, Tasks / Subtasks) of a page without a properties block regenerates it the same way (T-21159), with `created::` and `edited::` from the file's own times (`UNKNOWN` when they can't be determined, never the current time; shown as is and sorted last), the default `status::` and the toggle; the next edit replaces `edited:: UNKNOWN`. Only viewing a page never writes, and nothing is written while the page may still have properties that Logseq is re-reading.
 - **Removing empty properties:** Setting a field to `None` / clearing it removes that property line cleanly rather than leaving `due:: ` blank.
 
 ### 3.4 Relationship & Integrity Rules
@@ -666,6 +666,7 @@ logseq-advanced-task-manager/
     │   ├── hydration.ts                 # GraphHydrationController: startup/graph-change hydration with retry & settle schedules
     │   ├── mutations.ts                 # Create/update/bulk/rename (+ ref repair)/delete, project cascade, timestamps, label colors
     │   ├── linkQuery.ts                 # Datalog clause for the pages Logseq indexes a link under
+    │   ├── pageFile.ts                  # A page's file content and created / edited times
     │   ├── pageEmptiness.ts             # Fail-safe "page is empty" check required before deletes
     │   ├── pageIndex.ts                 # PageIndex: cached page search backing [[Page]] autocomplete
     │   ├── promote.ts                   # Promote block (+ recursive child block move) to Task page

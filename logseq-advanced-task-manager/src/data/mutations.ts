@@ -64,6 +64,7 @@ import {
 import {
   block1RecordFields,
   isPropertiesBlock,
+  isPropertyLine,
   parseRawProperties,
   normalizePropertyObject,
   patchPropertiesContent,
@@ -100,6 +101,7 @@ import {
   isOrphanPage,
   isPageConfirmedEmpty,
 } from './pageEmptiness'
+import { readPageFileContent, readPageFileTimes } from './pageFile'
 import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
 import { isBareStubRecord, type EntityPageMove, type TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
@@ -328,11 +330,9 @@ export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
  */
 type Block1ToggleField = 'propsExpanded' | 'tasksExpanded'
 const BLOCK1_TOGGLE_FIELDS: readonly Block1ToggleField[] = ['propsExpanded', 'tasksExpanded']
-/** Names the toggle in a failed write's error message. */
-const BLOCK1_TOGGLE_LABELS: Record<Block1ToggleField, string> = {
-  propsExpanded: 'Properties',
-  tasksExpanded: 'Tasks section',
-}
+
+/** `created::` / `edited::` of a regenerated Block 1 when the file's time can't be determined. */
+const UNKNOWN_TIMESTAMP = 'UNKNOWN'
 
 /**
  * Graph-switch safety: every multi-step write captures `store.graphEpoch` when it starts and
@@ -1284,21 +1284,15 @@ export class EntityMutations {
   /**
    * Updates only the `latm` comment of the entity's existing properties Block 1, with one
    * `updateBlock`, and returns the new Block 1 content. Throws, naming `what`, when Block 1 is not
-   * a properties block or the page is gone. Pass `lockedPageUuid` when already holding that page's
-   * `withBlock1WriteLock` (it is not reentrant).
+   * a properties block or the page is gone.
    */
   private async patchExistingBlock1Meta(
     entity: EntityRecord,
     epoch: number,
     what: string,
-    meta: Block1MetaUpdate,
-    lockedPageUuid?: string
+    meta: Block1MetaUpdate
   ): Promise<string> {
-    const opts = { onlyExistingPropertiesBlock: true, meta } as const
-    const content =
-      lockedPageUuid === undefined
-        ? await this.patchPageBlock1(entity, {}, epoch, opts)
-        : await this.patchPageBlock1Locked(lockedPageUuid, entity, {}, epoch, opts)
+    const content = await this.patchPageBlock1(entity, {}, epoch, { onlyExistingPropertiesBlock: true, meta })
     if (content !== null) return content
     // An empty tree is also what a deleted page returns: report that, not a generic failure.
     // By its current uuid: the write may just have found the page re-indexed (T-21294).
@@ -1307,6 +1301,56 @@ export class EntityMutations {
     this.assertGraph(epoch)
     if (!page) throw new Error(`Page "${entity.originalName}" no longer exists.`)
     throw new Error(`Could not save the ${what} of "${entity.originalName}".`)
+  }
+
+  /**
+   * Updates only the `latm` comment of the entity's Block 1, like `patchExistingBlock1Meta`, but
+   * when the page has no properties block (T-21159) regenerates it in the same single write:
+   * `created::` / `edited::` from the page's file (`UNKNOWN` when they can't be determined, never
+   * the current time) and the default `status::`. `regenerated` is then what the record must show.
+   * Callers MUST hold `withBlock1WriteLock(pageUuid)`.
+   */
+  private async patchOrRegenerateBlock1Meta(
+    pageUuid: string,
+    entity: EntityRecord,
+    epoch: number,
+    meta: Block1MetaUpdate
+  ): Promise<{
+    content: string
+    regenerated: Pick<EntityRecord, 'status' | 'createdAt' | 'editedAt'> | null
+  }> {
+    const patched = await this.patchPageBlock1Locked(pageUuid, entity, {}, epoch, {
+      onlyExistingPropertiesBlock: true,
+      meta,
+    })
+    if (patched !== null) return { content: patched, regenerated: null }
+
+    // Read before the write changes the file.
+    const times = await readPageFileTimes(entity.lowerName)
+    this.assertGraph(epoch)
+    const stamp = (ms: number | null) =>
+      ms === null ? UNKNOWN_TIMESTAMP : formatTimestamp(new Date(ms), this.store.dateFormat)
+    // Reading the times can take a while: keep the page's own-write window open.
+    this.suppressEditedTouch(entity.originalName)
+    // The page is read again here, so a properties block that has turned up since is only patched.
+    const content = await this.patchPageBlock1Locked(pageUuid, entity, {}, epoch, {
+      missingBlockProperties: {
+        created: stamp(times.created),
+        edited: stamp(times.edited),
+        status: getDefaultStatusName(entity.entityType, this.store.settings),
+      },
+      meta,
+    })
+    if (content === null) throw new Error(`Block 1 of "${entity.originalName}" could not be written.`)
+    const { status, created, edited } = parseRawProperties(content)
+    return {
+      content,
+      regenerated: {
+        status: status ?? entity.status,
+        createdAt: created ?? null,
+        editedAt: edited ?? null,
+      },
+    }
   }
 
   /** Persists a detail page's Properties toggle. See `updateEntityBlock1Toggle`. */
@@ -1328,8 +1372,8 @@ export class EntityMutations {
    * Like a manual-order write (`updateEntityOrders`), this is not an entity edit: `edited::` /
    * `status-changed::` are never stamped, the page's own-write suppression keeps
    * `DbChangeProcessor` from stamping them on the echo, the page is addressed by cached uuid and
-   * the graph is re-checked around the write. A Block 1 that is not a properties block cannot
-   * hold the toggle: the write fails.
+   * the graph is re-checked around the write. A page without a properties block gets one
+   * regenerated in that same write (`patchOrRegenerateBlock1Meta`).
    *
    * Optimistic: the new value shows at once (one notify); on failure, once no newer write of the
    * same toggle is queued behind it, it reverts to the last confirmed (pre-optimistic or
@@ -1465,18 +1509,18 @@ export class EntityMutations {
       if (!target) return
       this.suppressEditedTouch(target.originalName)
       const pageUuid = target.uuid ?? (await this.resolveEntityPageUuid(target, epoch))
-      const block1Content = await this.patchExistingBlock1Meta(
+      const { content: block1Content, regenerated } = await this.patchOrRegenerateBlock1Meta(
+        pageUuid,
         target,
         epoch,
-        `${BLOCK1_TOGGLE_LABELS[field]} toggle`,
-        (meta) => ({ ...meta, [field]: expanded }),
-        pageUuid
+        (meta) => ({ ...meta, [field]: expanded })
       )
       // The write landed in this graph; never mirror it into a newer graph's store.
       this.assertGraphAfterWrite(epoch)
       this.block1ToggleConfirmed.set(fieldKey, expanded)
       const latest = this.liveRecord(target)
-      // No notify: the toggle already shows; this only syncs the raw Block 1 fields. A newer
+      // No notify: the toggle already shows; this only syncs the raw Block 1 fields (a regenerated
+      // Block 1 also brings a status and timestamps to show). A newer
       // toggle (of this or the other field) still queued or in flight keeps its own optimistic
       // value instead of the one just read back.
       if (latest) {
@@ -1487,7 +1531,10 @@ export class EntityMutations {
           const newer = f === field ? count > 1 || latest[f] !== expanded : count > 0
           if (newer) keep[f] = latest[f]
         }
-        this.store.upsertLocalEntity({ ...latest, ...block1RecordFields(block1Content), ...keep }, false)
+        this.store.upsertLocalEntity(
+          { ...latest, ...regenerated, ...block1RecordFields(block1Content), ...keep },
+          regenerated !== null
+        )
       }
     } catch (err) {
       if (this.store.graphEpoch === epoch) {
@@ -4012,6 +4059,10 @@ export class EntityMutations {
   /**
    * Inner read-modify-write of `patchPageBlock1`. Callers MUST hold `withBlock1WriteLock(pageUuid)`
    * so no two Block 1 writes for the same page interleave.
+   *
+   * With `missingBlockProperties`, a page without a properties block gets one with these properties
+   * (instead of `updates`), unless its file shows it does have properties that Logseq's block tree
+   * is briefly missing.
    */
   private async patchPageBlock1Locked(
     pageUuid: string,
@@ -4020,6 +4071,7 @@ export class EntityMutations {
     epoch: number,
     opts: {
       onlyExistingPropertiesBlock?: boolean
+      missingBlockProperties?: Record<string, string>
       meta?: Block1MetaUpdate
       renameKeys?: ReadonlyMap<string, string>
     } = {}
@@ -4039,7 +4091,12 @@ export class EntityMutations {
     }
     if (opts.onlyExistingPropertiesBlock && !isPropertiesBlock(firstContent)) return null
 
-    if (!first || !firstContent.trim()) {
+    const regenerate = opts.missingBlockProperties !== undefined && !isPropertiesBlock(firstContent)
+    if (regenerate) updates = opts.missingBlockProperties ?? {}
+
+    // Regenerating also checks a prose first block: with Block 1 missing from the tree, the first
+    // block is the user's first note.
+    if (!first || !firstContent.trim() || regenerate) {
       // An empty tree is also what an unknown uuid returns (e.g. the page was deleted, or
       // Logseq already switched graphs), and while Logseq OG re-parses a page file (e.g. after
       // an app reload, Cmd+R) its tree can briefly read as empty or with a blank Block 1 even
@@ -4051,11 +4108,15 @@ export class EntityMutations {
       if (!page) {
         throw new Error(`Page "${entity.originalName}" no longer exists.`)
       }
-      if (hasPageProperties(page.properties)) {
+      if (
+        hasPageProperties(page.properties) &&
+        !(regenerate && (await this.pageFileLacksProperties(entity)))
+      ) {
         throw new Error(
           `Block 1 of "${entity.originalName}" could not be read; its properties were left unchanged. Try again in a moment.`
         )
       }
+      this.assertGraph(epoch)
     }
 
     const nextMeta = (content: string): Block1Meta | undefined =>
@@ -4088,6 +4149,18 @@ export class EntityMutations {
     const next = patchPropertiesContent('', nextUpdates(''), nextMeta(''))
     if (next) await this.insertBlock1Above(pageUuid, first.uuid, next, entity.originalName, epoch)
     return next
+  }
+
+  /**
+   * Whether the page's file is known to start without properties. Logseq OG keeps a page's old
+   * `page.properties` when they are removed from its file outside Logseq, so those alone don't
+   * prove that the page still has a properties block.
+   */
+  private async pageFileLacksProperties(entity: PageIdentity): Promise<boolean> {
+    const content = await readPageFileContent(entity.originalName.trim().toLowerCase())
+    if (content === null) return false
+    const firstLine = content.split(/\r?\n/).find((line) => line.trim() !== '') ?? ''
+    return !isPropertyLine(firstLine.replace(/^\s*-\s+/, ''))
   }
 
   /**
