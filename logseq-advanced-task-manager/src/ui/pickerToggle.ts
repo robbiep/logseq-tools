@@ -50,7 +50,7 @@ const CONTROL_ATTRS = [
 ] as const
 const CONTROL_SELECTOR = CONTROL_ATTRS.map((attr) => `[${attr}]`).join(', ')
 
-/** Anchors that are not the tagged control itself: a table row's value cell, a task row's project pill. */
+/** Anchors that are not the tagged control itself: a table row's value cell, a task row's project or parent pill. */
 const ANCHOR_PARTS = ['.latm-props-value', '.latm-row-proj-pill'] as const
 
 /**
@@ -75,7 +75,7 @@ function describeSurface(anchor: HTMLElement): Pick<PopoverTrigger, 'surface' | 
 }
 
 function describeTrigger(anchor: HTMLElement, id: string): PopoverTrigger {
-  // The project pill of a task row is anchored as a whole, around its tagged button.
+  // The project or parent pill of a task row is anchored as a whole, around its tagged button.
   const control = anchor.closest(CONTROL_SELECTOR) ?? anchor.querySelector(CONTROL_SELECTOR)
   const anchorPart = ANCHOR_PARTS.find((selector) => anchor.matches(selector)) ?? null
   return { id, control: controlKey(control), anchorPart, ...describeSurface(anchor) }

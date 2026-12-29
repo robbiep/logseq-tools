@@ -408,6 +408,33 @@ describe.each(KINDS)('Subtasks display option on a %s page (T-21325)', (kind) =>
     expectNoGraphWrites()
   })
 
+  it.each(['list', 'table'])('the parent pill opens the parent picker, which changes and removes it (%s)', (layout) => {
+    mount(kind, [top, child, grandchild])
+    pick('display', `[data-latm-task-layout-opt="${layout}"]`)
+    pick('display', '[data-latm-subtasks-opt="flat"]')
+    closeAllPopovers()
+    const pickers = () => all('.latm-parent-task-picker', document)
+    const click = (ticket: string) =>
+      q(`.latm-task-row[data-latm-task-ticket="${ticket}"] [data-latm-row-action="parent-pick"]`)!.click()
+    const choose = (ticket: string) => q(`[data-latm-parent-task="${ticket}"]`, pickers()[0])!.click()
+
+    click('T-3')
+    expect(q('[data-latm-parent-task][aria-current="true"]', pickers()[0])!.getAttribute('data-latm-parent-task')).toBe('T-2')
+    // The task itself is not offered.
+    expect(q('[data-latm-parent-task="T-3"]', pickers()[0])).toBeNull()
+    click('T-3')
+    expect(pickers()).toHaveLength(0)
+
+    click('T-3')
+    choose('T-1')
+    expect(ctx.mutations.updateTaskFields).toHaveBeenLastCalledWith(grandchild.originalName, {
+      parentTask: top.originalName,
+    })
+    click('T-2')
+    choose('')
+    expect(ctx.mutations.updateTaskFields).toHaveBeenLastCalledWith(child.originalName, { parentTask: null })
+  })
+
   it('shows a changed or renamed parent', () => {
     mount(kind, [top, child, grandchild])
     pick('display', '[data-latm-subtasks-opt="flat"]')
@@ -418,6 +445,18 @@ describe.each(KINDS)('Subtasks display option on a %s page (T-21325)', (kind) =>
     ctx.store.renameLocalEntity(top.originalName, renamed)
     ctx.store.upsertLocalEntity({ ...ctx.store.getTask(grandchild.originalName)!, parentTask: renamed })
     expect(q('.latm-task-row[data-latm-task-ticket="T-3"] [data-latm-row-parent]')!.textContent).toBe('T-1 Renamed')
+  })
+})
+
+it('sets a first parent from the empty Parent cell of a flat Table (T-21325)', () => {
+  mount('project', [row('project', 1), row('project', 2)])
+  pick('display', '[data-latm-task-layout-opt="table"]')
+  pick('display', '[data-latm-subtasks-opt="flat"]')
+  closeAllPopovers()
+  q('.latm-task-row[data-latm-task-ticket="T-2"] [data-latm-row-action="parent-pick"]')!.click()
+  q('.latm-parent-task-picker [data-latm-parent-task="T-1"]', document)!.click()
+  expect(ctx.mutations.updateTaskFields).toHaveBeenCalledWith(row('project', 2).originalName, {
+    parentTask: row('project', 1).originalName,
   })
 })
 

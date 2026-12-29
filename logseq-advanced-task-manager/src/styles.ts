@@ -4177,6 +4177,7 @@ body.latm-dragging-active,
   box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 35%, transparent);
 }
 
+/* A task row's project pill, and a flat list's parent task pill (T-21325). */
 .latm-row-proj-pill {
   position: relative;
   display: inline-flex;
@@ -4217,24 +4218,6 @@ body.latm-dragging-active,
 .latm-row-proj-link:focus-visible {
   outline: 2px solid var(--ls-link-text-color, #3b82f6);
   outline-offset: -2px;
-}
-
-/* A flat list's read-only parent task (T-21325): plain text next to the bordered project pill. */
-.latm-row-parent-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 154px;
-  padding: 2px 0;
-  overflow: hidden;
-  color: var(--ls-secondary-text-color, #64748b);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.latm-row-parent-pill svg {
-  flex-shrink: 0;
 }
 
 .latm-row-date-btn {
@@ -4432,23 +4415,8 @@ ${tableLayoutCss()}
   min-width: 0;
 }
 
-.latm-table-col-project .latm-row-proj-pill {
+:is(.latm-table-col-parent, .latm-table-col-project) .latm-row-proj-pill {
   max-width: 100%;
-}
-
-/* Read-only content, inset like the cell buttons so it lines up with its header title. */
-.latm-table-col-parent {
-  padding-inline: ${TABLE_CELL_INSET_PX}px;
-}
-
-.latm-table-col-parent .latm-row-parent-pill {
-  max-width: 100%;
-}
-
-.latm-table-parent-empty {
-  margin-inline-start: 3px;
-  color: var(--ls-secondary-text-color, #64748b);
-  font-size: 12px;
 }
 
 .latm-table-col-progress {
@@ -6733,11 +6701,6 @@ ${tableLayoutCss()}
 }
 
 :is(.latm-hub-compact, .latm-entity-compact) .latm-row-proj-pill {
-  max-width: 110px;
-  font-size: 10.5px;
-}
-
-:is(.latm-hub-compact, .latm-entity-compact) .latm-row-parent-pill {
   max-width: 110px;
   font-size: 10.5px;
 }

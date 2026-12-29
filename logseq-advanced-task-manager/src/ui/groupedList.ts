@@ -54,6 +54,7 @@ import {
   openEntityLabelsDialog,
   openEntityPriorityDialog,
   openEntityStatusDialog,
+  openTaskParentDialog,
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createCommentsTrigger, openCommentsPopover, updateCommentsTriggers } from './commentsPopover'
@@ -1731,6 +1732,7 @@ type RowAction =
   | 'date'
   | 'labels'
   | 'project-pick'
+  | 'parent-pick'
   | 'comments'
 
 /**
@@ -1764,6 +1766,9 @@ function dispatchRowAction(
       // The pill's edit button anchors on the whole pill, like the old per-row handler did.
       openTaskProjectDialog(ctx, task, actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl)
       return
+    case 'parent-pick':
+      openTaskParentDialog(ctx, task, actionEl.closest<HTMLElement>('.latm-row-proj-pill') ?? actionEl)
+      return
     case 'comments':
       openCommentsPopover(ctx, task, actionEl, { fromPointer: isPointerClick(event) })
       return
@@ -1777,6 +1782,7 @@ const ROW_ACTIONS: ReadonlySet<string> = new Set<RowAction>([
   'date',
   'labels',
   'project-pick',
+  'parent-pick',
   'comments',
 ])
 
@@ -1901,8 +1907,9 @@ function taskTableLayoutId(hideProjectColumn: boolean, flat: boolean): TableLayo
 }
 
 /**
- * A flat list's read-only parent task indicator (T-21325): `full` (ticket ID + title), `min` (its
- * narrowest cut, measured only) or `compact` (ticket ID alone).
+ * A flat list's parent task pill (T-21325), which opens the parent picker: `full` (ticket ID +
+ * title), `min` (its narrowest cut, measured only) or `compact` (ticket ID alone). It is built like
+ * the project pill and shares its classes, which `dispatchRowAction` and `pickerToggle.ts` anchor on.
  */
 function createParentTaskPill(
   doc: Document,
@@ -1910,11 +1917,14 @@ function createParentTaskPill(
   form: 'full' | 'min' | 'compact' = 'full'
 ): HTMLElement {
   const pill = doc.createElement('span')
-  pill.className = 'latm-row-parent-pill'
+  pill.className = 'latm-row-proj-pill forbid-edit'
   pill.setAttribute('data-latm-row-parent', parent.ticketId)
-  pill.setAttribute('role', 'img')
-  pill.title = `Parent: ${parent.ticketId} ${parent.title}`
-  pill.setAttribute('aria-label', pill.title)
+  const btn = doc.createElement('button')
+  btn.type = 'button'
+  btn.className = 'latm-row-proj-link forbid-edit'
+  btn.title = `Parent: ${parent.ticketId} ${parent.title}`
+  btn.setAttribute('aria-label', btn.title)
+  btn.setAttribute('data-latm-row-action', 'parent-pick')
   const txt = doc.createElement('span')
   txt.className = 'latm-truncate'
   const title = formatTableBadgeLabel(parent.title)
@@ -1922,7 +1932,8 @@ function createParentTaskPill(
     form === 'compact'
       ? parent.ticketId
       : `${parent.ticketId} ${form === 'min' ? `${title.slice(0, ROW_PROJECT_MIN_CHARS).trimEnd()}…` : title}`
-  pill.append(createUiIcon(doc, 'subtask', 11), txt)
+  btn.append(createUiIcon(doc, 'subtask', 11), txt)
+  pill.appendChild(btn)
   return pill
 }
 
@@ -2160,16 +2171,19 @@ function renderTaskRowAndSubtasks(
     priority.button.setAttribute('data-latm-row-action', 'priority')
     row.append(status.cell, priority.cell)
 
-    // Parent (flat lists only), read-only
+    // Parent (flat lists only)
     if (!opts.showSubtasks) {
       const parentCol = createTableCell(doc, 'parent')
       if (flatParent) {
         parentCol.appendChild(createParentTaskPill(doc, flatParent))
       } else {
-        const empty = doc.createElement('span')
-        empty.className = 'latm-table-parent-empty'
-        empty.textContent = '—'
-        parentCol.appendChild(empty)
+        const setBtn = doc.createElement('button')
+        setBtn.type = 'button'
+        setBtn.className = 'latm-proj-cell-btn latm-table-cell-empty forbid-edit'
+        setBtn.textContent = '—'
+        setBtn.title = 'Set parent'
+        setBtn.setAttribute('data-latm-row-action', 'parent-pick')
+        parentCol.appendChild(setBtn)
       }
       row.appendChild(parentCol)
     }
