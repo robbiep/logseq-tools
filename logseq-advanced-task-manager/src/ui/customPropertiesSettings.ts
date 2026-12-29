@@ -343,6 +343,7 @@ export function renderCustomPropertiesSettings(
     // Whether the Properties table hides the property behind `+ N empty` while it has no value.
     const hideLabel = doc.createElement('label')
     hideLabel.className = 'latm-settings-hint latm-cprop-check'
+    if (draft.type === 'checkbox') hideLabel.title = 'An unchecked checkbox counts as empty'
     const hideBox = doc.createElement('input')
     hideBox.type = 'checkbox'
     hideBox.className = 'forbid-edit'

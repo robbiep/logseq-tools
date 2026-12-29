@@ -17,9 +17,10 @@
  *    Empty ones (unset/blank, or an unchecked checkbox) are hidden unless `showEmpty` or their
  *    definition has `hideWhenEmpty: false`; shown, they carry `latm-props-row-empty` /
  *    `[data-latm-cprop-empty]`.
- * 4. When at least one custom property is hidden that way (`N` counts only those): a `+ N empty` / `Hide N empty` toggle button
- *    (`[data-latm-props-empty-toggle]`). Its state is session-only: the caller owns it (per view)
- *    and is told of each change through `onToggleShowEmpty`; the table re-renders itself in place.
+ * 4. When at least one custom property is hidden that way (`N` counts only those): a `+ N empty` /
+ *    `Hide N empty` toggle button (`[data-latm-props-empty-toggle]`). Its state is session-only:
+ *    the caller owns it (per view) and is told of each change through `onToggleShowEmpty`; the
+ *    table re-renders itself in place.
  *
  * Interactions (each row's label is a `<button>`, skipped by Tab where the value cell is one too,
  * so a built-in row is one Tab stop; a click anywhere on a row opens its editor, anchored on the
