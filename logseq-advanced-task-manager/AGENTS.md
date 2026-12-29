@@ -705,6 +705,8 @@ Preserve these contracts unless explicitly asked to change them:
     Run through `PageViewsManager.syncLinkedReferences()` like the clone indicators, plus in `runScan`, always after `syncReferenceEntityProps` (its class identifies Block 1) and before `inlinePills.scan()` (no pills in hidden groups).
     While the section is folded only the count's text node changes, so `isPluginOnlyMutation` lets that `characterData` mutation through.
     Known limits: aliases are read from the viewed page's own `alias::` only, and a filter on a page that no longer exists, which Logseq ignores, is applied.
+  - `recentPills.ts`: Display-only Task/Project pills in the left sidebar's Recents.
+    They sit inside Logseq's own row link and handle no events: opening the page from the plugin instead would move it to the top of Recents.
   - `referenceComments.ts` (T-21253): `ReferenceCommentsManager` shows Task/Project comments in Linked References (`.references-blocks`, never `.page-unlinked`, queries or embeds) as single lines: `createCommentRow` (`ui/commentThread.ts`) with `singleLine`, mounted in the block's `.block-main-container` beside Logseq's content, which only a class hides (React owns it).
     The element around a page's comments becomes the titled "Comments" container (`latm-ref-comments-box`) when every block in it is a comment.
     A block is a comment when its uuid is among the store's comments of the group's page, not by its looks.
