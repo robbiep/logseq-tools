@@ -51,6 +51,7 @@ describe('timelineBar', () => {
     const scale = createTimelineScale('day', DAY, 24)
     expect(timelineBar(scale, days(1, 3))).toEqual({ left: 24, width: 72 })
     expect(timelineBar(scale, days(0, 1, 14 * 60, 0))).toEqual({ left: 14, width: 34 })
+    expect(timelineBar(scale, timed(18 * 60, 30 * 60))).toEqual({ left: 18, width: 12 })
     expect(timelineBar(scale, { kind: 'milestone', milestone: 'deadline', day: DAY + 1 })).toEqual({ left: 24, width: 24 })
   })
 })

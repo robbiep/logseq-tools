@@ -14,6 +14,7 @@ import {
   resolveStatusDefinition,
 } from '../model/workflows'
 import { entityPickerId } from './entityPropertyDialogs'
+import type { TooltipRow } from './entityTooltip'
 import { createStatusIcon, createUiIcon } from './icons'
 import { togglePicker } from './pickerToggle'
 import { toAnchorRect } from './popoverPosition'
@@ -282,10 +283,10 @@ export function buildEntityTooltipRows(
   getProject: (pageName: string) => ProjectRecord | null,
   settings: PluginSettings,
   dateFormat?: string
-): Array<[string, string, boolean?]> {
+): TooltipRow[] {
   const statusDef = resolveStatusDefinition(entity.entityType, entity.status, settings)
   const closed = isStatusClosed(entity.entityType, statusDef, settings)
-  const rows: Array<[string, string, boolean?]> = [['Status', statusDef.name]]
+  const rows: TooltipRow[] = [['Status', statusDef.name]]
   if (entity.entityType === 'task') {
     const task = entity as TaskRecord
     if (task.project) {

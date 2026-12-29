@@ -985,6 +985,36 @@ describe('custom properties UI', () => {
       })
     })
 
+    it('has "Hide when empty" on every property, checked by default, and saves it (T-21318)', () => {
+      const boxes = (root: Element) =>
+        Array.from(root.querySelectorAll<HTMLInputElement>('.latm-cprop-card [data-latm-cprop-hide-empty]'))
+      const save = (root: Element) =>
+        (root.querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement).click()
+
+      let drawer = openTab()
+      ;(drawer.querySelector('[data-latm-add-custom-property]') as HTMLButtonElement).click()
+      expect(boxes(drawer).map((b) => b.checked)).toEqual([...DEFS, 'new'].map(() => true))
+      const cards = drawer.querySelectorAll('.latm-cprop-card')
+      ;(cards[cards.length - 1].querySelector('[aria-label="Delete property"]') as HTMLButtonElement).click()
+
+      boxes(drawer)[1].click()
+      // Changing the type keeps the choice.
+      const type = drawer.querySelector('[data-latm-cprop-index="1"] [aria-label="Property type"]') as HTMLSelectElement
+      type.value = 'text'
+      type.dispatchEvent(new Event('change'))
+      expect(boxes(drawer)[1].checked).toBe(false)
+      save(drawer)
+      const saved = ctx.store.getGraphState().customProperties
+      expect(saved.map((d) => d.hideWhenEmpty)).toEqual(DEFS.map((_, i) => (i === 1 ? false : undefined)))
+      expect(ctx.mutations.renameCustomPropertyKeys).not.toHaveBeenCalled()
+
+      drawer = openTab()
+      expect(boxes(drawer)[1].checked).toBe(false)
+      boxes(drawer)[1].click()
+      save(drawer)
+      expect(ctx.store.getGraphState().customProperties[1]).not.toHaveProperty('hideWhenEmpty')
+    })
+
     it('configures a Page link page filter by tag or by page property', async () => {
       ctx = createMockUiContext({
         store: ctx.store,

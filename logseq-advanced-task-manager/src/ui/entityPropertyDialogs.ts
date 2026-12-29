@@ -1,3 +1,5 @@
+import { getParentTaskCandidates } from '../model/query'
+import { parentOutsideProjectWarning, sameRef } from '../model/taskLinks'
 import { resolveStatusDefinition } from '../model/workflows'
 import { labelEditHandlers } from './optionEditActions'
 import { labelColorSaver } from './labelColorPalette'
@@ -6,6 +8,7 @@ import { reportFailure } from '../reportFailure'
 import type { UiContext } from './context'
 import { openDateRangePicker } from './datePicker'
 import { dateRangeFieldsFor, entityDatesPatch, type DateSide, type EntityDateField } from './dateRange'
+import { openParentTaskPicker } from './parentTaskPicker'
 import {
   createProjectInline,
   liveEntityLabels,
@@ -129,6 +132,52 @@ export function openTaskProjectDialog(ctx: DialogContext, task: TaskRecord, anch
           })
         )
       },
+    })
+  })
+}
+
+/**
+ * Makes `parent` the parent of every task in `taskNames`, or clears their parent (`null`), T-21226.
+ *
+ * A task in another project than `parent` takes the parent's, which `updateTaskFields` cascades to
+ * its subtasks; clearing keeps the project. Tasks already linked that way are not written. Selected
+ * tasks nested in each other all become direct subtasks of `parent`.
+ */
+export async function assignParentTask(
+  ctx: UiContext,
+  taskNames: readonly string[],
+  parent: TaskRecord | null
+): Promise<void> {
+  const { store, mutations } = ctx
+  // Looked up again: it may have been renamed or deleted while the picker was open.
+  const target = parent && store.getTask(latestEntity(ctx, parent).originalName)
+  if (parent && !target) {
+    ctx.showToast('Could not set the parent: the task no longer exists.', 'warning')
+    return
+  }
+  const patchFor = (task: TaskRecord) => ({
+    ...(sameRef(task.parentTask, target?.originalName) ? {} : { parentTask: target?.originalName ?? null }),
+    ...(target && !sameRef(task.project, target.project) ? { project: target.project } : {}),
+  })
+  const changed = taskNames.flatMap((name) => {
+    const task = store.getTask(name)
+    return task && Object.keys(patchFor(task)).length > 0 ? [task] : []
+  })
+  if (changed.length === 1) await mutations.updateTaskFields(changed[0].originalName, patchFor(changed[0]))
+  // The patch is built per task as its turn comes: an earlier one may have moved its project already.
+  else if (changed.length > 1) await mutations.bulkUpdateTaskFields(changed.map((t) => t.originalName), patchFor)
+}
+
+/** A Task's parent picker (T-21226). */
+export function openTaskParentDialog(ctx: DialogContext, task: TaskRecord, anchor: HTMLElement): void {
+  togglePicker(anchor, entityPickerId(task, 'parent'), () => {
+    openParentTaskPicker(ctx.doc, toAnchorRect(anchor), {
+      tasks: getParentTaskCandidates(ctx.store.getAllTasks(), [task], ctx.store.settings),
+      currentParent: task.parentTask,
+      settings: ctx.store.settings,
+      actions: createHeaderPropertyActions(ctx, 'tasks').parent(task.parentTask),
+      warningFor: (parent) => parentOutsideProjectWarning([latestEntity(ctx, task)], latestEntity(ctx, parent)),
+      onSelect: (parent) => reportFailure(ctx, assignParentTask(ctx, [latestEntity(ctx, task).originalName], parent)),
     })
   })
 }

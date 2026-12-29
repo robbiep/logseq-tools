@@ -12,8 +12,8 @@ import {
   type ProgressStats,
   wouldCreateCycle,
 } from '../model/hierarchy'
-import { countMatchingGroupTasks, groupFilteredTaskTree } from '../model/query'
-import { sameRef } from '../model/taskLinks'
+import { countMatchingGroupTasks, getParentTaskCandidates, groupFilteredTaskTree } from '../model/query'
+import { parentOutsideProjectWarning, sameRef } from '../model/taskLinks'
 import type {
   HubGroupBy,
   Priority,
@@ -48,6 +48,8 @@ import {
   isDateRangeEmpty,
 } from './dateRange'
 import {
+  assignParentTask,
+  latestEntity,
   openEntityDatesDialog,
   openEntityLabelsDialog,
   openEntityPriorityDialog,
@@ -85,6 +87,7 @@ import {
   openPriorityPicker,
   openProjectPicker,
 } from './pickers'
+import { openParentTaskPicker } from './parentTaskPicker'
 import { togglePicker } from './pickerToggle'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 import { SelectionController } from './selectionController'
@@ -183,6 +186,14 @@ export function clearGroupedListResources(container: HTMLElement): void {
     }
     groupedListCleanups.delete(container)
   }
+}
+
+/** Takes the list out of `container`, which another layout replaces, with every trace of a selection. */
+export function emptyGroupedList(container: HTMLElement): void {
+  clearGroupedListResources(container)
+  // Left on, it would keep `Esc` from the search (`isEscapeClaimed`).
+  container.classList.remove('latm-has-selection', 'latm-selection-row-click')
+  container.replaceChildren()
 }
 
 export interface ReorderTasksRequest {
@@ -675,6 +686,24 @@ export function renderGroupedList(
         })
       )
     }
+
+    // T-21226: offers only tasks that can be the parent of the whole selection.
+    bar.appendChild(
+      makeActionBtn('parent', 'Parent', 'subtask', (btn) => {
+        const selected = selectedNames.flatMap((name) => store.getTask(name) ?? [])
+        openParentTaskPicker(doc, toAnchorRect(btn), {
+          tasks: getParentTaskCandidates(store.getAllTasks(), selected, settings),
+          currentParent: selected[0]?.parentTask ?? null,
+          settings,
+          warningFor: (parent) =>
+            parentOutsideProjectWarning(
+              selected.map((t) => latestEntity(ctx, t)),
+              latestEntity(ctx, parent)
+            ),
+          onSelect: (parent) => reportFailure(ctx, assignParentTask(ctx, selectedNames, parent)),
+        })
+      })
+    )
 
     // U-67: one Dates action, the dual picker on `Due`, seeded from the first selected task.
     bar.appendChild(

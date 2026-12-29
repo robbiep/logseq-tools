@@ -177,6 +177,26 @@ export function createSubtaskLinkCheck(
   }
 }
 
+/**
+ * Ticket IDs of the tasks in `edited` and of all their descendants: none of them can become the
+ * parent of every task in `edited` without a cycle. Links are followed by ticket ID, so a stale
+ * name left by a rename can't hide a descendant.
+ */
+export function getSubtreeTicketIds(edited: Iterable<TaskRecord>, tasks: Iterable<TaskRecord>): Set<string> {
+  const childIds = new Map<string, string[]>()
+  for (const task of tasks) {
+    const ref = parseEntityPageName(task.parentTask)
+    if (ref?.entityType !== 'task') continue
+    const siblings = childIds.get(ref.ticketId)
+    if (siblings) siblings.push(task.ticketId)
+    else childIds.set(ref.ticketId, [task.ticketId])
+  }
+  const ids = new Set(Array.from(edited, (t) => t.ticketId))
+  // A Set also iterates the entries added on the way, and visits each once (hand-made cycles end).
+  for (const id of ids) for (const child of childIds.get(id) ?? []) ids.add(child)
+  return ids
+}
+
 export function wouldCreateCycle(
   taskLowerName: string,
   candidateParentLowerName: string | null,

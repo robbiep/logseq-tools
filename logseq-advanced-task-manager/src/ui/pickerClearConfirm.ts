@@ -1,6 +1,7 @@
 /**
  * Confirmation the option picker's `Clear` button opens before it removes two or more
- * selected values (T-21280).
+ * selected values (T-21280). The parent picker reuses it, with its own `title` and `confirmLabel`,
+ * to warn that a task will leave its project (T-21226).
  *
  * A child popover of the picker like the option edit menu (`POPOVER_KEYS.pickerClearConfirm`,
  * parent `picker`), not a modal: a modal shell closes every open popover, the picker included.
@@ -18,6 +19,10 @@ import { stopTypingEvents, toAnchorRect } from './popoverPosition'
 export interface PickerClearConfirmOptions {
   /** Property name, as in the picker's Selected header. */
   name: string
+  /** Header (default `Clear <name>`). */
+  title?: string
+  /** Text of the confirming button (default `Clear`, styled as destructive). */
+  confirmLabel?: string
   /** What confirming does, e.g. `Remove all 3 selected values?`. */
   message: string
   /** How many of the values the picker's search hides; the confirmation says so when any are. */
@@ -34,7 +39,7 @@ export function openPickerClearConfirm(
   trigger: HTMLElement,
   opts: PickerClearConfirmOptions
 ): () => void {
-  const title = `Clear ${opts.name}`
+  const title = opts.title ?? `Clear ${opts.name}`
   const { pop, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
     doc,
     toAnchorRect(trigger),
@@ -71,7 +76,7 @@ export function openPickerClearConfirm(
     opts.hidden > 0 ? `${opts.message} This includes ${opts.hidden} hidden by the search.` : opts.message
   const actions = doc.createElement('div')
   actions.className = 'latm-option-edit-actions'
-  const confirm = button('latm-btn-danger', 'data-latm-picker-clear-confirm', 'Clear', () => {
+  const confirm = button(opts.confirmLabel ? 'latm-btn-primary' : 'latm-btn-danger', 'data-latm-picker-clear-confirm', opts.confirmLabel ?? 'Clear', () => {
     // Dismissed already (e.g. the picker closed under a pending click): nothing to confirm.
     if (!pop.isConnected) return
     close()

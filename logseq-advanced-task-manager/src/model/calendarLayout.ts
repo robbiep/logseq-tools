@@ -63,12 +63,11 @@ function rowRank(span: ScheduledSpan): number {
 function compareInRow(a: ShownItem, b: ShownItem): number {
   const rank = rowRank(a.span) - rowRank(b.span)
   if (rank !== 0) return rank
-  if (a.span.kind === 'timed' && b.span.kind === 'timed') {
-    return a.span.startMinutes - b.span.startMinutes || a.span.endMinutes - b.span.endMinutes
-  }
   const daysA = spanDays(a.span)
   const daysB = spanDays(b.span)
-  return daysA.startDay - daysB.startDay || daysB.endDay - daysA.endDay
+  const byDays = daysA.startDay - daysB.startDay || daysB.endDay - daysA.endDay
+  if (byDays !== 0 || a.span.kind !== 'timed' || b.span.kind !== 'timed') return byDays
+  return a.span.startMinutes - b.span.startMinutes || a.span.endMinutes - b.span.endMinutes
 }
 
 /**
@@ -114,7 +113,7 @@ export function layoutWeekRow(
   return { segments, trackCount: Math.min(trackCount, maxTracks), overflow }
 }
 
-/** One timed block in a day's hour column. */
+/** One timed block, or its part, in a day's hour column. */
 export interface DayBlock {
   id: string
   /** Distance from `00:00` and length, in the unit of `hourHeight`. */
@@ -123,6 +122,9 @@ export interface DayBlock {
   /** The block's place among the `colCount` equally wide sub-columns its group of overlapping blocks shares. */
   colIndex: number
   colCount: number
+  /** The block started the day before / goes on after midnight. */
+  continuesBefore: boolean
+  continuesAfter: boolean
 }
 
 export function minutesToOffset(minutes: number, hourHeight: number): number {
@@ -135,7 +137,8 @@ export function offsetToMinutes(offset: number, hourHeight: number): number {
 }
 
 /**
- * Lays out the timed items of `day`; others are ignored. Blocks shorter than `minBlockMinutes` are
+ * Lays out the timed items of `day`; others are ignored. One that goes over midnight has a part on each
+ * of its days. Blocks shorter than `minBlockMinutes` are
  * drawn, and kept clear of each other, as if they were that long.
  */
 export function layoutDayColumn(
@@ -146,9 +149,21 @@ export function layoutDayColumn(
   const { hourHeight, minBlockMinutes = 15 } = opts
   const blocks = items
     .flatMap(({ id, span }) => {
-      if (span.kind !== 'timed' || span.day !== day) return []
-      const start = Math.min(span.startMinutes, MINUTES_PER_DAY - minBlockMinutes)
-      return [{ id, start, end: Math.max(span.endMinutes, start + minBlockMinutes) }]
+      if (span.kind !== 'timed') return []
+      const { startDay, endDay } = spanDays(span)
+      if (day < startDay || day > endDay) return []
+      const before = (day - startDay) * MINUTES_PER_DAY
+      const start = Math.min(Math.max(0, span.startMinutes - before), MINUTES_PER_DAY - minBlockMinutes)
+      const end = Math.min(span.endMinutes - before, MINUTES_PER_DAY)
+      return [
+        {
+          id,
+          start,
+          end: Math.max(end, start + minBlockMinutes),
+          continuesBefore: day > startDay,
+          continuesAfter: day < endDay,
+        },
+      ]
     })
     .sort((a, b) => a.start - b.start || b.end - a.end)
 
@@ -163,9 +178,9 @@ export function layoutDayColumn(
     }
     const group = blocks.slice(from, to)
     const { tracks: columns, trackCount: colCount } = packIntervals(group)
-    group.forEach(({ id, start, end }, i) => {
+    group.forEach(({ start, end, ...block }, i) => {
       out.push({
-        id,
+        ...block,
         top: minutesToOffset(start, hourHeight),
         height: minutesToOffset(end - start, hourHeight),
         colIndex: columns[i],

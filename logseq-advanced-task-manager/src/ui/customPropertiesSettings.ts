@@ -65,6 +65,7 @@ export function customPropertyDraftsToDefs(drafts: readonly CustomPropertyDraft[
       ...(hasOptions(d.type) ? { options: d.options ?? [] } : {}),
       ...(d.type === 'page-link' && d.pageFilter ? { pageFilter: d.pageFilter } : {}),
       ...(d.type === 'page-link' && d.multiple ? { multiple: true } : {}),
+      ...(d.hideWhenEmpty === false ? { hideWhenEmpty: false } : {}),
     }))
   )
 }
@@ -339,6 +340,25 @@ export function renderCustomPropertiesSettings(
     if (hasOptions(draft.type)) card.appendChild(renderOptions(draft))
     if (draft.type === 'page-link') card.appendChild(renderPageFilter(draft, index))
 
+    // Whether the Properties table hides the property behind `+ N empty` while it has no value.
+    const hideLabel = doc.createElement('label')
+    hideLabel.className = 'latm-settings-hint latm-cprop-check'
+    if (draft.type === 'checkbox') hideLabel.title = 'An unchecked checkbox counts as empty'
+    const hideBox = doc.createElement('input')
+    hideBox.type = 'checkbox'
+    hideBox.className = 'forbid-edit'
+    hideBox.setAttribute('data-latm-cprop-hide-empty', 'true')
+    hideBox.checked = draft.hideWhenEmpty !== false
+    hideBox.addEventListener('change', () => {
+      if (hideBox.checked) delete draft.hideWhenEmpty
+      else draft.hideWhenEmpty = false
+      changed()
+    })
+    const hideText = doc.createElement('span')
+    hideText.textContent = 'Hide when empty'
+    hideLabel.append(hideBox, hideText)
+    card.appendChild(hideLabel)
+
     const err = doc.createElement('div')
     err.className = 'latm-form-error'
     err.style.display = 'none'
@@ -388,7 +408,7 @@ export function renderCustomPropertiesSettings(
 
     // One page or several (`key:: [[A]], [[B]]`).
     const multiLabel = doc.createElement('label')
-    multiLabel.className = 'latm-settings-hint latm-cprop-node-multiple'
+    multiLabel.className = 'latm-settings-hint latm-cprop-check'
     const multiBox = doc.createElement('input')
     multiBox.type = 'checkbox'
     multiBox.className = 'forbid-edit'

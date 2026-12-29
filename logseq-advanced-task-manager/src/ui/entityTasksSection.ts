@@ -1,7 +1,14 @@
-import type { TaskUpdatedChange } from '../data/store'
+import { isCommentsOnlyChange, type TaskUpdatedChange } from '../data/store'
 import { readTasksUnfurled, saveTasksUnfurled } from '../data/tasksUnfurl'
 import type { EntityRecord, HubGroupBy } from '../model/types'
+import { resolveViewSubModes, toShownLayout } from '../model/views'
 import { reportFailure } from '../reportFailure'
+import {
+  clearCalendarView,
+  createCalendarViewState,
+  renderCalendarView,
+  restoreCalendarScroll,
+} from './calendarView'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
 import {
@@ -16,6 +23,7 @@ import { bindGroupScrollSync } from './groupScrollSync'
 import {
   captureQuickAddInputs,
   clearGroupedListResources,
+  emptyGroupedList,
   patchGroupedList,
   renderGroupedList,
   type GroupedListOptions,
@@ -57,7 +65,7 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
  *   shows collapsed too.
  * When room runs out CSS shrinks the progress track, then hides the Filter / Display / Add labels.
  *
- * The list is a small Tasks Hub (T-21283): the same List / Table rendering, Filter and Display
+ * The list is a small Tasks Hub (T-21283): the same List / Table / Calendar rendering, Filter and Display
  * popovers (`taskViewControls.ts`), without status-group tabs, saved views or the row of filter chips
  * (the Filter button's count and popover show what is filtered). Its options
  * are the page's own, saved in `localStorage` (`entityTaskList.ts`); changing them never writes to
@@ -77,7 +85,8 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
  * (`data-latm-tasks-unfurled` on the section), and then `Show less`. It is applied in place, without
  * a re-render, and kept while the section is collapsed. It is saved per page in `localStorage`
  * (`data/tasksUnfurl.ts`), never in the graph. Like the Comments section's state, it is per view
- * while the same page is open twice: both start as last saved.
+ * while the same page is open twice: both start as last saved. The Calendar layout scrolls inside itself,
+ * in a taller box of its own (`CALENDAR_MAX_HEIGHT_PX`), and unfurls to its full height the same way.
  *
  * An open Filter / Display popover outlives header re-renders (any store change renders the header
  * again): each render records its section for its `owner` (the header container), and the popover
@@ -89,6 +98,8 @@ import { deferRenderWhileTitleEditing, findOpenTitleEdit } from './titleEditGuar
 
 /** Height cap of the expanded Tasks/Subtasks list (mirrored in `styles.ts`). */
 export const TASKS_SECTION_MAX_HEIGHT_PX = 300
+/** Height of the compact section's Calendar, toolbar included (mirrored in `styles.ts`). */
+const CALENDAR_MAX_HEIGHT_PX = 480
 
 /** From this many tasks an unfurled list has `Show less` in the header row too. */
 const TOP_SHOW_LESS_MIN_TASKS = 25
@@ -514,13 +525,14 @@ function createInlineSearchController(
  * The compact / unfurled state of an expanded section (T-21242) and the `Show all N` / `Show less`
  * button below its list. An unfurled list of `TOP_SHOW_LESS_MIN_TASKS` or more also has `Show less`
  * in the middle of the header row, as the one below is far away. `scroller` is the list's scroll box, already in `section`; `header` is kept
- * in view by `Show less`. `sync` updates the buttons to the list's current size and rows, and
+ * in view by `Show less`. A Calendar (`isCalendar`) counts no tasks and always has both. `sync` updates the buttons to the list's current size and rows, and
  * `onChange` runs once a click changed the height.
  */
 function createUnfurlController(
   ctx: UiContext,
   opts: EntityTasksSectionOptions,
   els: { section: HTMLElement; header: HTMLElement; scroller: HTMLElement },
+  isCalendar: () => boolean,
   onChange: () => void
 ): { isUnfurled: () => boolean; sync: () => void } {
   const { doc } = ctx
@@ -550,10 +562,16 @@ function createUnfurlController(
   topButton.textContent = 'Show less'
 
   /** Whether the list is longer than the compact box. `false` without layout (detached). */
-  const isLong = () =>
-    state.unfurled
+  const isLong = () => {
+    if (isCalendar()) {
+      const grid = scroller.querySelector<HTMLElement>('[data-latm-cal-scroll]')
+      if (!state.unfurled) return grid !== null && grid.scrollHeight > grid.clientHeight + 1
+      return scroller.offsetHeight > CALENDAR_MAX_HEIGHT_PX
+    }
+    return state.unfurled
       ? scroller.offsetHeight > TASKS_SECTION_MAX_HEIGHT_PX
       : scroller.scrollHeight > scroller.clientHeight + 1
+  }
 
   /** The list's tasks, once each; rows shown only as a match's parent don't count. */
   const countTasks = () => {
@@ -567,11 +585,12 @@ function createUnfurlController(
       topButton.remove()
       return
     }
-    const count = countTasks()
-    if (!state.unfurled || count < TOP_SHOW_LESS_MIN_TASKS) topButton.remove()
+    const calendar = isCalendar()
+    const count = calendar ? 0 : countTasks()
+    if (!state.unfurled || (!calendar && count < TOP_SHOW_LESS_MIN_TASKS)) topButton.remove()
     // After the toggle, before the controls.
     else if (!topButton.isConnected) header.firstElementChild!.after(topButton)
-    const label = state.unfurled ? 'Show less' : `Show all ${count}`
+    const label = state.unfurled ? 'Show less' : calendar ? 'Show all' : `Show all ${count}`
     if (button.textContent !== label) button.textContent = label
     if (!footer.isConnected) scroller.after(footer)
   }
@@ -673,13 +692,20 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
     shell.appendChild(listWrap)
     const shadows = bindScrollShadows(shell, { content: listWrap })
     section.append(bulkBarHost, shell)
-    const unfurl = createUnfurlController(ctx, opts, { section, header, scroller: shell }, () => syncListSize())
+    const calendarWrap = doc.createElement('div')
+    shell.appendChild(calendarWrap)
+    const isCalendar = () => toShownLayout(live.view.taskViewMode, true) === 'calendar'
+    const unfurl = createUnfurlController(ctx, opts, { section, header, scroller: shell }, isCalendar, () => {
+      if (isCalendar()) restoreCalendarScroll(calendarWrap)
+      syncListSize()
+    })
     syncListSize = () => {
       shadows.update()
       unfurl.sync()
     }
     // The list's own re-renders, and its first layout: it is built detached.
     const listObserver = observeElementResize(listWrap, unfurl.sync)
+    listObserver?.observe(calendarWrap)
     // Also when ungrouped, unlike the Hub: the header renders again on every store change, which
     // would otherwise scroll a Table back to its first column.
     const tableScroll = bindGroupScrollSync(listWrap, {
@@ -700,12 +726,40 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       syncTaskFilterButton(filterBtn, badge, `Filter ${noun}`, live.view, defs)
       syncTaskDisplayButton(displayBtn, sortDot, live.view, defs)
     }
+    const renderCalendar = () => {
+      emptyGroupedList(listWrap)
+      // The Calendar has no selection: one kept would come back with the List.
+      bulkBarHost.replaceChildren()
+      bulkBarHost.style.display = 'none'
+      opts.ui.selectedTasks?.clear()
+      if (opts.ui.selectionAnchor) opts.ui.selectionAnchor.current = null
+      const { tasks, primaryLowerNames } = listOptions()
+      renderCalendarView(calendarWrap, ctx, {
+        entityType: 'task',
+        // The list's other tasks only show where a match belongs.
+        entities: tasks.filter((t) => primaryLowerNames?.has(t.lowerName) ?? true),
+        mode: resolveViewSubModes(live.view, 'task').calendarMode,
+        state: (opts.ui.calendar ??= createCalendarViewState()),
+        onModeChange: (mode) => {
+          live.view.calendarMode = mode
+          onViewChanged()
+        },
+      })
+    }
     refreshList = () => {
       syncControls()
-      renderGroupedList(listWrap, ctx, listOptions())
+      section.toggleAttribute('data-latm-tasks-calendar', isCalendar())
+      if (isCalendar()) renderCalendar()
+      else {
+        clearCalendarView(calendarWrap)
+        calendarWrap.replaceChildren()
+        renderGroupedList(listWrap, ctx, listOptions())
+      }
       syncListSize()
     }
-    patchList = (change) => patchGroupedList(listWrap, listOptions(), change)
+    // The Calendar shows nothing of a task's comments and is drawn again for any other change.
+    patchList = (change) =>
+      isCalendar() ? isCommentsOnlyChange(change) : patchGroupedList(listWrap, listOptions(), change)
 
     refreshList()
     destroy = () => {
@@ -714,6 +768,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       listObserver?.disconnect()
       tableScroll.destroy()
       clearGroupedListResources(listWrap)
+      clearCalendarView(calendarWrap)
     }
   }
   controls.appendChild(opts.addControl)
@@ -730,6 +785,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
           onChanged: onViewChanged,
           onChoice: rerender,
           rerender,
+          hasCalendar: true,
         })
       }
     },

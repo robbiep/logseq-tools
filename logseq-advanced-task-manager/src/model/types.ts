@@ -206,6 +206,11 @@ export interface CustomPropertyDef {
   pageFilter?: CustomPropertyPageFilter
   /** `page-link` only: holds several pages (`key:: [[A]], [[B]]`) instead of one. */
   multiple?: true
+  /**
+   * `false`: the Properties table shows the property even when it is empty (T-21318). Absent (the
+   * default): it is hidden behind `+ N empty` while empty.
+   */
+  hideWhenEmpty?: false
 }
 
 /**
