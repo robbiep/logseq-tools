@@ -6377,9 +6377,8 @@ ${tableLayoutCss()}
   pointer-events: none;
 }
 
-/* Tasks Hub: the bar stands on the bottom edge of the views row and grows upwards when it wraps, so
-   it never covers the first rows. The height is set by ui/hubBulkBar.ts; without it the bar would
-   stick above the visible area. */
+/* Tasks Hub: the bar stands on the bottom edge of the views row, so it never covers the first rows.
+   The height is set by ui/hubBulkBar.ts; without it the bar would stick above the visible area. */
 .latm-hub-bulk-dock {
   display: flex;
   position: sticky;
@@ -6395,7 +6394,8 @@ ${tableLayoutCss()}
 
 .latm-hub-bulk-dock > .latm-bulk-bar-host {
   position: static;
-  flex: 0 1 auto;
+  /* The full width: the bar is fitted to it (ui/bulkBar.ts). */
+  flex: 1 1 auto;
   min-width: 0;
   block-size: auto;
   height: auto;
@@ -6408,10 +6408,11 @@ ${tableLayoutCss()}
 
 .latm-bulk-bar {
   display: inline-flex;
-  flex-wrap: wrap;
+  /* One line, at its natural width: ui/bulkBar.ts measures it and collapses the bar to fit. */
+  flex: none;
   align-items: center;
-  gap: 3px;
-  max-width: 100%;
+  gap: 1px;
+  white-space: nowrap;
   margin-top: 6px;
   padding: 4px 7px;
   border-radius: 8px;
@@ -6419,6 +6420,10 @@ ${tableLayoutCss()}
   background: var(--ls-primary-background-color, #ffffff);
   box-shadow: 0 6px 20px rgba(15, 23, 42, 0.18);
   pointer-events: auto;
+}
+
+.latm-bulk-bar [hidden] {
+  display: none;
 }
 
 .latm-bulk-count {
@@ -6439,7 +6444,7 @@ ${tableLayoutCss()}
 .latm-bulk-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   padding: 4px 8px;
   border-radius: 6px;
   border: 1px solid transparent;

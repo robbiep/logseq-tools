@@ -3,8 +3,8 @@ import { hasAnyActivePopover } from './popoverManager'
 
 /**
  * Entity-agnostic checkbox multi-select engine shared by the Tasks list (`groupedList.ts`) and
- * the Projects pane (`projectSelection.ts`). Callers keep their own bulk-edit bars and pass
- * `onChange` to re-render them.
+ * the Projects pane (`projectSelection.ts`). Callers pass `onChange` to re-render
+ * their bulk bar (`bulkBar.ts`).
  *
  * Interaction contract:
  * - Checkbox click toggles one item and sets the range anchor; `Shift+Click` (with an anchor)
@@ -22,6 +22,7 @@ import { hasAnyActivePopover } from './popoverManager'
  *   edit form or delete confirmation with focus goes first: the selection stays until the next `Escape`.
  * - With `dismissOnOutsideClick`, a pointer down outside the items, group checkboxes, the bulk bar
  *   and overlay dialogs clears the selection.
+ * - While a bulk bar's `...` menu is open, `Escape` and an outside press only close the menu.
  *
  * Selection state (`selected`, `anchor`) is owned by the caller so it can survive re-renders.
  * Items are re-registered on every render between `beginRender()` and `endRender()`.
@@ -30,6 +31,8 @@ import { hasAnyActivePopover } from './popoverManager'
 /** Plugin overlays (modals, popovers, drawers, autocomplete) that own their own Escape / clicks. */
 export const OVERLAY_CONTEXT_SELECTOR =
   '[data-latm-mount="modal"], [data-latm-mount="hub-popover"], [data-latm-mount="status-popover"], [data-latm-mount="date-popover"], [data-latm-mount="picker-popover"], .latm-popover, .latm-modal-backdrop, .latm-drawer-backdrop, .latm-settings-drawer, .latm-autocomplete-menu'
+/** `data-latm-mount` of the bulk bars' `...` menu (`bulkBar.ts`). */
+export const BULK_MENU_MOUNT = 'bulk-bar-menu'
 /** Pointer targets that never dismiss a selection: the bulk bar plus overlay dialogs. */
 export const SELECTION_CONTEXT_SELECTOR = `[data-latm-bulk-bar="true"], ${OVERLAY_CONTEXT_SELECTOR}`
 
@@ -396,6 +399,11 @@ export class SelectionController {
     this.opts.onChange()
   }
 
+  /** Runs `fn` when the controller is destroyed. */
+  onDestroy(fn: () => void): void {
+    this.cleanups.push(fn)
+  }
+
   /** Removes every document/window listener (idempotent). */
   destroy(): void {
     if (this.destroyed) return
@@ -465,12 +473,18 @@ export class SelectionController {
     return this.items.length - 1
   }
 
+  /** These listeners run before the menu's own, which close it. */
+  private isBulkMenuOpen(): boolean {
+    return this.doc.querySelector(`[data-latm-mount="${BULK_MENU_MOUNT}"]`) !== null
+  }
+
   private attachEscapeListener(): void {
     const { doc } = this
     const keyTargets = escapeKeyTargets(doc)
     const onEscape = (e: KeyboardEvent) => {
       if (this.opts.selected.size === 0) return
       if (e.key !== 'Escape' && e.key !== 'Esc' && e.code !== 'Escape') return
+      if (this.isBulkMenuOpen()) return
       const activeEl = asHostElement(doc.activeElement)
       if (activeEl?.closest(`${COMMENT_CONFIRM_SELECTOR}, ${COMMENT_EDIT_SELECTOR}`)) return
       const hasOpenOverlay = hasOpenPluginOverlay(doc)
@@ -496,7 +510,7 @@ export class SelectionController {
     const pointerTarget: Window | Document = this.doc.defaultView || this.doc
     const insideSelector = `${itemSelector}, .latm-group-select`
     const onPointerDown = (e: Event) => {
-      if (this.opts.selected.size === 0) return
+      if (this.opts.selected.size === 0 || this.isBulkMenuOpen()) return
       const targetEl = asHostElement(e.target)
       const inItems = Boolean(
         targetEl && rootEl.contains(targetEl) && targetEl.closest(insideSelector)

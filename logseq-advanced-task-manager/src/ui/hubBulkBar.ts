@@ -15,10 +15,9 @@ export interface HubBulkBarDock {
  * Where a Tasks Hub pane shows its bulk action bar (T-21297): over the views row, not the rows.
  *
  * The dock is a zero-height sticky line at the bottom edge of the views row and the bar stands on
- * it, so a bar that wraps grows up over the toolbar and never down over the list, and showing it
- * moves nothing. Because the bar is above the line, the line must stick one bar height lower for
- * the bar to stay in view while scrolling. CSS cannot know that height (it depends on wrapping), so
- * it is measured here.
+ * it, so it never covers the list, and showing it moves nothing. Because the bar is above the line,
+ * the line must stick one bar height lower for the bar to stay in view while scrolling. CSS cannot
+ * know that height, so it is measured here.
  */
 export function createHubBulkBarDock(doc: Document): HubBulkBarDock {
   const el = doc.createElement('div')
