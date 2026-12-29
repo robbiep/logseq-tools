@@ -6951,11 +6951,11 @@ ${tableLayoutCss()}
   white-space: nowrap;
 }
 
-/* Expands and collapses a deep strip; centered in the label's cell, which is then at least four rows high. */
+/* Expands and collapses a deep strip; at the bottom of the label's cell, which is then at least four rows high. */
 .latm-cal-all-day-toggle {
   position: absolute;
-  inset: 0;
-  margin: auto;
+  inset: auto 0 2px;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
