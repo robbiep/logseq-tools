@@ -140,19 +140,19 @@ describe('Create Task dialog', () => {
   describe('properties', () => {
     it('shows the built-in rows with defaults and hides empty custom properties behind the toggle', () => {
       openCreateTaskModal(ctx)
-      expect(rows()).toEqual(['status', 'priority', 'project', 'dates', 'labels'])
+      expect(rows()).toEqual(['status', 'priority', 'project', 'dates', 'labels', 'parent'])
       expect(value('status').textContent).toBe(getDefaultStatusName('task', ctx.store.settings))
       expect(value('priority').textContent).toBe('Empty')
       expect(emptyToggle()!.textContent).toBe('+ 7 empty')
 
       emptyToggle()!.click()
-      expect(rows().slice(5)).toEqual([
+      expect(rows().slice(6)).toEqual([
         'cprop:phase', 'cprop:areas', 'cprop:budget', 'cprop:deadline', 'cprop:billable', 'cprop:owner', 'cprop:spec',
       ])
       expect(emptyToggle()!.textContent).toBe('Hide 7 empty')
       // The choice survives an edit.
       value('cprop:billable').click()
-      expect(rows()).toHaveLength(12)
+      expect(rows()).toHaveLength(13)
       expect(emptyToggle()!.textContent).toBe('Hide 6 empty')
     })
 
@@ -171,10 +171,56 @@ describe('Create Task dialog', () => {
       expect(value('priority').textContent).toBe('High')
       expect(value('project').textContent).toBe('P-2 Mobile Redesign')
       expect(value('labels').textContent).toBe('backend')
+      expect(value('parent').textContent).toBe('T-9 Parent')
       expect(value('dates').textContent).toContain('Dec 1')
-      expect(rows().slice(5)).toEqual(['cprop:phase', 'cprop:owner', 'cprop:spec'])
+      expect(rows().slice(6)).toEqual(['cprop:phase', 'cprop:owner', 'cprop:spec'])
       expect(emptyToggle()!.textContent).toBe('+ 4 empty')
       expect(await submit()).toEqual({ title: 'Thing', scheduled: null, bodyBlocks: [], ...defaults })
+    })
+
+    describe('parent', () => {
+      const release = createTaskRecord({ numericId: 7, title: 'Release', project: mobile.originalName })
+      const loose = createTaskRecord({ numericId: 8, title: 'Loose' })
+      const pick = (id: string) => {
+        value('parent').click()
+        q(`[data-latm-parent-task="${id}"]`).click()
+      }
+      const confirmBtn = () => document.querySelector<HTMLElement>('[data-latm-picker-clear-confirm]')
+      beforeEach(() => ctx.store.upsertLocalEntities([release, loose]))
+
+      it('sets the parent and takes its project, without a warning when none was chosen', async () => {
+        openCreateTaskModal(ctx)
+        value('parent').click()
+        expect(document.querySelector('[data-latm-prop-action]')).toBeNull()
+        q('[data-latm-parent-task="T-7"]').click()
+        expect(confirmBtn()).toBeNull()
+        expect(value('parent').textContent).toBe('T-7 Release')
+        expect(value('project').textContent).toBe('P-2 Mobile Redesign')
+        expect(await submit()).toMatchObject({ parentTask: release.originalName, project: mobile.originalName })
+      })
+
+      it('removes a pre-filled parent and keeps the project', async () => {
+        openCreateTaskModal(ctx, { parentTask: release.originalName, project: mobile.originalName })
+        pick('')
+        expect(value('parent').textContent).toBe('Empty')
+        expect(await submit()).toMatchObject({ parentTask: null, project: mobile.originalName })
+      })
+
+      it('warns before a parent outside the chosen project; Esc cancels only the warning', () => {
+        openCreateTaskModal(ctx, { project: mobile.originalName })
+        pick('T-8')
+        expect(q('[data-latm-picker-clear-confirmation]').textContent).toContain('Parent task not in Project P-2.')
+        esc()
+        expect(confirmBtn()).toBeNull()
+        expect(dialog()).not.toBeNull()
+        expect(value('parent').textContent).toBe('Empty')
+
+        closeAllPopovers()
+        pick('T-8')
+        confirmBtn()!.click()
+        expect(value('parent').textContent).toBe('T-8 Loose')
+        expect(value('project').textContent).toBe('Empty')
+      })
     })
 
     it('edits every built-in property with the shared pickers, without filter / open-page buttons', async () => {

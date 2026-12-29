@@ -186,6 +186,14 @@ export function createHeaderPropertyActions(
         openTitle: 'Open project page (Shift+Click for right sidebar)',
       }
     },
+    /** A task's parent: open its page (or the raw ref); the Hub has no parent filter. */
+    parent: (parentRef: string | null): PropertyDialogActions | null =>
+      parentRef
+        ? {
+            onOpen: open(ctx.store.getTask(parentRef)?.originalName ?? parentRef),
+            openTitle: 'Open parent task page (Shift+Click for right sidebar)',
+          }
+        : null,
     /**
      * One value of a custom property (F1.2): the filter (a `customFilters` value token) for
      * text, number, link, select, multi-select and Page link values; the arrow for values that are pages
