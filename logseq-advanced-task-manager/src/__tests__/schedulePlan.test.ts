@@ -123,6 +123,8 @@ describe('planScheduleResize', () => {
     ['keeps a quarter of an hour from the end', ['28 09:00', '28 10:00'], 'end', h(7), ['28 09:00', '28 09:15']],
     ['keeps a quarter of an hour from the start', ['28 09:00', '28 10:00'], 'start', h(12), ['28 09:45', '28 10:00']],
     ['ends at midnight at the latest', ['28 09:00', '28 10:00'], 'end', h(25), ['28 09:00', '29 00:00']],
+    ['keeps a block over midnight under 24 hours', ['28 22:00', '29 06:00'], 'end', h(60), ['28 22:00', '29 21:45']],
+    ['the same from its start', ['28 22:00', '29 06:00'], 'start', h(0), ['28 06:15', '29 06:00']],
     ['sets the end of an open block', ['28 09:00', null], 'end', h(11), ['28 09:00', '28 11:00']],
     ['sets the start of a deadline', [null, '28 14:00'], 'start', h(12), ['28 12:00', '28 14:00']],
     ['sets both dates as shown from the other edge', ['28 09:00', null], 'start', h(8), ['28 08:00', '28 10:00']],

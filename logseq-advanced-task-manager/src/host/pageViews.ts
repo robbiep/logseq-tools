@@ -456,7 +456,7 @@ export class PageViewsManager {
     const nextPane = this.pendingSidebarHubPane ?? this.hubState.activePane
     this.pendingSidebarHubPane = null
     const { taskViewMode, projectViewMode } = this.hubState
-    // List only. A Calendar or Timeline layout is kept, drawn as List (`toRowLayout`), so an active
+    // List only. A Calendar or Timeline layout is kept, drawn as List (`toShownLayout`), so an active
     // saved view with it doesn't show as modified here, and updating it doesn't make it a List view.
     return {
       activePane: nextPane,

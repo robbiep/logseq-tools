@@ -79,6 +79,11 @@ describe('Hub bulk bar dock (T-21297)', () => {
         FakeResizeObserver.live().filter((o) => o.targets.some((t) => t.matches('.latm-bulk-bar-host')))
       expect(observed()).toHaveLength(1)
 
+      // The Calendar has no selection, so the bar, which is not part of the list, must go with it.
+      const viewAttr = pane === 'tasks' ? 'data-latm-task-view' : 'data-latm-proj-view'
+      container.querySelector<HTMLButtonElement>(`[${viewAttr}="calendar"]`)!.click()
+      expect(bars()).toHaveLength(0)
+
       clearTasksHubResources(container)
       expect(observed()).toHaveLength(0)
     }

@@ -144,7 +144,7 @@ export function planScheduleMove(original: SchedulePair, target: MoveTarget): Sc
 /**
  * Moves one edge of an entity's block or bar; the other stays where it is shown. An entity with a
  * single date gets both, so the result is always the range on screen. On hours a block stays within
- * its day and at least `SNAP_MINUTES` long; on days a bar covers at least one day and stored times
+ * its day, or under 24 hours if it already goes over midnight, and at least `SNAP_MINUTES` long; on days a bar covers at least one day and stored times
  * are kept.
  *
  * `null` also for what has no such edge: undated entities, and on hours anything but a timed block.
@@ -163,8 +163,15 @@ export function planScheduleResize(
     let { startMinutes, endMinutes } = span
     if (target.minutes === (edge === 'start' ? startMinutes : endMinutes)) return null
     const snapped = snapMinutes(target.minutes)
-    if (edge === 'start') startMinutes = Math.max(0, Math.min(snapped, endMinutes - SNAP_MINUTES))
-    else endMinutes = Math.min(MINUTES_PER_DAY, Math.max(snapped, startMinutes + SNAP_MINUTES))
+    const isOverMidnight = endMinutes > MINUTES_PER_DAY
+    const longest = MINUTES_PER_DAY - SNAP_MINUTES
+    if (edge === 'start') {
+      const earliest = isOverMidnight ? endMinutes - longest : 0
+      startMinutes = Math.max(earliest, Math.min(snapped, endMinutes - SNAP_MINUTES))
+    } else {
+      const latest = isOverMidnight ? startMinutes + longest : MINUTES_PER_DAY
+      endMinutes = Math.min(latest, Math.max(snapped, startMinutes + SNAP_MINUTES))
+    }
     if (startMinutes === span.startMinutes && endMinutes === span.endMinutes) return null
     return changed(original, {
       first: timedSide(span.day, startMinutes),

@@ -61,6 +61,12 @@ describe('layoutWeekRow', () => {
     })
   })
 
+  it('shows a block over midnight as a bar on both days', () => {
+    expect(layoutWeekRow([timed('night', 22, 30, 2)], WEEK).segments).toMatchObject([{ startCol: 2, endCol: 3 }])
+    // By day before time of day.
+    expect(tracksOf([timed('second', 20, 30, 1), timed('first', 22, 30)])).toEqual({ first: 0, second: 1 })
+  })
+
   it('reuses a line that is free on the days needed', () => {
     expect(tracksOf([days('a', 0, 1), days('b', 1, 3), days('c', 2, 4), days('d', 0)])).toEqual({ a: 0, b: 1, c: 0, d: 1 })
   })
@@ -100,8 +106,21 @@ describe('layoutDayColumn', () => {
 
   it('places the timed items of that day only', () => {
     expect(layoutDayColumn([timed('a', 9, 10.5), timed('b', 9, 10, 1), days('c', 0)], WEEK, { hourHeight: 48 })).toEqual([
-      { id: 'a', top: 432, height: 72, colIndex: 0, colCount: 1 },
+      { id: 'a', top: 432, height: 72, colIndex: 0, colCount: 1, continuesBefore: false, continuesAfter: false },
     ])
+  })
+
+  it('splits a block over midnight between its days, each sharing its column there', () => {
+    const items = [timed('night', 22, 30), timed('early', 5, 7, 1)]
+    const on = (day: number) => layoutDayColumn(items, WEEK + day, { hourHeight: 60 })
+    expect(on(0)).toEqual([
+      { id: 'night', top: 1320, height: 120, colIndex: 0, colCount: 1, continuesBefore: false, continuesAfter: true },
+    ])
+    expect(on(1)).toEqual([
+      { id: 'night', top: 0, height: 360, colIndex: 0, colCount: 2, continuesBefore: true, continuesAfter: false },
+      { id: 'early', top: 300, height: 120, colIndex: 1, colCount: 2, continuesBefore: false, continuesAfter: false },
+    ])
+    expect(on(2)).toEqual([])
   })
 
   it('gives overlapping blocks columns of their own, but not ones that only touch', () => {

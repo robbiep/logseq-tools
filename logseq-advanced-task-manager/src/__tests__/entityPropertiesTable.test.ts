@@ -208,6 +208,55 @@ describe('unified Properties table (RED-2)', () => {
       expect(row(table, 'cprop:qa')).toBeNull()
     })
 
+    describe('properties with "Hide when empty" off (T-21318)', () => {
+      const showWhenEmpty = (...keys: string[]) => {
+        ctx.store.settings.customProperties = DEFS.map((d) =>
+          keys.includes(d.key) ? { ...d, hideWhenEmpty: false as const } : d
+        )
+      }
+
+      it('show while empty, in their usual position and editable; the count leaves them out', () => {
+        showWhenEmpty('qa')
+        const table = render(task)
+        expect(rowKeys(table.querySelector('[data-latm-props-custom]')!)).toEqual([
+          'cprop:url',
+          'cprop:area',
+          'cprop:estimate',
+          'cprop:owners',
+          'cprop:browsers',
+          'cprop:qa',
+          'cprop:notes',
+        ])
+        expect(value(table, 'cprop:qa').textContent).toBe('Empty')
+        expect(toggle(table)!.textContent).toBe('+ 1 empty')
+
+        value(table, 'cprop:qa').click()
+        expect(document.querySelector('[data-latm-mount="date-popover"]')).toBeTruthy()
+
+        toggle(table)!.click()
+        expect(toggle(table)!.textContent).toBe('Hide 1 empty')
+        expect(row(table, 'cprop:docs')).toBeTruthy()
+        toggle(table)!.click()
+        expect(row(table, 'cprop:qa')).toBeTruthy()
+        expect(row(table, 'cprop:docs')).toBeNull()
+      })
+
+      it('leave no toggle when no other property is empty, an unchecked checkbox included', () => {
+        showWhenEmpty('qa', 'docs')
+        const table = render(task)
+        expect(row(table, 'cprop:docs')).toBeTruthy()
+        expect(toggle(table)).toBeNull()
+      })
+
+      it('stay when their value is cleared, unlike the others', () => {
+        showWhenEmpty('estimate')
+        const { estimate: _estimate, area: _area, ...rest } = task.customProperties
+        const table = render({ ...task, customProperties: rest })
+        expect(row(table, 'cprop:estimate')).toBeTruthy()
+        expect(row(table, 'cprop:area')).toBeNull()
+      })
+    })
+
     it('spans the full table width with left-aligned text in both states (RED-16)', () => {
       const style = document.createElement('style')
       style.textContent = STYLES
