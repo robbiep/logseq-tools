@@ -2,10 +2,11 @@
  * The Calendar layout (T-21311) of the Tasks Hub's Tasks and Projects panes and of the Tasks /
  * Subtasks section of the detail pages, which replaces their list with the same filtered entities.
  *
- * - Toolbar: `<` / `Today` / `>`, the range shown, `Day | Week | Month` and the `Unscheduled (N)`
- *   drawer (items without a readable date).
- * - Day / Week: day headers and the All-day strip, pinned over 24 hours. The strip holds everything
- *   without a block on the hours and collapses to `ALL_DAY_TRACKS` lines.
+ * - Toolbar: `Today` / `<` / `>`, the range shown, `Day | Week | Month` and the `Unscheduled (N)`
+ *   drawer (items without a readable date), which slides in and out.
+ * - Day / Week: day headers (Week only: the toolbar names a single day) and the All-day strip, pinned
+ *   over 24 hours. The strip holds everything without a block on the hours; past `ALL_DAY_TRACKS`
+ *   lines it collapses, with a chevron bar under it.
  * - Month: one row per week with up to `MONTH_TRACKS` lines; `+N more` opens the day's full list.
  *
  * What goes where is computed by `model/scheduleSpan.ts`, `model/calendarLayout.ts` and
@@ -59,6 +60,7 @@ import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } f
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
+import { bindScrollShadows, type ScrollShadowsHandle } from './scrollShadows'
 
 /** Height of one hour, px (mirrored in `styles.ts`). */
 const HOUR_HEIGHT = 48
@@ -116,6 +118,8 @@ const ACTION_ATTR = 'data-latm-cal-action'
 const DAY_ATTR = 'data-latm-cal-day'
 /** On the `+N more` button whose day list is open (its second click closes it). */
 const DAY_OPEN_ATTR = 'data-latm-cal-day-open'
+/** On the Unscheduled drawer while it slides `in` or `out`. */
+const SLIDE_ATTR = 'data-latm-cal-slide'
 
 const cleanups = new WeakMap<HTMLElement, () => void>()
 /** Per scroll element: puts back its saved position. */
@@ -498,7 +502,8 @@ function captureFocus(container: HTMLElement): (() => void) | null {
   if (!active || !container.contains(active)) return null
   const focus = (node: HTMLElement | null | undefined) => node?.focus({ preventScroll: true })
   const action = active.getAttribute(ACTION_ATTR)
-  if (action) return () => focus(container.querySelector<HTMLElement>(`[${ACTION_ATTR}="${action}"]`))
+  // The last one: the All-day strip's chevron comes after its `+N more` buttons, which expanding removes.
+  if (action) return () => focus(Array.from(container.querySelectorAll<HTMLElement>(`[${ACTION_ATTR}="${action}"]`)).pop())
   const node = active.closest('.latm-cal-item')
   const id = node && itemOf.get(node)?.id
   if (!id) return null
@@ -542,7 +547,10 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
     unscheduled: () => {
       state.unscheduledOpen = !state.unscheduledOpen
       delete state.scroll.drawer
-      rerender()
+      drawerBtn.setAttribute('aria-expanded', String(state.unscheduledOpen))
+      // In place, so that it can slide.
+      if (state.unscheduledOpen) openDrawer().setAttribute(SLIDE_ATTR, 'in')
+      else slideDrawerOut()
     },
     'all-day': () => {
       state.allDayExpanded = !state.allDayExpanded
@@ -580,8 +588,8 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
   const toolbar = el(doc, 'div', 'latm-cal-toolbar')
   const nav = el(doc, 'div', 'latm-cal-nav')
   nav.append(
-    actionButton(doc, 'prev', 'latm-btn latm-btn-sm', ['chevronLeft'], `Previous ${mode}`),
     actionButton(doc, 'today', 'latm-btn latm-btn-sm', 'Today'),
+    actionButton(doc, 'prev', 'latm-btn latm-btn-sm', ['chevronLeft'], `Previous ${mode}`),
     actionButton(doc, 'next', 'latm-btn latm-btn-sm', ['chevronRight'], `Next ${mode}`)
   )
   const title = el(doc, 'div', 'latm-cal-range latm-tabular-nums', calendarTitle(mode, anchor, startOfWeek))
@@ -621,8 +629,6 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
     defaultScroll = () => minutesToOffset(minutes, HOUR_HEIGHT)
   }
   main.appendChild(scroller)
-  const drawer = state.unscheduledOpen ? renderDrawer(ctx, unscheduled, entityType) : null
-  if (drawer) main.appendChild(drawer)
   root.append(toolbar, main)
 
   container.setAttribute(CALENDAR_ATTR, '')
@@ -649,10 +655,49 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
     }
   }
   const atStart = { top: () => 0, left: () => 0 }
+
+  let drawer: { el: HTMLElement; shadows: ScrollShadowsHandle; restoreScroll: () => void } | null = null
+  const removeDrawer = () => {
+    drawer?.shadows.destroy()
+    drawer?.el.remove()
+    drawer = null
+  }
+  const openDrawer = (): HTMLElement => {
+    // One that is still sliding out.
+    removeDrawer()
+    const node = renderDrawer(ctx, unscheduled, entityType)
+    main.appendChild(node)
+    const shadows = bindScrollShadows(node)
+    const restore = keepScroll(node, 'drawer', atStart)
+    const restoreScroll = () => {
+      restore()
+      // Not only with the scroll event, or they would fade in after every render.
+      shadows.update()
+    }
+    drawer = { el: node, shadows, restoreScroll }
+    return node
+  }
+  const slideDrawerOut = () => {
+    if (!drawer) return
+    const { el: node } = drawer
+    tooltip.hide()
+    closeEntityContextMenuIn(node)
+    node.inert = true
+    node.setAttribute(SLIDE_ATTR, 'out')
+    // None with reduced motion.
+    const animations = node.getAnimations?.() ?? []
+    if (animations.length === 0) removeDrawer()
+    else
+      void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+        if (drawer?.el === node) removeDrawer()
+      })
+  }
+  if (state.unscheduledOpen) openDrawer()
+
   const allDayGrid = scroller.querySelector<HTMLElement>('.latm-cal-all-day-grid')
   const restores = [
     keepScroll(scroller, mode === 'month' ? 'month' : 'hours', { top: defaultScroll, left: () => leftOfToday(scroller) }),
-    ...(drawer ? [keepScroll(drawer, 'drawer', atStart)] : []),
+    () => drawer?.restoreScroll(),
     ...(allDayGrid ? [keepScroll(allDayGrid, 'allDay', atStart)] : []),
   ]
   const applyScroll = () => restores.forEach((restore) => restore())
@@ -692,6 +737,7 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
   cleanups.set(container, () => {
     clearTimeout(timer)
     tooltip.hide()
+    drawer?.shadows.destroy()
     closeEntityContextMenuIn(root)
     container.removeAttribute(CALENDAR_ATTR)
     if (shownIn.get(state) === container) shownIn.delete(state)
@@ -710,7 +756,7 @@ function leftOfToday(scroller: HTMLElement): number {
   return column && first ? column.getBoundingClientRect().left - first.getBoundingClientRect().left : 0
 }
 
-/** Day headers, All-day strip and hours of `dayCount` days. */
+/** Day headers (not for a single day), All-day strip and hours of `dayCount` days. */
 function renderDays(
   ctx: UiContext,
   items: readonly PlacedItem[],
@@ -723,7 +769,7 @@ function renderDays(
   grid.style.setProperty('--latm-cal-cols', String(dayCount))
 
   const head = el(doc, 'div', 'latm-cal-head')
-  const names = el(doc, 'div', 'latm-cal-day-names')
+  const names = dayCount > 1 ? el(doc, 'div', 'latm-cal-day-names') : null
   const allDay = el(doc, 'div', 'latm-cal-all-day')
   allDay.setAttribute('data-latm-cal-all-day', '')
   const strip = layoutWeekRow(
@@ -732,14 +778,6 @@ function renderDays(
     { dayCount, maxTracks: opts.allDayExpanded ? Infinity : ALL_DAY_TRACKS }
   )
   const isDeep = strip.trackCount > ALL_DAY_TRACKS || strip.overflow.some((n) => n > 0)
-  const allDayLabel = el(doc, 'div', 'latm-cal-gutter latm-cal-all-day-label', isDeep ? undefined : 'All-day')
-  if (isDeep) {
-    const toggle = actionButton(doc, 'all-day', 'latm-link-btn', 'All-day')
-    toggle.setAttribute('aria-expanded', String(opts.allDayExpanded))
-    toggle.title = opts.allDayExpanded ? 'Show fewer all-day items' : 'Show every all-day item'
-    toggle.prepend(createUiIcon(doc, opts.allDayExpanded ? 'chevronUp' : 'chevronDown', 11))
-    allDayLabel.appendChild(toggle)
-  }
   const allDayGrid = el(doc, 'div', 'latm-cal-all-day-grid')
   for (const seg of strip.segments) allDayGrid.appendChild(createSegment(ctx, byId.get(seg.id)!, seg, 1))
   strip.overflow.forEach((count, col) => {
@@ -750,8 +788,16 @@ function renderDays(
     more.style.gridRow = String(ALL_DAY_TRACKS + 1)
     allDayGrid.appendChild(more)
   })
-  allDay.append(allDayLabel, allDayGrid)
-  head.append(names, allDay)
+  allDay.append(el(doc, 'div', 'latm-cal-gutter latm-cal-all-day-label', 'All-day'), allDayGrid)
+  if (isDeep) {
+    const label = opts.allDayExpanded ? 'Show fewer all-day items' : 'Show every all-day item'
+    const toggle = actionButton(doc, 'all-day', 'latm-cal-all-day-toggle', [], label)
+    toggle.setAttribute('aria-expanded', String(opts.allDayExpanded))
+    toggle.appendChild(createUiIcon(doc, opts.allDayExpanded ? 'chevronUp' : 'chevronDown', 18))
+    allDay.appendChild(toggle)
+  }
+  if (names) head.appendChild(names)
+  head.appendChild(allDay)
 
   const hours = el(doc, 'div', 'latm-cal-hours')
   const gutter = el(doc, 'div', 'latm-cal-gutter latm-cal-hour-labels latm-tabular-nums')
@@ -760,13 +806,13 @@ function renderDays(
     label.style.top = `${minutesToOffset(hour * 60, HOUR_HEIGHT)}px`
     gutter.appendChild(label)
   }
-  names.appendChild(el(doc, 'div', 'latm-cal-gutter'))
+  names?.appendChild(el(doc, 'div', 'latm-cal-gutter'))
   hours.appendChild(gutter)
 
   let nowMarks: { line: HTMLElement; badge: HTMLElement } | null = null
   for (let day = firstDay; day < firstDay + dayCount; day++) {
     const isToday = day === today
-    names.appendChild(createDayName(doc, day, isToday))
+    names?.appendChild(createDayName(doc, day, isToday))
     const column = el(doc, 'div', 'latm-cal-column')
     column.setAttribute('data-latm-cal-column', String(day))
     column.setAttribute('role', 'group')

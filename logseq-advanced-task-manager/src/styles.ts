@@ -3,11 +3,12 @@ import { TABLE_CELL_INSET_PX, TABLE_COLUMN_GAP_PX, tableLayoutCss } from './ui/t
 
 /**
  * Every native section of the main-view page (title, blocks, properties, references, hierarchy),
- * excluding plugin mounts. Prefixed by a route class on the host `<html>` to pre-hide the native
+ * excluding plugin mounts. `.ls-block` is for an empty page's "Click here to edit..." block, which
+ * is outside `.page-blocks-inner` and has no class of its own. Prefixed by a route class on the host `<html>` to pre-hide the native
  * page before a plugin view mounts (`TASKS_HUB_ROUTE_CLASS`, `ENTITY_ROUTE_PENDING_CLASS`).
  */
 const NATIVE_MAIN_PAGE_SECTIONS =
-  '#main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .dummy-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *)'
+  '#main-content-container :is(.ls-page-title, .page-title-sizer-wrapper, .page-blocks-inner, .blocks-container, .ls-block, .add-block, .add-button-link-wrap, .page-properties, .references, .page-linked, .page-unlinked, .page-references, .page-hierarchy, .namespaces):not([data-latm-mount] *)'
 
 /** Below 560px the Tasks/Subtasks header row takes its narrow form (Right Sidebar, narrow main panes). */
 const TASKS_SECTION_NARROW_QUERY = '@container latm-entity (width < 560px)'
@@ -433,7 +434,7 @@ main.ls-fold-button-on-right [data-latm-mount="description-placeholder"] .block-
 .latm-hub-page .references-blocks,
 .latm-hub-page .page-blocks-inner,
 .latm-hub-page .blocks-container:not([data-latm-mount] .blocks-container),
-.latm-hub-page .dummy-block,
+.latm-hub-page .ls-block:not([data-latm-mount] .ls-block),
 .latm-hub-page .add-block,
 .latm-hub-page .add-button-link-wrap,
 .latm-hub-page .page-properties,
@@ -6771,6 +6772,8 @@ ${tableLayoutCss()}
   display: flex;
   flex: 1;
   min-height: 0;
+  /* The drawer slides in from outside. */
+  overflow: clip;
 }
 
 .latm-cal-scroll {
@@ -6792,6 +6795,41 @@ ${tableLayoutCss()}
   border-left: 1px solid var(--latm-cal-line);
 }
 
+/* Separate keyframes: changing only the direction would not start the animation again. */
+.latm-cal-drawer[data-latm-cal-slide="in"] {
+  animation: latm-cal-drawer-in 0.16s ease-out;
+}
+
+.latm-cal-drawer[data-latm-cal-slide="out"] {
+  animation: latm-cal-drawer-out 0.16s ease-in forwards;
+}
+
+@keyframes latm-cal-drawer-in {
+  from {
+    margin-right: -230px;
+  }
+}
+
+@keyframes latm-cal-drawer-out {
+  to {
+    margin-right: -230px;
+  }
+}
+
+@keyframes latm-cal-drawer-in-top {
+  from {
+    max-height: 0;
+    padding-block: 0;
+  }
+}
+
+@keyframes latm-cal-drawer-out-top {
+  to {
+    max-height: 0;
+    padding-block: 0;
+  }
+}
+
 .latm-cal-drawer-empty {
   padding: 10px 6px;
   color: var(--ls-secondary-text-color, #64748b);
@@ -6809,6 +6847,20 @@ ${tableLayoutCss()}
     max-height: 150px;
     border-left: none;
     border-bottom: 1px solid var(--latm-cal-line);
+  }
+
+  .latm-cal-drawer[data-latm-cal-slide="in"] {
+    animation-name: latm-cal-drawer-in-top;
+  }
+
+  .latm-cal-drawer[data-latm-cal-slide="out"] {
+    animation-name: latm-cal-drawer-out-top;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .latm-cal-drawer:is([data-latm-cal-slide="in"], [data-latm-cal-slide="out"]) {
+    animation: none;
   }
 }
 
@@ -6888,7 +6940,7 @@ ${tableLayoutCss()}
   color: #ffffff;
 }
 
-.latm-cal-all-day {
+.latm-cal-day-names + .latm-cal-all-day {
   border-top: 1px solid var(--latm-cal-line);
 }
 
@@ -6899,14 +6951,23 @@ ${tableLayoutCss()}
   white-space: nowrap;
 }
 
-.latm-cal-all-day-label .latm-link-btn {
-  display: inline-flex;
+/* The bar under a deep strip that expands and collapses it. */
+.latm-cal-all-day-toggle {
+  grid-column: 1 / -1;
+  display: flex;
   align-items: center;
-  gap: 1px;
+  justify-content: center;
+  height: 20px;
   padding: 0;
-  color: inherit;
-  font-size: inherit;
-  white-space: nowrap;
+  border: none;
+  background: transparent;
+  color: var(--ls-secondary-text-color, #64748b);
+  cursor: pointer;
+}
+
+.latm-cal-all-day-toggle:hover {
+  background: var(--ls-tertiary-background-color, rgba(148, 163, 184, 0.18));
+  color: var(--ls-primary-text-color, inherit);
 }
 
 /* Expanded, a very deep strip scrolls itself: the hours stay reachable under it. */

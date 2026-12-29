@@ -210,6 +210,14 @@ describe('sub-views and navigation', () => {
     action('next')
     expect(document.activeElement).toBe(q('[data-latm-cal-action="next"]'))
   })
+
+  it('has Today first, then back and forward', () => {
+    renderHub()
+    const order = Array.from(document.querySelectorAll('.latm-cal-toolbar [data-latm-cal-action]'), (btn) =>
+      btn.getAttribute('data-latm-cal-action')
+    )
+    expect(order.slice(0, 3)).toEqual(['today', 'prev', 'next'])
+  })
 })
 
 describe('what is shown where', () => {
@@ -232,6 +240,8 @@ describe('what is shown where', () => {
     renderHub({ calendarMode: 'day' })
     expect(tickets(q('.latm-cal-hours'))).toEqual(['T-1', 'T-2'])
     expect(tickets(q('[data-latm-cal-all-day]'))).toEqual(['T-3'])
+    // Only the toolbar names the day.
+    expect(q('.latm-cal-head')!.textContent).toBe('All-dayTrip')
   })
 
   it('collapses a deep All-day strip and expands it in place', () => {
@@ -240,13 +250,27 @@ describe('what is shown where', () => {
     renderHub()
     const strip = () => q('[data-latm-cal-all-day]')!
     const more = () => q('.latm-cal-more', strip())
+    const toggle = () => q('.latm-cal-all-day-toggle', strip())
     expect(tickets(strip())).toHaveLength(3)
     expect(more()!.textContent).toBe('+2 more')
+    more()!.focus()
     more()!.click()
     expect(tickets(strip())).toHaveLength(5)
     expect(more()).toBeNull()
-    action('all-day')
-    expect(tickets(strip())).toHaveLength(3)
+    expect(document.activeElement).toBe(toggle())
+
+    for (const [expanded, count] of [['false', 3], ['true', 5]] as const) {
+      toggle()!.click()
+      expect(tickets(strip())).toHaveLength(count)
+      expect(toggle()!.getAttribute('aria-expanded')).toBe(expanded)
+      expect(document.activeElement).toBe(toggle())
+    }
+  })
+
+  it('has no All-day toggle while every item fits', () => {
+    renderHub()
+    expect(tickets(q('[data-latm-cal-all-day]'))).toEqual(['T-3', 'T-4'])
+    expect(q('.latm-cal [data-latm-cal-action="all-day"]')).toBeNull()
   })
 
   it('Month: bars continue over weeks, deadlines are marked, timed items show their start', () => {
@@ -284,6 +308,36 @@ describe('what is shown where', () => {
     expect(drawerButton().textContent).toBe('Unscheduled (0)')
     expect(q('[data-latm-cal-unscheduled]')!.textContent).toBe('No unscheduled tasks.')
     expect(tickets(q('.latm-cal'))).toEqual(['T-1'])
+  })
+
+  it('slides the drawer out before removing it, and can open it again meanwhile', async () => {
+    renderHub()
+    const drawers = () => Array.from(document.querySelectorAll<HTMLElement>('[data-latm-cal-unscheduled]'))
+    action('unscheduled')
+    const grid = q('[data-latm-cal-scroll]')
+    // jsdom runs no CSS animations.
+    let finish = () => {}
+    const finished = new Promise<void>((resolve) => (finish = resolve))
+    const slide = (node: HTMLElement) => Object.assign(node, { getAnimations: () => [{ finished }] })
+    const [first] = drawers().map(slide)
+    action('unscheduled')
+    expect(q('[data-latm-cal-action="unscheduled"]')!.getAttribute('aria-expanded')).toBe('false')
+    expect(drawers()).toEqual([first])
+    expect(first.inert).toBe(true)
+
+    action('unscheduled')
+    const [second] = drawers().map(slide)
+    expect(drawers()).toHaveLength(1)
+    expect(second).not.toBe(first)
+    finish()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(drawers()).toEqual([second])
+
+    action('unscheduled')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(drawers()).toEqual([])
+    // The grid was never drawn again.
+    expect(q('[data-latm-cal-scroll]')).toBe(grid)
   })
 
   it('leaves out tasks listed only as the parent of a match', () => {
@@ -541,6 +595,7 @@ describe('scroll positions', () => {
     renderTasksHub(container, ctx, state)
     await settled()
     expect(parts().map((node) => node.scrollTop)).toEqual([60, 61])
+    expect(parts()[0].hasAttribute('data-latm-scroll-up')).toBe(true)
     // Other days have other items.
     action('next')
     action('prev')
