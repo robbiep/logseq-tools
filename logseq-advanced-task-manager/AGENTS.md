@@ -882,6 +882,8 @@ Preserve these contracts unless explicitly asked to change them:
   - `projectHeader.ts`
   - `projectReorder.ts`: F1.4 Projects pane adapter: `bindProjectReorder` per layout container (pane body or one group body, so drops never cross groups), keys are ticket IDs, before/after by vertical (rows) or horizontal (grid) midpoint, every arrow moves one slot;
     its cleanup is registered in `projectTableCleanups`
+  - `hubBulkBar.ts`: `createHubBulkBarDock` (T-21297): zero-height sticky dock right after the views row (`.latm-hub-subbar`) holding the `.latm-bulk-bar-host` of the Tasks and Projects panes;
+    the bar stands on it and grows upwards, and a `ResizeObserver` publishes its height as `--latm-hub-bulk-bar-height` for the sticky offset. Detail pages use their own static host (`entityTasksSection.ts`)
   - `projectSelection.ts`: Projects pane bulk bar on top of `SelectionController`
   - `propertyActions.ts`: F1.6 dialog filter/open buttons and header action builders
   - `renamePopover.ts`

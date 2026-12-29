@@ -111,6 +111,7 @@ import {
   type ProjectSelectionController,
 } from './projectSelection'
 import { openPromoteModalForLegacyItem } from './modals'
+import { createHubBulkBarDock, type HubBulkBarDock } from './hubBulkBar'
 import { bindHubSearchEscape } from './hubSearchEscape'
 import { bindHubSearchShortcut } from './hubSearchShortcut'
 import { HUB_SEARCH_INPUT_ATTR } from './selectionController'
@@ -477,6 +478,18 @@ function bindHubGroupScrollSync(
 /** Removes the rendered pane's search `Escape` and `Cmd+F` listeners (T-21236, T-21237), per Hub container. */
 const searchKeyCleanups = new WeakMap<HTMLElement, () => void>()
 
+/** The rendered pane's bulk bar dock (T-21297), per Hub container. */
+const bulkBarDocks = new WeakMap<HTMLElement, HubBulkBarDock>()
+
+/** Adds the pane's bulk bar dock to `shell`; call right after appending the views row. */
+function mountHubBulkBarDock(hubContainer: HTMLElement, shell: HTMLElement): HTMLElement {
+  bulkBarDocks.get(hubContainer)?.destroy()
+  const dock = createHubBulkBarDock(shell.ownerDocument)
+  bulkBarDocks.set(hubContainer, dock)
+  shell.appendChild(dock.el)
+  return dock.host
+}
+
 function clearViewsBarCleanup(hubContainer: HTMLElement): void {
   const existing = viewsBarCleanups.get(hubContainer)
   if (existing) {
@@ -492,6 +505,8 @@ export function clearTasksHubResources(container: HTMLElement): void {
   tasksPanePatchers.delete(container)
   groupScrollSyncs.get(container)?.destroy()
   groupScrollSyncs.delete(container)
+  bulkBarDocks.get(container)?.destroy()
+  bulkBarDocks.delete(container)
   clearProjectSelectionResources(container)
   // Project list/table cleanups are keyed by render target: `.latm-hub-body` when ungrouped,
   // otherwise each project group body.
@@ -1615,6 +1630,8 @@ function renderTasksPane(
 
   paneActions.append(searchCtrl.el, filterBtn, displayBtn)
 
+  const bulkBarHost = mountHubBulkBarDock(hubContainer, shell)
+
   const chipsStrip = doc.createElement('div')
   chipsStrip.className = 'latm-hub-filters-strip'
   shell.appendChild(chipsStrip)
@@ -1732,6 +1749,7 @@ function renderTasksPane(
       expandedSubtasks: state.expandedSubtasks,
       selectedTasks: state.selectedTasks,
       selectionAnchor: state.selectionAnchor,
+      bulkBarHost,
       dismissSelectionOnOutsideClick: true,
       selectRowsOnClickWhenSelecting: true,
       onReorderTasks: (req) => {
@@ -2321,6 +2339,8 @@ function renderProjectsPane(
 
   paneActions.append(searchCtrl.el, filterBtn, displayBtn)
 
+  const bulkBarHost = mountHubBulkBarDock(hubContainer, shell)
+
   const chipsStrip = doc.createElement('div')
   chipsStrip.className = 'latm-hub-filters-strip'
   shell.appendChild(chipsStrip)
@@ -2596,9 +2616,6 @@ function renderProjectsPane(
     const isList = rowLayout === 'list'
     body.classList.toggle('latm-proj-list-body', isList)
     if (!isList) body.style.removeProperty('--latm-ticket-col-width')
-    const bulkBarHost = doc.createElement('div')
-    bulkBarHost.className = 'latm-bulk-bar-host'
-    body.appendChild(bulkBarHost)
     selection.beginRender(bulkBarHost)
     if (projects.length === 0) {
       const empty = doc.createElement('div')
