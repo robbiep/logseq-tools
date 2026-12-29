@@ -62,6 +62,44 @@ describe('comment body: page links and tags', () => {
   })
 })
 
+describe('comment body: Copy link (T-21321)', () => {
+  const menu = () => document.querySelector('[data-latm-mount="link-context-menu"]')
+  const rightClick = (el: Element) => {
+    const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 5 })
+    el.dispatchEvent(e)
+    return e
+  }
+
+  it.each([
+    ['www.google.com/a', 'https://www.google.com/a'],
+    ['[google](www.google.com/a)', 'https://www.google.com/a'],
+    ['**[the *docs*](https://a.dev/x)**', 'https://a.dev/x'],
+    ['> https://a.dev/x', 'https://a.dev/x'],
+    ['<https://a.dev/x>', 'https://a.dev/x'],
+    ['mailto:jo@a.dev', 'mailto:jo@a.dev'],
+  ])('%s offers to copy its URL', (body, url) => {
+    const { ctx, root } = setup(body)
+    expect(rightClick(root.querySelector('a[href]')!).defaultPrevented).toBe(true)
+    click(menu()!.querySelector('[role="menuitem"]')!)
+    expect(vi.mocked(ctx.copyToClipboard).mock.calls).toEqual([[url]])
+    expect(menu()).toBeNull()
+  })
+
+  it('works where a comment shows on one line', () => {
+    const line = renderCommentBody(createMockUiContext(), 'See\nhttps://a.dev/x', { singleLine: true })
+    document.body.appendChild(line)
+    rightClick(line.querySelector('a[href]')!)
+    expect(menu()).not.toBeNull()
+  })
+
+  it('leaves page links and text to Logseq', () => {
+    const { root } = setup('[[Jane Doe]] google.com')
+    expect(rightClick(links(root)[0]).defaultPrevented).toBe(false)
+    expect(rightClick(root.querySelector('p')!).defaultPrevented).toBe(false)
+    expect(menu()).toBeNull()
+  })
+})
+
 describe('comment body: Task and Project pills', () => {
   const seed = () =>
     createMockStore({

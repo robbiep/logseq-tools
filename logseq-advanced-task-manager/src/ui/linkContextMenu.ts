@@ -1,6 +1,6 @@
 /**
- * Right-click menu of a `link` custom property's link in the Properties table (T-21321): **Copy
- * link** copies its URL.
+ * Right-click menu of every external URL the plugin renders (T-21321): **Copy link** copies the URL
+ * the link opens. `createExternalLink` binds it, so no caller has to.
  *
  * Opened by the `contextmenu` event, so the keyboard's menu key works too. Like the entity menu
  * (`entityContextMenu.ts`) it is a `createBasePopover` under `POPOVER_KEYS.picker`: a singleton
@@ -11,7 +11,7 @@ import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { stopEvents, toAnchorRect } from './popoverPosition'
 
-/** Opens the menu on a right-click of `link`. `url` is copied as is: no title, no Markdown. */
+/** Opens the menu on a right-click of `link`. `url` is copied as is: no label, no Markdown. */
 export function bindLinkContextMenu(ctx: UiContext, link: HTMLElement, url: string): void {
   link.addEventListener('contextmenu', (e) => {
     // Neither the browser's menu nor Logseq's block / page menus.

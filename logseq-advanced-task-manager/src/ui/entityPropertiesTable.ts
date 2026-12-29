@@ -39,7 +39,7 @@
  *   show their option chips; `text` / `number` / `date` / `link` cut to one line
  *   with an ellipsis (tooltip: the full value / URL). URLs in a `text` value are links that open
  *   externally, recognized like in comments (`parseTextUrls`). A safe `link` is a real `<a>` that opens the
- *   URL, and a right-click on it offers **Copy link** (`linkContextMenu.ts`); `page-link` values are page links (`createPageLinksList`: `ctx.openPage`, Shift+Click for
+ *   URL; `page-link` values are page links (`createPageLinksList`: `ctx.openPage`, Shift+Click for
  *   the sidebar, `+N` overflow) — those links keep their clicks to themselves, while the label,
  *   an empty value or the `+N` opens the editor. With `plainLinks` all of these are plain text instead, so
  *   the whole row opens the editor.
@@ -90,7 +90,6 @@ import {
   openTaskProjectDialog,
 } from './entityPropertyDialogs'
 import { createExternalLink } from './externalLink'
-import { bindLinkContextMenu } from './linkContextMenu'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createRowLabelPill } from './metaPill'
 import { parentTaskText } from './parentTaskPicker'
@@ -327,8 +326,8 @@ function createTextValue(doc: Document, text: string, title = text): HTMLSpanEle
 }
 
 /** A `text` value like `createTextValue`'s, with its URLs as links (`title`: the value as stored). */
-function createLinkedTextValue(doc: Document, text: string): HTMLSpanElement {
-  const span = createTextValue(doc, text)
+function createLinkedTextValue(ctx: UiContext, text: string): HTMLSpanElement {
+  const span = createTextValue(ctx.doc, text)
   span.textContent = ''
   for (const { text: content, href } of parseTextUrls(text)) {
     if (href === null) {
@@ -337,7 +336,7 @@ function createLinkedTextValue(doc: Document, text: string): HTMLSpanElement {
     }
     // A label can be cut off, and this tooltip covers the value's own; a URL is readable as `href`.
     const title = getLinkHref(content) === href ? href : `${content}\n${href}`
-    span.append(createExternalLink(doc, { href, className: 'latm-cprop-link latm-props-text-link', content, title }))
+    span.append(createExternalLink(ctx, { href, className: 'latm-cprop-link latm-props-text-link', content, title }))
   }
   // Focusing a link past the `…` scrolls it into view; without this the row would stay scrolled.
   span.addEventListener('focusout', () => {
@@ -528,18 +527,13 @@ function createCustomValueContent({ ctx, plainLinks }: RowContext, row: EntityCu
       const href = link && getLinkHref(link.url)
       if (!link || !href) break
       const title = link.title ? `${link.title}\n${href}` : href
-      const a = createExternalLink(doc, {
-        href,
-        className: 'latm-cprop-link latm-props-link',
-        content: linkPillText(link),
-        title,
-      })
-      bindLinkContextMenu(ctx, a, link.url)
-      return [a]
+      return [
+        createExternalLink(ctx, { href, className: 'latm-cprop-link latm-props-link', content: linkPillText(link), title }),
+      ]
     }
     case 'text': {
       if (plainLinks) break
-      return [createLinkedTextValue(doc, formatCustomPropertyDisplay(def, raw))]
+      return [createLinkedTextValue(ctx, formatCustomPropertyDisplay(def, raw))]
     }
     case 'page-link': {
       if (plainLinks) break

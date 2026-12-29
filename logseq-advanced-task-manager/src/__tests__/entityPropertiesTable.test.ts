@@ -432,6 +432,25 @@ describe('unified Properties table (RED-2)', () => {
         return e
       }
 
+      it('offer to copy their URL on right-click, without opening the editor (T-21321)', () => {
+        const text = 'www.google.com/a and [google](www.google.com/b)'
+        const urls = ['https://www.google.com/a', 'https://www.google.com/b']
+        const tables = [
+          { root: render({ ...task, customProperties: { notes: text } }), key: 'cprop:notes' },
+          { root: render({ ...project, customProperties: { sponsor: text } }), key: 'cprop:sponsor' },
+        ]
+        for (const { root, key } of tables) {
+          vi.mocked(ctx.copyToClipboard).mockClear()
+          container.replaceChildren(root)
+          for (const a of links(root, key)) {
+            a.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+            click(document.querySelector('[data-latm-mount="link-context-menu"] [role="menuitem"]')!)
+          }
+          expect(vi.mocked(ctx.copyToClipboard).mock.calls).toEqual(urls.map((url) => [url]))
+          expect(popover()).toBeNull()
+        }
+      })
+
       it('are external links between the plain text, in unmapped and configured properties', () => {
         const tables = [
           { root: render({ ...task, customProperties: { notes: NOTES } }), key: 'cprop:notes' },

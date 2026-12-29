@@ -815,6 +815,8 @@ Preserve these contracts unless explicitly asked to change them:
     the headers pass only their session state (`ui`) and `scope()` (tasks, project, parent);
     below 560px `TASKS_SECTION_NARROW_RULES` drop the Filter / Display / Add labels, the compact header (`ENTITY_COMPACT_HEADER_RULES`, below 350px) starts the progress track at 44px, and at any width the track shrinks away before the `completed / total` count is cut
   - `entityTooltip.ts`: delayed hover card of inline pills and Calendar items
+  - `externalLink.ts`: `createExternalLink`, the only way to render an external URL:
+    it opens the URL safely and adds the **Copy link** right-click menu (T-21321, `linkContextMenu.ts`), so never build an `<a href>` for a URL yourself
   - `fitDom.ts`: DOM helpers shared by the fits: `px`, `chromeOf`, `measurerForStyle`, `observeElementResize`, `observeRowOf`, `describeMoreBadge`
   - `foldableSection.ts`: header with fold arrow, title and count, drawn like Logseq's Linked References
   - `groupedList.ts`: task rows carry no listeners: controls are tagged `data-latm-row-action` (`status`, `priority`, `date`, `labels`, `project-pick` (the whole project pill, like the Task header: no hover edit icon, no click-to-navigate;
