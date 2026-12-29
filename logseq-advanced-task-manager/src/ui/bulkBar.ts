@@ -14,6 +14,7 @@ import { createBulkSelectAllButton } from './bulkSelectAll'
 import { isPointerClick } from './dom'
 import { observeElementResize, px } from './fitDom'
 import { createUiIcon, type UiIconName } from './icons'
+import { onLabelFontsLoaded } from './labelFit'
 import { togglePicker } from './pickerToggle'
 import { closePopoverMenuIn, openPopoverMenu, type PopoverMenuItem } from './popoverMenu'
 import { stopEvents } from './popoverPosition'
@@ -30,10 +31,11 @@ export const BULK_BAR_STEP = {
   minimal: 3,
 } as const
 
-/** The first step whose width fits `room`, else the last one. `widths` is indexed by step. */
-export function pickBulkBarStep(widths: readonly number[], room: number): number {
-  const step = widths.findIndex((width) => width <= room)
-  return step === -1 ? widths.length - 1 : step
+/** The first step whose width fits `room`, else the last one. Asks for no width past that step. */
+export function pickBulkBarStep(widthOf: (step: number) => number, room: number): number {
+  let step: number = BULK_BAR_STEP.full
+  while (step < BULK_BAR_STEP.minimal && widthOf(step) > room) step++
+  return step
 }
 
 export interface BulkBarProperty {
@@ -167,35 +169,41 @@ export function renderBulkBar(doc: Document, host: HTMLElement, opts: BulkBarOpt
     del.text.hidden = minimal
   }
 
-  /** The bar's width in each step, read once: it is rebuilt whenever its content changes. */
-  let widths: number[] | null = null
-  let shownStep: number = BULK_BAR_STEP.full
+  /**
+   * The bar's width per step, each read when first needed: a drag selection rebuilds the bar on
+   * every pointer move. Only a font load changes them, since new content means a new bar.
+   */
+  const widths = new Map<number, number>()
+  const widthOf = (step: number): number => {
+    let width = widths.get(step)
+    if (width === undefined) {
+      applyStep(step)
+      width = bar.getBoundingClientRect().width
+      widths.set(step, width)
+    }
+    return width
+  }
   const fit = () => {
     const style = doc.defaultView?.getComputedStyle(host)
     const room = host.getBoundingClientRect().width - px(style?.paddingLeft) - px(style?.paddingRight)
     // Not laid out (a hidden page): fitted once it is shown.
     if (room <= 0) return
-    if (!widths) {
-      widths = Object.values(BULK_BAR_STEP).map((step) => {
-        applyStep(step)
-        return bar.getBoundingClientRect().width
-      })
-      applyStep(shownStep)
-    }
-    const step = pickBulkBarStep(widths, room)
-    if (step === shownStep) return
-    shownStep = step
-    applyStep(step)
+    applyStep(pickBulkBarStep(widthOf, room))
     if (more.hidden) closePopoverMenuIn(more)
   }
 
-  applyStep(shownStep)
+  applyStep(BULK_BAR_STEP.full)
   host.style.display = 'flex'
   host.appendChild(bar)
   fit()
   const observer = observeElementResize(host, fit)
+  const offFonts = onLabelFontsLoaded(doc, () => {
+    widths.clear()
+    fit()
+  })
   mountedBars.set(host, () => {
     observer?.disconnect()
+    offFonts()
     closePopoverMenuIn(bar)
   })
 }

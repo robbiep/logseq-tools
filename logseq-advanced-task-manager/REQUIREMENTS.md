@@ -692,8 +692,8 @@ logseq-advanced-task-manager/
     │   ├── staleEntityRedirect.ts       # Resolves pre-rename Task/Project names to the live page
     │   └── topbar.ts                    # Injects the Tasks Hub icon button into Logseq's top navbar
     ├── ui/                              # Vanilla TypeScript DOM components
-    │   ├── bulkProgress.ts              # Bulk operation progress dialog
     │   ├── bulkBar.ts                   # Task and project bulk bars: one line, collapse steps, ... menu
+    │   ├── bulkProgress.ts              # Bulk operation progress dialog
     │   ├── bulkSelectAll.ts             # Select all button of the task and project bulk bars
     │   ├── calendarView.ts              # Calendar layout: Day / Week / Month, Unscheduled drawer, day popover
     │   ├── chips.ts                     # Removable chips & type-then-Enter input
@@ -711,7 +711,6 @@ logseq-advanced-task-manager/
     │   ├── descriptionEditor.ts         # Bullet outliner of the Create Task dialog
     │   ├── dom.ts                       # Cross-realm element checks
     │   ├── dragReorder.ts               # Shared drag-to-reorder engine
-    │   ├── popoverMenu.ts               # Action menu popover shared by the entity menu and the bulk bars
     │   ├── entityContextMenu.ts         # Per-entity ... / drag handle / Calendar right-click menu
     │   ├── entityHeaderShell.ts         # Shared Task/Project header card, identity row, title editor, built-in pills
     │   ├── entityPill.ts                # Inline pill content & tooltip rows
@@ -755,6 +754,7 @@ logseq-advanced-task-manager/
     │   ├── pickerToggle.ts              # Second click on a property trigger dismisses its picker
     │   ├── popoverFollow.ts             # Keeps open popovers at their trigger while the window is resized
     │   ├── popoverManager.ts            # Registry of open popovers
+    │   ├── popoverMenu.ts               # Action menu popover shared by the entity menu and the bulk bars
     │   ├── popoverPosition.ts           # Anchored popover positioning
     │   ├── projectHeader.ts             # Project Page Header + progress bar + embedded tasks
     │   ├── projectReorder.ts            # Projects pane drag adapter

@@ -764,6 +764,9 @@ Preserve these contracts unless explicitly asked to change them:
   - `sidebar.ts`: Injects the `"Task Manager"` item and its toggle list (Inbox placeholder, Tasks, Projects) into Logseq's left sidebar.
   - `topbar.ts`: Injects the Tasks Hub icon button into Logseq's top navbar (`.cp__header > .r`), restored by `HostDomObserver.runScan`.
 - `src/ui/`: Vanilla TS components:
+  - `bulkBar.ts`: `renderBulkBar` / `clearBulkBar` (T-21324): the one bulk action bar of tasks (`groupedList.ts`) and projects (`projectSelection.ts`); callers pass only their properties, Clone and Delete.
+    Always one line: it shows the first `BULK_BAR_STEP` whose measured width fits the host's width, so a host must be as wide as the room it has (never shrink to the bar).
+    The last step's `...` menu (`BULK_MENU_MOUNT`) lists the same properties; while it is open `SelectionController` leaves `Esc` and outside presses to it
   - `bulkProgress.ts`: `BulkProgressDialog`: delayed warning dialog with summed progress across overlapping bulk operations, auto-closes, `Dismiss` button
   - `calendarView.ts`: T-21311 Calendar layout of the Hub panes and the Tasks / Subtasks section.
     Hosts own its session state (`CalendarViewState`), call `renderCalendarView` again for every change, and `clearCalendarView` / `clearCalendarViewsIn` before discarding it (they stop its clock)
@@ -786,7 +789,7 @@ Preserve these contracts unless explicitly asked to change them:
     Generic classes: `latm-drag-source`, `latm-drag-source-secondary`, `latm-drag-ghost`, `latm-drag-kbd-grabbed`.
     Change shared drag behavior only here;
     never add pointer-session, ghost, indicator, auto-scroll or keyboard-grab code to a list
-  - `entityContextMenu.ts`: U-21 per-entity action menu, on `popoverMenu.ts` (`openPopoverMenu`: the menu popover, submenus and keyboard navigation shared with the bulk bars' `...` menu)
+  - `entityContextMenu.ts`: U-21 per-entity action menu, on `popoverMenu.ts`
   - `entityHeaderShell.ts`: shared by `taskHeader.ts` / `projectHeader.ts`: controller registry (`clearEntityHeaderControllers`, the one teardown hosts call), card + identity row, inline title editor (the `<h1>` is a focusable `role="button"`, Enter/Space edits;
     the editor is a `<textarea>` sized by CSS alone: `.latm-entity-title-editor::after` repeats its text from `data-latm-title-text`, so code that sets its value must call `sync`), built-in pills (`renderEntityPills`);
     it also keeps keyboard focus on a custom checkbox row across re-renders (`capturePropsTableFocus`, also used by `entityRail.ts`)
@@ -885,13 +888,11 @@ Preserve these contracts unless explicitly asked to change them:
     picker inputs use `stopTypingEvents` (`popoverPosition.ts`), which lets `Cmd`/`Ctrl` + `[` / `]` through to Logseq unless a dialog is open;
     `hasAnyActivePopover` / `closeTopPopovers` / `closeAllPopovers` back modal `Esc` (any popover closes before the modal, child popovers before their parents), selection `Esc`, and `beforeunload`;
     register new popovers here, keeping `closeActive*` exports as delegates
+  - `popoverMenu.ts`: `openPopoverMenu`: the action menu popover, submenus and keyboard navigation shared by `entityContextMenu.ts` and the bulk bars' `...` menu (`bulkBar.ts`)
   - `popoverPosition.ts`
   - `projectHeader.ts`
   - `projectReorder.ts`: F1.4 Projects pane adapter: `bindProjectReorder` per layout container (pane body or one group body, so drops never cross groups), keys are ticket IDs, before/after by vertical (rows) or horizontal (grid) midpoint, every arrow moves one slot;
     its cleanup is registered in `projectTableCleanups`
-  - `bulkBar.ts`: `renderBulkBar` / `clearBulkBar` (T-21324): the one bulk action bar of tasks (`groupedList.ts`) and projects (`projectSelection.ts`); callers pass only their properties, Clone and Delete.
-    Always one line: it measures its width in each `BULK_BAR_STEP` and shows the first that fits the host's width, so a host must be as wide as the room it has (never shrink to the bar).
-    The last step's `...` menu (`BULK_MENU_MOUNT`) lists the same properties; while it is open `SelectionController` leaves `Esc` and outside presses to it
   - `projectSelection.ts`: Projects pane selection and its bulk bar's actions, on top of `SelectionController`
   - `propertyActions.ts`: F1.6 dialog filter/open buttons and header action builders
   - `renamePopover.ts`

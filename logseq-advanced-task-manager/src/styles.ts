@@ -6377,8 +6377,8 @@ ${tableLayoutCss()}
   pointer-events: none;
 }
 
-/* Tasks Hub: the bar stands on the bottom edge of the views row, so it never covers the first rows. The height is set by ui/hubBulkBar.ts; without it the bar would
-   stick above the visible area. */
+/* Tasks Hub: the bar stands on the bottom edge of the views row, so it never covers the first rows.
+   The height is set by ui/hubBulkBar.ts; without it the bar would stick above the visible area. */
 .latm-hub-bulk-dock {
   display: flex;
   position: sticky;

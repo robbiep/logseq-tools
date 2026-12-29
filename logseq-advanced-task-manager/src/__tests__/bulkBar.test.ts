@@ -3,6 +3,7 @@ import { createDefaultFilterState, createDefaultProjectFilterState } from '../mo
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import { BULK_BAR_STEP, pickBulkBarStep } from '../ui/bulkBar'
 import type { UiContext } from '../ui/context'
+import { destroyLabelTextMeasurers } from '../ui/labelFit'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { renderProjectHeader } from '../ui/projectHeader'
 import { clearTasksHubResources, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
@@ -12,7 +13,7 @@ import { FakeResizeObserver } from './helpers/resizeObserver'
 
 describe('pickBulkBarStep (T-21324)', () => {
   it('collapses only as far as the room requires', () => {
-    const widths = [600, 400, 300, 200]
+    const widths = (step: number) => [600, 400, 300, 200][step]
     expect(pickBulkBarStep(widths, 600)).toBe(BULK_BAR_STEP.full)
     expect(pickBulkBarStep(widths, 599)).toBe(BULK_BAR_STEP.propertyIcons)
     expect(pickBulkBarStep(widths, 399)).toBe(BULK_BAR_STEP.noSelectAll)
@@ -204,6 +205,29 @@ describe('Bulk action bar on one line (T-21324)', () => {
     expect(tasks.map((t) => (typeof patchFor === 'function' ? patchFor(t) : patchFor))).toEqual(
       tasks.map(() => ({ parentTask: target.originalName }))
     )
+  })
+
+  it('fits the bar again when fonts finish loading, and stops with the bar', () => {
+    const fonts = new EventTarget()
+    Object.defineProperty(document, 'fonts', { value: fonts, configurable: true })
+    try {
+      selectAllIn('tasks')
+      const full = shownButtons()
+      room = 200
+      // No resize fires: only the font load can notice that the bar no longer fits.
+      expect(shownButtons()).toEqual(full)
+      fonts.dispatchEvent(new Event('loadingdone'))
+      expect(isShown(more())).toBe(true)
+
+      const old = bar()!
+      old.querySelector<HTMLButtonElement>('[data-latm-bulk-clear]')!.click()
+      room = 1000
+      fonts.dispatchEvent(new Event('loadingdone'))
+      expect(isShown(old.querySelector('[data-latm-bulk-more]')!)).toBe(true)
+    } finally {
+      destroyLabelTextMeasurers(document)
+      Reflect.deleteProperty(document, 'fonts')
+    }
   })
 
   it('leaves Project out where the bar does', () => {

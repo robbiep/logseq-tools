@@ -3,8 +3,8 @@ import { hasAnyActivePopover } from './popoverManager'
 
 /**
  * Entity-agnostic checkbox multi-select engine shared by the Tasks list (`groupedList.ts`) and
- * the Projects pane (`projectSelection.ts`). Callers keep their own bulk-edit bars and pass
- * `onChange` to re-render them.
+ * the Projects pane (`projectSelection.ts`). Callers pass `onChange` to re-render
+ * their bulk bar (`bulkBar.ts`).
  *
  * Interaction contract:
  * - Checkbox click toggles one item and sets the range anchor; `Shift+Click` (with an anchor)
