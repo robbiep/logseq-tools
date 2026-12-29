@@ -755,14 +755,14 @@ describe('Created and Edited timestamps', () => {
       // Same minute as edited, but a status change still needs stamping
       vi.setSystemTime(new Date(2026, 10, 27, 9, 6, 30))
       expect(
-        await mutations.touchEditedTimeIfNeeded(task.originalName, { previousStatus: 'Backlog' })
+        await mutations.touchEditedTimeIfNeeded(task.originalName, { previousStatus: 'TODO' })
       ).toBe(true)
       const t = store.getTask(task.originalName)!
       expect(t.statusChangedAt).toBe('2026-11-27 09:06')
       expect(t.rawBlock1Content).toContain('status-changed:: 2026-11-27 09:06')
       expect(store.getTask(task.originalName)!.statusHistory).toEqual([
         { at: '2026-11-27 09:00', from: null, to: task.status },
-        { at: '2026-11-27 09:06', from: 'Backlog', to: task.status },
+        { at: '2026-11-27 09:06', from: 'TODO', to: task.status },
       ])
     })
   })

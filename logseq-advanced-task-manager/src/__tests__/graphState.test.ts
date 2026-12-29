@@ -183,7 +183,7 @@ describe('graphState model & hydration', () => {
         color: '#8b5cf6',
       },
     ]
-    // Make 'Triage' the first unstarted active status so getDefaultStatusName picks it if listed first
+    // Flag 'Triage' as the default so getDefaultStatusName picks it
     tasksState.taskStatuses = [
       {
         name: 'Triage',
@@ -191,6 +191,7 @@ describe('graphState model & hydration', () => {
         group: 'active',
         icon: 'sparkles',
         color: '#8b5cf6',
+        isDefault: true,
       },
       ...DEFAULT_SETTINGS.taskStatuses,
     ]

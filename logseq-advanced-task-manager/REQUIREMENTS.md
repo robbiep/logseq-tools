@@ -221,7 +221,7 @@ Every status belongs to one of three fixed groups, which users cannot create, re
 6. `Canceled` (`canceled`, Closed group, grey)
 
 #### Default Status for New Items
-The status flagged **Default** in Settings; otherwise, for Tasks, the first `unstarted` status in the Active group (then any Active status); for Projects, the first `planned`, then `active`, status in the Active group (then any Active status).
+The status flagged **Default** in Settings; otherwise the first `backlog` status in the Backlog group (`Backlog` with default settings, for both types); otherwise, for Tasks, the first `unstarted` status in the Active group (then any Active status); for Projects, the first `planned`, then `active`, status in the Active group (then any Active status).
 
 #### How Groups & Categories Are Used
 - **Hub status-group tabs:** `Active` / `Backlog` / `Closed` / `All` tabs filter Tasks and Projects by status group (Section 6.4).
@@ -486,7 +486,7 @@ When the user navigates to any Project page:
   - Segmented pane switcher: **Tasks** | **Projects** | **Logseq TODOs** (the last with a live unpromoted-count badge; see Section 5.2).
   - Pane-specific actions (search, layout toggle, `+ Filter`, `Display`, or `Refresh` for Logseq TODOs).
   - **Settings** button (gear icon) opening the Workflow & Status Settings drawer (Section 4).
-  - One contextual primary create button: **New Project** on the Projects pane, otherwise **New Task**. When a non-default status-group tab is active, the create modal is pre-filled with that group's primary status.
+  - One contextual primary create button: **New Project** on the Projects pane, otherwise **New Task**. On the `Active`, `Backlog` and `Closed` tabs, the create modal starts with a status of that group, so the new item shows up in the tab: the default status if it is in the group, otherwise the group's primary status (for `Active`: `TODO` / `Planned` with default settings).
 - **Persistent Hub view state:** Active pane (Tasks/Projects), status-group tab, layout, filters, grouping, sort, and subtask visibility persist per graph in `hubViewState` (Section 4.3).
 
 #### Tasks Pane
@@ -807,7 +807,7 @@ logseq-advanced-task-manager/
 
 1. **Renaming a Project or Parent Task:** After `renamePage`, deterministically rewrite `[[...]]` links inside `project::` / `parent-task::` properties on affected Task pages, whether or not Logseq OG already updated them.
 2. **Duplicate Rename / Concurrent Edits:** If a user edits a Task title to something identical after sanitization, skip `renamePage` as a no-op.
-3. **Manually Created Empty Entity Pages:** A page named `Tasks/(T-50) Draft` with zero blocks (when opened) or a non-property Block 1 must render gracefully with the default status (`TODO` with default settings), and setting any field must cleanly create/update Block 1 properties without losing user text. Until it has a file, a block or a property, such a page is only a name in Logseq's database, which is also what a renamed or deleted entity can leave behind: the Tasks Hub does not list it, and it never counts as a duplicate ticket ID.
+3. **Manually Created Empty Entity Pages:** A page named `Tasks/(T-50) Draft` with zero blocks (when opened) or a non-property Block 1 must render gracefully with the default status (`Backlog` with default settings), and setting any field must cleanly create/update Block 1 properties without losing user text. Until it has a file, a block or a property, such a page is only a name in Logseq's database, which is also what a renamed or deleted entity can leave behind: the Tasks Hub does not list it, and it never counts as a duplicate ticket ID.
 4. **Unknown / Deleted Custom Statuses:** If a user removes a status from settings while existing tasks still have `status:: OldStatus`, display `OldStatus` with a neutral fallback badge and allow switching it to any valid configured status without crashing.
 5. **2-Way Sync Loop Prevention:** Changing status on `Tasks/(T-42) Call dad` updates `TODO [[Tasks/(T-42) Call dad]]` → triggers `DB.onChanged` → must be ignored by the suppression guard so it doesn't bounce back.
 6. **Subtask Cycles:** Reject or prevent setting `parent-task::` to self or any descendant; handle corrupted hand-edited cycles safely without infinite recursion when building the tree.

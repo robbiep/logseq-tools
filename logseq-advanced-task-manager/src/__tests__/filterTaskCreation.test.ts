@@ -71,6 +71,15 @@ describe('deriveTaskDefaultsFromFilter (T-21212)', () => {
     ).toEqual({})
   })
 
+  it('T-21328: keeps tasks created on the Active tab Active although the default is Backlog', () => {
+    const settings = makeSettings()
+    const filter = createDefaultFilterState(settings)
+    expect(deriveTaskDefaultsFromFilter(filter, settings, { preset: 'active', today, dateFormat })).toEqual({
+      status: 'TODO',
+    })
+    expect(deriveTaskDefaultsFromFilter(filter, settings, { preset: 'all', today, dateFormat })).toEqual({})
+  })
+
   it('applies single and OR project filters using the first matching project (Notion approach)', () => {
     const settings = makeSettings()
     const projects = makeProjects()

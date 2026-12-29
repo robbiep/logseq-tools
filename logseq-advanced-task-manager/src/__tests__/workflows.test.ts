@@ -7,6 +7,7 @@ import {
   type DeletedStatusTarget,
   type DraftStatusSnapshot,
   FIXED_STATUS_GROUPS,
+  getCreationStatusForTab,
   getDefaultStatusName,
   getDefaultStatusNameFromList,
   getFunnelingOriginNamesForDraft,
@@ -66,7 +67,8 @@ describe('workflows', () => {
     expect(getPrimaryStatusForGroup('task', 'backlog', DEFAULT_SETTINGS)).toBe('Backlog')
     expect(getPrimaryStatusForGroup('task', 'closed', DEFAULT_SETTINGS)).toBe('Complete')
     expect(getPrimaryStatusForGroup('project', 'active', DEFAULT_SETTINGS)).toBe('Planned')
-    expect(getDefaultStatusName('project', DEFAULT_SETTINGS)).toBe('Planned')
+    expect(getDefaultStatusName('task', DEFAULT_SETTINGS)).toBe('Backlog')
+    expect(getDefaultStatusName('project', DEFAULT_SETTINGS)).toBe('Backlog')
     expect(getPrimaryStatusForGroup('project', 'backlog', DEFAULT_SETTINGS)).toBe('Backlog')
     expect(getPrimaryStatusForGroup('project', 'closed', DEFAULT_SETTINGS)).toBe('Complete')
   })
@@ -334,7 +336,45 @@ describe('workflows', () => {
     ]
     const resetDraft = originals.map((s, i) => mkDraft(s, `d-${i}`))
     const resetPlan = buildStatusMigrationPlan('task', customOriginals, resetDraft, new Map())
-    expect(resetPlan.statusMap.get('qa blocked')).toBe('TODO')
+    expect(resetPlan.statusMap.get('qa blocked')).toBe('Backlog')
     expect(resetPlan.deletedLower.has('qa blocked')).toBe(true)
+  })
+
+  describe('initial default status (T-21328)', () => {
+    it('falls back to the primary Active status when the Backlog group has no backlog status', () => {
+      const tasks = DEFAULT_SETTINGS.taskStatuses.filter((s) => s.category !== 'backlog')
+      const projects = DEFAULT_SETTINGS.projectStatuses.filter((s) => s.category !== 'backlog')
+      expect(getDefaultStatusNameFromList('task', tasks)).toBe('TODO')
+      expect(getDefaultStatusNameFromList('project', projects)).toBe('Planned')
+    })
+
+    it('pre-fills items created from a Hub tab with a status of that tab', () => {
+      expect(getCreationStatusForTab('task', 'active', DEFAULT_SETTINGS)).toBe('TODO')
+      expect(getCreationStatusForTab('project', 'active', DEFAULT_SETTINGS)).toBe('Planned')
+      expect(getCreationStatusForTab('task', 'closed', DEFAULT_SETTINGS)).toBe('Complete')
+      expect(getCreationStatusForTab('task', 'all', DEFAULT_SETTINGS)).toBeUndefined()
+
+      // A flagged default that already shows in the tab is used.
+      const inProgress = DEFAULT_SETTINGS.taskStatuses.findIndex((s) => s.name === 'In Progress')
+      const flagged = {
+        ...DEFAULT_SETTINGS,
+        taskStatuses: setDefaultStatus(DEFAULT_SETTINGS.taskStatuses, inProgress),
+      }
+      expect(getCreationStatusForTab('task', 'active', flagged)).toBeUndefined()
+      expect(getDefaultStatusName('task', flagged)).toBe('In Progress')
+    })
+
+    it('prefers the unstarted status of the Active group, whatever the configured order', () => {
+      const reordered = { ...DEFAULT_SETTINGS, taskStatuses: [...DEFAULT_SETTINGS.taskStatuses].reverse() }
+      expect(getPrimaryStatusForGroup('task', 'active', reordered)).toBe('TODO')
+    })
+
+    it('does not map a TODO marker to Backlog when no unstarted status is configured', () => {
+      const settings = {
+        ...DEFAULT_SETTINGS,
+        taskStatuses: DEFAULT_SETTINGS.taskStatuses.filter((s) => s.category !== 'unstarted'),
+      }
+      expect(getPrimaryStatusForCategory('unstarted', settings)).toBe('In Progress')
+    })
   })
 })
