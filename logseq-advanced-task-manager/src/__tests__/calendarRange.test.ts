@@ -54,6 +54,7 @@ describe('timedItemLabel', () => {
     // Drawn from 00:00 to 00:30.
     expect(label(null, 'Dec 28th, 2026 00:00')).toBe('00:00')
     expect(label('Dec 28th, 2026 22:00', 'Dec 29th, 2026 00:00')).toBe('22:00–00:00')
+    expect(label('Dec 28th, 2026 22:00', 'Dec 29th, 2026 06:00')).toBe('22:00–06:00')
     expect(label('Dec 28th, 2026 09:00', 'Dec 27th, 2026 10:00')).toBe('09:00')
     expect(label('Dec 28th, 2026', 'Dec 30th, 2026')).toBe('')
   })
@@ -78,5 +79,9 @@ describe('initialScrollMinutes', () => {
     const items = [block(MONDAY + 2, 600), block(MONDAY + 1, 360), block(MONDAY + 7, 60)]
     expect(initialScrollMinutes(items, week, later)).toBe(360)
     expect(initialScrollMinutes([], week, later)).toBe(450)
+    // A night that ends on the first day shown is there from 00:00, but gives way to what starts later.
+    const night = { ...block(MONDAY - 1, 22 * 60), endMinutes: 30 * 60 }
+    expect(initialScrollMinutes([night], week, later)).toBe(0)
+    expect(initialScrollMinutes([night, ...items], week, later)).toBe(360)
   })
 })

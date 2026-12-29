@@ -5,8 +5,9 @@
  * - Toolbar: `Today` / `<` / `>`, the range shown, `Day | Week | Month` and the `Unscheduled (N)`
  *   drawer (items without a readable date), which slides in and out.
  * - Day / Week: day headers (Week only: the toolbar names a single day) and the All-day strip, pinned
- *   over 24 hours. The strip holds everything without a block on the hours; past `ALL_DAY_TRACKS`
- *   lines it collapses, with a chevron bar under it.
+ *   over 24 hours. What has times and is shorter than 24 hours is a block on the hours, in two parts
+ *   when it goes over midnight. The strip holds everything else; past `ALL_DAY_TRACKS` lines it
+ *   collapses, with a chevron bar under it.
  * - Month: one row per week with up to `MONTH_TRACKS` lines; `+N more` opens the day's full list.
  *
  * What goes where is computed by `model/scheduleSpan.ts`, `model/calendarLayout.ts` and
@@ -26,7 +27,9 @@ import {
   layoutDayColumn,
   layoutWeekRow,
   minutesToOffset,
+  offsetToMinutes,
   type CalendarItem,
+  type DayBlock,
   type WeekSegment,
 } from '../model/calendarLayout'
 import {
@@ -44,6 +47,7 @@ import {
   classifySchedule,
   fromDayNumber,
   readSchedulePair,
+  spanDays,
   toDayNumber,
   type SchedulePair,
 } from '../model/scheduleSpan'
@@ -329,13 +333,14 @@ function createItem(
 /** A bar or line of a week row, in its grid cells; `firstRow` is the grid row of track 0. */
 function createSegment(ctx: UiContext, item: PlacedItem, seg: WeekSegment, firstRow: number): HTMLElement {
   const { span } = item
+  const isOverDays = span.kind !== 'unscheduled' && spanDays(span).endDay > spanDays(span).startDay
   let time = timedItemLabel(item.pair, span)
   // Only a line's start fits: the end is in Day and Week view, and in the title's accessible name.
-  if (span.kind === 'timed') time = time.split('–')[0]
+  if (span.kind === 'timed') time = seg.continuesBefore ? '' : time.split('–')[0]
   else if (span.kind === 'allDay' && span.startMinutes !== null && !seg.continuesBefore) {
     time = formatMinutes(span.startMinutes)
   }
-  const node = createItem(ctx, item, span.kind === 'timed' ? 'entry' : 'bar', { time })
+  const node = createItem(ctx, item, span.kind === 'timed' && !isOverDays ? 'entry' : 'bar', { time })
   node.style.gridColumn = `${seg.startCol + 1} / ${seg.endCol + 2}`
   node.style.gridRow = String(seg.track + firstRow)
   node.toggleAttribute('data-latm-cal-continues-before', seg.continuesBefore)
@@ -502,8 +507,8 @@ function captureFocus(container: HTMLElement): (() => void) | null {
   if (!active || !container.contains(active)) return null
   const focus = (node: HTMLElement | null | undefined) => node?.focus({ preventScroll: true })
   const action = active.getAttribute(ACTION_ATTR)
-  // The last one: the All-day strip's chevron comes after its `+N more` buttons, which expanding removes.
-  if (action) return () => focus(Array.from(container.querySelectorAll<HTMLElement>(`[${ACTION_ATTR}="${action}"]`)).pop())
+  // The first one: the All-day strip's chevron comes before its `+N more` buttons, which expanding removes.
+  if (action) return () => focus(container.querySelector<HTMLElement>(`[${ACTION_ATTR}="${action}"]`))
   const node = active.closest('.latm-cal-item')
   const id = node && itemOf.get(node)?.id
   if (!id) return null
@@ -788,13 +793,14 @@ function renderDays(
     more.style.gridRow = String(ALL_DAY_TRACKS + 1)
     allDayGrid.appendChild(more)
   })
-  allDay.append(el(doc, 'div', 'latm-cal-gutter latm-cal-all-day-label', 'All-day'), allDayGrid)
+  const allDayLabel = el(doc, 'div', 'latm-cal-gutter latm-cal-all-day-label', 'All-day')
+  allDay.append(allDayLabel, allDayGrid)
   if (isDeep) {
     const label = opts.allDayExpanded ? 'Show fewer all-day items' : 'Show every all-day item'
     const toggle = actionButton(doc, 'all-day', 'latm-cal-all-day-toggle', [], label)
     toggle.setAttribute('aria-expanded', String(opts.allDayExpanded))
     toggle.appendChild(createUiIcon(doc, opts.allDayExpanded ? 'chevronUp' : 'chevronDown', 18))
-    allDay.appendChild(toggle)
+    allDayLabel.appendChild(toggle)
   }
   if (names) head.appendChild(names)
   head.appendChild(allDay)
@@ -854,19 +860,23 @@ function markToday(cell: HTMLElement, number: HTMLElement): void {
 function createBlock(
   ctx: UiContext,
   item: PlacedItem,
-  { top, height, colIndex, colCount }: { top: number; height: number; colIndex: number; colCount: number }
+  { top, height, colIndex, colCount, continuesBefore, continuesAfter }: DayBlock
 ): HTMLElement {
-  const minutes = item.span.kind === 'timed' ? item.span.endMinutes - item.span.startMinutes : 0
+  // Of the part on this day.
+  const minutes = offsetToMinutes(height, HOUR_HEIGHT)
   const isTall = minutes >= TALL_BLOCK_MINUTES
   const time = timedItemLabel(item.pair, item.span)
+  const [start, end] = time.split('–')
   const node = createItem(ctx, item, 'block', {
-    time: isTall ? time : time.split('–')[0],
+    time: isTall ? time : continuesBefore ? `–${end}` : start,
     showTicket: isTall,
     // Undefined keeps the time on the title's line.
     showDetails: isTall ? minutes >= DETAILED_BLOCK_MINUTES : undefined,
   })
   if (item.span.kind === 'timed') node.setAttribute('data-latm-cal-anchor', item.span.anchor)
   node.setAttribute('data-latm-cal-density', isTall ? 'tall' : 'short')
+  node.toggleAttribute('data-latm-cal-continues-before', continuesBefore)
+  node.toggleAttribute('data-latm-cal-continues-after', continuesAfter)
   node.style.top = `${top}px`
   node.style.height = `${height}px`
   node.style.left = `${(colIndex / colCount) * 100}%`

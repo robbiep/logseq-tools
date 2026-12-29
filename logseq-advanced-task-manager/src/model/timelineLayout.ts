@@ -75,7 +75,8 @@ export function timelineBar(scale: TimelineScale, span: ScheduledSpan): Timeline
   if (scale.zoom === 'day' && span.kind !== 'milestone') {
     left = dayToOffset(scale, startDay, span.startMinutes ?? 0)
     // An end at `00:00` counts `endDay` as a whole day (see `ScheduleSpan`), like no time at all.
-    if (span.endMinutes) right = dayToOffset(scale, endDay, span.endMinutes)
+    // A block's end counts from its start day, also after midnight.
+    if (span.endMinutes) right = dayToOffset(scale, span.kind === 'timed' ? startDay : endDay, span.endMinutes)
   }
   return { left, width: right - left }
 }

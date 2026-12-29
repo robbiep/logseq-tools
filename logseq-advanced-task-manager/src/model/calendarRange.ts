@@ -1,6 +1,13 @@
 import { startOfWeekDay } from './calendarLayout'
 import { formatLogseqDate, getMonthTitle, pad2 } from './dates'
-import { fromDayNumber, MINUTES_PER_DAY, type SchedulePair, type ScheduleSpan, toDayNumber } from './scheduleSpan'
+import {
+  fromDayNumber,
+  MINUTES_PER_DAY,
+  type SchedulePair,
+  type ScheduleSpan,
+  spanDays,
+  toDayNumber,
+} from './scheduleSpan'
 import type { ViewSubModes } from './types'
 
 /**
@@ -82,7 +89,8 @@ export function timedItemLabel({ first, second }: SchedulePair, span: ScheduleSp
 
 /**
  * The time of day the hours are first scrolled to: an hour before now while today is shown, else the
- * first timed item of the shown days, else the start of a usual day.
+ * first item starting on the hours of the shown days, else 0:00 for one that only ends there, else the
+ * start of a usual day.
  */
 export function initialScrollMinutes(
   spans: readonly ScheduleSpan[],
@@ -91,6 +99,8 @@ export function initialScrollMinutes(
 ): number {
   const isShown = (day: number) => day >= range.firstDay && day < range.firstDay + range.dayCount
   if (isShown(toDayNumber(now))) return Math.max(DAY_START_MINUTES, (now.getHours() - 1) * 60)
-  const starts = spans.flatMap((span) => (span.kind === 'timed' && isShown(span.day) ? [span.startMinutes] : []))
-  return starts.length > 0 ? Math.min(...starts) : DAY_START_MINUTES
+  const timed = spans.filter((span) => span.kind === 'timed')
+  const starts = timed.flatMap((span) => (isShown(span.day) ? [span.startMinutes] : []))
+  if (starts.length > 0) return Math.min(...starts)
+  return timed.some((span) => isShown(spanDays(span).endDay)) ? 0 : DAY_START_MINUTES
 }

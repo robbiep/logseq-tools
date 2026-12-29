@@ -244,6 +244,28 @@ describe('what is shown where', () => {
     expect(q('.latm-cal-head')!.textContent).toBe('All-dayTrip')
   })
 
+  it('puts what is shorter than 24 hours on the hours, also over midnight, and the rest in the strip', () => {
+    const night = task(60, 'Night', { scheduled: 'Dec 28th, 2026 22:00', due: 'Dec 29th, 2026 06:00' })
+    const late = task(61, 'Late', { scheduled: 'Dec 29th, 2026 21:00', due: 'Dec 30th, 2026 00:20' })
+    const day = task(62, 'Day', { scheduled: 'Dec 28th, 2026 09:00', due: 'Dec 29th, 2026 09:00' })
+    setup([night, late, day])
+    renderHub()
+    expect(tickets(q('[data-latm-cal-all-day]'))).toEqual(['T-62'])
+    const parts = Array.from(document.querySelectorAll<HTMLElement>('.latm-cal-column'), (col) =>
+      Array.from(col.querySelectorAll('.latm-cal-item'), (item) => item.textContent)
+    )
+    expect(parts.slice(0, 3)).toEqual([
+      ['T-60Night22:00–06:00P-1 Alpha'],
+      ['T-60Night22:00–06:00P-1 Alpha', 'T-61Late21:00–00:20P-1 Alpha'],
+      // The end: the start is on the day before.
+      ['Late–00:20'],
+    ])
+
+    action('mode-month')
+    expect(itemIn('.latm-cal', 'T-60').textContent).toBe('22:00Night')
+    expect(itemIn('.latm-cal', 'T-60').style.gridColumn).toBe('1 / 3')
+  })
+
   it('collapses a deep All-day strip and expands it in place', () => {
     const allDay = Array.from({ length: 5 }, (_, i) => task(10 + i, `Item ${i}`, { due: 'Dec 28th, 2026' }))
     setup(allDay)

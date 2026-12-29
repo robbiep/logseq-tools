@@ -569,7 +569,7 @@ Preserve these contracts unless explicitly asked to change them:
     hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab`, `planCustomOrderMove` for lazy custom-order ranking on drop, keeping 0-task projects + `Unassigned`
   - `reconcile.ts`: duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
   - `schedulePlan.ts`: T-21310 dates after a move or resize on the Calendar / Timeline; write the returned patch as one `updateTaskFields` / `updateProjectFields` call (`null`: nothing to write)
-  - `scheduleSpan.ts`: T-21310 `classifySchedule`: how a Task / Project's two dates are shown (timed block, all-day span, milestone, unscheduled).
+  - `scheduleSpan.ts`: T-21310 `classifySchedule`: how a Task / Project's two dates are shown (timed block under 24 hours, all-day span, milestone, unscheduled). A block over midnight has `endMinutes` > `MINUTES_PER_DAY`, counted from its start day.
     Calendar and Timeline code counts in day numbers (`toDayNumber`) and clock minutes, never timestamps, so daylight saving can't shift it.
   - `statusHistory.ts`: transition sanitize/append/merge/cap helpers
   - `timelineLayout.ts`: T-21310 Timeline positions: date ↔ offset per zoom, header ticks and weekends, sub-rows of a swimlane

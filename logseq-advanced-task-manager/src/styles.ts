@@ -6951,15 +6951,19 @@ ${tableLayoutCss()}
   white-space: nowrap;
 }
 
-/* The bar under a deep strip that expands and collapses it. */
+/* Expands and collapses a deep strip; centered in the label's cell, which is then at least four rows high. */
 .latm-cal-all-day-toggle {
-  grid-column: 1 / -1;
+  position: absolute;
+  inset: 0;
+  margin: auto;
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 20px;
+  width: 28px;
+  height: 24px;
   padding: 0;
   border: none;
+  border-radius: 4px;
   background: transparent;
   color: var(--ls-secondary-text-color, #64748b);
   cursor: pointer;
@@ -7002,10 +7006,6 @@ ${tableLayoutCss()}
   border-left: 1px solid var(--latm-cal-line);
   background-image: linear-gradient(to bottom, var(--latm-cal-line) 1px, transparent 1px);
   background-size: 100% var(--latm-cal-hour);
-}
-
-.latm-cal-column.latm-cal-today {
-  background-color: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 4%, transparent);
 }
 
 .latm-cal-now-line {
@@ -7254,6 +7254,17 @@ ${tableLayoutCss()}
   padding: 1px 4px;
   /* Keeps side-by-side blocks apart. */
   box-shadow: 0 0 0 1px var(--latm-cal-bg);
+}
+
+/* The parts of a block over midnight end square there. */
+.latm-cal-item-block[data-latm-cal-continues-before] {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.latm-cal-item-block[data-latm-cal-continues-after] {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
 
 /* No end was set: the block's length is only a default. */
