@@ -13,7 +13,7 @@
  *    (`[data-latm-prop-row="status" | "priority" | "project" | "dates" | "labels"]`).
  * 2. A hairline divider (`.latm-props-divider`) when anything below follows.
  * 3. Built-in rows without a header pill (`NO_PILL_PROPERTY_ROWS`, `[data-latm-props-no-pill]`):
- *    `Parent` (Tasks only, not with `hideParent`; `[data-latm-prop-row="parent"]`). New built-in
+ *    `Parent` (Tasks only; `[data-latm-prop-row="parent"]`). New built-in
  *    properties that get no pill belong here.
  * 4. Custom property rows (`[data-latm-prop-row="cprop:<key>"][data-latm-cprop-row="<key>"]`):
  *    the definitions that apply to the entity type (definition order), then unmapped Block 1
@@ -118,8 +118,6 @@ export interface EntityPropertiesTableOptions {
   editors?: PropertyRowEditors
   /** Show `link` / `page-link` values and URLs in `text` values as text: clicking one edits it instead of leaving a dialog. */
   plainLinks?: boolean
-  /** Leave out a Task's `Parent` row (the New Task dialog, which doesn't edit it). */
-  hideParent?: boolean
 }
 
 /** The built-in rows that also have a header pill, in their fixed order (above the divider). */
@@ -165,7 +163,6 @@ interface RowContext {
   ctx: UiContext
   editors: PropertyRowEditors
   plainLinks: boolean
-  hideParent: boolean
 }
 
 /** Renders `entity`'s Properties table (see the module comment). */
@@ -185,7 +182,6 @@ export function renderEntityPropertiesTable(
     ctx,
     editors: opts.editors ?? savedEntityEditors(ctx, entity),
     plainLinks: opts.plainLinks === true,
-    hideParent: opts.hideParent === true,
   }
   let showEmpty = opts.showEmpty === true
   let current = entity
@@ -242,9 +238,7 @@ function buildTableContent(rowCtx: RowContext, entity: Entity, showEmpty: boolea
     return section
   }
   const builtInRows = (rows: readonly BuiltInPropertyRow[]) =>
-    builtInPropertyRowsFor(rows, entity.entityType)
-      .filter((row) => row !== 'parent' || !rowCtx.hideParent)
-      .map((row) => createBuiltInRow(rowCtx, entity, row))
+    builtInPropertyRowsFor(rows, entity.entityType).map((row) => createBuiltInRow(rowCtx, entity, row))
   nodes.push(createSection('data-latm-props-builtin', builtInRows(PILL_PROPERTY_ROWS)))
 
   const customRows = listEntityCustomPropertyRows(store.settings.customProperties, entity)
