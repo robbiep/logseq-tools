@@ -10,6 +10,7 @@ import type {
   HubPane,
   LegacyTodoItem,
   ProjectFilterState,
+  ProjectCreationDefaults,
   ProjectRecord,
   TaskCreationDefaults,
   TaskRecord,
@@ -53,7 +54,7 @@ export interface UiContext {
   openCreateProjectModal: (
     opts?:
       | ((proj: ProjectRecord) => void)
-      | { status?: string; onCreated?: (proj: ProjectRecord) => void }
+      | (ProjectCreationDefaults & { onCreated?: (proj: ProjectRecord) => void })
   ) => void
   openPromoteModalForBlock: (blockUuid: string, initialContent?: string) => Promise<void>
   openPromoteModalForItem: (item: LegacyTodoItem) => void

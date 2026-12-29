@@ -217,6 +217,12 @@ export function setDraggingActive(doc: Document, active: boolean): void {
 /** Documents with a pointer session (pressed or dragging) in progress. */
 const pointerSessions = new WeakSet<Document>()
 
+/** Marks a pointer session of another engine (`scheduleDrag.ts`), which also takes the `Escape`. */
+export function setPointerSession(doc: Document, active: boolean): void {
+  if (active) pointerSessions.add(doc)
+  else pointerSessions.delete(doc)
+}
+
 /** Whether a reorder in `doc` (pointer press/drag, or a keyboard grab) would take an `Escape`. */
 export function isReorderActive(doc: Document): boolean {
   return pointerSessions.has(doc) || Boolean(doc.querySelector(`.${DRAG_CLASSES.kbdGrabbed}`))
@@ -245,7 +251,7 @@ export function flushPendingKeyboardGrabFocus(root: HTMLElement): void {
 }
 
 /** Nearest vertically scrollable ancestor of `startEl`, else the document scroller. */
-function findScrollContainer(doc: Document, win: Window, startEl: HTMLElement): HTMLElement | null {
+export function findScrollContainer(doc: Document, win: Window, startEl: HTMLElement): HTMLElement | null {
   let cur = startEl.parentElement
   while (cur && cur !== doc.body && cur !== doc.documentElement) {
     try {

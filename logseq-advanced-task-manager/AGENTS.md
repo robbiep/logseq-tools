@@ -569,7 +569,8 @@ Preserve these contracts unless explicitly asked to change them:
     `sortTasks`/`sortProjects` precompute each item's sort key once (Schwartzian transform), and saved view badges use `countTasksForStatusGroupTab` / `countProjectsForStatusGroupTab`, which share their filter predicates with `filterTasks` / `filterAndSortProjectsByStatusGroupTab` but skip allocation and sorting;
     hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab`, `planCustomOrderMove` for lazy custom-order ranking on drop, keeping 0-task projects + `Unassigned`
   - `reconcile.ts`: duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
-  - `schedulePlan.ts`: T-21310 dates after a move or resize on the Calendar / Timeline; write the returned patch as one `updateTaskFields` / `updateProjectFields` call (`null`: nothing to write)
+  - `schedulePlan.ts`: T-21310 dates after a move or resize on the Calendar / Timeline; write the returned patch as one `updateTaskFields` / `updateProjectFields` call (`null`: nothing to write);
+    `moveTargetAt` / `resizeTargetAt` / `planSlotRange` turn pointer positions into its targets
   - `scheduleSpan.ts`: T-21310 `classifySchedule`: how a Task / Project's two dates are shown (timed block under 24 hours, all-day span, milestone, unscheduled). A block over midnight has `endMinutes` > `MINUTES_PER_DAY`, counted from its start day.
     Calendar and Timeline code counts in day numbers (`toDayNumber`) and clock minutes, never timestamps, so daylight saving can't shift it.
   - `statusHistory.ts`: transition sanitize/append/merge/cap helpers
@@ -911,6 +912,9 @@ Preserve these contracts unless explicitly asked to change them:
     a layout switch keeps `scrollTop` as is, like the Projects pane);
     any new full-list renderer must do the same, and row descendants must stay inside the row box since paint containment clips them
   - `savedViewsBar.ts`: saved view tabs & overflow menu
+  - `scheduleDrag.ts`: T-21313 moving, resizing and creating with the pointer on the Calendar and Timeline: `bindScheduleDrag(root, ctx, surface)`, bound once per render and destroyed with it.
+    A view only supplies its `ScheduleSurface` (what is at a point, drawing a range, a lane's patch and creation defaults);
+    `cancelScheduleDrag(doc)` ends a gesture without a write: call it from whatever takes over the screen
   - `scheduleFrame.ts`: T-21312 what the Calendar and Timeline have around their grids: toolbar, Unscheduled drawer, clock, focus and scroll kept across renders, cleanup.
     Their controls carry `data-latm-cal-action`, which is also how a control gets its focus back after a render
   - `scheduleItem.ts`: T-21312 the items of the Calendar and Timeline: `createItem`, their hover card, and `bindItemEvents`, one set of delegated listeners per view (keep new item actions there).

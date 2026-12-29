@@ -19,6 +19,7 @@ import {
   captureQuickAddInputs,
   clearGroupedListResources,
   emptyGroupedList,
+  getListTaskDefaults,
   matchingTasks,
   patchGroupedList,
   renderGroupedList,
@@ -754,6 +755,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
         mode: subModes.calendarMode,
         state: (opts.ui.calendar ??= createCalendarViewState()),
         onModeChange: (calendarMode) => onSubModeChange({ calendarMode }),
+        creationDefaults: () => getListTaskDefaults(list, ctx.store.settings),
       })
     }
     refreshList = () => {

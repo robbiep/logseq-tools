@@ -339,6 +339,30 @@ export async function applyTaskDropMutations(
   await ctx.store.batch(() => applyTaskDropMutationsUnbatched(ctx, req, groupBy, effectiveNames, { ...opts, keepParents }))
 }
 
+/** What a task dropped into `group` takes over from it; `{}` when it already belongs there. */
+export function taskGroupPatch(
+  task: TaskRecord,
+  group: TaskGroup,
+  groupBy: HubGroupBy,
+  settings: UiContext['store']['settings']
+): { project?: string | null; status?: string; priority?: Priority | null } {
+  if (groupBy === 'project') {
+    const targetProject = group.kind === 'project' && group.project ? group.project.originalName : null
+    if (!sameRef(task.project, targetProject)) return { project: targetProject }
+  } else if (groupBy === 'statusGroup' && group.statusGroupDef) {
+    const targetGroupId = group.statusGroupDef.id
+    if (resolveStatusGroup('task', task.status, settings).id !== targetGroupId) {
+      return { status: getPrimaryStatusForGroup('task', targetGroupId, settings) }
+    }
+  } else if (groupBy === 'status' && group.statusDef) {
+    if (task.status.toLowerCase() !== group.statusDef.name.toLowerCase()) return { status: group.statusDef.name }
+  } else if (groupBy === 'priority') {
+    const targetPrio = group.priority ?? null
+    if (task.priority !== targetPrio) return { priority: targetPrio }
+  }
+  return {}
+}
+
 async function applyTaskDropMutationsUnbatched(
   ctx: UiContext,
   req: ReorderTasksRequest,
@@ -350,31 +374,7 @@ async function applyTaskDropMutationsUnbatched(
     keepParents: boolean
   }
 ): Promise<void> {
-  /** What a task dropped among `req.targetGroup`'s root rows takes over from that group. */
-  const groupPatch = (task: TaskRecord): { project?: string | null; status?: string; priority?: Priority | null } => {
-    if (groupBy === 'project') {
-      const targetProject =
-        req.targetGroup.kind === 'project' && req.targetGroup.project
-          ? req.targetGroup.project.originalName
-          : null
-      if (!sameRef(task.project, targetProject)) {
-        return { project: targetProject }
-      }
-    } else if (groupBy === 'statusGroup' && req.targetGroup.statusGroupDef) {
-      const targetGroupId = req.targetGroup.statusGroupDef.id
-      if (resolveStatusGroup('task', task.status, ctx.store.settings).id !== targetGroupId) {
-        return { status: getPrimaryStatusForGroup('task', targetGroupId, ctx.store.settings) }
-      }
-    } else if (groupBy === 'status' && req.targetGroup.statusDef) {
-      if (task.status.toLowerCase() !== req.targetGroup.statusDef.name.toLowerCase()) {
-        return { status: req.targetGroup.statusDef.name }
-      }
-    } else if (groupBy === 'priority') {
-      const targetPrio = req.targetGroup.priority ?? null
-      if (task.priority !== targetPrio) return { priority: targetPrio }
-    }
-    return {}
-  }
+  const groupPatch = (task: TaskRecord) => taskGroupPatch(task, req.targetGroup, groupBy, ctx.store.settings)
 
   if (opts.keepParents) {
     for (const name of effectiveNames) {
@@ -1399,6 +1399,14 @@ export function getGroupTaskDefaults(
   }
   if (opts.rootParentTaskName) defaults.parentTask = opts.rootParentTaskName
   return defaults
+}
+
+/** What a task created from the list as a whole, not from one of its groups, starts with. */
+export function getListTaskDefaults(
+  opts: Parameters<typeof getGroupTaskDefaults>[1],
+  settings: UiContext['store']['settings']
+): TaskCreationDefaults {
+  return getGroupTaskDefaults({ key: 'all', label: '', kind: 'all', tasks: [] }, opts, settings)
 }
 
 /** Pixel indent per subtask depth in the Table view's Name column. */

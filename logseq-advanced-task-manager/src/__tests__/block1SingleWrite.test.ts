@@ -9,6 +9,8 @@ import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { parseBlock1Meta } from '../model/latmBlock1'
 import { isPropertiesBlock } from '../model/properties'
+import { planSlotRange, toProjectSchedulePatch, toTaskSchedulePatch } from '../model/schedulePlan'
+import { toDayNumber } from '../model/scheduleSpan'
 import { createFakeLogseq, installFakeLogseq, type FakeLogseq } from './helpers/logseqFake'
 
 const TASK = 'Tasks/(T-1) Alpha'
@@ -71,6 +73,20 @@ describe('one Block 1 write per change (B2.6)', () => {
     expect(block1.split('\n').at(-1)).toMatch(/^<!-- latm: /)
     fake.Editor.updateBlock.mockClear()
   }
+
+  it('a drop on the Calendar or Timeline: dates, and those with the swimlane (T-21313)', async () => {
+    const none = { first: null, second: null }
+    const at = (day: number) => ({ grid: 'days', day }) as const
+    const today = toDayNumber(new Date())
+    const dates = planSlotRange(at(today), at(today + 2))
+    await mutations.updateTaskFields(TASK, { ...toTaskSchedulePatch(dates, none, store.dateFormat), project: PROJECT })
+    expect(store.getTask(TASK)).toMatchObject({ project: PROJECT })
+    expect(fake.inspect.contents(TASK)[0]).toContain('scheduled:: [[2026-12-04]]\ndue:: [[2026-12-06]]')
+    expectOneBlock1Write(TASK)
+    await mutations.updateProjectFields(PROJECT, toProjectSchedulePatch(dates, none, store.dateFormat))
+    expect(fake.inspect.contents(PROJECT)[0]).toContain('target-date:: [[2026-12-06]]')
+    expectOneBlock1Write(PROJECT)
+  })
 
   it.each([
     ['status', { status: 'Done' }],

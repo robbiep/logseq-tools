@@ -5,6 +5,7 @@ import type {
   EntityType,
   LegacyTodoItem,
   Priority,
+  ProjectCreationDefaults,
   ProjectRecord,
   StatusDefinition,
   StatusGroupDefinition,
@@ -255,9 +256,9 @@ export function openCreateProjectModal(
   ctx: UiContext,
   optsOrCallback?:
     | ((project: ProjectRecord) => void)
-    | { status?: string; stack?: boolean; onCreated?: (project: ProjectRecord) => void }
+    | (ProjectCreationDefaults & { stack?: boolean; onCreated?: (project: ProjectRecord) => void })
 ): void {
-  const defaults =
+  const defaults: Exclude<typeof optsOrCallback, undefined | ((project: ProjectRecord) => void)> =
     typeof optsOrCallback === 'function'
       ? { onCreated: optsOrCallback }
       : (optsOrCallback ?? {})
@@ -288,9 +289,12 @@ export function openCreateProjectModal(
     'project',
     defaults.status ?? getDefaultStatusName('project', store.settings)
   )
-  const priorityField = createModalPriorityField(ctx)
-  const { first: startField, second: targetField } = createModalDateRangeFields(ctx)
-  const labelsField = createModalLabelsField(ctx)
+  const priorityField = createModalPriorityField(ctx, defaults.priority)
+  const { first: startField, second: targetField } = createModalDateRangeFields(ctx, {
+    first: defaults.startDate,
+    second: defaults.targetDate,
+  })
+  const labelsField = createModalLabelsField(ctx, defaults.labels)
   const cprops = createModalCustomPropertyFields(ctx, 'project')
   const cpropsSection = makeCustomPropertiesSection(doc, cprops)
 

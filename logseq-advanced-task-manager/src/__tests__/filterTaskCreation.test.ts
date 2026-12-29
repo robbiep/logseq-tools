@@ -2,11 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createDefaultFilterState,
   createDefaultProjectFilterState,
+  deriveProjectDefaultsFromFilter,
   deriveTaskDefaultsFromFilter,
   filterTasks,
 } from '../model/query'
 import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
-import { DEFAULT_SETTINGS } from '../model/workflows'
+import { DEFAULT_SETTINGS, getDefaultStatusGroupTab, getPrimaryStatusForGroup } from '../model/workflows'
 import { closeActiveDatePicker } from '../ui/datePicker'
 import { openCreateTaskModal } from '../ui/createTaskDialog'
 import { closeActiveModal } from '../ui/modals'
@@ -254,6 +255,29 @@ describe('deriveTaskDefaultsFromFilter (T-21212)', () => {
 
     const visible = filterTasks([created], filter, settings, projectsByLower, today, dateFormat)
     expect(visible.map((t) => t.ticketId)).toEqual(['T-10'])
+  })
+})
+
+describe('deriveProjectDefaultsFromFilter (T-21313)', () => {
+  const settings = makeSettings()
+  const derive = (
+    filters: Partial<ReturnType<typeof createDefaultProjectFilterState>>,
+    preset?: Parameters<typeof deriveProjectDefaultsFromFilter>[2]
+  ) => deriveProjectDefaultsFromFilter({ ...createDefaultProjectFilterState(), ...filters }, settings, preset)
+
+  it('takes status, priority and the first label from the filters', () => {
+    expect(derive({ statuses: ['Active'], priorities: ['Low', 'High'], labels: [' web ', 'api'] })).toEqual({
+      status: 'Active',
+      priority: 'Low',
+      labels: ['web'],
+    })
+    expect(derive({ priorities: ['None'] })).toEqual({ priority: null })
+    expect(derive({}, 'all')).toEqual({})
+  })
+
+  it('takes the status from the tab only when it is not the default one', () => {
+    expect(derive({}, 'closed')).toEqual({ status: getPrimaryStatusForGroup('project', 'closed', settings) })
+    expect(derive({}, getDefaultStatusGroupTab('project', settings))).toEqual({})
   })
 })
 

@@ -202,6 +202,76 @@ export function planScheduleResize(
   return { first, second }
 }
 
+/**
+ * Where a dragged item's start lands (T-21313) when its pointer goes from `press` to `at`: the point it
+ * was grabbed at stays under the pointer. Points are `MoveTarget`s with the pointer's own minutes, not
+ * snapped. `press` is `null` for an item that was not on a grid (Unscheduled drawer).
+ *
+ * Something dropped on the hours from elsewhere starts at the pointer: it has no place there yet.
+ */
+export function moveTargetAt(original: SchedulePair, press: MoveTarget | null, at: MoveTarget): MoveTarget {
+  const span = classifySchedule(withoutInversion(original))
+  if (!press || span.kind === 'unscheduled') return at
+  // The day of the item that was grabbed, counted from its first.
+  const grabbedDay = press.day - spanDays(span).startDay
+  if (at.grid !== 'hours') return { grid: at.grid, day: at.day - grabbedDay }
+  if (press.grid !== 'hours' || span.kind !== 'timed') return at
+  const minutes = Math.round(at.minutes - press.minutes + span.startMinutes)
+  // Held by its part after midnight, a block can also come to start on the day it is held on.
+  const isNextDay = grabbedDay > 0 && minutes >= MINUTES_PER_DAY
+  return {
+    grid: 'hours',
+    day: at.day - grabbedDay + (isNextDay ? 1 : 0),
+    minutes: isNextDay ? minutes - MINUTES_PER_DAY : minutes,
+  }
+}
+
+/**
+ * Where the dragged edge lands when the pointer goes from `press` to `at`; `null` when `at` is not on
+ * the grid the edge is on. The edge moves by as much as the pointer, as handles are not exactly on it.
+ */
+export function resizeTargetAt(
+  original: SchedulePair,
+  edge: 'start' | 'end',
+  press: MoveTarget,
+  at: MoveTarget
+): ResizeTarget | null {
+  const span = classifySchedule(withoutInversion(original))
+  if (span.kind === 'unscheduled') return null
+  if (press.grid === 'hours') {
+    if (at.grid !== 'hours' || span.kind !== 'timed') return null
+    const from = edge === 'start' ? span.startMinutes : span.endMinutes
+    return { grid: 'hours', minutes: Math.round(from + at.minutes - press.minutes) }
+  }
+  const { startDay, endDay } = spanDays(span)
+  return { grid: 'days', day: (edge === 'start' ? startDay : endDay) + at.day - press.day }
+}
+
+/**
+ * The range selected on empty slots from `press` to `at`, in either direction: every quarter of an hour
+ * or day touched. Hours stay on the day pressed, and are a default block long without `at` (a click).
+ */
+export function planSlotRange(press: MoveTarget, at: MoveTarget | null): SchedulePair {
+  if (press.grid !== 'hours') {
+    const other = at?.day ?? press.day
+    return { first: dateOnly(Math.min(press.day, other)), second: dateOnly(Math.max(press.day, other)) }
+  }
+  const slotOf = (minutes: number) =>
+    Math.min(MINUTES_PER_DAY - SNAP_MINUTES, Math.max(0, Math.floor(minutes / SNAP_MINUTES) * SNAP_MINUTES))
+  const from = slotOf(press.minutes)
+  if (at?.grid !== 'hours') {
+    return {
+      first: timedSide(press.day, from),
+      second: timedSide(press.day, Math.min(MINUTES_PER_DAY, from + DEFAULT_BLOCK_MINUTES)),
+    }
+  }
+  const to = slotOf(at.minutes)
+  return {
+    first: timedSide(press.day, Math.min(from, to)),
+    second: timedSide(press.day, Math.max(from, to) + SNAP_MINUTES),
+  }
+}
+
 /** The Block 1 value of a date (`formatEntityDateLink`). */
 function formatSide({ day, minutes }: ScheduleSide, dateFormat?: string): string {
   const date = fromDayNumber(day)

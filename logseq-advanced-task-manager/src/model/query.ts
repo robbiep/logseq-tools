@@ -32,6 +32,7 @@ import {
   type FilterState,
   type PluginSettings,
   type Priority,
+  type ProjectCreationDefaults,
   type ProjectFilterState,
   type ProjectGroup,
   type ProjectGroupBy,
@@ -379,6 +380,60 @@ function shiftLocalDays(base: Date, days: number): Date {
   return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days)
 }
 
+/** The status of a new entity: explicit status filter > status group filter > non-default tab. */
+function deriveStatusDefault(
+  entityType: EntityType,
+  filters: Pick<FilterState, 'statuses' | 'statusGroups'>,
+  settings: PluginSettings,
+  preset: StatusGroupTab | undefined
+): string | undefined {
+  const activePresetGroup = preset && preset !== ALL_STATUS_GROUP_TAB ? preset : null
+  const allowedGroups = new Set<string>(filters.statusGroups.map((g) => g.toLowerCase()))
+
+  if (filters.statuses.length > 0) {
+    const resolved = filters.statuses.map((s) => resolveStatusDefinition(entityType, s, settings))
+    const matchingBoth = resolved.find(
+      (def) =>
+        (allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase())) &&
+        (!activePresetGroup || def.group.toLowerCase() === activePresetGroup.toLowerCase())
+    )
+    const matchingGroup =
+      matchingBoth ??
+      resolved.find((def) => allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase()))
+    return (matchingGroup ?? resolved[0]).name
+  }
+  if (filters.statusGroups.length > 0) {
+    const targetGroup =
+      activePresetGroup && allowedGroups.has(activePresetGroup.toLowerCase())
+        ? activePresetGroup
+        : filters.statusGroups[0]
+    return getPrimaryStatusForGroup(entityType, targetGroup, settings)
+  }
+  if (activePresetGroup && activePresetGroup !== getDefaultStatusGroupTab(entityType, settings)) {
+    return getPrimaryStatusForGroup(entityType, activePresetGroup, settings)
+  }
+  return undefined
+}
+
+/**
+ * `deriveTaskDefaultsFromFilter` for a project created from the Calendar or Timeline (T-21313), whose
+ * dates come from the slots selected there.
+ */
+export function deriveProjectDefaultsFromFilter(
+  filters: ProjectFilterState,
+  settings: PluginSettings,
+  preset?: StatusGroupTab
+): ProjectCreationDefaults {
+  const defaults: ProjectCreationDefaults = {}
+  const status = deriveStatusDefault('project', filters, settings, preset)
+  if (status) defaults.status = status
+  const [priority] = filters.priorities
+  if (priority) defaults.priority = priority === 'None' ? null : priority
+  const label = filters.labels.map((l) => l.trim()).find(Boolean)
+  if (label) defaults.labels = [label]
+  return defaults
+}
+
 /**
  * Derives task creation defaults from an active `FilterState` (and optional status-group tab)
  * using the Notion "forcing function" rule: every active filter contributes its first matching
@@ -393,34 +448,9 @@ export function deriveTaskDefaultsFromFilter(
   const dateFormat = opts.dateFormat
   const defaults: TaskCreationDefaults = {}
 
-  // 1. Status (explicit status filter > statusGroup filter > non-default preset tab).
-  const activePresetGroup =
-    opts.preset && opts.preset !== ALL_STATUS_GROUP_TAB ? opts.preset : null
-  const allowedGroups = new Set<string>(filters.statusGroups.map((g) => g.toLowerCase()))
-
-  if (filters.statuses.length > 0) {
-    const resolved = filters.statuses.map((s) => resolveStatusDefinition('task', s, settings))
-    const matchingBoth = resolved.find(
-      (def) =>
-        (allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase())) &&
-        (!activePresetGroup || def.group.toLowerCase() === activePresetGroup.toLowerCase())
-    )
-    const matchingGroup =
-      matchingBoth ??
-      resolved.find((def) => allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase()))
-    defaults.status = (matchingGroup ?? resolved[0]).name
-  } else if (filters.statusGroups.length > 0) {
-    const targetGroup =
-      activePresetGroup && allowedGroups.has(activePresetGroup.toLowerCase())
-        ? activePresetGroup
-        : filters.statusGroups[0]
-    defaults.status = getPrimaryStatusForGroup('task', targetGroup, settings)
-  } else if (activePresetGroup) {
-    const defaultTaskTab = getDefaultStatusGroupTab('task', settings)
-    if (activePresetGroup !== defaultTaskTab) {
-      defaults.status = getPrimaryStatusForGroup('task', activePresetGroup, settings)
-    }
-  }
+  // 1. Status.
+  const status = deriveStatusDefault('task', filters, settings, opts.preset)
+  if (status) defaults.status = status
 
   // 2. Project (ticket IDs or '__unassigned__'; first resolvable entry wins).
   if (filters.projects.length > 0) {

@@ -144,10 +144,11 @@ export function createModalStatusField(
 
 /** Priority trigger (icon + priority color, muted `No Priority` when empty) + priority picker. */
 export function createModalPriorityField(
-  ctx: UiContext
+  ctx: UiContext,
+  initial: Priority | null = null
 ): ModalPickerField<Priority | null> {
   const { doc } = ctx
-  let value: Priority | null = null
+  let value: Priority | null = initial
   const { btn, rerender } = createPickerTrigger(
     doc,
     'priority',
@@ -208,10 +209,13 @@ function createModalDateField(ctx: UiContext, field: string): ModalPickerField<s
  * side; one edit may change both (`model/dateRangeEdit.ts`). Values are `[[<journal date>]]` or
  * `[[<journal date>]] HH:mm`, or null (`No date`).
  */
-export function createModalDateRangeFields(ctx: UiContext): Record<DateSide, ModalPickerField<string | null>> {
+export function createModalDateRangeFields(
+  ctx: UiContext,
+  initial: Partial<Record<DateSide, string | null>> = {}
+): Record<DateSide, ModalPickerField<string | null>> {
   const { doc, store } = ctx
   const labels = dateRangeFieldsFor('project')
-  const values: Record<DateSide, string | null> = { first: null, second: null }
+  const values: Record<DateSide, string | null> = { first: initial.first ?? null, second: initial.second ?? null }
   const trigger = (side: DateSide, field: string) =>
     createPickerTrigger(
       doc,
@@ -305,9 +309,12 @@ function createChipField(
  * them (or the field's blank area) opens the create-enabled labels picker with color editing and
  * graph-wide rename/delete, whose edits are mirrored into the selection (`onSelectionEdited`).
  */
-export function createModalLabelsField(ctx: UiContext): ModalPickerField<string[]> {
+export function createModalLabelsField(
+  ctx: UiContext,
+  initial: readonly string[] = []
+): ModalPickerField<string[]> {
   const { doc, store } = ctx
-  let value: string[] = []
+  let value: string[] = [...initial]
   const setValue = (next: string[]) => {
     value = next
     render()

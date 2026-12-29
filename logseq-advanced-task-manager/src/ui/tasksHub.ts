@@ -16,6 +16,7 @@ import {
   computeStatusGroupTabCounts,
   countProjectsForStatusGroupTab,
   countTasksForStatusGroupTab,
+  deriveProjectDefaultsFromFilter,
   deriveTaskDefaultsFromFilter,
   filterAndSortProjectsByStatusGroupTab,
   filterProjects,
@@ -103,6 +104,7 @@ import { asHostElement, isPointerClick } from './dom'
 import {
   clearGroupedListResources,
   emptyGroupedList,
+  getListTaskDefaults,
   type GroupedListOptions,
   patchGroupedList,
   renderGroupedList,
@@ -2024,6 +2026,7 @@ function renderTasksPane(
       mode: subModes.calendarMode,
       state: calendarStateOf(state, 'tasks'),
       onModeChange: (calendarMode) => onSubModeChange({ calendarMode }),
+      creationDefaults: () => getListTaskDefaults(listOptions, settings),
     })
   }
 
@@ -2763,9 +2766,15 @@ function renderProjectsPane(
         persistHubViewState(ctx, state)
         renderProjectsBody()
       }
+      const creationDefaults = () =>
+        deriveProjectDefaultsFromFilter(
+          projectFilter,
+          settings,
+          normalizeStatusGroupTab('project', state.projectPreset, settings)
+        )
       if (layout === 'timeline') {
         renderTimelineView(body, ctx, {
-          source: { entityType: 'project', projects, groupBy: projectFilter.groupBy, emptyMessage },
+          source: { entityType: 'project', projects, groupBy: projectFilter.groupBy, emptyMessage, creationDefaults },
           zoom: subModes.timelineZoom,
           state: timelineStateOf(state, 'projects'),
           collapsedGroups: state.collapsedGroups,
@@ -2779,6 +2788,7 @@ function renderProjectsPane(
         mode: subModes.calendarMode,
         state: calendarStateOf(state, 'projects'),
         onModeChange: (calendarMode) => onSubModeChange({ calendarMode }),
+        creationDefaults,
       })
       return
     }

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   type MoveTarget,
+  moveTargetAt,
   planScheduleMove,
   planScheduleResize,
+  planSlotRange,
+  resizeTargetAt,
   type ResizeTarget,
   snapMinutes,
   toProjectSchedulePatch,
@@ -150,5 +153,60 @@ describe('planScheduleResize', () => {
     ['does nothing for undated items', [null, null], 'end', 28, null],
   ])('on days, %s', (_name, dates, edge, target, expected) => {
     expect(resize(dates, edge, cell(target))).toEqual(expected)
+  })
+})
+
+describe('moveTargetAt', () => {
+  const at = (dates: Dates, press: MoveTarget | null, to: MoveTarget) => moveTargetAt(read(dates), press, to)
+
+  it('keeps the point a block was grabbed at under the pointer', () => {
+    expect(at(['28 09:00', '28 11:00'], hours(28, h(10)), hours(29, h(14, 5)))).toEqual(hours(29, h(13, 5)))
+    expect(at(['28 09:07', '28 11:00'], hours(28, 600.4), hours(28, 600.4))).toEqual(hours(28, h(9, 7)))
+  })
+
+  it('follows a block held by its part after midnight, onto the next day', () => {
+    const block: Dates = ['28 23:00', '29 02:00']
+    expect(at(block, hours(29, h(1)), hours(30, h(0, 30)))).toEqual(hours(29, h(22, 30)))
+    expect(at(block, hours(29, h(1)), hours(29, h(5)))).toEqual(hours(29, h(3)))
+  })
+
+  it('keeps the day a bar was grabbed on under the pointer', () => {
+    expect(at(['26', '29'], cell(28), cell(20))).toEqual(cell(18))
+    expect(at(['28 23:00', '29 02:00'], hours(29, h(1)), strip(20))).toEqual(strip(19))
+  })
+
+  it('puts what comes from elsewhere at the pointer', () => {
+    expect(at(['26', '29'], strip(28), hours(20, h(9)))).toEqual(hours(20, h(9)))
+    expect(at([null, null], null, cell(20))).toEqual(cell(20))
+  })
+})
+
+describe('resizeTargetAt', () => {
+  it('moves the edge by as much as the pointer', () => {
+    const block = read(['28 09:00', '28 10:00'])
+    expect(resizeTargetAt(block, 'end', hours(28, 597), hours(29, 627))).toEqual({ grid: 'hours', minutes: h(10, 30) })
+    expect(resizeTargetAt(block, 'start', hours(28, 543), hours(28, 513))).toEqual({ grid: 'hours', minutes: h(8, 30) })
+    expect(resizeTargetAt(read(['26', '29']), 'end', cell(30), cell(28))).toEqual({ grid: 'days', day: dec(27) })
+  })
+
+  it('has no place for the edge of a block off the hours', () => {
+    expect(resizeTargetAt(read(['28 09:00', '28 10:00']), 'end', hours(28, 597), strip(28))).toBeNull()
+  })
+})
+
+describe('planSlotRange', () => {
+  const slots = (press: MoveTarget, at: MoveTarget | null) => shorten(planSlotRange(press, at), read([null, null]))
+
+  it.each<[string, MoveTarget, MoveTarget | null, Dates]>([
+    ['an hour from the quarter clicked', hours(28, h(9, 20)), null, ['28 09:15', '28 10:15']],
+    ['at most until midnight', hours(28, h(23, 50)), null, ['28 23:45', '29 00:00']],
+    ['every quarter touched', hours(28, h(9, 5)), hours(28, h(9, 31)), ['28 09:00', '28 09:45']],
+    ['upwards too', hours(28, h(9, 31)), hours(28, h(9, 5)), ['28 09:00', '28 09:45']],
+    ['until the end of the day', hours(28, h(23)), hours(28, h(24)), ['28 23:00', '29 00:00']],
+    ['on the day pressed', hours(28, h(9)), hours(30, h(10)), ['28 09:00', '28 10:15']],
+    ['one day', cell(28), null, ['28', '28']],
+    ['days in either direction', strip(28), strip(26), ['26', '28']],
+  ])('selects %s', (_name, press, at, expected) => {
+    expect(slots(press, at)).toEqual(expected)
   })
 })

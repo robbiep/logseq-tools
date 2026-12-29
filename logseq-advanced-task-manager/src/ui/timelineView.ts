@@ -13,6 +13,8 @@
  * (`position: sticky`), so they can't get out of step with the bars. Its canvas ends somewhere, but is
  * drawn again around the days shown when one of its ends comes near (`model/timelineRange.ts`).
  *
+ * Dragging items and selecting slots is `scheduleDrag.ts`, over the places of `createTimelineSurface`.
+ *
  * `renderTimelineView` rebuilds everything and is called again for every change of the store, the
  * filters or the zoom. What survives that is the host's `TimelineViewState`, kept for the session and
  * never stored. Call `clearScheduleView(container)` before discarding a timeline; rendering into the
@@ -28,6 +30,7 @@ import {
   createTimelineScale,
   dayToOffset,
   layoutTimelineLane,
+  offsetToDay,
   timelineBar,
   visibleDays,
   type DayRange,
@@ -35,12 +38,27 @@ import {
   type TimelineTick,
 } from '../model/timelineLayout'
 import { timelineWindow } from '../model/timelineRange'
-import type { ProjectGroupBy, ProjectRecord, TimelineZoom } from '../model/types'
+import type {
+  ProjectCreationDefaults,
+  ProjectGroup,
+  ProjectGroupBy,
+  ProjectRecord,
+  TaskGroup,
+  TimelineZoom,
+} from '../model/types'
+import { sameRef } from '../model/taskLinks'
+import { getPrimaryStatusForGroup, resolveStatusDefinition } from '../model/workflows'
 import type { UiContext } from './context'
 import { asHostElement } from './dom'
 import { closeEntityContextMenuIn } from './entityContextMenu'
 import { observeElementResize } from './fitDom'
-import { getGroupTaskDefaults, matchingTasks, type GroupedListOptions } from './groupedList'
+import {
+  getGroupTaskDefaults,
+  getListTaskDefaults,
+  matchingTasks,
+  taskGroupPatch,
+  type GroupedListOptions,
+} from './groupedList'
 import {
   createGroupAddButton,
   createGroupIcon,
@@ -50,6 +68,7 @@ import {
 } from './groupHeader'
 import { getLabelTextMeasurer, onLabelFontsLoaded } from './labelFit'
 import { captureElementAnchor, restoreElementAnchor } from './rowLayout'
+import { bindScheduleDrag, boxOf, isIn, RANGE_ATTR, type ScheduleSurface } from './scheduleDrag'
 import {
   ACTION_ATTR,
   captureFocus,
@@ -113,7 +132,14 @@ export type TimelineSource =
   /** The options the list would be rendered with. */
   | { entityType: 'task'; list: GroupedListOptions }
   /** The filtered projects in list order; `emptyMessage` is shown when there are none. */
-  | { entityType: 'project'; projects: ProjectRecord[]; groupBy: ProjectGroupBy; emptyMessage: string }
+  | {
+      entityType: 'project'
+      projects: ProjectRecord[]
+      groupBy: ProjectGroupBy
+      emptyMessage: string
+      /** What a project created on an empty slot is pre-filled with besides its dates and group. */
+      creationDefaults: () => ProjectCreationDefaults
+    }
 
 export interface TimelineViewOptions {
   source: TimelineSource
@@ -144,6 +170,8 @@ interface Lane {
   project?: ProjectRecord | null
   /** Of a project row, drawn on its bar. */
   progress?: ProgressStats
+  /** The group it stands for or is in: what is dropped or created in the lane joins it. */
+  group: TaskGroup | ProjectGroup
 }
 
 /** Draws the timeline into `container`, replacing what `renderTimelineView` drew there before. */
@@ -194,6 +222,12 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
   let range: DayRange | null = null
   let scale = createTimelineScale(zoom, today)
   let grid: HTMLElement | null = null
+  let lanes: readonly Lane[] = []
+  const drag = bindScheduleDrag(
+    root,
+    ctx,
+    createTimelineSurface(ctx, scroller, source, () => ({ scale, lanes }))
+  )
   const viewportWidth = () => {
     const names = scroller.querySelector<HTMLElement>('.latm-tl-corner')?.offsetWidth ?? 0
     const width = scroller.clientWidth - names
@@ -216,7 +250,8 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
     closeEntityContextMenuIn(scroller)
     range = days
     scale = createTimelineScale(zoom, days.startDay)
-    grid = renderGrid(ctx, getLanes(), { range, scale, today, emptyMessage: emptyMessageOf(source) })
+    lanes = getLanes()
+    grid = renderGrid(ctx, lanes, { range, scale, today, emptyMessage: emptyMessageOf(source) })
     syncNow(new Date())
     scroller.replaceChildren(grid)
     restore?.()
@@ -241,6 +276,7 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
     scroller.scrollTop = state.scroll.lanes?.top ?? 0
     drawer.restoreScroll()
     syncTitle()
+    drag.refresh()
   }
   /** Not in a direction it does not scroll in, as at full height: it reads 0 there, which must not replace the position. */
   const saveTop = () => {
@@ -276,8 +312,10 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
       // Scrolled by `show` or only up or down: `null` must stay Today.
       if (scroller.scrollLeft === shownLeft) return
       state.centerDay = scale.originDay + (scroller.scrollLeft + viewportWidth() / 2) / scale.dayWidth
-      if (follow()) scrollToCenter()
-      else shownLeft = scroller.scrollLeft
+      if (follow()) {
+        scrollToCenter()
+        drag.refresh()
+      } else shownLeft = scroller.scrollLeft
       syncTitle()
     },
     { passive: true }
@@ -330,6 +368,7 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
   const stopClock = startClock(root, today, syncNow, () => renderTimelineView(container, ctx, opts))
 
   onScheduleClear(container, () => {
+    drag.destroy()
     stopClock()
     stopFonts()
     observer?.disconnect()
@@ -352,6 +391,94 @@ function emptyMessageOf(source: TimelineSource): string {
 
 /** The list has no group headers, so there is nothing to name, collapse or add to at the left. */
 const isNameless = (source: TimelineSource) => source.entityType === 'task' && Boolean(source.list.hideGroupHeader)
+
+/** `defaults` of a new project with what makes it part of `group`, as `getGroupTaskDefaults` for tasks. */
+function groupProjectDefaults(
+  group: ProjectGroup,
+  defaults: ProjectCreationDefaults,
+  settings: UiContext['store']['settings']
+): ProjectCreationDefaults {
+  if (group.kind === 'status' && group.statusDef) return { ...defaults, status: group.statusDef.name }
+  if (group.kind === 'priority') return { ...defaults, priority: group.priority ?? null }
+  if (group.kind === 'statusGroup' && group.statusGroupDef) {
+    const { id } = group.statusGroupDef
+    const isInGroup = defaults.status && resolveStatusDefinition('project', defaults.status, settings).group === id
+    return isInGroup ? defaults : { ...defaults, status: getPrimaryStatusForGroup('project', id, settings) }
+  }
+  return defaults
+}
+
+/**
+ * Where things are on the timeline in `scroller`, for dragging. `current` returns what is drawn, which
+ * changes as the canvas moves along. Everything moves by days here, also at Day zoom.
+ */
+function createTimelineSurface(
+  { store }: UiContext,
+  scroller: HTMLElement,
+  source: TimelineSource,
+  current: () => { scale: TimelineScale; lanes: readonly Lane[] }
+): ScheduleSurface {
+  const { ownerDocument: doc } = scroller
+  const laneEls = () => Array.from(scroller.querySelectorAll<HTMLElement>(`[${LANE_ATTR}]`))
+  const findLane = (key: string | null) => current().lanes.find((lane) => lane.key === key)
+  const viewport = () => {
+    const { left, right, bottom } = boxOf(scroller)
+    const corner = scroller.querySelector('.latm-tl-corner')
+    const head = scroller.querySelector('.latm-tl-head')
+    return {
+      left: Math.max(left, corner ? boxOf(corner).right : left),
+      top: head ? boxOf(head).bottom : boxOf(scroller).top,
+      right,
+      bottom,
+    }
+  }
+  return {
+    entityType: source.entityType,
+    scroller,
+    viewport,
+    pointAt: (x, y) => {
+      const dates = scroller.querySelector('.latm-tl-dates')
+      if (!dates || !isIn(viewport(), x, y)) return null
+      const { day } = offsetToDay(current().scale, x - boxOf(dates).left)
+      const lane = laneEls().find((node) => y >= boxOf(node).top && y < boxOf(node).bottom)
+      return { at: { grid: 'days', day }, lane: lane?.getAttribute(LANE_ATTR) ?? null }
+    },
+    isSlot: (target) => target.closest('.latm-tl-items') !== null,
+    showRange: ({ span, lane, item }) => {
+      const { lanes, scale } = current()
+      const own = item && lanes.find(({ items }) => items.some(({ id }) => id === item.id))
+      // A project stays on its row, wherever the pointer is; so does a task below the last lane.
+      const target = item && (source.entityType === 'project' || lane === null) ? own?.key ?? lane : lane
+      const laneEl = laneEls().find((node) => node.getAttribute(LANE_ATTR) === target)
+      if (!laneEl) return
+      const node = el(doc, 'div', 'latm-cal-range-box latm-tl-range')
+      node.setAttribute(RANGE_ATTR, 'range')
+      const { left, width } = timelineBar(scale, span)
+      setBar(node, left, width)
+      laneEl.querySelector('.latm-tl-items')!.appendChild(node)
+      if (item && target !== own?.key) laneEl.setAttribute(RANGE_ATTR, 'lane')
+    },
+    lanePatch: (task, key) => {
+      const group = findLane(key)?.group
+      if (source.entityType !== 'task' || !group || !('tasks' in group)) return {}
+      const patch = taskGroupPatch(task, group, source.list.groupBy, store.settings)
+      if (patch.project === undefined || !task.parentTask) return patch
+      // A subtask always has its parent's project, so in another one it is no subtask any more.
+      const parent = store.getTask(task.parentTask)
+      return parent && sameRef(parent.project, patch.project) ? patch : { ...patch, parentTask: null }
+    },
+    creationDefaults: (key) => {
+      const group = findLane(key)?.group
+      if (source.entityType === 'task') {
+        return group && 'tasks' in group
+          ? getGroupTaskDefaults(group, source.list, store.settings)
+          : getListTaskDefaults(source.list, store.settings)
+      }
+      const defaults = source.creationDefaults()
+      return group && 'projects' in group ? groupProjectDefaults(group, defaults, store.settings) : defaults
+    },
+  }
+}
 
 /** Returns what computes the lanes; again after `onToggle` collapsed or expanded one. */
 function createLaneSource(
@@ -412,6 +539,7 @@ function createLaneSource(
           key: group.key,
           label: '',
           kind: 'swimlane',
+          group,
           items: placed(group.tasks),
           createSide: () => [],
         }))
@@ -421,6 +549,7 @@ function createLaneSource(
         key: group.key,
         label: plainTitle(group.label),
         kind: 'swimlane',
+        group,
         project: group.project,
         items: placed(group.tasks),
         collapsed: collapsed(group.key),
@@ -450,6 +579,7 @@ function createLaneSource(
         key,
         label: group.label,
         kind: 'header',
+        group,
         items: collapsedGroups.has(key) ? placed(group.projects) : [],
         collapsed: collapsed(key),
         createSide: () => [
@@ -465,6 +595,7 @@ function createLaneSource(
           key: project.lowerName,
           label: `${project.ticketId} ${plainTitle(project.title)}`,
           kind: 'project',
+          group,
           project,
           items: placed([project]),
           progress: progressOf(project),
@@ -654,7 +785,11 @@ function createBar(ctx: UiContext, item: PlacedItem, scale: TimelineScale, progr
   const { span } = item
   const openSide = openSideOf(item)
   const milestone = openSide && (openSide === 'start' ? 'deadline' : 'start')
-  const node = createItem(ctx, item, 'bar', { time: timeOf(item, scale.zoom), milestone })
+  const node = createItem(ctx, item, 'bar', {
+    time: timeOf(item, scale.zoom),
+    milestone,
+    edges: { start: true, end: true },
+  })
   if (span.kind === 'unscheduled') return node
   const { left, width: exactWidth } = timelineBar(scale, span)
   const width = Math.max(MIN_BAR_WIDTH, exactWidth)
