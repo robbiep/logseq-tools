@@ -393,6 +393,43 @@ describe('Tasks swimlanes', () => {
     }
   })
 
+  it('keep the clicked name in place when a lane is expanded after everything fitted', async () => {
+    renderHub()
+    await Promise.resolve()
+    const scroller = q('[data-latm-cal-scroll]')!
+    scroller.style.overflowY = 'auto'
+    // Overflows only while Alpha is expanded, and stops at the ends, which jsdom doesn't.
+    const height = () => (inLane('Alpha', '.latm-tl-composite') ? 300 : 2000)
+    let top = 0
+    Object.defineProperties(scroller, {
+      clientHeight: { value: 300 },
+      scrollHeight: { get: height },
+      scrollTop: {
+        get: () => Math.min(top, height() - 300),
+        set: (value: number) => {
+          top = Math.max(0, Math.min(value, height() - 300))
+        },
+      },
+    })
+    scroller.scrollTop = 400
+    scroller.dispatchEvent(new Event('scroll'))
+    inLane('Alpha', '.latm-group-toggle').click()
+    expect(scroller.scrollTop).toBe(0)
+    inLane('Alpha', '.latm-group-toggle').click()
+    expect(scroller.scrollTop).toBe(0)
+    // Nor does the next render go back to the old position.
+    expect(state.timelines?.tasks?.scroll.lanes?.top ?? 0).toBe(0)
+  })
+
+  it('draw the bar of a collapsed group only where the dates go', () => {
+    renderHub()
+    inLane('Alpha', '.latm-group-toggle').click()
+    expect(inLane('Alpha', '.latm-tl-composite')).not.toBeNull()
+    for (let i = 0; i < 40; i++) action('next')
+    expect(q('.latm-tl-composite')).toBeNull()
+    expect(inLane('Alpha', '.latm-group-toggle').getAttribute('aria-expanded')).toBe('false')
+  })
+
   it('show the start time at Day zoom, also of a task over several days', () => {
     const long = task(6, 'Long', { scheduled: 'Dec 28th, 2026 09:00', due: 'Dec 30th, 2026 17:00' })
     const short = task(7, 'Short', { scheduled: 'Dec 28th, 2026 11:00', due: 'Dec 28th, 2026 12:00' })

@@ -7433,6 +7433,12 @@ ${timelineMetricsCss()}
   box-sizing: border-box;
   height: var(--latm-tl-head);
   background: var(--latm-cal-bg);
+}
+
+/* On the cells of the header and of the lanes, not around them: the names cover the line of the current
+   time and its dot with their border too. */
+.latm-tl-head > * {
+  box-sizing: border-box;
   border-bottom: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.28));
 }
 
@@ -7540,11 +7546,16 @@ ${timelineMetricsCss()}
 .latm-tl-lane {
   position: relative;
   display: flex;
+}
+
+.latm-tl-lane > * {
   border-bottom: 1px solid var(--latm-cal-line);
 }
 
 .latm-tl-items {
-  height: calc(var(--latm-tl-tracks) * var(--latm-tl-track-height) + 2 * var(--latm-tl-lane-padding));
+  box-sizing: content-box;
+  /* At least: it is as high as the names, so that their bottom lines meet. */
+  min-height: calc(var(--latm-tl-tracks) * var(--latm-tl-track-height) + 2 * var(--latm-tl-lane-padding));
   overflow: clip;
 }
 

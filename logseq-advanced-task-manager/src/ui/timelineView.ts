@@ -242,6 +242,10 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
     drawer.restoreScroll()
     syncTitle()
   }
+  /** Not in a direction it does not scroll in, as at full height: it reads 0 there, which must not replace the position. */
+  const saveTop = () => {
+    if (scroller.scrollHeight > scroller.clientHeight) state.scroll.lanes = { top: scroller.scrollTop, left: null }
+  }
   /** After the group `key` was collapsed or expanded: its name stays where it is (U-76). */
   const redraw = (key: string) => {
     const findLane = () =>
@@ -251,10 +255,15 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
     // The name, which is below the top of a lane that is partly scrolled away.
     const name = findLane()?.querySelector<HTMLElement>('.latm-tl-names')
     const anchor = name ? captureElementAnchor(name) : null
+    const { scrollTop } = scroller
     draw(range!)
     show()
+    // The position in `state` is an old one if everything fitted until now. The anchor can't undo that:
+    // it is then one of the page, which scrolls instead.
+    scroller.scrollTop = scrollTop
     const lane = findLane()
     if (anchor && lane) restoreElementAnchor(lane, anchor)
+    saveTop()
     opts.onGroupToggle?.()
   }
   scroller.addEventListener(
@@ -262,8 +271,7 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
     () => {
       if (!scroller.isConnected) return
       tooltip.hide()
-      // A direction it does not scroll in, as at full height, reads 0: that must not replace the position.
-      if (scroller.scrollHeight > scroller.clientHeight) state.scroll.lanes = { top: scroller.scrollTop, left: null }
+      saveTop()
       if (scroller.scrollWidth <= scroller.clientWidth) return
       // Scrolled by `show` or only up or down: `null` must stay Today.
       if (scroller.scrollLeft === shownLeft) return
@@ -562,27 +570,29 @@ function renderLane(ctx: UiContext, lane: Lane, range: DayRange, scale: Timeline
   })
   track.style.setProperty('--latm-tl-tracks', String(Math.max(1, trackCount)))
   const canvasEnd = dayToOffset(scale, range.endDay + 1)
+  // Outside the canvas, a bar could still get the focus, and scroll there.
+  const isOnCanvas = (left: number, width: number) => left + width > 0 && left < canvasEnd
   for (const { id, left, width, track: index } of items) {
-    if (left + width <= 0 || left >= canvasEnd) continue
+    if (!isOnCanvas(left, width)) continue
     const node = createBar(ctx, byId.get(id)!, scale, lane.progress)
     node.style.setProperty('--latm-tl-track', String(index))
     track.appendChild(node)
   }
-  const composite = lane.collapsed ? createCompositeBar(ctx, lane, lane.collapsed.expand, scale) : null
-  if (composite) track.appendChild(composite)
+  const bar = lane.collapsed ? compositeBar(lane.items, scale) : null
+  if (bar && isOnCanvas(bar.left, bar.width)) {
+    track.appendChild(createCompositeBar(ctx, lane, bar, lane.collapsed!.expand))
+  }
   row.append(side, track)
   return row
 }
 
-/** One bar for all items of a collapsed group, with their number and dates; `null` if none has dates. */
+/** The one bar for all items of a collapsed group, with their number and dates. */
 function createCompositeBar(
   { doc }: UiContext,
   lane: Lane,
-  expand: () => void,
-  scale: TimelineScale
-): HTMLElement | null {
-  const bar = compositeBar(lane.items, scale)
-  if (!bar) return null
+  bar: NonNullable<ReturnType<typeof compositeBar>>,
+  expand: () => void
+): HTMLElement {
   const count = lane.items.filter((item) => item.span.kind !== 'unscheduled').length
   const noun = lane.kind === 'header' ? 'project' : 'task'
   const label = `${count} ${noun}${count === 1 ? '' : 's'}`
