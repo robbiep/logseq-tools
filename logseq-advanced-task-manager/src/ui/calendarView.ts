@@ -71,7 +71,8 @@ const DETAILED_BLOCK_MINUTES = 75
 const ALL_DAY_TRACKS = 3
 const MONTH_TRACKS = 4
 
-type ScrollKind = 'hours' | 'month'
+/** What scrolls: the hours or the month, the Unscheduled drawer and the expanded All-day strip. */
+type ScrollKind = 'hours' | 'month' | 'drawer' | 'allDay'
 
 /** Session-only state of one calendar, owned by its host and edited in place. */
 export interface CalendarViewState {
@@ -79,8 +80,8 @@ export interface CalendarViewState {
   anchorDay: number | null
   unscheduledOpen: boolean
   allDayExpanded: boolean
-  /** Scroll positions of the hours and of the month; `null` where they start out. */
-  scroll: Record<ScrollKind, { top: number; left: number | null } | null>
+  /** Scroll positions; one that is missing or `null` is where that part starts out. */
+  scroll: Partial<Record<ScrollKind, { top: number | null; left: number | null }>>
 }
 
 export function createCalendarViewState(): CalendarViewState {
@@ -88,7 +89,7 @@ export function createCalendarViewState(): CalendarViewState {
     anchorDay: null,
     unscheduledOpen: false,
     allDayExpanded: false,
-    scroll: { hours: null, month: null },
+    scroll: {},
   }
 }
 
@@ -119,6 +120,8 @@ const DAY_OPEN_ATTR = 'data-latm-cal-day-open'
 const cleanups = new WeakMap<HTMLElement, () => void>()
 /** Per scroll element: puts back its saved position. */
 const scrollers = new WeakMap<HTMLElement, () => void>()
+/** The item each element was drawn for. Not found by ticket ID, which two pages can share. */
+const itemOf = new WeakMap<Element, PlacedItem>()
 /** The container each state is shown in now. */
 const shownIn = new WeakMap<CalendarViewState, HTMLElement>()
 
@@ -265,6 +268,7 @@ function createItem(
   const { def, closed } = statusOf(ctx, entity)
   const values = entityDateRangeValues(entity)
   const root = el(doc, 'div', `latm-cal-item latm-cal-item-${variant}`)
+  itemOf.set(root, item)
   root.setAttribute(entity.entityType === 'task' ? 'data-latm-task-ticket' : 'data-latm-project-ticket', entity.ticketId)
   root.setAttribute('role', 'group')
   root.setAttribute('aria-label', `${entity.ticketId} ${plainTitle(entity.title)}`)
@@ -322,7 +326,7 @@ function createItem(
 function createSegment(ctx: UiContext, item: PlacedItem, seg: WeekSegment, firstRow: number): HTMLElement {
   const { span } = item
   let time = timedItemLabel(item.pair, span)
-  // Only a line's start fits: its range is in the hover card.
+  // Only a line's start fits: the end is in Day and Week view, and in the title's accessible name.
   if (span.kind === 'timed') time = time.split('–')[0]
   else if (span.kind === 'allDay' && span.startMinutes !== null && !seg.continuesBefore) {
     time = formatMinutes(span.startMinutes)
@@ -340,12 +344,11 @@ function bindItemEvents(
   root: HTMLElement,
   ctx: UiContext,
   tooltip: EntityTooltip,
-  getItem: (id: string) => PlacedItem | undefined,
   beforeOpen: () => void = () => {}
 ): void {
   const find = (target: EventTarget | null) => {
     const node = asHostElement(target)?.closest<HTMLElement>('.latm-cal-item') ?? null
-    const item = node && getItem(ticketOf(node))
+    const item = node && itemOf.get(node)
     return node && item ? { node, entity: latestEntity(ctx, item.entity) } : null
   }
   root.addEventListener('mousedown', (e) => {
@@ -373,29 +376,23 @@ function bindItemEvents(
     e.preventDefault()
     e.stopPropagation()
     tooltip.hide()
-    // The menu key reports no position in some browsers.
+    // The menu key reports a position in some browsers, but never the right button.
     const at = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : undefined
-    openEntityContextMenu(ctx, found.entity, found.node, { at, fromPointer: at !== undefined })
+    openEntityContextMenu(ctx, found.entity, found.node, { at, fromPointer: e.button === 2 || e.ctrlKey })
   })
   root.addEventListener('mouseover', (e) => {
     const found = find(e.target)
     // Moves within an item keep its card.
     if (!found || found.node.contains(asHostElement(e.relatedTarget))) return
-    tooltip.schedule(found.node, () => tooltipLines(ctx, latestEntity(ctx, found.entity)))
+    tooltip.schedule(found.node, () => tooltipLines(ctx, latestEntity(ctx, found.entity)), {
+      x: e.clientX,
+      y: e.clientY,
+    })
   })
   root.addEventListener('mouseout', (e) => {
     const node = asHostElement(e.target)?.closest('.latm-cal-item')
     if (node && !node.contains(asHostElement(e.relatedTarget))) tooltip.hide()
   })
-}
-
-function ticketOf(node: Element): string {
-  return node.getAttribute('data-latm-task-ticket') ?? node.getAttribute('data-latm-project-ticket') ?? ''
-}
-
-function byTicket(items: readonly PlacedItem[]): (ticket: string) => PlacedItem | undefined {
-  const map = new Map(items.map((item) => [item.entity.ticketId, item]))
-  return (ticket) => map.get(ticket)
 }
 
 /** The items shown on `day`, as Month view orders them. */
@@ -432,7 +429,7 @@ function openDayPopover(
   const tooltip = new EntityTooltip(doc, 'calendar-tooltip')
   const list = el(doc, 'div', 'latm-cal-day-list')
   pop.appendChild(list)
-  bindItemEvents(list, ctx, tooltip, (ticket) => byTicket(current)(ticket), close)
+  bindItemEvents(list, ctx, tooltip, close)
 
   const fill = () => {
     tooltip.hide()
@@ -442,6 +439,8 @@ function openDayPopover(
     )
   }
   const markTrigger = (open: boolean) => {
+    // A day whose `+N more` is gone only positions the list: a click there is one outside it.
+    if (!trigger.hasAttribute(DAY_ATTR)) return
     trigger.toggleAttribute(DAY_OPEN_ATTR, open)
     if (trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', String(open))
   }
@@ -493,19 +492,21 @@ function onceAttached(node: HTMLElement, fn: () => void): void {
     })
 }
 
-/** What has keyboard focus in `container`, as a selector for its successor after a render. */
+/** What has keyboard focus in `container`; the returned function focuses its successor after a render. */
 function captureFocus(container: HTMLElement): (() => void) | null {
   const active = asHostElement(container.ownerDocument.activeElement)
   if (!active || !container.contains(active)) return null
+  const focus = (node: HTMLElement | null | undefined) => node?.focus({ preventScroll: true })
   const action = active.getAttribute(ACTION_ATTR)
-  const item = active.closest('.latm-cal-item')
-  const selector = action
-    ? `[${ACTION_ATTR}="${action}"]`
-    : item &&
-      `.latm-cal-item:is([data-latm-task-ticket="${ticketOf(item)}"], [data-latm-project-ticket="${ticketOf(item)}"]) ` +
-        `.${active.classList.contains('latm-cal-status') ? 'latm-cal-status' : 'latm-cal-title'}`
-  if (!selector) return null
-  return () => container.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true })
+  if (action) return () => focus(container.querySelector<HTMLElement>(`[${ACTION_ATTR}="${action}"]`))
+  const node = active.closest('.latm-cal-item')
+  const id = node && itemOf.get(node)?.id
+  if (!id) return null
+  const control = active.classList.contains('latm-cal-status') ? '.latm-cal-status' : '.latm-cal-title'
+  return () => {
+    const next = Array.from(container.querySelectorAll('.latm-cal-item')).find((el) => itemOf.get(el)?.id === id)
+    focus(next?.querySelector<HTMLElement>(control))
+  }
 }
 
 /** Draws the calendar into `container`, replacing what `renderCalendarView` drew there before. */
@@ -527,7 +528,7 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
 
   const root = el(doc, 'div', 'latm-cal')
   root.setAttribute('data-latm-cal-mode', mode)
-  bindItemEvents(root, ctx, tooltip, byTicket(items))
+  bindItemEvents(root, ctx, tooltip)
 
   /** Per action, what a click on its button does. */
   const actions: Record<string, () => void> = {
@@ -535,15 +536,17 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
     next: () => goTo(stepCalendarAnchor(anchor, mode, 1)),
     today: () => {
       // Also scrolls the hours back to now.
-      state.scroll.hours = null
+      delete state.scroll.hours
       goTo(null)
     },
     unscheduled: () => {
       state.unscheduledOpen = !state.unscheduledOpen
+      delete state.scroll.drawer
       rerender()
     },
     'all-day': () => {
       state.allDayExpanded = !state.allDayExpanded
+      delete state.scroll.allDay
       rerender()
     },
     'mode-day': () => setMode('day'),
@@ -552,12 +555,14 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
   }
   const goTo = (day: number | null) => {
     state.anchorDay = day
+    delete state.scroll.allDay
     rerender()
   }
   const setMode = (next: CalendarMode) => {
     if (next === mode) return
     // Day and Week share the time of day, but not the columns.
     if (state.scroll.hours) state.scroll.hours.left = null
+    delete state.scroll.allDay
     opts.onModeChange(next)
   }
   root.addEventListener('click', (e) => {
@@ -616,7 +621,8 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
     defaultScroll = () => minutesToOffset(minutes, HOUR_HEIGHT)
   }
   main.appendChild(scroller)
-  if (state.unscheduledOpen) main.appendChild(renderDrawer(ctx, unscheduled, entityType))
+  const drawer = state.unscheduledOpen ? renderDrawer(ctx, unscheduled, entityType) : null
+  if (drawer) main.appendChild(drawer)
   root.append(toolbar, main)
 
   container.setAttribute(CALENDAR_ATTR, '')
@@ -624,23 +630,33 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
   container.replaceChildren(root)
   shownIn.set(state, container)
 
-  const kind: ScrollKind = mode === 'month' ? 'month' : 'hours'
-  const applyScroll = () => {
-    const saved = state.scroll[kind]
-    scroller.scrollTop = saved?.top ?? defaultScroll()
-    scroller.scrollLeft = saved?.left ?? leftOfToday(scroller)
+  /** Remembers where `node` is scrolled to; the returned function scrolls it back there. */
+  const keepScroll = (node: HTMLElement, kind: ScrollKind, start: { top: () => number; left: () => number }) => {
+    node.addEventListener(
+      'scroll',
+      () => {
+        tooltip.hide()
+        const saved = (state.scroll[kind] ??= { top: null, left: null })
+        // A direction it does not scroll in, as at full height, reads 0: that must not replace the position.
+        if (node.scrollHeight > node.clientHeight) saved.top = node.scrollTop
+        if (node.scrollWidth > node.clientWidth) saved.left = node.scrollLeft
+      },
+      { passive: true }
+    )
+    return () => {
+      node.scrollTop = state.scroll[kind]?.top ?? start.top()
+      node.scrollLeft = state.scroll[kind]?.left ?? start.left()
+    }
   }
+  const atStart = { top: () => 0, left: () => 0 }
+  const allDayGrid = scroller.querySelector<HTMLElement>('.latm-cal-all-day-grid')
+  const restores = [
+    keepScroll(scroller, mode === 'month' ? 'month' : 'hours', { top: defaultScroll, left: () => leftOfToday(scroller) }),
+    ...(drawer ? [keepScroll(drawer, 'drawer', atStart)] : []),
+    ...(allDayGrid ? [keepScroll(allDayGrid, 'allDay', atStart)] : []),
+  ]
+  const applyScroll = () => restores.forEach((restore) => restore())
   scrollers.set(scroller, applyScroll)
-  scroller.addEventListener(
-    'scroll',
-    () => {
-      tooltip.hide()
-      // A calendar at full height does not scroll: its zeros must not replace the position.
-      if (scroller.scrollHeight <= scroller.clientHeight && scroller.scrollWidth <= scroller.clientWidth) return
-      state.scroll[kind] = { top: scroller.scrollTop, left: scroller.scrollLeft }
-    },
-    { passive: true }
-  )
   onceAttached(scroller, () => {
     applyScroll()
     syncDayPopover(state, items, root)

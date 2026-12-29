@@ -10,6 +10,22 @@ export type TooltipRow = [key: string, value: string | HTMLElement, warn?: boole
 export type TooltipLine = TooltipRow | HTMLElement
 
 const SHOW_DELAY_MS = 350
+/** How far below the pointer, and at most right of the card's left edge the pointer may be. */
+const POINTER_GAP_PX = 20
+const POINTER_INSET_PX = 160
+
+/**
+ * Where the card goes: below the element, at its left edge. An element can be much larger than the
+ * card (a long Calendar item, partly scrolled away), so with `pointer` it stays near that.
+ */
+export function tooltipPosition(
+  rect: { left: number; bottom: number },
+  pointer?: { x: number; y: number }
+): { left: number; top: number } {
+  const top = rect.bottom + 6
+  if (!pointer) return { left: rect.left, top }
+  return { left: Math.max(rect.left, pointer.x - POINTER_INSET_PX), top: Math.min(top, pointer.y + POINTER_GAP_PX) }
+}
 
 export class EntityTooltip {
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -21,13 +37,17 @@ export class EntityTooltip {
     private readonly mount: string
   ) {}
 
-  /** Shows `getLines()`, read once the delay is over; `null` shows nothing. */
-  schedule(anchor: HTMLElement, getLines: () => TooltipLine[] | null): void {
+  /** Shows `getLines()`, read once the delay is over; `null` shows nothing. `pointer`: see `tooltipPosition`. */
+  schedule(
+    anchor: HTMLElement,
+    getLines: () => TooltipLine[] | null,
+    pointer?: { x: number; y: number }
+  ): void {
     this.hide()
     this.timer = setTimeout(() => {
       this.timer = null
       const lines = getLines()
-      if (lines && anchor.isConnected) this.show(anchor, lines)
+      if (lines && anchor.isConnected) this.show(anchor, lines, pointer)
     }, SHOW_DELAY_MS)
   }
 
@@ -38,7 +58,7 @@ export class EntityTooltip {
     this.el = null
   }
 
-  private show(anchor: HTMLElement, lines: TooltipLine[]): void {
+  private show(anchor: HTMLElement, lines: TooltipLine[], pointer?: { x: number; y: number }): void {
     const tip = this.doc.createElement('div')
     tip.className = 'latm-tooltip forbid-edit'
     tip.setAttribute('data-latm-mount', this.mount)
@@ -60,9 +80,9 @@ export class EntityTooltip {
       row.append(label, val)
       tip.appendChild(row)
     }
-    const rect = anchor.getBoundingClientRect()
-    tip.style.left = `${rect.left}px`
-    tip.style.top = `${rect.bottom + 6}px`
+    const { left, top } = tooltipPosition(anchor.getBoundingClientRect(), pointer)
+    tip.style.left = `${left}px`
+    tip.style.top = `${top}px`
     this.doc.body.appendChild(tip)
     keepInViewport(this.doc, tip)
     this.el = tip

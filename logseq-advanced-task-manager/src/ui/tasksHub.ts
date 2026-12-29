@@ -104,6 +104,7 @@ import {
 import { asHostElement, isPointerClick } from './dom'
 import {
   clearGroupedListResources,
+  emptyGroupedList,
   type GroupedListOptions,
   patchGroupedList,
   renderGroupedList,
@@ -1954,8 +1955,7 @@ function renderTasksPane(
       renderGroupedList(listBody, ctx, buildListOptions(activeTaskViewMode))
       return
     }
-    clearGroupedListResources(listBody)
-    listBody.replaceChildren()
+    emptyGroupedList(listBody)
     // The Calendar has no selection: one kept would come back with the List.
     state.selectedTasks?.clear()
     if (state.selectionAnchor) state.selectionAnchor.current = null

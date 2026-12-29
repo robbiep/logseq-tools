@@ -7,6 +7,7 @@ import type { PluginSettings, ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { clearEntityHeaderControllers } from '../ui/entityHeaderShell'
+import { tooltipPosition } from '../ui/entityTooltip'
 import { closeAllPopovers, closePopoversAnchoredIn } from '../ui/popoverManager'
 import { renderProjectHeader } from '../ui/projectHeader'
 import { renderTaskHeader } from '../ui/taskHeader'
@@ -146,6 +147,16 @@ describe('choosing the Calendar', () => {
     renderHub({ taskViewMode: 'list', selectedTasks: new Set([focus.lowerName]) })
     click('[data-latm-task-view="calendar"]')
     expect(state.selectedTasks?.size).toBe(0)
+  })
+
+  it('leaves Escape to the search once that selection is gone', () => {
+    renderHub({ taskViewMode: 'list', selectedTasks: new Set([focus.lowerName]) })
+    state.filter.search = 'focus'
+    renderTasksHub(container, ctx, state)
+    expect(q('.latm-has-selection')).not.toBeNull()
+    click('[data-latm-task-view="calendar"]')
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    expect(state.filter.search).toBe('')
   })
 })
 
@@ -339,6 +350,38 @@ describe('the list of a full day', () => {
     expect(popover()).not.toBeNull()
   })
 
+  it('closes before a dialog its items open, but not for their other menu entries', () => {
+    const choose = (id: string) => {
+      const item = itemIn('[data-latm-mount="calendar-day-popover"]', 'T-30')
+      item.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
+      click(`[data-latm-menu-item="${id}"]`)
+    }
+    openDay()
+    choose('clone')
+    expect(popover()).not.toBeNull()
+    choose('delete')
+    expect(popover()).toBeNull()
+    expect(ctx.openConfirmDeleteTask).toHaveBeenCalledTimes(1)
+    openDay()
+    choose('convert-page')
+    expect(popover()).toBeNull()
+    expect(q('.latm-modal-backdrop')).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(q('.latm-modal-backdrop')).toBeNull()
+  })
+
+  it('closes on a click on its own day once that shows no "+N more"', async () => {
+    openDay()
+    vi.advanceTimersByTime(1)
+    for (const t of full.slice(0, 3)) ctx.store.upsertLocalEntity({ ...t, due: null })
+    renderTasksHub(container, ctx, state)
+    await settled()
+    expect(q('[data-latm-cal-day]')).toBeNull()
+    expect(tickets(popover())).toHaveLength(4)
+    q('[data-latm-cal-cell][aria-current="date"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(popover()).toBeNull()
+  })
+
   it('closes when the page it was opened from goes away', () => {
     openDay()
     closePopoversAnchoredIn(container)
@@ -411,12 +454,105 @@ describe('item interactions', () => {
     expect(pill.hasAttribute('inert')).toBe(true)
   })
 
+  it('acts on the item clicked when tasks share a ticket ID', () => {
+    const [alpha, beta] = ['Alpha', 'Beta'].map((name) => task(7, name, { due: 'Dec 28th, 2026' }))
+    setup([alpha, beta, ...extra])
+    renderHub({ calendarMode: 'month' })
+    click('[data-latm-cal-day]')
+    for (const root of ['.latm-cal-month', '[data-latm-mount="calendar-day-popover"]']) {
+      for (const record of [beta, alpha]) {
+        const item = Array.from(document.querySelectorAll<HTMLElement>(`${root} .latm-cal-item`)).find((node) =>
+          node.textContent.includes(record.title)
+        )!
+        item.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+        expect(ctx.openPage).toHaveBeenLastCalledWith(record.originalName, true)
+      }
+    }
+    // Midnight draws the calendar again in place, which keeps the focus.
+    const titleButton = Array.from(document.querySelectorAll<HTMLElement>('.latm-cal-month .latm-cal-title')).find(
+      (node) => node.textContent === 'Beta'
+    )!
+    titleButton.focus()
+    vi.advanceTimersByTime(14 * 3_600_000)
+    expect(titleButton.isConnected).toBe(false)
+    expect(document.activeElement!.textContent).toBe('Beta')
+  })
+
+  it('gives the focus back to an item whose menu was opened with the keyboard', () => {
+    renderHub()
+    const item = itemIn('.latm-cal', 'T-1')
+    const leaveMenu = (button: number) => {
+      // Chromium also reports a position for the menu key.
+      item.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 9, clientY: 9, button }))
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      return document.activeElement
+    }
+    expect(leaveMenu(2)).not.toBe(item)
+    expect(leaveMenu(0)).toBe(item)
+  })
+
   it('names a project without a page in the hover card', () => {
     setup([task(6, 'Orphan', { due: 'Dec 28th, 2026', project: 'Projects/Gone' })])
     renderHub()
     itemIn('.latm-cal', 'T-6').dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
     vi.advanceTimersByTime(400)
     expect(q('[data-latm-mount="calendar-tooltip"]')!.textContent).toContain('ProjectProjects/Gone')
+  })
+})
+
+describe('scroll positions', () => {
+  /** jsdom has no layout: `node` overflows in the given directions. */
+  const overflow = (node: HTMLElement, { y, x }: { y: boolean; x: boolean }) => {
+    Object.defineProperties(node, {
+      clientHeight: { value: 100, configurable: true },
+      scrollHeight: { value: y ? 1000 : 100, configurable: true },
+      clientWidth: { value: 100, configurable: true },
+      scrollWidth: { value: x ? 1000 : 100, configurable: true },
+    })
+  }
+  const scrollTo = (node: HTMLElement, top: number, left = 0) => {
+    node.scrollTop = top
+    node.scrollLeft = left
+    node.dispatchEvent(new Event('scroll'))
+  }
+  const hours = () => q('[data-latm-cal-scroll]')!
+
+  it('keeps the time of day while the calendar only scrolls sideways', async () => {
+    renderHub()
+    overflow(hours(), { y: true, x: true })
+    scrollTo(hours(), 432, 20)
+    overflow(hours(), { y: false, x: true })
+    scrollTo(hours(), 0, 50)
+    renderTasksHub(container, ctx, state)
+    await settled()
+    expect([hours().scrollTop, hours().scrollLeft]).toEqual([432, 50])
+  })
+
+  it('keeps the Unscheduled drawer and the expanded All-day strip where they are', async () => {
+    setup([...TASKS, ...Array.from({ length: 5 }, (_, i) => task(50 + i, `Item ${i}`, { due: 'Dec 28th, 2026' }))])
+    renderHub()
+    action('unscheduled')
+    action('all-day')
+    const parts = () => [q('[data-latm-cal-unscheduled]')!, q('.latm-cal-all-day-grid')!]
+    parts().forEach((node, i) => {
+      overflow(node, { y: true, x: false })
+      scrollTo(node, 60 + i)
+    })
+    renderTasksHub(container, ctx, state)
+    await settled()
+    expect(parts().map((node) => node.scrollTop)).toEqual([60, 61])
+    // Other days have other items.
+    action('next')
+    action('prev')
+    expect(parts().map((node) => node.scrollTop)).toEqual([60, 0])
+  })
+})
+
+describe('tooltipPosition', () => {
+  it('is below the item, but never far from the pointer', () => {
+    expect(tooltipPosition({ left: 100, bottom: 200 })).toEqual({ left: 100, top: 206 })
+    expect(tooltipPosition({ left: 100, bottom: 200 }, { x: 150, y: 195 })).toEqual({ left: 100, top: 206 })
+    expect(tooltipPosition({ left: 100, bottom: 2000 }, { x: 900, y: 300 })).toEqual({ left: 740, top: 320 })
   })
 })
 
@@ -482,11 +618,15 @@ describe('on detail pages', () => {
       if (kind === 'project') renderProjectHeader(container, ctx, project, view)
       else renderTaskHeader(container, ctx, parent, view)
     }
+    ui.selectedTasks = new Set([focus.lowerName])
     render()
+    expect(q('.latm-has-selection')).not.toBeNull()
     click('[data-latm-tasks-display-btn]')
     click('[data-latm-task-layout-opt="calendar"]')
     expect(tickets(q('.latm-cal-hours'))).toEqual(['T-1', 'T-2'])
     expect(q('.latm-task-row')).toBeNull()
+    // It would keep Escape from the section's search.
+    expect(q('.latm-has-selection')).toBeNull()
 
     action('mode-day')
     action('next')

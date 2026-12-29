@@ -77,6 +77,8 @@ interface MenuItem {
   checked?: boolean
   /** `run` swaps the menu's content instead of closing it (`submenu` shows a right arrow). */
   nav?: 'submenu' | 'back'
+  /** `run` opens a modal, which the popover the trigger is in (a Calendar day's list) would cover. */
+  opensModal?: boolean
   run: (entity: EntityRecord) => void
 }
 
@@ -246,6 +248,7 @@ export function openEntityContextMenu(
       e.preventDefault()
       e.stopPropagation()
       if (!item.nav) close()
+      if (item.opensModal) closeAllPopovers()
       item.run(latestEntity(ctx, entity))
     })
     return btn
@@ -361,6 +364,7 @@ export function openEntityContextMenu(
       id: `convert-${target}`,
       label: `Convert to ${label}`,
       icon: createUiIcon(doc, icon, 14),
+      opensModal: target === 'page',
       run: (e) => (target === 'page' ? confirmConvertToPage(ctx, e) : convertEntity(ctx, e, target)),
     })
     const convert = [
@@ -374,6 +378,7 @@ export function openEntityContextMenu(
       label: 'Delete',
       icon: createUiIcon(doc, 'trash', 14),
       danger: true,
+      opensModal: true,
       run: (e) => {
         // From a list the open page is not the deleted one, so it stays open.
         const deleteOpts = { keepRoute: !opts.onEntityPage }

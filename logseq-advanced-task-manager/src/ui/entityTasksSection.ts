@@ -23,6 +23,7 @@ import { bindGroupScrollSync } from './groupScrollSync'
 import {
   captureQuickAddInputs,
   clearGroupedListResources,
+  emptyGroupedList,
   patchGroupedList,
   renderGroupedList,
   type GroupedListOptions,
@@ -726,8 +727,7 @@ export function createEntityTasksSection(ctx: UiContext, opts: EntityTasksSectio
       syncTaskDisplayButton(displayBtn, sortDot, live.view, defs)
     }
     const renderCalendar = () => {
-      clearGroupedListResources(listWrap)
-      listWrap.replaceChildren()
+      emptyGroupedList(listWrap)
       // The Calendar has no selection: one kept would come back with the List.
       bulkBarHost.replaceChildren()
       bulkBarHost.style.display = 'none'
