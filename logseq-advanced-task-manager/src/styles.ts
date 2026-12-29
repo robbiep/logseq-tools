@@ -5726,10 +5726,16 @@ ${tableLayoutCss()}
   flex-shrink: 0;
 }
 
-/* Recents rows (T-21320) are native \`justify-between\` flex links: keep the pill next to the page
-   icon. It shrinks with the sidebar, cutting the title (.latm-pill). */
+/* Recents rows (T-21320) are native \`justify-between\` flex links: keep the pill at the row's
+   start. It shrinks with the sidebar, cutting the title (.latm-pill). */
 .latm-recent-pill {
   margin: 0 auto 0 0;
+}
+
+/* The pill takes the page icon's place (T-21330), so it starts where other rows' icons do. Tied to
+   the pill being in the row, so the icon goes and comes back with it. */
+#left-sidebar .recent-item a:has(> .latm-recent-pill) > .page-icon {
+  display: none;
 }
 
 /* Logseq's ••• button, shown on hover, is absolutely positioned over the last ~34px of the row,
