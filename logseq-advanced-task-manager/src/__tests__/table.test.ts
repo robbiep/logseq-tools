@@ -22,6 +22,8 @@ describe('shared table layouts (U-53)', () => {
   it('lists each table’s columns, sharing Name/Status/Priority/Date/Labels', () => {
     expect(TABLE_LAYOUTS.task).toEqual(['name', 'status', 'priority', 'project', 'date', 'labels'])
     expect(TABLE_LAYOUTS['task-no-project']).toEqual(['name', 'status', 'priority', 'date', 'labels'])
+    expect(TABLE_LAYOUTS['task-flat']).toEqual(['name', 'status', 'priority', 'parent', 'project', 'date', 'labels'])
+    expect(TABLE_LAYOUTS['task-flat-no-project']).toEqual(['name', 'status', 'priority', 'parent', 'date', 'labels'])
     expect(TABLE_LAYOUTS.project).toEqual(['name', 'status', 'priority', 'progress', 'date', 'labels'])
   })
 

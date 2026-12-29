@@ -27,7 +27,7 @@
  * **Cells.** `createTable*Cell` build the shared cell presentation and return the cell plus its
  * clickable control(s). Callers wire the controls: Tasks rows tag it with `data-latm-row-action`
  * (delegated listeners in `groupedList.ts`), Projects rows bind the F1.6.1 entity dialogs
- * directly. Entity-specific cells (the Tasks Project pill) go in `createTableCell(doc, kind)`.
+ * directly. Entity-specific cells (the Tasks Parent and Project pills) go in `createTableCell(doc, kind)`.
  */
 
 import type { ProgressStats } from '../model/hierarchy'
@@ -39,7 +39,7 @@ import { fitLabelPills, getLabelTextMeasurer, type LabelFitMetrics } from './lab
 import { createLabelsMoreButton, createRowLabelPill } from './metaPill'
 import { createTicketColumn } from './ticketColumn'
 
-export type TableColumnKind = 'name' | 'status' | 'priority' | 'project' | 'progress' | 'date' | 'labels'
+export type TableColumnKind = 'name' | 'status' | 'priority' | 'parent' | 'project' | 'progress' | 'date' | 'labels'
 
 /**
  * Grid track and its minimum width (px) per column kind. The labels width is also the room the
@@ -49,6 +49,7 @@ export const TABLE_COLUMN_WIDTHS: Readonly<Record<TableColumnKind, { track: stri
   name: { track: 'minmax(360px, 1fr)', minPx: 360 },
   status: { track: '160px', minPx: 160 },
   priority: { track: '74px', minPx: 74 },
+  parent: { track: '154px', minPx: 154 },
   project: { track: '154px', minPx: 154 },
   progress: { track: '118px', minPx: 118 },
   // Fits a range with times on both sides (`Dec 28, 14:00 → Dec 29, 11:00`).
@@ -81,11 +82,14 @@ export const TABLE_LABEL_METRICS: LabelFitMetrics = {
 
 /**
  * Column sets of the tables. `task-no-project` is the Tasks table where the Project column is
- * hidden (Project pages, grouped by project).
+ * hidden (Project pages, grouped by project). The `task-flat` pair is the Tasks table of a flat
+ * list (Display → Subtasks → Flat), whose Parent column stands in for the nesting (T-21325).
  */
 export const TABLE_LAYOUTS = {
   task: ['name', 'status', 'priority', 'project', 'date', 'labels'],
   'task-no-project': ['name', 'status', 'priority', 'date', 'labels'],
+  'task-flat': ['name', 'status', 'priority', 'parent', 'project', 'date', 'labels'],
+  'task-flat-no-project': ['name', 'status', 'priority', 'parent', 'date', 'labels'],
   project: ['name', 'status', 'priority', 'progress', 'date', 'labels'],
 } as const satisfies Record<string, readonly TableColumnKind[]>
 
@@ -135,6 +139,7 @@ export interface TableHeaderLabels {
 const FIXED_HEADER_LABELS: Readonly<Record<Exclude<TableColumnKind, 'name' | 'date'>, string>> = {
   status: 'Status',
   priority: 'Priority',
+  parent: 'Parent',
   project: 'Project',
   progress: 'Progress',
   labels: 'Labels',
