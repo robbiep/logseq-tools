@@ -33,8 +33,11 @@ function openLinkContextMenu(ctx: UiContext, link: HTMLElement, url: string, e: 
     { mount: 'link-context-menu' }
   )
   pop.setAttribute('role', 'menu')
+  // Scrolls, unlike other menus: a cut-off Text value scrolls back to its start when its link loses
+  // the focus to the menu (`createLinkedTextValue`), which can hide the link.
+  const focusLink = () => link.focus()
   const returnFocus = () => {
-    if (!fromPointer) link.focus({ preventScroll: true })
+    if (!fromPointer) focusLink()
   }
 
   const copy = doc.createElement('button')
@@ -64,7 +67,7 @@ function openLinkContextMenu(ctx: UiContext, link: HTMLElement, url: string, e: 
     if (ev.key === 'Tab') {
       ev.preventDefault()
       close()
-      link.focus({ preventScroll: true })
+      focusLink()
     } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
       // The only item keeps the focus; the page must not scroll.
       ev.preventDefault()
