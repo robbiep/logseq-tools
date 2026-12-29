@@ -277,6 +277,8 @@ export function sanitizeCustomPropertyDefs(raw: unknown): CustomPropertyDef[] {
       if (pageFilter) def.pageFilter = pageFilter
       if (rec.multiple === true) def.multiple = true
     }
+    // Only the non-default is stored, so definitions saved before T-21318 stay as they are.
+    if (rec.hideWhenEmpty === false) def.hideWhenEmpty = false
     out.push(def)
   }
   return out
@@ -430,7 +432,10 @@ export interface EntityCustomPropertyRow {
   unmapped: boolean
   /** The raw Block 1 value (`null` when unset). */
   raw: string | null
-  /** Collapsed behind the table's `+ N empty` toggle (`isCustomPropertyValueEmpty`). */
+  /**
+   * Holds no value (`isCustomPropertyValueEmpty`): collapsed behind the table's `+ N empty` toggle
+   * unless `def.hideWhenEmpty` is `false`.
+   */
   empty: boolean
 }
 

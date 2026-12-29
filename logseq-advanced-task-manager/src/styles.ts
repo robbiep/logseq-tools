@@ -7646,11 +7646,16 @@ ${tableLayoutCss()}
   color: #fff;
 }
 
-.latm-cprop-node-multiple {
+.latm-cprop-check {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   white-space: nowrap;
+}
+
+/* Only the box and its text are clickable, not the rest of the card's width. */
+.latm-cprop-card > .latm-cprop-check {
+  align-self: flex-start;
 }
 
 .latm-cprop-page-filter {
