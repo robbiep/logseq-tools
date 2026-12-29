@@ -124,8 +124,9 @@ describe('unified Properties table (RED-2)', () => {
         'Dates',
         'Labels',
       ])
-      // Hairline divider between the built-in and the custom sections.
-      expect(builtIn.nextElementSibling?.classList.contains('latm-props-divider')).toBe(true)
+      // Below the divider: the built-in rows without a header pill, then the custom ones.
+      expect(builtIn.nextElementSibling?.getAttribute('role')).toBe('separator')
+      expect(rowKeys(table).slice(5, 7)).toEqual(['parent', 'cprop:url'])
 
       // Populated custom rows in definition order, then the unmapped Text property (U-43);
       // the empty date and the unchecked checkbox are collapsed.
@@ -153,9 +154,15 @@ describe('unified Properties table (RED-2)', () => {
       expect(toggle(table)!.textContent).toBe('+ 6 empty')
     })
 
-    it('has no divider or toggle when no custom property applies', () => {
+    it('has nothing below the pill properties of a Project when no custom property applies', () => {
       ctx.store.updateGraphState({ customProperties: [] }, { persist: false })
-      const table = render({ ...task, customProperties: {} })
+      // A Task keeps the divider for its Parent row.
+      const taskTable = render({ ...task, customProperties: {} })
+      expect(taskTable.querySelector('[role="separator"]')).toBeTruthy()
+      expect(rowKeys(taskTable).at(-1)).toBe('parent')
+      expect(toggle(taskTable)).toBeNull()
+
+      const table = render({ ...project, customProperties: {} })
       expect(table.querySelector('.latm-props-divider')).toBeNull()
       expect(table.querySelector('[data-latm-props-custom]')).toBeNull()
       expect(toggle(table)).toBeNull()

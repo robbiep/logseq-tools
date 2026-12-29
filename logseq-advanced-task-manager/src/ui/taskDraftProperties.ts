@@ -14,6 +14,8 @@ import {
   listEntityCustomPropertyRows,
   serializeCustomPropertyValue,
 } from '../model/customProperties'
+import { getParentTaskCandidates } from '../model/query'
+import { parentOutsideProjectWarning } from '../model/taskLinks'
 import type { TaskCreationDefaults, TaskRecord } from '../model/types'
 import { getDefaultStatusName } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
@@ -28,8 +30,10 @@ import {
   type BuiltInPropertyRow,
   type PropertyRowEditors,
 } from './entityPropertiesTable'
+import { latestEntity } from './entityPropertyDialogs'
 import { labelColorSaver } from './labelColorPalette'
 import { labelEditHandlers } from './optionEditActions'
+import { openParentTaskPicker } from './parentTaskPicker'
 import { createProjectInline, openLabelsPicker, openPriorityPicker, openProjectPicker } from './pickers'
 import { togglePicker } from './pickerToggle'
 import { toAnchorRect } from './popoverPosition'
@@ -84,6 +88,18 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
     render()
   }
 
+  /** Like `assignParentTask` on a saved task: the draft takes the parent's project, and keeps its own when cleared. */
+  const setParent = (parent: TaskRecord | null) => {
+    if (!parent) {
+      update({ parentTask: null })
+      return
+    }
+    // Looked up again: it may have been renamed or deleted while the picker was open.
+    const target = store.getTask(latestEntity(ctx, parent).originalName)
+    if (target) update({ parentTask: target.originalName, project: target.project })
+    else ctx.showToast('Could not set the parent: the task no longer exists.', 'warning')
+  }
+
   const openPicker: Record<BuiltInPropertyRow, (anchor: HTMLElement, e: MouseEvent) => void> = {
     status: (anchor) =>
       openStatusPopover(doc, toAnchorRect(anchor), {
@@ -108,6 +124,15 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
               if (created) update({ project: created.originalName })
             })
           ),
+      }),
+    parent: (anchor) =>
+      openParentTaskPicker(doc, toAnchorRect(anchor), {
+        // The new task has no subtasks yet, so any task can be its parent.
+        tasks: getParentTaskCandidates(store.getAllTasks(), [], store.settings),
+        currentParent: draft.parentTask,
+        settings: store.settings,
+        warningFor: (parent) => parentOutsideProjectWarning([draft], latestEntity(ctx, parent)),
+        onSelect: setParent,
       }),
     dates: (anchor, e) => {
       const fields = dateRangeFieldsFor('task')
