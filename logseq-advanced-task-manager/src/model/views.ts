@@ -335,12 +335,9 @@ export function toRowLayout<T extends ProjectViewMode>(viewMode: T): Exclude<T, 
   return isDateLayout(viewMode) ? 'list' : (viewMode as Exclude<T, 'calendar' | 'timeline'>)
 }
 
-/** The layout `viewMode` is drawn as in a list that has the Calendar, or not (`hasCalendar`). */
-export function toShownLayout<T extends ProjectViewMode>(
-  viewMode: T,
-  hasCalendar: boolean
-): Exclude<T, 'calendar' | 'timeline'> | 'list' | 'calendar' {
-  return hasCalendar && viewMode === 'calendar' ? 'calendar' : toRowLayout(viewMode)
+/** The layout `viewMode` is drawn as in a list that has the Calendar and Timeline, or not. */
+export function toShownLayout<T extends ProjectViewMode>(viewMode: T, hasDateLayouts: boolean): T | 'list' {
+  return hasDateLayouts ? viewMode : toRowLayout(viewMode)
 }
 
 export function createSavedViewFromState(

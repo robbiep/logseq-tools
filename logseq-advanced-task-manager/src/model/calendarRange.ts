@@ -57,8 +57,14 @@ export function calendarTitle(mode: CalendarMode, anchor: number, startOfWeek = 
     return getMonthTitle(date.getFullYear(), date.getMonth())
   }
   const { firstDay, dayCount } = visibleDays(mode, anchor, startOfWeek)
+  return dayRangeTitle(firstDay, firstDay + dayCount - 1)
+}
+
+/** `Dec 28, 2026 – Jan 3, 2027`, without repeating the year or month; a single day as `calendarDayTitle`. */
+export function dayRangeTitle(firstDay: number, lastDay: number): string {
+  if (firstDay === lastDay) return calendarDayTitle(firstDay)
   const first = fromDayNumber(firstDay)
-  const last = fromDayNumber(firstDay + dayCount - 1)
+  const last = fromDayNumber(lastDay)
   const sameYear = first.getFullYear() === last.getFullYear()
   const sameMonth = sameYear && first.getMonth() === last.getMonth()
   const from = formatLogseqDate(first, sameYear ? 'MMM d' : 'MMM d, yyyy')

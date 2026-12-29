@@ -9,6 +9,7 @@ import { deriveEntityListCreationDefaults, type EntityListView } from '../model/
 import { filterTasksForEntityList } from '../model/query'
 import type { EntityRecord, EntityType, FilterState, ProjectRecord, TaskRecord } from '../model/types'
 import type { CalendarViewState } from './calendarView'
+import type { TimelineViewState } from './timelineView'
 import type { UiContext } from './context'
 import type { GroupedListOptions } from './groupedList'
 import { handleTaskListReorder } from './sortUi'
@@ -35,6 +36,8 @@ export interface EntityTaskListUiState {
   selectionAnchor?: { current: string | null }
   /** Where the Calendar layout is (day, scroll position, drawer). */
   calendar?: CalendarViewState
+  /** Where the Timeline layout is. */
+  timeline?: TimelineViewState
 }
 
 /** What the page's list is about, before any filter. Read again for every list render. */

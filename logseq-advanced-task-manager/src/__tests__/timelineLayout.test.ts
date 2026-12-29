@@ -100,7 +100,7 @@ describe('buildTimelineHeader', () => {
   it('has months over days at Day zoom', () => {
     const header = buildTimelineHeader(DAY + 2, DAY + 5, 'day')
     expect(summary(header.major)).toEqual([['December 2026', 2, 3], ['January 2027', 4, 5]])
-    expect(header.minor.map((t) => t.label)).toEqual(['30', '31', '1', '2'])
+    expect(header.minor.map((t) => t.label)).toEqual(['Wed 30', 'Thu 31', 'Fri 1', 'Sat 2'])
   })
 
   it('has months over weeks at Week zoom, respecting the start of the week', () => {

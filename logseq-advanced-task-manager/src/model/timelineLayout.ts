@@ -21,6 +21,12 @@ import type { TimelineZoom } from './types'
 /** Width of a day at each zoom level, in px. */
 export const TIMELINE_DAY_WIDTH: Readonly<Record<TimelineZoom, number>> = { day: 160, week: 40, month: 8 }
 
+/** Both days included. */
+export interface DayRange {
+  startDay: number
+  endDay: number
+}
+
 export interface TimelineScale {
   zoom: TimelineZoom
   /** The day at offset 0 (`toDayNumber`). */
@@ -53,7 +59,7 @@ export function visibleDays(
   scale: TimelineScale,
   scrollLeft: number,
   viewportWidth: number
-): { startDay: number; endDay: number } {
+): DayRange {
   const startDay = scale.originDay + Math.floor(scrollLeft / scale.dayWidth)
   const endDay = scale.originDay + Math.ceil((scrollLeft + viewportWidth) / scale.dayWidth) - 1
   return { startDay, endDay: Math.max(startDay, endDay) }
@@ -117,9 +123,7 @@ export function layoutTimelineLane(
 }
 
 /** Days `startDay` to `endDay` (included) of a header cell, cut to the range asked for. */
-export interface TimelineTick {
-  startDay: number
-  endDay: number
+export interface TimelineTick extends DayRange {
   label: string
 }
 
@@ -129,7 +133,7 @@ export interface TimelineHeader {
   /** Days, weeks (labelled with their first day, even when that is cut off), or months. */
   minor: TimelineTick[]
   /** Runs of Saturdays and Sundays to shade; none at Month zoom. */
-  weekends: Array<{ startDay: number; endDay: number }>
+  weekends: DayRange[]
 }
 
 const startOfMonth = (day: number) => {
@@ -182,7 +186,10 @@ export function buildTimelineHeader(
   }
   return {
     major: buildTicks(startDay, endDay, startOfMonth, 'MMMM yyyy'),
-    minor: buildTicks(startDay, endDay, zoom === 'day' ? (day) => day : (day) => startOfWeekDay(day, startOfWeek), 'd'),
+    minor:
+      zoom === 'day'
+        ? buildTicks(startDay, endDay, (day) => day, 'E d')
+        : buildTicks(startDay, endDay, (day) => startOfWeekDay(day, startOfWeek), 'd'),
     weekends,
   }
 }

@@ -114,7 +114,13 @@ import {
   type TableHeaderLead,
   type TableLayoutId,
 } from './table'
-import { appendRichTitle } from './richTitle'
+import {
+  createGroupAddButton,
+  createGroupIcon,
+  createGroupToggle,
+  createProgressBar,
+  createProjectHeading,
+} from './groupHeader'
 import { openStatusPopover } from './statusPopover'
 import { sanitizeTitleForPageName } from '../model/naming'
 
@@ -191,6 +197,11 @@ export function emptyGroupedList(container: HTMLElement): void {
   // Left on, it would keep `Esc` from the search (`isEscapeClaimed`).
   container.classList.remove('latm-has-selection', 'latm-selection-row-click')
   container.replaceChildren()
+}
+
+/** The tasks that match the view, without those listed only to show where a match belongs. */
+export function matchingTasks({ tasks, primaryLowerNames }: GroupedListOptions): TaskRecord[] {
+  return primaryLowerNames ? tasks.filter((t) => primaryLowerNames.has(t.lowerName)) : tasks
 }
 
 export interface ReorderTasksRequest {
@@ -1013,16 +1024,7 @@ export function renderGroupedList(
     let groupCountEl: HTMLElement | null = null
     let groupProgressEls: RenderedGroupEntry['progressEls'] = null
     /** What a task added to this group starts with. */
-    const getNewTaskDefaults = () => ({
-      ...getGroupDefaults(
-        group,
-        opts.lockedProjectName ?? null,
-        settings,
-        opts.defaultStatusForQuickAdd,
-        opts.filterDefaults
-      ),
-      ...(rootParentOriginalName ? { parentTask: rootParentOriginalName } : {}),
-    })
+    const getNewTaskDefaults = () => getGroupTaskDefaults(group, opts, settings)
 
     const createGroupCheckbox = (): HTMLInputElement => {
       const chk = doc.createElement('input')
@@ -1054,18 +1056,7 @@ export function renderGroupedList(
         leftPart.appendChild(groupChk)
       }
 
-      const chevBtn = doc.createElement('button')
-      chevBtn.type = 'button'
-      chevBtn.className = 'latm-icon-btn latm-group-toggle forbid-edit'
-      chevBtn.setAttribute('aria-label', isCollapsed ? 'Expand group' : 'Collapse group')
-      chevBtn.appendChild(createUiIcon(doc, isCollapsed ? 'chevronRight' : 'chevronDown', 12))
-      chevBtn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      chevBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
+      const chevBtn = createGroupToggle(doc, isCollapsed, () => {
         if (opts.collapsedGroups.has(group.key)) {
           opts.collapsedGroups.delete(group.key)
         } else {
@@ -1089,60 +1080,16 @@ export function renderGroupedList(
         const proj = group.project
         const st = resolveStatusDefinition('project', proj.status, settings)
 
-        const statusBtn = doc.createElement('button')
-        statusBtn.type = 'button'
-        statusBtn.className = 'latm-pill-status-btn forbid-edit'
-        statusBtn.setAttribute('data-latm-picker', 'status')
-        statusBtn.title = `Project Status: ${st.name}`
-        statusBtn.appendChild(createStatusIcon(doc, st.icon, st.color, 14))
-        statusBtn.addEventListener('mousedown', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
-        statusBtn.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          openEntityStatusDialog(ctx, proj, statusBtn)
-        })
-
-        const ticket = doc.createElement('span')
-        ticket.className = 'latm-group-ticket'
-        ticket.textContent = proj.ticketId
-
-        const titleBtn = doc.createElement('button')
-        titleBtn.type = 'button'
-        titleBtn.className = 'latm-group-title-btn forbid-edit'
-        appendRichTitle(doc, titleBtn, proj.title, ctx.openPage)
-        titleBtn.addEventListener('mousedown', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        })
-        titleBtn.addEventListener('click', (e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          ctx.openPage(proj.originalName, e.shiftKey)
-        })
-
-        leftPart.append(ticket, statusBtn, titleBtn, countSpan)
+        const heading = createProjectHeading(ctx, proj)
+        leftPart.append(heading.ticket, heading.status, heading.title, countSpan)
 
         const prog = getProgressFromMap(
           (projectProgress ??= buildProjectProgressMap(allTasks, settings)),
           proj.lowerName
         )
-        const progWrap = doc.createElement('span')
-        progWrap.className = 'latm-progress-bar-wrap'
-        const track = doc.createElement('span')
-        track.className = 'latm-progress-track'
-        const fill = doc.createElement('span')
-        fill.className = 'latm-progress-fill'
-        fill.style.width = `${prog.percent}%`
-        track.appendChild(fill)
-        const cnt = doc.createElement('span')
-        cnt.className = 'latm-tabular-nums'
-        cnt.textContent = `${prog.completed}/${prog.total}`
-        progWrap.append(track, cnt)
-        groupProgressEls = { fill, count: cnt }
-        meta.appendChild(progWrap)
+        const progress = createProgressBar(doc, prog)
+        groupProgressEls = { fill: progress.fill, count: progress.count }
+        meta.appendChild(progress.el)
 
         // Start → Target (U-67), display only (the header toggles the group).
         const groupDates = { first: proj.startDate, second: proj.targetDate }
@@ -1162,37 +1109,14 @@ export function renderGroupedList(
           meta.appendChild(dueBadge)
         }
       } else {
-        let icon: Element
-        if (group.kind === 'statusGroup' && group.statusGroupDef) {
-          const groupId = group.statusGroupDef.id.toLowerCase()
-          const sample = settings.taskStatuses.find((s) => s.group.toLowerCase() === groupId)
-          icon = sample ? createStatusIcon(doc, sample.icon, sample.color, 14) : createUiIcon(doc, 'layers', 13)
-        } else if (group.kind === 'status' && group.statusDef) {
-          icon = createStatusIcon(doc, group.statusDef.icon, group.statusDef.color, 14)
-        } else if (group.kind === 'priority') icon = createPriorityIcon(doc, group.priority ?? null, 13)
-        else icon = createUiIcon(doc, 'tasks', 13)
         const lbl = doc.createElement('span')
         lbl.className = 'latm-group-label'
         lbl.textContent = group.label
-        leftPart.append(icon, lbl, countSpan)
+        leftPart.append(createGroupIcon(doc, 'task', group, settings), lbl, countSpan)
       }
 
-      const addBtn = doc.createElement('button')
-      addBtn.type = 'button'
-      addBtn.className = 'latm-icon-btn forbid-edit'
-      addBtn.title = `Add task to ${group.label}`
-      addBtn.appendChild(createUiIcon(doc, 'plus', 13))
-      addBtn.addEventListener('mousedown', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-      })
-      addBtn.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        // Never focuses the group's quick-add input: that would scroll the list to its bottom.
-        ctx.openCreateTaskModal(getNewTaskDefaults())
-      })
-      meta.appendChild(addBtn)
+      // Never focuses the group's quick-add input: that would scroll the list to its bottom.
+      meta.appendChild(createGroupAddButton(ctx, group.label, getNewTaskDefaults))
 
       header.append(leftPart, meta)
       groupEl.appendChild(header)
@@ -1507,14 +1431,17 @@ export function renderGroupedList(
   })
 }
 
-function getGroupDefaults(
+/** What a task added to `group` of the list `opts` describes starts with. */
+export function getGroupTaskDefaults(
   group: TaskGroup,
-  lockedProjectName: string | null,
-  settings: UiContext['store']['settings'],
-  defaultStatusForQuickAdd?: string,
-  filterDefaults?: TaskCreationDefaults
+  opts: Pick<
+    GroupedListOptions,
+    'lockedProjectName' | 'defaultStatusForQuickAdd' | 'filterDefaults' | 'rootParentTaskName'
+  >,
+  settings: UiContext['store']['settings']
 ): TaskCreationDefaults {
-  const defaults: TaskCreationDefaults = { ...filterDefaults }
+  const { lockedProjectName, defaultStatusForQuickAdd } = opts
+  const defaults: TaskCreationDefaults = { ...opts.filterDefaults }
   if (!defaults.status && defaultStatusForQuickAdd) {
     defaults.status = defaultStatusForQuickAdd
   }
@@ -1537,6 +1464,7 @@ function getGroupDefaults(
   } else if (group.kind === 'priority') {
     defaults.priority = group.priority ?? null
   }
+  if (opts.rootParentTaskName) defaults.parentTask = opts.rootParentTaskName
   return defaults
 }
 
