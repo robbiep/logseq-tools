@@ -122,6 +122,29 @@ afterEach(() => {
   cleanUpComments()
 })
 
+it('stays open while a link in a comment is copied from its right-click menu (T-21321)', async () => {
+  await mutations.addComment(BETA, 'See www.google.com/a')
+  await openPage(TASKS_HUB_PAGE_NAME)
+  await openComments('T-2')
+  const menu = () => document.querySelector('[data-latm-mount="link-context-menu"]')
+  const openMenu = async () => {
+    popover()!
+      .querySelector('a[href]')!
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))
+    await tick()
+  }
+  await openMenu()
+  click(menu()!.querySelector('[role="menuitem"]')!)
+  expect(ctx.copyToClipboard).toHaveBeenCalledWith('https://www.google.com/a')
+  expect(menu()).toBeNull()
+  expect(popover()).not.toBeNull()
+
+  await openMenu()
+  press(document.activeElement!, 'Escape')
+  expect(menu()).toBeNull()
+  expect(popover()).not.toBeNull()
+})
+
 /** Every view with a comments button: how to get there, and a row with and without comments. */
 const VIEWS: Array<[name: string, open: () => Promise<void>, ticket: string, count: number, empty: string]> = [
   ['Hub Tasks List', () => openPage(TASKS_HUB_PAGE_NAME), 'T-1', 2, 'T-2'],

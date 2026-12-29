@@ -326,8 +326,8 @@ function createTextValue(doc: Document, text: string, title = text): HTMLSpanEle
 }
 
 /** A `text` value like `createTextValue`'s, with its URLs as links (`title`: the value as stored). */
-function createLinkedTextValue(doc: Document, text: string): HTMLSpanElement {
-  const span = createTextValue(doc, text)
+function createLinkedTextValue(ctx: UiContext, text: string): HTMLSpanElement {
+  const span = createTextValue(ctx.doc, text)
   span.textContent = ''
   for (const { text: content, href } of parseTextUrls(text)) {
     if (href === null) {
@@ -336,7 +336,7 @@ function createLinkedTextValue(doc: Document, text: string): HTMLSpanElement {
     }
     // A label can be cut off, and this tooltip covers the value's own; a URL is readable as `href`.
     const title = getLinkHref(content) === href ? href : `${content}\n${href}`
-    span.append(createExternalLink(doc, { href, className: 'latm-cprop-link latm-props-text-link', content, title }))
+    span.append(createExternalLink(ctx, { href, className: 'latm-cprop-link latm-props-text-link', content, title }))
   }
   // Focusing a link past the `…` scrolls it into view; without this the row would stay scrolled.
   span.addEventListener('focusout', () => {
@@ -528,12 +528,12 @@ function createCustomValueContent({ ctx, plainLinks }: RowContext, row: EntityCu
       if (!link || !href) break
       const title = link.title ? `${link.title}\n${href}` : href
       return [
-        createExternalLink(doc, { href, className: 'latm-cprop-link latm-props-link', content: linkPillText(link), title }),
+        createExternalLink(ctx, { href, className: 'latm-cprop-link latm-props-link', content: linkPillText(link), title }),
       ]
     }
     case 'text': {
       if (plainLinks) break
-      return [createLinkedTextValue(doc, formatCustomPropertyDisplay(def, raw))]
+      return [createLinkedTextValue(ctx, formatCustomPropertyDisplay(def, raw))]
     }
     case 'page-link': {
       if (plainLinks) break

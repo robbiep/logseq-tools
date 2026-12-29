@@ -289,6 +289,7 @@ Rules: never embed `[[wiki-links]]` in the JSON; escape `-->` inside serialized 
   - Links to Tasks and Projects are pills with the entity's current status and title, even when the link has a name from before a rename.
   - `((block-uuid))` shows the block's first line and opens the block; it stays plain text when the block doesn't exist.
   - `[text](url)` and bare URLs open in a new tab (`noopener noreferrer`), only for `http:`, `https:` and `mailto:`, plus URLs starting with `www.` (any case), which open as `https://` but show as typed; the stored Markdown is unchanged. Other targets (`google.com`, `notes.md`, `<www.google.com>`) stay visible as text. Images are never loaded: `![alt](url)` shows as `!` and a link.
+  - **Copy link (T-21321):** right-clicking any external URL link the plugin renders (comments, `link` values, and URLs in `text` values, configured or unmapped; also any added later) opens a menu with **Copy link**. It copies the URL the link opens, without its label or Markdown (`www.google.com` → `https://www.google.com/`), and never edits the page.
   - `**bold**`, `*italic*`, `~~strikethrough~~`, `==highlight==`, `` `code` ``, fenced code blocks, `>` quotes and line breaks. A comment's text is never inserted as HTML.
 - The comment thread (one component for every place that shows comments) lists comments oldest first above a composer:
   - Each shows when it was created (full timestamp on hover) and `(edited)`, with the edit time on hover, once `edited` differs from `created`.
@@ -737,6 +738,7 @@ logseq-advanced-task-manager/
     │   ├── inputDiscard.ts              # Drops the focused field's unsaved input on Cmd+K, keeps it on the New Task shortcut
     │   ├── labelColorPalette.ts         # Label / option color editor
     │   ├── labelFit.ts                  # Shared rule for which pills fit a width (+N)
+    │   ├── linkContextMenu.ts           # Right-click "Copy link" menu of every external URL <a>
     │   ├── listNavigation.ts            # Keyboard navigation for list pickers
     │   ├── logseqSearchShortcut.ts      # Cmd+K / Ctrl+K in plugin UI closes it and opens Logseq search
     │   ├── metaPill.ts                  # Header property pill
