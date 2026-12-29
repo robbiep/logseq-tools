@@ -207,17 +207,19 @@ describe('date layouts in the Hub', () => {
     expect(ctx.store.settings.hubViewState?.projects).toMatchObject({ viewMode: 'timeline', timelineZoom: 'day' })
   })
 
-  it('draws them as List without changing the stored layout', () => {
+  it('draws a Timeline as List without changing the stored layout', () => {
+    state.taskViewMode = 'timeline'
     renderTasksHub(container, ctx, state)
     expect(container.querySelector('[data-latm-task-ticket="T-1"].latm-task-row')).toBeTruthy()
     state.activePane = 'projects'
     renderTasksHub(container, ctx, state)
     expect(container.querySelector('.latm-proj-list-row')).toBeTruthy()
-    expect(state).toMatchObject({ taskViewMode: 'calendar', projectViewMode: 'timeline' })
+    expect(state).toMatchObject({ taskViewMode: 'timeline', projectViewMode: 'timeline' })
   })
 
-  it('keeps them when List, the layout shown, is chosen again', () => {
+  it('keeps a Timeline when List, the layout shown, is chosen again', () => {
     const choose = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!.click()
+    state.taskViewMode = 'timeline'
     renderTasksHub(container, ctx, state)
     choose('[data-latm-task-view="list"]')
     choose('[data-latm-open-display]')
@@ -227,7 +229,7 @@ describe('date layouts in the Hub', () => {
     choose('[data-latm-proj-view="list"]')
     choose('[data-latm-open-display]')
     choose('[data-latm-proj-layout-opt="list"]')
-    expect(state).toMatchObject({ taskViewMode: 'calendar', projectViewMode: 'timeline' })
+    expect(state).toMatchObject({ taskViewMode: 'timeline', projectViewMode: 'timeline' })
     expect(button('update')).toBeNull()
 
     choose('[data-latm-open-display]')

@@ -35,6 +35,7 @@ import {
   sanitizeCustomPropertyFilters,
   sanitizeCustomPropertyPageFilter,
   serializeCustomPropertyValue,
+  parseTypedPageNames,
   splitPageLinkValue,
   unmappedTextPropertyDef,
   validateCustomPropertyKey,
@@ -922,6 +923,18 @@ describe('multiple-page Page link properties', () => {
     expect(formatCustomPropertyDisplay(multi, '[[Jane]], [[Ann]]')).toBe('Jane, Ann')
   })
 
+  it('T-21276: reads typed text as one page name unless it is written as links or tags', () => {
+    expect(parseTypedPageNames(' Dec 28th, 2026 ')).toEqual(['Dec 28th, 2026'])
+    expect(parseTypedPageNames('Page [[Nested Page]]')).toEqual(['Page [[Nested Page]]'])
+    expect(parseTypedPageNames('Meet [[Ann]], Bob')).toEqual(['Meet [[Ann]], Bob'])
+    expect(parseTypedPageNames('[[Dec 28th, 2026]]')).toEqual(['Dec 28th, 2026'])
+    expect(parseTypedPageNames('[[Page [[Nested Page]]]]')).toEqual(['Page [[Nested Page]]'])
+    expect(parseTypedPageNames('[[A]], [[B, C]], D')).toEqual(['A', 'B, C', 'D'])
+    expect(parseTypedPageNames('[[A]] [[B]]')).toEqual(['A', 'B'])
+    expect(parseTypedPageNames('#Tag, Bob')).toEqual(['Tag', 'Bob'])
+    expect(parseTypedPageNames('  ')).toEqual([])
+  })
+
   it('writes a list of links for multiple Page links and the first page for single ones', () => {
     expect(serializeCustomPropertyValue(multi, ['Jane', '[[Ann]]', 'jane'])).toBe('[[Jane]], [[Ann]]')
     expect(serializeCustomPropertyValue(single, ['Jane', 'Ann'])).toBe('[[Jane]]')
@@ -930,6 +943,14 @@ describe('multiple-page Page link properties', () => {
       multi,
       { key: 'x', label: 'Owner', type: 'text', appliesTo: 'both' },
     ])
+  })
+
+  it('keeps `hideWhenEmpty` for any type, only when it is false (T-21318)', () => {
+    const def = { key: 'x', label: 'X', type: 'checkbox', appliesTo: 'both' }
+    expect(sanitizeCustomPropertyDefs([{ ...def, hideWhenEmpty: false }])).toEqual([{ ...def, hideWhenEmpty: false }])
+    for (const hideWhenEmpty of [true, null, 'false', 0]) {
+      expect(sanitizeCustomPropertyDefs([{ ...def, hideWhenEmpty }])).toEqual([def])
+    }
   })
 
   it('filters by any page and sorts by the list', () => {

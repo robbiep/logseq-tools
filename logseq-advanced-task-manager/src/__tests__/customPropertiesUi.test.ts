@@ -502,7 +502,7 @@ describe('custom properties UI', () => {
       expect(pop.querySelector('.latm-popover-actions')).toBeNull()
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledTimes(1)
-      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', 'Acme Corp')
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', ['Acme Corp'])
       expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
     })
   })
@@ -544,7 +544,7 @@ describe('custom properties UI', () => {
       expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(
         expect.objectContaining({ numericId: 1 }),
         'client',
-        'Recent A'
+        ['Recent A']
       )
     })
   })
@@ -578,7 +578,7 @@ describe('custom properties UI', () => {
       input.value = 'Person 1'
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       await vi.waitFor(() => {
-        expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', 'Person 1')
+        expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', ['Person 1'])
       })
       expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
     })
@@ -611,7 +611,7 @@ describe('custom properties UI', () => {
       input.value = 'Person 1'
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       // Not a Task/Project name: saved at once, without a check.
-      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', 'Person 1')
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenCalledWith(project, 'client', ['Person 1'])
       expect(prepare).toHaveBeenCalledTimes(1)
       expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
     })
@@ -722,8 +722,120 @@ describe('custom properties UI', () => {
       const { input, held } = await openSingle()
       input.value = 'Globex'
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-      expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(held, 'client', 'Globex')
+      expect(ctx.mutations.updateCustomProperty).toHaveBeenLastCalledWith(held, 'client', ['Globex'])
       expect(document.querySelector('[data-latm-mount="custom-property-popover"]')).toBeNull()
+    })
+  })
+
+  describe('page names with commas or nested links (T-21276)', () => {
+    const NAMES = ['Dec 28th, 2026', 'Page [[Nested Page]]', '[[Ann]], Bob']
+    const EXISTING = [...NAMES, 'Tasks/(T-4) Call [[Ann]], Bob']
+
+    const openPicker = async (multiple: boolean, client = '') => {
+      const defs = DEFS.map((d) => (d.key === 'client' && multiple ? { ...d, multiple: true as const } : d))
+      ctx.store.updateGraphState({ customProperties: defs }, { persist: false })
+      const searchPages = async (q: string) => {
+        const found = EXISTING.filter((name) => name.toLowerCase().includes(q.toLowerCase())).map((name) => ({ name }))
+        return q && !EXISTING.includes(q) ? [...found, { name: q, isNew: true }] : found
+      }
+      ctx = createMockUiContext({ store: ctx.store, searchPages })
+      const held = { ...project, customProperties: { ...project.customProperties, client } }
+      ctx.store.upsertLocalEntity(held, false)
+      container.textContent = ''
+      renderProjectHeader(container, ctx, held, {
+        search: '',
+        collapsedGroups: new Set<string>(),
+        expandedSubtasks: new Set<string>(),
+        propsShowEmpty: true,
+      })
+      ;(container.querySelector('[data-latm-cprop-row="client"]') as HTMLButtonElement).click()
+      const pop = document.querySelector('[data-latm-mount="custom-property-popover"]')!
+      return { pop, input: pop.querySelector('[data-latm-cprop-input="client"]') as HTMLInputElement }
+    }
+    const row = (text: string) =>
+      vi.waitFor(() => {
+        const found = Array.from(document.querySelectorAll<HTMLButtonElement>('.latm-page-ac-item')).find((el) =>
+          el.textContent!.startsWith(text)
+        )
+        expect(found).toBeTruthy()
+        return found!
+      })
+    const type = (input: HTMLInputElement, text: string) => {
+      input.value = text
+      input.setSelectionRange(text.length, text.length)
+      input.dispatchEvent(new Event('input'))
+    }
+    /** The Block 1 value the last save writes. */
+    const saved = (multiple: boolean) => {
+      const value = vi.mocked(ctx.mutations.updateCustomProperty).mock.lastCall![2]
+      return serializeCustomPropertyValue({ type: 'page-link', multiple: multiple || undefined }, value)
+    }
+
+    it.each([false, true])('links a chosen page by its whole name (multiple: %s)', async (multiple) => {
+      for (const name of NAMES) {
+        const byClick = await openPicker(multiple)
+        ;(await row(name)).click()
+        expect(saved(multiple)).toBe(`[[${name}]]`)
+        if (multiple) {
+          const held = Array.from(byClick.pop.querySelectorAll('[data-latm-cprop-page]'))
+          expect(held.map((el) => el.getAttribute('data-latm-cprop-page'))).toEqual([name])
+        }
+        closeActivePicker()
+
+        const { input } = await openPicker(multiple)
+        type(input, name)
+        await vi.waitFor(() => {
+          expect(document.querySelector('.latm-page-ac-item[aria-selected="true"]')?.textContent).toBe(name)
+        })
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+        expect(saved(multiple)).toBe(`[[${name}]]`)
+        closeActivePicker()
+      }
+    })
+
+    it.each([false, true])('creates one page from the create-page result (multiple: %s)', async (multiple) => {
+      for (const name of ['Jan 3rd, 2027', 'New [[Nested Page]]']) {
+        const { input } = await openPicker(multiple)
+        type(input, name)
+        ;(await row('Create page: ')).click()
+        expect(saved(multiple)).toBe(`[[${name}]]`)
+        closeActivePicker()
+      }
+    })
+
+    it('keeps held names whole when pages are added, and still reads a typed list of links', async () => {
+      const { pop, input } = await openPicker(true, '[[Dec 28th, 2026]], [[Page [[Nested Page]]]]')
+      const held = () =>
+        Array.from(pop.querySelectorAll('[data-latm-cprop-page]')).map((el) => el.getAttribute('data-latm-cprop-page'))
+      expect(held()).toEqual(['Dec 28th, 2026', 'Page [[Nested Page]]'])
+      type(input, '[[A]], [[B]]')
+      ;(await row('Create page: ')).click()
+      expect(saved(true)).toBe('[[Dec 28th, 2026]], [[Page [[Nested Page]]]], [[A]], [[B]]')
+      ;(pop.querySelector('[data-latm-label-remove="A"]') as HTMLButtonElement).click()
+      expect(saved(true)).toBe('[[Dec 28th, 2026]], [[Page [[Nested Page]]]], [[B]]')
+    })
+
+    it('adds nothing when the name of a held page is typed again', async () => {
+      const { pop, input } = await openPicker(true, '[[[[Ann]], Bob]]')
+      type(input, '[[ann]], Bob')
+      await row('Create page: ')
+      expect(document.querySelector('.latm-page-ac-item[aria-selected="true"]')).toBeNull()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      const held = Array.from(pop.querySelectorAll('[data-latm-cprop-page]'))
+      expect(held.map((el) => el.getAttribute('data-latm-cprop-page'))).toEqual(['[[Ann]], Bob'])
+      expect(ctx.mutations.updateCustomProperty).not.toHaveBeenCalled()
+      expect(input.value).toBe('')
+    })
+
+    it('runs the page check on the whole name only', async () => {
+      const name = 'Tasks/(T-4) Call [[Ann]], Bob'
+      const { input } = await openPicker(true)
+      const prepare = vi.mocked(ctx.mutations.prepareNodePage)
+      type(input, name)
+      ;(await row('Tasks/')).click()
+      await vi.waitFor(() => expect(ctx.mutations.updateCustomProperty).toHaveBeenCalled())
+      expect(prepare.mock.calls).toEqual([[name, undefined]])
+      expect(saved(true)).toBe(`[[${name}]]`)
     })
   })
 
@@ -871,6 +983,36 @@ describe('custom properties UI', () => {
           { from: 'sponsor', to: 'backer', appliesTo: 'project' },
         ])
       })
+    })
+
+    it('has "Hide when empty" on every property, checked by default, and saves it (T-21318)', () => {
+      const boxes = (root: Element) =>
+        Array.from(root.querySelectorAll<HTMLInputElement>('.latm-cprop-card [data-latm-cprop-hide-empty]'))
+      const save = (root: Element) =>
+        (root.querySelector('[data-latm-save-settings="true"]') as HTMLButtonElement).click()
+
+      let drawer = openTab()
+      ;(drawer.querySelector('[data-latm-add-custom-property]') as HTMLButtonElement).click()
+      expect(boxes(drawer).map((b) => b.checked)).toEqual([...DEFS, 'new'].map(() => true))
+      const cards = drawer.querySelectorAll('.latm-cprop-card')
+      ;(cards[cards.length - 1].querySelector('[aria-label="Delete property"]') as HTMLButtonElement).click()
+
+      boxes(drawer)[1].click()
+      // Changing the type keeps the choice.
+      const type = drawer.querySelector('[data-latm-cprop-index="1"] [aria-label="Property type"]') as HTMLSelectElement
+      type.value = 'text'
+      type.dispatchEvent(new Event('change'))
+      expect(boxes(drawer)[1].checked).toBe(false)
+      save(drawer)
+      const saved = ctx.store.getGraphState().customProperties
+      expect(saved.map((d) => d.hideWhenEmpty)).toEqual(DEFS.map((_, i) => (i === 1 ? false : undefined)))
+      expect(ctx.mutations.renameCustomPropertyKeys).not.toHaveBeenCalled()
+
+      drawer = openTab()
+      expect(boxes(drawer)[1].checked).toBe(false)
+      boxes(drawer)[1].click()
+      save(drawer)
+      expect(ctx.store.getGraphState().customProperties[1]).not.toHaveProperty('hideWhenEmpty')
     })
 
     it('configures a Page link page filter by tag or by page property', async () => {

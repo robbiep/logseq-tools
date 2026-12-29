@@ -45,3 +45,10 @@ export function appendRichTitle(
     container.appendChild(link)
   }
 }
+
+/** The text `appendRichTitle` shows for `title`: its `[[Page]]` links without their brackets. */
+export function richTitleText(title: string): string {
+  const segments = parseTitleSegments(title)
+  if (segments.every((s) => s.type === 'text')) return title
+  return segments.map((s) => (s.type === 'text' ? s.text : richTitleText(s.pageName))).join('')
+}

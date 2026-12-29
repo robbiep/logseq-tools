@@ -10,6 +10,7 @@ import { isCommentsOnlyChange, TaskManagerStore } from './data/store'
 import { TodoSyncManager } from './data/todoSync'
 import { InlinePillsManager } from './host/inlinePills'
 import { PAGE_MENU_CONVERSIONS, PageMenuFilter } from './host/pageMenuFilter'
+import { RecentPillsManager } from './host/recentPills'
 import { ReferenceCommentsManager } from './host/referenceComments'
 import { clearReferenceEntityProps } from './host/referenceProps'
 import { HostDomObserver } from './host/observer'
@@ -467,6 +468,11 @@ async function main(): Promise<void> {
     getSettings: () => store.settings,
   })
 
+  const recentPills = new RecentPillsManager(hostDoc, {
+    getLiveEntity: (pageName) => store.getLiveEntity(pageName),
+    getSettings: () => store.settings,
+  })
+
   const sidebar = new SidebarShortcutManager(
     hostDoc,
     (shiftKey) => openTasksHubFromUi(shiftKey),
@@ -485,7 +491,8 @@ async function main(): Promise<void> {
     sidebar,
     searchResults,
     topbar,
-    referenceComments
+    referenceComments,
+    recentPills
   )
 
   hydration = new GraphHydrationController({
@@ -519,6 +526,7 @@ async function main(): Promise<void> {
     // Not `refreshAll`: the views above may just have shown a native block (a setting changed).
     inlinePills.scan()
     searchResults.refreshAll()
+    recentPills.scan()
     pageViews.syncCloneIndicators()
   })
   // Status history is shown only on Task/Project entity pages: its loads/writes refresh just
@@ -846,6 +854,7 @@ async function main(): Promise<void> {
     referenceComments.destroy()
     clearReferenceEntityProps(hostDoc)
     searchResults.destroy()
+    recentPills.destroy()
     pageViews.destroy()
     sidebar.destroy()
     topbar.destroy()

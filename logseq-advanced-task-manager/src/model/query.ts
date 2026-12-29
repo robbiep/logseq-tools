@@ -500,7 +500,8 @@ export function deriveTaskDefaultsFromFilter(
         } else if (token === CUSTOM_FILTER_DATE_PAST) {
           serialized = formatJournalDateLink(shiftLocalDays(today, -1), dateFormat)
         }
-      } else if (def.type === 'multi-select' || (def.type === 'page-link' && def.multiple)) {
+      } else if (def.type === 'multi-select' || def.type === 'page-link') {
+        // A list, so a page name containing commas or `[[links]]` is not split.
         serialized = serializeCustomPropertyValue(def, [token], { today, dateFormat })
       } else {
         serialized = serializeCustomPropertyValue(def, token, { today, dateFormat })

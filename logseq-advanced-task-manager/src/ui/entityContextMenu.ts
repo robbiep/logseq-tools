@@ -1,11 +1,12 @@
 /**
- * Context action menu of one Task or Project (U-21), opened from two places:
+ * Context action menu of one Task or Project (U-21), opened from three places:
  *
  * - a click (no drag) on a row's or card's drag handle, through the drag engine's
  *   `onHandleClick` (`groupedList.ts` for task lists, `projectReorder.ts` for the Projects pane);
- * - the `...` button of the Task / Project page headers (`createEntityMenuButton`).
+ * - the `...` button of the Task / Project page headers (`createEntityMenuButton`);
+ * - a right-click on a Calendar item (`calendarView.ts`), which opens it at the pointer.
  *
- * Both share the Copy submenu (Markdown, Markdown with properties, page reference), Clone, the
+ * All share the Copy submenu (Markdown, Markdown with properties, page reference), Clone, the
  * conversions (U-22) and Delete. Only lists offer "Edit properties", which swaps the menu's
  * content for the property list (a page header already shows every property as a pill); only page
  * headers offer the raw properties toggle.
@@ -42,7 +43,7 @@ import {
 } from './entityPropertyDialogs'
 import { createPriorityIcon, createStatusIcon, createUiIcon, type UiIconName } from './icons'
 import { createBasePopover } from './pickers'
-import { closeAllPopovers } from './popoverManager'
+import { closeAllPopovers, popoverKeyAround } from './popoverManager'
 import { toAnchorRect } from './popoverPosition'
 
 export interface EntityContextMenuOptions {
@@ -53,6 +54,8 @@ export interface EntityContextMenuOptions {
   onEntityPage?: boolean
   /** The trigger was clicked with the mouse: `Esc` does not focus it, nor does closing by a second click (T-21157). */
   fromPointer?: boolean
+  /** Right-click: opens the menu here instead of below the trigger, also when it is open already. */
+  at?: { x: number; y: number }
 }
 
 /** Set on the trigger while its menu is open (keeps a hover-only handle visible, see `styles.ts`). */
@@ -75,6 +78,8 @@ interface MenuItem {
   checked?: boolean
   /** `run` swaps the menu's content instead of closing it (`submenu` shows a right arrow). */
   nav?: 'submenu' | 'back'
+  /** `run` opens a modal, which the popover the trigger is in (a Calendar day's list) would cover. */
+  opensModal?: boolean
   run: (entity: EntityRecord) => void
 }
 
@@ -198,20 +203,24 @@ export function openEntityContextMenu(
   const { doc, store } = ctx
   const wasOpenHere = activeMenu?.anchor === anchor
   // A press on a drag handle fires no `mousedown` (the drag engine cancels its `pointerdown`),
-  // so popovers open elsewhere do not see it as an outside click: close them here.
-  closeAllPopovers()
-  if (wasOpenHere) {
+  // so popovers open elsewhere do not see it as an outside click: close them here, except the one
+  // the trigger is in (a Calendar day's list).
+  const hostKey = popoverKeyAround(anchor)
+  closeAllPopovers({ excludeKeys: hostKey ? [hostKey] : [] })
+  if (wasOpenHere && !opts.at) {
     if (opts.fromPointer) anchor.blur()
     return
   }
 
   const entity = latestEntity(ctx, rendered)
+  const { at } = opts
   const { pop, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
     doc,
-    toAnchorRect(anchor),
+    at ? { left: at.x, top: at.y, el: anchor } : toAnchorRect(anchor),
     `${entity.ticketId} actions`,
     'latm-context-menu',
-    { mount: 'entity-context-menu', keepOpenOnSelector: `[${OPEN_ATTR}]` }
+    // No second click closes a menu opened at the pointer, so any press outside does.
+    { mount: 'entity-context-menu', keepOpenOnSelector: at ? undefined : `[${OPEN_ATTR}]` }
   )
   pop.setAttribute('role', 'menu')
 
@@ -248,6 +257,7 @@ export function openEntityContextMenu(
       e.preventDefault()
       e.stopPropagation()
       if (!item.nav) close()
+      if (item.opensModal) closeAllPopovers()
       item.run(latestEntity(ctx, entity))
     })
     return btn
@@ -363,6 +373,7 @@ export function openEntityContextMenu(
       id: `convert-${target}`,
       label: `Convert to ${label}`,
       icon: createUiIcon(doc, icon, 14),
+      opensModal: target === 'page',
       run: (e) => (target === 'page' ? confirmConvertToPage(ctx, e) : convertEntity(ctx, e, target)),
     })
     const convert = [
@@ -376,6 +387,7 @@ export function openEntityContextMenu(
       label: 'Delete',
       icon: createUiIcon(doc, 'trash', 14),
       danger: true,
+      opensModal: true,
       run: (e) => {
         // From a list the open page is not the deleted one, so it stays open.
         const deleteOpts = { keepRoute: !opts.onEntityPage }

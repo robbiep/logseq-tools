@@ -277,6 +277,8 @@ export function sanitizeCustomPropertyDefs(raw: unknown): CustomPropertyDef[] {
       if (pageFilter) def.pageFilter = pageFilter
       if (rec.multiple === true) def.multiple = true
     }
+    // Only the non-default is stored, so definitions saved before T-21318 stay as they are.
+    if (rec.hideWhenEmpty === false) def.hideWhenEmpty = false
     out.push(def)
   }
   return out
@@ -430,7 +432,10 @@ export interface EntityCustomPropertyRow {
   unmapped: boolean
   /** The raw Block 1 value (`null` when unset). */
   raw: string | null
-  /** Collapsed behind the table's `+ N empty` toggle (`isCustomPropertyValueEmpty`). */
+  /**
+   * Holds no value (`isCustomPropertyValueEmpty`): collapsed behind the table's `+ N empty` toggle
+   * unless `def.hideWhenEmpty` is `false`.
+   */
   empty: boolean
 }
 
@@ -562,6 +567,21 @@ export function splitPageLinkValue(raw: string): string[] {
   )
   for (const part of rest.split(',')) add(part)
   return out
+}
+
+/**
+ * Page names typed into a Page link field. Only link syntax makes a list: when a top-level
+ * comma-separated item is just `[[Page]]` link(s) or starts with `#`, the text is read by
+ * `splitPageLinkValue`. Anything else is one page name, whose commas and nested `[[links]]` belong
+ * to it (`Dec 28th, 2026`, `Page [[Nested Page]]`).
+ */
+export function parseTypedPageNames(text: string): string[] {
+  const clean = text.trim()
+  if (!clean) return []
+  // Each link becomes one private-use character, so commas inside links don't separate items.
+  const items = replaceTopLevelWikiLinks(clean, () => '\uE000').split(',')
+  const isList = items.some((item) => /^(?:#|\uE000[\uE000\s]*$)/.test(item.trim()))
+  return isList ? splitPageLinkValue(clean) : [clean]
 }
 
 const TRUE_RE = /^(?:true|yes|on|1|x|\[x\])$/i

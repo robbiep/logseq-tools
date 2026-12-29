@@ -188,6 +188,14 @@ export function clearGroupedListResources(container: HTMLElement): void {
   }
 }
 
+/** Takes the list out of `container`, which another layout replaces, with every trace of a selection. */
+export function emptyGroupedList(container: HTMLElement): void {
+  clearGroupedListResources(container)
+  // Left on, it would keep `Esc` from the search (`isEscapeClaimed`).
+  container.classList.remove('latm-has-selection', 'latm-selection-row-click')
+  container.replaceChildren()
+}
+
 export interface ReorderTasksRequest {
   draggedTaskNames: string[]
   targetTaskName: string | null
