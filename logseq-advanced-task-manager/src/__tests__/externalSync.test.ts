@@ -40,12 +40,14 @@ const controllers: Array<{ destroy(): void }> = []
 
 async function setup(
   taskBlocks: FakeBlockSeed[] = [block1('Todo'), 'Notes'],
-  opts: Partial<ExternalSyncOptions> = {}
+  opts: Partial<ExternalSyncOptions> = {},
+  /** What Logseq reports as the page's properties, also after they were removed from its file. */
+  taskProperties?: Record<string, unknown>
 ): Promise<Env> {
   const env = await createCommentsEnv(
     {
       pages: [
-        { name: TASK, uuid: 'old-1', blocks: taskBlocks },
+        { name: TASK, uuid: 'old-1', blocks: taskBlocks, properties: taskProperties, file: Boolean(taskProperties) },
         { name: OTHER, uuid: 'old-2', blocks: [block1('Todo'), 'More'] },
         { name: PROJECT, uuid: 'old-p', blocks: [block1('Active'), 'Plan'] },
         { name: HUB, blocks: ['hub'] },
@@ -90,6 +92,19 @@ describe('external sync: reading changed pages', () => {
     expect(env.store.getTask(TASK)).toMatchObject({ status: 'Done', priority: 'High' })
     expect(env.fake.Editor.getPageBlocksTree).toHaveBeenCalledTimes(1)
     await env.changes.flush()
+    expect(writeCalls(env)).toBe(0)
+  })
+
+  it.each<[string, FakeBlockSeed[]]>([
+    ['only notes', ['Notes']],
+    ['nothing', ['']],
+  ])('drops properties removed from the file, leaving %s, at the first check', async (_case, blocks) => {
+    const env = await setup([block1('Done', '\npriority:: High')], {}, { status: 'Done', priority: 'High' })
+    answerEmptinessQueries(env.fake)
+    env.fake.reparsePage(TASK, blocks)
+    await env.sync.check()
+    expect(env.store.getTask(TASK)).toMatchObject({ priority: null, hasPropertiesBlock: false })
+    expect(env.store.getTask(TASK)?.status).not.toBe('Done')
     expect(writeCalls(env)).toBe(0)
   })
 
@@ -407,13 +422,22 @@ describe('reading comments of a page Logseq re-indexed', () => {
 })
 
 describe('writing to a page Logseq re-indexed', () => {
-  it('names the real reason when an order or toggle cannot be saved', async () => {
+  it('names the real reason when an order cannot be saved', async () => {
     const env = await setup()
     env.fake.reparsePage(TASK, ['Only prose now'])
-    await expect(
-      env.mutations.updateEntityPropsExpanded(env.store.getTask(TASK)!, true)
-    ).rejects.toThrow(/Could not save/)
+    await expect(env.mutations.updateTaskOrders([{ ticketId: 'T-1', order: 'a0V' }])).rejects.toThrow(
+      /Could not save the order/
+    )
     expect(env.fake.inspect.contents(TASK)).toEqual(['Only prose now'])
+  })
+
+  it('regenerates the properties on the re-indexed page when a toggle is saved (T-21159)', async () => {
+    const env = await setup()
+    env.fake.reparsePage(TASK, ['Only prose now'])
+    await env.mutations.updateEntityPropsExpanded(env.store.getTask(TASK)!, true)
+    const [first, ...rest] = env.fake.inspect.contents(TASK)
+    expect(first).toMatch(/^created:: UNKNOWN\nedited:: UNKNOWN\nstatus:: .+\n<!-- latm: .*"propsExpanded":true/)
+    expect(rest).toEqual(['Only prose now'])
   })
 
   it.each<[string, Parameters<EntityMutations['updateTaskFields']>[1], string]>([

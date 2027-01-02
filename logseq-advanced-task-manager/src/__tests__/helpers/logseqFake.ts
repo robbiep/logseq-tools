@@ -489,6 +489,9 @@ export function createFakeLogseq(options: FakeLogseqOptions = {}) {
       }
     ),
     checkEditing: vi.fn((): string | false => state.editingBlockUuid ?? false),
+    getEditingBlockContent: vi.fn(
+      async (): Promise<string | undefined> => findBlock(state.editingBlockUuid)?.content
+    ),
     exitEditingMode: vi.fn(async (_selectBlock?: boolean): Promise<void> => {
       state.editingBlockUuid = null
     }),
@@ -741,6 +744,18 @@ function orphanPageRows(query: string, fake: FakeLogseq): string[][] | undefined
     .map((name) => [name.toLowerCase()])
 }
 
+/** `[name, file content]` of each page named in `query`'s set that has a file, from its blocks. */
+function fileContentRows(query: string, fake: FakeLogseq): Array<[string, string]> {
+  const names = /#\{(.*)\}/.exec(query)?.[1].match(/"(?:[^"\\]|\\.)*"/g) ?? []
+  return names.flatMap((literal): Array<[string, string]> => {
+    const name = JSON.parse(literal) as string
+    if (!fake.inspect.page(name) || !fake.inspect.file(name)) return []
+    const [first = '', ...rest] = flattenContents(fake.inspect.blocks(name))
+    const lines = [isPropertiesBlock(first) ? first : `- ${first}`, ...rest.map((c) => `- ${c}`)]
+    return [[name, lines.join('\n')]]
+  })
+}
+
 /**
  * Answers the `isPageConfirmedEmpty` Datalog queries (uuid, page entity, `:block/file`, block
  * entities, block content) from the fake graph (the fake does not evaluate Datalog). `contents`
@@ -757,6 +772,7 @@ export function answerEmptinessQueries(fake: FakeLogseq, contents?: string[]): v
     if (live) return live
     const orphanRows = orphanPageRows(query, fake)
     if (orphanRows) return orphanRows
+    if (query.includes(':file/content')) return fileContentRows(query, fake)
     if (query.includes(':block/refs') || query.includes(':block/properties-text-values')) return []
     const literal = /:block\/name ("(?:[^"\\]|\\.)*")/.exec(query)?.[1]
     if (!literal) return []

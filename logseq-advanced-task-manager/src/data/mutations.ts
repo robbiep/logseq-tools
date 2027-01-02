@@ -64,7 +64,9 @@ import {
 import {
   block1RecordFields,
   isPropertiesBlock,
+  parseProjectProperties,
   parseRawProperties,
+  parseTaskProperties,
   normalizePropertyObject,
   patchPropertiesContent,
   replacePageLinkListTarget,
@@ -77,6 +79,7 @@ import type {
   EntityRecord,
   EntityType,
   ParsedEntityName,
+  PluginSettings,
   Priority,
   ProjectRecord,
   TaskRecord,
@@ -100,6 +103,7 @@ import {
   isOrphanPage,
   isPageConfirmedEmpty,
 } from './pageEmptiness'
+import { findPagesWithoutFileProperties, readPageFileTimes } from './pageFile'
 import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
 import { isBareStubRecord, type EntityPageMove, type TaskManagerStore } from './store'
 import type { TodoSyncManager } from './todoSync'
@@ -328,10 +332,41 @@ export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
  */
 type Block1ToggleField = 'propsExpanded' | 'tasksExpanded'
 const BLOCK1_TOGGLE_FIELDS: readonly Block1ToggleField[] = ['propsExpanded', 'tasksExpanded']
-/** Names the toggle in a failed write's error message. */
-const BLOCK1_TOGGLE_LABELS: Record<Block1ToggleField, string> = {
-  propsExpanded: 'Properties',
-  tasksExpanded: 'Tasks section',
+
+/** `created::` / `edited::` filled in by the plugin when the file's time can't be determined. */
+const UNKNOWN_TIMESTAMP = 'UNKNOWN'
+
+type Block1Fields = Pick<
+  EntityRecord,
+  'status' | 'priority' | 'labels' | 'createdAt' | 'editedAt' | 'statusChangedAt' | 'order'
+>
+
+/**
+ * Every field the record must show once the plugin wrote `block1` (all of the entity type's own
+ * fields, not only the shared ones in the type; `block1RecordFields` has the rest). `live` can
+ * differ from it beyond the edit itself: it can still hold old page properties that Logseq kept
+ * after they were removed, or lack those of a block that has just turned up. A field that changed
+ * since `before` (the record when the write started) is newer than `block1` and stays as it is.
+ */
+function writtenFields(
+  before: EntityRecord,
+  live: EntityRecord,
+  block1: string,
+  settings: PluginSettings
+): Partial<Block1Fields> {
+  const fields = live.entityType === 'task' ? parseTaskProperties(block1) : parseProjectProperties(block1)
+  // A rank that isn't the one in its Block 1 is optimistic: its own write is still queued.
+  const orderPending = live.order !== parseBlock1Meta(live.rawBlock1Content).order
+  const written = {
+    ...fields,
+    status: fields.status ?? getDefaultStatusName(live.entityType, settings),
+    order: orderPending ? live.order : parseBlock1Meta(block1).order,
+  }
+  const valueOf = (entity: EntityRecord, key: string) =>
+    JSON.stringify((entity as unknown as Record<string, unknown>)[key])
+  return Object.fromEntries(
+    Object.entries(written).filter(([key]) => valueOf(live, key) === valueOf(before, key))
+  )
 }
 
 /**
@@ -1284,21 +1319,15 @@ export class EntityMutations {
   /**
    * Updates only the `latm` comment of the entity's existing properties Block 1, with one
    * `updateBlock`, and returns the new Block 1 content. Throws, naming `what`, when Block 1 is not
-   * a properties block or the page is gone. Pass `lockedPageUuid` when already holding that page's
-   * `withBlock1WriteLock` (it is not reentrant).
+   * a properties block or the page is gone.
    */
   private async patchExistingBlock1Meta(
     entity: EntityRecord,
     epoch: number,
     what: string,
-    meta: Block1MetaUpdate,
-    lockedPageUuid?: string
+    meta: Block1MetaUpdate
   ): Promise<string> {
-    const opts = { onlyExistingPropertiesBlock: true, meta } as const
-    const content =
-      lockedPageUuid === undefined
-        ? await this.patchPageBlock1(entity, {}, epoch, opts)
-        : await this.patchPageBlock1Locked(lockedPageUuid, entity, {}, epoch, opts)
+    const content = await this.patchPageBlock1(entity, {}, epoch, { onlyExistingPropertiesBlock: true, meta })
     if (content !== null) return content
     // An empty tree is also what a deleted page returns: report that, not a generic failure.
     // By its current uuid: the write may just have found the page re-indexed (T-21294).
@@ -1307,6 +1336,44 @@ export class EntityMutations {
     this.assertGraph(epoch)
     if (!page) throw new Error(`Page "${entity.originalName}" no longer exists.`)
     throw new Error(`Could not save the ${what} of "${entity.originalName}".`)
+  }
+
+  /**
+   * Updates only the `latm` comment of the entity's Block 1, like `patchExistingBlock1Meta`, but
+   * when the page has no properties block (T-21159) regenerates it in the same single write:
+   * `created::` / `edited::` from the page's file (`UNKNOWN` when they can't be determined, never
+   * the current time) and the default `status::`. `regenerated`: the record then needs all its fields
+   * from `content` (`writtenFields`).
+   * Callers MUST hold `withBlock1WriteLock(pageUuid)`.
+   */
+  private async patchOrRegenerateBlock1Meta(
+    pageUuid: string,
+    entity: EntityRecord,
+    epoch: number,
+    meta: Block1MetaUpdate
+  ): Promise<{ content: string; regenerated: boolean }> {
+    const patched = await this.patchPageBlock1Locked(pageUuid, entity, {}, epoch, {
+      onlyExistingPropertiesBlock: true,
+      meta,
+    })
+    if (patched !== null) return { content: patched, regenerated: false }
+
+    // Read before the write changes the file.
+    const times = await readPageFileTimes(entity.lowerName)
+    this.assertGraph(epoch)
+    // Reading the times can take a while: keep the page's own-write window open.
+    this.suppressEditedTouch(entity.originalName)
+    // The page is read again here, so a properties block that has turned up since is only patched.
+    const content = await this.patchPageBlock1Locked(pageUuid, entity, {}, epoch, {
+      missingBlockProperties: {
+        created: this.formatFileTime(times.created),
+        edited: this.formatFileTime(times.edited),
+        status: getDefaultStatusName(entity.entityType, this.store.settings),
+      },
+      meta,
+    })
+    if (content === null) throw new Error(`Block 1 of "${entity.originalName}" could not be written.`)
+    return { content, regenerated: true }
   }
 
   /** Persists a detail page's Properties toggle. See `updateEntityBlock1Toggle`. */
@@ -1328,8 +1395,8 @@ export class EntityMutations {
    * Like a manual-order write (`updateEntityOrders`), this is not an entity edit: `edited::` /
    * `status-changed::` are never stamped, the page's own-write suppression keeps
    * `DbChangeProcessor` from stamping them on the echo, the page is addressed by cached uuid and
-   * the graph is re-checked around the write. A Block 1 that is not a properties block cannot
-   * hold the toggle: the write fails.
+   * the graph is re-checked around the write. A page without a properties block gets one
+   * regenerated in that same write (`patchOrRegenerateBlock1Meta`).
    *
    * Optimistic: the new value shows at once (one notify); on failure, once no newer write of the
    * same toggle is queued behind it, it reverts to the last confirmed (pre-optimistic or
@@ -1465,18 +1532,18 @@ export class EntityMutations {
       if (!target) return
       this.suppressEditedTouch(target.originalName)
       const pageUuid = target.uuid ?? (await this.resolveEntityPageUuid(target, epoch))
-      const block1Content = await this.patchExistingBlock1Meta(
+      const { content: block1Content, regenerated } = await this.patchOrRegenerateBlock1Meta(
+        pageUuid,
         target,
         epoch,
-        `${BLOCK1_TOGGLE_LABELS[field]} toggle`,
-        (meta) => ({ ...meta, [field]: expanded }),
-        pageUuid
+        (meta) => ({ ...meta, [field]: expanded })
       )
       // The write landed in this graph; never mirror it into a newer graph's store.
       this.assertGraphAfterWrite(epoch)
       this.block1ToggleConfirmed.set(fieldKey, expanded)
       const latest = this.liveRecord(target)
-      // No notify: the toggle already shows; this only syncs the raw Block 1 fields. A newer
+      // No notify: the toggle already shows; this only syncs the raw Block 1 fields (a regenerated
+      // Block 1 also brings other fields to show). A newer
       // toggle (of this or the other field) still queued or in flight keeps its own optimistic
       // value instead of the one just read back.
       if (latest) {
@@ -1487,7 +1554,15 @@ export class EntityMutations {
           const newer = f === field ? count > 1 || latest[f] !== expanded : count > 0
           if (newer) keep[f] = latest[f]
         }
-        this.store.upsertLocalEntity({ ...latest, ...block1RecordFields(block1Content), ...keep }, false)
+        this.store.upsertLocalEntity(
+          {
+            ...latest,
+            ...(regenerated ? writtenFields(target, latest, block1Content, this.store.settings) : {}),
+            ...block1RecordFields(block1Content),
+            ...keep,
+          },
+          regenerated
+        )
       }
     } catch (err) {
       if (this.store.graphEpoch === epoch) {
@@ -1610,6 +1685,7 @@ export class EntityMutations {
     // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
     const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
       meta: this.entityStatusChangeMeta(existing, patch.status, nextStatusChangedAt),
+      fillMissingOf: existing,
     })
     // The block write landed in this graph; never mirror it into a newer graph's store.
     this.assertGraphAfterWrite(epoch)
@@ -1620,6 +1696,7 @@ export class EntityMutations {
 
     // Only what this edit changed, applied to the record as it is now (see `liveRecord`).
     const changes: Partial<TaskRecord> = {
+      ...writtenFields(existing, live, nextBlock1, this.store.settings),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.project !== undefined ? { project: patch.project } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
@@ -1791,6 +1868,7 @@ export class EntityMutations {
     // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
     const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
       meta: this.entityStatusChangeMeta(existing, patch.status, nextStatusChangedAt),
+      fillMissingOf: existing,
     })
     this.assertGraphAfterWrite(epoch)
 
@@ -1798,6 +1876,7 @@ export class EntityMutations {
     if (!live) return
     this.store.upsertLocalEntity({
       ...live,
+      ...writtenFields(existing, live, nextBlock1, this.store.settings),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
       ...(patch.startDate !== undefined ? { startDate: propUpdates['start-date'] ?? null } : {}),
@@ -3975,12 +4054,19 @@ export class EntityMutations {
    * `meta` computes Block 1's next `latm` metadata from what is on disk, written in the SAME
    * `updateBlock` (B2.6); without it the existing comment is kept as is. Either way the comment
    * is re-emitted as Block 1's last line (`patchPropertiesContent`).
+   *
+   * `fillMissingOf` (property edits; the same entity) adds a missing `created::` and `status::` in
+   * that same write.
    */
   private async patchPageBlock1(
     entity: PageIdentity,
     updates: Block1Updates,
     epoch: number,
-    opts?: { meta?: Block1MetaUpdate; renameKeys?: ReadonlyMap<string, string> }
+    opts?: {
+      meta?: Block1MetaUpdate
+      renameKeys?: ReadonlyMap<string, string>
+      fillMissingOf?: EntityRecord
+    }
   ): Promise<string>
   /**
    * With `onlyExistingPropertiesBlock`, writes nothing and resolves `null` unless Block 1 is
@@ -4000,6 +4086,7 @@ export class EntityMutations {
       onlyExistingPropertiesBlock?: boolean
       meta?: Block1MetaUpdate
       renameKeys?: ReadonlyMap<string, string>
+      fillMissingOf?: EntityRecord
     } = {}
   ): Promise<string | null> {
     this.assertGraph(epoch)
@@ -4010,8 +4097,34 @@ export class EntityMutations {
   }
 
   /**
+   * The unsaved editor text of `blockUuid`, or `null` when it isn't being edited. While a block is
+   * open in the editor, Logseq's `updateBlock` replaces only this text, and a page properties block
+   * is not saved until editing ends, so the block's own content can lack earlier edits.
+   */
+  private async readEditorText(blockUuid: string, epoch: number): Promise<string | null> {
+    if (!(await this.isEditingBlock(blockUuid, epoch))) return null
+    const text: unknown = await logseq.Editor.getEditingBlockContent()
+    // Still the same block, or the text may be another one's.
+    return (await this.isEditingBlock(blockUuid, epoch)) && typeof text === 'string' ? text : null
+  }
+
+  /** A file time as a `created::` / `edited::` value. */
+  private formatFileTime(ms: number | null): string {
+    return ms === null ? UNKNOWN_TIMESTAMP : formatTimestamp(new Date(ms), this.store.dateFormat)
+  }
+
+  /**
    * Inner read-modify-write of `patchPageBlock1`. Callers MUST hold `withBlock1WriteLock(pageUuid)`
    * so no two Block 1 writes for the same page interleave.
+   *
+   * With `missingBlockProperties`, a page without a properties block gets one with these properties
+   * (instead of `updates`), unless its file shows it does have properties that Logseq's block tree
+   * is briefly missing.
+   *
+   * With `fillMissingOf`, Block 1 also gets what it lacks: a `created::` from the page's file
+   * (`UNKNOWN` when that can't be determined, never the current time) and the default `status::`,
+   * which is not a status change. Decided by what is read here, never by the record, which can be
+   * ahead of or behind the page.
    */
   private async patchPageBlock1Locked(
     pageUuid: string,
@@ -4020,8 +4133,12 @@ export class EntityMutations {
     epoch: number,
     opts: {
       onlyExistingPropertiesBlock?: boolean
+      missingBlockProperties?: Record<string, string>
       meta?: Block1MetaUpdate
       renameKeys?: ReadonlyMap<string, string>
+      fillMissingOf?: EntityRecord
+      /** The `created::` for `fillMissingOf`, once read from the page's file. */
+      fileCreated?: string
     } = {}
   ): Promise<string | null> {
     this.assertGraph(epoch)
@@ -4029,7 +4146,8 @@ export class EntityMutations {
     this.assertGraph(epoch)
 
     const first = blocks?.[0]
-    const firstContent = first?.content ?? ''
+    const editorText = first ? await this.readEditorText(first.uuid, epoch) : null
+    const firstContent = editorText ?? first?.content ?? ''
     if (!first) {
       // Also what an outdated uuid reads as, after Logseq re-indexed the page (T-21294).
       const current = await this.findCurrentPageUuid(entity, pageUuid, epoch)
@@ -4039,7 +4157,12 @@ export class EntityMutations {
     }
     if (opts.onlyExistingPropertiesBlock && !isPropertiesBlock(firstContent)) return null
 
-    if (!first || !firstContent.trim()) {
+    const regenerate = opts.missingBlockProperties !== undefined && !isPropertiesBlock(firstContent)
+    if (regenerate) updates = opts.missingBlockProperties ?? {}
+
+    // Regenerating also checks a prose first block: with Block 1 missing from the tree, the first
+    // block is the user's first note.
+    if (!first || !firstContent.trim() || regenerate) {
       // An empty tree is also what an unknown uuid returns (e.g. the page was deleted, or
       // Logseq already switched graphs), and while Logseq OG re-parses a page file (e.g. after
       // an app reload, Cmd+R) its tree can briefly read as empty or with a blank Block 1 even
@@ -4051,17 +4174,48 @@ export class EntityMutations {
       if (!page) {
         throw new Error(`Page "${entity.originalName}" no longer exists.`)
       }
-      if (hasPageProperties(page.properties)) {
+      const pageName = entity.originalName.trim().toLowerCase()
+      if (
+        // The editor shows that the user removed them.
+        editorText === null &&
+        hasPageProperties(page.properties) &&
+        // Nor did they outlive their removal from the file outside Logseq.
+        !(await findPagesWithoutFileProperties([pageName])).has(pageName)
+      ) {
         throw new Error(
           `Block 1 of "${entity.originalName}" could not be read; its properties were left unchanged. Try again in a moment.`
         )
       }
+      this.assertGraph(epoch)
     }
 
     const nextMeta = (content: string): Block1Meta | undefined =>
       opts.meta ? opts.meta(parseBlock1Meta(content)) : undefined
-    const nextUpdates = (content: string) =>
-      typeof updates === 'function' ? updates(parseRawProperties(content)) : updates
+    const { fillMissingOf, fileCreated } = opts
+    if (fillMissingOf && fileCreated === undefined) {
+      const stored = isPropertiesBlock(firstContent) ? parseRawProperties(firstContent) : {}
+      if (!stored.created) {
+        const times = await readPageFileTimes(fillMissingOf.lowerName)
+        this.assertGraph(epoch)
+        // Reading the time can take a while: keep the page's own-write windows open, and read the
+        // page again.
+        this.suppressOwnWriteEcho(entity.originalName)
+        return this.patchPageBlock1Locked(pageUuid, entity, updates, epoch, {
+          ...opts,
+          fileCreated: this.formatFileTime(times.created),
+        })
+      }
+    }
+    const nextUpdates = (content: string) => {
+      const raw = parseRawProperties(content)
+      return {
+        ...(fillMissingOf && !raw.created && fileCreated ? { created: fileCreated } : {}),
+        ...(fillMissingOf && !raw.status
+          ? { status: getDefaultStatusName(fillMissingOf.entityType, this.store.settings) }
+          : {}),
+        ...(typeof updates === 'function' ? updates(raw) : updates),
+      }
+    }
 
     if (!first) {
       const next = patchPropertiesContent('', nextUpdates(''), nextMeta(''))
