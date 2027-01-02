@@ -44,11 +44,13 @@ export function closeActiveModal(): void {
 /**
  * A dialog's backdrop, box, title row and closing behavior (Esc, backdrop, ×, popovers first).
  * `stack` opens it over the open dialog or Settings drawer, which gets its focus back afterwards.
+ * `onDismiss` runs instead of closing on Esc and backdrop clicks (× still closes); it calls `close`
+ * itself when the dialog should go.
  */
 export function createModalShell(
   doc: Document,
   title: string,
-  opts: { stack?: boolean } = {}
+  opts: { stack?: boolean; onDismiss?: () => void } = {}
 ): {
   backdrop: HTMLDivElement
   modal: HTMLDivElement
@@ -101,6 +103,8 @@ export function createModalShell(
   }
   const onEsc = (e: KeyboardEvent) => {
     if (!isTopModal()) return
+    // Esc that cancels an IME composition must not submit the half-typed text.
+    if (opts.onDismiss && e.isComposing) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -113,9 +117,10 @@ export function createModalShell(
         closeTopPopovers()
         return
       }
-      close()
+      dismiss()
     }
   }
+  const dismiss = () => (opts.onDismiss ?? close)()
   const close = () => {
     if (closed) return
     closed = true
@@ -143,7 +148,7 @@ export function createModalShell(
         suppressNextBackdropClick = false
         return
       }
-      close()
+      dismiss()
     }
   })
   doc.addEventListener('mousedown', onDocMouseDownCapture, true)

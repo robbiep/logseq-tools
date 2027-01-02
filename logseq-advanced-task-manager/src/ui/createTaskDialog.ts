@@ -4,6 +4,10 @@
  * table over an unsaved draft (`taskDraftProperties.ts`) and a bullet outliner for the description
  * (`descriptionEditor.ts`; `Cmd/Ctrl+Enter` creates), written as the page's body blocks.
  * `defaults` (active filters, group, project, parent task) pre-fill the draft.
+ *
+ * Esc and backdrop clicks create the task when something was entered (T-21337), as `Untitled` if it
+ * has no usable title; pre-filled defaults alone don't count. Cancel, × and `closeActiveModal`
+ * (`Cmd+K`) discard.
  */
 import { sanitizeTitleForPageName } from '../model/naming'
 import type { TaskCreationDefaults, TaskRecord } from '../model/types'
@@ -12,6 +16,9 @@ import { createDescriptionEditor } from './descriptionEditor'
 import { createModalShell } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { createTaskDraftProperties } from './taskDraftProperties'
+
+/** Title of a task created by dismissing the dialog without a usable one. */
+const UNTITLED_TASK_TITLE = 'Untitled'
 
 export function openCreateTaskModal(
   ctx: UiContext,
@@ -22,7 +29,10 @@ export function openCreateTaskModal(
   opts: { stack?: boolean } = {}
 ): void {
   const { doc, mutations } = ctx
-  const { modal, body, close, onClose } = createModalShell(doc, 'New Task', opts)
+  const { modal, body, close, onClose } = createModalShell(doc, 'New Task', {
+    ...opts,
+    onDismiss: () => dismiss(),
+  })
   modal.classList.add('latm-modal-create-task')
 
   const titleInput = doc.createElement('input')
@@ -63,11 +73,13 @@ export function openCreateTaskModal(
   submitBtn.className = 'latm-btn latm-btn-primary forbid-edit'
   submitBtn.textContent = 'Create Task'
 
-  const submit = async () => {
+  const hasUsableTitle = () => sanitizeTitleForPageName(titleInput.value).sanitized !== ''
+
+  const submit = async (fallbackTitle = '') => {
     // Already creating: a second `Enter` must not create a second task.
     if (submitBtn.disabled) return
-    const { sanitized } = sanitizeTitleForPageName(titleInput.value)
-    if (!sanitized) {
+    const title = hasUsableTitle() ? titleInput.value : fallbackTitle
+    if (!title) {
       errorEl.textContent = 'Please enter a valid task title.'
       titleInput.focus()
       return
@@ -76,7 +88,7 @@ export function openCreateTaskModal(
     errorEl.textContent = ''
     try {
       const res = await mutations.createTask({
-        title: titleInput.value,
+        title,
         ...properties.get(),
         bodyBlocks: description.getBlocks(),
       })
@@ -90,6 +102,14 @@ export function openCreateTaskModal(
     } catch (err) {
       errorEl.textContent = (err as Error).message
       submitBtn.disabled = false
+    }
+  }
+
+  const dismiss = () => {
+    if (hasUsableTitle() || description.getBlocks().length > 0 || properties.hasChanges()) {
+      void submit(UNTITLED_TASK_TITLE)
+    } else {
+      close()
     }
   }
 
