@@ -313,7 +313,7 @@ No hidden/synthetic mirror `TODO` blocks are created on Task pages. Instead, int
   - **Status:** Mapped from the source marker if present, via its category (`TODO` → `unstarted`, `DOING`/`NOW` → `started`, `WAITING` → `blocked`, `DONE` → `completed`, `CANCELED`/`CANCELLED` → `canceled`, `LATER` → `backlog`). The chosen status is the **Default**-flagged status in that category, else the first status in that category, with fallbacks (`backlog` → first Backlog-group or `unstarted` status; `completed`/`canceled` → first Closed-group status; otherwise the default Task status). No marker → default Task status.
   - **Priority:** Mapped from `[#A]` → `High`, `[#B]` → `Medium`, `[#C]` → `Low` if present, else `None`.
   - **Project:** Project dropdown (optional, default `None`).
-  - **Scheduled Date / Due Date:** Optional natural-language date inputs (pre-populated if the source block contains `SCHEDULED: <...>` or `DEADLINE: <...>` lines).
+  - **Scheduled Date / Due Date:** Optional natural-language date inputs with an optional time (pre-populated, without `[[ ]]`, if the source block contains `SCHEDULED: <...>` or `DEADLINE: <...>` lines; their time is kept: `<2026-12-28 Mon 14:00>` → `scheduled:: [[Dec 28th, 2026]] 14:00`; repeaters such as `.+1d` are ignored).
   - **Labels:** Optional comma-separated labels input.
   - **Move child blocks checkbox:** `"Move nested child blocks into the Task page"` — **checked by default**.
 - **Execution on Confirm:**

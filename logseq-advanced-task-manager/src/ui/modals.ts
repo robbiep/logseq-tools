@@ -1,4 +1,4 @@
-import { formatEntityDateLink, parseEntityDateTime } from '../model/dates'
+import { formatEntityDateLink, parseEntityDateTime, unwrapEntityDate } from '../model/dates'
 import { parseBlockForPromotion } from '../model/legacy'
 import { sanitizeTitleForPageName } from '../model/naming'
 import type {
@@ -426,13 +426,13 @@ export function openPromoteTaskModal(
   const scheduledInput = doc.createElement('input')
   scheduledInput.type = 'text'
   scheduledInput.className = 'latm-input forbid-edit'
-  scheduledInput.value = parsed.scheduled ? parsed.scheduled.replace(/^\[\[(.+)\]\]$/, '$1') : ''
+  scheduledInput.value = unwrapEntityDate(parsed.scheduled)
   scheduledInput.placeholder = 'Optional date...'
 
   const dueInput = doc.createElement('input')
   dueInput.type = 'text'
   dueInput.className = 'latm-input forbid-edit'
-  dueInput.value = parsed.due ? parsed.due.replace(/^\[\[(.+)\]\]$/, '$1') : ''
+  dueInput.value = unwrapEntityDate(parsed.due)
   dueInput.placeholder = 'Optional date...'
 
   const labelsInput = doc.createElement('input')
