@@ -5,12 +5,18 @@
  */
 import { observeElementResize } from './fitDom'
 import { onWindowResize } from './popoverFollow'
-import { isInViewport, keepInViewport, viewportSize, type Box } from './popoverPosition'
+import {
+  boxOf,
+  isInViewport,
+  keepInViewport,
+  overlaps,
+  VIEWPORT_MARGIN_PX,
+  viewportSize,
+  type Box,
+} from './popoverPosition'
 
 /** Between the dialog and the slot, px. */
 const SLOT_GAP_PX = 12
-/** Between the dialog and the edges of the window, px. */
-const WINDOW_MARGIN_PX = 10
 /** A dialog next to its slot may get this narrow, px. */
 const MIN_BESIDE_WIDTH_PX = 440
 
@@ -28,8 +34,8 @@ export function placeBeside(
   win: { vw: number; vh: number }
 ): { left: number; top: number; width: number } | null {
   const clamp = (pos: number, length: number, end: number) =>
-    Math.max(WINDOW_MARGIN_PX, Math.min(pos, end - WINDOW_MARGIN_PX - length))
-  const taken = SLOT_GAP_PX + WINDOW_MARGIN_PX
+    Math.max(VIEWPORT_MARGIN_PX, Math.min(pos, end - VIEWPORT_MARGIN_PX - length))
+  const taken = SLOT_GAP_PX + VIEWPORT_MARGIN_PX
   const right = win.vw - slot.right - taken
   const left = slot.left - taken
   const isRight = right >= size.width || (left < size.width && right >= left)
@@ -95,10 +101,7 @@ export function bindModalPlacement(
     }
     isWaiting = false
     const box = slot()
-    if (!box) return
-    const own = modal.getBoundingClientRect()
-    const isOver = own.left < box.right && own.right > box.left && own.top < box.bottom && own.bottom > box.top
-    if (isOver) place()
+    if (box && overlaps(boxOf(modal), box)) place()
   }
   const onDown = () => {
     isPressed = true

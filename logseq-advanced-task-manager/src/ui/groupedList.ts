@@ -12,7 +12,12 @@ import {
   type ProgressStats,
   wouldCreateCycle,
 } from '../model/hierarchy'
-import { countMatchingGroupTasks, getParentTaskCandidates, groupFilteredTaskTree } from '../model/query'
+import {
+  countMatchingGroupTasks,
+  getParentTaskCandidates,
+  groupFilteredTaskTree,
+  withGroupDefaults,
+} from '../model/query'
 import { parentOutsideProjectWarning, sameRef } from '../model/taskLinks'
 import type {
   HubGroupBy,
@@ -1385,20 +1390,9 @@ export function getGroupTaskDefaults(
     defaults.project = group.project.originalName
   } else if (group.kind === 'unassigned' && !lockedProjectName) {
     defaults.project = null
-  } else if (group.kind === 'statusGroup' && group.statusGroupDef) {
-    const filterStatusGroup = defaults.status
-      ? resolveStatusDefinition('task', defaults.status, settings).group.toLowerCase()
-      : null
-    if (filterStatusGroup !== group.statusGroupDef.id.toLowerCase()) {
-      defaults.status = getPrimaryStatusForGroup('task', group.statusGroupDef.id, settings)
-    }
-  } else if (group.kind === 'status' && group.statusDef) {
-    defaults.status = group.statusDef.name
-  } else if (group.kind === 'priority') {
-    defaults.priority = group.priority ?? null
   }
   if (opts.rootParentTaskName) defaults.parentTask = opts.rootParentTaskName
-  return defaults
+  return withGroupDefaults('task', group, defaults, settings)
 }
 
 /** What a task created from the list as a whole, not from one of its groups, starts with. */

@@ -175,6 +175,14 @@ describe('moveTargetAt', () => {
     expect(at(['28 23:00', '29 02:00'], hours(29, h(1)), strip(20))).toEqual(strip(19))
   })
 
+  it('keeps times along the All-day strip, and removes those of a block dropped there', () => {
+    const range: Dates = ['28 09:00', '30 17:00']
+    const drop = (dates: Dates, press: MoveTarget, to: MoveTarget) => move(dates, at(dates, press, to))
+    expect(drop(range, strip(29), strip(29))).toBeNull()
+    expect(drop(range, strip(29), strip(30))).toEqual(['29 09:00', '31 17:00'])
+    expect(drop(['28 09:00', '28 11:00'], hours(28, h(10)), strip(29))).toEqual(['29', '29'])
+  })
+
   it('puts what comes from elsewhere at the pointer', () => {
     expect(at(['26', '29'], strip(28), hours(20, h(9)))).toEqual(hours(20, h(9)))
     expect(at([null, null], null, cell(20))).toEqual(cell(20))

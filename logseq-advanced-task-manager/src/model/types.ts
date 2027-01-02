@@ -480,6 +480,7 @@ export interface ProjectCreationDefaults {
   startDate?: string | null
   targetDate?: string | null
   labels?: string[]
+  extraProperties?: Record<string, string>
 }
 
 export interface TaskGroup {

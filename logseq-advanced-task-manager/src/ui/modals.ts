@@ -304,7 +304,7 @@ export function openCreateProjectModal(
   )
   if (defaults.onClose) onClose(defaults.onClose)
   const labelsField = createModalLabelsField(ctx, defaults.labels)
-  const cprops = createModalCustomPropertyFields(ctx, 'project')
+  const cprops = createModalCustomPropertyFields(ctx, 'project', defaults.extraProperties)
   const cpropsSection = makeCustomPropertiesSection(doc, cprops)
 
   const grid1 = doc.createElement('div')

@@ -6,7 +6,7 @@ import {
   deriveTaskDefaultsFromFilter,
   filterTasks,
 } from '../model/query'
-import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
+import type { CustomPropertyDef, ProjectRecord, StatusGroupTab, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS, getPrimaryStatusForGroup } from '../model/workflows'
 import { closeActiveDatePicker } from '../ui/datePicker'
 import { openCreateTaskModal } from '../ui/createTaskDialog'
@@ -280,8 +280,8 @@ describe('deriveProjectDefaultsFromFilter (T-21313)', () => {
   const settings = makeSettings()
   const derive = (
     filters: Partial<ReturnType<typeof createDefaultProjectFilterState>>,
-    preset?: Parameters<typeof deriveProjectDefaultsFromFilter>[2]
-  ) => deriveProjectDefaultsFromFilter({ ...createDefaultProjectFilterState(), ...filters }, settings, preset)
+    preset?: StatusGroupTab
+  ) => deriveProjectDefaultsFromFilter({ ...createDefaultProjectFilterState(), ...filters }, settings, { preset })
 
   it('takes status, priority and the first label from the filters', () => {
     expect(derive({ statuses: ['Active'], priorities: ['Low', 'High'], labels: [' web ', 'api'] })).toEqual({
@@ -291,6 +291,15 @@ describe('deriveProjectDefaultsFromFilter (T-21313)', () => {
     })
     expect(derive({ priorities: ['None'] })).toEqual({ priority: null })
     expect(derive({}, 'all')).toEqual({})
+  })
+
+  it('takes custom properties of projects from the filters', () => {
+    const team: CustomPropertyDef = { key: 'team', label: 'Team', type: 'select', appliesTo: 'both', options: [{ value: 'Core' }] }
+    const own: CustomPropertyDef = { key: 'size', label: 'Size', type: 'number', appliesTo: 'task' }
+    const filters = { ...createDefaultProjectFilterState(), customFilters: { team: ['Core'], size: ['5'] } }
+    expect(deriveProjectDefaultsFromFilter(filters, { ...settings, customProperties: [team, own] })).toEqual({
+      extraProperties: { team: 'Core' },
+    })
   })
 
   it('takes the status from the tab, also from the default one (T-21328)', () => {

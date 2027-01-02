@@ -22,7 +22,7 @@
  */
 import { dayRangeTitle, formatMinutes, timedItemLabel } from '../model/calendarRange'
 import { buildProjectProgressMap, getProgressFromMap, type ProgressStats } from '../model/hierarchy'
-import { groupProjects, groupTasks } from '../model/query'
+import { groupProjects, groupTasks, withGroupDefaults } from '../model/query'
 import { MINUTES_PER_DAY, toDayNumber } from '../model/scheduleSpan'
 import {
   buildTimelineHeader,
@@ -47,7 +47,6 @@ import type {
   TimelineZoom,
 } from '../model/types'
 import { sameRef } from '../model/taskLinks'
-import { getPrimaryStatusForGroup, resolveStatusDefinition } from '../model/workflows'
 import type { UiContext } from './context'
 import { asHostElement } from './dom'
 import { closeEntityContextMenuIn } from './entityContextMenu'
@@ -68,7 +67,8 @@ import {
 } from './groupHeader'
 import { getLabelTextMeasurer, onLabelFontsLoaded } from './labelFit'
 import { captureElementAnchor, restoreElementAnchor } from './rowLayout'
-import { bindScheduleDrag, boxOf, isIn, RANGE_ATTR, type ScheduleSurface } from './scheduleDrag'
+import { boxOf, isIn } from './popoverPosition'
+import { bindScheduleDrag, RANGE_ATTR, type ScheduleSurface } from './scheduleDrag'
 import {
   ACTION_ATTR,
   captureFocus,
@@ -399,22 +399,6 @@ function emptyMessageOf(source: TimelineSource): string {
 /** The list has no group headers, so there is nothing to name, collapse or add to at the left. */
 const isNameless = (source: TimelineSource) => source.entityType === 'task' && Boolean(source.list.hideGroupHeader)
 
-/** `defaults` of a new project with what makes it part of `group`, as `getGroupTaskDefaults` for tasks. */
-function groupProjectDefaults(
-  group: ProjectGroup,
-  defaults: ProjectCreationDefaults,
-  settings: UiContext['store']['settings']
-): ProjectCreationDefaults {
-  if (group.kind === 'status' && group.statusDef) return { ...defaults, status: group.statusDef.name }
-  if (group.kind === 'priority') return { ...defaults, priority: group.priority ?? null }
-  if (group.kind === 'statusGroup' && group.statusGroupDef) {
-    const { id } = group.statusGroupDef
-    const isInGroup = defaults.status && resolveStatusDefinition('project', defaults.status, settings).group === id
-    return isInGroup ? defaults : { ...defaults, status: getPrimaryStatusForGroup('project', id, settings) }
-  }
-  return defaults
-}
-
 /**
  * Where things are on the timeline in `scroller`, for dragging. `current` returns what is drawn, which
  * changes as the canvas moves along. Everything moves by days here, also at Day zoom.
@@ -467,9 +451,11 @@ function createTimelineSurface(
       laneEl.querySelector('.latm-tl-items')!.appendChild(node)
       if (item && target !== own?.key) laneEl.setAttribute(RANGE_ATTR, 'lane')
     },
-    lanePatch: (task, key) => {
+    lanePatch: (task, item, key) => {
       const group = findLane(key)?.group
       if (source.entityType !== 'task' || !group || !('tasks' in group)) return {}
+      // Unassigned also has the tasks whose project has no lane, and they keep it there.
+      if (group.tasks.some(({ lowerName }) => lowerName === item.id)) return {}
       const patch = taskGroupPatch(task, group, source.list.groupBy, store.settings)
       if (patch.project === undefined || !task.parentTask) return patch
       // A subtask always has its parent's project, so in another one it is no subtask any more.
@@ -484,7 +470,7 @@ function createTimelineSurface(
           : getListTaskDefaults(source.list, store.settings)
       }
       const defaults = source.creationDefaults()
-      return group && 'projects' in group ? groupProjectDefaults(group, defaults, store.settings) : defaults
+      return group && 'projects' in group ? withGroupDefaults('project', group, defaults, store.settings) : defaults
     },
   }
 }

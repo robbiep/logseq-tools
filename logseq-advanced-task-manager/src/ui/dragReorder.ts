@@ -34,7 +34,7 @@ import { createUiIcon } from './icons'
 export const DRAG_THRESHOLD_PX = 4
 /** Most item clones in the pointer-drag ghost; extra dragged items show as a "+N more" pill. */
 export const MAX_DRAG_GHOST_ITEMS = 5
-/** Auto-scroll edge zone (px, capped at a third of the scroller's height). */
+/** Auto-scroll edge zone (px, capped at a third of the scroller's size). */
 const AUTO_SCROLL_EDGE_PX = 48
 /** Auto-scroll speed (px per ms at full intensity; intensity grows to 2 past the edge). */
 const AUTO_SCROLL_SPEED = 0.45
@@ -265,6 +265,17 @@ export function findScrollContainer(doc: Document, win: Window, startEl: HTMLEle
     cur = cur.parentElement
   }
   return (doc.scrollingElement as HTMLElement | null) ?? null
+}
+
+/**
+ * How fast a drag at `pos` scrolls a scroller that goes from `start` to `end`, px per ms; negative
+ * towards `start`, 0 away from the edges.
+ */
+export function edgeScrollSpeed(pos: number, start: number, end: number): number {
+  const zone = Math.min(AUTO_SCROLL_EDGE_PX, (end - start) / 3)
+  if (zone <= 0) return 0
+  if (pos < start + zone) return -Math.min(2, (start + zone - pos) / zone) * AUTO_SCROLL_SPEED
+  return pos > end - zone ? Math.min(2, (pos - (end - zone)) / zone) * AUTO_SCROLL_SPEED : 0
 }
 
 function toRect(el: HTMLElement): DragRect {
@@ -529,17 +540,7 @@ export function bindDragReorder<TDrop>(
       let scrolled = false
       if (scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight + 1) {
         const sr = scrollEl.getBoundingClientRect()
-        const edgeZone = Math.min(AUTO_SCROLL_EDGE_PX, sr.height / 3)
-        let delta = 0
-        if (edgeZone > 0 && sr.height > 0) {
-          if (lastClientY < sr.top + edgeZone) {
-            const intensity = Math.min(2, (sr.top + edgeZone - lastClientY) / edgeZone)
-            delta = -intensity * AUTO_SCROLL_SPEED * dt
-          } else if (lastClientY > sr.bottom - edgeZone) {
-            const intensity = Math.min(2, (lastClientY - (sr.bottom - edgeZone)) / edgeZone)
-            delta = intensity * AUTO_SCROLL_SPEED * dt
-          }
-        }
+        const delta = edgeScrollSpeed(lastClientY, sr.top, sr.bottom) * dt
         if (delta !== 0) {
           const prevTop = scrollEl.scrollTop
           scrollEl.scrollTop += delta

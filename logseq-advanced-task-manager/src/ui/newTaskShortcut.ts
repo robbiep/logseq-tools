@@ -5,6 +5,7 @@ import { isMacPlatform } from './hubSearchShortcut'
 import { keepPopoverInputs } from './inputDiscard'
 import { dismissPageAutocomplete } from './pageAutocomplete'
 import { closeAllPopovers } from './popoverManager'
+import { cancelScheduleDrag } from './scheduleDrag'
 import { escapeKeyTargets, OVERLAY_CONTEXT_SELECTOR } from './selectionController'
 
 /**
@@ -55,6 +56,8 @@ export function installNewTaskShortcut(
     // Held down; the dialog is already open (its draft stays); or the bulk progress warning, which
     // lies over every dialog, is shown.
     if (key.repeat || doc.querySelector('.latm-modal-create-task, [data-latm-mount="bulk-progress"]')) return
+    // Releasing the button would open another dialog, or write, behind this one.
+    cancelScheduleDrag(doc)
     // Popovers would lie over the dialog.
     keepPopoverInputs(doc)
     dismissPageAutocomplete()

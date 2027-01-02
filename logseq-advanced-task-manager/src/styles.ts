@@ -7428,6 +7428,7 @@ ${tableLayoutCss()}
   inset-block: 0;
   width: 6px;
   cursor: ew-resize;
+  touch-action: none;
 }
 
 .latm-cal-resize[data-latm-cal-resize="start"] {

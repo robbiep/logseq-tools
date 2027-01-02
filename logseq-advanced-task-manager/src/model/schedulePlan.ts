@@ -207,14 +207,17 @@ export function planScheduleResize(
  * was grabbed at stays under the pointer. Points are `MoveTarget`s with the pointer's own minutes, not
  * snapped. `press` is `null` for an item that was not on a grid (Unscheduled drawer).
  *
- * Something dropped on the hours from elsewhere starts at the pointer: it has no place there yet.
+ * Something dropped on the hours from elsewhere starts at the pointer: it has no place there yet. What
+ * only moves along the All-day strip, like a range of days with times, keeps its times.
  */
 export function moveTargetAt(original: SchedulePair, press: MoveTarget | null, at: MoveTarget): MoveTarget {
   const span = classifySchedule(withoutInversion(original))
   if (!press || span.kind === 'unscheduled') return at
   // The day of the item that was grabbed, counted from its first.
   const grabbedDay = press.day - spanDays(span).startDay
-  if (at.grid !== 'hours') return { grid: at.grid, day: at.day - grabbedDay }
+  if (at.grid !== 'hours') {
+    return { grid: press.grid === 'allDay' ? 'days' : at.grid, day: at.day - grabbedDay }
+  }
   if (press.grid !== 'hours' || span.kind !== 'timed') return at
   const minutes = Math.round(at.minutes - press.minutes + span.startMinutes)
   // Held by its part after midnight, a block can also come to start on the day it is held on.

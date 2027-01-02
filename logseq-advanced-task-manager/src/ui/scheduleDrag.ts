@@ -49,6 +49,7 @@ import { entityDateRangeValues } from './dateRange'
 import { asHostElement } from './dom'
 import {
   DRAG_THRESHOLD_PX,
+  edgeScrollSpeed,
   findScrollContainer,
   isReorderActive,
   setDraggingActive,
@@ -57,7 +58,7 @@ import {
 import { latestEntity } from './entityPropertyDialogs'
 import { isSearchShortcut } from './hubSearchShortcut'
 import { hasAnyActivePopover } from './popoverManager'
-import type { Box } from './popoverPosition'
+import { boxOf, isIn, overlaps, type Box } from './popoverPosition'
 import type { ScheduleViewState } from './scheduleFrame'
 import { el, itemAt, plainTitle, RESIZE_ATTR, type PlacedItem } from './scheduleItem'
 import { escapeKeyTargets } from './selectionController'
@@ -71,10 +72,6 @@ const SOURCE_ATTR = 'data-latm-cal-drag-source'
 
 /** Between the pointer and its tag, px (mirrored in `styles.ts`). */
 const TAG_GAP_PX = 14
-
-/** Auto-scroll zone at the edges of the grid, px, and its fastest speed, px per ms. */
-const EDGE_PX = 40
-const EDGE_SPEED = 0.6
 
 /** A place on the grid: `at` with the pointer's own minutes, and the Timeline's lane there. */
 export interface SchedulePoint {
@@ -107,8 +104,8 @@ export interface ScheduleSurface {
   showDay(day: number): void
   /** Scrolls to the range shown, where it isn't in view on its day. */
   scrollToRange?(range: ScheduleRange): void
-  /** What a task takes over from the lane it is dropped in, besides its dates. */
-  lanePatch?(task: TaskRecord, lane: string): Partial<Pick<TaskRecord, 'project' | 'status' | 'priority' | 'parentTask'>>
+  /** What `task`, drawn as `item`, takes over from the lane it is dropped in; nothing from its own. */
+  lanePatch?(task: TaskRecord, item: PlacedItem, lane: string): Partial<Pick<TaskRecord, 'project' | 'status' | 'priority' | 'parentTask'>>
   /** What the Create dialog is pre-filled with besides the dates. */
   creationDefaults(lane: string | null): TaskCreationDefaults | ProjectCreationDefaults
 }
@@ -120,10 +117,6 @@ export interface ScheduleDrag {
   refresh(): void
   destroy(): void
 }
-
-export const boxOf = (node: Element): Box => node.getBoundingClientRect()
-export const isIn = (box: Box, x: number, y: number) =>
-  x >= box.left && x < box.right && y >= box.top && y < box.bottom
 
 type Gesture =
   | { kind: 'move'; item: PlacedItem }
@@ -171,14 +164,6 @@ function rangeTitle(span: ScheduledSpan, time: string): string {
   const { startDay, endDay } = spanDays(span)
   const days = span.kind === 'timed' ? dayRangeTitle(startDay, startDay) : dayRangeTitle(startDay, endDay)
   return time ? `${days}, ${time}` : days
-}
-
-/** How fast to scroll at `pos` between `start` and `end`: -1 to 1, 0 away from the edges. */
-function edgePull(pos: number, start: number, end: number): number {
-  const zone = Math.min(EDGE_PX, (end - start) / 4)
-  if (zone <= 0 || pos < start || pos > end) return 0
-  if (pos < start + zone) return -(start + zone - pos) / zone
-  return pos > end - zone ? (pos - (end - zone)) / zone : 0
 }
 
 /** Binds the gestures on `root`, the whole view with its Unscheduled drawer, for one render. */
@@ -229,7 +214,7 @@ export function bindScheduleDrag(
       const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }
       for (const node of Array.from(root.querySelectorAll(`[${RANGE_ATTR}]`))) {
         const { left, top, right, bottom } = boxOf(node)
-        if (right <= own.left || left >= own.right || bottom <= own.top || top >= own.bottom) continue
+        if (!overlaps({ left, top, right, bottom }, own)) continue
         box.left = Math.min(box.left, Math.max(left, own.left))
         box.top = Math.min(box.top, Math.max(top, own.top))
         box.right = Math.max(box.right, Math.min(right, own.right))
@@ -262,6 +247,8 @@ export function bindScheduleDrag(
     let tag: HTMLElement | null = null
     let frame: number | null = null
     let lastFrame = 0
+    /** What scrolls up and down: the grid, or the page around one at its full height. */
+    let vertical: HTMLElement | null = null
     let isStale = false
     // Coming from the drawer, the pointer crosses an edge that must not scroll the grid away.
     let canScroll = isIn(surface.viewport(), x, y)
@@ -314,18 +301,16 @@ export function bindScheduleDrag(
       lastFrame = now
       const box = surface.viewport()
       const { scroller } = surface
-      // A view at its full height scrolls with the page.
-      const vertical = findScrollContainer(doc, win, scroller.firstElementChild as HTMLElement | null ?? scroller)
       const isOwn = vertical === scroller
       const top = isOwn ? box.top : 0
       const bottom = isOwn ? box.bottom : win.innerHeight
       const inside = isIn(box, x, y)
-      const pullY = inside ? edgePull(y, top, bottom) : 0
-      const pullX = inside ? edgePull(x, box.left, box.right) : 0
+      const pullY = inside ? edgeScrollSpeed(y, top, bottom) : 0
+      const pullX = inside ? edgeScrollSpeed(x, box.left, box.right) : 0
       if (!canScroll) canScroll = inside && pullX === 0 && pullY === 0
       else {
-        if (pullY && vertical) vertical.scrollTop += pullY * EDGE_SPEED * elapsed
-        if (pullX) scroller.scrollLeft += pullX * EDGE_SPEED * elapsed
+        if (pullY && vertical) vertical.scrollTop += pullY * elapsed
+        if (pullX) scroller.scrollLeft += pullX * elapsed
       }
       if (isStale) update()
     }
@@ -335,6 +320,8 @@ export function bindScheduleDrag(
 
     const begin = () => {
       dragging = true
+      const { scroller } = surface
+      vertical = findScrollContainer(doc, win, (scroller.firstElementChild as HTMLElement | null) ?? scroller)
       setDraggingActive(doc, true)
       root.setAttribute(
         GESTURE_ATTR,
@@ -395,6 +382,10 @@ export function bindScheduleDrag(
       // No release follows a `pointercancel`.
       if (!isOther(ev)) cancel(ev.type === 'pointercancel')
     }
+    const onLostCapture = (ev: PointerEvent) => {
+      // A touch is captured by the item pressed until the root takes it over, which the item reports too.
+      if (ev.target === root) onCancel(ev)
+    }
     const onKey = (ev: Event) => {
       const key = ev as KeyboardEvent
       if (key.key === 'Escape') {
@@ -414,7 +405,7 @@ export function bindScheduleDrag(
       doc.removeEventListener('pointerup', onUp, true)
       doc.removeEventListener('pointercancel', onCancel, true)
       doc.removeEventListener('scroll', onScroll, true)
-      root.removeEventListener('lostpointercapture', onCancel)
+      root.removeEventListener('lostpointercapture', onLostCapture)
       for (const target of keyTargets) target.removeEventListener('keydown', onKey, true)
       if (frame !== null) win.cancelAnimationFrame(frame)
       if (dragging) setDraggingActive(doc, false)
@@ -456,7 +447,7 @@ export function bindScheduleDrag(
     doc.addEventListener('pointermove', onMove, true)
     doc.addEventListener('pointerup', onUp, true)
     doc.addEventListener('pointercancel', onCancel, true)
-    root.addEventListener('lostpointercapture', onCancel)
+    root.addEventListener('lostpointercapture', onLostCapture)
     for (const target of keyTargets) target.addEventListener('keydown', onKey, true)
     if (gesture.kind === 'slot') {
       // A press alone selects a slot already.
@@ -476,7 +467,7 @@ export function bindScheduleDrag(
     if (entity.entityType === 'task') {
       const patch = {
         ...(isMoved ? toTaskSchedulePatch(pair, original, store.dateFormat) : {}),
-        ...(lane !== null ? surface.lanePatch?.(entity, lane) : {}),
+        ...(lane !== null ? surface.lanePatch?.(entity, item, lane) : {}),
       }
       if (Object.values(patch).every((value) => value === undefined)) return null
       work = ctx.mutations.updateTaskFields(entity.originalName, patch)

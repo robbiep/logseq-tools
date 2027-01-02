@@ -16,7 +16,6 @@ import {
   computeStatusGroupTabCounts,
   countProjectsForStatusGroupTab,
   countTasksForStatusGroupTab,
-  deriveProjectDefaultsFromFilter,
   deriveTaskDefaultsFromFilter,
   filterAndSortProjectsByStatusGroupTab,
   filterProjects,
@@ -77,7 +76,6 @@ import {
 } from '../model/views'
 import {
   getLabelColor,
-  getPrimaryStatusForGroup,
   isStatusClosed,
   normalizeStatusGroupTab,
   orderStatusesByGroup,
@@ -112,7 +110,7 @@ import {
 import { flushPendingKeyboardGrabFocus, isReorderActive } from './dragReorder'
 import { createPriorityIcon, createStatusIcon, createUiIcon } from './icons'
 import { createInlineTitleArea } from './inlineTitleCell'
-import { getHubNewTaskDefaults } from './newTaskDefaults'
+import { getHubNewProjectDefaults, getHubNewTaskDefaults } from './newTaskDefaults'
 import { createRowLabelPill } from './metaPill'
 import {
   clearProjectSelectionResources,
@@ -1229,8 +1227,7 @@ export function renderTasksHub(
   state: TasksHubState,
   opts?: { onLegacyCountChanged?: (count: number) => void; compact?: boolean }
 ): void {
-  const { doc, store } = ctx
-  const settings = store.settings
+  const { doc } = ctx
   clearTasksHubResources(container)
   // Read before the old rows go away; see ui/rowLayout.ts.
   const rowLayout = captureRowLayout(container)
@@ -1346,12 +1343,7 @@ export function renderTasksHub(
     e.preventDefault()
     e.stopPropagation()
     if (state.activePane === 'projects') {
-      const activeProjTab = normalizeStatusGroupTab('project', state.projectPreset, settings)
-      const projStatusDefault =
-        activeProjTab !== ALL_STATUS_GROUP_TAB
-          ? getPrimaryStatusForGroup('project', activeProjTab, settings)
-          : undefined
-      ctx.openCreateProjectModal(projStatusDefault ? { status: projStatusDefault } : undefined)
+      ctx.openCreateProjectModal(getHubNewProjectDefaults(ctx, state))
     } else {
       ctx.openCreateTaskModal(getHubNewTaskDefaults(ctx, state))
     }
@@ -2764,12 +2756,7 @@ function renderProjectsPane(
         persistHubViewState(ctx, state)
         renderProjectsBody()
       }
-      const creationDefaults = () =>
-        deriveProjectDefaultsFromFilter(
-          projectFilter,
-          settings,
-          normalizeStatusGroupTab('project', state.projectPreset, settings)
-        )
+      const creationDefaults = () => getHubNewProjectDefaults(ctx, state)
       if (layout === 'timeline') {
         renderTimelineView(body, ctx, {
           source: { entityType: 'project', projects, groupBy: projectFilter.groupBy, emptyMessage, creationDefaults },

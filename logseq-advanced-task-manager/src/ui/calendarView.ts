@@ -52,7 +52,7 @@ import { closeEntityContextMenuIn } from './entityContextMenu'
 import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
-import { toAnchorRect } from './popoverPosition'
+import { boxOf, isIn, toAnchorRect } from './popoverPosition'
 import {
   ACTION_ATTR,
   actionButton,
@@ -69,8 +69,6 @@ import {
 } from './scheduleFrame'
 import {
   bindScheduleDrag,
-  boxOf,
-  isIn,
   RANGE_ATTR,
   type ScheduleDrag,
   type ScheduleRange,

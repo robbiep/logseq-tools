@@ -10,9 +10,11 @@ import { isReorderActive } from '../ui/dragReorder'
 import { installLogseqSearchShortcut } from '../ui/logseqSearchShortcut'
 import { openCreateTaskModal } from '../ui/createTaskDialog'
 import { closeActiveModal, openCreateProjectModal } from '../ui/modals'
+import { installNewTaskShortcut } from '../ui/newTaskShortcut'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { clearTasksHubResources, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
+import { createHubState } from './helpers/hubHarness'
 
 /** Monday. */
 const NOW = new Date(2026, 11, 28, 10, 20)
@@ -127,25 +129,7 @@ function render(
   })
   vi.spyOn(ctx.mutations, 'updateTaskFields').mockResolvedValue()
   vi.spyOn(ctx.mutations, 'updateProjectFields').mockResolvedValue()
-  state = {
-    activePane: 'tasks',
-    preset: 'all',
-    taskViewMode: 'calendar',
-    projectPreset: 'all',
-    projectViewMode: 'calendar',
-    projectFilter: createDefaultProjectFilterState(),
-    showCompletedProjects: false,
-    showSubtasks: true,
-    filter: createDefaultFilterState(DEFAULT_SETTINGS),
-    legacySearch: '',
-    legacyMarkerFilter: null,
-    legacyItems: null,
-    legacyLoading: false,
-    collapsedGroups: new Set(),
-    expandedSubtasks: new Set(),
-    legacyCount: 0,
-    ...overrides,
-  }
+  state = createHubState({ taskViewMode: 'calendar', projectViewMode: 'calendar', ...overrides })
   renderTasksHub(container, ctx, state)
 }
 const renderTimeline = (groupBy: TasksHubState['filter']['groupBy'], tasks = TASKS) =>
@@ -277,10 +261,39 @@ describe('moving on the Calendar', () => {
     drag(itemOf('T-1'), [100, 670], [200, 670])
     expect(q('[data-latm-cal-drop]')).not.toBeNull()
     done()
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(q('[data-latm-cal-drop]')).toBeNull()
+    await vi.waitFor(() => expect(q('[data-latm-cal-drop]')).toBeNull())
+  })
+
+  it('moves a range of 24 hours or more along the All-day strip with its times', () => {
+    const shift = task(1, 'Shift', { scheduled: 'Dec 28th, 2026 09:00', due: 'Dec 30th, 2026 17:00' })
+    render({}, { tasks: [shift] })
+    drag(itemOf('T-1'), [100, 50], [108, 50])
+    expectNothing()
+    vi.runOnlyPendingTimers()
+    drag(itemOf('T-1'), [100, 50], [200, 50])
+    expect(written()).toEqual([
+      shift.originalName,
+      { scheduled: '[[Dec 29th, 2026]] 09:00', due: '[[Dec 31st, 2026]] 17:00' },
+    ])
+  })
+
+  it('goes on when the item pressed loses a touch to the view, and ends when the view does', () => {
+    render()
+    const lose = (target: HTMLElement) => target.dispatchEvent(new Event('lostpointercapture', { bubbles: true }))
+    const block = itemOf('T-1')
+    press(block, [100, 670])
+    moveTo([200, 670])
+    lose(block)
+    release([200, 670], block)
+    expect(written()[1]).toMatchObject({ scheduled: '[[Dec 29th, 2026]] 09:00' })
+    updateTask().mockClear()
+    vi.runOnlyPendingTimers()
+
+    press(block, [100, 670])
+    moveTo([300, 670])
+    lose(q('[data-latm-cal-dragging]')!)
+    release([300, 670], block)
+    expect(updateTask()).not.toHaveBeenCalled()
   })
 
   it('writes under the name the task has by now, and not into another graph', () => {
@@ -418,6 +431,22 @@ describe('swimlanes', () => {
     expect(Object.keys(written()[1])).toEqual(['scheduled', 'due'])
   })
 
+  it('keeps a project that has no lane, and the parent, until dropped in another lane', () => {
+    const hidden = { project: 'Projects/(P-9) Hidden' }
+    const parent = task(7, 'Parent', hidden)
+    const nested = { ...child, ...hidden, parentTask: parent.originalName }
+    renderTimeline('project', [trip, parent, nested])
+    drag(itemOf('T-6'), at('Unassigned', 0), at('Unassigned', 1))
+    expect(written()).toEqual([
+      nested.originalName,
+      { scheduled: '[[Dec 29th, 2026]]', due: '[[Dec 29th, 2026]]' },
+    ])
+    updateTask().mockClear()
+    vi.runOnlyPendingTimers()
+    drag(itemOf('T-6'), at('Unassigned', 0), at('Beta', 0))
+    expect(written()).toEqual([nested.originalName, { project: beta.originalName, parentTask: null }])
+  })
+
   it('takes a subtask out of its parent when it moves to another project', () => {
     renderTimeline('project', [trip, child])
     drag(itemOf('T-6'), at('Alpha', 0), at('Beta', 0))
@@ -436,7 +465,7 @@ describe('swimlanes', () => {
 
   it('leaves the bar of a collapsed group alone', () => {
     renderTimeline('project')
-    pointer('click', q('button', lane('project:' + alpha.lowerName) ?? q('[data-latm-tl-lane]')!)!, [0, 0])
+    pointer('click', q('button', lane(alpha.lowerName))!, [0, 0])
     const composite = q('.latm-tl-composite')!
     drag(composite, [460, 75], [560, 75])
     expectNothing()
@@ -665,6 +694,23 @@ describe('canceling', () => {
       expectNothing()
       vi.runOnlyPendingTimers()
     }
+  })
+
+  it('the New Task shortcut ends it, so that the release opens or writes nothing more', () => {
+    const open = vi.fn()
+    const shortcut = installNewTaskShortcut(document, { getShortcut: () => 'ctrl+shift+d', open })
+    for (const [, target, from] of gestures) {
+      open.mockClear()
+      render()
+      press(target(), from)
+      moveTo([300, 800])
+      key({ key: 'd', code: 'KeyD', ctrlKey: true, shiftKey: true })
+      expect(open).toHaveBeenCalledTimes(1)
+      release([300, 800])
+      expectNothing()
+      vi.runOnlyPendingTimers()
+    }
+    shortcut.destroy()
   })
 
   it('Escape keeps the search', () => {

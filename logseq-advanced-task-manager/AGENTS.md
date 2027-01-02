@@ -871,7 +871,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `modals.ts`: `createModalShell` and every dialog but Create Task
   - `newTaskShortcut.ts`: T-21306: the configurable New Task shortcut, installed once by `main.ts` as a window-capture listener, not a Logseq key binding: those can't change after registration and never see presses in plugin UI;
     it opens the dialog with `{ stack: true }` over other dialogs, for the view `PageViewsManager.getNewTaskDefaults` finds;
-    a view's create button and the shortcut share `newTaskDefaults.ts`;
+    a view's create button, its empty Calendar / Timeline slots and the shortcut share `newTaskDefaults.ts` (New Project too);
     popover fields whose text must survive it use `onKeepInput`
   - `optionEditMenu.ts` / `optionEditActions.ts`: U-29 option edit menu and its graph-wide rename/delete
   - `pageAutocomplete.ts`: `PageAutocompleteController`;
@@ -896,7 +896,7 @@ Preserve these contracts unless explicitly asked to change them:
     `hasAnyActivePopover` / `closeTopPopovers` / `closeAllPopovers` back modal `Esc` (any popover closes before the modal, child popovers before their parents), selection `Esc`, and `beforeunload`;
     register new popovers here, keeping `closeActive*` exports as delegates
   - `popoverMenu.ts`: `openPopoverMenu`: the action menu popover, submenus and keyboard navigation shared by `entityContextMenu.ts` and the bulk bars' `...` menu (`bulkBar.ts`)
-  - `popoverPosition.ts`
+  - `popoverPosition.ts`: also the shared box helpers (`Box`, `boxOf`, `isIn`, `overlaps`)
   - `projectHeader.ts`
   - `projectReorder.ts`: F1.4 Projects pane adapter: `bindProjectReorder` per layout container (pane body or one group body, so drops never cross groups), keys are ticket IDs, before/after by vertical (rows) or horizontal (grid) midpoint, every arrow moves one slot;
     its cleanup is registered in `projectTableCleanups`
@@ -983,6 +983,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `factories.ts`: `createTaskRecord`/`createProjectRecord`, and `createMockStore`/`createMockMutations`/`createMockTodoSync`/`createMockUiContext`, which wrap REAL `TaskManagerStore`/`EntityMutations`/`TodoSyncManager` instances with spied methods (no Logseq I/O by default;
     `createMockStore({ io: 'logseq' })` calls through).
     Use these instead of hand-rolled partial stubs cast with `as unknown as`.
+  - `hubHarness.ts`: `createHubState(overrides)`, a `TasksHubState` without filters for `renderTasksHub`
 
 ## Critical Logseq OG Host-DOM & Runtime Gotchas
 

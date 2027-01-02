@@ -2,7 +2,7 @@
 /** T-21311: the Calendar layout of the Hub panes and of the detail pages' Tasks section. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readEntityListView } from '../data/entityListViews'
-import { createDefaultFilterState, createDefaultProjectFilterState } from '../model/query'
+import { createDefaultFilterState } from '../model/query'
 import type { PluginSettings, ProjectRecord, TaskRecord } from '../model/types'
 import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
@@ -14,6 +14,7 @@ import { renderTaskHeader } from '../ui/taskHeader'
 import { clearTasksHubResources, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 import { projectViewState, taskViewState } from './helpers/headerHarness'
+import { createHubState } from './helpers/hubHarness'
 
 /** Monday. */
 const NOW = new Date(2026, 11, 28, 10, 20)
@@ -69,25 +70,7 @@ function setup(
 }
 
 function renderHub(overrides: Partial<TasksHubState> = {}): void {
-  state = {
-    activePane: 'tasks',
-    preset: 'all',
-    taskViewMode: 'calendar',
-    projectPreset: 'all',
-    projectViewMode: 'calendar',
-    projectFilter: createDefaultProjectFilterState(),
-    showCompletedProjects: false,
-    showSubtasks: true,
-    filter: createDefaultFilterState(DEFAULT_SETTINGS),
-    legacySearch: '',
-    legacyMarkerFilter: null,
-    legacyItems: null,
-    legacyLoading: false,
-    collapsedGroups: new Set(),
-    expandedSubtasks: new Set(),
-    legacyCount: 0,
-    ...overrides,
-  }
+  state = createHubState({ taskViewMode: 'calendar', projectViewMode: 'calendar', ...overrides })
   renderTasksHub(container, ctx, state)
 }
 

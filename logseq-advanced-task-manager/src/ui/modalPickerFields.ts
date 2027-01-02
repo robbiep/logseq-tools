@@ -181,9 +181,9 @@ function renderDateTrigger(ctx: UiContext, btn: HTMLButtonElement, value: string
  * Date-only trigger + date picker in the graph's `dateFormat` / `startOfWeek`, for custom `date`
  * properties. The value is the `[[<journal date>]]` string the picker returns, or null (`No date`).
  */
-function createModalDateField(ctx: UiContext, field: string): ModalPickerField<string | null> {
+function createModalDateField(ctx: UiContext, field: string, initial: string | null): ModalPickerField<string | null> {
   const { doc, store } = ctx
-  let value: string | null = null
+  let value = initial
   const save = (next: string | null) => {
     value = next
     rerender()
@@ -370,14 +370,15 @@ interface BuiltCustomPropertyField extends ModalCustomPropertyField {
 
 /**
  * The custom property fields of the New Project modal: every definition that applies to
- * `entityType` (`appliesTo`), in definition order.
+ * `entityType` (`appliesTo`), in definition order. `initial` holds raw Block 1 values by key.
  */
 export function createModalCustomPropertyFields(
   ctx: UiContext,
-  entityType: EntityType
+  entityType: EntityType,
+  initial: Record<string, string> = {}
 ): ModalCustomPropertyFields {
   const fields = getCustomPropertyDefsFor(ctx.store.settings.customProperties, entityType).map((def) =>
-    createModalCustomPropertyField(ctx, entityType, def)
+    createModalCustomPropertyField(ctx, entityType, def, initial[def.key] ?? null)
   )
   return {
     fields,
@@ -406,7 +407,8 @@ export function createModalCustomPropertyFields(
 function createModalCustomPropertyField(
   ctx: UiContext,
   entityType: EntityType,
-  def: CustomPropertyDef
+  def: CustomPropertyDef,
+  initial: string | null
 ): BuiltCustomPropertyField {
   const { doc } = ctx
   const wrap = doc.createElement('div')
@@ -418,11 +420,11 @@ function createModalCustomPropertyField(
       case 'text':
       case 'number':
       case 'link':
-        return createInlineField(ctx, def, wrap)
+        return createInlineField(ctx, def, wrap, initial)
       case 'date':
-        return createModalDateField(ctx, `cprop-${def.key}`)
+        return createModalDateField(ctx, `cprop-${def.key}`, initial)
       default:
-        return createPickerValueField(ctx, entityType, def)
+        return createPickerValueField(ctx, entityType, def, initial)
     }
   })()
   wrap.prepend(field.el)
@@ -436,7 +438,8 @@ function createModalCustomPropertyField(
 function createInlineField(
   ctx: UiContext,
   def: CustomPropertyDef,
-  wrap: HTMLElement
+  wrap: HTMLElement,
+  initial: string | null
 ): ModalPickerField<string | null> & { validate(): HTMLElement | null } {
   const { doc } = ctx
   const error = createInputError(doc, 'latm-form-error')
@@ -449,6 +452,11 @@ function createInlineField(
     url.inputMode = 'url'
     const title = createCustomPropertyInput(doc, 'data-latm-cprop-link-title', def.key, 'Title (optional)')
     const read = () => ({ url: url.value.trim(), title: title.value.trim() || null })
+    const link = readCustomPropertyValue(def, initial)
+    if (link && typeof link === 'object' && !Array.isArray(link)) {
+      url.value = link.url
+      title.value = link.title ?? ''
+    }
     inputs = [url, title]
     el = doc.createElement('div')
     el.className = 'latm-form-grid-2 latm-modal-cprop-link-inputs'
@@ -458,6 +466,7 @@ function createInlineField(
   } else {
     const input = createCustomPropertyInput(doc, 'data-latm-cprop-input', def.key, def.type === 'number' ? 'Number' : 'Value')
     if (def.type === 'number') input.inputMode = 'decimal'
+    input.value = initial ?? ''
     inputs = [input]
     el = input
     check = () => customValueInputError(def, input.value)
@@ -486,12 +495,13 @@ function createInlineField(
 function createPickerValueField(
   ctx: UiContext,
   entityType: EntityType,
-  def: CustomPropertyDef
+  def: CustomPropertyDef,
+  initial: string | null
 ): ModalPickerField<string | null> {
   const { doc, store } = ctx
   /** The definition as configured now: options created or recolored while the modal is open count. */
   const liveDef = () => findCustomPropertyDef(store.settings.customProperties, def.key, entityType) ?? def
-  let raw: string | null = null
+  let raw = initial
   let render = () => {}
   const target: CustomPropertyValueTarget = {
     read: () => raw,

@@ -13,6 +13,7 @@ import { renderTaskHeader } from '../ui/taskHeader'
 import { clearTasksHubResources, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
 import { projectViewState, taskViewState } from './helpers/headerHarness'
+import { createHubState } from './helpers/hubHarness'
 
 /** Monday. jsdom has no layout, so the timeline is 800px wide: 5 days, 20 days or 100 days. */
 const NOW = new Date(2026, 11, 28, 10, 20)
@@ -78,25 +79,12 @@ function setup(
 }
 
 function renderHub(overrides: Partial<TasksHubState> = {}): void {
-  state = {
-    activePane: 'tasks',
-    preset: 'all',
+  state = createHubState({
     taskViewMode: 'timeline',
-    projectPreset: 'all',
     projectViewMode: 'timeline',
-    projectFilter: createDefaultProjectFilterState(),
-    showCompletedProjects: false,
-    showSubtasks: true,
     filter: { ...createDefaultFilterState(DEFAULT_SETTINGS), groupBy: 'project' },
-    legacySearch: '',
-    legacyMarkerFilter: null,
-    legacyItems: null,
-    legacyLoading: false,
-    collapsedGroups: new Set(),
-    expandedSubtasks: new Set(),
-    legacyCount: 0,
     ...overrides,
-  }
+  })
   renderTasksHub(container, ctx, state)
 }
 
