@@ -44,6 +44,8 @@ export interface TaskDraftProperties {
   el: HTMLElement
   /** The properties as `createTask` input; empty custom properties are left out. */
   get(): Omit<CreateTaskInput, 'title'>
+  /** Whether any property differs from what the dialog opened with. */
+  hasChanges(): boolean
   destroy(): void
 }
 
@@ -78,6 +80,7 @@ function createDraft(ctx: UiContext, defaults: TaskCreationDefaults): TaskRecord
 export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreationDefaults): TaskDraftProperties {
   const { doc, store } = ctx
   let draft = createDraft(ctx, defaults)
+  const initialDraft = draft
   let showEmpty = false
   let destroyed = false
   const el = doc.createElement('div')
@@ -217,22 +220,27 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
   render()
   const unsubscribe = store.subscribe(render)
 
+  const toInput = (task: TaskRecord): Omit<CreateTaskInput, 'title'> => ({
+    status: task.status,
+    priority: task.priority,
+    project: task.project,
+    parentTask: task.parentTask,
+    scheduled: task.scheduled,
+    due: task.due,
+    labels: [...task.labels],
+    extraProperties: Object.fromEntries(
+      listEntityCustomPropertyRows(store.settings.customProperties, task).flatMap(({ def, raw, empty }) =>
+        empty || raw === null ? [] : [[def.key, raw]]
+      )
+    ),
+  })
+  /** What would be saved, so an unchecked checkbox equals an unset one; label order is ignored. */
+  const comparable = (task: TaskRecord) => JSON.stringify(toInput({ ...task, labels: [...task.labels].sort() }))
+
   return {
     el,
-    get: () => ({
-      status: draft.status,
-      priority: draft.priority,
-      project: draft.project,
-      parentTask: draft.parentTask,
-      scheduled: draft.scheduled,
-      due: draft.due,
-      labels: [...draft.labels],
-      extraProperties: Object.fromEntries(
-        listEntityCustomPropertyRows(store.settings.customProperties, draft).flatMap(({ def, raw, empty }) =>
-          empty || raw === null ? [] : [[def.key, raw]]
-        )
-      ),
-    }),
+    get: () => toInput(draft),
+    hasChanges: () => comparable(draft) !== comparable(initialDraft),
     destroy: () => {
       destroyed = true
       unsubscribe()

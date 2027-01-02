@@ -51,6 +51,11 @@ const key = (el: Element, k: string, init: KeyboardEventInit = {}) => {
   return e
 }
 const esc = () => key(document.body, 'Escape')
+const clickBackdrop = () => {
+  const backdrop = q('[data-latm-mount="modal"]')
+  backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+}
 const setInput = (el: HTMLInputElement | HTMLTextAreaElement, text: string) => {
   el.value = text
   el.setSelectionRange(text.length, text.length)
@@ -368,11 +373,6 @@ describe('Create Task dialog', () => {
 
       value('project').click()
       await new Promise((r) => setTimeout(r, 0))
-      const backdrop = q('[data-latm-mount="modal"]')
-      const clickBackdrop = () => {
-        backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-        backdrop.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-      }
       clickBackdrop()
       expect(document.querySelector('.latm-popover')).toBeNull()
       expect(dialog()).not.toBeNull()
@@ -385,6 +385,129 @@ describe('Create Task dialog', () => {
       bullets()[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
       q('[data-latm-mount="modal"]').dispatchEvent(new MouseEvent('click', { bubbles: true }))
       expect(dialog()).not.toBeNull()
+    })
+  })
+
+  describe('dismissing with content (T-21337)', () => {
+    const dismissals: Array<[string, () => void]> = [
+      ['Esc', () => void esc()],
+      ['a backdrop click', clickBackdrop],
+    ]
+    const discards: Array<[string, () => void]> = [
+      ['Cancel', () => q('.latm-modal-footer .latm-btn:not(.latm-btn-primary)').click()],
+      ['×', () => q('.latm-modal [aria-label="Close dialog"]').click()],
+      ['closeActiveModal (Cmd+K)', closeActiveModal],
+    ]
+    const pickPriority = (text: string) => {
+      value('priority').click()
+      pickerItem(text).click()
+    }
+
+    it.each(dismissals)('%s creates the task once and reports it', async (_name, dismiss) => {
+      const onCreated = vi.fn()
+      openCreateTaskModal(ctx, { labels: ['backend'], onCreated })
+      title().value = 'Ship it'
+      pickPriority('Urgent')
+      setInput(bullets()[0], 'Note')
+      dismiss()
+      dismiss()
+      await vi.waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1))
+      expect(createTask).toHaveBeenCalledTimes(1)
+      expect(createTask.mock.calls[0][0]).toMatchObject({
+        title: 'Ship it',
+        priority: 'Urgent',
+        labels: ['backend'],
+        bodyBlocks: [{ content: 'Note' }],
+      })
+      expect(ctx.showToast).toHaveBeenCalledWith('Created T-1: Ship it', 'success')
+      expect(dialog()).toBeNull()
+    })
+
+    it.each(dismissals)('%s only closes a dialog with nothing but defaults', (_name, dismiss) => {
+      openCreateTaskModal(ctx, {
+        status: 'In Progress',
+        project: mobile.originalName,
+        labels: ['backend'],
+        extraProperties: { phase: 'Beta' },
+      })
+      title().value = '   '
+      dismiss()
+      expect(dialog()).toBeNull()
+      expect(createTask).not.toHaveBeenCalled()
+    })
+
+    it('does not count a property set back to its pre-filled value', () => {
+      openCreateTaskModal(ctx, { priority: 'High', labels: ['backend', 'frontend'] })
+      pickPriority('Urgent')
+      pickPriority('High')
+      value('labels').click()
+      clickValue('backend')
+      clickValue('backend')
+      closeAllPopovers()
+      emptyToggle()!.click()
+      value('cprop:billable').click()
+      value('cprop:billable').click()
+      esc()
+      expect(dialog()).toBeNull()
+      expect(createTask).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, () => void]>([
+      ['a description', () => setInput(bullets()[0], 'Note')],
+      ['a built-in property', () => pickPriority('Urgent')],
+      ['a custom property', () => {
+        emptyToggle()!.click()
+        value('cprop:billable').click()
+      }],
+    ])('names a task with only %s Untitled', async (_name, enter) => {
+      openCreateTaskModal(ctx)
+      enter()
+      esc()
+      await vi.waitFor(() => expect(createTask).toHaveBeenCalledTimes(1))
+      expect(createTask.mock.calls[0][0].title).toBe('Untitled')
+    })
+
+    it.each(discards)('%s discards the content', (_name, discard) => {
+      openCreateTaskModal(ctx)
+      title().value = 'Ship it'
+      setInput(bullets()[0], 'Note')
+      discard()
+      expect(dialog()).toBeNull()
+      expect(createTask).not.toHaveBeenCalled()
+    })
+
+    it.each(dismissals)('%s closes an open picker first', async (_name, dismiss) => {
+      openCreateTaskModal(ctx)
+      title().value = 'Ship it'
+      value('project').click()
+      // Pickers listen for outside presses from the next task on.
+      await new Promise((r) => setTimeout(r, 0))
+      dismiss()
+      expect(document.querySelector('.latm-popover')).toBeNull()
+      expect(dialog()).not.toBeNull()
+      expect(createTask).not.toHaveBeenCalled()
+      dismiss()
+      await vi.waitFor(() => expect(createTask).toHaveBeenCalledTimes(1))
+    })
+
+    it('leaves Esc to an IME composition', () => {
+      openCreateTaskModal(ctx)
+      title().value = 'Ship'
+      key(title(), 'Escape', { isComposing: true })
+      expect(dialog()).not.toBeNull()
+      expect(createTask).not.toHaveBeenCalled()
+    })
+
+    it('stays open with its content when creating fails, and can be dismissed again', async () => {
+      openCreateTaskModal(ctx)
+      createTask.mockRejectedValueOnce(new Error('Disk full'))
+      setInput(bullets()[0], 'Note')
+      esc()
+      await vi.waitFor(() => expect(q('.latm-modal [role="alert"]').textContent).toBe('Disk full'))
+      expect(bullets()[0].value).toBe('Note')
+      esc()
+      await vi.waitFor(() => expect(dialog()).toBeNull())
+      expect(createTask).toHaveBeenCalledTimes(2)
     })
   })
 
