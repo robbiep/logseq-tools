@@ -348,6 +348,7 @@ async function main(): Promise<void> {
       openPromoteTaskModal(ctx, { blockUuid, rawContent: content })
     },
     openPromoteModalForItem: (item) => openPromoteModalForLegacyItem(ctx, item),
+    refreshLegacyTodos: () => pageViews.refreshLegacyCount(),
     openConfirmDeleteTask: (task, opts) => {
       const subCount = store
         .getAllTasks()

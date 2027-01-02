@@ -330,7 +330,7 @@ An embedded triage list of open native Logseq marker blocks that have not been p
 - **Search:** A top-bar search icon expands into an input that live-filters (case-insensitive) on marker, block content, and source page name, combined with the selected marker tab. `Escape` or the clear button clears and collapses it (see the Hub's `Escape` layering, Tasks Pane → Search).
 - **Rows:** Marker badge, block content, and clickable source page name (`Shift+Click` opens the page in the right sidebar), plus actions:
   - **Open** — jumps to the block on its page (`Shift+Click` opens the block in the right sidebar).
-  - **Promote...** — opens the `"Promote to Task"` dialog pre-filled for that block; the list and badge refresh after a successful promotion.
+  - **Promote...** — opens the `"Promote to Task"` dialog pre-filled for that block; the list and badge refresh after a successful promotion, in every open Hub (main view and right sidebar).
 - **Refreshing:** The list and badge are re-queried when the main-view Hub mounts, after graph hydration, after a promotion from this pane, and via the pane's **Refresh** button. A right-sidebar Hub also loads them on mount if they are not loaded yet. Ordinary block edits do not update them live.
 - **Loading & empty states:**
   - First load: `"Scanning graph for open Logseq TODO blocks..."`

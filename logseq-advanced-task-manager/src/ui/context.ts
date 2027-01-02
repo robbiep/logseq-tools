@@ -57,6 +57,8 @@ export interface UiContext {
   ) => void
   openPromoteModalForBlock: (blockUuid: string, initialContent?: string) => Promise<void>
   openPromoteModalForItem: (item: LegacyTodoItem) => void
+  /** Re-queries the unpromoted `TODO` blocks and updates the list and badge of every mounted Hub. */
+  refreshLegacyTodos: () => Promise<void>
   /**
    * Delete confirmation modals. Confirming opens the Tasks Hub (the deleted page was open),
    * unless `keepRoute`: deleted from a list (U-21), so the open page stays.
