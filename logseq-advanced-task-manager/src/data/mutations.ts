@@ -65,7 +65,9 @@ import {
   block1RecordFields,
   isPropertiesBlock,
   isPropertyLine,
+  parseProjectProperties,
   parseRawProperties,
+  parseTaskProperties,
   normalizePropertyObject,
   patchPropertiesContent,
   replacePageLinkListTarget,
@@ -78,6 +80,7 @@ import type {
   EntityRecord,
   EntityType,
   ParsedEntityName,
+  PluginSettings,
   Priority,
   ProjectRecord,
   TaskRecord,
@@ -339,17 +342,54 @@ const UNKNOWN_TIMESTAMP = 'UNKNOWN'
  * still be an old page property that Logseq kept after it was removed from the file.
  */
 function hasStoredCreated(entity: EntityRecord): boolean {
-  return entity.hasPropertiesBlock && Boolean(entity.createdAt)
+  return isPropertiesBlock(entity.rawBlock1Content) && Boolean(entity.createdAt)
+}
+
+type RegeneratedFields = Pick<
+  EntityRecord,
+  'status' | 'priority' | 'labels' | 'createdAt' | 'editedAt' | 'statusChangedAt' | 'order'
+>
+
+/**
+ * Every field the record must show once a page that had no properties block got `block1` (all of the
+ * entity type's own fields, not only the shared ones in the type; `block1RecordFields` has the
+ * rest). `live` can still hold old page properties that Logseq kept after they were removed from
+ * the file, or lack those of a block that has just turned up. A field that changed since `before`
+ * (the record when the write started) is newer than `block1` and stays as it is.
+ */
+function regeneratedFields(
+  before: EntityRecord,
+  live: EntityRecord,
+  block1: string,
+  settings: PluginSettings
+): Partial<RegeneratedFields> {
+  const fields = live.entityType === 'task' ? parseTaskProperties(block1) : parseProjectProperties(block1)
+  // A rank that isn't the one in its Block 1 is optimistic: its own write is still queued.
+  const orderPending = live.order !== parseBlock1Meta(live.rawBlock1Content).order
+  const written = {
+    ...fields,
+    status: fields.status ?? getDefaultStatusName(live.entityType, settings),
+    order: orderPending ? live.order : parseBlock1Meta(block1).order,
+  }
+  const valueOf = (entity: EntityRecord, key: string) =>
+    JSON.stringify((entity as unknown as Record<string, unknown>)[key])
+  return Object.fromEntries(
+    Object.entries(written).filter(([key]) => valueOf(live, key) === valueOf(before, key))
+  )
 }
 
 /**
- * What a property edit filled in (`EntityMutations.withMissingProperties`), read from the Block 1
- * it wrote: only the fields `live`'s own Block 1 did not hold yet.
+ * What a property edit wrote besides the edit itself (`EntityMutations.withMissingProperties`),
+ * read from the Block 1 it wrote: the `created::` / `status::` that `live`'s own Block 1 did not
+ * hold yet, or every field when it had no properties block at all.
  */
 function filledInFields(
+  before: EntityRecord,
   live: EntityRecord,
-  writtenBlock1: string
-): Partial<Pick<EntityRecord, 'createdAt' | 'status'>> {
+  writtenBlock1: string,
+  settings: PluginSettings
+): Partial<RegeneratedFields> {
+  if (!isPropertiesBlock(live.rawBlock1Content)) return regeneratedFields(before, live, writtenBlock1, settings)
   const { created, status } = parseRawProperties(writtenBlock1)
   return {
     ...(hasStoredCreated(live) ? {} : { createdAt: created ?? null }),
@@ -1330,7 +1370,8 @@ export class EntityMutations {
    * Updates only the `latm` comment of the entity's Block 1, like `patchExistingBlock1Meta`, but
    * when the page has no properties block (T-21159) regenerates it in the same single write:
    * `created::` / `edited::` from the page's file (`UNKNOWN` when they can't be determined, never
-   * the current time) and the default `status::`. `regenerated` is then what the record must show.
+   * the current time) and the default `status::`. `regenerated`: the record then needs all its fields
+   * from `content` (`regeneratedFields`).
    * Callers MUST hold `withBlock1WriteLock(pageUuid)`.
    */
   private async patchOrRegenerateBlock1Meta(
@@ -1338,15 +1379,12 @@ export class EntityMutations {
     entity: EntityRecord,
     epoch: number,
     meta: Block1MetaUpdate
-  ): Promise<{
-    content: string
-    regenerated: Pick<EntityRecord, 'status' | 'createdAt' | 'editedAt'> | null
-  }> {
+  ): Promise<{ content: string; regenerated: boolean }> {
     const patched = await this.patchPageBlock1Locked(pageUuid, entity, {}, epoch, {
       onlyExistingPropertiesBlock: true,
       meta,
     })
-    if (patched !== null) return { content: patched, regenerated: null }
+    if (patched !== null) return { content: patched, regenerated: false }
 
     // Read before the write changes the file.
     const times = await readPageFileTimes(entity.lowerName)
@@ -1363,15 +1401,7 @@ export class EntityMutations {
       meta,
     })
     if (content === null) throw new Error(`Block 1 of "${entity.originalName}" could not be written.`)
-    const { status, created, edited } = parseRawProperties(content)
-    return {
-      content,
-      regenerated: {
-        status: status ?? entity.status,
-        createdAt: created ?? null,
-        editedAt: edited ?? null,
-      },
-    }
+    return { content, regenerated: true }
   }
 
   /** Persists a detail page's Properties toggle. See `updateEntityBlock1Toggle`. */
@@ -1541,7 +1571,7 @@ export class EntityMutations {
       this.block1ToggleConfirmed.set(fieldKey, expanded)
       const latest = this.liveRecord(target)
       // No notify: the toggle already shows; this only syncs the raw Block 1 fields (a regenerated
-      // Block 1 also brings a status and timestamps to show). A newer
+      // Block 1 also brings other fields to show). A newer
       // toggle (of this or the other field) still queued or in flight keeps its own optimistic
       // value instead of the one just read back.
       if (latest) {
@@ -1553,8 +1583,13 @@ export class EntityMutations {
           if (newer) keep[f] = latest[f]
         }
         this.store.upsertLocalEntity(
-          { ...latest, ...regenerated, ...block1RecordFields(block1Content), ...keep },
-          regenerated !== null
+          {
+            ...latest,
+            ...(regenerated ? regeneratedFields(target, latest, block1Content, this.store.settings) : {}),
+            ...block1RecordFields(block1Content),
+            ...keep,
+          },
+          regenerated
         )
       }
     } catch (err) {
@@ -1689,7 +1724,7 @@ export class EntityMutations {
 
     // Only what this edit changed, applied to the record as it is now (see `liveRecord`).
     const changes: Partial<TaskRecord> = {
-      ...filledInFields(live, nextBlock1),
+      ...filledInFields(existing, live, nextBlock1, this.store.settings),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.project !== undefined ? { project: patch.project } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
@@ -1869,7 +1904,7 @@ export class EntityMutations {
     if (!live) return
     this.store.upsertLocalEntity({
       ...live,
-      ...filledInFields(live, nextBlock1),
+      ...filledInFields(existing, live, nextBlock1, this.store.settings),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
       ...(patch.startDate !== undefined ? { startDate: propUpdates['start-date'] ?? null } : {}),

@@ -158,7 +158,49 @@ describe('regenerating a missing properties block (T-21159)', () => {
     })
     await mutations.updateEntityPropsExpanded(entity(TASK), true)
     expect(parseRawProperties(contents(TASK)[0])).toEqual({ status: 'Done', priority: 'High' })
-    expect(entity(TASK)).toMatchObject({ status: 'Done', propsExpanded: true })
+    expect(entity(TASK)).toMatchObject({ status: 'Done', priority: 'High', propsExpanded: true })
+  })
+
+  // Logseq keeps reporting properties that were removed from the file outside it, so the record
+  // still shows them until Block 1 is written.
+  describe('drops the record fields that the new Block 1 does not have', () => {
+    const OUTDATED = { status: 'Done', priority: 'High', due: '2026-01-01', 'status-changed': '2026-01-01 10:00' }
+
+    it('when a section is toggled', async () => {
+      await setup(TASK, ['My notes'], OUTDATED)
+      expect(entity(TASK)).toMatchObject({ status: 'Done', priority: 'High' })
+      await mutations.updateEntityPropsExpanded(entity(TASK), true)
+      expect(entity(TASK)).toMatchObject({ status: 'TODO', priority: null, due: null, statusChangedAt: null })
+    })
+
+    it.each([
+      ['task', TASK],
+      ['project', PROJECT],
+    ])('when a property of a %s is set', async (_type, page) => {
+      await setup(page, ['My notes'], { ...OUTDATED, labels: 'old' })
+      expect(entity(page)).toMatchObject({ priority: 'High', labels: ['old'] })
+      if (page === TASK) await mutations.updateTaskFields(page, { priority: 'Low' })
+      else await mutations.updateProjectFields(page, { priority: 'Low' })
+      expect(entity(page)).toMatchObject({ priority: 'Low', labels: [], statusChangedAt: null })
+    })
+
+    it('but keeps a change that landed while the write was in flight', async () => {
+      await setup(TASK, ['My notes'], OUTDATED)
+      doAction.mockImplementation(async () => {
+        store.upsertLocalEntity({ ...store.getTask(TASK)!, due: '2027-02-02' })
+        return null
+      })
+      await mutations.updateEntityPropsExpanded(entity(TASK), true)
+      expect(entity(TASK)).toMatchObject({ status: 'TODO', priority: null, due: '2027-02-02' })
+    })
+
+    it('but keeps a manual order whose own write is still queued', async () => {
+      await setup(TASK, ['My notes'])
+      const toggle = mutations.updateEntityPropsExpanded(entity(TASK), true)
+      await Promise.all([toggle, mutations.updateTaskOrders([{ ticketId: 'T-1', order: 'a5' }])])
+      expect(parseBlock1Meta(contents(TASK)[0]).order).toBe('a5')
+      expect(entity(TASK).order).toBe('a5')
+    })
   })
 
   it('leaves an existing properties block alone and never reads file times for it', async () => {
@@ -366,6 +408,16 @@ describe('regenerating a missing properties block (T-21159)', () => {
 
     it('replaces an outdated one that only Logseq still reports', async () => {
       await setup(TASK, ['My notes'], { created: '2020-01-01 10:00' })
+      await mutations.updateTaskFields(TASK, { priority: 'High' })
+      expect(props(TASK).created).toBe(CREATED_TEXT)
+      expect(entity(TASK).createdAt).toBe(CREATED_TEXT)
+    })
+
+    it('replaces an outdated one right after the graph was loaded', async () => {
+      await setup(TASK, ['My notes'], { created: '2020-01-01 10:00' })
+      await store.hydrate()
+      store.dateFormat = 'yyyy-MM-dd'
+      expect(entity(TASK)).toMatchObject({ rawBlock1Content: null, createdAt: '2020-01-01 10:00' })
       await mutations.updateTaskFields(TASK, { priority: 'High' })
       expect(props(TASK).created).toBe(CREATED_TEXT)
       expect(entity(TASK).createdAt).toBe(CREATED_TEXT)
