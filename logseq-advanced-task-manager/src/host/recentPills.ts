@@ -22,7 +22,8 @@ const RECENT_TITLE_SELECTOR = '#left-sidebar .recent-item .page-title'
 /**
  * Shows Tasks and Projects in the left sidebar's Recents as display-only pills (T-21320).
  *
- * The pill replaces only the page name and sits inside Logseq's own row link without handling any
+ * The pill replaces the page name and, by CSS alone (`.latm-recent-pill` in `styles.ts`), the page
+ * icon (T-21330). It sits inside Logseq's own row link without handling any
  * events, so click, `Shift+Click`, right-click and drag stay Logseq's. That also keeps the order of
  * Recents: Logseq does not move a page to the top when it is opened from there, which it would if
  * the plugin opened the page.
