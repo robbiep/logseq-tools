@@ -1,4 +1,4 @@
-import { formatJournalDateLink, parseOrgScheduleLineDate } from './dates'
+import { formatEntityDateLink, parseOrgScheduleTimestamp, type EntityDateTime } from './dates'
 import { extractEntityLinksFromText } from './naming'
 import type { PluginSettings, Priority } from './types'
 import { getDefaultStatusName, getPrimaryStatusForCategory, markerToTaskCategory } from './workflows'
@@ -21,6 +21,34 @@ const PRIORITY_COOKIE_RE = /\[#([ABC])\]\s*/i
 const SCHEDULED_LINE_RE = /^\s*SCHEDULED:\s*(<[^>]+>)\s*$/i
 const DEADLINE_LINE_RE = /^\s*DEADLINE:\s*(<[^>]+>)\s*$/i
 
+/** A block's `SCHEDULED:` / `DEADLINE:` dates, not yet assigned to any entity type's properties. */
+export interface BlockSchedule {
+  scheduled: EntityDateTime | null
+  deadline: EntityDateTime | null
+  /** The given lines without the ones the dates were read from. */
+  otherLines: string[]
+}
+
+/**
+ * Read the `SCHEDULED:` / `DEADLINE:` lines of a block. Entity-neutral: the caller decides which
+ * properties the dates become (a Task's `scheduled` / `due`; a Project's would be `start-date` /
+ * `target-date`) and formats them with `formatEntityDateLink`. A line without a valid date is kept
+ * in `otherLines`.
+ */
+export function parseBlockSchedule(lines: string[]): BlockSchedule {
+  const result: BlockSchedule = { scheduled: null, deadline: null, otherLines: [] }
+  for (const line of lines) {
+    const scheduledStamp = line.match(SCHEDULED_LINE_RE)?.[1]
+    const stamp = scheduledStamp ?? line.match(DEADLINE_LINE_RE)?.[1]
+    const value = stamp ? parseOrgScheduleTimestamp(stamp) : null
+    if (!value) result.otherLines.push(line)
+    else if (scheduledStamp) result.scheduled = value
+    else result.deadline = value
+  }
+  return result
+}
+
+/** What the Promote to Task dialog is pre-filled with; dates are Block 1 values (`[[<date>]] HH:mm`). */
 export interface ParsedPromotionData {
   title: string
   marker: string | null
@@ -40,8 +68,6 @@ export function parseBlockForPromotion(
   let firstLine = lines[0] ?? ''
   let marker: string | null = null
   let priority: Priority | null = null
-  let scheduled: string | null = null
-  let due: string | null = null
 
   const markerMatch = firstLine.match(LEADING_MARKER_RE)
   if (markerMatch) {
@@ -58,30 +84,11 @@ export function parseBlockForPromotion(
     firstLine = firstLine.replace(PRIORITY_COOKIE_RE, '')
   }
 
-  const remainingBodyLines: string[] = []
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]
-    const schedMatch = line.match(SCHEDULED_LINE_RE)
-    if (schedMatch) {
-      const d = parseOrgScheduleLineDate(schedMatch[1])
-      if (d) {
-        scheduled = formatJournalDateLink(d, dateFormat)
-        continue
-      }
-    }
-    const deadMatch = line.match(DEADLINE_LINE_RE)
-    if (deadMatch) {
-      const d = parseOrgScheduleLineDate(deadMatch[1])
-      if (d) {
-        due = formatJournalDateLink(d, dateFormat)
-        continue
-      }
-    }
-    // Skip Logseq internal logbook / property lines if empty noise, keep regular body lines
-    if (line.trim() && !/^[a-zA-Z0-9_-]+::\s*/.test(line.trim())) {
-      remainingBodyLines.push(line)
-    }
-  }
+  const schedule = parseBlockSchedule(lines.slice(1))
+  // Skip Logseq internal logbook / property lines if empty noise, keep regular body lines
+  const remainingBodyLines = schedule.otherLines.filter(
+    (line) => line.trim() && !/^[a-zA-Z0-9_-]+::\s*/.test(line.trim())
+  )
 
   const status = marker
     ? getPrimaryStatusForCategory(markerToTaskCategory(marker), settings)
@@ -92,8 +99,8 @@ export function parseBlockForPromotion(
     marker,
     status,
     priority,
-    scheduled,
-    due,
+    scheduled: schedule.scheduled && formatEntityDateLink(schedule.scheduled, dateFormat),
+    due: schedule.deadline && formatEntityDateLink(schedule.deadline, dateFormat),
     remainingBodyLines,
   }
 }

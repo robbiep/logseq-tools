@@ -6,7 +6,7 @@ import {
   isDateToday,
   isDateUpcoming,
   normalizeLogseqStartOfWeek,
-  parseOrgScheduleLineDate,
+  parseOrgScheduleTimestamp,
   parsePlaintextDate,
 } from '../model/dates'
 
@@ -28,10 +28,17 @@ describe('dates', () => {
   })
 
   it('parses Org SCHEDULED and DEADLINE lines', () => {
-    const d = parseOrgScheduleLineDate('<2026-12-03 Thu 09:00>')
-    expect(d?.getFullYear()).toBe(2026)
-    expect(d?.getMonth()).toBe(11)
-    expect(d?.getDate()).toBe(3)
+    const day = { date: new Date(2026, 11, 3), hasTime: false }
+    const timed = { date: new Date(2026, 11, 3, 9, 0), hasTime: true, time: '09:00' }
+    expect(parseOrgScheduleTimestamp('<2026-12-03 Thu>')).toEqual(day)
+    expect(parseOrgScheduleTimestamp('<2026-12-03>')).toEqual(day)
+    expect(parseOrgScheduleTimestamp('<2026-12-03 Thu .+1d>')).toEqual(day)
+    expect(parseOrgScheduleTimestamp('<2026-12-03 Thu 09:00>')).toEqual(timed)
+    expect(parseOrgScheduleTimestamp('<2026-12-03 Thu 9:00>')).toEqual(timed)
+    expect(parseOrgScheduleTimestamp('<2026-12-03 Thu 09:00 .+1d>')).toEqual(timed)
+    expect(parseOrgScheduleTimestamp('<2026-12-03 Thu 25:00>')).toEqual(day)
+    expect(parseOrgScheduleTimestamp('<2026-02-30 Mon 09:00>')).toBeNull()
+    expect(parseOrgScheduleTimestamp('tomorrow')).toBeNull()
   })
 
   it('calculates overdue/today/upcoming, never overdue when closed', () => {

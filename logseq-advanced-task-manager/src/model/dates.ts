@@ -495,10 +495,17 @@ export function parsePlaintextDate(
   return null
 }
 
-export function parseOrgScheduleLineDate(raw: string): Date | null {
-  const match = raw.match(/<(\d{4})-(\d{2})-(\d{2})(?:\s+[^>]+)?>/)
+/**
+ * Parse the Org timestamp of a `SCHEDULED:` / `DEADLINE:` line: `<2026-12-28 Mon>`, optionally with
+ * a time (`<2026-12-28 Mon 14:00>`). Repeaters (`.+1d`) are ignored, an invalid time leaves the date.
+ */
+export function parseOrgScheduleTimestamp(raw: string): EntityDateTime | null {
+  const match = raw.match(/<(\d{4})-(\d{2})-(\d{2})(?:\s+([^>]+))?>/)
   if (!match) return null
-  return makeValidDate(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  const day = makeValidDate(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  if (!day) return null
+  const time = parseTimeOfDay(match[4]?.match(/(?:^|\s)(\d{1,2}:\d{2})(?=\s|-|$)/)?.[1])
+  return time ? atTimeOfDay(day, time) : { date: day, hasTime: false }
 }
 
 export function normalizeLogseqStartOfWeek(val: unknown): number {
