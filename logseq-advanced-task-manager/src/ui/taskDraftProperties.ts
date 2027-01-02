@@ -19,7 +19,7 @@ import { parentOutsideProjectWarning } from '../model/taskLinks'
 import type { TaskCreationDefaults, TaskRecord } from '../model/types'
 import { getDefaultStatusName } from '../model/workflows'
 import { reportFailure } from '../reportFailure'
-import type { UiContext } from './context'
+import type { CreateDialogHooks, UiContext } from './context'
 import { openCustomPropertyTargetEditor } from './customPropertyFields'
 import { openDateRangePicker } from './datePicker'
 import { dateFieldsPatch, dateRangeFieldsFor, dateSideFromEvent } from './dateRange'
@@ -75,7 +75,12 @@ function createDraft(ctx: UiContext, defaults: TaskCreationDefaults): TaskRecord
   }
 }
 
-export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreationDefaults): TaskDraftProperties {
+export function createTaskDraftProperties(
+  ctx: UiContext,
+  defaults: TaskCreationDefaults,
+  /** Of the date picker: each edit, and once it closes. */
+  onDates: { onChange?: CreateDialogHooks['onDatesChange']; onClose?: () => void } = {}
+): TaskDraftProperties {
   const { doc, store } = ctx
   let draft = createDraft(ctx, defaults)
   let showEmpty = false
@@ -142,7 +147,11 @@ export function createTaskDraftProperties(ctx: UiContext, defaults: TaskCreation
         initialSide: dateSideFromEvent(e),
         dateFormat: store.dateFormat,
         startOfWeek: store.startOfWeek,
-        onChange: (patch) => update(dateFieldsPatch(fields, patch)),
+        onChange: (patch) => {
+          update(dateFieldsPatch(fields, patch))
+          onDates.onChange?.({ first: draft.scheduled, second: draft.due })
+        },
+        onClose: onDates.onClose,
       })
     },
     labels: (anchor) =>

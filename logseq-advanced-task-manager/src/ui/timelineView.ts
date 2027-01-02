@@ -226,7 +226,14 @@ export function renderTimelineView(container: HTMLElement, ctx: UiContext, opts:
   const drag = bindScheduleDrag(
     root,
     ctx,
-    createTimelineSurface(ctx, scroller, source, () => ({ scale, lanes }))
+    state,
+    createTimelineSurface(ctx, scroller, source, () => ({ scale, lanes }), (day) => {
+      const shown = visibleDays(scale, leftOffset(), viewportWidth())
+      if (day >= shown.startDay && day <= shown.endDay) return
+      // Where now is on Today.
+      state.centerDay = day + ((0.5 - TODAY_POSITION) * viewportWidth()) / scale.dayWidth
+      show()
+    })
   )
   const viewportWidth = () => {
     const names = scroller.querySelector<HTMLElement>('.latm-tl-corner')?.offsetWidth ?? 0
@@ -416,7 +423,8 @@ function createTimelineSurface(
   { store }: UiContext,
   scroller: HTMLElement,
   source: TimelineSource,
-  current: () => { scale: TimelineScale; lanes: readonly Lane[] }
+  current: () => { scale: TimelineScale; lanes: readonly Lane[] },
+  showDay: (day: number) => void
 ): ScheduleSurface {
   const { ownerDocument: doc } = scroller
   const laneEls = () => Array.from(scroller.querySelectorAll<HTMLElement>(`[${LANE_ATTR}]`))
@@ -436,6 +444,7 @@ function createTimelineSurface(
     entityType: source.entityType,
     scroller,
     viewport,
+    showDay,
     pointAt: (x, y) => {
       const dates = scroller.querySelector('.latm-tl-dates')
       if (!dates || !isIn(viewport(), x, y)) return null

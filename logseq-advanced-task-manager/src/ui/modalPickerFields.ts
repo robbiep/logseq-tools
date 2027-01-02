@@ -38,7 +38,7 @@ import type {
   Priority,
 } from '../model/types'
 import { getLabelColor, PRIORITY_COLORS, resolveStatusDefinition } from '../model/workflows'
-import type { UiContext } from './context'
+import type { CreateDialogHooks, UiContext } from './context'
 import {
   createCheckboxBox,
   createCustomPropertyInput,
@@ -211,7 +211,8 @@ function createModalDateField(ctx: UiContext, field: string): ModalPickerField<s
  */
 export function createModalDateRangeFields(
   ctx: UiContext,
-  initial: Partial<Record<DateSide, string | null>> = {}
+  initial: Partial<Record<DateSide, string | null>> = {},
+  on: { onChange?: CreateDialogHooks['onDatesChange']; onClose?: () => void } = {}
 ): Record<DateSide, ModalPickerField<string | null>> {
   const { doc, store } = ctx
   const labels = dateRangeFieldsFor('project')
@@ -232,7 +233,9 @@ export function createModalDateRangeFields(
             Object.assign(values, patch)
             first.rerender()
             second.rerender()
+            on.onChange?.({ ...values })
           },
+          onClose: on.onClose,
         })
     )
   const first = trigger('first', 'start-date')

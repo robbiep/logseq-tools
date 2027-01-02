@@ -1,3 +1,11 @@
+/** An area of the window. */
+export interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
 export interface AnchorRect {
   left: number
   top: number
@@ -63,7 +71,7 @@ const VIEWPORT_MARGIN_PX = 10
 /** The same at the left and top edges, which win when the popover doesn't fit. */
 const VIEWPORT_START_MARGIN_PX = 8
 
-function viewportSize(doc: Document): { vw: number; vh: number } {
+export function viewportSize(doc: Document): { vw: number; vh: number } {
   const win = doc.defaultView || window
   return {
     vw: win.innerWidth || doc.documentElement.clientWidth || 1024,

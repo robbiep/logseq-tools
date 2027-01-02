@@ -6,7 +6,7 @@
  * `clearScheduleView(container)` before discarding it: that runs what the view left with
  * `onScheduleClear` (its clock, hover card and listeners).
  */
-import { toDayNumber } from '../model/scheduleSpan'
+import { toDayNumber, type SchedulePair } from '../model/scheduleSpan'
 import type { EntityType } from '../model/types'
 import type { UiContext } from './context'
 import { asHostElement } from './dom'
@@ -22,6 +22,8 @@ export type ScrollKind = 'hours' | 'month' | 'lanes' | 'drawer' | 'allDay'
 /** Session-only state of one view, owned by its host and edited in place. */
 export interface ScheduleViewState {
   unscheduledOpen: boolean
+  /** What is being created in the dialog opened from an empty slot, shown there until that closes. */
+  draft?: { pair: SchedulePair; lane: string | null } | null
   /** Scroll positions; one that is missing or `null` is where that part starts out. */
   scroll: Partial<Record<ScrollKind, { top: number | null; left: number | null }>>
 }

@@ -345,7 +345,8 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
   main.appendChild(scroller)
   root.append(toolbar.el, main)
 
-  const drag = bindScheduleDrag(root, ctx, createCalendarSurface(scroller, mode, opts))
+  const drag = bindScheduleDrag(root, ctx, state, createCalendarSurface(scroller, mode, opts, goTo))
+  drag.refresh()
 
   // In one step, so the page never gets shorter in between and keeps its scroll position.
   container.replaceChildren(root)
@@ -410,7 +411,8 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
 function createCalendarSurface(
   scroller: HTMLElement,
   mode: CalendarMode,
-  { entityType, creationDefaults }: CalendarViewOptions
+  { entityType, creationDefaults }: CalendarViewOptions,
+  goTo: (day: number) => void
 ): ScheduleSurface {
   const { ownerDocument: doc } = scroller
   const all = (selector: string) => Array.from(scroller.querySelectorAll<HTMLElement>(selector))
@@ -420,7 +422,21 @@ function createCalendarSurface(
     node.setAttribute(RANGE_ATTR, 'range')
     return node
   }
-  const base = { entityType, scroller, creationDefaults }
+  const base = {
+    entityType,
+    scroller,
+    creationDefaults,
+    showDay: (day: number) => {
+      if (!scroller.querySelector(`[data-latm-cal-cell="${day}"], [data-latm-cal-column="${day}"]`)) goTo(day)
+    },
+  }
+  /** Scrolls until `node` is between `top` and `bottom`, or starts there if it is higher than that. */
+  const scrollTo = (node: Element | null, { top, bottom }: { top: number; bottom: number }) => {
+    if (!node) return
+    const box = boxOf(node)
+    if (box.top < top) scroller.scrollTop += box.top - top
+    else if (box.bottom > bottom) scroller.scrollTop += Math.min(box.bottom - bottom, box.top - top)
+  }
 
   if (mode === 'month') {
     const cells = () => all('[data-latm-cal-cell]')
@@ -440,6 +456,7 @@ function createCalendarSurface(
           if (day >= startDay && day <= endDay) cell.setAttribute(RANGE_ATTR, 'cell')
         }
       },
+      scrollToRange: () => scrollTo(scroller.querySelector(`[${RANGE_ATTR}]`), boxOf(scroller)),
     }
   }
 
@@ -495,6 +512,8 @@ function createCalendarSurface(
     },
     isSlot: (target) => target.closest('[data-latm-cal-column], .latm-cal-all-day-grid') !== null,
     showRange: (range) => (range.span.kind === 'timed' ? showTimed(range) : showAllDay(range)),
+    // The All-day strip is always in view.
+    scrollToRange: () => scrollTo(scroller.querySelector(`[data-latm-cal-column] > [${RANGE_ATTR}]`), viewport()),
   }
 }
 

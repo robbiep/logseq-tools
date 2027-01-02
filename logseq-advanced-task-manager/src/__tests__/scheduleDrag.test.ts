@@ -8,6 +8,8 @@ import { DEFAULT_SETTINGS } from '../model/workflows'
 import type { UiContext } from '../ui/context'
 import { isReorderActive } from '../ui/dragReorder'
 import { installLogseqSearchShortcut } from '../ui/logseqSearchShortcut'
+import { openCreateTaskModal } from '../ui/createTaskDialog'
+import { closeActiveModal, openCreateProjectModal } from '../ui/modals'
 import { closeAllPopovers } from '../ui/popoverManager'
 import { clearTasksHubResources, renderTasksHub, type TasksHubState } from '../ui/tasksHub'
 import { createMockStore, createMockUiContext, createProjectRecord, createTaskRecord } from './helpers/factories'
@@ -159,6 +161,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  closeActiveModal()
   closeAllPopovers()
   clearTasksHubResources(container)
   vi.runOnlyPendingTimers()
@@ -450,7 +453,6 @@ describe('empty slots', () => {
     expect(open).toHaveBeenLastCalledWith(
       expect.objectContaining({ scheduled: '[[Dec 29th, 2026]] 14:15', due: '[[Dec 29th, 2026]] 15:15' })
     )
-    expect(q('[data-latm-cal-drop]')).toBeNull()
     vi.runOnlyPendingTimers()
     drag(column(dec(29)), [200, 100 + 14 * 60 + 5], [200, 100 + 12 * 60 + 5])
     expect(open).toHaveBeenLastCalledWith(
@@ -520,6 +522,118 @@ describe('empty slots', () => {
     press(column(dec(29)), [200, 900], { button: 2 })
     release([200, 900])
     expectNothing()
+  })
+})
+
+describe('behind the Create dialog', () => {
+  const range = (root: ParentNode = document) => q('[data-latm-cal-drop]', root)
+  const title = () => q('[data-latm-cal-title]')!.textContent
+  const useDialogs = () => {
+    ctx.openCreateTaskModal = (defaults) => openCreateTaskModal(ctx, defaults)
+    ctx.openCreateProjectModal = (defaults) => openCreateProjectModal(ctx, defaults)
+  }
+  /** Picks a date of the dialog as the user does, in the text field of its picker. */
+  const pick = (side: 'first' | 'second', text: string) => {
+    closeAllPopovers()
+    const field = { first: 'start-date', second: 'target-date' }[side]
+    q(`.latm-modal :is([data-latm-date-side="${side}"], [data-latm-field="${field}"])`)!.click()
+    const input = q<HTMLInputElement>('.latm-dp-input:not(.latm-dp-time-input)')!
+    input.value = text
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  }
+  const openAt = (at: At = [200, 100 + 14 * 60]) => {
+    useDialogs()
+    press(column(dec(29)), at)
+    release(at)
+    expect(q('.latm-modal')).not.toBeNull()
+  }
+
+  it('keeps the slot marked until the dialog is closed, also when the view is rendered again', () => {
+    render()
+    openAt()
+    expect(range(column(dec(29)))!.textContent).toBe('14:00–15:00')
+    renderTasksHub(container, ctx, state)
+    expect(range(column(dec(29)))!.textContent).toBe('14:00–15:00')
+    key({ key: 'Escape' })
+    expect(q('.latm-modal')).toBeNull()
+    expect(range()).toBeNull()
+  })
+
+  it('follows a time picked in the dialog', () => {
+    render()
+    openAt()
+    pick('second', 'dec 29 16:30')
+    expect(range(column(dec(29)))!.textContent).toBe('14:00–16:30')
+    expect(title()).toContain('Dec 28, 2026')
+  })
+
+  it('goes to the week, day or month of another date', () => {
+    render()
+    openAt()
+    pick('first', 'jan 13 2027 14:00')
+    const day = toDayNumber(new Date(2027, 0, 13))
+    expect(title()).toBe('Jan 11 – 17, 2027')
+    expect(range(column(day))!.textContent).toBe('14:00–15:00')
+    closeActiveModal()
+    expect(range()).toBeNull()
+
+    render({ calendarMode: 'month' })
+    useDialogs()
+    const cell = q('[data-latm-cal-cell]')!
+    press(cell, [50, 50])
+    release([50, 50])
+    pick('first', 'mar 10 2027')
+    expect(title()).toBe('March 2027')
+    expect(range()!.getAttribute('data-latm-cal-cell')).toBe(String(toDayNumber(new Date(2027, 2, 10))))
+  })
+
+  it('moves to the All-day strip from 24 hours on, and back to the hours', () => {
+    render()
+    openAt()
+    pick('second', 'dec 30 15:00')
+    expect(range(q('.latm-cal-all-day-grid')!)).not.toBeNull()
+    expect(range(q('.latm-cal-hours')!)).toBeNull()
+    pick('second', 'dec 29 18:00')
+    expect(range(q('.latm-cal-all-day-grid')!)).toBeNull()
+    expect(range(column(dec(29)))!.textContent).toBe('14:00–18:00')
+  })
+
+  it('tells the dialog where the slot is, without what is scrolled away', () => {
+    render()
+    press(column(dec(29)), [200, 100 + 14 * 60])
+    release([200, 100 + 14 * 60])
+    const { slot, onDatesChange, onClose } = vi.mocked(ctx.openCreateTaskModal).mock.calls[0][0]!
+    vi.mocked(Element.prototype.getBoundingClientRect).mockImplementation(function (this: Element) {
+      return this.getAttribute('data-latm-cal-drop') ? box(150, 940, 100, 60) : box(0, 0, 750, 970)
+    })
+    expect(slot!()).toEqual({ left: 150, top: 940, right: 250, bottom: 970 })
+    onDatesChange!({ first: null, second: null })
+    expect(slot!()).toBeNull()
+    onClose!()
+  })
+
+  it('works for projects and on the Timeline', () => {
+    render({ activePane: 'projects', projectSubModes: { calendarMode: 'week' } }, { projects: [] })
+    useDialogs()
+    drag(q('.latm-cal-all-day-grid')!, [100, 50], [200, 50])
+    pick('first', 'jan 13 2027')
+    expect(title()).toBe('Jan 11 – 17, 2027')
+    expect(range(q('.latm-cal-all-day-grid')!)).not.toBeNull()
+    closeActiveModal()
+    vi.runOnlyPendingTimers()
+
+    renderTimeline('project')
+    useDialogs()
+    const laneKey = Array.from(document.querySelectorAll('[data-latm-tl-lane]'))[1].getAttribute('data-latm-tl-lane')!
+    drag(slotsOf(laneKey), [450, 125], [450, 125])
+    const before = title()
+    pick('first', 'jun 16 2027')
+    expect(title()).not.toBe(before)
+    expect(title()).toContain('Jun')
+    expect(range(slotsOf(laneKey))).not.toBeNull()
+    closeActiveModal()
+    expect(range()).toBeNull()
   })
 })
 

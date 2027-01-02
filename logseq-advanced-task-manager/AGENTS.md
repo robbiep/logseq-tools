@@ -867,6 +867,7 @@ Preserve these contracts unless explicitly asked to change them:
     definitions are re-read at open so new options show);
     Labels and select/multi-select share `createChipField`;
     `get()` returns raw Block 1 lines (empty values and unchecked checkboxes omitted) passed as `createProject` `extraProperties`, written in the initial Block 1 write
+  - `modalPlacement.ts`: T-21313 places a create dialog beside the `slot` of its `CreateDialogHooks` (Calendar / Timeline); `place` must run after the dialog has its content
   - `modals.ts`: `createModalShell` and every dialog but Create Task
   - `newTaskShortcut.ts`: T-21306: the configurable New Task shortcut, installed once by `main.ts` as a window-capture listener, not a Logseq key binding: those can't change after registration and never see presses in plugin UI;
     it opens the dialog with `{ stack: true }` over other dialogs, for the view `PageViewsManager.getNewTaskDefaults` finds;
@@ -914,7 +915,8 @@ Preserve these contracts unless explicitly asked to change them:
   - `savedViewsBar.ts`: saved view tabs & overflow menu
   - `scheduleDrag.ts`: T-21313 moving, resizing and creating with the pointer on the Calendar and Timeline: `bindScheduleDrag(root, ctx, surface)`, bound once per render and destroyed with it.
     A view only supplies its `ScheduleSurface` (what is at a point, drawing a range, a lane's patch and creation defaults);
-    `cancelScheduleDrag(doc)` ends a gesture without a write: call it from whatever takes over the screen
+    `cancelScheduleDrag(doc)` ends a gesture without a write: call it from whatever takes over the screen.
+    Slots being created are `ScheduleViewState.draft`, drawn by every render while the Create dialog is open; the dialogs report back through `CreateDialogHooks` (`context.ts`)
   - `scheduleFrame.ts`: T-21312 what the Calendar and Timeline have around their grids: toolbar, Unscheduled drawer, clock, focus and scroll kept across renders, cleanup.
     Their controls carry `data-latm-cal-action`, which is also how a control gets its focus back after a render
   - `scheduleItem.ts`: T-21312 the items of the Calendar and Timeline: `createItem`, their hover card, and `bindItemEvents`, one set of delegated listeners per view (keep new item actions there).

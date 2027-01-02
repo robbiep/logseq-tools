@@ -20,7 +20,7 @@ import { promoteBlockToTask } from '../data/promote'
 import type { LiveTicketConflict, TicketReconciler } from '../data/reconcile'
 import { isGraphChangedError } from '../data/graphChanged'
 import { showErrorMessageToast, showFailureToast } from '../reportFailure'
-import type { UiContext } from './context'
+import type { CreateDialogHooks, UiContext } from './context'
 import { createUiIcon } from './icons'
 import {
   createModalCustomPropertyFields,
@@ -30,6 +30,7 @@ import {
   createModalStatusField,
   type ModalCustomPropertyFields,
 } from './modalPickerFields'
+import { bindModalPlacement } from './modalPlacement'
 import { PageAutocompleteController } from './pageAutocomplete'
 import { closeAllPopovers, closeTopPopovers, hasAnyActivePopover } from './popoverManager'
 import { stopEvents } from './popoverPosition'
@@ -45,17 +46,21 @@ export function closeActiveModal(): void {
 /**
  * A dialog's backdrop, box, title row and closing behavior (Esc, backdrop, ×, popovers first).
  * `stack` opens it over the open dialog or Settings drawer, which gets its focus back afterwards.
+ * With `slot`, call `place` once the content is in: the dialog goes beside that area if there is room.
  */
 export function createModalShell(
   doc: Document,
   title: string,
-  opts: { stack?: boolean } = {}
+  opts: { stack?: boolean; slot?: CreateDialogHooks['slot'] } = {}
 ): {
   backdrop: HTMLDivElement
   modal: HTMLDivElement
   body: HTMLDivElement
   close: () => void
   onClose: (cb: () => void) => void
+  place: () => void
+  /** The dates of `slot` may have changed: moves the dialog off it. */
+  followSlot: () => void
 } {
   if (!opts.stack) {
     closeActiveModal()
@@ -152,7 +157,11 @@ export function createModalShell(
 
   doc.body.appendChild(backdrop)
   modalStack.push(close)
+  const placement = opts.slot ? bindModalPlacement(doc, backdrop, modal, opts.slot) : null
+  if (placement) closeCallbacks.push(placement.destroy)
   return {
+    place: () => placement?.place(),
+    followSlot: () => placement?.follow(),
     backdrop,
     modal,
     body,
@@ -256,16 +265,14 @@ export function openCreateProjectModal(
   ctx: UiContext,
   optsOrCallback?:
     | ((project: ProjectRecord) => void)
-    | (ProjectCreationDefaults & { stack?: boolean; onCreated?: (project: ProjectRecord) => void })
+    | (ProjectCreationDefaults & CreateDialogHooks & { stack?: boolean; onCreated?: (project: ProjectRecord) => void })
 ): void {
   const defaults: Exclude<typeof optsOrCallback, undefined | ((project: ProjectRecord) => void)> =
     typeof optsOrCallback === 'function'
       ? { onCreated: optsOrCallback }
       : (optsOrCallback ?? {})
   const { doc, store, mutations } = ctx
-  const { body, close, onClose } = createModalShell(doc, 'New Project', {
-    stack: defaults.stack,
-  })
+  const { body, close, onClose, place, followSlot } = createModalShell(doc, 'New Project', defaults)
 
   const titleInput = doc.createElement('input')
   titleInput.type = 'text'
@@ -290,10 +297,12 @@ export function openCreateProjectModal(
     defaults.status ?? getDefaultStatusName('project', store.settings)
   )
   const priorityField = createModalPriorityField(ctx, defaults.priority)
-  const { first: startField, second: targetField } = createModalDateRangeFields(ctx, {
-    first: defaults.startDate,
-    second: defaults.targetDate,
-  })
+  const { first: startField, second: targetField } = createModalDateRangeFields(
+    ctx,
+    { first: defaults.startDate, second: defaults.targetDate },
+    { onChange: defaults.onDatesChange, onClose: followSlot }
+  )
+  if (defaults.onClose) onClose(defaults.onClose)
   const labelsField = createModalLabelsField(ctx, defaults.labels)
   const cprops = createModalCustomPropertyFields(ctx, 'project')
   const cpropsSection = makeCustomPropertiesSection(doc, cprops)
@@ -384,6 +393,7 @@ export function openCreateProjectModal(
 
   footer.append(cancelBtn, submitBtn)
   body.appendChild(footer)
+  place()
   setTimeout(() => titleInput.focus(), 0)
 }
 

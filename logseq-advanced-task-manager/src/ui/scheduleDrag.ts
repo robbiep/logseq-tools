@@ -12,6 +12,9 @@
  * tasks, the swimlane's property: one Block 1 write, so one `Cmd+Z`. Only moving a task to another
  * project also writes its subtasks (`updateTaskFields` cascades).
  *
+ * Selected slots stay marked behind the Create dialog and follow the dates picked in it, with the view
+ * going to where they are. They are the `draft` of the view's session state, so a render shows them again.
+ *
  * A render of the view ends the gesture (`destroy`). The Timeline also draws its canvas again while it
  * scrolls; the gesture goes on over that, so nothing here holds on to elements of the grid.
  */
@@ -41,7 +44,7 @@ import type {
   TaskRecord,
 } from '../model/types'
 import { reportFailure } from '../reportFailure'
-import type { UiContext } from './context'
+import type { CreateDialogHooks, UiContext } from './context'
 import { entityDateRangeValues } from './dateRange'
 import { asHostElement } from './dom'
 import {
@@ -54,6 +57,8 @@ import {
 import { latestEntity } from './entityPropertyDialogs'
 import { isSearchShortcut } from './hubSearchShortcut'
 import { hasAnyActivePopover } from './popoverManager'
+import type { Box } from './popoverPosition'
+import type { ScheduleViewState } from './scheduleFrame'
 import { el, itemAt, plainTitle, RESIZE_ATTR, type PlacedItem } from './scheduleItem'
 import { escapeKeyTargets } from './selectionController'
 
@@ -70,13 +75,6 @@ const TAG_GAP_PX = 14
 /** Auto-scroll zone at the edges of the grid, px, and its fastest speed, px per ms. */
 const EDGE_PX = 40
 const EDGE_SPEED = 0.6
-
-export interface Box {
-  left: number
-  top: number
-  right: number
-  bottom: number
-}
 
 /** A place on the grid: `at` with the pointer's own minutes, and the Timeline's lane there. */
 export interface SchedulePoint {
@@ -105,6 +103,10 @@ export interface ScheduleSurface {
   isSlot(target: HTMLElement): boolean
   /** Draws `range`; the last one is gone already. */
   showRange(range: ScheduleRange): void
+  /** Goes to `day` if it isn't shown, which may render the view again. */
+  showDay(day: number): void
+  /** Scrolls to the range shown, where it isn't in view on its day. */
+  scrollToRange?(range: ScheduleRange): void
   /** What a task takes over from the lane it is dropped in, besides its dates. */
   lanePatch?(task: TaskRecord, lane: string): Partial<Pick<TaskRecord, 'project' | 'status' | 'priority' | 'parentTask'>>
   /** What the Create dialog is pre-filled with besides the dates. */
@@ -114,7 +116,7 @@ export interface ScheduleSurface {
 export interface ScheduleDrag {
   /** Starts a gesture from a `pointerdown` in a list outside the root, showing the items of `day`. */
   pressIn(e: PointerEvent, opts: { day: number; onStart: () => void }): void
-  /** The grid was drawn again or scrolled: shows the gesture on it. */
+  /** The grid was drawn, again or scrolled: shows the gesture, or what is being created, on it. */
   refresh(): void
   destroy(): void
 }
@@ -129,6 +131,12 @@ type Gesture =
   | { kind: 'slot'; press: MoveTarget; lane: string | null }
 
 const activeDrags = new WeakMap<Document, () => void>()
+
+/** Per session state, the view that shows it now: a Create dialog outlives the render it was opened from. */
+const draftViews = new WeakMap<
+  ScheduleViewState,
+  { show: () => void; goToDay: () => void; scroll: () => void; box: () => Box | null }
+>()
 
 /** Ends a gesture in progress in `doc` without writing anything. */
 export function cancelScheduleDrag(doc: Document): void {
@@ -174,7 +182,12 @@ function edgePull(pos: number, start: number, end: number): number {
 }
 
 /** Binds the gestures on `root`, the whole view with its Unscheduled drawer, for one render. */
-export function bindScheduleDrag(root: HTMLElement, ctx: UiContext, surface: ScheduleSurface): ScheduleDrag {
+export function bindScheduleDrag(
+  root: HTMLElement,
+  ctx: UiContext,
+  state: ScheduleViewState,
+  surface: ScheduleSurface
+): ScheduleDrag {
   const { doc, store } = ctx
   const win = doc.defaultView ?? window
   /** The gesture in progress, from the press on. */
@@ -188,6 +201,44 @@ export function bindScheduleDrag(root: HTMLElement, ctx: UiContext, surface: Sch
       else node.removeAttribute(RANGE_ATTR)
     }
   }
+  const draftRange = (): ScheduleRange | null => {
+    const { draft } = state
+    const span = draft && classifySchedule(draft.pair)
+    if (!span || span.kind === 'unscheduled') return null
+    return { span, time: timedItemLabel(draft.pair, span), lane: draft.lane, item: null }
+  }
+  /** Leaves only what is being created on the grid, if anything. */
+  const showDraft = () => {
+    clearRange()
+    const range = draftRange()
+    if (range) surface.showRange(range)
+  }
+  const draftView = {
+    show: showDraft,
+    goToDay: () => {
+      const range = draftRange()
+      if (range) surface.showDay(spanDays(range.span).startDay)
+    },
+    scroll: () => {
+      const range = draftRange()
+      if (range) surface.scrollToRange?.(range)
+    },
+    /** Where it shows, without what is scrolled away. */
+    box: () => {
+      const own = boxOf(surface.scroller)
+      const box = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }
+      for (const node of Array.from(root.querySelectorAll(`[${RANGE_ATTR}]`))) {
+        const { left, top, right, bottom } = boxOf(node)
+        if (right <= own.left || left >= own.right || bottom <= own.top || top >= own.bottom) continue
+        box.left = Math.min(box.left, Math.max(left, own.left))
+        box.top = Math.min(box.top, Math.max(top, own.top))
+        box.right = Math.max(box.right, Math.min(right, own.right))
+        box.bottom = Math.max(box.bottom, Math.min(bottom, own.bottom))
+      }
+      return box.right > box.left && box.bottom > box.top ? box : null
+    },
+  }
+  draftViews.set(state, draftView)
   const markSource = (id: string | null) => {
     for (const node of Array.from(root.querySelectorAll<HTMLElement>('.latm-cal-item'))) {
       node.toggleAttribute(SOURCE_ATTR, id !== null && itemAt(node)?.item.id === id)
@@ -374,7 +425,7 @@ export function bindScheduleDrag(root: HTMLElement, ctx: UiContext, surface: Sch
     /** Takes the range off the grid, unless another gesture has one there by now. */
     const finish = () => {
       if (gestures !== token) return
-      clearRange()
+      showDraft()
       markSource(null)
     }
     const cancel = (isReleased = false) => {
@@ -389,7 +440,6 @@ export function bindScheduleDrag(root: HTMLElement, ctx: UiContext, surface: Sch
         return
       }
       if (gesture.kind === 'slot') {
-        finish()
         create(pair, lane)
         return
       }
@@ -441,14 +491,34 @@ export function bindScheduleDrag(root: HTMLElement, ctx: UiContext, surface: Sch
     return work.catch(() => undefined)
   }
 
-  /** Opens the Create dialog with the selected dates over the view's own defaults. */
+  /** Opens the Create dialog with the selected dates over the view's own defaults; they stay marked until it closes. */
   const create = (pair: SchedulePair, lane: string | null) => {
     const none: SchedulePair = { first: null, second: null }
+    const draft = { pair, lane }
+    state.draft = draft
+    showDraft()
+    const hooks: CreateDialogHooks = {
+      slot: () => draftViews.get(state)?.box() ?? null,
+      onDatesChange: ({ first, second }) => {
+        // Of a dialog that another one replaced.
+        if (state.draft !== draft) return
+        draft.pair = readSchedulePair(first, second, new Date(), store.dateFormat)
+        draftViews.get(state)?.show()
+        draftViews.get(state)?.goToDay()
+        // Looked up again: going to another day may have rendered the view.
+        draftViews.get(state)?.scroll()
+      },
+      onClose: () => {
+        if (state.draft !== draft) return
+        state.draft = null
+        draftViews.get(state)?.show()
+      },
+    }
     const defaults = surface.creationDefaults(lane)
     if (surface.entityType === 'task') {
-      ctx.openCreateTaskModal({ ...defaults, ...toTaskSchedulePatch(pair, none, store.dateFormat) })
+      ctx.openCreateTaskModal({ ...defaults, ...toTaskSchedulePatch(pair, none, store.dateFormat), ...hooks })
     } else {
-      ctx.openCreateProjectModal({ ...defaults, ...toProjectSchedulePatch(pair, none, store.dateFormat) })
+      ctx.openCreateProjectModal({ ...defaults, ...toProjectSchedulePatch(pair, none, store.dateFormat), ...hooks })
     }
   }
 
@@ -484,12 +554,17 @@ export function bindScheduleDrag(root: HTMLElement, ctx: UiContext, surface: Sch
   return {
     pressIn: (e, { day, onStart }) => press(e, { grid: 'days', day }, onStart),
     refresh: () => {
-      if (!session || !root.hasAttribute(GESTURE_ATTR)) return
+      if (!session) {
+        if (state.draft) showDraft()
+        return
+      }
+      if (!root.hasAttribute(GESTURE_ATTR)) return
       markSource(session.itemId)
       session.update()
     },
     destroy: () => {
       session?.cancel()
+      if (draftViews.get(state) === draftView) draftViews.delete(state)
       root.removeEventListener('pointerdown', onPointerDown)
       root.removeEventListener('mousedown', onMouseDown)
     },

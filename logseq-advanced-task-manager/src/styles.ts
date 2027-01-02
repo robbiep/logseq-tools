@@ -4777,6 +4777,16 @@ ${tableLayoutCss()}
   padding: 18px 20px;
 }
 
+/* Beside the slot it was opened from (src/ui/modalPlacement.ts), which stays readable. */
+.latm-modal-backdrop[data-latm-modal-beside] {
+  background: rgba(15, 23, 42, 0.15);
+}
+
+.latm-modal-backdrop[data-latm-modal-beside] > .latm-modal {
+  position: fixed;
+  box-sizing: border-box;
+}
+
 .latm-modal-title {
   margin: 0 0 14px 0;
   font-size: 17px;
