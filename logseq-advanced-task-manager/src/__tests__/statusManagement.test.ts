@@ -380,7 +380,7 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       expect(document.querySelector('[data-latm-mount="modal"]')).toBeNull()
       expect(drawer.querySelector('[data-latm-status-row="Duplicate"]')).toBeNull()
 
-      // 2. Delete "Canceled" (2 tasks) -> opens reassignment modal pre-selected to Default (TODO)
+      // 2. Delete "Canceled" (2 tasks) -> opens reassignment modal pre-selected to Default (Backlog)
       const canceledRow = drawer.querySelector('[data-latm-status-row="Canceled"]')!
       ;(canceledRow.querySelector('[data-latm-delete-status]') as HTMLButtonElement).click()
 
@@ -388,7 +388,7 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       expect(modal1).toBeTruthy()
       expect(modal1.textContent).toContain('2 tasks are currently marked "Canceled"')
       const sel1 = modal1.querySelector('[data-latm-reassign-status-select="true"]') as HTMLSelectElement
-      expect(sel1.value).toBe('TODO')
+      expect(sel1.value).toBe('Backlog')
 
       // Escape closes ONLY the modal, leaving the settings drawer open and Canceled intact
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
@@ -414,14 +414,14 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
       expect(modal3.textContent).toContain('including previously reassigned tasks')
       ;(modal3.querySelector('[data-latm-confirm-delete-status="true"]') as HTMLButtonElement).click()
 
-      // 4. Switch to Project tab and delete "On Hold" (1 project) -> uses Default ("Active")
+      // 4. Switch to Project tab and delete "On Hold" (1 project) -> uses Default ("Backlog")
       ;(drawer.querySelector('[data-latm-settings-tab="project"]') as HTMLButtonElement).click()
       const onHoldRow = drawer.querySelector('[data-latm-status-row="On Hold"]')!
       ;(onHoldRow.querySelector('[data-latm-delete-status]') as HTMLButtonElement).click()
       const modal4 = document.querySelector('[data-latm-mount="modal"]')!
       expect(modal4.textContent).toContain('1 project is currently marked "On Hold"')
       const sel4 = modal4.querySelector('[data-latm-reassign-status-select="true"]') as HTMLSelectElement
-      expect(sel4.value).toBe('Planned')
+      expect(sel4.value).toBe('Backlog')
       ;(modal4.querySelector('[data-latm-confirm-delete-status="true"]') as HTMLButtonElement).click()
 
       // Save -> triggers both task and project bulk migrations
@@ -434,12 +434,12 @@ describe('status rename bulk updates, delete reassignment, and default flag', ()
 
       const taskCall = applyStatusMigrationsSpy.mock.calls.find((c) => c[0] === 'task')!
       const taskMap = taskCall[1] as Map<string, string>
-      expect(taskMap.get('canceled')).toBe('TODO')
-      expect(taskMap.get('complete')).toBe('TODO')
+      expect(taskMap.get('canceled')).toBe('Backlog')
+      expect(taskMap.get('complete')).toBe('Backlog')
 
       const projCall = applyStatusMigrationsSpy.mock.calls.find((c) => c[0] === 'project')!
       const projMap = projCall[1] as Map<string, string>
-      expect(projMap.get('on hold')).toBe('Planned')
+      expect(projMap.get('on hold')).toBe('Backlog')
     })
   })
 })

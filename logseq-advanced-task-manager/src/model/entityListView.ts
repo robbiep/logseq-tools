@@ -88,8 +88,7 @@ export function cloneEntityListView(view: EntityListView): EntityListView {
 /**
  * What a task added from the list starts with so that it matches the filters, like in the Tasks Hub
  * (`deriveTaskDefaultsFromFilter`). A status-group filter that already allows the default task status
- * sets none: `Backlog` + `Active`, which every page starts with, must not turn new tasks into
- * Backlog ones.
+ * sets none: `Backlog` + `Active`, which every page starts with, must not override the default status.
  */
 export function deriveEntityListCreationDefaults(
   filter: FilterState,

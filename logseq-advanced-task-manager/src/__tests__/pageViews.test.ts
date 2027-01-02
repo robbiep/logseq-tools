@@ -1799,7 +1799,7 @@ describe('PageViewsManager (B2.4: first task on an empty Project page)', () => {
     expect(header()).not.toBeNull()
     expect(header()?.querySelector('[data-latm-task-ticket]')).toBeNull() // 0 tasks
     const { task } = await mutations.createTask({ title: 'First', project: PROJECT_NAME })
-    expect(renderedGroupOf(task.ticketId)).toBe('status:TODO')
+    expect(renderedGroupOf(task.ticketId)).toBe('status:Backlog')
     return { fake, store, mutations, task }
   }
 

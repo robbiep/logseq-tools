@@ -83,7 +83,7 @@ describe('TaskManagerStore stale-read guard (B2.4)', () => {
 
     // After the window the page is re-read by itself and what Logseq says wins.
     const callsBefore = getTree.mock.calls.length
-    await vi.waitFor(() => expect(store.getTask(TASK_NAME)?.status).toBe('TODO'), { timeout: 1000 })
+    await vi.waitFor(() => expect(store.getTask(TASK_NAME)?.status).toBe('Backlog'), { timeout: 1000 })
     expect(getTree.mock.calls.length).toBeGreaterThan(callsBefore)
   })
 

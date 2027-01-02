@@ -880,12 +880,29 @@ export function getStatusList(entityType: EntityType, settings: PluginSettings):
   return entityType === 'task' ? settings.taskStatuses : settings.projectStatuses
 }
 
+/**
+ * The status new items start with: the one flagged Default, else the first `backlog` status in the
+ * Backlog group, else the primary Active status.
+ */
 export function getDefaultStatusNameFromList(
   entityType: EntityType,
   list: readonly StatusDefinition[]
 ): string {
   const explicit = list.find((s) => s.isDefault === true)
   if (explicit?.name) return explicit.name
+  const backlog = list.find((s) => s.category === 'backlog' && s.group === 'backlog')
+  return backlog?.name || getPrimaryActiveStatusName(entityType, list)
+}
+
+/**
+ * The status to use where an Active one is needed, ignoring the Default flag: the first `unstarted`
+ * (Tasks) or `planned`, then `active` (Projects) status in the Active group, else any Active status,
+ * else the first status.
+ */
+function getPrimaryActiveStatusName(
+  entityType: EntityType,
+  list: readonly StatusDefinition[]
+): string {
   if (entityType === 'task') {
     const unstarted = list.find((s) => s.category === 'unstarted' && s.group === 'active')
     const anyActive = list.find((s) => s.group === 'active')
@@ -1028,7 +1045,7 @@ export function getPrimaryStatusForGroup(
     const defName = getDefaultStatusName(entityType, settings)
     const defMatch = inGroup.find((s) => s.name.toLowerCase() === defName.toLowerCase())
     if (defMatch) return defMatch.name
-    return inGroup[0].name
+    return groupId === 'active' ? getPrimaryActiveStatusName(entityType, list) : inGroup[0].name
   }
   return getDefaultStatusName(entityType, settings)
 }
@@ -1121,7 +1138,9 @@ export function getPrimaryStatusForCategory(
     const inClosed = settings.taskStatuses.find((s) => s.group === 'closed')
     if (inClosed) return inClosed.name
   }
-  return getDefaultStatusName('task', settings)
+  // Not `getDefaultStatusName`: a `TODO` / `DOING` marker must not map to an unflagged Backlog.
+  const flagged = settings.taskStatuses.find((s) => s.isDefault === true)
+  return flagged?.name || getPrimaryActiveStatusName('task', settings.taskStatuses)
 }
 
 export interface DraftStatusSnapshot extends StatusDefinition {
