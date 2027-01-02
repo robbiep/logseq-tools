@@ -40,12 +40,14 @@ const controllers: Array<{ destroy(): void }> = []
 
 async function setup(
   taskBlocks: FakeBlockSeed[] = [block1('Todo'), 'Notes'],
-  opts: Partial<ExternalSyncOptions> = {}
+  opts: Partial<ExternalSyncOptions> = {},
+  /** What Logseq reports as the page's properties, also after they were removed from its file. */
+  taskProperties?: Record<string, unknown>
 ): Promise<Env> {
   const env = await createCommentsEnv(
     {
       pages: [
-        { name: TASK, uuid: 'old-1', blocks: taskBlocks },
+        { name: TASK, uuid: 'old-1', blocks: taskBlocks, properties: taskProperties, file: Boolean(taskProperties) },
         { name: OTHER, uuid: 'old-2', blocks: [block1('Todo'), 'More'] },
         { name: PROJECT, uuid: 'old-p', blocks: [block1('Active'), 'Plan'] },
         { name: HUB, blocks: ['hub'] },
@@ -90,6 +92,19 @@ describe('external sync: reading changed pages', () => {
     expect(env.store.getTask(TASK)).toMatchObject({ status: 'Done', priority: 'High' })
     expect(env.fake.Editor.getPageBlocksTree).toHaveBeenCalledTimes(1)
     await env.changes.flush()
+    expect(writeCalls(env)).toBe(0)
+  })
+
+  it.each<[string, FakeBlockSeed[]]>([
+    ['only notes', ['Notes']],
+    ['nothing', ['']],
+  ])('drops properties removed from the file, leaving %s, at the first check', async (_case, blocks) => {
+    const env = await setup([block1('Done', '\npriority:: High')], {}, { status: 'Done', priority: 'High' })
+    answerEmptinessQueries(env.fake)
+    env.fake.reparsePage(TASK, blocks)
+    await env.sync.check()
+    expect(env.store.getTask(TASK)).toMatchObject({ priority: null, hasPropertiesBlock: false })
+    expect(env.store.getTask(TASK)?.status).not.toBe('Done')
     expect(writeCalls(env)).toBe(0)
   })
 

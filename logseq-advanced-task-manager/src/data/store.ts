@@ -60,9 +60,11 @@ import { isGraphChangedError } from './graphChanged'
 import {
   findOrphanEntityPages,
   findReindexedPage,
+  hasPageProperties,
   isOrphanPage,
   readEmptyPageCause,
 } from './pageEmptiness'
+import { findPagesWithoutFileProperties } from './pageFile'
 import { normalizeUuid, pageTreeId, sameUuid } from './uuid'
 
 type StoreListener = () => void
@@ -241,6 +243,21 @@ function areRecordMapsEqual<T extends EntityRecord>(
     if (JSON.stringify({ ...valA, uuid: valB.uuid }) !== JSON.stringify(valB)) return false
   }
   return true
+}
+
+/** Logseq's own page properties of `page`: the raw text values where it has them. */
+function reportedProperties(page: PageEntity): Record<string, unknown> | null {
+  const { propertiesTextValues } = page as unknown as { propertiesTextValues?: Record<string, unknown> }
+  return propertiesTextValues ?? (page.properties as Record<string, unknown> | undefined) ?? null
+}
+
+function hasReportedProperties(page: PageEntity): boolean {
+  return hasPageProperties(page.properties) || hasPageProperties(reportedProperties(page))
+}
+
+/** `page` without the properties Logseq reports for it (`findPagesWithoutFileProperties`). */
+function withoutProperties<T extends PageEntity>(page: T): T {
+  return { ...page, properties: undefined, propertiesTextValues: undefined }
 }
 
 /**
@@ -1213,6 +1230,18 @@ export class TaskManagerStore {
       )
       if (epoch !== this.epoch) return staleResult()
 
+      // Properties Logseq still reports after they were removed from the page's file. Without the
+      // Block 1 query, every page would seem to lack a properties block.
+      const removedProperties = await findPagesWithoutFileProperties(
+        preBlocksResult.ok
+          ? pages.flatMap((p) => {
+              const lower = parseEntityPageName(p.originalName || p.name)?.lowerName
+              return lower && !preBlocksResult.map.has(lower) && hasReportedProperties(p) ? [lower] : []
+            })
+          : []
+      )
+      if (epoch !== this.epoch) return staleResult()
+
       const tasksPageExists = pages.some(
         (p) => (p.originalName || p.name || '').trim().toLowerCase() === 'tasks'
       )
@@ -1301,7 +1330,11 @@ export class TaskManagerStore {
           ? commentSummaries.get(parsed.lowerName)
           : // The query failed: keep what is known instead of dropping every count.
             this.getEntityByPageName(parsed.lowerName)
-        const record = this.buildEntityRecord(page, block1Content, comments ?? NO_COMMENTS)
+        const record = this.buildEntityRecord(
+          removedProperties.has(parsed.lowerName) ? withoutProperties(page) : page,
+          block1Content,
+          comments ?? NO_COMMENTS
+        )
         if (!record) continue
         // `isBareStubRecord`: page properties count as content even while Block 1 can't be read.
         if (orphanNames.has(record.lowerName) && isBareStubRecord(record)) {
@@ -1468,7 +1501,7 @@ export class TaskManagerStore {
     epoch: number,
     opened = false
   ): Promise<boolean> {
-    const page = await logseq.Editor.getPage(name)
+    let page = await logseq.Editor.getPage(name)
     if (epoch !== this.epoch) return false
     // A page without a uuid is never a Task/Project of its own (see `buildEntityRecord`): the
     // entity's page is gone from this name just as when it is missing (e.g. renamed externally,
@@ -1482,6 +1515,15 @@ export class TaskManagerStore {
     const blocks = await logseq.Editor.getPageBlocksTree(pageTreeId(page, name))
     if (epoch !== this.epoch) return false
     const block1Content = blocks?.[0]?.content ?? null
+    // Logseq can still report properties that were removed from the page's file. A `null` tree is
+    // Logseq still indexing.
+    const propertiesRemoved =
+      Array.isArray(blocks) &&
+      !isPropertiesBlock(block1Content) &&
+      hasReportedProperties(page) &&
+      (await findPagesWithoutFileProperties([lowerName])).has(lowerName)
+    if (epoch !== this.epoch) return false
+    if (propertiesRemoved) page = withoutProperties(page)
     // A `null` tree is Logseq still indexing, not a page without comments.
     const containers = Array.isArray(blocks) ? findCommentsContainers(blocks) : null
     const { commentCount, commentsBlockUuid } = containers
@@ -1516,7 +1558,8 @@ export class TaskManagerStore {
     // A stale read of a page just written locally: keep the local state; a re-read is
     // scheduled. See `unconfirmedWrites`.
     if (this.rejectsReadForUnconfirmedWrite(lowerName, record)) return false
-    if (this.isSuddenlyEmpty(record) && (!Array.isArray(blocks) || isPageBlocksEmpty(blocks as BlockLike[]))) {
+    // With properties removed from its file, the page does have a file: it was emptied, not deleted.
+    if (!propertiesRemoved && this.isSuddenlyEmpty(record) && (!Array.isArray(blocks) || isPageBlocksEmpty(blocks as BlockLike[]))) {
       const cause = await readEmptyPageCause(page.uuid, lowerName)
       if (epoch !== this.epoch) return false
       // The entity's page is gone: following its uuid here would let writes create it again.
@@ -1968,11 +2011,7 @@ export class TaskManagerStore {
     const parsed = parseEntityPageName(originalName)
     if (!parsed) return null
 
-    const pageRec = page as unknown as Record<string, unknown>
-    const fallbackProps =
-      (pageRec.propertiesTextValues as Record<string, unknown> | undefined) ??
-      (page.properties as Record<string, unknown> | undefined) ??
-      null
+    const fallbackProps = reportedProperties(page)
 
     const hasFallbackProps = Boolean(
       fallbackProps &&

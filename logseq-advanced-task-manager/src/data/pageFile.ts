@@ -6,6 +6,8 @@
  * effort: any failure, or a host without the bridge, reads as unknown (`null`), never as a guess.
  */
 
+import { isPropertyLine } from '../model/properties'
+
 /** File system times in ms since the epoch; `null` when unknown. */
 export interface PageFileTimes {
   created: number | null
@@ -26,22 +28,19 @@ const FOLDER_TTL_MS = 60_000
 
 const ABSOLUTE_PATH_RE = /^(?:[/\\]|[A-Za-z]:[/\\])/
 
-function pageFileFieldQuery(lowerName: string, attr: ':file/path' | ':file/content'): string {
+function pageFilePathQuery(lowerName: string): string {
   return `
-[:find ?value
+[:find ?path
  :where
  [?p :block/name ${JSON.stringify(lowerName)}]
  [?p :block/file ?f]
- [?f ${attr} ?value]]
+ [?f :file/path ?path]]
 `
 }
 
-async function queryPageFileField(
-  lowerName: string,
-  attr: ':file/path' | ':file/content'
-): Promise<string | null> {
+async function queryPageFilePath(lowerName: string): Promise<string | null> {
   try {
-    const rows: unknown = await logseq.DB.datascriptQuery(pageFileFieldQuery(lowerName, attr))
+    const rows: unknown = await logseq.DB.datascriptQuery(pageFilePathQuery(lowerName))
     const value: unknown = Array.isArray(rows) && Array.isArray(rows[0]) ? rows[0][0] : null
     return typeof value === 'string' ? value : null
   } catch {
@@ -49,9 +48,42 @@ async function queryPageFileField(
   }
 }
 
-/** The page's file content as Logseq last read or wrote it, or `null` when unknown. */
-export function readPageFileContent(lowerName: string): Promise<string | null> {
-  return queryPageFileField(lowerName, ':file/content')
+function pageFileContentsQuery(lowerNames: readonly string[]): string {
+  return `
+[:find ?page-name ?content
+ :where
+ [?p :block/name ?page-name]
+ [(contains? #{${lowerNames.map((name) => JSON.stringify(name)).join(' ')}} ?page-name)]
+ [?p :block/file ?f]
+ [?f :file/content ?content]]
+`
+}
+
+/**
+ * Those of the pages `lowerNames` whose file is known to start without properties, by its content
+ * as Logseq last read or wrote it. A page without a file, or any failure, is not reported.
+ *
+ * Logseq OG keeps a page's old `page.properties` when they are removed from its file outside Logseq
+ * (`logseq.graph-parser/parse-file` only ever adds them), so those alone don't prove that the page
+ * still has properties. But without this confirmation they must count: while Logseq parses a file
+ * again, its block tree can briefly lack a Block 1 that is still there.
+ */
+export async function findPagesWithoutFileProperties(lowerNames: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>()
+  const wanted = new Set(lowerNames)
+  if (wanted.size === 0) return found
+  try {
+    const rows: unknown = await logseq.DB.datascriptQuery(pageFileContentsQuery([...wanted]))
+    for (const row of Array.isArray(rows) ? (rows as unknown[]) : []) {
+      const [name, content] = Array.isArray(row) ? (row as unknown[]) : []
+      if (typeof name !== 'string' || typeof content !== 'string' || !wanted.has(name)) continue
+      const firstLine = content.split(/\r?\n/).find((line) => line.trim() !== '') ?? ''
+      if (!isPropertyLine(firstLine.replace(/^\s*-\s+/, ''))) found.add(name)
+    }
+  } catch (err) {
+    console.warn('[logseq-advanced-task-manager] page file content query failed:', err)
+  }
+  return found
 }
 
 function getHostApis(): HostApis | null {
@@ -141,7 +173,7 @@ export function resetPageFileCache(): void {
 export async function readPageFileTimes(lowerName: string): Promise<PageFileTimes> {
   const apis = getHostApis()
   if (!apis?.doAction) return UNKNOWN_TIMES
-  let path = await queryPageFileField(lowerName, ':file/path')
+  let path = await queryPageFilePath(lowerName)
   if (!path) return UNKNOWN_TIMES
   if (!ABSOLUTE_PATH_RE.test(path)) {
     const root = await logseq.App.getCurrentGraph().then(

@@ -33,12 +33,12 @@ describe('regenerating a missing properties block (T-21159)', () => {
   let doAction: ReturnType<typeof vi.fn<(args: unknown[]) => Promise<unknown>>>
 
   const setup = async (page: string, blocks: FakeBlockSeed[], properties?: Record<string, unknown>) => {
-    fake = createFakeLogseq({ pages: [{ name: page, blocks, properties }] })
+    fake = createFakeLogseq({ pages: [{ name: page, blocks, properties, file: true }] })
     restore = installFakeLogseq(fake)
     const query = fake.DB.datascriptQuery.getMockImplementation()!
     fake.DB.datascriptQuery.mockImplementation(async (q: string, ...inputs: unknown[]) => {
       if (q.includes(':file/path')) return file ? [[file.path]] : []
-      if (q.includes(':file/content')) return file ? [[file.content]] : []
+      if (q.includes(':file/content')) return file ? fake.inspect.pageNames().map((name) => [name.toLowerCase(), file!.content]) : []
       return query(q, ...inputs)
     })
     store = new TaskManagerStore()
@@ -46,6 +46,12 @@ describe('regenerating a missing properties block (T-21159)', () => {
     store.dateFormat = 'yyyy-MM-dd'
     await store.refreshPages([page])
     mutations = new EntityMutations(store, new TodoSyncManager(store))
+  }
+  /** Its properties were removed from the file outside Logseq, and the page was not read again yet. */
+  const setupOutdated = async (page: string, properties: Record<string, unknown>) => {
+    file = { path: 'pages/page.md', content: 'status:: Done' }
+    await setup(page, ['My notes'], properties)
+    file = { path: 'pages/page.md', content: '- My notes' }
   }
   const entity = (page: string): EntityRecord => store.getEntityByPageName(page)!
   const contents = (page: string) => fake.inspect.contents(page)
@@ -161,13 +167,11 @@ describe('regenerating a missing properties block (T-21159)', () => {
     expect(entity(TASK)).toMatchObject({ status: 'Done', priority: 'High', propsExpanded: true })
   })
 
-  // Logseq keeps reporting properties that were removed from the file outside it, so the record
-  // still shows them until Block 1 is written.
   describe('drops the record fields that the new Block 1 does not have', () => {
     const OUTDATED = { status: 'Done', priority: 'High', due: '2026-01-01', 'status-changed': '2026-01-01 10:00' }
 
     it('when a section is toggled', async () => {
-      await setup(TASK, ['My notes'], OUTDATED)
+      await setupOutdated(TASK, OUTDATED)
       expect(entity(TASK)).toMatchObject({ status: 'Done', priority: 'High' })
       await mutations.updateEntityPropsExpanded(entity(TASK), true)
       expect(entity(TASK)).toMatchObject({ status: 'TODO', priority: null, due: null, statusChangedAt: null })
@@ -177,7 +181,7 @@ describe('regenerating a missing properties block (T-21159)', () => {
       ['task', TASK],
       ['project', PROJECT],
     ])('when a property of a %s is set', async (_type, page) => {
-      await setup(page, ['My notes'], { ...OUTDATED, labels: 'old' })
+      await setupOutdated(page, { ...OUTDATED, labels: 'old' })
       expect(entity(page)).toMatchObject({ priority: 'High', labels: ['old'] })
       if (page === TASK) await mutations.updateTaskFields(page, { priority: 'Low' })
       else await mutations.updateProjectFields(page, { priority: 'Low' })
@@ -185,7 +189,7 @@ describe('regenerating a missing properties block (T-21159)', () => {
     })
 
     it('but keeps a change that landed while the write was in flight', async () => {
-      await setup(TASK, ['My notes'], OUTDATED)
+      await setupOutdated(TASK, OUTDATED)
       doAction.mockImplementation(async () => {
         store.upsertLocalEntity({ ...store.getTask(TASK)!, due: '2027-02-02' })
         return null
@@ -296,6 +300,130 @@ describe('regenerating a missing properties block (T-21159)', () => {
     })
   })
 
+  // Logseq's `updateBlock` only changes the editor's text of a block that is being edited; the block
+  // itself keeps its old content until editing ends.
+  describe('while Block 1 is still open in the editor', () => {
+    let editorText: string
+
+    const edit = async (text: string, stored = text, properties?: Record<string, unknown>) => {
+      await setup(TASK, [stored], properties)
+      editorText = text
+      const uuid = fake.inspect.blocks(TASK)[0].uuid
+      const update = fake.Editor.updateBlock.getMockImplementation()!
+      fake.Editor.checkEditing.mockReturnValue(uuid)
+      fake.Editor.getEditingBlockContent.mockImplementation(async () => editorText)
+      fake.Editor.updateBlock.mockImplementation(async (ref, content, opts) => {
+        if (ref === uuid) editorText = content
+        else await update(ref, content, opts)
+      })
+    }
+
+    it('keeps created:: and earlier edits when several properties are set', async () => {
+      await edit('')
+      await mutations.updateTaskFields(TASK, { labels: ['one'] })
+      await mutations.updateTaskFields(TASK, { status: 'In Progress' })
+      await mutations.updateTaskFields(TASK, { labels: ['one', 'two'] })
+      expect(parseRawProperties(editorText)).toMatchObject({
+        created: CREATED_TEXT,
+        status: 'In Progress',
+        labels: 'one, two',
+      })
+    })
+
+    it('does not bring back properties the user has just deleted there', async () => {
+      await edit('', 'status:: Done\npriority:: High', { status: 'Done', priority: 'High' })
+      await mutations.updateTaskFields(TASK, { labels: ['one'] })
+      expect(parseRawProperties(editorText)).toEqual({
+        created: CREATED_TEXT,
+        status: 'TODO',
+        labels: 'one',
+        edited: '2026-12-05 14:30',
+      })
+    })
+
+    it('regenerates the properties the user has just deleted there when a section is toggled', async () => {
+      await edit('', 'status:: Done', { status: 'Done' })
+      await mutations.updateEntityPropsExpanded(entity(TASK), true)
+      expect(parseRawProperties(editorText)).toMatchObject({ created: CREATED_TEXT, status: 'TODO' })
+    })
+  })
+
+  // Logseq parses the file again but keeps the page's old properties.
+  describe('after the properties were removed from the file outside Logseq', () => {
+    const PROPS = { status: 'Done', priority: 'High', labels: ['old'], owner: 'Ada' }
+    const CASES: Array<[string, FakeBlockSeed[]]> = [
+      ['no blocks', []],
+      ['a blank first block', ['']],
+      ['a text first block', ['My notes']],
+    ]
+    const loadThenRemove = async (page: string, blocks: FakeBlockSeed[]) => {
+      file = { path: 'pages/page.md', content: 'status:: Done\npriority:: High\nlabels:: old\nowner:: Ada' }
+      await setup(page, [file.content], PROPS)
+      expect(entity(page)).toMatchObject({ status: 'Done', priority: 'High' })
+      fake.reparsePage(page, blocks)
+      file = { path: 'pages/page.md', content: blocks.length > 0 ? `- ${String(blocks[0])}` : '' }
+    }
+    const DEFAULTS = { priority: null, labels: [], customProperties: {}, hasPropertiesBlock: false }
+
+    describe.each([
+      ['task', TASK, 'TODO'],
+      ['project', PROJECT, 'Planned'],
+    ])('%s', (_type, page, status) => {
+      it.each(CASES)('shows none of the old values on a page with %s', async (_case, blocks) => {
+        await loadThenRemove(page, blocks)
+        await store.refreshPages([page])
+        expect(entity(page)).toMatchObject({ ...DEFAULTS, status })
+      })
+
+      it.each(CASES)('shows none of them after the graph is loaded, on a page with %s', async (_case, blocks) => {
+        await loadThenRemove(page, blocks)
+        await store.hydrate()
+        expect(entity(page)).toMatchObject({ ...DEFAULTS, status })
+      })
+
+      it.each(CASES)('can set a property on a page with %s', async (_case, blocks) => {
+        await loadThenRemove(page, blocks)
+        await store.refreshPages([page])
+        if (page === TASK) await mutations.updateTaskFields(page, { labels: ['new'] })
+        else await mutations.updateProjectFields(page, { labels: ['new'] })
+        expect(parseRawProperties(contents(page)[0])).toEqual({
+          created: CREATED_TEXT,
+          status,
+          labels: 'new',
+          edited: '2026-12-05 14:30',
+        })
+        expect(contents(page).slice(1)).toEqual(blocks.filter(Boolean))
+        // Logseq reports the old ones until its next write of the block is read back.
+        await store.refreshPages([page])
+        expect(entity(page)).toMatchObject({ status, priority: null, labels: ['new'] })
+      })
+    })
+
+    it.each<[string, () => void]>([
+      ['the file still has them', () => (file = { path: 'pages/page.md', content: 'status:: Done' })],
+      ['the file content is unknown', () => (file = null)],
+    ])('keeps showing them, and writes nothing, while %s', async (_case, arrange) => {
+      await loadThenRemove(TASK, [''])
+      arrange()
+      await store.refreshPages([TASK])
+      expect(entity(TASK)).toMatchObject({ status: 'Done', priority: 'High' })
+      await store.hydrate()
+      expect(entity(TASK)).toMatchObject({ status: 'Done', priority: 'High' })
+      await expect(mutations.updateTaskFields(TASK, { priority: 'Low' })).rejects.toThrow(/could not be read/)
+      expectNoWrites()
+    })
+
+    it('reads the files of several such pages with one query when the graph is loaded', async () => {
+      await loadThenRemove(TASK, [''])
+      fake.addPage({ name: PROJECT, blocks: [''], properties: PROPS })
+      fake.DB.datascriptQuery.mockClear()
+      await store.hydrate()
+      expect(entity(PROJECT).priority).toBeNull()
+      const reads = fake.DB.datascriptQuery.mock.calls.filter(([q]) => q.includes(':file/content'))
+      expect(reads).toHaveLength(1)
+    })
+  })
+
   it('never creates a deleted page again', async () => {
     await setup(TASK, ['My notes'])
     const before = entity(TASK)
@@ -375,7 +503,8 @@ describe('regenerating a missing properties block (T-21159)', () => {
     })
 
     it('replaces an outdated status that only Logseq still reports', async () => {
-      await setup(TASK, ['My notes'], { status: 'Done' })
+      await setupOutdated(TASK, { status: 'Done' })
+      expect(entity(TASK).status).toBe('Done')
       await mutations.updateTaskFields(TASK, { priority: 'High' })
       expect(props(TASK).status).not.toBe('Done')
       expect(entity(TASK).status).toBe(props(TASK).status)
@@ -407,16 +536,19 @@ describe('regenerating a missing properties block (T-21159)', () => {
     })
 
     it('replaces an outdated one that only Logseq still reports', async () => {
-      await setup(TASK, ['My notes'], { created: '2020-01-01 10:00' })
+      await setupOutdated(TASK, { created: '2020-01-01 10:00' })
+      expect(entity(TASK).createdAt).toBe('2020-01-01 10:00')
       await mutations.updateTaskFields(TASK, { priority: 'High' })
       expect(props(TASK).created).toBe(CREATED_TEXT)
       expect(entity(TASK).createdAt).toBe(CREATED_TEXT)
     })
 
     it('replaces an outdated one right after the graph was loaded', async () => {
-      await setup(TASK, ['My notes'], { created: '2020-01-01 10:00' })
+      await setupOutdated(TASK, { created: '2020-01-01 10:00' })
+      file!.content = 'created:: 2020-01-01 10:00'
       await store.hydrate()
       store.dateFormat = 'yyyy-MM-dd'
+      file!.content = '- My notes'
       expect(entity(TASK)).toMatchObject({ rawBlock1Content: null, createdAt: '2020-01-01 10:00' })
       await mutations.updateTaskFields(TASK, { priority: 'High' })
       expect(props(TASK).created).toBe(CREATED_TEXT)
@@ -432,6 +564,15 @@ describe('regenerating a missing properties block (T-21159)', () => {
       expect(props(TASK)).toMatchObject({ created: CREATED_TEXT, priority: 'Low' })
       expect(contents(TASK)).toHaveLength(2)
       expect(contents(TASK)[0].match(/created::/g)).toHaveLength(1)
+    })
+
+    it('adds it again, with the default status, when Block 1 was emptied since the last edit', async () => {
+      await setup(TASK, [''])
+      await mutations.updateTaskFields(TASK, { priority: 'High', status: 'In Progress' })
+      await fake.Editor.updateBlock(fake.inspect.blocks(TASK)[0].uuid, '')
+      await mutations.updateTaskFields(TASK, { priority: 'Low' })
+      expect(props(TASK)).toMatchObject({ created: CREATED_TEXT, status: 'TODO', priority: 'Low' })
+      expect(entity(TASK)).toMatchObject({ createdAt: CREATED_TEXT, status: 'TODO', priority: 'Low' })
     })
 
     it('reads the folder once for several pages', async () => {
