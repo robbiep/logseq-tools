@@ -169,6 +169,12 @@ export interface CreateTaskInput {
    * `clones:: [[<page>]]` (resolved through `resolveEntityRef`, like `parent-task::`).
    */
   clones?: string | null
+  /**
+   * Promotion (T-21336): `key:: value` lines of the source block, kept as written in Block 1.
+   * Unlike `extraProperties`, only the keys this method writes itself are overridden, so the
+   * caller filters the rest (`parseBlockForPromotion`).
+   */
+  inheritedPropertyLines?: string[]
   bodyLines?: string[]
   /**
    * Internal (promotion with children to move): skip the blank editable note block that a
@@ -1036,7 +1042,7 @@ export class EntityMutations {
       clones: clones ? toWikiLink(clones) : null,
     }
     // The initial transition lives in Block 1's `latm` comment (B2.6): no separate history block.
-    const block1Content = serializeProperties(propsMap, {
+    const block1Content = patchPropertiesContent((input.inheritedPropertyLines ?? []).join('\n'), propsMap, {
       order: null,
       history: [{ at: nowTs, from: null, to: status }],
     })

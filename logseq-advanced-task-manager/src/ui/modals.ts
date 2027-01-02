@@ -1,4 +1,4 @@
-import { formatEntityDateLink, parseEntityDateTime } from '../model/dates'
+import { formatEntityDateLink, parseEntityDateTime, unwrapEntityDate } from '../model/dates'
 import { parseBlockForPromotion } from '../model/legacy'
 import { sanitizeTitleForPageName } from '../model/naming'
 import type {
@@ -393,6 +393,13 @@ export function openPromoteTaskModal(
 ): void {
   const { doc, store, mutations } = ctx
   const parsed = parseBlockForPromotion(opts.rawContent, store.settings, store.dateFormat)
+  // A `project::` / `parent-task::` naming no known Project / Task is unusable and dropped.
+  const project = parsed.project
+    ? store.getProject(store.resolveEntityPageName(parsed.project, 'project'))
+    : null
+  const parentTask = parsed.parentTask
+    ? store.getTask(store.resolveEntityPageName(parsed.parentTask, 'task'))
+    : null
   const { body, close, onClose } = createModalShell(doc, 'Promote to Task')
 
   const titleInput = doc.createElement('input')
@@ -421,23 +428,24 @@ export function openPromoteTaskModal(
     store.settings.taskStatusGroups
   )
   const prioSel = makePrioritySelect(doc, parsed.priority)
-  const projSel = makeProjectSelect(doc, store.getAllProjects(), null)
+  const projSel = makeProjectSelect(doc, store.getAllProjects(), project?.originalName ?? null)
 
   const scheduledInput = doc.createElement('input')
   scheduledInput.type = 'text'
   scheduledInput.className = 'latm-input forbid-edit'
-  scheduledInput.value = parsed.scheduled ? parsed.scheduled.replace(/^\[\[(.+)\]\]$/, '$1') : ''
+  scheduledInput.value = unwrapEntityDate(parsed.scheduled)
   scheduledInput.placeholder = 'Optional date...'
 
   const dueInput = doc.createElement('input')
   dueInput.type = 'text'
   dueInput.className = 'latm-input forbid-edit'
-  dueInput.value = parsed.due ? parsed.due.replace(/^\[\[(.+)\]\]$/, '$1') : ''
+  dueInput.value = unwrapEntityDate(parsed.due)
   dueInput.placeholder = 'Optional date...'
 
   const labelsInput = doc.createElement('input')
   labelsInput.type = 'text'
   labelsInput.className = 'latm-input forbid-edit'
+  labelsInput.value = parsed.labels.join(', ')
   labelsInput.placeholder = 'Comma-separated labels...'
 
   const moveChildrenLabel = doc.createElement('label')
@@ -515,6 +523,8 @@ export function openPromoteTaskModal(
           scheduled: formatOptDate(scheduledInput.value),
           due: formatOptDate(dueInput.value),
           labels,
+          parentTask: parentTask?.originalName ?? null,
+          inheritedPropertyLines: parsed.inheritedPropertyLines,
           moveChildren: moveChildrenCheck.checked,
           remainingBodyLines: parsed.remainingBodyLines,
         },

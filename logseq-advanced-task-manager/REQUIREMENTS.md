@@ -316,8 +316,13 @@ No hidden/synthetic mirror `TODO` blocks are created on Task pages. Instead, int
   - **Scheduled Date / Due Date:** Optional natural-language date inputs (pre-populated if the source block contains `SCHEDULED: <...>` or `DEADLINE: <...>` lines).
   - **Labels:** Optional comma-separated labels input.
   - **Move child blocks checkbox:** `"Move nested child blocks into the Task page"` — **checked by default**.
+- **Block properties (T-21336):** the source block's `key:: value` lines become page properties of the Task. Child blocks keep theirs.
+  - **Built-in Task properties** (`status`, `priority`, `project`, `scheduled`, `due`, `labels`) pre-fill their field and win over the marker, priority cookie and `SCHEDULED:` / `DEADLINE:` lines; the value confirmed in the dialog is saved. `parent-task` has no field and is saved as is. An unusable value (unknown status or priority, unreadable date, a Project or Task that doesn't exist) is ignored, as if the property weren't there.
+  - **All other properties** (custom ones and those not defined in Settings) are written to Block 1 with their key and value unchanged. No custom property definition is added.
+  - **Not copied:** `created`, `edited`, `status-changed`, `clones` and `latm-comments` (managed by the plugin), `title`, `task-id` and `task-type` (identity), and `id`, `collapsed`, `heading`, `background-color`, `template`, `template-including-parent` and `logseq.*` (block-only).
+  - `key:: value` lines inside a code block are body text, not properties.
 - **Execution on Confirm:**
-  1. Allocate the next `T-<N>` ID and create page `Tasks/(T-N) <SanitizedTitle>` with Block 1 properties. Any extra (non-property) lines of the source block are added to the Task page body.
+  1. Allocate the next `T-<N>` ID and create page `Tasks/(T-N) <SanitizedTitle>` with Block 1 properties, including those of the source block. Any extra (non-property) lines of the source block are added to the Task page body.
   2. If **"Move nested child blocks"** is checked and the source block has children, move the full nested child tree to the new Task page (below Block 1, via `Editor.moveBlock`, so blocks keep their UUIDs and `((block refs))` keep working).
   3. Update the source block's content to `[[Tasks/(T-N) <SanitizedTitle>]]` (removing the old `TODO` marker, priority cookie, and `SCHEDULED:`/`DEADLINE:` lines that were migrated).
   4. Immediately refresh the in-memory store so the new inline pill renders on the source line without needing a page reload.

@@ -14,6 +14,9 @@ export interface PromoteBlockOptions {
   scheduled: string | null
   due: string | null
   labels: string[]
+  parentTask?: string | null
+  /** The block's other properties (`parseBlockForPromotion`), kept as page properties. */
+  inheritedPropertyLines?: string[]
   moveChildren: boolean
   remainingBodyLines?: string[]
 }
@@ -58,6 +61,8 @@ export async function promoteBlockToTask(
     scheduled: opts.scheduled,
     due: opts.due,
     labels: opts.labels,
+    parentTask: opts.parentTask,
+    inheritedPropertyLines: opts.inheritedPropertyLines,
     bodyLines: opts.remainingBodyLines,
     // The moved children become the page's notes: no stray empty bullet above them.
     skipInitialBlankBlock: childUuids.length > 0,
