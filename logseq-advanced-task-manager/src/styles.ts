@@ -5727,11 +5727,11 @@ ${tableLayoutCss()}
 }
 
 /* Recents rows (T-21320) are native \`justify-between\` flex links: keep the pill at the row's
-   start, its left edge on that of the page icons in other rows (T-21330). Logseq's icon box
-   (\`.page-icon.ml-3.justify-center\`) has a 12px margin, and centers the ~10px wide page glyph in
-   20px. The pill shrinks with the sidebar, cutting the title (.latm-pill). */
+   start, indented to sit ~10px left of the page glyphs in other rows (T-21330), which start 17px
+   in: Logseq's icon box (\`.page-icon.ml-3.justify-center\`) has a 12px margin and centers the ~10px
+   wide glyph in 20px. The pill shrinks with the sidebar, cutting the title (.latm-pill). */
 .latm-recent-pill {
-  margin: 0 auto 0 17px;
+  margin: 0 auto 0 7px;
 }
 
 /* The pill takes the page icon's place (T-21330). Tied to the pill being in the row, so the
