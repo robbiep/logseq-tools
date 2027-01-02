@@ -49,6 +49,13 @@ export function isMacPlatform(doc: Document): boolean {
   return /^Mac/i.test((doc.defaultView ?? window).navigator.platform)
 }
 
+/** `Cmd+K` (`Ctrl+K` off macOS), Logseq's search (`logseqSearchShortcut.ts`). */
+export function isSearchShortcut(doc: Document, e: KeyboardEvent): boolean {
+  if (e.isComposing || e.shiftKey || e.altKey || !isLetterKey(e, 'k')) return false
+  // On macOS, Ctrl+K is the system's "delete to the end of the line" in text fields.
+  return isMacPlatform(doc) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+}
+
 function isFindShortcut(doc: Document, e: KeyboardEvent): boolean {
   if (!isLetterKey(e, 'f') || e.shiftKey || e.altKey || e.metaKey === e.ctrlKey) return false
   // On macOS, Ctrl+F is the system's "move the cursor forward" in text fields, not find.

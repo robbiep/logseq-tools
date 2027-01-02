@@ -105,6 +105,29 @@ describe('create modals: interactive property pickers', () => {
     }
     const openLabels = () => (field('labels').querySelector('button') as HTMLButtonElement).click()
 
+    it('starts with the values it is opened with, and creates the project with them (T-21313)', async () => {
+      openCreateProjectModal(ctx, {
+        priority: 'High',
+        startDate: '[[Dec 28th, 2026]]',
+        targetDate: '[[Dec 30th, 2026]]',
+        labels: ['web'],
+      })
+      expect(field('priority').textContent).toContain('High')
+      expect(chips()).toEqual(['web'])
+      const title = document.querySelector<HTMLInputElement>('.latm-modal input')!
+      title.value = 'Site'
+      title.dispatchEvent(new Event('input', { bubbles: true }))
+      await submitProject()
+      expect(createProjectSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          priority: 'High',
+          startDate: '[[Dec 28th, 2026]]',
+          targetDate: '[[Dec 30th, 2026]]',
+          labels: ['web'],
+        })
+      )
+    })
+
     it('renders shared picker triggers (no selects or text inputs) with the default project status', () => {
       openCreateProjectModal(ctx)
       const modal = document.querySelector('.latm-modal') as HTMLElement

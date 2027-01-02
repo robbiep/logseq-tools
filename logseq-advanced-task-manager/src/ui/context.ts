@@ -10,11 +10,23 @@ import type {
   HubPane,
   LegacyTodoItem,
   ProjectFilterState,
+  ProjectCreationDefaults,
   ProjectRecord,
   TaskCreationDefaults,
   TaskRecord,
 } from '../model/types'
 import type { StatusFilterChanges } from '../model/views'
+import type { Box } from './popoverPosition'
+
+/** Lets what opened a create dialog show the new entity's dates next to it until it is closed (`scheduleDrag.ts`). */
+export interface CreateDialogHooks {
+  /** Where the dates are shown now, which the dialog leaves uncovered if it can (`modalPlacement.ts`). */
+  slot?: () => Box | null
+  /** The dates were changed in the dialog; raw values as in the defaults. */
+  onDatesChange?: (dates: { first: string | null; second: string | null }) => void
+  /** Closed, with or without creating anything. */
+  onClose?: () => void
+}
 
 export interface CopyToClipboardOptions {
   /** Overrides the default `Copied <text>` success toast (used for multi-line payloads). */
@@ -49,11 +61,11 @@ export interface UiContext {
   copyToClipboard: (text: string, opts?: CopyToClipboardOptions) => Promise<void>
   isRawPropsShownForPage: (pageLower: string) => boolean
   toggleRawPropsForPage: (pageLower: string) => void
-  openCreateTaskModal: (defaults?: TaskCreationDefaults) => void
+  openCreateTaskModal: (defaults?: TaskCreationDefaults & CreateDialogHooks) => void
   openCreateProjectModal: (
     opts?:
       | ((proj: ProjectRecord) => void)
-      | { status?: string; onCreated?: (proj: ProjectRecord) => void }
+      | (ProjectCreationDefaults & CreateDialogHooks & { onCreated?: (proj: ProjectRecord) => void })
   ) => void
   openPromoteModalForBlock: (blockUuid: string, initialContent?: string) => Promise<void>
   openPromoteModalForItem: (item: LegacyTodoItem) => void

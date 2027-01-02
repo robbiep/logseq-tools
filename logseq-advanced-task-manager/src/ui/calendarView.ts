@@ -18,6 +18,8 @@
  * never stored. The open day list is tied to that state as well: the next render fills it again, and
  * it closes when no calendar shows the state any more.
  *
+ * Dragging items and selecting slots is `scheduleDrag.ts`, over the places of `createCalendarSurface`.
+ *
  * Items are `scheduleItem.ts`; toolbar, drawer, clock and clean-up are `scheduleFrame.ts`, both shared
  * with the Timeline. Call `clearScheduleView(container)` before discarding a calendar; rendering into
  * the same container does so by itself.
@@ -42,15 +44,15 @@ import {
   visibleDays,
   type CalendarMode,
 } from '../model/calendarRange'
-import { fromDayNumber, spanDays, toDayNumber } from '../model/scheduleSpan'
-import type { EntityRecord, EntityType } from '../model/types'
+import { fromDayNumber, MINUTES_PER_DAY, spanDays, toDayNumber } from '../model/scheduleSpan'
+import type { EntityRecord, EntityType, ProjectCreationDefaults, TaskCreationDefaults } from '../model/types'
 import type { UiContext } from './context'
 import { asHostElement, isPointerClick } from './dom'
 import { closeEntityContextMenuIn } from './entityContextMenu'
 import { createUiIcon } from './icons'
 import { createBasePopover } from './pickers'
 import { POPOVER_KEYS } from './popoverManager'
-import { toAnchorRect } from './popoverPosition'
+import { boxOf, isIn, toAnchorRect } from './popoverPosition'
 import {
   ACTION_ATTR,
   actionButton,
@@ -65,6 +67,13 @@ import {
   startClock,
   type ScheduleViewState,
 } from './scheduleFrame'
+import {
+  bindScheduleDrag,
+  RANGE_ATTR,
+  type ScheduleDrag,
+  type ScheduleRange,
+  type ScheduleSurface,
+} from './scheduleDrag'
 import { bindItemEvents, createItem, createItemTooltip, el, placeItems, type PlacedItem } from './scheduleItem'
 
 /** Height of one hour, px (mirrored in `styles.ts`). */
@@ -102,6 +111,8 @@ export interface CalendarViewOptions {
   state: CalendarViewState
   /** Another sub-view was picked: store it and render again. */
   onModeChange: (mode: CalendarMode) => void
+  /** What something created on an empty slot is pre-filled with besides its dates. */
+  creationDefaults: () => TaskCreationDefaults | ProjectCreationDefaults
 }
 
 /** On a `+N more` button of Month view: its day. */
@@ -116,7 +127,7 @@ let dayPopover: {
   day: number
   close: () => void
   /** Fills it from `items` and moves it to `anchor`, if given. */
-  update: (items: readonly PlacedItem[], anchor: HTMLElement | null) => void
+  update: (items: readonly PlacedItem[], anchor: HTMLElement | null, drag: ScheduleDrag) => void
 } | null = null
 
 /** A bar or line of a week row, in its grid cells; `firstRow` is the grid row of track 0. */
@@ -129,7 +140,10 @@ function createSegment(ctx: UiContext, item: PlacedItem, seg: WeekSegment, first
   else if (span.kind === 'allDay' && span.startMinutes !== null && !seg.continuesBefore) {
     time = formatMinutes(span.startMinutes)
   }
-  const node = createItem(ctx, item, span.kind === 'timed' && !isOverDays ? 'entry' : 'bar', { time })
+  const node = createItem(ctx, item, span.kind === 'timed' && !isOverDays ? 'entry' : 'bar', {
+    time,
+    edges: { start: !seg.continuesBefore, end: !seg.continuesAfter },
+  })
   node.style.gridColumn = `${seg.startCol + 1} / ${seg.endCol + 2}`
   node.style.gridRow = String(seg.track + firstRow)
   node.toggleAttribute('data-latm-cal-continues-before', seg.continuesBefore)
@@ -149,12 +163,15 @@ function openDayPopover(
   day: number,
   items: readonly PlacedItem[],
   anchor: HTMLElement,
-  fromPointer: boolean
+  fromPointer: boolean,
+  drag: ScheduleDrag
 ): void {
   const { doc } = ctx
   const title = calendarDayTitle(day)
   let trigger = anchor
   let current = items
+  /** Of the calendar as last rendered. */
+  let currentDrag = drag
   const { pop, close, reposition, attachGlobalListeners, onClose } = createBasePopover(
     doc,
     toAnchorRect(anchor),
@@ -172,6 +189,8 @@ function openDayPopover(
   const list = el(doc, 'div', 'latm-cal-day-list')
   pop.appendChild(list)
   bindItemEvents(list, ctx, tooltip, { beforeOpen: close })
+  // Out of the way of the days it is dragged to.
+  list.addEventListener('pointerdown', (e) => currentDrag.pressIn(e, { day, onStart: close }))
 
   const fill = () => {
     tooltip.hide()
@@ -193,7 +212,8 @@ function openDayPopover(
     state,
     day,
     close,
-    update: (nextItems, nextAnchor) => {
+    update: (nextItems, nextAnchor, nextDrag) => {
+      currentDrag = nextDrag
       current = nextItems
       fill()
       if (!nextAnchor) return
@@ -214,7 +234,12 @@ function openDayPopover(
 }
 
 /** After a render of `state` into `root`: the open day list follows, or closes with its day. */
-function syncDayPopover(state: CalendarViewState, items: readonly PlacedItem[], root: HTMLElement): void {
+function syncDayPopover(
+  state: CalendarViewState,
+  items: readonly PlacedItem[],
+  root: HTMLElement,
+  drag: ScheduleDrag
+): void {
   if (dayPopover?.state !== state) return
   const { day, close, update } = dayPopover
   const cell = root.querySelector<HTMLElement>(`[data-latm-cal-cell="${day}"]`)
@@ -222,7 +247,7 @@ function syncDayPopover(state: CalendarViewState, items: readonly PlacedItem[], 
     close()
     return
   }
-  update(items, root.querySelector<HTMLElement>(`[${DAY_ATTR}="${day}"]`) ?? cell)
+  update(items, root.querySelector<HTMLElement>(`[${DAY_ATTR}="${day}"]`) ?? cell, drag)
 }
 
 /** Draws the calendar into `container`, replacing what `renderCalendarView` drew there before. */
@@ -284,7 +309,7 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
     const day = btn.getAttribute(DAY_ATTR)
     if (day === null) actions[btn.getAttribute(ACTION_ATTR)!]?.()
     else if (btn.hasAttribute(DAY_OPEN_ATTR)) dayPopover?.close()
-    else openDayPopover(ctx, state, Number(day), items, btn, isPointerClick(e))
+    else openDayPopover(ctx, state, Number(day), items, btn, isPointerClick(e), drag)
   })
 
   // Toolbar
@@ -318,6 +343,9 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
   main.appendChild(scroller)
   root.append(toolbar.el, main)
 
+  const drag = bindScheduleDrag(root, ctx, state, createCalendarSurface(scroller, mode, opts, goTo))
+  drag.refresh()
+
   // In one step, so the page never gets shorter in between and keeps its scroll position.
   container.replaceChildren(root)
   shownIn.set(state, container)
@@ -343,7 +371,7 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
   const applyScroll = () => restores.forEach((restore) => restore())
   onceAttached(scroller, () => {
     applyScroll()
-    syncDayPopover(state, items, root)
+    syncDayPopover(state, items, root, drag)
   })
   restoreFocus?.()
 
@@ -363,6 +391,7 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
   )
 
   onScheduleClear(container, () => {
+    drag.destroy()
     stopClock()
     tooltip.hide()
     drawer.destroy()
@@ -374,6 +403,116 @@ export function renderCalendarView(container: HTMLElement, ctx: UiContext, opts:
       if (dayPopover?.state === state && !shownIn.has(state)) dayPopover.close()
     })
   })
+}
+
+/** Where things are on the calendar in `scroller`, for dragging. Positions are read from the elements, as they show. */
+function createCalendarSurface(
+  scroller: HTMLElement,
+  mode: CalendarMode,
+  { entityType, creationDefaults }: CalendarViewOptions,
+  goTo: (day: number) => void
+): ScheduleSurface {
+  const { ownerDocument: doc } = scroller
+  const all = (selector: string) => Array.from(scroller.querySelectorAll<HTMLElement>(selector))
+  const dayOf = (node: HTMLElement, attr: string) => Number(node.getAttribute(attr))
+  const rangeEl = (className: string, time: string) => {
+    const node = el(doc, 'div', `latm-cal-range-box ${className}`, time)
+    node.setAttribute(RANGE_ATTR, 'range')
+    return node
+  }
+  const base = {
+    entityType,
+    scroller,
+    creationDefaults,
+    showDay: (day: number) => {
+      if (!scroller.querySelector(`[data-latm-cal-cell="${day}"], [data-latm-cal-column="${day}"]`)) goTo(day)
+    },
+  }
+  /** Scrolls until `node` is between `top` and `bottom`, or starts there if it is higher than that. */
+  const scrollTo = (node: Element | null, { top, bottom }: { top: number; bottom: number }) => {
+    if (!node) return
+    const box = boxOf(node)
+    if (box.top < top) scroller.scrollTop += box.top - top
+    else if (box.bottom > bottom) scroller.scrollTop += Math.min(box.bottom - bottom, box.top - top)
+  }
+
+  if (mode === 'month') {
+    const cells = () => all('[data-latm-cal-cell]')
+    return {
+      ...base,
+      viewport: () => boxOf(scroller),
+      pointAt: (x, y) => {
+        if (!isIn(boxOf(scroller), x, y)) return null
+        const cell = cells().find((node) => isIn(boxOf(node), x, y))
+        return cell ? { at: { grid: 'days', day: dayOf(cell, 'data-latm-cal-cell') } } : null
+      },
+      isSlot: (target) => target.closest('[data-latm-cal-cell]') !== null,
+      showRange: ({ span }) => {
+        const { startDay, endDay } = spanDays(span)
+        for (const cell of cells()) {
+          const day = dayOf(cell, 'data-latm-cal-cell')
+          if (day >= startDay && day <= endDay) cell.setAttribute(RANGE_ATTR, 'cell')
+        }
+      },
+      scrollToRange: () => scrollTo(scroller.querySelector(`[${RANGE_ATTR}]`), boxOf(scroller)),
+    }
+  }
+
+  const columns = () => all('[data-latm-cal-column]')
+  const headBox = () => boxOf(scroller.querySelector('.latm-cal-head')!)
+  const viewport = () => {
+    const box = boxOf(scroller)
+    return {
+      left: boxOf(scroller.querySelector('.latm-cal-hour-labels')!).right,
+      top: headBox().bottom,
+      right: box.right,
+      bottom: box.bottom,
+    }
+  }
+  const showTimed = (range: ScheduleRange) => {
+    for (const column of columns()) {
+      const day = dayOf(column, 'data-latm-cal-column')
+      for (const { top, height, continuesBefore } of layoutDayColumn([{ id: 'range', span: range.span }], day, {
+        hourHeight: HOUR_HEIGHT,
+      })) {
+        const node = rangeEl('latm-cal-range-hours latm-tabular-nums', continuesBefore ? '' : range.time)
+        node.style.top = `${top}px`
+        node.style.height = `${height}px`
+        column.appendChild(node)
+      }
+    }
+  }
+  const showAllDay = ({ span }: ScheduleRange) => {
+    const days = columns().map((column) => dayOf(column, 'data-latm-cal-column'))
+    const { startDay, endDay } = spanDays(span)
+    const first = Math.max(startDay, days[0])
+    const last = Math.min(endDay, days[days.length - 1])
+    if (first > last) return
+    const node = rangeEl('latm-cal-range-all-day', '')
+    node.style.left = `${((first - days[0]) / days.length) * 100}%`
+    node.style.width = `${((last - first + 1) / days.length) * 100}%`
+    scroller.querySelector('.latm-cal-all-day-grid')!.appendChild(node)
+  }
+  return {
+    ...base,
+    viewport,
+    pointAt: (x, y) => {
+      const { left } = viewport()
+      if (x < left || !isIn(boxOf(scroller), x, y)) return null
+      const column = columns().find((node) => x >= boxOf(node).left && x < boxOf(node).right)
+      if (!column) return null
+      const day = dayOf(column, 'data-latm-cal-column')
+      // The day names above the strip count as part of it.
+      if (y < headBox().bottom) return { at: { grid: 'allDay', day } }
+      const { top, bottom } = boxOf(column)
+      const minutes = ((y - top) / (bottom - top)) * MINUTES_PER_DAY
+      return { at: { grid: 'hours', day, minutes: Math.min(MINUTES_PER_DAY, Math.max(0, minutes)) } }
+    },
+    isSlot: (target) => target.closest('[data-latm-cal-column], .latm-cal-all-day-grid') !== null,
+    showRange: (range) => (range.span.kind === 'timed' ? showTimed(range) : showAllDay(range)),
+    // The All-day strip is always in view.
+    scrollToRange: () => scrollTo(scroller.querySelector(`[data-latm-cal-column] > [${RANGE_ATTR}]`), viewport()),
+  }
 }
 
 /** How far to scroll a calendar too wide for its place so that today comes first; 0 without today. */
@@ -494,6 +633,7 @@ function createBlock(
     showTicket: isTall,
     // Undefined keeps the time on the title's line.
     showDetails: isTall ? minutes >= DETAILED_BLOCK_MINUTES : undefined,
+    edges: { start: !continuesBefore, end: !continuesAfter },
   })
   if (item.span.kind === 'timed') node.setAttribute('data-latm-cal-anchor', item.span.anchor)
   node.setAttribute('data-latm-cal-density', isTall ? 'tall' : 'short')

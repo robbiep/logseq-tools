@@ -4777,6 +4777,16 @@ ${tableLayoutCss()}
   padding: 18px 20px;
 }
 
+/* Beside the slot it was opened from (src/ui/modalPlacement.ts), which stays readable. */
+.latm-modal-backdrop[data-latm-modal-beside] {
+  background: rgba(15, 23, 42, 0.15);
+}
+
+.latm-modal-backdrop[data-latm-modal-beside] > .latm-modal {
+  position: fixed;
+  box-sizing: border-box;
+}
+
 .latm-modal-title {
   margin: 0 0 14px 0;
   font-size: 17px;
@@ -7051,6 +7061,7 @@ ${tableLayoutCss()}
   min-height: 25px;
   max-height: 220px;
   padding: 2px 0;
+  position: relative;
   overflow-y: auto;
   scrollbar-width: none;
   background-image: linear-gradient(to right, var(--latm-cal-line) 1px, transparent 1px);
@@ -7407,6 +7418,130 @@ ${tableLayoutCss()}
 
 .latm-cal-tip-value svg {
   flex-shrink: 0;
+}
+
+/* Dragging (T-21313, ui/scheduleDrag.ts). The edges of a block are at its top and bottom, those of a bar
+   at its sides. */
+.latm-cal-resize {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  width: 6px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.latm-cal-resize[data-latm-cal-resize="start"] {
+  left: 0;
+}
+
+.latm-cal-resize[data-latm-cal-resize="end"] {
+  right: 0;
+}
+
+.latm-cal-item-block > .latm-cal-resize {
+  inset-inline: 0;
+  inset-block: auto;
+  width: auto;
+  height: 5px;
+  cursor: ns-resize;
+}
+
+.latm-cal-item-block > .latm-cal-resize[data-latm-cal-resize="start"] {
+  top: 0;
+}
+
+.latm-cal-item-block > .latm-cal-resize[data-latm-cal-resize="end"] {
+  bottom: 0;
+}
+
+/* On a bar shorter than its text, where the bar ends. */
+.latm-cal-item-bar[data-latm-tl-short] > .latm-cal-resize[data-latm-cal-resize="end"] {
+  right: auto;
+  left: max(4px, calc(var(--latm-tl-bar) - 4px));
+}
+
+.latm-cal-item[data-latm-cal-drag-source] {
+  opacity: 0.4;
+}
+
+.latm-cal[data-latm-cal-dragging],
+.latm-cal[data-latm-cal-dragging] :is(.latm-cal-item, .latm-cal-item button) {
+  cursor: grabbing;
+}
+
+.latm-cal[data-latm-cal-dragging="resize-hours"],
+.latm-cal[data-latm-cal-dragging="slot"] {
+  cursor: ns-resize;
+}
+
+.latm-cal[data-latm-cal-dragging="resize-days"],
+.latm-cal[data-latm-cal-mode="month"][data-latm-cal-dragging="slot"],
+.latm-tl[data-latm-cal-dragging="slot"] {
+  cursor: ew-resize;
+}
+
+/* The range that a drop gives, or that is selected. */
+.latm-cal-range-box {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ls-link-text-color, #3b82f6);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 18%, transparent);
+  pointer-events: none;
+}
+
+.latm-cal-range-hours {
+  inset-inline: 1px;
+  padding: 0 5px;
+  overflow: hidden;
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.latm-cal-range-all-day {
+  inset-block: 1px;
+}
+
+.latm-tl-range {
+  inset-block: 1px;
+  left: var(--latm-tl-left);
+  width: var(--latm-tl-bar);
+}
+
+.latm-cal-cell[data-latm-cal-drop],
+.latm-tl-lane[data-latm-cal-drop] > .latm-tl-items {
+  background: color-mix(in srgb, var(--ls-link-text-color, #3b82f6) 14%, transparent);
+}
+
+/* Follows the pointer with what is dragged and where it would go. */
+.latm-cal-drag-tag {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  z-index: 10065;
+  display: flex;
+  flex-direction: column;
+  max-width: 280px;
+  padding: 4px 8px;
+  border: 1px solid var(--ls-border-color, rgba(148, 163, 184, 0.28));
+  border-radius: 6px;
+  background: var(--ls-primary-background-color, #ffffff);
+  color: var(--ls-primary-text-color, inherit);
+  font-size: 11.5px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.18);
+  pointer-events: none;
+}
+
+.latm-cal-drag-tag[data-latm-cal-no-drop] {
+  opacity: 0.6;
+}
+
+.latm-cal-drag-when {
+  font-weight: 600;
 }
 
 /* ---------- Timeline (T-21312, ui/timelineView.ts) ----------

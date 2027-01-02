@@ -1,3 +1,17 @@
+/** An area of the window. */
+export interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export const boxOf = (node: Element): Box => node.getBoundingClientRect()
+export const isIn = (box: Box, x: number, y: number) =>
+  x >= box.left && x < box.right && y >= box.top && y < box.bottom
+export const overlaps = (a: Box, b: Box) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+
 export interface AnchorRect {
   left: number
   top: number
@@ -58,12 +72,12 @@ export function stopTypingEvents(el: HTMLElement): void {
   }
 }
 
-/** Space kept between a popover and the window's right and bottom edges. */
-const VIEWPORT_MARGIN_PX = 10
+/** Space kept between a popover or placed dialog and the window's right and bottom edges. */
+export const VIEWPORT_MARGIN_PX = 10
 /** The same at the left and top edges, which win when the popover doesn't fit. */
 const VIEWPORT_START_MARGIN_PX = 8
 
-function viewportSize(doc: Document): { vw: number; vh: number } {
+export function viewportSize(doc: Document): { vw: number; vh: number } {
   const win = doc.defaultView || window
   return {
     vw: win.innerWidth || doc.documentElement.clientWidth || 1024,

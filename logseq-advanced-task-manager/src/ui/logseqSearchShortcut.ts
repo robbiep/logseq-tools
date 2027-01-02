@@ -1,11 +1,12 @@
 import { asHostElement, PLUGIN_UI_SELECTOR } from './dom'
 import { hasOpenLogseqDialog } from './hubSearchEscape'
-import { isLetterKey, isMacPlatform } from './hubSearchShortcut'
+import { isSearchShortcut } from './hubSearchShortcut'
 import { discardFocusedInput } from './inputDiscard'
 import { closeActiveModal } from './modals'
 import { SHORTCUT_RECORDER_ATTR } from './newTaskShortcut'
 import { dismissPageAutocomplete } from './pageAutocomplete'
 import { closeAllPopovers } from './popoverManager'
+import { cancelScheduleDrag } from './scheduleDrag'
 import { escapeKeyTargets, hasOpenPluginOverlay } from './selectionController'
 import { closeActiveSettingsDrawer } from './settingsDrawer'
 
@@ -19,12 +20,6 @@ import { closeActiveSettingsDrawer } from './settingsDrawer'
 
 /** Logseq's own dialogs and search (also docked in the Right Sidebar) handle their keys. */
 const LOGSEQ_DIALOG_SELECTOR = '.ui__modal, .cp__cmdk'
-
-function isSearchShortcut(doc: Document, e: KeyboardEvent): boolean {
-  if (e.isComposing || e.shiftKey || e.altKey || !isLetterKey(e, 'k')) return false
-  // On macOS, Ctrl+K is the system's "delete to the end of the line" in text fields.
-  return isMacPlatform(doc) ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
-}
 
 /** Whether Logseq might not get this press: plugin UI is open, focused, or has rows selected. */
 function involvesPluginUi(doc: Document, e: KeyboardEvent): boolean {
@@ -47,7 +42,8 @@ export function installLogseqSearchShortcut(
   }
 ): () => void {
   const closeSteps = [
-    // First: closing or blurring a field could save it.
+    () => cancelScheduleDrag(doc),
+    // Before the others: closing or blurring a field could save it.
     () => discardFocusedInput(doc),
     dismissPageAutocomplete,
     closeAllPopovers,

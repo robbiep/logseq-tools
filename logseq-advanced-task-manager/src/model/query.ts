@@ -32,6 +32,7 @@ import {
   type FilterState,
   type PluginSettings,
   type Priority,
+  type ProjectCreationDefaults,
   type ProjectFilterState,
   type ProjectGroup,
   type ProjectGroupBy,
@@ -378,6 +379,131 @@ function shiftLocalDays(base: Date, days: number): Date {
   return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days)
 }
 
+/** The status of a new entity: explicit status filter > status group filter > status-group tab. */
+function deriveStatusDefault(
+  entityType: EntityType,
+  filters: Pick<FilterState, 'statuses' | 'statusGroups'>,
+  settings: PluginSettings,
+  preset: StatusGroupTab | undefined
+): string | undefined {
+  const activePresetGroup = preset && preset !== ALL_STATUS_GROUP_TAB ? preset : null
+  const allowedGroups = new Set<string>(filters.statusGroups.map((g) => g.toLowerCase()))
+
+  if (filters.statuses.length > 0) {
+    const resolved = filters.statuses.map((s) => resolveStatusDefinition(entityType, s, settings))
+    const matchingBoth = resolved.find(
+      (def) =>
+        (allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase())) &&
+        (!activePresetGroup || def.group.toLowerCase() === activePresetGroup.toLowerCase())
+    )
+    const matchingGroup =
+      matchingBoth ??
+      resolved.find((def) => allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase()))
+    return (matchingGroup ?? resolved[0]).name
+  }
+  if (filters.statusGroups.length > 0) {
+    const targetGroup =
+      activePresetGroup && allowedGroups.has(activePresetGroup.toLowerCase())
+        ? activePresetGroup
+        : filters.statusGroups[0]
+    return getPrimaryStatusForGroup(entityType, targetGroup, settings)
+  }
+  return activePresetGroup ? getPrimaryStatusForGroup(entityType, activePresetGroup, settings) : undefined
+}
+
+/** Raw Block 1 values by key that match the custom property filters: the first concrete token of each. */
+function deriveCustomPropertyDefaults(
+  entityType: EntityType,
+  filters: Pick<FilterState, 'customFilters'>,
+  settings: PluginSettings,
+  today: Date,
+  dateFormat: string | undefined
+): Record<string, string> | undefined {
+  const activeCustom = getActiveCustomPropertyFilters(
+    filters.customFilters,
+    settings.customProperties,
+    entityType
+  )
+  const extraProperties: Record<string, string> = {}
+  for (const { def, tokens } of activeCustom) {
+    const firstToken = tokens[0]
+    if (!firstToken || firstToken === CUSTOM_FILTER_EMPTY) continue
+    // '__any__' cannot invent a value; fall back to the first concrete token if one follows.
+    const token =
+      firstToken === CUSTOM_FILTER_ANY
+        ? tokens.find((t) => t && t !== CUSTOM_FILTER_ANY && t !== CUSTOM_FILTER_EMPTY)
+        : firstToken
+    if (!token) continue
+
+    let serialized: string | null = null
+    if (def.type === 'checkbox') {
+      // Unchecked is the default (never written as `false`).
+      if (token === CUSTOM_FILTER_CHECKED) serialized = 'true'
+      else if (token === CUSTOM_FILTER_UNCHECKED) serialized = null
+    } else if (def.type === 'date') {
+      if (token === CUSTOM_FILTER_DATE_TODAY) {
+        serialized = formatJournalDateLink(today, dateFormat)
+      } else if (token === CUSTOM_FILTER_DATE_UPCOMING) {
+        serialized = formatJournalDateLink(shiftLocalDays(today, 1), dateFormat)
+      } else if (token === CUSTOM_FILTER_DATE_PAST) {
+        serialized = formatJournalDateLink(shiftLocalDays(today, -1), dateFormat)
+      }
+    } else if (def.type === 'multi-select' || def.type === 'page-link') {
+      // A list, so a page name containing commas or `[[links]]` is not split.
+      serialized = serializeCustomPropertyValue(def, [token], { today, dateFormat })
+    } else {
+      serialized = serializeCustomPropertyValue(def, token, { today, dateFormat })
+    }
+
+    if (serialized !== null) {
+      extraProperties[def.key] = serialized
+    }
+  }
+  return Object.keys(extraProperties).length > 0 ? extraProperties : undefined
+}
+
+/** `deriveTaskDefaultsFromFilter` for a project. The Target Date filter sets nothing. */
+export function deriveProjectDefaultsFromFilter(
+  filters: ProjectFilterState,
+  settings: PluginSettings,
+  opts: Pick<DeriveTaskDefaultsOptions, 'preset' | 'today' | 'dateFormat'> = {}
+): ProjectCreationDefaults {
+  const defaults: ProjectCreationDefaults = {}
+  const status = deriveStatusDefault('project', filters, settings, opts.preset)
+  if (status) defaults.status = status
+  const [priority] = filters.priorities
+  if (priority) defaults.priority = priority === 'None' ? null : priority
+  const label = filters.labels.map((l) => l.trim()).find(Boolean)
+  if (label) defaults.labels = [label]
+  const extraProperties = deriveCustomPropertyDefaults(
+    'project',
+    filters,
+    settings,
+    opts.today ?? new Date(),
+    opts.dateFormat
+  )
+  if (extraProperties) defaults.extraProperties = extraProperties
+  return defaults
+}
+
+/** `defaults` with the status or priority of `group`, if it is a group of one of those. */
+export function withGroupDefaults<D extends TaskCreationDefaults | ProjectCreationDefaults>(
+  entityType: EntityType,
+  group: Pick<TaskGroup | ProjectGroup, 'kind' | 'statusDef' | 'statusGroupDef' | 'priority'>,
+  defaults: D,
+  settings: PluginSettings
+): D {
+  if (group.kind === 'status' && group.statusDef) return { ...defaults, status: group.statusDef.name }
+  if (group.kind === 'priority') return { ...defaults, priority: group.priority ?? null }
+  if (group.kind === 'statusGroup' && group.statusGroupDef) {
+    const { id } = group.statusGroupDef
+    const isInGroup =
+      defaults.status && resolveStatusDefinition(entityType, defaults.status, settings).group === id
+    return isInGroup ? defaults : { ...defaults, status: getPrimaryStatusForGroup(entityType, id, settings) }
+  }
+  return defaults
+}
+
 /**
  * Derives task creation defaults from an active `FilterState` (and optional status-group tab)
  * using the Notion "forcing function" rule: every active filter contributes its first matching
@@ -392,31 +518,9 @@ export function deriveTaskDefaultsFromFilter(
   const dateFormat = opts.dateFormat
   const defaults: TaskCreationDefaults = {}
 
-  // 1. Status (explicit status filter > statusGroup filter > preset tab).
-  const activePresetGroup =
-    opts.preset && opts.preset !== ALL_STATUS_GROUP_TAB ? opts.preset : null
-  const allowedGroups = new Set<string>(filters.statusGroups.map((g) => g.toLowerCase()))
-
-  if (filters.statuses.length > 0) {
-    const resolved = filters.statuses.map((s) => resolveStatusDefinition('task', s, settings))
-    const matchingBoth = resolved.find(
-      (def) =>
-        (allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase())) &&
-        (!activePresetGroup || def.group.toLowerCase() === activePresetGroup.toLowerCase())
-    )
-    const matchingGroup =
-      matchingBoth ??
-      resolved.find((def) => allowedGroups.size === 0 || allowedGroups.has(def.group.toLowerCase()))
-    defaults.status = (matchingGroup ?? resolved[0]).name
-  } else if (filters.statusGroups.length > 0) {
-    const targetGroup =
-      activePresetGroup && allowedGroups.has(activePresetGroup.toLowerCase())
-        ? activePresetGroup
-        : filters.statusGroups[0]
-    defaults.status = getPrimaryStatusForGroup('task', targetGroup, settings)
-  } else if (activePresetGroup) {
-    defaults.status = getPrimaryStatusForGroup('task', activePresetGroup, settings)
-  }
+  // 1. Status.
+  const status = deriveStatusDefault('task', filters, settings, opts.preset)
+  if (status) defaults.status = status
 
   // 2. Project (ticket IDs or '__unassigned__'; first resolvable entry wins).
   if (filters.projects.length > 0) {
@@ -465,52 +569,9 @@ export function deriveTaskDefaultsFromFilter(
     }
   }
 
-  // 6. Custom property filters (first matching concrete token per active property).
-  const activeCustom = getActiveCustomPropertyFilters(
-    filters.customFilters,
-    settings.customProperties,
-    'task'
-  )
-  if (activeCustom.length > 0) {
-    const extraProperties: Record<string, string> = {}
-    for (const { def, tokens } of activeCustom) {
-      const firstToken = tokens[0]
-      if (!firstToken || firstToken === CUSTOM_FILTER_EMPTY) continue
-      // '__any__' cannot invent a value; fall back to the first concrete token if one follows.
-      const token =
-        firstToken === CUSTOM_FILTER_ANY
-          ? tokens.find((t) => t && t !== CUSTOM_FILTER_ANY && t !== CUSTOM_FILTER_EMPTY)
-          : firstToken
-      if (!token) continue
-
-      let serialized: string | null = null
-      if (def.type === 'checkbox') {
-        // Unchecked is the default (never written as `false`).
-        if (token === CUSTOM_FILTER_CHECKED) serialized = 'true'
-        else if (token === CUSTOM_FILTER_UNCHECKED) serialized = null
-      } else if (def.type === 'date') {
-        if (token === CUSTOM_FILTER_DATE_TODAY) {
-          serialized = formatJournalDateLink(today, dateFormat)
-        } else if (token === CUSTOM_FILTER_DATE_UPCOMING) {
-          serialized = formatJournalDateLink(shiftLocalDays(today, 1), dateFormat)
-        } else if (token === CUSTOM_FILTER_DATE_PAST) {
-          serialized = formatJournalDateLink(shiftLocalDays(today, -1), dateFormat)
-        }
-      } else if (def.type === 'multi-select' || def.type === 'page-link') {
-        // A list, so a page name containing commas or `[[links]]` is not split.
-        serialized = serializeCustomPropertyValue(def, [token], { today, dateFormat })
-      } else {
-        serialized = serializeCustomPropertyValue(def, token, { today, dateFormat })
-      }
-
-      if (serialized !== null) {
-        extraProperties[def.key] = serialized
-      }
-    }
-    if (Object.keys(extraProperties).length > 0) {
-      defaults.extraProperties = extraProperties
-    }
-  }
+  // 6. Custom property filters.
+  const extraProperties = deriveCustomPropertyDefaults('task', filters, settings, today, dateFormat)
+  if (extraProperties) defaults.extraProperties = extraProperties
 
   return defaults
 }

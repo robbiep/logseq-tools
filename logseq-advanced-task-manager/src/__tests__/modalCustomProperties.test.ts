@@ -130,6 +130,22 @@ describe('New Project modal: custom properties (U-44)', () => {
   })
 
   describe('pickers and values', () => {
+    it('submits what it was opened with, of every type', async () => {
+      const extraProperties = {
+        phase: 'Design',
+        areas: 'API, UI',
+        budget: '5',
+        notes: 'Some notes',
+        deadline: '[[Dec 28th, 2026]]',
+        billable: 'true',
+        owner: '[[Alice]]',
+        reviewers: '[[Bob]], [[Carol]]',
+        spec: '[Spec](https://example.com/spec)',
+      }
+      openCreateProjectModal(ctx, { extraProperties })
+      expect(await submit()).toEqual(extraProperties)
+    })
+
     it('submits every populated type as raw Block 1 values, without F1.6 actions in the pickers', async () => {
       buildCtx(DEFS, { searchPages: vi.fn(async (query: string) => (query ? [{ name: query, isNew: true }] : [])) })
       openCreateProjectModal(ctx)

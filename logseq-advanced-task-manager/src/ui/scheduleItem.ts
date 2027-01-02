@@ -18,6 +18,7 @@ import {
   isDateRangeEmpty,
 } from './dateRange'
 import { asHostElement } from './dom'
+import { isReorderActive } from './dragReorder'
 import { openEntityContextMenu } from './entityContextMenu'
 import { renderEntityPillContent } from './entityPill'
 import { latestEntity, openEntityStatusDialog } from './entityPropertyDialogs'
@@ -153,6 +154,9 @@ function createProjectPill(ctx: UiContext, project: ProjectRecord): HTMLElement 
   return pill
 }
 
+/** On an edge that can be dragged (`scheduleDrag.ts`): `start` or `end`. */
+export const RESIZE_ATTR = 'data-latm-cal-resize'
+
 export type ItemVariant = 'bar' | 'entry' | 'block' | 'row'
 
 /**
@@ -169,6 +173,8 @@ export function createItem(
     showDetails?: boolean
     /** Marks it as having only this date; by default, an item that is a `milestone` span. */
     milestone?: 'start' | 'deadline' | null
+    /** The edges of its block or bar that are on this element, which get a handle. */
+    edges?: { start: boolean; end: boolean }
   } = {}
 ): HTMLElement {
   const { doc, store } = ctx
@@ -229,6 +235,15 @@ export function createItem(
     if (project) details.appendChild(el(doc, 'span', 'latm-cal-detail latm-cal-project', project))
     if (details.childElementCount > 0) root.appendChild(details)
   }
+  for (const edge of ['start', 'end'] as const) {
+    // A date that can't be read is never written, so its edge would not stay where it is dropped.
+    const isUnreadable = item.pair.unreadable === (edge === 'start' ? 'first' : 'second')
+    if (!opts.edges?.[edge] || isUnreadable) continue
+    const handle = el(doc, 'span', 'latm-cal-resize')
+    handle.setAttribute(RESIZE_ATTR, edge)
+    handle.setAttribute('aria-hidden', 'true')
+    root.appendChild(handle)
+  }
   return root
 }
 
@@ -247,6 +262,7 @@ export function bindItemEvents(
     return found && { node: found.node, entity: latestEntity(ctx, found.item.entity) }
   }
   root.addEventListener('mousedown', (e) => {
+    tooltip.hide()
     // Neither Logseq's block editing nor a text selection starts here; the scroll bars still work.
     e.stopPropagation()
     if (asHostElement(e.target)?.closest('button, .latm-cal-item')) e.preventDefault()
@@ -277,7 +293,7 @@ export function bindItemEvents(
     openEntityContextMenu(ctx, found.entity, found.node, { at, fromPointer: e.button === 2 || e.ctrlKey })
   })
   root.addEventListener('mouseover', (e) => {
-    const card = hoverCardAt(e.target)
+    const card = isReorderActive(ctx.doc) ? null : hoverCardAt(e.target)
     // Moves within an item keep its card.
     if (!card || hoverCardAt(e.relatedTarget)?.node === card.node) return
     tooltip.schedule(card.node, () => tooltipLines(ctx, latestEntity(ctx, card.entity)), {

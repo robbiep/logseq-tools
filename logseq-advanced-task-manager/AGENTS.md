@@ -569,7 +569,8 @@ Preserve these contracts unless explicitly asked to change them:
     `sortTasks`/`sortProjects` precompute each item's sort key once (Schwartzian transform), and saved view badges use `countTasksForStatusGroupTab` / `countProjectsForStatusGroupTab`, which share their filter predicates with `filterTasks` / `filterAndSortProjectsByStatusGroupTab` but skip allocation and sorting;
     hierarchy-preserving status-tab filtering via `filterTasksForHierarchicalTab`, `planCustomOrderMove` for lazy custom-order ranking on drop, keeping 0-task projects + `Unassigned`
   - `reconcile.ts`: duplicate ticket-ID detection, canonical entity choice, edited-link collision classification
-  - `schedulePlan.ts`: T-21310 dates after a move or resize on the Calendar / Timeline; write the returned patch as one `updateTaskFields` / `updateProjectFields` call (`null`: nothing to write)
+  - `schedulePlan.ts`: T-21310 dates after a move or resize on the Calendar / Timeline; write the returned patch as one `updateTaskFields` / `updateProjectFields` call (`null`: nothing to write);
+    `moveTargetAt` / `resizeTargetAt` / `planSlotRange` turn pointer positions into its targets
   - `scheduleSpan.ts`: T-21310 `classifySchedule`: how a Task / Project's two dates are shown (timed block under 24 hours, all-day span, milestone, unscheduled). A block over midnight has `endMinutes` > `MINUTES_PER_DAY`, counted from its start day.
     Calendar and Timeline code counts in day numbers (`toDayNumber`) and clock minutes, never timestamps, so daylight saving can't shift it.
   - `statusHistory.ts`: transition sanitize/append/merge/cap helpers
@@ -866,10 +867,11 @@ Preserve these contracts unless explicitly asked to change them:
     definitions are re-read at open so new options show);
     Labels and select/multi-select share `createChipField`;
     `get()` returns raw Block 1 lines (empty values and unchecked checkboxes omitted) passed as `createProject` `extraProperties`, written in the initial Block 1 write
+  - `modalPlacement.ts`: T-21313 places a create dialog beside the `slot` of its `CreateDialogHooks` (Calendar / Timeline); `place` must run after the dialog has its content
   - `modals.ts`: `createModalShell` and every dialog but Create Task
   - `newTaskShortcut.ts`: T-21306: the configurable New Task shortcut, installed once by `main.ts` as a window-capture listener, not a Logseq key binding: those can't change after registration and never see presses in plugin UI;
     it opens the dialog with `{ stack: true }` over other dialogs, for the view `PageViewsManager.getNewTaskDefaults` finds;
-    a view's create button and the shortcut share `newTaskDefaults.ts`;
+    a view's create button, its empty Calendar / Timeline slots and the shortcut share `newTaskDefaults.ts` (New Project too);
     popover fields whose text must survive it use `onKeepInput`
   - `optionEditMenu.ts` / `optionEditActions.ts`: U-29 option edit menu and its graph-wide rename/delete
   - `pageAutocomplete.ts`: `PageAutocompleteController`;
@@ -894,7 +896,7 @@ Preserve these contracts unless explicitly asked to change them:
     `hasAnyActivePopover` / `closeTopPopovers` / `closeAllPopovers` back modal `Esc` (any popover closes before the modal, child popovers before their parents), selection `Esc`, and `beforeunload`;
     register new popovers here, keeping `closeActive*` exports as delegates
   - `popoverMenu.ts`: `openPopoverMenu`: the action menu popover, submenus and keyboard navigation shared by `entityContextMenu.ts` and the bulk bars' `...` menu (`bulkBar.ts`)
-  - `popoverPosition.ts`
+  - `popoverPosition.ts`: also the shared box helpers (`Box`, `boxOf`, `isIn`, `overlaps`)
   - `projectHeader.ts`
   - `projectReorder.ts`: F1.4 Projects pane adapter: `bindProjectReorder` per layout container (pane body or one group body, so drops never cross groups), keys are ticket IDs, before/after by vertical (rows) or horizontal (grid) midpoint, every arrow moves one slot;
     its cleanup is registered in `projectTableCleanups`
@@ -911,6 +913,10 @@ Preserve these contracts unless explicitly asked to change them:
     a layout switch keeps `scrollTop` as is, like the Projects pane);
     any new full-list renderer must do the same, and row descendants must stay inside the row box since paint containment clips them
   - `savedViewsBar.ts`: saved view tabs & overflow menu
+  - `scheduleDrag.ts`: T-21313 moving, resizing and creating with the pointer on the Calendar and Timeline: `bindScheduleDrag(root, ctx, surface)`, bound once per render and destroyed with it.
+    A view only supplies its `ScheduleSurface` (what is at a point, drawing a range, a lane's patch and creation defaults);
+    `cancelScheduleDrag(doc)` ends a gesture without a write: call it from whatever takes over the screen.
+    Slots being created are `ScheduleViewState.draft`, drawn by every render while the Create dialog is open; the dialogs report back through `CreateDialogHooks` (`context.ts`)
   - `scheduleFrame.ts`: T-21312 what the Calendar and Timeline have around their grids: toolbar, Unscheduled drawer, clock, focus and scroll kept across renders, cleanup.
     Their controls carry `data-latm-cal-action`, which is also how a control gets its focus back after a render
   - `scheduleItem.ts`: T-21312 the items of the Calendar and Timeline: `createItem`, their hover card, and `bindItemEvents`, one set of delegated listeners per view (keep new item actions there).
@@ -977,6 +983,7 @@ Preserve these contracts unless explicitly asked to change them:
   - `factories.ts`: `createTaskRecord`/`createProjectRecord`, and `createMockStore`/`createMockMutations`/`createMockTodoSync`/`createMockUiContext`, which wrap REAL `TaskManagerStore`/`EntityMutations`/`TodoSyncManager` instances with spied methods (no Logseq I/O by default;
     `createMockStore({ io: 'logseq' })` calls through).
     Use these instead of hand-rolled partial stubs cast with `as unknown as`.
+  - `hubHarness.ts`: `createHubState(overrides)`, a `TasksHubState` without filters for `renderTasksHub`
 
 ## Critical Logseq OG Host-DOM & Runtime Gotchas
 

@@ -1,9 +1,9 @@
 /**
- * What a view pre-fills in the New Task dialog: shared by its create button and the New Task
- * shortcut (T-21306), so both always open the same dialog.
+ * What a view pre-fills in the create dialogs: shared by all that open them from it (its create button,
+ * the New Task shortcut T-21306, empty Calendar and Timeline slots T-21313), so they open the same dialog.
  */
-import { deriveTaskDefaultsFromFilter } from '../model/query'
-import type { EntityRecord, TaskCreationDefaults } from '../model/types'
+import { deriveProjectDefaultsFromFilter, deriveTaskDefaultsFromFilter } from '../model/query'
+import type { EntityRecord, ProjectCreationDefaults, TaskCreationDefaults } from '../model/types'
 import { normalizeStatusGroupTab } from '../model/workflows'
 import type { UiContext } from './context'
 import { latestEntity } from './entityPropertyDialogs'
@@ -21,6 +21,14 @@ export function getHubNewTaskDefaults(
     dateFormat: store.dateFormat,
   })
   return Object.keys(defaults).length > 0 ? defaults : undefined
+}
+
+/** The same for New Project on the Projects pane. */
+export function getHubNewProjectDefaults({ store }: UiContext, state: TasksHubState): ProjectCreationDefaults {
+  return deriveProjectDefaultsFromFilter(state.projectFilter, store.settings, {
+    preset: normalizeStatusGroupTab('project', state.projectPreset, store.settings),
+    dateFormat: store.dateFormat,
+  })
 }
 
 /** A Project page's project, or a Task page's task as parent with its project. */

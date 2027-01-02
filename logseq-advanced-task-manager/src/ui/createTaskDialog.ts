@@ -7,7 +7,7 @@
  */
 import { sanitizeTitleForPageName } from '../model/naming'
 import type { TaskCreationDefaults, TaskRecord } from '../model/types'
-import type { UiContext } from './context'
+import type { CreateDialogHooks, UiContext } from './context'
 import { createDescriptionEditor } from './descriptionEditor'
 import { createModalShell } from './modals'
 import { PageAutocompleteController } from './pageAutocomplete'
@@ -15,14 +15,17 @@ import { createTaskDraftProperties } from './taskDraftProperties'
 
 export function openCreateTaskModal(
   ctx: UiContext,
-  defaults: TaskCreationDefaults & {
+  defaults: TaskCreationDefaults & CreateDialogHooks & {
     onCreated?: (task: TaskRecord) => void
   } = {},
   /** `stack`: open over another dialog, which stays as it is, instead of closing it. */
   opts: { stack?: boolean } = {}
 ): void {
   const { doc, mutations } = ctx
-  const { modal, body, close, onClose } = createModalShell(doc, 'New Task', opts)
+  const { modal, body, close, onClose, place, followSlot } = createModalShell(doc, 'New Task', {
+    ...opts,
+    slot: defaults.slot,
+  })
   modal.classList.add('latm-modal-create-task')
 
   const titleInput = doc.createElement('input')
@@ -45,7 +48,11 @@ export function openCreateTaskModal(
   errorEl.className = 'latm-form-error'
   errorEl.setAttribute('role', 'alert')
 
-  const properties = createTaskDraftProperties(ctx, defaults)
+  const properties = createTaskDraftProperties(ctx, defaults, {
+    onChange: defaults.onDatesChange,
+    onClose: followSlot,
+  })
+  if (defaults.onClose) onClose(defaults.onClose)
   onClose(properties.destroy)
   const description = createDescriptionEditor(ctx, { onSubmit: () => void submit() })
   onClose(description.destroy)
@@ -104,5 +111,6 @@ export function openCreateTaskModal(
 
   footer.append(cancelBtn, submitBtn)
   body.append(titleInput, errorEl, properties.el, description.el, footer)
+  place()
   setTimeout(() => titleInput.focus(), 0)
 }

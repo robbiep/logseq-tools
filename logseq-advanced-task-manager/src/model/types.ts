@@ -473,6 +473,16 @@ export interface TaskCreationDefaults {
   extraProperties?: Record<string, string>
 }
 
+/** What the Create Project dialog is pre-filled with. */
+export interface ProjectCreationDefaults {
+  status?: string
+  priority?: Priority | null
+  startDate?: string | null
+  targetDate?: string | null
+  labels?: string[]
+  extraProperties?: Record<string, string>
+}
+
 export interface TaskGroup {
   key: string
   label: string

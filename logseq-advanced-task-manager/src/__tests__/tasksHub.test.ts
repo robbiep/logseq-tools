@@ -267,6 +267,13 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     primaryCta.click()
     expect(createProjectModalSpy).toHaveBeenCalledWith({ status: 'Backlog' })
 
+    state.projectFilter.priorities = ['High']
+    state.projectFilter.labels = ['web']
+    primaryCta.click()
+    expect(createProjectModalSpy).toHaveBeenLastCalledWith({ status: 'Backlog', priority: 'High', labels: ['web'] })
+    state.projectFilter.priorities = []
+    state.projectFilter.labels = []
+
     const projAllBtn = container.querySelector(
       '[data-latm-project-preset="all"]'
     ) as HTMLButtonElement
