@@ -78,6 +78,15 @@ describe('deriveTaskDefaultsFromFilter (T-21212)', () => {
       status: 'TODO',
     })
     expect(deriveTaskDefaultsFromFilter(filter, settings, { preset: 'all', today, dateFormat })).toEqual({})
+
+    // A flagged default that already belongs to the tab is used.
+    const flagged = {
+      ...settings,
+      taskStatuses: settings.taskStatuses.map((s) => (s.name === 'In Progress' ? { ...s, isDefault: true } : s)),
+    }
+    expect(deriveTaskDefaultsFromFilter(filter, flagged, { preset: 'active', today, dateFormat })).toEqual({
+      status: 'In Progress',
+    })
   })
 
   it('applies single and OR project filters using the first matching project (Notion approach)', () => {

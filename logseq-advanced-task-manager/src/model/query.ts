@@ -53,7 +53,6 @@ import {
 } from './views'
 import {
   FIXED_STATUS_GROUPS,
-  getCreationStatusForTab,
   getPrimaryStatusForGroup,
   getStatusGroupList,
   isStatusClosed,
@@ -393,7 +392,7 @@ export function deriveTaskDefaultsFromFilter(
   const dateFormat = opts.dateFormat
   const defaults: TaskCreationDefaults = {}
 
-  // 1. Status (explicit status filter > statusGroup filter > preset tab the default status is not in).
+  // 1. Status (explicit status filter > statusGroup filter > preset tab).
   const activePresetGroup =
     opts.preset && opts.preset !== ALL_STATUS_GROUP_TAB ? opts.preset : null
   const allowedGroups = new Set<string>(filters.statusGroups.map((g) => g.toLowerCase()))
@@ -416,8 +415,7 @@ export function deriveTaskDefaultsFromFilter(
         : filters.statusGroups[0]
     defaults.status = getPrimaryStatusForGroup('task', targetGroup, settings)
   } else if (activePresetGroup) {
-    const tabStatus = getCreationStatusForTab('task', activePresetGroup, settings)
-    if (tabStatus) defaults.status = tabStatus
+    defaults.status = getPrimaryStatusForGroup('task', activePresetGroup, settings)
   }
 
   // 2. Project (ticket IDs or '__unassigned__'; first resolvable entry wins).

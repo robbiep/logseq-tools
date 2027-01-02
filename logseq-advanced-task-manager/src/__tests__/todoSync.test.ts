@@ -241,6 +241,18 @@ describe('TodoSyncManager.handleDbChangedBlocks', () => {
     }
   )
 
+  it('keeps a Backlog task in Backlog while its block shows TODO, and still follows other markers', async () => {
+    const update = updateSpy()
+    await createTodoSync({}, 'Backlog').handleDbChangedBlocks([block(`TODO ${LINK}`)], update)
+    expect(update).not.toHaveBeenCalled()
+
+    await createTodoSync({}, 'Backlog').handleDbChangedBlocks([block(`DOING ${LINK}`)], update)
+    expect(update).toHaveBeenLastCalledWith(task.originalName, 'In Progress', { syncTodos: false })
+
+    await createTodoSync({}, 'Complete').handleDbChangedBlocks([block(`TODO ${LINK}`)], update)
+    expect(update).toHaveBeenLastCalledWith(task.originalName, 'TODO', { syncTodos: false })
+  })
+
   it('ignores non-linked blocks and unknown tasks', async () => {
     const update = updateSpy()
 

@@ -7,7 +7,6 @@ import {
   type DeletedStatusTarget,
   type DraftStatusSnapshot,
   FIXED_STATUS_GROUPS,
-  getCreationStatusForTab,
   getDefaultStatusName,
   getDefaultStatusNameFromList,
   getFunnelingOriginNamesForDraft,
@@ -346,22 +345,6 @@ describe('workflows', () => {
       const projects = DEFAULT_SETTINGS.projectStatuses.filter((s) => s.category !== 'backlog')
       expect(getDefaultStatusNameFromList('task', tasks)).toBe('TODO')
       expect(getDefaultStatusNameFromList('project', projects)).toBe('Planned')
-    })
-
-    it('pre-fills items created from a Hub tab with a status of that tab', () => {
-      expect(getCreationStatusForTab('task', 'active', DEFAULT_SETTINGS)).toBe('TODO')
-      expect(getCreationStatusForTab('project', 'active', DEFAULT_SETTINGS)).toBe('Planned')
-      expect(getCreationStatusForTab('task', 'closed', DEFAULT_SETTINGS)).toBe('Complete')
-      expect(getCreationStatusForTab('task', 'all', DEFAULT_SETTINGS)).toBeUndefined()
-
-      // A flagged default that already shows in the tab is used.
-      const inProgress = DEFAULT_SETTINGS.taskStatuses.findIndex((s) => s.name === 'In Progress')
-      const flagged = {
-        ...DEFAULT_SETTINGS,
-        taskStatuses: setDefaultStatus(DEFAULT_SETTINGS.taskStatuses, inProgress),
-      }
-      expect(getCreationStatusForTab('task', 'active', flagged)).toBeUndefined()
-      expect(getDefaultStatusName('task', flagged)).toBe('In Progress')
     })
 
     it('prefers the unstarted status of the Active group, whatever the configured order', () => {

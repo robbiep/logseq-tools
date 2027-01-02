@@ -1050,24 +1050,6 @@ export function getPrimaryStatusForGroup(
   return getDefaultStatusName(entityType, settings)
 }
 
-/**
- * The status an item created from a Hub status-group tab is pre-filled with, so that it shows up in
- * that tab. `undefined` (use the default status) on `All`, and on the default tab when the default
- * status already belongs to it.
- */
-export function getCreationStatusForTab(
-  entityType: EntityType,
-  tab: StatusGroupTab,
-  settings: PluginSettings
-): string | undefined {
-  if (tab === ALL_STATUS_GROUP_TAB) return undefined
-  if (tab === getDefaultStatusGroupTab(entityType, settings)) {
-    const defaultName = getDefaultStatusName(entityType, settings)
-    if (resolveStatusDefinition(entityType, defaultName, settings).group === tab) return undefined
-  }
-  return getPrimaryStatusForGroup(entityType, tab, settings)
-}
-
 export function groupStatusesByStatusGroup(
   _entityType: EntityType,
   statuses: readonly StatusDefinition[],
