@@ -444,6 +444,7 @@ export function createMockUiContext(overrides: Partial<UiContext> = {}): UiConte
     openCreateProjectModal: vi.fn(),
     openPromoteModalForBlock: vi.fn(async () => {}),
     openPromoteModalForItem: vi.fn(),
+    refreshLegacyTodos: vi.fn(async () => {}),
     openConfirmDeleteTask: vi.fn(),
     openConfirmDeleteProject: vi.fn(),
     openSettingsDrawer: vi.fn(),

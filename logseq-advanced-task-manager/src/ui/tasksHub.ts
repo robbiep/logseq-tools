@@ -3991,8 +3991,10 @@ function renderLegacyPane(
       promoteBtn.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
+        // Not `loadLegacyItems`: creating the Task re-rendered the Hub, so this pane's `body` is
+        // detached by now and the reloaded list would never show (T-21338).
         openPromoteModalForLegacyItem(ctx, item, () => {
-          void loadLegacyItems()
+          void ctx.refreshLegacyTodos()
         })
       })
 
