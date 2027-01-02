@@ -143,6 +143,9 @@ export class TodoSyncManager {
         // Already in the same semantic category — never clobber custom statuses like "In Review"
         continue
       }
+      // The block already shows this status: `Backlog` is written as `TODO`, which reads back as
+      // `unstarted`, so any edit of the block would otherwise move the task out of Backlog.
+      if (linked.marker === taskCategoryToMarker(currentDef.category)) continue
 
       const nextStatus = getPrimaryStatusForCategory(blockCategory, this.store.settings)
       this.suppress(`block:${block.uuid}`)

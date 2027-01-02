@@ -7,7 +7,7 @@ import {
   filterTasks,
 } from '../model/query'
 import type { CustomPropertyDef, ProjectRecord, TaskRecord } from '../model/types'
-import { DEFAULT_SETTINGS, getDefaultStatusGroupTab, getPrimaryStatusForGroup } from '../model/workflows'
+import { DEFAULT_SETTINGS, getPrimaryStatusForGroup } from '../model/workflows'
 import { closeActiveDatePicker } from '../ui/datePicker'
 import { openCreateTaskModal } from '../ui/createTaskDialog'
 import { closeActiveModal } from '../ui/modals'
@@ -70,6 +70,24 @@ describe('deriveTaskDefaultsFromFilter (T-21212)', () => {
         dateFormat,
       })
     ).toEqual({})
+  })
+
+  it('T-21328: keeps tasks created on the Active tab Active although the default is Backlog', () => {
+    const settings = makeSettings()
+    const filter = createDefaultFilterState(settings)
+    expect(deriveTaskDefaultsFromFilter(filter, settings, { preset: 'active', today, dateFormat })).toEqual({
+      status: 'TODO',
+    })
+    expect(deriveTaskDefaultsFromFilter(filter, settings, { preset: 'all', today, dateFormat })).toEqual({})
+
+    // A flagged default that already belongs to the tab is used.
+    const flagged = {
+      ...settings,
+      taskStatuses: settings.taskStatuses.map((s) => (s.name === 'In Progress' ? { ...s, isDefault: true } : s)),
+    }
+    expect(deriveTaskDefaultsFromFilter(filter, flagged, { preset: 'active', today, dateFormat })).toEqual({
+      status: 'In Progress',
+    })
   })
 
   it('applies single and OR project filters using the first matching project (Notion approach)', () => {
@@ -275,9 +293,9 @@ describe('deriveProjectDefaultsFromFilter (T-21313)', () => {
     expect(derive({}, 'all')).toEqual({})
   })
 
-  it('takes the status from the tab only when it is not the default one', () => {
+  it('takes the status from the tab, also from the default one (T-21328)', () => {
     expect(derive({}, 'closed')).toEqual({ status: getPrimaryStatusForGroup('project', 'closed', settings) })
-    expect(derive({}, getDefaultStatusGroupTab('project', settings))).toEqual({})
+    expect(derive({}, 'active')).toEqual({ status: 'Planned' })
   })
 })
 

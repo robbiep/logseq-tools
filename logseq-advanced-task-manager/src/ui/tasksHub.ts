@@ -76,7 +76,6 @@ import {
   type ViewStateSnapshot,
 } from '../model/views'
 import {
-  getDefaultStatusGroupTab,
   getLabelColor,
   getPrimaryStatusForGroup,
   isStatusClosed,
@@ -1348,9 +1347,8 @@ export function renderTasksHub(
     e.stopPropagation()
     if (state.activePane === 'projects') {
       const activeProjTab = normalizeStatusGroupTab('project', state.projectPreset, settings)
-      const defaultProjTab = getDefaultStatusGroupTab('project', settings)
       const projStatusDefault =
-        activeProjTab !== ALL_STATUS_GROUP_TAB && activeProjTab !== defaultProjTab
+        activeProjTab !== ALL_STATUS_GROUP_TAB
           ? getPrimaryStatusForGroup('project', activeProjTab, settings)
           : undefined
       ctx.openCreateProjectModal(projStatusDefault ? { status: projStatusDefault } : undefined)

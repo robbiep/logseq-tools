@@ -3443,7 +3443,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       title: 'Draft API contract',
       parentTask: 'Tasks/(T-1) Build top segmented bar',
       project: 'Projects/(P-1) Linear Redesign',
-      status: undefined,
+      status: 'TODO', // the Hub is on the Active tab
     })
 
     // Newly created subtask T-20 appears above the "Add subtask to T-1..." row, T-1 loses empty-caret class, and T-20 has its own empty toggle
@@ -3471,7 +3471,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
       title: 'Nested grandchild',
       parentTask: 'Tasks/(T-20) Draft API contract',
       project: 'Projects/(P-1) Linear Redesign',
-      status: undefined,
+      status: 'TODO', // the Hub is on the Active tab
     })
   })
 
@@ -3814,7 +3814,7 @@ describe('TasksHub & Workflow Settings (Fixed Backlog/Active/Closed + DnD + Visu
     expect(createTaskModalSpy).toHaveBeenLastCalledWith({
       parentTask: 'Tasks/(T-1) Build top segmented bar',
       project: 'Projects/(P-1) Linear Redesign',
-      status: undefined,
+      status: 'TODO', // the Hub is on the Active tab
     })
   })
 

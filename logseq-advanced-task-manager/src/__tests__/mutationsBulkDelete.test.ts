@@ -463,7 +463,7 @@ describe('EntityMutations bulk / delete / cascade', () => {
       const copy = store.getTask(C1)!
       expect(copy).toMatchObject({
         title: 'Clone of Task 1',
-        status: 'TODO',
+        status: 'Backlog',
         project: P1,
         priority: 'High',
         labels: ['red', 'blue'],
@@ -498,7 +498,7 @@ describe('EntityMutations bulk / delete / cascade', () => {
       const copies = await mutations.bulkCloneProjects([P2])
       const C = 'Projects/(P-3) Clone of Growth'
       expect(copies.map((c) => c.originalName)).toEqual([C])
-      expect(store.getProject(C)).toMatchObject({ status: 'Planned', title: 'Clone of Growth', clones: P2 })
+      expect(store.getProject(C)).toMatchObject({ status: 'Backlog', title: 'Clone of Growth', clones: P2 })
       const contents = fake.inspect.contents(C)
       expect(contents[0]).toContain('owner:: Ada')
       expect(contents[0]).toContain(`clones:: [[${P2}]]`)

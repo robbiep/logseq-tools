@@ -54,7 +54,6 @@ import {
 } from './views'
 import {
   FIXED_STATUS_GROUPS,
-  getDefaultStatusGroupTab,
   getPrimaryStatusForGroup,
   getStatusGroupList,
   isStatusClosed,
@@ -380,7 +379,7 @@ function shiftLocalDays(base: Date, days: number): Date {
   return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days)
 }
 
-/** The status of a new entity: explicit status filter > status group filter > non-default tab. */
+/** The status of a new entity: explicit status filter > status group filter > status-group tab. */
 function deriveStatusDefault(
   entityType: EntityType,
   filters: Pick<FilterState, 'statuses' | 'statusGroups'>,
@@ -409,10 +408,7 @@ function deriveStatusDefault(
         : filters.statusGroups[0]
     return getPrimaryStatusForGroup(entityType, targetGroup, settings)
   }
-  if (activePresetGroup && activePresetGroup !== getDefaultStatusGroupTab(entityType, settings)) {
-    return getPrimaryStatusForGroup(entityType, activePresetGroup, settings)
-  }
-  return undefined
+  return activePresetGroup ? getPrimaryStatusForGroup(entityType, activePresetGroup, settings) : undefined
 }
 
 /**
