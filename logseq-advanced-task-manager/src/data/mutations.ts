@@ -331,8 +331,31 @@ export type CustomPropertiesPatch = Record<string, CustomPropertyValue>
 type Block1ToggleField = 'propsExpanded' | 'tasksExpanded'
 const BLOCK1_TOGGLE_FIELDS: readonly Block1ToggleField[] = ['propsExpanded', 'tasksExpanded']
 
-/** `created::` / `edited::` of a regenerated Block 1 when the file's time can't be determined. */
+/** `created::` / `edited::` filled in by the plugin when the file's time can't be determined. */
 const UNKNOWN_TIMESTAMP = 'UNKNOWN'
+
+/**
+ * Whether the entity's Block 1 holds a `created::`. Without a properties block, `createdAt` can
+ * still be an old page property that Logseq kept after it was removed from the file.
+ */
+function hasStoredCreated(entity: EntityRecord): boolean {
+  return entity.hasPropertiesBlock && Boolean(entity.createdAt)
+}
+
+/**
+ * What a property edit filled in (`EntityMutations.withMissingProperties`), read from the Block 1
+ * it wrote: only the fields `live`'s own Block 1 did not hold yet.
+ */
+function filledInFields(
+  live: EntityRecord,
+  writtenBlock1: string
+): Partial<Pick<EntityRecord, 'createdAt' | 'status'>> {
+  const { created, status } = parseRawProperties(writtenBlock1)
+  return {
+    ...(hasStoredCreated(live) ? {} : { createdAt: created ?? null }),
+    ...(status && !parseRawProperties(live.rawBlock1Content).status ? { status } : {}),
+  }
+}
 
 /**
  * Graph-switch safety: every multi-step write captures `store.graphEpoch` when it starts and
@@ -1328,15 +1351,13 @@ export class EntityMutations {
     // Read before the write changes the file.
     const times = await readPageFileTimes(entity.lowerName)
     this.assertGraph(epoch)
-    const stamp = (ms: number | null) =>
-      ms === null ? UNKNOWN_TIMESTAMP : formatTimestamp(new Date(ms), this.store.dateFormat)
     // Reading the times can take a while: keep the page's own-write window open.
     this.suppressEditedTouch(entity.originalName)
     // The page is read again here, so a properties block that has turned up since is only patched.
     const content = await this.patchPageBlock1Locked(pageUuid, entity, {}, epoch, {
       missingBlockProperties: {
-        created: stamp(times.created),
-        edited: stamp(times.edited),
+        created: this.formatFileTime(times.created),
+        edited: this.formatFileTime(times.edited),
         status: getDefaultStatusName(entity.entityType, this.store.settings),
       },
       meta,
@@ -1657,6 +1678,7 @@ export class EntityMutations {
     // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
     const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
       meta: this.entityStatusChangeMeta(existing, patch.status, nextStatusChangedAt),
+      fillMissingOf: existing,
     })
     // The block write landed in this graph; never mirror it into a newer graph's store.
     this.assertGraphAfterWrite(epoch)
@@ -1667,6 +1689,7 @@ export class EntityMutations {
 
     // Only what this edit changed, applied to the record as it is now (see `liveRecord`).
     const changes: Partial<TaskRecord> = {
+      ...filledInFields(live, nextBlock1),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.project !== undefined ? { project: patch.project } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
@@ -1838,6 +1861,7 @@ export class EntityMutations {
     // One `updateBlock`: properties, timestamps and the history entry undo/redo together.
     const nextBlock1 = await this.patchPageBlock1(existing, propUpdates, epoch, {
       meta: this.entityStatusChangeMeta(existing, patch.status, nextStatusChangedAt),
+      fillMissingOf: existing,
     })
     this.assertGraphAfterWrite(epoch)
 
@@ -1845,6 +1869,7 @@ export class EntityMutations {
     if (!live) return
     this.store.upsertLocalEntity({
       ...live,
+      ...filledInFields(live, nextBlock1),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
       ...(patch.startDate !== undefined ? { startDate: propUpdates['start-date'] ?? null } : {}),
@@ -4022,12 +4047,19 @@ export class EntityMutations {
    * `meta` computes Block 1's next `latm` metadata from what is on disk, written in the SAME
    * `updateBlock` (B2.6); without it the existing comment is kept as is. Either way the comment
    * is re-emitted as Block 1's last line (`patchPropertiesContent`).
+   *
+   * `fillMissingOf` (property edits; the same entity) adds a missing `created::` and `status::` in
+   * that same write.
    */
   private async patchPageBlock1(
     entity: PageIdentity,
     updates: Block1Updates,
     epoch: number,
-    opts?: { meta?: Block1MetaUpdate; renameKeys?: ReadonlyMap<string, string> }
+    opts?: {
+      meta?: Block1MetaUpdate
+      renameKeys?: ReadonlyMap<string, string>
+      fillMissingOf?: EntityRecord
+    }
   ): Promise<string>
   /**
    * With `onlyExistingPropertiesBlock`, writes nothing and resolves `null` unless Block 1 is
@@ -4047,13 +4079,48 @@ export class EntityMutations {
       onlyExistingPropertiesBlock?: boolean
       meta?: Block1MetaUpdate
       renameKeys?: ReadonlyMap<string, string>
+      fillMissingOf?: EntityRecord
     } = {}
   ): Promise<string | null> {
     this.assertGraph(epoch)
     const pageUuid = entity.uuid ?? (await this.resolveEntityPageUuid(entity, epoch))
-    return this.withBlock1WriteLock(pageUuid, () =>
-      this.patchPageBlock1Locked(pageUuid, entity, updates, epoch, opts)
-    )
+    return this.withBlock1WriteLock(pageUuid, async () => {
+      // Under the lock, so edits of one page still land in the order they were made.
+      const next = opts.fillMissingOf
+        ? await this.withMissingProperties(opts.fillMissingOf, updates, epoch)
+        : updates
+      return this.patchPageBlock1Locked(pageUuid, entity, next, epoch, opts)
+    })
+  }
+
+  /**
+   * `updates` plus what Block 1 lacks: a `created::` from the page's file (`UNKNOWN` when that
+   * can't be determined, never the current time) and the default `status::`, which is not a status
+   * change. Values already in Block 1 always win.
+   */
+  private async withMissingProperties(
+    entity: EntityRecord,
+    updates: Block1Updates,
+    epoch: number
+  ): Promise<Block1Updates> {
+    // As it is now: an edit queued before this one may have filled it in.
+    let created: string | null = null
+    if (!hasStoredCreated(this.liveRecord(entity) ?? entity)) {
+      created = this.formatFileTime((await readPageFileTimes(entity.lowerName)).created)
+      this.assertGraph(epoch)
+      // Reading the time can take a while: keep the page's own-write windows open.
+      this.suppressOwnWriteEcho(entity.originalName)
+    }
+    return (raw) => ({
+      ...(created && !raw.created ? { created } : {}),
+      ...(raw.status ? {} : { status: getDefaultStatusName(entity.entityType, this.store.settings) }),
+      ...(typeof updates === 'function' ? updates(raw) : updates),
+    })
+  }
+
+  /** A file time as a `created::` / `edited::` value. */
+  private formatFileTime(ms: number | null): string {
+    return ms === null ? UNKNOWN_TIMESTAMP : formatTimestamp(new Date(ms), this.store.dateFormat)
   }
 
   /**

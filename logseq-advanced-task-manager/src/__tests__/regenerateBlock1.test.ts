@@ -1,10 +1,12 @@
 /**
  * T-21159: expanding Properties (or Tasks / Subtasks) on a Task or Project page without a
  * properties block regenerates Block 1 from the page's file times and the default status, instead
- * of failing because there is no Block 1 to hold the toggle.
+ * of failing because there is no Block 1 to hold the toggle. Setting a property fills in a missing
+ * `created::` and `status::` by the same rules.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EntityMutations } from '../data/mutations'
+import { resetPageFileCache } from '../data/pageFile'
 import { TaskManagerStore } from '../data/store'
 import { TodoSyncManager } from '../data/todoSync'
 import { formatShortTimestampDisplay } from '../model/dates'
@@ -59,6 +61,7 @@ describe('regenerating a missing properties block (T-21159)', () => {
   }
 
   beforeEach(() => {
+    resetPageFileCache()
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 11, 5, 14, 30))
     file = { path: 'pages/page.md', content: '' }
@@ -268,5 +271,125 @@ describe('regenerating a missing properties block (T-21159)', () => {
     })
     await expect(mutations.updateEntityPropsExpanded(entity(TASK), true)).rejects.toThrow()
     expectNoWrites()
+  })
+
+  describe('setting a property without a created:: or status::', () => {
+    const props = (page: string) => parseRawProperties(contents(page)[0])
+    const NOW = '2026-12-05 14:30'
+
+    it.each<[string, FakeBlockSeed[], string[]]>([
+      ['no blocks', [], []],
+      ['an empty first block', [''], []],
+      ['a text first block', ['My notes'], ['My notes']],
+    ])('adds it from the file on a page with %s', async (_case, blocks, rest) => {
+      await setup(TASK, blocks)
+      await mutations.updateTaskFields(TASK, { status: 'In Progress' })
+      expect(props(TASK)).toEqual({
+        created: CREATED_TEXT,
+        status: 'In Progress',
+        edited: NOW,
+        'status-changed': NOW,
+      })
+      expect(contents(TASK).slice(1)).toEqual(rest)
+      expect(entity(TASK)).toMatchObject({ createdAt: CREATED_TEXT, editedAt: NOW, status: 'In Progress' })
+    })
+
+    it('adds it to an existing properties block, in the same single write', async () => {
+      await setup(PROJECT, ['priority:: Low\ncustom:: kept'])
+      await mutations.updateProjectFields(PROJECT, { priority: 'High' })
+      expect(props(PROJECT)).toEqual({
+        priority: 'High',
+        custom: 'kept',
+        created: CREATED_TEXT,
+        status: entity(PROJECT).status,
+        edited: NOW,
+      })
+      expect(fake.Editor.updateBlock).toHaveBeenCalledTimes(1)
+      expect(entity(PROJECT).createdAt).toBe(CREATED_TEXT)
+    })
+
+    it.each([
+      ['task', TASK],
+      ['project', PROJECT],
+    ])('adds the default status of a %s, without recording a status change', async (_type, page) => {
+      await setup(page, ['My notes'])
+      const defaultStatus = entity(page).status
+      if (page === TASK) await mutations.updateTaskFields(page, { priority: 'High' })
+      else await mutations.updateProjectFields(page, { priority: 'High' })
+      expect(props(page)).toEqual({ created: CREATED_TEXT, status: defaultStatus, priority: 'High', edited: NOW })
+      expect(parseBlock1Meta(contents(page)[0]).history).toEqual([])
+      expect(entity(page)).toMatchObject({ status: defaultStatus, priority: 'High' })
+    })
+
+    it('adds a missing status even when created:: is there, and keeps an existing one', async () => {
+      await setup(TASK, ['created:: 2026-01-01 10:00'])
+      const defaultStatus = entity(TASK).status
+      await mutations.updateTaskFields(TASK, { priority: 'High' })
+      expect(props(TASK).status).toBe(defaultStatus)
+      await mutations.updateTaskFields(TASK, { status: 'In Progress' })
+      await mutations.updateTaskFields(TASK, { priority: 'Low' })
+      expect(props(TASK)).toMatchObject({ status: 'In Progress', priority: 'Low' })
+      expect(doAction).not.toHaveBeenCalled()
+    })
+
+    it('replaces an outdated status that only Logseq still reports', async () => {
+      await setup(TASK, ['My notes'], { status: 'Done' })
+      await mutations.updateTaskFields(TASK, { priority: 'High' })
+      expect(props(TASK).status).not.toBe('Done')
+      expect(entity(TASK).status).toBe(props(TASK).status)
+    })
+
+    it('writes UNKNOWN when the creation time cannot be determined', async () => {
+      file = null
+      await setup(TASK, [''])
+      await mutations.updateTaskFields(TASK, { priority: 'High' })
+      expect(props(TASK)).toMatchObject({ created: 'UNKNOWN', edited: NOW })
+    })
+
+    it.each(['2026-01-01 10:00', 'UNKNOWN'])('keeps an existing created:: %s', async (created) => {
+      await setup(TASK, [`created:: ${created}\nstatus:: TODO`])
+      await mutations.updateTaskFields(TASK, { status: 'In Progress' })
+      expect(props(TASK).created).toBe(created)
+      expect(doAction).not.toHaveBeenCalled()
+    })
+
+    it('keeps a created:: that turns up while the file time is read', async () => {
+      await setup(TASK, ['status:: TODO'])
+      const uuid = fake.inspect.blocks(TASK)[0].uuid
+      doAction.mockImplementation(async () => {
+        await fake.Editor.updateBlock(uuid, 'created:: 2026-01-01 10:00\nstatus:: TODO')
+        return null
+      })
+      await mutations.updateTaskFields(TASK, { priority: 'High' })
+      expect(props(TASK)).toMatchObject({ created: '2026-01-01 10:00', priority: 'High' })
+    })
+
+    it('replaces an outdated one that only Logseq still reports', async () => {
+      await setup(TASK, ['My notes'], { created: '2020-01-01 10:00' })
+      await mutations.updateTaskFields(TASK, { priority: 'High' })
+      expect(props(TASK).created).toBe(CREATED_TEXT)
+      expect(entity(TASK).createdAt).toBe(CREATED_TEXT)
+    })
+
+    it('keeps the order of quick edits and adds it once', async () => {
+      await setup(TASK, ['My notes'])
+      await Promise.all([
+        mutations.updateTaskFields(TASK, { priority: 'High' }),
+        mutations.updateTaskFields(TASK, { priority: 'Low' }),
+      ])
+      expect(props(TASK)).toMatchObject({ created: CREATED_TEXT, priority: 'Low' })
+      expect(contents(TASK)).toHaveLength(2)
+      expect(contents(TASK)[0].match(/created::/g)).toHaveLength(1)
+    })
+
+    it('reads the folder once for several pages', async () => {
+      await setup(TASK, [''])
+      const other = 'Tasks/(T-2) Beta'
+      fake.addPage({ name: other, blocks: [''] })
+      await store.refreshPages([other])
+      for (const page of [TASK, other]) await mutations.updateTaskFields(page, { priority: 'High' })
+      expect(props(other).created).toBe(CREATED_TEXT)
+      expect(doAction.mock.calls.filter(([[action]]) => action === 'getFiles')).toHaveLength(1)
+    })
   })
 })

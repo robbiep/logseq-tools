@@ -111,6 +111,7 @@ Preserve these contracts unless explicitly asked to change them:
     `page-property` queries still match because Block 1 stays the pre-block).
     Empty keys and an empty comment are omitted (`propsExpanded` is written only as `true`, RED-2: the detail page's Properties toggle, `TaskRecord`/`ProjectRecord.propsExpanded` via `block1RecordFields` / `buildEntityRecord`, written by `EntityMutations.updateEntityPropsExpanded` with one Block 1 `updateBlock` exactly like an `order` write: optimistic, serialized per page (a newer toggle keeps its value when an older write lands), no `edited::`/`status-changed::` stamp, own-write suppressed, graph-epoch guarded, reverted on failure;
     a page without a properties block gets one regenerated in that same write (T-21159, `patchOrRegenerateBlock1Meta`): `created::` / `edited::` from the page's file (`data/pageFile.ts`; `UNKNOWN` when they can't be determined, never the current time) and the default `status::`;
+    property edits (`applyTaskFields` / `applyProjectFields`) likewise fill in a missing `created::` and default `status::` (no history entry or `status-changed::`) in their own single write (`fillMissingOf`; housekeeping writes such as option rewrites and status migrations don't);
     `tasksExpanded`, RED-12, is the Tasks (Project) / Subtasks (Task) section toggle, written only as `true` too, by `EntityMutations.updateEntityTasksExpanded`;
     both go through the shared `updateEntityBlock1Toggle`, whose writes share the page's one Block 1 write queue, `withBlock1WriteLock`, with every other Block 1 write (field edits, custom properties, orders, renames), so no read-modify-write loses another;
     RED-CLEAN-1);
@@ -669,7 +670,7 @@ Preserve these contracts unless explicitly asked to change them:
     Logseq OG cuts a link short at the first closing `]]`, so `[[Tasks/(T-1) Fix [v2]]]` is indexed under `Tasks/(T-1) Fix [v2` (`logseqLinkTargets` in `naming.ts`);
     check the link itself in the block's content with `findTopLevelWikiLinks`, which reads it whole.
     `store.ts` never caches the empty page Logseq creates there (`isCutShortLinkStub`), and `rewriteBracketedLinks` re-points those links after a rename, which Logseq's `renamePage` misses.
-  - `pageFile.ts`: a page's `:file/content`, and its file's created / edited times through the host's `apis.doAction` IPC (`stat` has no creation time; `getFiles` does but reads the whole folder, so rare repairs only).
+  - `pageFile.ts`: a page's `:file/content`, and its file's created / edited times through the host's `apis.doAction` IPC (`stat` has no creation time; `getFiles` does but reads the whole folder, so only to fill in missing timestamps; the listing is reused for a minute, for bulk edits).
   - `pageEmptiness.ts`: `isPageConfirmedEmpty(pageUuid, pageLowerName)`, the fail-safe check required before any `deletePage` of a presumed empty stub.
     `getPageBlocksTree` returning `null`/`undefined` or throwing is never "empty";
     an empty/blank tree is cross-checked with Datalog (page name embedded as an escaped literal), and any doubt keeps the page.

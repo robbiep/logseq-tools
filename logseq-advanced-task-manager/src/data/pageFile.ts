@@ -21,6 +21,9 @@ const UNKNOWN_TIMES: Readonly<PageFileTimes> = { created: null, edited: null }
 /** Bounds each host request, so a stalled disk (e.g. a cloud drive) can't hold up the page's writes. */
 const HOST_TIMEOUT_MS = 5000
 
+/** How long a folder's creation times are reused (`readCreatedTime`). */
+const FOLDER_TTL_MS = 60_000
+
 const ABSOLUTE_PATH_RE = /^(?:[/\\]|[A-Za-z]:[/\\])/
 
 function pageFileFieldQuery(lowerName: string, attr: ':file/path' | ':file/content'): string {
@@ -90,13 +93,50 @@ function statTime(stat: unknown, name: 'mtime' | 'birthtime'): number | null {
 
 const comparablePath = (path: string) => path.replace(/\\/g, '/').normalize('NFC')
 
+/** Creation times by `comparablePath` of one folder; `null` when it could not be read. */
+type FolderCreatedTimes = ReadonlyMap<string, number | null> | null
+
+let lastFolder: { folder: string; at: number; times: Promise<FolderCreatedTimes> } | null = null
+
+async function listCreatedTimes(apis: HostApis, folder: string): Promise<FolderCreatedTimes> {
+  const listing = (await callHost(apis, ['getFiles', folder])) as { files?: unknown } | null | undefined
+  if (!Array.isArray(listing?.files)) return null
+  const times = new Map<string, number | null>()
+  for (const file of listing.files as Array<{ path?: unknown; stat?: unknown } | null>) {
+    if (typeof file?.path === 'string') times.set(comparablePath(file.path), statTime(file.stat, 'birthtime'))
+  }
+  return times
+}
+
+/**
+ * The creation time of the file at `path` (a `comparablePath`). Its folder's listing is reused for
+ * `FOLDER_TTL_MS`, also a failed one, so a bulk edit of many pages reads the folder once.
+ */
+async function readCreatedTime(apis: HostApis, path: string): Promise<number | null> {
+  const folder = path.replace(/\/[^/]*$/, '')
+  const list = () => {
+    lastFolder = { folder, at: Date.now(), times: listCreatedTimes(apis, folder) }
+    return lastFolder.times
+  }
+  const reusable = lastFolder?.folder === folder && Date.now() - lastFolder.at < FOLDER_TTL_MS
+  let times = await (reusable && lastFolder ? lastFolder.times : list())
+  // A file newer than the reused listing.
+  if (reusable && times && !times.has(path)) times = await list()
+  return times?.get(path) ?? null
+}
+
+/** Forgets the reused folder listing (tests). */
+export function resetPageFileCache(): void {
+  lastFolder = null
+}
+
 /**
  * When the page's file was created and last changed. Call it before writing to the page, which
  * changes the file.
  *
  * Logseq's `stat` leaves out the creation time (its `ctime` is the last metadata change, not
  * that). Only `getFiles`, which reads the file's whole folder as Logseq does when it opens a
- * graph, passes it on, so this is for rare repairs only.
+ * graph, passes it on, so this is only for filling in missing timestamps.
  */
 export async function readPageFileTimes(lowerName: string): Promise<PageFileTimes> {
   const apis = getHostApis()
@@ -119,10 +159,5 @@ export async function readPageFileTimes(lowerName: string): Promise<PageFileTime
   const created = statTime(stat, 'birthtime')
   if (created !== null) return { created, edited }
 
-  const folder = path.replace(/[/\\][^/\\]*$/, '')
-  const listing = (await callHost(apis, ['getFiles', folder])) as { files?: unknown } | null | undefined
-  const files = Array.isArray(listing?.files) ? (listing.files as Array<{ path?: unknown; stat?: unknown } | null>) : []
-  const wanted = comparablePath(path)
-  const file = files.find((f) => typeof f?.path === 'string' && comparablePath(f.path) === wanted)
-  return { created: statTime(file?.stat, 'birthtime'), edited }
+  return { created: await readCreatedTime(apis, comparablePath(path)), edited }
 }
